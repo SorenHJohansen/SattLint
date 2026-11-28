@@ -4,6 +4,10 @@ A release names one version in three places: the package version, the newest
 dated changelog section, and the release tag. These checks compare the first
 two from the working tree, so they stay independent of git metadata and run on
 every normal gate. The tag comparison needs a tag, so CI performs it.
+
+A working tree may carry the next candidate version ahead of the newest dated
+section. In that state ``[Unreleased]`` must describe the candidate, and the
+version becomes a release only when its changelog section is dated.
 """
 
 from __future__ import annotations
@@ -66,13 +70,27 @@ def test_package_version_uses_calendar_versioning() -> None:
     assert _CALENDAR_VERSION.fullmatch(package_version()) is not None
 
 
-def test_package_version_matches_newest_dated_changelog_section() -> None:
+def _version_key(label: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in label.split("."))
+
+
+def test_package_version_is_the_newest_release_or_the_next_candidate() -> None:
     version = package_version()
     dated = dated_sections()
 
     assert dated, "CHANGELOG.md has no dated release section"
-    assert dated[0].label == version, (
+    newest = _version_key(dated[0].label)
+    current = _version_key(version)
+    assert current >= newest, (
         f"the package version is {version} but the newest dated changelog section is {dated[0].label}"
+    )
+    if current == newest:
+        return
+
+    unreleased = [section for section in changelog_sections() if section.label == "Unreleased"]
+    assert unreleased and unreleased[0].body.strip(), (
+        f"the package version {version} is ahead of the newest dated section "
+        f"{dated[0].label}, so [Unreleased] must describe the candidate"
     )
 
 

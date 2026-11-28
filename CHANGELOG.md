@@ -128,79 +128,6 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   `--no-save` benchmark from about 3.5 seconds to about 0.8 seconds. A saved run
   builds the module tree and keeps the normal load path.
 
-### Changed
-
-- Analyzers now run one at a time in the parent process. The forked worker pool
-  was slower in every benchmark scenario, so it and the `--jobs` option are
-  removed. The declared analyzer order is preserved, with `variables` and
-  `datatype-fields` hoisted adjacent so the second pass reuses the first.
-- `--version` and `--help` no longer import the command tree, Textual UI,
-  Change Review, analyzer registry, or worker code, cutting their startup from
-  about 284 ms to 39 ms.
-- Installation uses `pipx install sattlint` as the primary path, with a
-  dedicated virtual environment as the fallback. The bare `pip install --user`
-  recommendation is gone from the readme, the getting started page, and the
-  troubleshooting page.
-- The package declares Linux and Windows support instead of the untested
-  OS-independent claim, lists Python 3.14, and bounds `rich` below the next
-  major (`<16`) to match the tested release.
-- A missing shell stylesheet now falls back to a minimal stylesheet and logs a
-  warning instead of failing at import, so an installation with incomplete
-  package data still starts. CI asserts the wheel carries the stylesheet and
-  the package assets.
-- CI builds the wheel and the sdist twice with a fixed `SOURCE_DATE_EPOCH`
-  and a pinned build backend, compares the wheels byte for byte and the sdist
-  members by content, installs both artifacts on Python 3.13 and 3.14, checks
-  the expected sdist and wheel contents, checks that a release tag is an
-  ancestor of `main`, and serializes every publish run.
-- The shell's **Open Configuration** dialog accepts a typed path and offers
-  **Browse**, so a checked-in `.slproj` opens from its own directory. **New
-  Configuration** defaults to the current directory instead of the configuration
-  folder, and the former Output view is now **Change Review**.
-- The user configuration carries `schema_version = 1`. Unknown keys survive a
-  read and write, and a file written by a newer version is refused rather than
-  overwritten. `project show` renders the effective analysis settings with
-  defaults resolved, and filesystem validation checks optional ICF and library
-  directories only when a selected analyzer or target needs them.
-- The documentation adds an adoption page with a runnable CI workflow, SARIF
-  upload, baseline, and Change Review artifacts, plus the new project commands
-  in the getting started path and feature guide.
-
-### Removed
-
-- `findings --rule` is gone. No analyzer sets a rule identifier, so the flag
-  advertised a filter that could only repeat `--kind`; `--kind` still accepts a
-  kind key or its documented label and still rejects an unknown value with exit
-  code 2.
-- `analyzers list` publishes only behavior-backed fields: key, name,
-  description, category, and default severity. Acceptance-test paths, fixture
-  paths, implementation buckets, artifact dependencies, delivery scope labels,
-  enablement and the baseline and incremental capability flags are gone, and
-  the internal delivery templates that carried them are deleted.
-- The per-run acknowledgement sidecar and its Results view controls are
-  removed. Accepted findings belong in the checked-in baseline.
-- The corpus differential helper and its test are removed. Baseline diff and
-  headless Change Review cover run comparison.
-- Unreferenced modules are deleted: the repository-path helper and a redundant
-  UI re-export module that only repeated the package surface. The variable-usage
-  reporting helpers that only tests imported move into the test helpers, so the
-  package no longer contains a module that only tests import.
-
-### Fixed
-
-- ICF reference parsing still drops one value prefix and recovers the reference
-  in text such as `note F::Program:Path`, but a value that would lose its colon
-  after the prefix is removed, such as `Program:Module.Note::x`, keeps its full
-  path instead of being dropped.
-- A run no longer hangs when an analyzer worker process dies before it reports.
-  Every analyzer that has not answered yet finishes with a failed result that
-  names the lost worker, so the run exits with those diagnostics instead of
-  waiting forever. Stopping a run early still terminates its workers promptly.
-
-## [2026.11.6] - 2026-11-26
-
-### Added
-
 - The shell's status bar now reports live analysis progress: percentage
   complete, an estimated time left, the target and analyzer currently running,
   and elapsed time, next to the open project's name and its configured target
@@ -286,6 +213,42 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 - The SFC checks report a sequence that does not begin with an initial step.
 
 ### Changed
+
+- Analyzers now run one at a time in the parent process. The forked worker pool
+  was slower in every benchmark scenario, so it and the `--jobs` option are
+  removed. The declared analyzer order is preserved, with `variables` and
+  `datatype-fields` hoisted adjacent so the second pass reuses the first.
+- `--version` and `--help` no longer import the command tree, Textual UI,
+  Change Review, analyzer registry, or worker code, cutting their startup from
+  about 284 ms to 39 ms.
+- Installation uses `pipx install sattlint` as the primary path, with a
+  dedicated virtual environment as the fallback. The bare `pip install --user`
+  recommendation is gone from the readme, the getting started page, and the
+  troubleshooting page.
+- The package declares Linux and Windows support instead of the untested
+  OS-independent claim, lists Python 3.14, and bounds `rich` below the next
+  major (`<16`) to match the tested release.
+- A missing shell stylesheet now falls back to a minimal stylesheet and logs a
+  warning instead of failing at import, so an installation with incomplete
+  package data still starts. CI asserts the wheel carries the stylesheet and
+  the package assets.
+- CI builds the wheel and the sdist twice with a fixed `SOURCE_DATE_EPOCH`
+  and a pinned build backend, compares the wheels byte for byte and the sdist
+  members by content, installs both artifacts on Python 3.13 and 3.14, checks
+  the expected sdist and wheel contents, checks that a release tag is an
+  ancestor of `main`, and serializes every publish run.
+- The shell's **Open Configuration** dialog accepts a typed path and offers
+  **Browse**, so a checked-in `.slproj` opens from its own directory. **New
+  Configuration** defaults to the current directory instead of the configuration
+  folder, and the former Output view is now **Change Review**.
+- The user configuration carries `schema_version = 1`. Unknown keys survive a
+  read and write, and a file written by a newer version is refused rather than
+  overwritten. `project show` renders the effective analysis settings with
+  defaults resolved, and filesystem validation checks optional ICF and library
+  directories only when a selected analyzer or target needs them.
+- The documentation adds an adoption page with a runnable CI workflow, SARIF
+  upload, baseline, and Change Review artifacts, plus the new project commands
+  in the getting started path and feature guide.
 
 - Project discovery prefers a literal `.slproj` and otherwise accepts the only
   `*.slproj` file in the nearest ancestor directory. Two or more named files is
@@ -494,6 +457,24 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Removed
 
+- `findings --rule` is gone. No analyzer sets a rule identifier, so the flag
+  advertised a filter that could only repeat `--kind`; `--kind` still accepts a
+  kind key or its documented label and still rejects an unknown value with exit
+  code 2.
+- `analyzers list` publishes only behavior-backed fields: key, name,
+  description, category, and default severity. Acceptance-test paths, fixture
+  paths, implementation buckets, artifact dependencies, delivery scope labels,
+  enablement and the baseline and incremental capability flags are gone, and
+  the internal delivery templates that carried them are deleted.
+- The per-run acknowledgement sidecar and its Results view controls are
+  removed. Accepted findings belong in the checked-in baseline.
+- The corpus differential helper and its test are removed. Baseline diff and
+  headless Change Review cover run comparison.
+- Unreferenced modules are deleted: the repository-path helper and a redundant
+  UI re-export module that only repeated the package surface. The variable-usage
+  reporting helpers that only tests imported move into the test helpers, so the
+  package no longer contains a module that only tests import.
+
 - The engineering-spec compliance analyzer and its `analysis.spec_compliance`
   prefix settings, and the module version-drift analyzer with its comparison
   helpers. Stored runs still render their findings. Analyzer report caches are
@@ -506,6 +487,15 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   production project loader.
 
 ### Fixed
+
+- ICF reference parsing still drops one value prefix and recovers the reference
+  in text such as `note F::Program:Path`, but a value that would lose its colon
+  after the prefix is removed, such as `Program:Module.Note::x`, keeps its full
+  path instead of being dropped.
+- A run no longer hangs when an analyzer worker process dies before it reports.
+  Every analyzer that has not answered yet finishes with a failed result that
+  names the lost worker, so the run exits with those diagnostics instead of
+  waiting forever. Stopping a run early still terminates its workers promptly.
 
 - A run where one target fails to load now reports the successful targets'
   findings and marks the failed target instead of discarding the whole result.
@@ -1115,7 +1105,6 @@ parser AST migration.
 
 - This entry establishes the changelog baseline for future tagged releases.
 
-[2026.11.6]: https://github.com/SorenHJohansen/SattLint/releases/tag/v2026.11.6
 [2026.11.4]: https://github.com/SorenHJohansen/SattLint/releases/tag/v2026.11.4
 [2026.9.3]: https://github.com/SorenHJohansen/SattLint/releases/tag/v2026.9.3
 [2026.9.2]: https://github.com/SorenHJohansen/SattLint/releases/tag/v2026.9.2
