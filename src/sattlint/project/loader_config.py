@@ -54,21 +54,30 @@ def _coerce_fspath_text(value: object) -> str | None:
     return normalized_path if isinstance(normalized_path, str) else None
 
 
-def _coerce_path_config_value(value: object, *, key: str) -> Path:
+def _coerce_optional_path_config_value(value: object, *, key: str) -> Path | None:
+    """Coerce a path key where a blank value means "not configured".
+
+    A blank root is not the current directory. The parser would otherwise
+    search the process working directory before the configured libraries, and
+    the project containment check never sees that path.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return Path(value) if value.strip() else None
     if isinstance(value, Path):
         return value
-    if isinstance(value, str):
-        return Path(value)
     normalized_path = _coerce_fspath_text(value)
     if normalized_path is not None:
-        return Path(normalized_path)
+        return Path(normalized_path) if normalized_path.strip() else None
     raise ValueError(f"Loader config key {key!r} must be path-like, got {type(value).__name__}")
 
 
 def _coerce_path_sequence_config_value(value: object, *, key: str) -> tuple[Path, ...]:
     if not _is_object_iterable(value):
         raise ValueError(f"Loader config key {key!r} must be an iterable of path-like values")
-    return tuple(_coerce_path_config_value(item, key=key) for item in value)
+    coerced = (_coerce_optional_path_config_value(item, key=key) for item in value)
+    return tuple(path for path in coerced if path is not None)
 
 
 def _coerce_bool_config_value(value: object, *, key: str) -> bool:
@@ -106,14 +115,9 @@ def build_parser_binding(
 ) -> ParserProjectBinding:
     validate_loader_config(cfg)
 
-    program_dir = _coerce_path_config_value(cfg["program_dir"], key="program_dir")
+    program_dir = _coerce_optional_path_config_value(cfg["program_dir"], key="program_dir")
     other_lib_dirs = _coerce_path_sequence_config_value(cfg["other_lib_dirs"], key="other_lib_dirs")
-    raw_abb_lib_dir = cfg.get("ABB_lib_dir")
-    abb_lib_dir = (
-        None
-        if raw_abb_lib_dir is None or not str(raw_abb_lib_dir).strip()
-        else _coerce_path_config_value(raw_abb_lib_dir, key="ABB_lib_dir")
-    )
+    abb_lib_dir = _coerce_optional_path_config_value(cfg.get("ABB_lib_dir"), key="ABB_lib_dir")
     mode = _coerce_code_mode(cfg["mode"])
     debug = _coerce_bool_config_value(cfg["debug"], key="debug")
 

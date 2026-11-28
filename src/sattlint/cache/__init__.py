@@ -56,11 +56,11 @@ __all__ = [
 type CacheManifest = dict[str, tuple[int, int, str]]
 
 CACHE_VERSION = (
-    19  # Bump when cached AST semantics, manifest entries, or attached graphics companion record shapes change.
+    20  # Bump when cached AST semantics, manifest entries, or attached graphics companion record shapes change.
 )
-# Bumped to 8 with the cache-key binding: an entry copied to another key must
-# not be replayed, so entries from before it are pruned instead of trusted.
-ANALYSIS_REPORT_CACHE_VERSION = 8
+# Bumped to 9 with the blank-root fix: an entry built when an empty program_dir
+# searched the process working directory must not be replayed.
+ANALYSIS_REPORT_CACHE_VERSION = 9
 #: A parsed project graph is tens to hundreds of megabytes and every distinct
 #: directory setting and target produces its own entry, so abandoned
 #: configurations would otherwise accumulate without limit. The least recently

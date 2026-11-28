@@ -161,7 +161,7 @@ class ParserProjectBinding:
     internals.
     """
 
-    program_dir: Path
+    program_dir: Path | None
     other_lib_dirs: tuple[Path, ...]
     abb_lib_dir: Path | None
     mode: CodeMode

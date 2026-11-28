@@ -706,6 +706,10 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   emitted finding, and every manifest family is schema checked.
 - The release smoke, the Markdown gate, and the contributor documentation now
   describe what the workflows actually run.
+- A blank `program_dir` is no longer treated as the process working
+  directory. A project that leaves the root empty cannot let a same-named
+  source beside the invocation shadow a configured library body, and the cache
+  versions are bumped so an entry built under the old search is not reused.
 
 ## [2026.11.4] - 2026-11-12
 
