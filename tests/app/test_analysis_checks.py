@@ -56,8 +56,8 @@ def test_snapshot_module_tree_includes_empty_modules_and_instance_children() -> 
     )
     root = BasePicture(
         header=header("BasePicture"),
-        origin_lib="HC",
-        origin_file="KaHCBInlineLib.s",
+        origin_lib="AlphaLib",
+        origin_file="AlphaLib.s",
         moduletype_defs=[template],
         submodules=[
             FrameModule(header=header("StartMaster"), submodules=[SingleModule(header=header("ChangeLog"))]),
@@ -66,12 +66,12 @@ def test_snapshot_module_tree_includes_empty_modules_and_instance_children() -> 
     )
 
     graph = ProjectGraph()
-    graph.moduletype_defs[("hc", "unitheader", "nnestruct.x")] = ModuleTypeDef(
-        name="UnitHeader", origin_lib="HC", origin_file="nnestruct.x"
+    graph.moduletype_defs[("alphalib", "unitheader", "BetaProgram.x")] = ModuleTypeDef(
+        name="UnitHeader", origin_lib="AlphaLib", origin_file="BetaProgram.x"
     )
-    snapshot = checks_records.snapshot_module_tree(root, graph, "KaHCBInlineLib")
+    snapshot = checks_records.snapshot_module_tree(root, graph, "AlphaLib")
 
-    assert snapshot.name == "KaHCBInlineLib:BasePicture"
+    assert snapshot.name == "AlphaLib:BasePicture"
     assert snapshot.kind == "SingleModule"
     assert [(child.name, child.kind, child.moduletype_name) for child in snapshot.children] == [
         ("StartMaster", "FrameModule", None),
@@ -79,7 +79,7 @@ def test_snapshot_module_tree_includes_empty_modules_and_instance_children() -> 
     ]
     assert snapshot.children[0].children[0].name == "ChangeLog"
     assert [child.name for child in snapshot.children[1].children] == ["L1", "UnitHeader1"]
-    assert snapshot.children[1].children[1].moduletype_name == "nnestruct:UnitHeader"
+    assert snapshot.children[1].children[1].moduletype_name == "BetaProgram:UnitHeader"
 
 
 def test_select_report_source_path_propagates_callback_type_error() -> None:

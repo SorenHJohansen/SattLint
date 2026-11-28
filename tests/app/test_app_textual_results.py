@@ -217,7 +217,7 @@ def test_datatype_field_findings_show_each_field_and_omit_completed_status() -> 
         for field in ("DeliveryFail", "NotEmpty", "PrepareMix")
     )
     target = RunTargetRecord(
-        target_name="KaHCBInlineLib",
+        target_name="AlphaLib",
         analyzers=(RunAnalyzerRecord(key="variables", name="Variable issues", status="completed", findings=findings),),
     )
     tree = results_module._new_results_tree()

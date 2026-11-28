@@ -30,7 +30,7 @@ from sattlint.reporting.variables_report import VariableTargetIssue
 from tests.helpers.variable_test_support import hdr as _hdr
 from tests.helpers.variable_test_support import varref as _varref
 
-ROOT_ORIGIN = "KaHCBInlineLib.s"
+ROOT_ORIGIN = "AlphaLib.s"
 
 
 def _mapping(target: str, source: str, *, is_global: bool = False) -> ParameterMapping:
@@ -53,8 +53,8 @@ def _opaque_dependency_type(name: str = "EquipModPanelShort") -> ModuleTypeDef:
         submodules=[],
         moduledef=None,
         modulecode=None,
-        origin_file="nnestruct.x",
-        origin_lib="nnestruct",
+        origin_file="BetaProgram.x",
+        origin_lib="BetaProgram",
     )
 
 
@@ -67,8 +67,8 @@ def _opaque_dependency_type_with(*parameters: str) -> ModuleTypeDef:
         submodules=[],
         moduledef=None,
         modulecode=None,
-        origin_file="nnestruct.x",
-        origin_lib="nnestruct",
+        origin_file="BetaProgram.x",
+        origin_lib="BetaProgram",
     )
 
 
