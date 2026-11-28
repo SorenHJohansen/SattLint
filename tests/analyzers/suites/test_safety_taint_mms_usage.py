@@ -10,15 +10,15 @@ from sattline_parser.models.ast_model import (
     Variable,
 )
 
-from sattlint.analyzers.variable_usage_reporting import (
-    debug_variable_usage,
-    report_datatype_usage,
-)
 from tests.helpers.variable_test_support import (
     hdr as _hdr,
 )
 from tests.helpers.variable_test_support import (
     varref as _varref,
+)
+from tests.helpers.variable_usage_reporting import (
+    debug_variable_usage,
+    report_datatype_usage,
 )
 
 

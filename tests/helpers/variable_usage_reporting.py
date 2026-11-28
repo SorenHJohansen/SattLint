@@ -4,22 +4,21 @@ from __future__ import annotations
 
 import logging
 
+from sattlint.analyzers.shared._walk_utils import iter_nested_modules
+from sattlint.analyzers.variables import VariablesAnalyzer
+from sattlint.core._semantic_helpers import format_moduletype_label
 from sattlint.parser_api import (
     BasePicture,
     FrameModule,
     ModuleTypeInstance,
     SingleModule,
 )
-
-from ..core._semantic_helpers import format_moduletype_label
-from ..resolution.common import (
+from sattlint.resolution.common import (
     find_all_aliases,
     resolve_module_by_strict_path,
     resolve_moduletype_def_strict,
 )
-from ..resolution.paths import path_startswith_casefold
-from .shared._walk_utils import iter_nested_modules
-from .variables import VariablesAnalyzer
+from sattlint.resolution.paths import path_startswith_casefold
 
 log = logging.getLogger("SattLint")
 

@@ -23,15 +23,15 @@ from sattline_parser.models.ast_model import (
 )
 
 from sattlint.analyzers.sfc._sfc_guard_logic import _normalize_guard_signature
-from sattlint.analyzers.variable_usage_reporting import (
-    _find_module_instances,
-    report_module_localvar_fields,
-)
 from tests.helpers.variable_test_support import (
     hdr as _hdr,
 )
 from tests.helpers.variable_test_support import (
     varref as _varref,
+)
+from tests.helpers.variable_usage_reporting import (
+    _find_module_instances,
+    report_module_localvar_fields,
 )
 
 

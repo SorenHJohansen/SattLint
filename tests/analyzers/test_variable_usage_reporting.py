@@ -17,10 +17,10 @@ from sattline_parser.models.ast_model import (
     Variable,
 )
 
-from sattlint.analyzers import variable_usage_reporting as reporting
 from sattlint.models.usage import AccessKind, VariableUsage
 from sattlint.reporting.variables_report import IssueKind
 from sattlint.resolution.common import ResolvedModulePath
+from tests.helpers import variable_usage_reporting as reporting
 
 type AliasLink = tuple[Variable, Variable, str]
 

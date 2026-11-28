@@ -17,7 +17,7 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import Assignment, FuncCall, FuncCallStmt, VarRef
 
-from sattlint.analyzers.variable_usage_reporting import report_module_localvar_fields
+from tests.helpers.variable_usage_reporting import report_module_localvar_fields
 
 
 def _varref(s: str) -> VarRef:
