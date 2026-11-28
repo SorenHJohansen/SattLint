@@ -333,6 +333,7 @@ def _run_post_traversal_analyses(self: VariablesAnalyzer) -> None:
             trace_fn=self._trace,
             shared_artifacts=getattr(self, "_shared_artifacts", None),
             analyzed_target_is_library=self._analyzed_target_is_library,
+            source_dependencies=getattr(self, "source_dependencies", None),
         )
         self._trace(
             "reset-contamination-scan",
@@ -347,6 +348,7 @@ def _run_post_traversal_analyses(self: VariablesAnalyzer) -> None:
             self._limit_to_module_path,
             shared_artifacts=getattr(self, "_shared_artifacts", None),
             analyzed_target_is_library=self._analyzed_target_is_library,
+            source_dependencies=getattr(self, "source_dependencies", None),
         )
         self._trace(
             "implicit-latch-scan",

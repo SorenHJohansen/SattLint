@@ -7,7 +7,7 @@ paths. This means the variable can retain stale state across equipment resets.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 from typing import cast
 
@@ -49,6 +49,7 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
 
     _visited_typedef_keys: set[tuple[str, str, str]]
     _active_typedef_keys: set[tuple[str, str, str]]
+    _source_dependencies: Mapping[str, Iterable[str]] | None
 
     @staticmethod
     def _should_analyze_path(path: list[str], limit_to_module_path: list[str] | None) -> bool:
@@ -110,6 +111,8 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
         *,
         check_fn: Callable[..., None],
         shared_artifacts: AnalysisSharedArtifacts | None = None,
+        current_library: str | None = None,
+        current_file: str | None = None,
     ) -> None:
         key = (mt.name.casefold(), (mt.origin_file or "").casefold(), (mt.origin_lib or "").casefold())
         visited = cast("set[tuple[str, str, str]] | None", getattr(self, "_visited_typedef_keys", None))
@@ -133,6 +136,8 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
                 limit_to_module_path,
                 check_fn=check_fn,
                 shared_artifacts=shared_artifacts,
+                current_library=current_library,
+                current_file=current_file,
             )
         finally:
             active.discard(key)
@@ -147,6 +152,8 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
         *,
         check_fn: Callable[..., None],
         shared_artifacts: AnalysisSharedArtifacts | None = None,
+        current_library: str | None = None,
+        current_file: str | None = None,
     ) -> None:
         del key
         if mt.modulecode is not None and self._should_analyze_path(path, limit_to_module_path):
@@ -165,6 +172,8 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
                 limit_to_module_path,
                 check_fn=check_fn,
                 shared_artifacts=shared_artifacts,
+                current_library=mt.origin_lib or current_library,
+                current_file=mt.origin_file or current_file,
             )
 
     def _collect_from_module(
@@ -176,11 +185,19 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
         *,
         check_fn: Callable[..., None],
         shared_artifacts: AnalysisSharedArtifacts | None = None,
+        current_library: str | None = None,
+        current_file: str | None = None,
     ) -> None:
         if isinstance(mod, ModuleTypeInstance):
             mod_path = [*path, mod.header.name]
             try:
-                moduletype = resolve_moduletype_def_strict(self.bp, mod.moduletype_name)
+                moduletype = resolve_moduletype_def_strict(
+                    self.bp,
+                    mod.moduletype_name,
+                    current_library=current_library,
+                    current_file=current_file,
+                    source_dependencies=self._source_dependencies,
+                )
             except ValueError:
                 return
             if not self._typedef_is_from_root(moduletype):
@@ -192,6 +209,8 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
                 limit_to_module_path,
                 check_fn=check_fn,
                 shared_artifacts=shared_artifacts,
+                current_library=current_library,
+                current_file=current_file,
             )
             return
 
@@ -213,6 +232,8 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
                     limit_to_module_path,
                     check_fn=check_fn,
                     shared_artifacts=shared_artifacts,
+                    current_library=current_library,
+                    current_file=current_file,
                 )
             return
 
@@ -433,9 +454,11 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
         trace_fn: Callable[..., None] | None = None,
         shared_artifacts: AnalysisSharedArtifacts | None = None,
         analyzed_target_is_library: bool = False,
+        source_dependencies: Mapping[str, Iterable[str]] | None = None,
     ) -> None:
         """Scan all SingleModules and ModuleTypeDefs for reset-contaminated variables."""
         self._analyzed_target_is_library = analyzed_target_is_library
+        self._source_dependencies = source_dependencies
         self._visited_typedef_keys = set()
         self._active_typedef_keys = set()
         path_debug = PathCollectionDebug(enabled=debug, trace_fn=trace_fn)
@@ -453,6 +476,8 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
                 limit_to_module_path,
                 check_fn=reset_check,
                 shared_artifacts=shared_artifacts,
+                current_library=getattr(self.bp, "origin_lib", None),
+                current_file=getattr(self.bp, "origin_file", None),
             )
 
         if limit_to_module_path is not None:
@@ -478,9 +503,11 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
         *,
         shared_artifacts: AnalysisSharedArtifacts | None = None,
         analyzed_target_is_library: bool = False,
+        source_dependencies: Mapping[str, Iterable[str]] | None = None,
     ) -> None:
         """Scan module code for boolean latch patterns across branches and steps."""
         self._analyzed_target_is_library = analyzed_target_is_library
+        self._source_dependencies = source_dependencies
         self._visited_typedef_keys = set()
         self._active_typedef_keys = set()
 
@@ -496,6 +523,8 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
                 limit_to_module_path,
                 check_fn=check_for_modulecode_latching,
                 shared_artifacts=shared_artifacts,
+                current_library=getattr(self.bp, "origin_lib", None),
+                current_file=getattr(self.bp, "origin_file", None),
             )
 
         if limit_to_module_path is not None:
@@ -524,6 +553,7 @@ def detect_reset_contamination(
     trace_fn: Callable[..., None] | None = None,
     shared_artifacts: AnalysisSharedArtifacts | None = None,
     analyzed_target_is_library: bool = False,
+    source_dependencies: Mapping[str, Iterable[str]] | None = None,
 ) -> None:
     analyzer = ResetContaminationAnalyzer(bp)
     analyzer.detect_reset_contamination(
@@ -533,6 +563,7 @@ def detect_reset_contamination(
         trace_fn=trace_fn,
         shared_artifacts=shared_artifacts,
         analyzed_target_is_library=analyzed_target_is_library,
+        source_dependencies=source_dependencies,
     )
 
 
@@ -543,6 +574,7 @@ def detect_implicit_latching(
     *,
     shared_artifacts: AnalysisSharedArtifacts | None = None,
     analyzed_target_is_library: bool = False,
+    source_dependencies: Mapping[str, Iterable[str]] | None = None,
 ) -> None:
     analyzer = ResetContaminationAnalyzer(bp)
     analyzer.detect_implicit_latching(
@@ -550,6 +582,7 @@ def detect_implicit_latching(
         limit_to_module_path,
         shared_artifacts=shared_artifacts,
         analyzed_target_is_library=analyzed_target_is_library,
+        source_dependencies=source_dependencies,
     )
 
 

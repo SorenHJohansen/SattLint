@@ -673,19 +673,19 @@ CACHE_KEY_SCHEMA_VERSION = 3
 CACHE_MODEL_VERSION = 1
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "comment-code": "2026-11-25-file-line-ownership",
-    "cyclomatic-complexity": "2026-11-28-context-file",
-    "sfc": "2026-11-28-context-file",
-    "variables": "2026-11-28-context-file",
-    "datatype-fields": "2026-11-28-context-file",
-    "moduletype-usage": "2026-11-28-context-file",
-    "module-layout": "2026-11-28-context-file",
+    "cyclomatic-complexity": "2026-11-28-final-cleanup",
+    "sfc": "2026-11-28-final-cleanup",
+    "variables": "2026-11-28-final-cleanup",
+    "datatype-fields": "2026-11-28-final-cleanup",
+    "moduletype-usage": "2026-11-28-final-cleanup",
+    "module-layout": "2026-11-28-final-cleanup",
     "picture-display-paths": "2026-11-25-stable-string-pass",
     "icf": "2026-11-28-review-fixes",
-    "dataflow": "2026-11-28-context-file",
-    "same-cycle": "2026-11-28-context-file",
-    "alarm-integrity": "2026-11-28-review-fixes",
-    "string-capacity": "2026-11-28-context-file",
-    "string-style": "2026-11-28-context-file",
+    "dataflow": "2026-11-28-final-cleanup",
+    "same-cycle": "2026-11-28-final-cleanup",
+    "alarm-integrity": "2026-11-28-final-cleanup",
+    "string-capacity": "2026-11-28-final-cleanup",
+    "string-style": "2026-11-28-final-cleanup",
 }
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol
