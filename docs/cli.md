@@ -183,8 +183,7 @@ Selection rules:
 - The command line wins over the project's `analyzers` list.
 - If neither names an analyzer, the command fails with an error that lists every
   selectable analyzer.
-- Analyzer keys are case-insensitive and support the documented compatibility
-  aliases.
+- Analyzer keys are case-insensitive.
 - Selection is exact. Nothing is added, removed, reordered, or replaced.
 - Targets are matched case-insensitively against configured target names.
 - An empty filter value is a usage error.

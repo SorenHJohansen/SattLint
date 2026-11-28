@@ -143,7 +143,7 @@ paths.
   commands cannot resolve `latest` without a project, so they require either a
   discoverable project or an explicit `--project`.
 - The interactive shell does not auto-discover a project; open or create one
-  from the **File** menu.
+  from **Open Configuration** or **New Configuration** in the top bar.
 
 ## String capacities
 

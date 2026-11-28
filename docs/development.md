@@ -83,8 +83,10 @@ it instead.
 
 ### Case-insensitive identifiers
 
-SattLine identifiers are case-insensitive. Compare with `casefold()`, use the
-shared casefolding helpers, and cover mixed-case behavior in tests.
+SattLine unit and module-type names are case-insensitive under the parser's
+CP1252 name table. Compare them with the shared `utils.casefolding` helpers,
+and use `casefold()` only for plain text that is not a parser-owned name.
+Cover mixed-case behavior in tests.
 
 ### No silent fallbacks
 
@@ -185,7 +187,7 @@ that variation:
 
 | Ratio | Limit | Catches |
 | --- | --- | --- |
-| Warm over cold | 0.95 | Cache not used on the second run. |
+| Warm over cold | 0.30 | Cache not used on the second run. |
 | 200 units over 50 | 6.0 | Superlinear scaling with the target count. |
 | Per-line cost | 2.0 | Superlinear scaling with the unit size. |
 

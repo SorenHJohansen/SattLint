@@ -414,7 +414,8 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 - CI installs the locked environment with `uv sync --frozen`, runs a Markdown
   style gate, and cancels superseded pull request runs.
 - The release workflow validates the package version against the tag, accepts
-  a manual dispatch version, and skips artifacts that already exist on PyPI.
+  a manual dispatch version, and fails instead of silently skipping an artifact
+  that already exists on PyPI.
 - The pull request template, issue templates, and release notes in
   `CONTRIBUTING.md` match the shipped commands.
 - The pinned Ruff version matches the pre-commit hook revision.
@@ -534,6 +535,7 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 - The analyzer corpus executes manifests by `mode` instead of file-name prefix,
   rejects duplicate JSON keys and count drift, runs with the cache disabled,
   and covers the datatype-field and module-type-usage analyzers.
+- PictureDisplay paths to external `.wmf` and `.emf` assets are skipped
   silently instead of being reported as unresolved, and they no longer emit a
   graphics validation warning.
 - Value-widget bindings (`TextBox_`, `CheckBox_`, `OptBut_`, `ComBut_`) count as
@@ -724,6 +726,15 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 - A sibling module that clears a root alarm flag now suppresses the
   never-cleared finding. A child local that shadows the root name is no
   longer mistaken for a write to the root global.
+- A text CLI error prints its message once instead of also dumping the detail
+  mapping, and `--output ""` is rejected like the other path options.
+- `baseline update` and `baseline diff` reject a run recorded against another
+  project, so one project's baseline cannot take another project's identities.
+- The Results view clears its tree and finding text when the open project is
+  removed, and a run with only project-wide analyzers no longer creates and
+  prunes the analyzer report cache it would never read.
+- A skipped run record explains a missing `latest` only when it belongs to the
+  queried project, and its message reads as complete sentences.
 
 ## [2026.11.4] - 2026-11-12
 

@@ -40,8 +40,7 @@ The command line resolves analyzer keys first:
 2. otherwise the project's `analyzers` list;
 3. otherwise a usage error that lists every selectable key.
 
-Keys are canonicalized for case and documented compatibility aliases, then
-matched against the registry. Unknown keys are a usage error.
+Keys are canonicalized for case, then matched against the registry. Unknown keys are a usage error.
 
 The registry returns `AnalyzerSpec` values. Nothing is added to the selection.
 

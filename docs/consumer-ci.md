@@ -49,6 +49,10 @@ jobs:
 `sattlint` discovers the `.slproj` file from the repository root. Pass
 `--project PATH` if the file lives elsewhere.
 
+The project must list at least one analyzer in its `analyzers` list, or the
+run must pass `--analyzer KEY`. A run with no selection exits 2 and lists the
+selectable keys, so add the keys the team wants before the first pipeline run.
+
 ## What each step proves
 
 - `project check` validates the schema, the configured roots, and target

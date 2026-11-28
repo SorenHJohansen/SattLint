@@ -67,9 +67,11 @@ flowchart LR
 
 ## Actual Runtime Entry Map
 
-- `sattlint` enters at `src/sattlint/cli/startup.py`. No arguments starts the interactive Textual shell from `src/sattlint/ui/`; arguments dispatch the headless commands `project show`, `analyzers list`, `analyze`, `findings`, and `show` through `src/sattlint/cli/entry.py`.
+- `sattlint` enters at `src/sattlint/cli/startup.py`. No arguments starts the interactive Textual shell from `src/sattlint/ui/` when
+both streams are terminals, and otherwise prints the usage and exits 2; arguments dispatch the headless commands `project show`, `analyzers list`, `analyze`, `findings`, and `show` through `src/sattlint/cli/entry.py`.
 - The headless commands are non-interactive: data goes to stdout (text, JSON, or NDJSON), diagnostics go to stderr, and JSON envelopes carry `schema_version`.
-- The interactive UI (`sattlint` with no arguments) provides Analyze, Setup, and Help views.
+- The interactive UI (`sattlint` with no arguments) provides Analyze, Results,
+Configuration Settings, App Settings, and Change Review views.
 
 ## Analyzer Workflow
 
@@ -104,7 +106,7 @@ Entry: `sattlint analyze` (CLI) or the Textual Analyze view. Both end up at
 ```mermaid
 flowchart TB
     Keys["Selected keys<br/>(`--analyzer`, else the project's `analyzers` list)"]
-    Canon["canonicalize_analyzer_keys<br/>(legacy aliases, casefold)"]
+    Canon["canonicalize_analyzer_keys<br/>(casefold)"]
     Filter["get_cli_dispatch_analyzers<br/>resolve_selected_analyzers (exact filter)"]
     Split{"checks.py splits by scope"}
     Batch["per-target analyzers<br/>(run once per target)"]

@@ -34,6 +34,9 @@
 `.slproj` is the central concept. A project file captures all analysis settings — targets, directories, mode, documentation, output/cache paths — in a single checked-in file. Paths in `.slproj` are relative to the file itself, making projects portable.
 
 - `sattlint project show` inspects a `.slproj`
+- `sattlint project init` scaffolds one, `project targets` lists units, and `project check` validates roots and targets
+- `sattlint review` writes Change Review artifacts, and `sattlint baseline` manages accepted findings
+- `sattlint runs` and `sattlint show` inspect stored history and one finding
 - `sattlint analyze` runs analyzers headlessly and emits JSON/NDJSON/text
 - `sattlint findings` / `sattlint show` query stored runs without re-analyzing
 - `sattlint analyzers list` reports analyzer keys, categories, and default severities
@@ -102,4 +105,4 @@
 - Describe behavior in plain language and use the documented user-facing label. Keep machine IDs inside machine-readable JSON when a consumer needs them.
 - Public names are fine: repository file paths, public API names, and documented labels.
 
-Last Updated: 2026-10-31
+Last Updated: 2026-11-28

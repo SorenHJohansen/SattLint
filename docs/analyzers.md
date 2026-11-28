@@ -409,7 +409,7 @@ Follow the surrounding package conventions:
 - keep the public entry point thin;
 - put implementation on a class or focused helper modules;
 - use underscore-prefixed helper modules when a class spans files;
-- read shared helpers before adding a new traversal or casefold comparison;
+- read shared helpers before adding a new traversal or identifier comparison;
 - keep analyzer-to-analyzer coupling out of the design;
 - add a focused owner test and a regression fixture;
 - update this page and the project analyzer list examples when the public

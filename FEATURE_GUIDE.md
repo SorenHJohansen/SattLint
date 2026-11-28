@@ -5,7 +5,8 @@ for scripts, CI jobs, and AI agents. The full documentation set is indexed at
 [docs/README.md](docs/README.md). For the interactive terminal user interface,
 see [README.md](README.md).
 
-Run `sattlint` with no arguments to open the interactive shell. Run
+Run `sattlint` with no arguments to open the interactive shell when stdin and
+stdout are terminals; otherwise it prints the usage and exits 2. Run
 `sattlint <command>` to stay non-interactive. Headless commands never prompt,
 write data to stdout, write diagnostics to stderr, and exit with a documented
 code.
@@ -232,6 +233,7 @@ sattlint show 7d3f9c1a --format markdown
 | `2` | Usage, configuration, project, or target-loading error |
 | `3` | Internal error |
 | `130` | Interrupted |
+| `141` | Broken pipe, such as when a downstream `head` closes the stream |
 
 A CI job that treats every finding as a failure can rely on the default
 `--fail-on any` and skip parsing the output. The recommended CI gate is

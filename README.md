@@ -2,7 +2,9 @@
 
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/SorenHJohansen/SattLint/badge)](https://securityscorecards.dev/viewer/?uri=github.com/SorenHJohansen/SattLint)
 
-SattLint is a Python toolkit for SattLine projects. It provides configurable static analysis, ICF validation, graphics-rule analysis, and an interactive terminal UI.
+SattLint is an unofficial, independently maintained Python toolkit for SattLine
+projects. It provides configurable static analysis, ICF validation, graphics-rule
+analysis, and an interactive terminal UI.
 
 ---
 
@@ -123,11 +125,14 @@ For the locked development environment, see [Development](docs/development.md).
 
 ## Quick Start
 
-Start the interactive terminal UI:
+Start the interactive terminal UI from a terminal:
 
 ```bash
 sattlint
 ```
+
+When stdin or stdout is not a terminal, the same command prints the usage and
+exits 2. Use a headless command in scripts and CI.
 
 Open a configuration first (**Open Configuration** or **New Configuration** in
 the top bar), then use the **Analyze** view to pick analyzers and run checks.
@@ -157,11 +162,12 @@ a read-only query and never applies the baseline.
 
 Exit codes:
 
-- `0` — success / no blocking findings
-- `1` — findings were reported (`analyze --fail-on any`, the default)
-- `2` — usage, configuration, project, or target-loading error
-- `3` — internal error
-- `130` — interrupted
+- `0`: success, or no blocking findings
+- `1`: findings were reported (`analyze --fail-on any`, the default)
+- `2`: usage, configuration, project, or target-loading error
+- `3`: internal error
+- `130`: interrupted
+- `141`: broken pipe, such as when a downstream `head` closes the stream
 
 With `--baseline`, exit `1` means an added or changed finding crossed the
 `--fail-on` threshold.
@@ -174,7 +180,8 @@ With `--baseline`, exit `1` means an added or changed finding crossed the
 sattlint
 ```
 
-Opens the Textual interactive terminal UI. The app starts with no
+Opens the Textual interactive terminal UI when stdin and stdout are terminals;
+otherwise it prints the usage and exits 2. The app starts with no
 configuration loaded; use **Open Configuration** or **New Configuration** in the
 top bar to load or create a project.
 

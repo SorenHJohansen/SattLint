@@ -107,7 +107,7 @@ Canonical first-check command source for SattLint maintainer surfaces.
 - Headless CLI commands and JSON/NDJSON payloads:
   `python -m pytest tests/app/test_cli_headless.py -x -q --tb=short`
 - Interactive / menu / Textual app behavior:
-  `python -m pytest tests/app/test_analysis_*.py tests/app/test_app_textual.py tests/app/test_cli.py -x -q --tb=short`
+  `python -m pytest tests/app/test_analysis_*.py tests/app/test_cli.py -x -q --tb=short`
 - Analyzer behavior (rule-specific):
   `python -m pytest tests/analyzers/test_<rule>.py -x -q --tb=short`
 - Analyzer registry / guardrail invariants:
@@ -308,7 +308,7 @@ Agent workflow spawns many processes. Make it cheap.
 
 SattLine identifiers are case-insensitive.
 
-- Compare with `.casefold()` always
+- Compare unit and module-type names with `unit_key`/`unit_equal` from `utils.casefolding`; use `casefold()` only for plain text
 - Tests must cover mixed-case scenarios
 - No silent case-sensitive shortcuts
 

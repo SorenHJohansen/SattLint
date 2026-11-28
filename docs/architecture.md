@@ -198,7 +198,8 @@ into a partial analysis result.
 - Typed records and dataclasses are preferred over ad-hoc dictionaries and
   tuples.
 - Dispatch uses typed callables rather than reflection.
-- Case-insensitive identifiers are compared with `casefold`.
+- Unit and module-type names are compared with the shared CP1252 casefolding
+  helpers; plain text uses `casefold()`.
 
 ## Quality boundaries
 

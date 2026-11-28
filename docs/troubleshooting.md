@@ -199,8 +199,8 @@ produced the ID, or use `latest`.
 
 ### A view says no configuration is open
 
-Open or create a project from the **File** menu. The shell does not
-auto-discover a project.
+Open or create a project from **Open Configuration** or **New Configuration**
+in the top bar. The shell does not auto-discover a project.
 
 ### Changes are not saved
 
