@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import cast
 
 from ..cache import cache_dir_location
-from ..change_review.settings import review_output_dir_location
 from ..config import config_path_location, load_config
 from ..config.analysis import effective_analysis_settings
 from ..config.defaults import DEFAULT_CONFIG
@@ -110,6 +109,8 @@ def project_paths(cfg: ConfigDict) -> ProjectPaths:
 
 
 def project_payload(project: SattLintProjectFile, *, quiet: bool = False) -> ProjectInfo:
+    from ..change_review.settings import review_output_dir_location  # noqa: PLC0415
+
     cfg = effective_project_config(project, quiet=quiet)
     raw = project.data
     config_path = config_path_location()

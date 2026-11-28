@@ -900,7 +900,7 @@ def test_run_cli_internal_error_is_masked(
     def _explode(_args: argparse.Namespace) -> int:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr("sattlint.cli.entry.commands.command_analyzers_list", _explode)
+    monkeypatch.setattr(commands_module, "command_analyzers_list", _explode)
 
     code = run_cli(["analyzers", "list", "--format", "json"])
     assert code == 3

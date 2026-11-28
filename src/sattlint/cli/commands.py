@@ -10,23 +10,9 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from itertools import chain
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 from ..__version__ import __version__
-from ..analyzers.catalog import (
-    canonicalize_analyzer_keys,
-    get_default_analyzer_catalog,
-    get_selectable_analyzer_keys,
-)
-from ..application.analyze import collect_checks_result, no_analyzer_selection_message
-from ..application.change_review import (
-    ChangeReviewError,
-    ChangeReviewNoTargetsError,
-    ChangeReviewOutcome,
-    ChangeReviewOutputError,
-    run_change_review,
-)
-from ..application.checks import AnalyzerFailure, ChecksRunResult, TargetLoadFailure, build_run_record
 from ..application.findings import format_source_location, kind_human_label
 from ..config.string_capacities import STRING_CAPACITY_KEYS
 from ..config.types import ConfigDict
@@ -39,7 +25,6 @@ from ..core.progress import (
 from ..project.io import SLPROJ_FILENAME, ProjectAmbiguousError, discover_project_result, init_project
 from ..project.models import SattLintProjectFile
 from ..project.support import TARGET_FAILURE_DETAIL_LIMIT, TargetLoadError, get_analyzed_targets
-from ..project.targets import ProjectTarget, scan_project_targets
 from ..runs import (
     BASELINE_FILENAME,
     RUN_STATUS_FAILED,
@@ -115,6 +100,28 @@ from ._payloads import (
 )
 from ._project import drain_config_warnings, effective_project_config, project_payload, resolve_project_file
 from ._sarif import build_sarif
+
+if TYPE_CHECKING:
+    from ..application.change_review import ChangeReviewOutcome
+    from ..application.checks import AnalyzerFailure, ChecksRunResult, TargetLoadFailure
+    from ..project.targets import ProjectTarget
+
+
+def collect_checks_result(cfg: ConfigDict, keys: list[str] | None, **kwargs: Any) -> ChecksRunResult:
+    """Kept as a module seam so tests and callers can replace the analysis run.
+
+    Importing the analysis pipeline is deferred to the call, which keeps the
+    light CLI path free of the analyzer and worker imports.
+    """
+    from ..application.analyze import collect_checks_result as _collect  # noqa: PLC0415
+
+    return _collect(cfg, keys, **kwargs)
+
+
+def build_run_record(result: ChecksRunResult, cfg: ConfigDict, *, project_path: str) -> RunRecord:
+    from ..application.checks import build_run_record as _build  # noqa: PLC0415
+
+    return _build(result, cfg, project_path=project_path)
 
 
 class _RunSummaryPayload(TypedDict):
@@ -445,6 +452,8 @@ def _project_target_payload(target: ProjectTarget) -> _ProjectTargetPayload:
 
 def command_project_targets(args: argparse.Namespace) -> int:
     """List every target the configured roots provide, with its inferred kind."""
+    from ..project.targets import scan_project_targets  # noqa: PLC0415
+
     options = _output_options(args)
     project = _resolve_project(args.project)
     _drain_quiet_warnings(options)
@@ -476,6 +485,8 @@ def _project_targets_text(payload: ProjectTargetsPayload) -> list[str]:
 
 def command_project_check(args: argparse.Namespace) -> int:
     """Validate the project schema, configured roots, and target identity."""
+    from ..project.targets import scan_project_targets  # noqa: PLC0415
+
     options = _output_options(args)
     project = _resolve_project(args.project)
     _drain_quiet_warnings(options)
@@ -540,6 +551,8 @@ def command_project_init(args: argparse.Namespace) -> int:
 
 
 def command_analyzers_list(args: argparse.Namespace) -> int:
+    from ..analyzers.catalog import get_default_analyzer_catalog  # noqa: PLC0415
+
     catalog = get_default_analyzer_catalog()
     analyzers: list[AnalyzerInfo] = [metadata.to_dict() for metadata in catalog.analyzers]
     options = _output_options(args)
@@ -568,6 +581,12 @@ def _resolve_analyzer_keys(requested: tuple[str, ...]) -> list[str]:
     The command line wins; the project's ``analyzers`` list is the fallback. A
     run with neither is an error that names every selectable analyzer.
     """
+    from ..analyzers.catalog import (  # noqa: PLC0415
+        canonicalize_analyzer_keys,
+        get_selectable_analyzer_keys,
+    )
+    from ..application.analyze import no_analyzer_selection_message  # noqa: PLC0415
+
     if not requested:
         raise CliError(
             no_analyzer_selection_message(),
@@ -1104,6 +1123,13 @@ def command_review(args: argparse.Namespace) -> int:
     targets generated artifacts and some failed, and 2 when nothing was
     generated or the input cannot be reviewed.
     """
+    from ..application.change_review import (  # noqa: PLC0415
+        ChangeReviewError,
+        ChangeReviewNoTargetsError,
+        ChangeReviewOutputError,
+        run_change_review,
+    )
+
     options = _output_options(args)
     project = _resolve_project(args.project)
     _drain_quiet_warnings(options)
@@ -1488,6 +1514,8 @@ def _group_label(key: str, group_by: str) -> str:
     if group_by == "kind":
         return kind_human_label(key)
     if group_by == "analyzer":
+        from ..analyzers.catalog import get_default_analyzer_catalog  # noqa: PLC0415
+
         catalog = get_default_analyzer_catalog()
         for metadata in catalog.analyzers:
             if metadata.spec.key == key:

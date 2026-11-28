@@ -6,12 +6,14 @@ checked by Pyright instead of being assembled from untyped dicts.
 
 from __future__ import annotations
 
-from typing import Literal, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
 from ..analyzers.catalog import AnalyzerMetadataDict
-from ..application.findings import Severity
-from ..config.string_capacities import StringCapacitiesDict
-from ..project.support import LoadFailureKind
+
+if TYPE_CHECKING:
+    from ..application.findings import Severity
+    from ..config.string_capacities import StringCapacitiesDict
+    from ..project.support import LoadFailureKind
 
 type GroupBy = Literal["none", "module", "analyzer", "target", "kind"]
 

@@ -15,39 +15,18 @@ import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from .. import config as config_module
-from .. import console as console_module
-from ..application import analyze as analyze_application
-from ..application import change_review as change_review_application
-from ..application import project as project_application
-from ..application.cancellation import AnalysisCancellation
-from ..config.types import ConfigDict
-from ..core.interaction import (
-    QuitAppError,
-)
-from ..core.interaction import (
-    confirm as core_confirm,
-)
-from ..core.interaction import (
-    pause as core_pause,
-)
-from ..core.interaction import (
-    prompt as core_prompt,
-)
-from ..core.logging import apply_debug, configure_logging
-from ..core.progress import ProgressCallback
-from ..core.terminal import clear_screen as core_clear_screen
-from ..core.terminal import clear_windows_console as core_clear_windows_console
-from ..project import support as support_module
-from . import entry as cli_entry
-from . import menu as cli_menu
 from ._interaction import (
     clear_textual_menu_interaction as _ui_clear_textual_menu_interaction,
 )
 from ._interaction import set_textual_menu_interaction as _ui_set_textual_menu_interaction
 from ._interaction import textual_menu_interaction as _ui_textual_menu_interaction
+
+if TYPE_CHECKING:
+    from ..application.cancellation import AnalysisCancellation
+    from ..config.types import ConfigDict
+    from ..core.progress import ProgressCallback
 
 
 def set_textual_menu_interaction(interaction: Any) -> None:
@@ -61,6 +40,9 @@ def clear_textual_menu_interaction() -> None:
 def clear_screen() -> None:
     if _ui_textual_menu_interaction() is not None:
         return
+    from ..core.terminal import clear_screen as core_clear_screen  # noqa: PLC0415
+    from ..core.terminal import clear_windows_console as core_clear_windows_console  # noqa: PLC0415
+
     core_clear_screen(
         os_module=os,
         sys_module=sys,
@@ -73,6 +55,8 @@ def pause() -> None:
     if interaction is not None:
         interaction.pause()
         return
+    from ..core.interaction import pause as core_pause  # noqa: PLC0415
+
     core_pause()
 
 
@@ -80,6 +64,8 @@ def confirm(msg: str) -> bool:
     interaction = _ui_textual_menu_interaction()
     if interaction is not None:
         return bool(interaction.confirm(msg))
+    from ..core.interaction import confirm as core_confirm  # noqa: PLC0415
+
     return core_confirm(msg)
 
 
@@ -87,7 +73,41 @@ def prompt(msg: str, default: str | None = None) -> str:
     interaction = _ui_textual_menu_interaction()
     if interaction is not None:
         return str(interaction.prompt(msg, default))
+    from ..core.interaction import prompt as core_prompt  # noqa: PLC0415
+
     return core_prompt(msg, default)
+
+
+def apply_debug(cfg: ConfigDict) -> None:
+    from ..core.logging import apply_debug as _apply_debug  # noqa: PLC0415
+
+    _apply_debug(cfg)
+
+
+def configure_logging() -> None:
+    from ..core.logging import configure_logging as _configure_logging  # noqa: PLC0415
+
+    _configure_logging()
+
+
+def load_config(path: Path) -> tuple[ConfigDict, bool]:
+    from .. import config as config_module  # noqa: PLC0415
+
+    return config_module.load_config(path)
+
+
+def save_config(path: Path, cfg: ConfigDict) -> None:
+    from .. import config as config_module  # noqa: PLC0415
+
+    config_module.save_config(path, cfg)
+
+
+def emit_output(
+    *objects: object, sep: str = " ", end: str = "\n", file: Any | None = None, flush: bool = False
+) -> None:
+    from ..console import print_output  # noqa: PLC0415
+
+    print_output(*objects, sep=sep, end=end, file=file, flush=flush)
 
 
 def resolve_interactive_ui_mode(cfg: ConfigDict, override_ui_mode: str | None = None) -> str:
@@ -131,6 +151,9 @@ def _run_checks_result_in_subprocess(
 
 
 def analysis_handler_fns() -> dict[str, Callable[..., Any]]:
+    from ..application import analyze as analyze_application  # noqa: PLC0415
+    from ..application import change_review as change_review_application  # noqa: PLC0415
+
     return {
         "_run_checks": analyze_application.run_checks,
         "run_checks_result": _run_checks_result_in_subprocess,
@@ -141,6 +164,9 @@ def analysis_handler_fns() -> dict[str, Callable[..., Any]]:
 def run_interactive_session(cfg: ConfigDict, **kwargs: Any) -> None:
     # Phase-4 bridge: the Textual shell now binds direct handler functions and
     # interaction state, so the legacy ``app`` module is no longer involved.
+    from ..application import analyze as analyze_application  # noqa: PLC0415
+    from ..application import project as project_application  # noqa: PLC0415
+    from ..project import support as support_module  # noqa: PLC0415
     from ..ui._app_textual_app import run_textual_shell  # noqa: PLC0415
 
     kwargs.setdefault("get_help_text_fn", get_help_text)
@@ -154,6 +180,9 @@ def run_interactive_session(cfg: ConfigDict, **kwargs: Any) -> None:
 
 
 def summarize_targets(cfg: ConfigDict) -> str:
+    from ..project import support as support_module  # noqa: PLC0415
+    from . import menu as cli_menu  # noqa: PLC0415
+
     return cli_menu.summarize_targets(
         cfg,
         get_analyzed_targets_fn=support_module.get_analyzed_targets,
@@ -161,6 +190,9 @@ def summarize_targets(cfg: ConfigDict) -> str:
 
 
 def get_help_text(cfg: ConfigDict) -> str:
+    from ..project import support as support_module  # noqa: PLC0415
+    from . import menu as cli_menu  # noqa: PLC0415
+
     return cli_menu.get_help_text(
         cfg,
         get_analyzed_targets_fn=support_module.get_analyzed_targets,
@@ -203,29 +235,46 @@ def _interactive_unavailable_text() -> str:
 
 
 def _run_cli(argv: list[str]) -> int:
+    from . import entry as cli_entry  # noqa: PLC0415
+
     return cli_entry.run_cli(argv)
+
+
+def _quit_app_error() -> type[BaseException]:
+    from ..core.interaction import QuitAppError  # noqa: PLC0415
+
+    return QuitAppError
 
 
 def main(
     argv: list[str] | None = None,
     *,
     run_cli_fn: Callable[[list[str]], int] = _run_cli,
-    load_config_fn: Callable[[Path], tuple[ConfigDict, bool]] = config_module.load_config,
+    load_config_fn: Callable[[Path], tuple[ConfigDict, bool]] | None = None,
     config_path: Path | None = None,
-    apply_debug_fn: Callable[[ConfigDict], None] = apply_debug,
+    apply_debug_fn: Callable[[ConfigDict], None] | None = None,
     resolve_interactive_ui_mode_fn: Callable[[ConfigDict, str | None], str] | None = resolve_interactive_ui_mode,
-    emit_output_fn: Callable[..., None] = console_module.print_output,
-    pause_fn: Callable[[], None] = pause,
+    emit_output_fn: Callable[..., None] | None = None,
+    pause_fn: Callable[[], None] | None = None,
     is_interactive_fn: Callable[[], bool] = interactive_terminal_available,
     build_parser_fn: Callable[[], argparse.ArgumentParser] = build_cli_parser,
     run_main_loop_fn: Callable[..., None] | None = None,
-    summarize_targets_fn: Callable[[ConfigDict], str] = summarize_targets,
-    save_config_fn: Callable[[Path, ConfigDict], None] = config_module.save_config,
-    quit_app_error: type[BaseException] = QuitAppError,
+    summarize_targets_fn: Callable[[ConfigDict], str] | None = None,
+    save_config_fn: Callable[[Path, ConfigDict], None] | None = None,
+    quit_app_error: type[BaseException] | None = None,
 ) -> int:
     cli_args = [] if argv is None else argv
     if cli_args:
         return run_cli_fn(cli_args)
+
+    if emit_output_fn is None:
+        emit_output_fn = emit_output
+    if pause_fn is None:
+        pause_fn = pause
+    if summarize_targets_fn is None:
+        summarize_targets_fn = summarize_targets
+    if save_config_fn is None:
+        save_config_fn = save_config
 
     # The Textual shell needs a real terminal on both ends. Without this gate a
     # piped invocation hangs waiting for input or writes escape sequences into
@@ -235,6 +284,13 @@ def main(
         emit_output_fn(_interactive_unavailable_text())
         return 2
 
+    if load_config_fn is None:
+        load_config_fn = load_config
+    if apply_debug_fn is None:
+        apply_debug_fn = apply_debug
+    if quit_app_error is None:
+        quit_app_error = _quit_app_error()
+
     # The interactive shell owns diagnostics; headless commands keep stderr
     # reserved for their machine-readable channel. Without this the module
     # loggers stay unconfigured and debug output is never visible.
@@ -243,6 +299,8 @@ def main(
     if run_main_loop_fn is None:
         run_main_loop_fn = run_interactive_session
     if config_path is None:
+        from .. import config as config_module  # noqa: PLC0415
+
         try:
             config_path = config_module.get_config_path()
         except OSError as exc:

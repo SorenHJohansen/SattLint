@@ -261,8 +261,7 @@ def test_module_entrypoint_exits_with_cli_status(monkeypatch: pytest.MonkeyPatch
 
 def test_startup_headless_argv_never_resolves_the_config_directory(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        startup_application.config_module,
-        "get_config_path",
+        "sattlint.config.get_config_path",
         lambda: (_ for _ in ()).throw(OSError("unwritable")),
     )
 
@@ -285,8 +284,7 @@ def test_startup_reports_an_unresolvable_config_directory_as_a_user_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        startup_application.config_module,
-        "get_config_path",
+        "sattlint.config.get_config_path",
         lambda: (_ for _ in ()).throw(OSError("unwritable")),
     )
     messages: list[str] = []

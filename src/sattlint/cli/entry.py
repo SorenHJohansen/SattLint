@@ -18,9 +18,6 @@ from typing import NoReturn, Protocol, cast
 
 from ..__version__ import __version__
 from ..utils.terminal_text import sanitize_terminal_text
-from . import commands
-from ._output import CliError, emit_error
-from ._project import drain_config_warnings
 
 EXIT_SUCCESS = 0
 EXIT_USAGE_ERROR = 2
@@ -51,8 +48,18 @@ class _SubParserAction(Protocol):
     def add_parser(self, name: str, /, *, help: str | None = None) -> argparse.ArgumentParser: ...
 
 
-class _UsageError(CliError):
-    """A usage failure raised by the parser before a namespace exists."""
+class _UsageError(Exception):
+    """A usage failure raised by the parser before a namespace exists.
+
+    It stays independent of the output module so ``--help`` and ``--version``
+    never import the command tree just to report a usage mistake.
+    """
+
+    def __init__(self, message: str, *, code: str = "usage_error", exit_code: int = EXIT_USAGE_ERROR) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.exit_code = exit_code
 
 
 class _Parser(argparse.ArgumentParser):
@@ -348,6 +355,8 @@ def build_cli_parser(*, version: str = __version__) -> argparse.ArgumentParser:
 
 
 def _handlers() -> dict[str, AppCommandFn]:
+    from . import commands  # noqa: PLC0415
+
     return {
         "project": _dispatch_project,
         "analyzers": _dispatch_analyzers,
@@ -361,6 +370,8 @@ def _handlers() -> dict[str, AppCommandFn]:
 
 
 def _dispatch_project(args: argparse.Namespace) -> int:
+    from . import commands  # noqa: PLC0415
+
     if args.project_command == "targets":
         return commands.command_project_targets(args)
     if args.project_command == "check":
@@ -371,16 +382,22 @@ def _dispatch_project(args: argparse.Namespace) -> int:
 
 
 def _dispatch_analyzers(args: argparse.Namespace) -> int:
+    from . import commands  # noqa: PLC0415
+
     return commands.command_analyzers_list(args)
 
 
 def _dispatch_baseline(args: argparse.Namespace) -> int:
+    from . import commands  # noqa: PLC0415
+
     if args.baseline_command == "update":
         return commands.command_baseline_update(args)
     return commands.command_baseline_diff(args)
 
 
 def _dispatch_runs(args: argparse.Namespace) -> int:
+    from . import commands  # noqa: PLC0415
+
     if args.runs_command == "list":
         return commands.command_runs_list(args)
     if args.runs_command == "show":
@@ -469,15 +486,35 @@ def _validate_args(args: argparse.Namespace) -> None:
         )
 
 
+def _drain_config_warnings() -> tuple[str, ...]:
+    from ._project import drain_config_warnings  # noqa: PLC0415
+
+    return drain_config_warnings()
+
+
+def _emit_usage_error(error: _UsageError, output_format: str) -> None:
+    from ._output import CliError, emit_error  # noqa: PLC0415
+
+    emit_error(
+        CliError(error.message, code=error.code, exit_code=error.exit_code),
+        output_format=output_format,
+    )
+
+
 def run_cli(argv: list[str]) -> int:
     parser = build_cli_parser()
     try:
         args = parser.parse_args(argv)
     except _UsageError as exc:
-        emit_error(exc, output_format=_requested_format(argv))
+        _emit_usage_error(exc, _requested_format(argv))
         return exc.exit_code
     except SystemExit as exc:
         return int(exc.code or 0)
+
+    # --help and --version exit inside parse_args, so the command tree, the
+    # output helpers, and the project support are imported only by the
+    # subcommand that needs them.
+    from ._output import CliError, emit_error  # noqa: PLC0415
 
     if _format_from_args(args) in _MACHINE_OUTPUT_FORMATS:
         _suppress_last_resort_logging()
@@ -485,7 +522,7 @@ def run_cli(argv: list[str]) -> int:
     try:
         _validate_args(args)
     except _UsageError as exc:
-        emit_error(exc, output_format=_format_from_args(args))
+        _emit_usage_error(exc, _format_from_args(args))
         return exc.exit_code
 
     handler = _handlers().get(args.command)
@@ -498,7 +535,7 @@ def run_cli(argv: list[str]) -> int:
     try:
         exit_code = int(handler(args) or EXIT_SUCCESS)
     except CliError as exc:
-        warnings = drain_config_warnings()
+        warnings = _drain_config_warnings()
         if warnings and not _quiet_from_args(args):
             if _format_from_args(args) in _MACHINE_OUTPUT_FORMATS:
                 exc.details.setdefault("warnings", list(warnings))
@@ -510,12 +547,12 @@ def run_cli(argv: list[str]) -> int:
     except BrokenPipeError:
         # A consumer such as `head` closed the pipe. That is not an internal
         # error; exit like the tools this output is piped into.
-        drain_config_warnings()
+        _drain_config_warnings()
         with contextlib.suppress(OSError):
             sys.stdout.close()
         return 141
     except KeyboardInterrupt:
-        drain_config_warnings()
+        _drain_config_warnings()
         sys.stderr.write("sattlint: interrupted\n")
         return 130
     except Exception as exc:  # noqa: BLE001 - CLI boundary reports a stable error envelope
@@ -525,10 +562,10 @@ def run_cli(argv: list[str]) -> int:
             exit_code=3,
             details={"type": type(exc).__name__},
         )
-        drain_config_warnings()
+        _drain_config_warnings()
         emit_error(error, output_format=_format_from_args(args))
         return 3
-    warnings = drain_config_warnings()
+    warnings = _drain_config_warnings()
     if warnings and not _quiet_from_args(args) and _format_from_args(args) not in _MACHINE_OUTPUT_FORMATS:
         for warning in warnings:
             sys.stderr.write(f"{sanitize_terminal_text(warning)}\n")

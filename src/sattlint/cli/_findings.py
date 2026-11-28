@@ -8,7 +8,6 @@ import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 
-from ..analyzers.catalog import canonicalize_analyzer_keys, get_default_analyzer_catalog
 from ..application.findings import (
     AnalysisFinding,
     Severity,
@@ -28,6 +27,8 @@ _SEVERITY_ORDER: tuple[Severity, ...] = ("error", "warning", "info")
 
 def analyzer_default_severity(analyzer_key: str) -> Severity:
     """The delivery default for an analyzer, or ``warning`` outside the catalog."""
+    from ..analyzers.catalog import get_default_analyzer_catalog  # noqa: PLC0415
+
     for metadata in get_default_analyzer_catalog().analyzers:
         if metadata.spec.key == analyzer_key:
             return metadata.delivery.severity
@@ -277,6 +278,8 @@ def _matches_module(module: str, patterns: tuple[str, ...], *, exact: bool) -> b
 
 
 def filter_findings(findings: Iterable[FlatFinding], filters: FindingFilters) -> list[FlatFinding]:
+    from ..analyzers.catalog import canonicalize_analyzer_keys  # noqa: PLC0415
+
     targets = {value.casefold() for value in filters.targets}
     analyzers = set(canonicalize_analyzer_keys(list(filters.analyzers)))
     kinds = {value.casefold() for value in filters.kinds}
