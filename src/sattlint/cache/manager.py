@@ -61,6 +61,8 @@ class CacheManager:
         for path in ast_cache_dir.glob("*.pickle"):
             if cache_module._remove_file(path):
                 ast_payload_entries += 1
+        for path in ast_cache_dir.glob("*.tmp"):
+            cache_module._remove_file(path)
         for path in ast_cache_dir.glob("*.manifest.json"):
             if cache_module._remove_file(path):
                 ast_manifest_entries += 1

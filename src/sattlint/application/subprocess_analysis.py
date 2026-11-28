@@ -186,6 +186,36 @@ class _PartialChildFailures:
     failed_targets: int
 
 
+def _read_stderr_failures(lines: Sequence[str]) -> tuple[TargetLoadFailure, ...] | None:
+    """Read per-target failures from a child error envelope on stderr."""
+    text = "\n".join(lines)
+    start = text.rfind("\n{")
+    candidate = text[start + 1 :] if start >= 0 else text if text.startswith("{") else ""
+    if not candidate.strip():
+        return None
+    try:
+        payload: object = json.loads(candidate)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, Mapping):
+        return None
+    mapping = cast(Mapping[str, object], payload)
+    if mapping.get("command") != "error":
+        return None
+    error = mapping.get("error")
+    if not isinstance(error, Mapping):
+        return None
+    details = cast(Mapping[str, object], error).get("details")
+    if not isinstance(details, Mapping):
+        return None
+    failures = tuple(
+        TargetLoadFailure(target_name=str(name), message=str(message))
+        for name, message in cast(Mapping[object, object], details).items()
+        if isinstance(message, str)
+    )
+    return failures or None
+
+
 def _read_partial_failures(output_path: Path) -> _PartialChildFailures | None:
     """Read the per-target failures a partial child run wrote.
 
@@ -328,6 +358,13 @@ def run_checks_result_in_subprocess(
                 output_lines=tuple(lines),
                 failures=partial_failures.failures,
                 failed_target_count=partial_failures.failed_targets,
+            )
+        stderr_failures = _read_stderr_failures(lines)
+        if stderr_failures is not None:
+            return ChecksRunResult(
+                output_lines=tuple(lines),
+                failures=stderr_failures,
+                failed_target_count=len(stderr_failures),
             )
         return ChecksRunResult(
             output_lines=tuple(lines),

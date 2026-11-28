@@ -80,7 +80,6 @@ def test_builtin_progstationdata_fields_are_addressable() -> None:
 
 
 def test_builtin_progstationdata_nested_field_addressable() -> None:
-    pass
     progstation_data = Variable(name="ProgStationData", datatype="ProgStationData")
     result = Variable(name="Result", datatype=ScalarDatatype.INTEGER)
 

@@ -735,6 +735,21 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   prunes the analyzer report cache it would never read.
 - A skipped run record explains a missing `latest` only when it belongs to the
   queried project, and its message reads as complete sentences.
+- A missing optional root or ICF directory no longer disables the AST and
+  report caches. Only existing paths enter the manifest, and the cache key
+  records whether each configured root exists, so creating or removing one
+  still invalidates the entry.
+- A load session's proven-target skip set applies only when the loader
+  resolves the same roots, so a second configuration with the same target
+  names cannot make its targets vanish.
+- Target discovery follows the parser's root order and drops a later root
+  whose directory name is already present, so it no longer lists a target
+  the loader can never resolve.
+- A child analysis that fails every target keeps the per-target failures and
+  their count from its error envelope instead of reporting one synthetic
+  `analysis` failure.
+- Abandoned cache temporary files are removed during cleanup, and an empty
+  manifest is a cache miss instead of an entry that can never go stale.
 
 ## [2026.11.4] - 2026-11-12
 

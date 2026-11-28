@@ -338,7 +338,7 @@ def _load_manifest_payload(path: Path, *, cache_key: str) -> CacheManifest | Non
 
 
 def _validate_manifest(files: object) -> bool:
-    if not isinstance(files, dict):
+    if not isinstance(files, dict) or not files:
         return False
     for path_str, entry in cast(dict[object, object], files).items():
         if not isinstance(path_str, str):
@@ -771,7 +771,25 @@ def compute_cache_key(cfg: Mapping[str, object], *, analysis_target: str | None 
             payload[key] = str(raw_value or "").strip().casefold()
         else:
             payload[key] = _canonical_cache_value(raw_value)
+    payload["root_state"] = _root_state_fingerprint(cfg)
     return _cache_key_digest(payload)
+
+
+def _root_state_fingerprint(cfg: Mapping[str, object]) -> list[list[object]]:
+    """Whether each configured root exists, so a missing root can be cached."""
+    entries: list[list[object]] = []
+    raw_dirs: list[object] = [cfg.get("program_dir"), cfg.get("ABB_lib_dir"), cfg.get("icf_dir")]
+    other_dirs = cfg.get("other_lib_dirs")
+    if isinstance(other_dirs, (list, tuple, set, frozenset)):
+        raw_dirs.extend(cast(Iterable[object], other_dirs))
+    seen: set[str] = set()
+    for raw_dir in raw_dirs:
+        text = _canonical_cache_path(raw_dir)
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        entries.append([text, Path(text).expanduser().is_dir()])
+    return entries
 
 
 def compute_analysis_report_cache_key(

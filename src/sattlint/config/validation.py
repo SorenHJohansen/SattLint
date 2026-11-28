@@ -479,6 +479,30 @@ def _analysis_validation_errors(analysis: ConfigObjectMap) -> list[ConfigValidat
     return errors
 
 
+def _ordered_target_roots(dirs: list[Path]) -> list[Path]:
+    """Discovery roots in loader order, dropping a root shadowed by name."""
+    ordered: list[Path] = []
+    seen_paths: set[str] = set()
+    seen_names: set[str] = set()
+    for directory in dirs:
+        try:
+            resolved = directory.resolve()
+        except (OSError, RuntimeError):
+            resolved = directory
+        path_key = os.path.normcase(os.path.realpath(str(resolved)))
+        if path_key in seen_paths:
+            continue
+        name = resolved.name
+        if name:
+            name_key = parser_api.UnitIdentity.of(name).key
+            if name_key in seen_names:
+                continue
+            seen_names.add(name_key)
+        seen_paths.add(path_key)
+        ordered.append(directory)
+    return ordered
+
+
 def target_exists(target: str, cfg: ConfigDict | ConfigOverrideDict) -> bool:
     # A target is a bare unit name. Reject anything that would leave the
     # directory being probed, since the lookup builds a path from the name.
@@ -486,15 +510,17 @@ def target_exists(target: str, cfg: ConfigDict | ConfigOverrideDict) -> bool:
         return False
 
     other_lib_dirs = _object_list(cfg.get("other_lib_dirs", []))
-    dirs = [
-        Path(str(raw_path))
-        for raw_path in (
-            cfg.get("program_dir", ""),
-            cfg.get("ABB_lib_dir", ""),
-            *other_lib_dirs,
-        )
-        if str(raw_path).strip()
-    ]
+    dirs = _ordered_target_roots(
+        [
+            Path(str(raw_path)).expanduser()
+            for raw_path in (
+                cfg.get("program_dir", ""),
+                *other_lib_dirs,
+                cfg.get("ABB_lib_dir", ""),
+            )
+            if str(raw_path).strip()
+        ]
+    )
 
     # The parser owns the mode and the candidate extensions. Code discovery is
     # case-insensitive under the language name table, but the parser's companion

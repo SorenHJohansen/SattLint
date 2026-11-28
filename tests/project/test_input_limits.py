@@ -21,7 +21,12 @@ from sattlint.config.analysis import (
 from sattlint.config.types import ConfigDict
 from sattlint.config.validation import validate_config
 from sattlint.models.project_graph import ProjectGraph
-from sattlint.project.loading import _enforce_input_limits, iter_loaded_projects, load_project
+from sattlint.project.loading import (
+    _enforce_input_limits,
+    cache_manifest_files,
+    iter_loaded_projects,
+    load_project,
+)
 from sattlint.project.support import cache_key_for_target, require_analyzed_targets
 
 _LIMIT_KEYS = ("source_byte_limit", "icf_byte_limit", "project_byte_limit")
@@ -312,3 +317,26 @@ def test_distinct_files_in_separate_roots_still_sum(tmp_path: Path) -> None:
         _enforce_input_limits(cfg, target_name="One", target_names=["One", "Two"])
 
     assert "954" in str(excinfo.value)
+
+
+def test_missing_optional_root_is_omitted_from_the_manifest_and_changes_the_key(
+    tmp_path: Path,
+) -> None:
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    icf_dir = tmp_path / "icf"
+    cfg = _config(programs, mode="official")
+    cfg["icf_dir"] = str(icf_dir)
+
+    files = cache_manifest_files(
+        cfg,
+        ProjectGraph(),
+        find_dependency_path_fn=lambda _name: None,
+        resolve_graphics_companion_path_fn=lambda *_args, **_kwargs: None,
+    )
+
+    assert icf_dir not in files
+    before = compute_cache_key(cfg, analysis_target="Unit")
+    icf_dir.mkdir()
+    after = compute_cache_key(cfg, analysis_target="Unit")
+    assert before != after

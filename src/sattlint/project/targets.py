@@ -8,6 +8,7 @@ because the project file does not declare it. The scan is used by
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -44,17 +45,48 @@ def _load_mode(cfg: ConfigDict) -> LoadMode:
     return LoadMode.DRAFT if mode == "draft" else LoadMode.OFFICIAL
 
 
+def _ordered_roots(roots: list[tuple[Path, str]]) -> tuple[tuple[Path, str], ...]:
+    """Configured roots in the parser's lookup order, with shadowed roots dropped.
+
+    The parser keeps one library per directory name, so a later root with the
+    same name contributes nothing. Discovery must not list a target the loader
+    can never resolve.
+    """
+    ordered: list[tuple[Path, str]] = []
+    seen_paths: set[str] = set()
+    seen_names: set[str] = set()
+    for root, kind in roots:
+        try:
+            resolved = root.resolve()
+        except (OSError, RuntimeError):
+            resolved = root
+        path_key = os.path.normcase(os.path.realpath(str(resolved)))
+        if path_key in seen_paths:
+            continue
+        name = resolved.name
+        if name:
+            name_key = unit_key(name)
+            if name_key in seen_names:
+                continue
+            seen_names.add(name_key)
+        seen_paths.add(path_key)
+        ordered.append((root, kind))
+    return tuple(ordered)
+
+
 def _configured_roots(cfg: ConfigDict) -> tuple[tuple[Path, str], ...]:
     roots: list[tuple[Path, str]] = []
-    for key, kind in (("program_dir", "program"), ("ABB_lib_dir", "library")):
-        raw = str(cfg.get(key, "") or "").strip()
-        if raw:
-            roots.append((Path(raw).expanduser(), kind))
+    raw_program = str(cfg.get("program_dir", "") or "").strip()
+    if raw_program:
+        roots.append((Path(raw_program).expanduser(), "program"))
     for raw in cfg.get("other_lib_dirs") or ():
         text = str(raw).strip()
         if text:
             roots.append((Path(text).expanduser(), "library"))
-    return tuple(roots)
+    raw_abb = str(cfg.get("ABB_lib_dir", "") or "").strip()
+    if raw_abb:
+        roots.append((Path(raw_abb).expanduser(), "library"))
+    return _ordered_roots(roots)
 
 
 def _files_by_name(root: Path, suffixes: tuple[str, ...]) -> dict[str, list[Path]]:

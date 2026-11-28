@@ -254,7 +254,6 @@ def test_analysis_loading_cache_manifest_files_adds_companions_and_dependency_ma
         Path("programs/TargetA.g"),
         Path("programs/TargetA.z"),
         Path("libraries/TargetB.z"),
-        Path("programs"),
     }
 
 

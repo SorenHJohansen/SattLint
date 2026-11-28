@@ -85,3 +85,16 @@ def test_scan_warns_about_a_duplicate_name_in_one_root(tmp_path: Path) -> None:
     scan = scan_project_targets(_config(programs, mode="draft"))
 
     assert any("Duplicate target" in warning for warning in scan.warnings)
+
+
+def test_shadowed_library_root_is_not_searched(tmp_path: Path) -> None:
+    first = tmp_path / "first" / "libs"
+    second = tmp_path / "second" / "libs"
+    first.mkdir(parents=True)
+    second.mkdir(parents=True)
+    _write(second, "Hidden")
+
+    scan = scan_project_targets(_config(first, ABB_lib_dir=str(second), analyzed_programs_and_libraries=["Hidden"]))
+
+    assert [target.name for target in scan.targets] == []
+    assert any("Hidden" in error for error in scan.errors)

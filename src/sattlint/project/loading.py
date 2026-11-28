@@ -280,13 +280,17 @@ def _active_session_lookup(binding: object) -> ProjectLookup | None:
     return None
 
 
-def _skip_keys_for(targets: Sequence[str]) -> frozenset[str]:
-    """Targets an enclosing session already produced, matched to this target list."""
+def _skip_keys_for(cfg: ConfigDict, targets: Sequence[str]) -> frozenset[str]:
+    """Targets an enclosing session already produced for this configuration."""
+    binding = _session_binding_for(cfg)
+    if binding is None:
+        return frozenset()
+    discovery_key = _session_discovery_key(binding)
     target_names = tuple(targets)
     for session in reversed(tuple(_LOAD_SESSIONS)):
         if session.thread_id != get_ident():
             continue
-        if session.targets == target_names:
+        if session.discovery_key == discovery_key and session.targets == target_names:
             return session.skip_keys
     return frozenset()
 
@@ -398,7 +402,7 @@ def iter_loaded_projects(
     target_names = require_analyzed_targets_fn(cfg)
     # A caller that already proved some targets current published them in its
     # enclosing session; those targets must not be loaded or converted here.
-    skip_keys = _skip_keys_for(target_names)
+    skip_keys = _skip_keys_for(cfg, target_names)
     target_total = len(target_names)
     with parser_discovery_session(cfg, targets=target_names):
         for target_index, target_name in enumerate(target_names, start=1):
@@ -567,7 +571,10 @@ def cache_manifest_files(
     # neither the loaded source list nor a dependency sidecar, but it does
     # change the directory entry. Record the roots so a library report goes
     # stale when a new program starts using it.
-    manifest_files.update(_configured_search_roots(cfg))
+    # A configured root that does not exist has no entry to snapshot. Its
+    # existence is part of the cache key, so creating it later still
+    # invalidates the entry instead of leaving the cache unusable.
+    manifest_files.update(root for root in _configured_search_roots(cfg) if root.is_dir())
 
     # ICF inputs participate in analysis-input tracking so ICF analysis
     # results go stale when configured ICF files change. The directory itself
@@ -577,9 +584,10 @@ def cache_manifest_files(
         return manifest_files
     icf_dir, icf_files = configured_icf_files(cfg)
     manifest_files.update(icf_files)
-    if icf_dir is not None:
-        # A missing directory is recorded too: creating it later must
-        # invalidate the entry, and a stat of a missing path fails validation.
+    if icf_dir is not None and icf_dir.is_dir():
+        # The directory entry is part of the manifest, so a newly added ICF
+        # file invalidates the entry. A missing directory is tracked by the
+        # cache key's root-state fingerprint instead.
         manifest_files.add(icf_dir)
 
     return manifest_files

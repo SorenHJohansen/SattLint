@@ -185,3 +185,21 @@ def test_target_classification_uses_the_session_discovery_index(tmp_path: Path) 
         # though no graph was built.
         assert loading_module.target_is_library_by_name(cfg, "TargetA") is True
         assert loading_module.target_is_library_by_name(cfg, "Missing") is None
+
+
+def test_skip_set_does_not_apply_to_a_different_discovery_root(tmp_path: Path) -> None:
+    root_a = tmp_path / "a"
+    root_b = tmp_path / "b"
+    _write_project(root_a, ("TargetA",))
+    _write_project(root_b, ("TargetA",))
+    cfg_a = _config(root_a, ("TargetA",))
+    cfg_b = _config(root_b, ("TargetA",))
+
+    with loading_module.parser_discovery_session(
+        cfg_a,
+        targets=("TargetA",),
+        skip_targets=("TargetA",),
+    ):
+        loaded = list(_iter(cfg_b))
+
+    assert [name for name, _bp, _graph in loaded] == ["TargetA"]

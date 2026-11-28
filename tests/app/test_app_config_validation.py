@@ -23,13 +23,6 @@ from sattlint.config.defaults import (
 from sattlint.config.types import ConfigDict, ConfigOverrideDict
 
 
-@pytest.fixture
-def noop_screen(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SATTLINT_UI", "classic")
-    monkeypatch.setattr(startup_module, "clear_screen", lambda: None)
-    monkeypatch.setattr(startup_module, "pause", lambda: None)
-
-
 def test_validate_config_reports_key_mode_analysis_and_documentation_errors():
     result = config_module.validate_config(
         cast(

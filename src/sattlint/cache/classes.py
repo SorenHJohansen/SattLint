@@ -133,6 +133,9 @@ class ASTCache:
             if cache_module._remove_file(manifest_path):
                 removed_manifests += 1
 
+        for temp_path in self.cache_dir.glob("*.tmp"):
+            cache_module._remove_file(temp_path)
+
         return cache_module.CachePruneResult(
             ast_payload_entries=removed_payloads,
             ast_manifest_entries=removed_manifests,
@@ -169,6 +172,9 @@ class ASTCache:
                 continue
             if cache_module._remove_file(manifest_path):
                 removed_manifests += 1
+
+        for temp_path in self.cache_dir.glob("*.tmp"):
+            cache_module._remove_file(temp_path)
 
         return cache_module.CachePruneResult(
             ast_payload_entries=removed_payloads,
@@ -308,6 +314,8 @@ class AnalysisReportCache:
                 continue
             if cache_module._remove_file(path):
                 removed += 1
+        for temp_path in self.cache_dir.glob("*.tmp"):
+            cache_module._remove_file(temp_path)
         return removed
 
     def drain_startup_pruned_entries(self) -> int:

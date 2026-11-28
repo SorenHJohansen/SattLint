@@ -580,3 +580,33 @@ def test_subprocess_run_never_imports_a_shadowing_project_module(
     assert marker.exists() is False
     assert result.failures == ()
     assert result.run_id is not None
+
+
+def test_child_error_envelope_on_stderr_keeps_per_target_failures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    error_envelope = {
+        "schema_version": 1,
+        "command": "error",
+        "error": {
+            "code": "target_load_failed",
+            "message": "Analysis stopped because 2 target(s) could not be loaded.",
+            "details": {"Bad": "Could not read Bad.s", "Broken": "Broken: failed to parse"},
+        },
+    }
+
+    def command(*, output_path: Path, **_kwargs: object) -> list[str]:
+        script = f"import json, sys\nsys.stderr.write(json.dumps({error_envelope!r}) + '\\n')\nraise SystemExit(2)\n"
+        return [sys.executable, "-c", script]
+
+    monkeypatch.setattr(subprocess_analysis_module, "_analyze_command", command)
+
+    result = run_checks_result_in_subprocess(
+        _analysis_cfg(),
+        ["comment-code"],
+        project_path=str(tmp_path / "project.slproj"),
+    )
+
+    assert result.total_failed_targets == 2
+    assert [failure.target_name for failure in result.failures] == ["Bad", "Broken"]
