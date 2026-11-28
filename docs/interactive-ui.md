@@ -98,8 +98,6 @@ The Results view lists stored runs, newest first.
 - Modules that own findings are marked.
 - Module-parameter findings are separated from local-variable findings.
 - Selecting a module shows its findings without collapsing the tree.
-- A finding can be acknowledged for the selected run; acknowledged findings are
-  dimmed and marked.
 - **Delete run** removes the selected run and its sidecars.
 
 Findings use the human-readable labels, sites, explanations, and suggestions from

@@ -167,9 +167,7 @@ Each run has:
 
 - `<run-id>.json`: the full run record;
 - `<run-id>.summary`: a small sidecar that lets the results view list runs
-  without loading every finding;
-- `<run-id>.acknowledged`: the finding keys acknowledged for that run, when any
-  exist.
+  without loading every finding.
 
 `sattlint runs list` lists stored runs with their status and counts, and
 `sattlint runs show` shows one run's analyzers and failure detail. Both read the
@@ -271,22 +269,20 @@ schema version is unchanged.
 
 `run_history.enabled` controls whether runs are saved, including failed runs.
 `run_history.limit` controls how many recent readable runs remain. Pruning
-removes the oldest readable runs and their summary and acknowledgement
-sidecars, and leaves records this build cannot load in place so a downgrade
-cannot delete newer history. A negative limit disables pruning; zero keeps no
-readable runs.
+removes the oldest readable runs and their summary sidecars, and leaves records
+this build cannot load in place so a downgrade cannot delete newer history. A
+negative limit disables pruning; zero keeps no readable runs.
 
 `sattlint runs prune` is a separate maintenance command. Without options it
 removes only records this build cannot load, together with their sidecars.
 `--keep N` also deletes readable records older than the newest N, and only then:
 a plain prune never deletes a record it can read.
 
-### Acknowledgements
+### Accepted findings
 
-The results view can mark a finding as acknowledged for the selected run. The
-acknowledgement is stored by a stable finding key, not by row index, so it
-survives re-rendering. A missing or unreadable acknowledgement sidecar means the
-run has no acknowledgements and never blocks opening the run.
+Accepted findings live in the checked-in baseline next to the project file.
+The baseline is the durable, reviewable record, and `baseline update` rewrites
+it. See [Baseline](cli.md#sattlint-baseline) for the commands.
 
 ### Corruption handling
 
@@ -328,10 +324,6 @@ Stale entries describe findings that no longer occur. They are advisory: they
 never fail a run, and `baseline update` prunes them. A missing baseline is an
 error for `analyze --baseline`, so CI cannot pass by accident when the file is
 absent.
-
-The per-run acknowledged state described above stays in place until the cleanup
-package replaces or removes it. The baseline is the durable, reviewable record
-of accepted findings.
 
 ## Profiling output
 

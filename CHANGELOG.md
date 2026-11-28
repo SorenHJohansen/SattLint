@@ -114,9 +114,9 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   export SARIF 2.1.0 for code scanning. Severity maps to SARIF levels, the rule
   ID is the finding rule or analyzer plus kind, and a finding without a location
   stays a document-level result instead of receiving a fake position.
-- `findings --kind` and `--rule` accept documented finding labels as well as
-  kind keys and run rule IDs, and reject an unknown value with exit `2`. Text
-  finding lines name the target, and `--group-by target` groups by it.
+- `findings --kind` accepts documented finding labels as well as kind keys,
+  and rejects an unknown value with exit `2`. Text finding lines name the
+  target, and `--group-by target` groups by it.
 - A benchmark harness under `bench/` generates deterministic projects at run
   time and measures cold, warm, and `--no-cache` analysis. CI gates on
   warm-over-cold, 200-over-50, and per-line ratios; a nightly self-hosted job
@@ -165,6 +165,26 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 - The documentation adds an adoption page with a runnable CI workflow, SARIF
   upload, baseline, and Change Review artifacts, plus the new project commands
   in the getting started path and feature guide.
+
+### Removed
+
+- `findings --rule` is gone. No analyzer sets a rule identifier, so the flag
+  advertised a filter that could only repeat `--kind`; `--kind` still accepts a
+  kind key or its documented label and still rejects an unknown value with exit
+  code 2.
+- `analyzers list` publishes only behavior-backed fields: key, name,
+  description, category, and default severity. Acceptance-test paths, fixture
+  paths, implementation buckets, artifact dependencies, delivery scope labels,
+  enablement and the baseline and incremental capability flags are gone, and
+  the internal delivery templates that carried them are deleted.
+- The per-run acknowledgement sidecar and its Results view controls are
+  removed. Accepted findings belong in the checked-in baseline.
+- The corpus differential helper and its test are removed. Baseline diff and
+  headless Change Review cover run comparison.
+- Unreferenced modules are deleted: the repository-path helper and a redundant
+  UI re-export module that only repeated the package surface. The variable-usage
+  reporting helpers that only tests imported move into the test helpers, so the
+  package no longer contains a module that only tests import.
 
 ### Fixed
 

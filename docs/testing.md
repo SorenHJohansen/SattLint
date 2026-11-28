@@ -58,7 +58,7 @@ Markers are strict: an unregistered marker is a configuration error.
 | `tests/cache/` | Cache keys, integrity, resilience, payload classes. |
 | `tests/change_review/` | Semantic diff, normalization, review generation. |
 | `tests/core/` | Semantic snapshot, symbol table, type graph, call signatures, syntax, profiling, origin matching. |
-| `tests/corpus/` | Corpus manifests, differential reporting, crash sweeps, production imports. |
+| `tests/corpus/` | Corpus manifests, crash sweeps, production imports. |
 | `tests/graphics/` | Graphics companion paths, PictureDisplay assets and runtime. |
 | `tests/models/` | Issue model records. |
 | `tests/project/` | Project I/O, parser adapter, graph invariants, migration, string capacities, failure state. |

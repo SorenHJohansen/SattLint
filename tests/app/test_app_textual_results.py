@@ -13,7 +13,6 @@ from sattlint.runs import (
     RunModuleRecord,
     RunRecord,
     RunTargetRecord,
-    finding_acknowledgement_key,
 )
 from sattlint.ui import _app_textual_results as results_module
 from sattlint.ui import _app_textual_settings as settings_module
@@ -228,9 +227,9 @@ def test_datatype_field_findings_show_each_field_and_omit_completed_status() -> 
     report = results_module._module_findings_report(tree.root.children[0].children[0].data, show_empty_analyzers=False)
     report = report.plain
     assert report.startswith("Variable issues\nUnused datatype field (3)")
-    assert "  DeliveryFail\n" in report
-    assert "  NotEmpty\n" in report
-    assert "  PrepareMix\n  Acknowledge" in report
+    assert "  DeliveryFail" in report
+    assert "  NotEmpty" in report
+    assert "  PrepareMix" in report
     assert "datatype 'MixStepTextType'" not in report
 
 
@@ -290,8 +289,8 @@ def test_module_navigation_shows_only_invoked_type_and_keeps_its_findings() -> N
     assert len(tree.root.children[0].children) == 1
     inline = start_master
     report = results_module._module_findings_report(inline.data, show_empty_analyzers=False)
-    assert "  a\n" in report
-    assert "  b\n" in report
+    assert "  a" in report.plain.splitlines()
+    assert "  b" in report.plain.splitlines()
 
     legacy = replace(record, targets=(replace(target, module=None),))
     results_module._populate_module_navigation(tree, legacy)
@@ -510,7 +509,6 @@ def test_results_tree_announces_shown_results_only_when_the_run_changes(
         return results_module._ModuleNavigation()
 
     monkeypatch.setattr(results_module, "_populate_module_navigation", record_populated)
-    monkeypatch.setattr(results_module, "load_run_acknowledgements", lambda _run_id: frozenset())
     announcement = "Select a module to inspect its findings."
 
     results_module._render_results_tree(app_instance, _run_record("r1"))
@@ -722,36 +720,6 @@ def test_results_tree_accents_nodes_that_own_findings() -> None:
     assert intermediate.label.style == "bold #674600"
 
 
-def test_results_tree_marks_a_module_green_when_all_its_findings_are_acknowledged() -> None:
-    record = _record()
-    finding = record.targets[0].analyzers[0].findings[0]
-    key = finding_acknowledgement_key(target_name="Root", analyzer_key="variables", finding=finding)
-    tree = results_module._new_results_tree()
-
-    navigation = results_module._populate_module_navigation(tree, record, acknowledged=frozenset({key}))
-
-    module_key = ("root", "inlinelager", "l1")
-    assert navigation.nodes[module_key].label.style == "bold #1b7f3a"
-    assert navigation.nodes[("root",)].label.style == ""
-
-
-def test_refresh_results_module_colors_recolors_after_acknowledgement() -> None:
-    record = _record()
-    finding = record.targets[0].analyzers[0].findings[0]
-    key = finding_acknowledgement_key(target_name="Root", analyzer_key="variables", finding=finding)
-    tree = results_module._new_results_tree()
-    navigation = results_module._populate_module_navigation(tree, record)
-    app = SimpleNamespace(_results_navigation=navigation, _selected_run_record=record)
-
-    results_module._refresh_results_module_colors(app, frozenset({key}))
-
-    assert navigation.nodes[("root", "inlinelager", "l1")].label.style == "bold #1b7f3a"
-
-    results_module._refresh_results_module_colors(app, frozenset())
-
-    assert navigation.nodes[("root", "inlinelager", "l1")].label.style == "bold #674600"
-
-
 def test_results_tree_disallows_expanding_childless_nodes() -> None:
     tree = results_module._new_results_tree()
     results_module._populate_module_navigation(tree, _record())
@@ -842,73 +810,3 @@ def test_finding_role_without_recorded_data_has_no_group() -> None:
     )
 
     assert results_module._finding_declaration_role(finding) is None
-
-
-def test_acknowledged_finding_is_marked_without_changing_counts() -> None:
-    finding = AnalysisFinding(
-        kind="unused",
-        message="declaration",
-        module_path=("Root",),
-        data={"context": "Param", "declaration_role": "moduleparameter"},
-    )
-    target = RunTargetRecord(
-        target_name="Root",
-        analyzers=(
-            RunAnalyzerRecord(key="variables", name="Variable issues", status="completed", findings=(finding,)),
-        ),
-    )
-    selection = results_module._ModuleSelection(target, ("Root",), {})
-    key = finding_acknowledgement_key(
-        target_name="Root",
-        analyzer_key="variables",
-        finding=finding,
-        declaration_role="moduleparameter",
-    )
-
-    report, keys = results_module._build_module_findings_report(
-        selection,
-        show_empty_analyzers=False,
-        acknowledged=frozenset({key}),
-    )
-
-    assert keys == (key,)
-    assert "Unused module parameter (1)" in report.plain
-    assert "\u2713 Param" in report.plain
-    assert any(span.style == "dim bold" for span in report.spans)
-
-
-def test_toggle_results_acknowledgement_updates_state_and_persists(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    messages: list[str] = []
-    saved: list[tuple[str, frozenset[str]]] = []
-    selections: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        results_module,
-        "save_run_acknowledgements",
-        lambda run_id, keys: saved.append((run_id, keys)) or True,
-    )
-    app_instance = SimpleNamespace(
-        _results_tree_run_id="r1",
-        _results_acknowledged=frozenset(),
-        _selected_results_module=SimpleNamespace(),
-        _results_findings_widget=SimpleNamespace(
-            set_acknowledged=lambda acknowledged, *, run_id: selections.append(
-                {"acknowledged": acknowledged, "run_id": run_id}
-            )
-        ),
-    )
-    app_instance._write_output = lambda text: messages.append(str(text))
-
-    results_module._toggle_results_acknowledgement(app_instance, "r1", "key")
-
-    assert app_instance._results_acknowledged == frozenset({"key"})
-    assert saved == [("r1", frozenset({"key"}))]
-    assert selections[-1]["acknowledged"] == frozenset({"key"})
-    assert messages == ["Acknowledged finding."]
-
-    results_module._toggle_results_acknowledgement(app_instance, "r1", "key")
-
-    assert app_instance._results_acknowledged == frozenset()
-    assert saved[-1] == ("r1", frozenset())
-    assert messages[-1] == "Acknowledgement cleared."

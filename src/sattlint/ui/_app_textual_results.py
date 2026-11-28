@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -23,11 +22,8 @@ from ..runs import (
     RunSummary,
     RunTargetRecord,
     delete_run,
-    finding_acknowledgement_key,
     list_runs,
     load_run,
-    load_run_acknowledgements,
-    save_run_acknowledgements,
 )
 from ..utils.terminal_text import sanitize_terminal_label
 from ._app_textual_shared import (
@@ -109,12 +105,9 @@ class _ModuleSelection:
 
 @dataclass(slots=True)
 class _ModuleNavigation:
-    """The module tree nodes and the state needed to recolor them."""
+    """The first module selection to reveal after a tree render."""
 
     first_selection: _ModuleSelection | None = None
-    nodes: dict[tuple[str, ...], Any] = field(default_factory=dict)
-    labels: dict[tuple[str, ...], str] = field(default_factory=dict)
-    finding_paths: set[tuple[str, ...]] = field(default_factory=set)
 
 
 def _format_run_timestamp(iso_text: str) -> str:
@@ -192,7 +185,7 @@ def _finding_group_label(kind: str, role: str | None) -> str:
     return f"{kind_human_label(kind)} — {role_label}"
 
 
-def _module_node_label(label: str, *, has_findings: bool, fully_acknowledged: bool = False) -> Text:
+def _module_node_label(label: str, *, has_findings: bool) -> Text:
     """A markup-free tree label for a target or module.
 
     The content is sanitized so a control character in a module name cannot
@@ -200,8 +193,6 @@ def _module_node_label(label: str, *, has_findings: bool, fully_acknowledged: bo
     bracketed text as Rich markup.
     """
     content = sanitize_terminal_label(label)
-    if fully_acknowledged:
-        return Text(content, style="bold #1b7f3a")
     return Text(content, style="bold #674600") if has_findings else Text(content)
 
 
@@ -407,8 +398,6 @@ def _add_module_children(
     finding_paths: set[tuple[str, ...]],
     finding_prefixes: set[tuple[str, ...]],
     aliases: dict[str, tuple[str, ...]],
-    fully_acknowledged: set[tuple[str, ...]],
-    navigation: _ModuleNavigation,
 ) -> None:
     for child in children:
         child_path = (*path, child.name)
@@ -438,11 +427,9 @@ def _add_module_children(
             _module_node_label(
                 label,
                 has_findings=child_key in finding_paths,
-                fully_acknowledged=child_key in fully_acknowledged,
             ),
             data=_ModuleSelection(target, child_path, aliases),
         )
-        _record_navigation_node(navigation, child_key, label, child_node)
         for merged_path in merged_paths:
             branches[tuple(part.casefold() for part in merged_path)] = child_node
         _add_module_children(
@@ -454,8 +441,6 @@ def _add_module_children(
             finding_paths,
             finding_prefixes,
             aliases,
-            fully_acknowledged,
-            navigation,
         )
 
 
@@ -495,54 +480,13 @@ def _target_root_name(target: RunTargetRecord) -> str:
     )
 
 
-def _fully_acknowledged_paths(record: RunRecord, acknowledged: frozenset[str]) -> set[tuple[str, ...]]:
-    """Normalized module paths whose displayed findings are all acknowledged."""
-    fully_acknowledged: set[tuple[str, ...]] = set()
-    for target in _results_targets(record):
-        if not any(analyzer.findings for analyzer in target.analyzers):
-            continue
-        root_name = _target_root_name(target)
-        aliases = _module_path_aliases(target, root_name)
-        keys_by_path: dict[tuple[str, ...], list[str]] = {}
-        for analyzer in target.analyzers:
-            findings_by_path: dict[tuple[str, ...], list[AnalysisFinding]] = {}
-            for finding in analyzer.findings:
-                path = _normalized_finding_path(target, root_name, finding, analyzer, aliases)
-                findings_by_path.setdefault(path, []).append(finding)
-            for path, findings in findings_by_path.items():
-                groups = _finding_groups(
-                    RunAnalyzerRecord(
-                        key=analyzer.key,
-                        name=analyzer.name,
-                        status=analyzer.status,
-                        findings=findings,
-                    )
-                )
-                for _kind, declaration_role, items in groups:
-                    for finding, _occurrence_count in items:
-                        key = finding_acknowledgement_key(
-                            target_name=target.target_name,
-                            analyzer_key=analyzer.key,
-                            finding=finding,
-                            declaration_role=declaration_role,
-                        )
-                        keys_by_path.setdefault(path, []).append(key)
-        for path, keys in keys_by_path.items():
-            if keys and all(key in acknowledged for key in keys):
-                fully_acknowledged.add(tuple(part.casefold() for part in path))
-    return fully_acknowledged
-
-
 def _populate_module_navigation(
     tree: Any,
     record: RunRecord,
-    *,
-    acknowledged: frozenset[str] = frozenset(),
 ) -> _ModuleNavigation:
     tree.reset("", data=None)
     tree.show_root = False
     navigation = _ModuleNavigation()
-    fully_acknowledged = _fully_acknowledged_paths(record, acknowledged)
     for target in _results_targets(record):
         if not any(analyzer.findings for analyzer in target.analyzers):
             continue
@@ -564,18 +508,15 @@ def _populate_module_navigation(
             for analyzer in target.analyzers
             for finding in analyzer.findings
         }
-        navigation.finding_paths.update(finding_paths)
         finding_prefixes = {path[:length] for path in finding_paths for length in range(1, len(path) + 1)}
         root_key = (root_name.casefold(),)
         root_node = tree.root.add(
             _module_node_label(
                 root_label,
                 has_findings=root_key in finding_paths,
-                fully_acknowledged=root_key in fully_acknowledged,
             ),
             data=selection,
         )
-        _record_navigation_node(navigation, root_key, root_label, root_node)
         branches = {root_key: root_node}
 
         if module is not None:
@@ -588,8 +529,6 @@ def _populate_module_navigation(
                 finding_paths,
                 finding_prefixes,
                 aliases,
-                fully_acknowledged,
-                navigation,
             )
         else:
             path_children: dict[tuple[str, ...], dict[str, str]] = {}
@@ -609,8 +548,6 @@ def _populate_module_navigation(
                 finding_paths,
                 finding_prefixes,
                 aliases,
-                fully_acknowledged,
-                navigation,
             )
         for analyzer in target.analyzers:
             for finding in analyzer.findings:
@@ -624,44 +561,14 @@ def _populate_module_navigation(
                             _module_node_label(
                                 prefix[-1],
                                 has_findings=key in finding_paths,
-                                fully_acknowledged=key in fully_acknowledged,
                             ),
                             data=_ModuleSelection(target, prefix, aliases),
                         )
                         branches[key] = node
-                        _record_navigation_node(navigation, key, prefix[-1], node)
     _mark_leaf_nodes(tree.root)
     _auto_expand_single_child_chains(tree.root)
     tree.root.expand()
     return navigation
-
-
-def _record_navigation_node(
-    navigation: _ModuleNavigation,
-    key: tuple[str, ...],
-    label: str,
-    node: Any,
-) -> None:
-    navigation.nodes[key] = node
-    navigation.labels[key] = label
-
-
-def _refresh_results_module_colors(self: Any, acknowledged: frozenset[str]) -> None:
-    """Recolor module nodes after an acknowledgement toggle."""
-    navigation = getattr(self, "_results_navigation", None)
-    record = getattr(self, "_selected_run_record", None)
-    if navigation is None or record is None:
-        return
-    fully_acknowledged = _fully_acknowledged_paths(record, acknowledged)
-    for key, node in navigation.nodes.items():
-        node.label = _module_node_label(
-            navigation.labels[key],
-            has_findings=key in navigation.finding_paths,
-            fully_acknowledged=key in fully_acknowledged,
-        )
-        refresh = getattr(node, "refresh", None)
-        if callable(refresh):
-            refresh()
 
 
 def _build_module_findings_report(
@@ -669,13 +576,11 @@ def _build_module_findings_report(
     *,
     show_empty_analyzers: bool,
     expanded_details: frozenset[int] = frozenset(),
-    acknowledged: frozenset[str] = frozenset(),
-) -> tuple[Text, tuple[str, ...]]:
+) -> Text:
     target = selection.target
     path = tuple(part.casefold() for part in selection.path)
     lines: list[Text] = []
     detail_index = 0
-    acknowledgement_keys: list[str] = []
     for analyzer in target.analyzers:
         matching = tuple(
             finding
@@ -708,22 +613,10 @@ def _build_module_findings_report(
             for finding_index, (finding, occurrence_count) in enumerate(items):
                 if finding_index:
                     lines.append(Text(""))
-                key = finding_acknowledgement_key(
-                    target_name=target.target_name,
-                    analyzer_key=analyzer.key,
-                    finding=finding,
-                    declaration_role=declaration_role,
-                )
-                acknowledgement_keys.append(key)
-                is_acknowledged = key in acknowledged
-                marker = "\u2713 " if is_acknowledged else ""
-                label_style = "dim bold" if is_acknowledged else "bold"
                 lines.append(
                     Text(
-                        sanitize_terminal_label(
-                            f"  {marker}{_finding_label(finding, occurrence_count=occurrence_count)}"
-                        ),
-                        style=label_style,
+                        sanitize_terminal_label(f"  {_finding_label(finding, occurrence_count=occurrence_count)}"),
+                        style="bold",
                     )
                 )
                 location = _finding_location(finding)
@@ -732,16 +625,9 @@ def _build_module_findings_report(
                 site = _site_label(finding)
                 if site:
                     lines.append(Text(sanitize_terminal_label(f"  {_readable_site(site)}"), style="#38545a"))
-                controls = Text("  ")
-                acknowledge_control = Text(
-                    "Unacknowledge" if is_acknowledged else "Acknowledge",
-                    style="dim underline #58787e" if is_acknowledged else "underline #001ba3",
-                )
-                acknowledge_control.stylize(Style(meta={"@click": f"toggle_ack({len(acknowledgement_keys) - 1})"}))
-                controls.append_text(acknowledge_control)
                 details = _finding_details(finding)
                 if details:
-                    controls.append_text(Text("  \u00b7  ", style="dim"))
+                    controls = Text("  ")
                     expanded = detail_index in expanded_details
                     details_control = Text(
                         "Hide details" if expanded else "Details",
@@ -749,12 +635,11 @@ def _build_module_findings_report(
                     )
                     details_control.stylize(Style(meta={"@click": f"toggle_details({detail_index})"}))
                     controls.append_text(details_control)
-                lines.append(controls)
+                    lines.append(controls)
                 if details and detail_index in expanded_details:
                     lines.extend(Text(sanitize_terminal_label(f"  {detail}")) for detail in details)
                 detail_index += 1
-    report = Text("\n").join(lines) if lines else Text("No findings for this module", style="dim")
-    return report, tuple(acknowledgement_keys)
+    return Text("\n").join(lines) if lines else Text("No findings for this module", style="dim")
 
 
 def _module_findings_report(
@@ -762,15 +647,12 @@ def _module_findings_report(
     *,
     show_empty_analyzers: bool,
     expanded_details: frozenset[int] = frozenset(),
-    acknowledged: frozenset[str] = frozenset(),
 ) -> Text:
-    report, _acknowledgement_keys = _build_module_findings_report(
+    return _build_module_findings_report(
         selection,
         show_empty_analyzers=show_empty_analyzers,
         expanded_details=expanded_details,
-        acknowledged=acknowledged,
     )
-    return report
 
 
 if _TEXTUAL_STATIC is not None:
@@ -780,45 +662,30 @@ if _TEXTUAL_STATIC is not None:
             self,
             content: str = "",
             *,
-            on_toggle_ack: Callable[[str, str], None],
             id: str | None = None,
             markup: bool = True,
         ) -> None:
             super().__init__(content, id=id, markup=markup)
-            self._on_toggle_ack = on_toggle_ack
-            self._run_id = ""
-            self._acknowledged: frozenset[str] = frozenset()
-            self._acknowledgement_keys: tuple[str, ...] = ()
 
         def set_selection(
             self,
             selection: _ModuleSelection,
             *,
             show_empty_analyzers: bool,
-            run_id: str,
-            acknowledged: frozenset[str],
         ) -> None:
             self._selection = selection
             self._show_empty = show_empty_analyzers
-            self._run_id = run_id
-            self._acknowledged = acknowledged
             self._expanded_details: set[int] = set()
             self._refresh_report()
 
-        def set_acknowledged(self, acknowledged: frozenset[str], *, run_id: str) -> None:
-            self._run_id = run_id
-            self._acknowledged = acknowledged
-            self._refresh_report()
-
         def _refresh_report(self) -> None:
-            report, acknowledgement_keys = _build_module_findings_report(
-                self._selection,
-                show_empty_analyzers=self._show_empty,
-                expanded_details=frozenset(self._expanded_details),
-                acknowledged=self._acknowledged,
+            self.update(
+                _build_module_findings_report(
+                    self._selection,
+                    show_empty_analyzers=self._show_empty,
+                    expanded_details=frozenset(self._expanded_details),
+                )
             )
-            self._acknowledgement_keys = acknowledgement_keys
-            self.update(report)
 
         def action_toggle_details(self, index: int) -> None:
             if index in self._expanded_details:
@@ -826,10 +693,6 @@ if _TEXTUAL_STATIC is not None:
             else:
                 self._expanded_details.add(index)
             self._refresh_report()
-
-        def action_toggle_ack(self, index: int) -> None:
-            if 0 <= index < len(self._acknowledgement_keys):
-                self._on_toggle_ack(self._run_id, self._acknowledgement_keys[index])
 
 else:
     _FindingsReport = None
@@ -858,8 +721,6 @@ def _select_results_module(self: Any, selection: _ModuleSelection) -> None:
         findings_report.set_selection(
             selection,
             show_empty_analyzers=self._results_show_empty_analyzers(),
-            run_id=getattr(self, "_results_tree_run_id", "") or "",
-            acknowledged=getattr(self, "_results_acknowledged", frozenset()),
         )
 
 
@@ -987,18 +848,14 @@ def _render_results_tree(self: Any, record: RunRecord) -> None:
             "",
             id="results-findings-report",
             markup=False,
-            on_toggle_ack=self._toggle_results_acknowledgement,
         )
         _query_required(self, "#results-findings-host", _TEXTUAL_VERTICAL).mount(findings_report)
         self._results_findings_widget = findings_report
     render_key = record.run_id
     if getattr(self, "_results_tree_render_key", None) != render_key:
-        acknowledged = load_run_acknowledgements(record.run_id)
-        navigation = _populate_module_navigation(tree, record, acknowledged=acknowledged)
-        self._results_navigation = navigation
+        navigation = _populate_module_navigation(tree, record)
         self._results_tree_render_key = render_key
         self._results_tree_run_id = record.run_id
-        self._results_acknowledged = acknowledged
         self._selected_results_module = None
         if navigation.first_selection is not None:
             _select_results_module(self, navigation.first_selection)
@@ -1008,34 +865,10 @@ def _render_results_tree(self: Any, record: RunRecord) -> None:
         findings_report.set_selection(
             self._selected_results_module,
             show_empty_analyzers=self._results_show_empty_analyzers(),
-            run_id=record.run_id,
-            acknowledged=getattr(self, "_results_acknowledged", frozenset()),
         )
     self._refresh_shell_state()
     if record.run_id != previous_run_id:
         self._write_output("Select a module to inspect its findings.")
-
-
-def _toggle_results_acknowledgement(self: Any, run_id: str, key: str) -> None:
-    """Toggle one acknowledged finding on the selected run and persist it."""
-    if not run_id or run_id != getattr(self, "_results_tree_run_id", None):
-        return
-    acknowledged = set(getattr(self, "_results_acknowledged", frozenset()))
-    if key in acknowledged:
-        acknowledged.remove(key)
-        message = "Acknowledgement cleared."
-    else:
-        acknowledged.add(key)
-        message = "Acknowledged finding."
-    updated = frozenset(acknowledged)
-    self._results_acknowledged = updated
-    if not save_run_acknowledgements(run_id, updated):
-        message = f"{message} It could not be saved to the cache."
-    findings_report = getattr(self, "_results_findings_widget", None)
-    if findings_report is not None:
-        findings_report.set_acknowledged(updated, run_id=run_id)
-    _refresh_results_module_colors(self, updated)
-    self._write_output(message)
 
 
 def _request_results_run_selection(self: Any, run_id: str) -> None:
@@ -1118,7 +951,6 @@ def _refresh_results_view(self: Any) -> None:
         self._selected_results_module = None
         self._results_tree_run_id = None
         self._results_tree_render_key = None
-        self._results_acknowledged = frozenset()
         tree = getattr(self, "_results_tree_widget", None)
         if tree is not None:
             tree.reset("No matching runs", data=None)
@@ -1183,7 +1015,6 @@ if TYPE_CHECKING:
         def _refresh_results_runs_list(self) -> None: ...
         def _render_results_tree(self, record: RunRecord) -> None: ...
         def _render_selected_run(self) -> None: ...
-        def _toggle_results_acknowledgement(self, run_id: str, key: str) -> None: ...
         def _request_results_run_selection(self, run_id: str) -> None: ...
         def _apply_pending_results_run_selection(self) -> None: ...
         def _expand_all_results(self) -> None: ...
@@ -1203,7 +1034,6 @@ else:
         _refresh_results_runs_list = _refresh_results_runs_list
         _render_results_tree = _render_results_tree
         _render_selected_run = _render_selected_run
-        _toggle_results_acknowledgement = _toggle_results_acknowledgement
         _request_results_run_selection = _request_results_run_selection
         _apply_pending_results_run_selection = _apply_pending_results_run_selection
         _expand_all_results = _expand_all_results

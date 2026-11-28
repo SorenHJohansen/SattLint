@@ -22,7 +22,6 @@ from .baseline import (
     save_baseline,
     utc_now_iso,
 )
-from .finding_keys import finding_acknowledgement_key
 from .io import (
     DEFAULT_RUN_HISTORY_LIMIT,
     PruneReport,
@@ -32,13 +31,11 @@ from .io import (
     get_runs_dir_or_none,
     list_runs,
     load_run,
-    load_run_acknowledgements,
     prune_runs,
     prune_unreadable_runs,
     run_history_policy,
     runs_dir_location,
     save_run,
-    save_run_acknowledgements,
     save_run_for_history,
     scan_runs,
 )
@@ -94,13 +91,11 @@ __all__ = [
     "baseline_fails",
     "delete_run",
     "diff_baseline",
-    "finding_acknowledgement_key",
     "get_runs_dir",
     "get_runs_dir_or_none",
     "list_runs",
     "load_baseline",
     "load_run",
-    "load_run_acknowledgements",
     "prune_runs",
     "prune_unreadable_runs",
     "relative_source_file",
@@ -108,7 +103,6 @@ __all__ = [
     "runs_dir_location",
     "save_baseline",
     "save_run",
-    "save_run_acknowledgements",
     "save_run_for_history",
     "scan_runs",
     "utc_now_iso",

@@ -69,10 +69,10 @@ context.
 | `src/sattlint/graphics/` | Graphics companion attachment, PictureDisplay path resolution, asset checks. |
 | `src/sattlint/validation/` | Policy over parser diagnostics and shared structural error types. |
 | `src/sattlint/reporting/` | Report models and human-readable rendering. |
-| `src/sattlint/runs/` | Run record types, persistence, stable finding acknowledgement keys. |
+| `src/sattlint/runs/` | Run record types and persistence. |
 | `src/sattlint/change_review/` | Semantic diff, impact selection, review model, serialization, artifacts. |
 | `src/sattlint/cache/` | AST cache, analysis report cache, cache key construction, pruning. |
-| `src/sattlint/utils/` | Small shared utilities such as casefolding, comment scanning, repository paths. |
+| `src/sattlint/utils/` | Small shared utilities such as casefolding and comment scanning. |
 | `src/sattlint/parser_api.py` | The single import surface for the external parser package. |
 
 ## Runtime entry points

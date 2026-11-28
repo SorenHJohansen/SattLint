@@ -195,11 +195,6 @@ into shared output.
 The finding ID belongs to the selected run. Pass the same `--run` value that
 produced the ID, or use `latest`.
 
-### Acknowledged findings disappeared
-
-Acknowledgements belong to one stored run. Deleting or pruning the run removes
-its acknowledgement sidecar.
-
 ## Interactive UI
 
 ### A view says no configuration is open

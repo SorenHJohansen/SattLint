@@ -34,7 +34,9 @@ RUN_ANALYZER_SUMMARY_CHAR_LIMIT = 4000
 _TRUNCATION_MARKER = " [truncated]"
 _RUN_JSON_SUFFIX = ".json"
 _SUMMARY_SUFFIX = ".summary"
-_ACKNOWLEDGED_SUFFIX = ".acknowledged"
+#: Sidecars written by the removed per-run acknowledgement feature. Only the
+#: cleanup paths know this name now, so an upgraded cache does not keep them.
+_LEGACY_ACKNOWLEDGED_SUFFIX = ".acknowledged"
 # A run id names a file inside the runs directory, so it is a single path
 # segment: no separators, no leading dot, no traversal.
 _RUN_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -65,10 +67,6 @@ def _run_path(runs_dir: Path, run_id: str) -> Path:
 
 def _summary_path(runs_dir: Path, run_id: str) -> Path:
     return runs_dir / f"{run_id}{_SUMMARY_SUFFIX}"
-
-
-def _acknowledged_path(runs_dir: Path, run_id: str) -> Path:
-    return runs_dir / f"{run_id}{_ACKNOWLEDGED_SUFFIX}"
 
 
 def _generate_run_id() -> str:
@@ -310,8 +308,8 @@ def prune_runs(runs_dir: Path | None, *, limit: int) -> int:
     A negative limit disables pruning; zero keeps no runs. A record this build
     cannot load is left in place for ``runs prune`` to report, so a downgrade
     cannot silently delete newer history. Summary sidecars whose run record is
-    gone are collected too, so an interrupted save or a manual delete cannot
-    leave an orphan behind.
+    gone are collected too, and legacy acknowledgement sidecars from the removed
+    per-run feature are deleted, so an upgrade leaves no unreachable state.
     """
     resolved_runs_dir = get_runs_dir() if runs_dir is None else runs_dir
     removed = _prune_runs_beyond_limit(resolved_runs_dir, limit=limit)
@@ -337,7 +335,7 @@ def _prune_runs_beyond_limit(runs_dir: Path, *, limit: int) -> int:
         except OSError:
             continue
         _remove_summary(runs_dir, run_id)
-        _remove_acknowledgements(runs_dir, run_id)
+        _remove_legacy_acknowledgements(runs_dir, run_id)
         removed += 1
     return removed
 
@@ -345,12 +343,14 @@ def _prune_runs_beyond_limit(runs_dir: Path, *, limit: int) -> int:
 def _remove_orphan_sidecars(runs_dir: Path) -> None:
     if not runs_dir.exists():
         return
-    for suffix in (_SUMMARY_SUFFIX, _ACKNOWLEDGED_SUFFIX):
-        for sidecar_path in runs_dir.glob(f"*{suffix}"):
-            run_id = sidecar_path.name[: -len(suffix)]
-            if _run_path(runs_dir, run_id).exists():
-                continue
-            _remove_file(sidecar_path)
+    for sidecar_path in runs_dir.glob(f"*{_SUMMARY_SUFFIX}"):
+        run_id = sidecar_path.name[: -len(_SUMMARY_SUFFIX)]
+        if _run_path(runs_dir, run_id).exists():
+            continue
+        _remove_file(sidecar_path)
+    # No live format writes this sidecar, so every remaining file is stale.
+    for legacy_path in runs_dir.glob(f"*{_LEGACY_ACKNOWLEDGED_SUFFIX}"):
+        _remove_file(legacy_path)
 
 
 def _remove_file(path: Path) -> bool:
@@ -364,7 +364,7 @@ def _remove_file(path: Path) -> bool:
 def _remove_run_files(runs_dir: Path, run_id: str) -> bool:
     removed = _remove_file(_run_path(runs_dir, run_id))
     _remove_summary(runs_dir, run_id)
-    _remove_acknowledgements(runs_dir, run_id)
+    _remove_legacy_acknowledgements(runs_dir, run_id)
     return removed
 
 
@@ -533,62 +533,8 @@ def delete_run(run_id: str, *, runs_dir: Path | None = None) -> bool:
     except OSError:
         return False
     _remove_summary(resolved_runs_dir, run_id)
-    _remove_acknowledgements(resolved_runs_dir, run_id)
+    _remove_legacy_acknowledgements(resolved_runs_dir, run_id)
     return True
-
-
-def load_run_acknowledgements(run_id: str, *, runs_dir: Path | None = None) -> frozenset[str]:
-    """The finding keys acknowledged for a stored run.
-
-    A missing or unreadable sidecar means the run has no acknowledgements; it
-    never blocks opening the run.
-    """
-    if not _is_valid_run_id(run_id):
-        return frozenset()
-    resolved_runs_dir = get_runs_dir() if runs_dir is None else runs_dir
-    return _load_acknowledged_file(_acknowledged_path(resolved_runs_dir, run_id))
-
-
-def save_run_acknowledgements(
-    run_id: str,
-    keys: frozenset[str] | set[str],
-    *,
-    runs_dir: Path | None = None,
-) -> bool:
-    """Persist the acknowledged finding keys for a stored run.
-
-    Returns ``False`` when the run id is invalid or the cache cannot be
-    written; acknowledgement then stays a session-only convenience.
-    """
-    if not _is_valid_run_id(run_id):
-        return False
-    resolved_runs_dir = get_runs_dir() if runs_dir is None else runs_dir
-    path = _acknowledged_path(resolved_runs_dir, run_id)
-    if not keys:
-        return _remove_file(path) or not path.exists()
-    try:
-        resolved_runs_dir.mkdir(parents=True, exist_ok=True)
-        _atomic_write_json(path, sorted(keys))
-    except (OSError, TypeError, ValueError):
-        return False
-    return True
-
-
-def _load_acknowledged_file(path: Path) -> frozenset[str]:
-    if not path.exists():
-        return frozenset()
-    try:
-        with path.open("r", encoding="utf-8") as handle:
-            payload = json.load(handle)
-    except (OSError, json.JSONDecodeError):
-        return frozenset()
-    if not isinstance(payload, list):
-        return frozenset()
-    return frozenset(item for item in cast(list[object], payload) if isinstance(item, str))
-
-
-def _remove_acknowledgements(runs_dir: Path, run_id: str) -> None:
-    _remove_file(_acknowledged_path(runs_dir, run_id))
 
 
 def _lenient_text(payload: Mapping[str, object], key: str) -> str:
@@ -661,6 +607,10 @@ def _remove_summary(runs_dir: Path, run_id: str) -> None:
         return
 
 
+def _remove_legacy_acknowledgements(runs_dir: Path, run_id: str) -> None:
+    _remove_file(runs_dir / f"{run_id}{_LEGACY_ACKNOWLEDGED_SUFFIX}")
+
+
 def _read_run_file(path: Path, run_id: str) -> RunRecord | SkippedRun | None:
     """Read one run record, classifying why it cannot be loaded when it cannot."""
     if not path.exists():
@@ -702,13 +652,11 @@ __all__ = [
     "get_runs_dir_or_none",
     "list_runs",
     "load_run",
-    "load_run_acknowledgements",
     "prune_runs",
     "prune_unreadable_runs",
     "run_history_policy",
     "runs_dir_location",
     "save_run",
-    "save_run_acknowledgements",
     "save_run_for_history",
     "scan_runs",
 ]
