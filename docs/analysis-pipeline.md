@@ -119,42 +119,29 @@ A report-cache hit reuses the stored report without re-running the analyzer.
 The cache key covers the project cache key, the analyzer key, the analyzer's
 version marker, and the effective analyzer settings.
 
-### Parallel analyzer execution
+### Sequential analyzer execution
 
 Analyzers are pure Python, so a thread cannot overlap two of them: the
-interpreter lock serializes them anyway. Processes can overlap. When a target
-selects more than one analyzer, `execute_target` forks a worker pool after the
-graph is loaded:
+interpreter lock serializes them anyway. A process pool was measured against the
+in-process loop on the benchmark fixtures and lost every scenario, because each
+worker paid for setup the parent had already done. There is no pooled path.
 
-- the parent loads the target once and forks afterwards, so the workers inherit
-  the parsed graph copy-on-write instead of loading or pickling it again;
-- each worker runs one analyzer at a time and returns a plain result record;
-- analyzers that share work are grouped into one job so the second one reuses
-  what the first published instead of recomputing it (`variables` and
-  `datatype-fields`);
-- the parent drains the results in selection order, so the printed sections and
-  the stored run record stay deterministic even though the analyzers finish out
-  of order;
-- anything an analyzer prints is captured in its worker and printed with that
-  analyzer's section;
-- a worker that raises returns a failure record instead of taking the pool down;
-- cancelling the run terminates the workers immediately.
+`execute_target` runs the analyzers in this process, one at a time:
 
-The worker count comes from `--jobs`. The default is `1`, which keeps every
-analyzer in one process and runs them in order. `--jobs 0` picks a count from the
-analyzer count and the CPU count, capped at a small number because a run is
-bounded by its slowest analyzer, and `--jobs N` selects N workers.
+- the graph and analysis context are built once per target and reused by every
+  analyzer;
+- analyzers that share work are grouped so the second one reuses what the first
+  published instead of recomputing it (`variables` and `datatype-fields` run
+  adjacent, in that order);
+- the declared analyzer order is the execution order, so the printed sections
+  and the stored run record are deterministic;
+- an analyzer that raises becomes a failure record and the run continues;
+- cancelling the run stops between analyzers instead of waiting for the current
+  one to finish.
 
-Two properties of the design are worth knowing:
-
-- Analyzers may reuse another analyzer's shared artifacts as an optimization
-  (the `variables` collector publishes views for derived analyzers). Each worker
-  starts from the state the parent had at fork time, so a worker recomputes what
-  it needs instead of reading a sibling worker's memory. That costs time, never
-  correctness: every analyzer can run standalone.
-- Platforms without the `fork` start method keep the single-process loop. A
-  spawned worker would reload the project graph per worker, which costs more
-  than the analyzers it saves.
+Analyzers may reuse another analyzer's shared artifacts as an optimization (the
+`variables` collector publishes views for derived analyzers). That costs time,
+never correctness: every analyzer can run standalone.
 
 ## 7. Failure isolation
 

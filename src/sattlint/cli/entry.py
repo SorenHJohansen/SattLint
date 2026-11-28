@@ -154,16 +154,6 @@ def _build_analyze_parser(subparsers: _SubParserAction) -> None:
     )
     parser.add_argument("--no-save", action="store_true", help="Do not save the run to run history.")
     parser.add_argument(
-        "--jobs",
-        type=_non_negative_int,
-        default=1,
-        metavar="N",
-        help=(
-            "Run per-target analyzers in N forked worker processes; 1 runs them in order, "
-            "0 picks a count from the CPU count."
-        ),
-    )
-    parser.add_argument(
         "--fail-on",
         choices=("error", "warning", "any", "none"),
         default="any",

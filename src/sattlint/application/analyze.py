@@ -50,7 +50,6 @@ def run_checks(
     use_cache: bool = True,
     refresh_ast: bool = False,
     project_path: str = "",
-    jobs: int | None = None,
     emit_output: Callable[[str], None] | None = None,
 ) -> None:
     checks_module.run_checks(
@@ -62,7 +61,6 @@ def run_checks(
         use_cache=use_cache,
         refresh_ast=refresh_ast,
         project_path=project_path,
-        jobs=jobs,
         emit_output=emit_output,
     )
 
@@ -74,7 +72,6 @@ def run_checks_result(
     use_cache: bool = True,
     refresh_ast: bool = False,
     project_path: str = "",
-    jobs: int | None = None,
     emit_output: Callable[[str], None] | None = None,
 ) -> checks_module.ChecksRunResult:
     return checks_module.run_checks_result(
@@ -86,7 +83,6 @@ def run_checks_result(
         use_cache=use_cache,
         refresh_ast=refresh_ast,
         project_path=project_path,
-        jobs=jobs,
         emit_output=emit_output,
     )
 
@@ -99,7 +95,6 @@ def collect_checks_result(
     refresh_ast: bool = False,
     persist_run: bool = True,
     project_path: str = "",
-    jobs: int | None = None,
     emit_output: Callable[[str], None] | None = None,
     progress: ProgressCallback | None = None,
 ) -> checks_module.ChecksRunResult:
@@ -114,7 +109,6 @@ def collect_checks_result(
         refresh_ast=refresh_ast,
         persist_run=persist_run,
         project_path=project_path,
-        jobs=jobs,
         emit_output=emit_output,
         progress=progress,
     )

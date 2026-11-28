@@ -241,7 +241,6 @@ class _AnalyzeOptions:
     refresh_ast: bool
     persist_run: bool
     fail_on: FailOn
-    jobs: int | None
     progress: bool
     baseline: Path | None
 
@@ -326,7 +325,6 @@ def _analyze_options(args: argparse.Namespace) -> _AnalyzeOptions:
         refresh_ast=bool(args.refresh_ast),
         persist_run=not bool(args.no_save),
         fail_on=cast(FailOn, str(args.fail_on)),
-        jobs=None if int(args.jobs) == 0 else int(args.jobs),
         progress=bool(args.progress),
         baseline=output_path(args.baseline),
     )
@@ -728,7 +726,6 @@ def _capture_run(
     refresh_ast: bool,
     persist_run: bool,
     project_path: str,
-    jobs: int | None,
     progress: ProgressCallback | None = None,
 ) -> ChecksRunResult:
     try:
@@ -739,7 +736,6 @@ def _capture_run(
             refresh_ast=refresh_ast,
             persist_run=persist_run,
             project_path=project_path,
-            jobs=jobs,
             progress=progress,
         )
     except TargetLoadError as exc:
@@ -1070,7 +1066,6 @@ def command_analyze(args: argparse.Namespace) -> int:
         refresh_ast=options.refresh_ast,
         persist_run=options.persist_run,
         project_path=project_path,
-        jobs=options.jobs,
         progress=stderr_progress_writer() if options.progress and not options.output.quiet else None,
     )
     if result.cancelled:

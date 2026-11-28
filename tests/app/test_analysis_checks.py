@@ -1,8 +1,6 @@
 # pyright: reportUnknownLambdaType=false, reportUnknownArgumentType=false, reportPrivateUsage=false
 import json
-import multiprocessing
 import os
-import time
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from types import SimpleNamespace, TracebackType
@@ -1227,7 +1225,6 @@ def test_collect_run_checks_result_returns_the_partial_target_when_an_analyzer_i
         cast(ConfigDict, DEFAULT_CONFIG.copy()),
         ["first", "second"],
         use_cache=False,
-        jobs=1,
         iter_loaded_projects_fn=cast(
             Any,
             lambda *_args, **_kwargs: iter(
@@ -1450,171 +1447,101 @@ def test_run_record_keeps_the_target_load_duration() -> None:
     assert load_duration_ms >= 0.0
 
 
-def _order_probe_analyzers(delays: dict[str, float]) -> Callable[[], list[SimpleNamespace]]:
+def _two_target_analyzers(calls: list[tuple[str, str]]) -> Callable[[], list[SimpleNamespace]]:
+    def make(key: str) -> SimpleNamespace:
+        def run(context: AnalysisContext) -> SimpleNamespace:
+            target = context.base_picture.header.name
+            calls.append((target, key))
+            return SimpleNamespace(
+                issues=[Issue(kind=f"{key}-finding", message=f"{key} on {target}", module_path=[target])],
+                summary=lambda: f"{key} summary",
+            )
+
+        return SimpleNamespace(key=key, name=key.title(), run=run)
+
+    return lambda: [make(key) for key in ("first", "second")]
+
+
+def test_a_two_target_run_runs_each_analyzer_in_order_in_the_parent() -> None:
+    calls: list[tuple[str, str]] = []
+
+    def _projects(*_args: object, **_kwargs: object) -> Iterator[tuple[str, Any, Any]]:
+        yield ("TargetA", named_object("TargetA"), AnalysisGraphStub(unavailable_libraries=set()))
+        yield ("TargetB", named_object("TargetB"), AnalysisGraphStub(unavailable_libraries=set()))
+
+    result = checks_application.collect_run_checks_result(
+        cast(
+            ConfigDict,
+            DEFAULT_CONFIG.copy() | {"analyzed_programs_and_libraries": ["TargetA", "TargetB"]},
+        ),
+        ["first", "second"],
+        use_cache=False,
+        iter_loaded_projects_fn=cast(Any, _projects),
+        get_enabled_analyzers_fn=_two_target_analyzers(calls),
+        target_is_library_fn=lambda *_args, **_kwargs: False,
+        self_check_fn=lambda _cfg: True,
+    )
+
+    assert calls == [
+        ("TargetA", "first"),
+        ("TargetA", "second"),
+        ("TargetB", "first"),
+        ("TargetB", "second"),
+    ]
+    assert [
+        (
+            target.target_name,
+            [
+                (analyzer.key, [(finding.kind, finding.message) for finding in analyzer.findings])
+                for analyzer in target.analyzers
+            ],
+        )
+        for target in result.targets
+    ] == [
+        (
+            "TargetA",
+            [
+                ("first", [("first-finding", "first on TargetA")]),
+                ("second", [("second-finding", "second on TargetA")]),
+            ],
+        ),
+        (
+            "TargetB",
+            [
+                ("first", [("first-finding", "first on TargetB")]),
+                ("second", [("second-finding", "second on TargetB")]),
+            ],
+        ),
+    ]
+
+
+def test_the_variables_and_datatype_fields_group_runs_adjacent_in_the_parent() -> None:
+    calls: list[str] = []
+
     def make(key: str) -> SimpleNamespace:
         def run(_context: object) -> SimpleNamespace:
-            time.sleep(delays[key])
+            calls.append(key)
             return SimpleNamespace(issues=[], summary=lambda: f"{key} summary")
 
         return SimpleNamespace(key=key, name=key.title(), run=run)
 
-    return lambda: [make(key) for key in delays]
-
-
-def _run_order_probe(delays: dict[str, float], *, jobs: int | None) -> Any:
-    return checks_application.collect_run_checks_result(
+    result = checks_application.collect_run_checks_result(
         cast(ConfigDict, DEFAULT_CONFIG.copy()),
-        list(delays),
+        ["variables", "sfc", "datatype-fields"],
         use_cache=False,
-        jobs=jobs,
-        iter_loaded_projects_fn=cast(
-            Any,
-            lambda *_args, **_kwargs: iter(
-                [("TargetA", SimpleNamespace(header=SimpleNamespace(name="TargetA")), AnalysisGraphStub())]
-            ),
-        ),
-        get_enabled_analyzers_fn=_order_probe_analyzers(delays),
-        target_is_library_fn=lambda *_args, **_kwargs: False,
-        self_check_fn=lambda _cfg: True,
-    )
-
-
-def _analysis_lines(lines: Iterable[str]) -> list[str]:
-    return [line for line in lines if "Running" not in line or "worker processes" not in line]
-
-
-@pytest.mark.skipif(
-    "fork" not in multiprocessing.get_all_start_methods(),
-    reason="the worker pool needs the fork start method",
-)
-def test_parallel_run_keeps_the_sequential_output_order() -> None:
-    delays = {"slow": 0.2, "medium": 0.1, "fast": 0.0}
-
-    sequential = _run_order_probe(delays, jobs=1)
-    parallel = _run_order_probe(delays, jobs=3)
-
-    assert _analysis_lines(parallel.output_lines) == _analysis_lines(sequential.output_lines)
-    assert [analyzer.key for analyzer in parallel.targets[0].analyzers] == ["slow", "medium", "fast"]
-    assert [analyzer.key for analyzer in sequential.targets[0].analyzers] == ["slow", "medium", "fast"]
-
-
-@pytest.mark.skipif(
-    "fork" not in multiprocessing.get_all_start_methods(),
-    reason="the worker pool needs the fork start method",
-)
-def test_parallel_run_announces_the_worker_count() -> None:
-    result = _run_order_probe({"first": 0.0, "second": 0.0}, jobs=2)
-
-    assert any("Running 2 analyzers across 2 worker processes" in line for line in result.output_lines)
-
-
-def test_parallel_pool_is_skipped_when_the_platform_cannot_fork(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(checks_execution.analyzer_workers, "pooling_supported", lambda: False)
-
-    result = _run_order_probe({"first": 0.0, "second": 0.0}, jobs=2)
-
-    assert not any("worker processes" in line for line in result.output_lines)
-    assert [analyzer.key for analyzer in result.targets[0].analyzers] == ["first", "second"]
-
-
-def test_parallel_run_records_the_effective_worker_count_in_the_profile(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(output_module, "emit_output", lambda _message: None)
-    monkeypatch.setenv("SATTLINT_PROFILE", "1")
-    monkeypatch.setattr(profiling_module, "profiling_log_path", lambda: tmp_path / "profile.jsonl")
-
-    checks_application.run_checks(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
-        ["first", "second"],
-        jobs=2,
         iter_loaded_projects_fn=cast(
             Any,
             lambda *_args, **_kwargs: iter(
                 [("TargetA", named_object("TargetA"), AnalysisGraphStub(unavailable_libraries=set()))]
             ),
         ),
-        get_enabled_analyzers_fn=_order_probe_analyzers({"first": 0.0, "second": 0.0}),
-        target_is_library_fn=lambda *_args, **_kwargs: False,
-        pause_fn=None,
-    )
-
-    events = [json.loads(line) for line in (tmp_path / "profile.jsonl").read_text(encoding="utf-8").splitlines()]
-
-    # A platform without a fork start method falls back to one worker, so the
-    # profile records the effective count, not the requested one.
-    expected_jobs = 2 if checks_execution.analyzer_workers.pooling_supported() else 1
-    assert events[0]["payload"]["jobs"] == expected_jobs
-
-
-def test_sequential_run_records_a_single_worker_in_the_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(output_module, "emit_output", lambda _message: None)
-    monkeypatch.setenv("SATTLINT_PROFILE", "1")
-    monkeypatch.setattr(profiling_module, "profiling_log_path", lambda: tmp_path / "profile.jsonl")
-
-    checks_application.run_checks(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
-        ["first", "second"],
-        jobs=1,
-        iter_loaded_projects_fn=cast(
-            Any,
-            lambda *_args, **_kwargs: iter(
-                [("TargetA", named_object("TargetA"), AnalysisGraphStub(unavailable_libraries=set()))]
-            ),
-        ),
-        get_enabled_analyzers_fn=_order_probe_analyzers({"first": 0.0, "second": 0.0}),
-        target_is_library_fn=lambda *_args, **_kwargs: False,
-        pause_fn=None,
-    )
-
-    events = [json.loads(line) for line in (tmp_path / "profile.jsonl").read_text(encoding="utf-8").splitlines()]
-
-    assert events[0]["payload"]["jobs"] == 1
-
-
-@pytest.mark.skipif(
-    "fork" not in multiprocessing.get_all_start_methods(),
-    reason="the worker pool needs the fork start method",
-)
-def test_parallel_run_overlaps_analyzer_execution(tmp_path: Path) -> None:
-    trace_path = tmp_path / "trace.jsonl"
-
-    def analyzer(key: str) -> Callable[[], SimpleNamespace]:
-        def make() -> SimpleNamespace:
-            def run(_context: object) -> SimpleNamespace:
-                started_at = time.time()
-                time.sleep(0.3)
-                trace_path.open("a", encoding="utf-8").write(
-                    json.dumps({"key": key, "start": started_at, "end": time.time()}) + "\n"
-                )
-                return SimpleNamespace(issues=[], summary=lambda: f"{key} summary")
-
-            return SimpleNamespace(key=key, name=key.title(), run=run)
-
-        return make
-
-    checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
-        ["first", "second", "third"],
-        use_cache=False,
-        jobs=3,
-        iter_loaded_projects_fn=cast(
-            Any,
-            lambda *_args, **_kwargs: iter(
-                [("TargetA", SimpleNamespace(header=SimpleNamespace(name="TargetA")), AnalysisGraphStub())]
-            ),
-        ),
-        get_enabled_analyzers_fn=lambda: [analyzer(key)() for key in ("first", "second", "third")],
+        get_enabled_analyzers_fn=lambda: [make(key) for key in ("variables", "sfc", "datatype-fields")],
         target_is_library_fn=lambda *_args, **_kwargs: False,
         self_check_fn=lambda _cfg: True,
     )
 
-    spans = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines()]
-    assert len(spans) == 3
-
-    latest_start = max(span["start"] for span in spans)
-    earliest_end = min(span["end"] for span in spans)
-    assert latest_start < earliest_end, f"analyzer spans did not overlap: {spans}"
+    assert calls == ["variables", "datatype-fields", "sfc"]
+    assert [analyzer.key for analyzer in result.targets[0].analyzers] == ["variables", "datatype-fields", "sfc"]
 
 
 def test_collect_run_checks_result_reports_target_and_analyzer_progress() -> None:
