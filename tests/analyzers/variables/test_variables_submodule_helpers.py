@@ -149,7 +149,7 @@ def test_dependency_mapping_distinguishes_program_and_library_targets(monkeypatc
         moduledef=None,
         modulecode=None,
         origin_file="DependencyType.s",
-        origin_lib="SupportLib",
+        origin_lib="AlphaUnitK",
     )
     child = ModuleTypeInstance(
         header=ModuleHeader(name="Dep", invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0)),
@@ -230,7 +230,7 @@ def test_dependency_mapping_distinguishes_program_and_library_targets(monkeypatc
         ["Root", "Dep"],
     )
 
-    assert checked == [(["Root", "Dep"], "SupportLib")]
+    assert checked == [(["Root", "Dep"], "AlphaUnitK")]
     assert propagated == [None, "DependencyType"]
 
     propagated.clear()

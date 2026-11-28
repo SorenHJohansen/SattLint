@@ -295,8 +295,8 @@ def test_module_type_usage_ignores_missing_downstream_source() -> None:
     )
     graph = ProjectGraph(
         ast_by_name={"EquipmentLib": library, "ConfigurationLib": dependency},
-        source_dependencies={"EQUIPMENTLIB": {"CONFIGURATIONLIB"}, "CONFIGURATIONLIB": {"CONTROLLIB"}},
-        unavailable_libraries={"CONTROLLIB"},
+        source_dependencies={"EQUIPMENTLIB": {"CONFIGURATIONLIB"}, "CONFIGURATIONLIB": {"ALPHAUNITJ"}},
+        unavailable_libraries={"ALPHAUNITJ"},
         missing=["Dependent source is unavailable"],
     )
 

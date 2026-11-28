@@ -114,10 +114,10 @@ def test_record_missing_library_strict_raises_without_side_effects(graph: Projec
 
 
 def test_record_missing_library_controllib_is_missing_like_any_other(graph: ProjectGraph) -> None:
-    record_missing_library(graph, name="ControlLib", mode="official", strict=False)
+    record_missing_library(graph, name="AlphaUnitL", mode="official", strict=False)
 
-    assert "CONTROLLIB" in graph.unavailable_libraries
-    assert any("Missing code file for 'ControlLib'" in message for message in graph.missing)
+    assert "ALPHAUNITL" in graph.unavailable_libraries
+    assert any("Missing code file for 'AlphaUnitL'" in message for message in graph.missing)
 
 
 def test_library_dependencies_edges_use_language_identity(graph: ProjectGraph) -> None:

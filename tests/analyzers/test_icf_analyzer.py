@@ -184,8 +184,8 @@ def test_analyzes_all_configured_icf_files(monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_program_identity_comes_from_entries_not_the_file_name(monkeypatch: pytest.MonkeyPatch) -> None:
     icf_dir = Path("icf")
-    channel_config = icf_dir / "KaHCBSolvent.icf"
-    _patch_icf_inputs(monkeypatch, icf_dir, {channel_config: ["KaHCBZAMix", "KaHCBZASto"]})
+    channel_config = icf_dir / "synthetic_config.icf"
+    _patch_icf_inputs(monkeypatch, icf_dir, {channel_config: ["AlphaUnitA", "AlphaUnitB"]})
     _patch_merge(monkeypatch)
     _patch_validation(monkeypatch, _report())
 
@@ -202,7 +202,7 @@ def test_program_identity_comes_from_entries_not_the_file_name(monkeypatch: pyte
         program_ast_loader=_counting_loader,
     )
 
-    assert loaded == ["KaHCBZAMix", "KaHCBZASto"]
+    assert loaded == ["AlphaUnitA", "AlphaUnitB"]
     assert not any(issue.kind == "icf.program_load_failed" for issue in report.issues)
 
 
@@ -276,7 +276,7 @@ def test_placeholder_only_entries_are_not_a_program_reference(monkeypatch: pytes
 def test_program_identity_is_case_insensitive(monkeypatch: pytest.MonkeyPatch) -> None:
     icf_dir = Path("icf")
     f1 = icf_dir / "ProgramA.icf"
-    _patch_icf_inputs(monkeypatch, icf_dir, {f1: ["KaHCBZAMix", "kahcbzamix"]})
+    _patch_icf_inputs(monkeypatch, icf_dir, {f1: ["AlphaUnitA", "alphaunita"]})
     _patch_merge(monkeypatch)
 
     seen: list[tuple[str, list[str]]] = []
@@ -295,8 +295,8 @@ def test_program_identity_is_case_insensitive(monkeypatch: pytest.MonkeyPatch) -
         program_ast_loader=_counting_loader,
     )
 
-    assert loaded == ["KaHCBZAMix"]
-    assert seen == [("KaHCBZAMix", ["KaHCBZAMix:Module.Var1", "kahcbzamix:Module.Var2"])]
+    assert loaded == ["AlphaUnitA"]
+    assert seen == [("AlphaUnitA", ["AlphaUnitA:Module.Var1", "alphaunita:Module.Var2"])]
 
 
 def test_reuses_in_memory_program_when_matching(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -103,12 +103,12 @@ def test_resolves_same_library_prefers_draft_source_file():
 
 
 def test_same_file_definition_wins_over_same_library_duplicates():
-    local = ModuleTypeDef(name="Stop_Drain", origin_lib="ProjectLib", origin_file="KaHACIPXLib.x", is_private=True)
-    other = ModuleTypeDef(name="Stop_Drain", origin_lib="ProjectLib", origin_file="KaHAXModullLib.x")
+    local = ModuleTypeDef(name="Stop_Drain", origin_lib="ProjectLib", origin_file="AlphaUnitF.x", is_private=True)
+    other = ModuleTypeDef(name="Stop_Drain", origin_lib="ProjectLib", origin_file="AlphaUnitH.x")
     bp = BasePicture(
         header=_header(),
         origin_lib="ProjectLib",
-        origin_file="KaHACIPXLib.x",
+        origin_file="AlphaUnitF.x",
         moduletype_defs=[other, local],
     )
 
@@ -116,19 +116,19 @@ def test_same_file_definition_wins_over_same_library_duplicates():
         bp,
         "Stop_Drain",
         current_library="ProjectLib",
-        current_file="KaHACIPXLib.x",
+        current_file="AlphaUnitF.x",
     )
 
     assert resolved is local
 
 
 def test_private_definition_is_not_visible_from_another_unit():
-    private = ModuleTypeDef(name="Stop_Drain", origin_lib="ProjectLib", origin_file="KaHACIPXLib.x", is_private=True)
-    public = ModuleTypeDef(name="Stop_Drain", origin_lib="ProjectLib", origin_file="KaHAXModullLib.x")
+    private = ModuleTypeDef(name="Stop_Drain", origin_lib="ProjectLib", origin_file="AlphaUnitF.x", is_private=True)
+    public = ModuleTypeDef(name="Stop_Drain", origin_lib="ProjectLib", origin_file="AlphaUnitH.x")
     bp = BasePicture(
         header=_header(),
         origin_lib="ProjectLib",
-        origin_file="KaHAXDiluteLib.s",
+        origin_file="AlphaUnitE.s",
         moduletype_defs=[private, public],
     )
 
@@ -136,20 +136,20 @@ def test_private_definition_is_not_visible_from_another_unit():
         bp,
         "Stop_Drain",
         current_library="ProjectLib",
-        current_file="KaHAXDiluteLib.s",
-        source_dependencies={"KAHAXDILUTELIB": ["KaHAXModullLib"]},
+        current_file="AlphaUnitE.s",
+        source_dependencies={"ALPHAUNITE": ["AlphaUnitH"]},
     )
 
     assert resolved is public
 
 
 def test_source_dependencies_narrow_same_library_duplicates():
-    first = ModuleTypeDef(name="Stop_Drain", origin_lib="ProjectLib", origin_file="KaHACIPXLib.x")
-    second = ModuleTypeDef(name="Stop_Drain", origin_lib="ProjectLib", origin_file="KaHAXModullLib.x")
+    first = ModuleTypeDef(name="Stop_Drain", origin_lib="ProjectLib", origin_file="AlphaUnitF.x")
+    second = ModuleTypeDef(name="Stop_Drain", origin_lib="ProjectLib", origin_file="AlphaUnitH.x")
     bp = BasePicture(
         header=_header(),
         origin_lib="ProjectLib",
-        origin_file="KaHAXDiluteLib.s",
+        origin_file="AlphaUnitE.s",
         moduletype_defs=[first, second],
     )
 
@@ -157,9 +157,9 @@ def test_source_dependencies_narrow_same_library_duplicates():
         bp,
         "Stop_Drain",
         current_library="ProjectLib",
-        current_file="KaHAXDiluteLib.s",
-        library_dependencies={"projectlib": ["kahaxmodulllib"]},
-        source_dependencies={"KAHAXDILUTELIB": ["kahaxmodulllib"]},
+        current_file="AlphaUnitE.s",
+        library_dependencies={"projectlib": ["alphaunith"]},
+        source_dependencies={"ALPHAUNITE": ["alphaunith"]},
     )
 
     assert resolved is second
@@ -224,7 +224,7 @@ def test_resolve_moduletype_strict_uses_origin_library_and_reports_missing_or_am
         _resolve_moduletype_def_strict(
             missing_bp,
             "MissingType",
-            unavailable_libraries={"ControlLib"},
+            unavailable_libraries={"AlphaUnitD"},
         )
 
 
