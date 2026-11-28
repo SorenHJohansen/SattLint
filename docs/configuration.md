@@ -166,9 +166,13 @@ Rules:
 ### Input size limits
 
 The loader refuses a target before the parser reads any source byte when a
-configured source root is too large. The preflight walks `program_dir`,
-`other_lib_dirs`, and `ABB_lib_dir`, stats every regular file with a `.s`,
-`.x`, or `.sattline` suffix (case-insensitive), and never opens the file.
+configured source root is too large. The preflight checks `program_dir`,
+`other_lib_dirs`, and `ABB_lib_dir`, stats every regular file directly under
+each root whose suffix is one of the parser's code extensions for the configured
+mode (official mode reads `.x`; draft mode reads `.s` and `.x`), and never opens
+the file. Nested directories are not scanned because the parser indexes one
+directory level per root, and a file reachable through two overlapping roots is
+counted once.
 
 - When one source file is above `source_byte_limit`, the target load fails
   with a message naming the file, its byte size, and the limit to raise.

@@ -270,3 +270,45 @@ def test_input_limit_accessors_use_defaults_and_reject_invalid_values() -> None:
     assert source_byte_limit(invalid) == DEFAULT_SOURCE_BYTE_LIMIT
     assert icf_byte_limit(invalid) == DEFAULT_ICF_BYTE_LIMIT
     assert project_byte_limit(invalid) == DEFAULT_PROJECT_BYTE_LIMIT
+
+
+def test_nested_source_files_are_not_counted(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    (programs / "Small.s").write_text(_PROGRAM.format(name="Small"), encoding="utf-8")
+    nested = programs / "nested"
+    nested.mkdir()
+    (nested / "Huge.s").write_bytes(b"x" * 4096)
+
+    _enforce_input_limits(
+        _config(programs, mode="draft", source_byte_limit=1024, project_byte_limit=1024),
+        target_name="Small",
+        target_names=["Small"],
+    )
+
+
+def test_overlapping_roots_count_a_file_once(tmp_path: Path) -> None:
+    libraries = tmp_path / "libs"
+    libraries.mkdir()
+    (libraries / "UnitA.s").write_bytes(b"x" * 477)
+    cfg = _config(tmp_path, mode="draft", project_byte_limit=700)
+    cfg["ABB_lib_dir"] = str(libraries)
+
+    _enforce_input_limits(cfg, target_name="UnitA", target_names=["UnitA"])
+
+
+def test_distinct_files_in_separate_roots_still_sum(tmp_path: Path) -> None:
+    libraries = tmp_path / "libs"
+    libraries.mkdir()
+    (libraries / "One.s").write_bytes(b"x" * 477)
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "Two.s").write_bytes(b"x" * 477)
+    cfg = _config(tmp_path, mode="draft", project_byte_limit=700)
+    cfg["ABB_lib_dir"] = str(libraries)
+    cfg["other_lib_dirs"] = [str(other)]
+
+    with pytest.raises(ValueError) as excinfo:
+        _enforce_input_limits(cfg, target_name="One", target_names=["One", "Two"])
+
+    assert "954" in str(excinfo.value)

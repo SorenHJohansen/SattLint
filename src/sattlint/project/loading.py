@@ -106,23 +106,30 @@ def _configured_source_roots(cfg: ConfigDict) -> tuple[Path, ...]:
 
 
 def _iter_source_files(root: Path, suffixes: tuple[str, ...]) -> Iterator[tuple[Path, int]]:
-    """Stat every regular source file under ``root`` without reading it."""
+    """Stat every regular source file directly under ``root`` without reading it.
+
+    The parser indexes one directory level per root, so a nested file can never
+    be a target. Scanning one level keeps the preflight and the parser in
+    agreement.
+    """
     wanted = frozenset(suffixes)
-    for directory, subdirectories, filenames in os.walk(root, followlinks=False):
-        subdirectories.sort()
-        for filename in sorted(filenames):
-            path = Path(directory) / filename
-            if path.suffix.lower() not in wanted:
-                continue
-            try:
-                file_stat = path.stat()
-            except OSError:
-                # The parser reports an unreadable file with its own read
-                # error; the size preflight only needs the files it can see.
-                continue
-            if not S_ISREG(file_stat.st_mode):
-                continue
-            yield path, file_stat.st_size
+    try:
+        entries = sorted(root.iterdir(), key=lambda entry: entry.name)
+    except OSError:
+        # The parser reports an unreadable root with its own load failure; the
+        # size preflight only needs the files it can see.
+        return
+    for path in entries:
+        if path.suffix.lower() not in wanted:
+            continue
+        try:
+            file_stat = path.stat()
+        except OSError:
+            # The parser reports an unreadable file with its own read error.
+            continue
+        if not S_ISREG(file_stat.st_mode):
+            continue
+        yield path, file_stat.st_size
 
 
 @lru_cache(maxsize=16)
@@ -142,10 +149,15 @@ def _source_size_snapshot(
     file_count = 0
     total_bytes = 0
     oversized_files: list[_OversizedSourceFile] = []
+    seen: set[str] = set()
     for root in roots:
         if not root.is_dir():
             continue
         for path, size in _iter_source_files(root, suffixes):
+            marker = os.path.normcase(os.path.realpath(path))
+            if marker in seen:
+                continue
+            seen.add(marker)
             file_count += 1
             total_bytes += size
             if size > source_limit:
