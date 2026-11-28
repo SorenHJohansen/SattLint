@@ -20,7 +20,7 @@ from ._output import CliError
 from ._payloads import ConfigInfo, ProjectInfo, ProjectPaths
 
 
-def resolve_project_file(raw: str | None) -> SattLintProjectFile:
+def resolve_project_file(raw: str | None, *, emit_warnings: bool = True) -> SattLintProjectFile:
     if raw is None:
         discovered = discover_project()
         if discovered is None:
@@ -29,7 +29,7 @@ def resolve_project_file(raw: str | None) -> SattLintProjectFile:
                 code="project_not_found",
                 exit_code=2,
             )
-        return _load_project(discovered)
+        return _load_project(discovered, emit_warnings=emit_warnings)
     if not raw.strip():
         raise CliError(
             "Project path is empty. Pass a .slproj path or omit --project to discover one.",
@@ -54,19 +54,20 @@ def resolve_project_file(raw: str | None) -> SattLintProjectFile:
                 code="project_not_found",
                 exit_code=2,
             )
-        return _load_project(selected)
-    return _load_project(path)
+        return _load_project(selected, emit_warnings=emit_warnings)
+    return _load_project(path, emit_warnings=emit_warnings)
 
 
-def _load_project(path: Path) -> SattLintProjectFile:
+def _load_project(path: Path, *, emit_warnings: bool = True) -> SattLintProjectFile:
     try:
         project = load_project(path)
     except FileNotFoundError as exc:
         raise CliError(str(exc), code="project_not_found", exit_code=2) from exc
     except (OSError, ValueError) as exc:
         raise CliError(f"Could not load project: {exc}", code="project_invalid", exit_code=2) from exc
-    for warning in project.warnings:
-        _write_config_message(f"Warning: {warning}")
+    if emit_warnings:
+        for warning in project.warnings:
+            _write_config_message(f"Warning: {warning}")
     return project
 
 

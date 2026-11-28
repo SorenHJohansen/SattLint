@@ -339,14 +339,14 @@ def _ambiguous_project_error(exc: ProjectAmbiguousError) -> CliError:
     )
 
 
-def _resolve_project(raw: str | None) -> SattLintProjectFile:
+def _resolve_project(raw: str | None, *, emit_warnings: bool = True) -> SattLintProjectFile:
     """Resolve the project file for a command, including discovery.
 
     An explicit path skips discovery entirely. Discovery ambiguity becomes a
     CLI error that lists the candidates.
     """
     try:
-        return resolve_project_file(raw)
+        return resolve_project_file(raw, emit_warnings=emit_warnings)
     except ProjectAmbiguousError as exc:
         raise _ambiguous_project_error(exc) from exc
 
@@ -453,7 +453,7 @@ def command_project_targets(args: argparse.Namespace) -> int:
     from ..project.targets import scan_project_targets  # noqa: PLC0415
 
     options = _output_options(args)
-    project = _resolve_project(args.project)
+    project = _resolve_project(args.project, emit_warnings=False)
     _drain_quiet_warnings(options)
     scan = scan_project_targets(effective_project_config(project, quiet=options.quiet))
     payload: ProjectTargetsPayload = {
@@ -486,7 +486,7 @@ def command_project_check(args: argparse.Namespace) -> int:
     from ..project.targets import scan_project_targets  # noqa: PLC0415
 
     options = _output_options(args)
-    project = _resolve_project(args.project)
+    project = _resolve_project(args.project, emit_warnings=False)
     _drain_quiet_warnings(options)
     cfg = effective_project_config(project, quiet=options.quiet)
     check_cfg = cast(ConfigDict, {**cfg, "analyzers": list(project.analyzers)})
@@ -1025,10 +1025,25 @@ def _baseline_target_path(args: argparse.Namespace, root: Path | None) -> Path:
     return root / BASELINE_FILENAME
 
 
+def _run_belongs_to_project(record: RunRecord, project_path: str | None) -> bool:
+    if not project_path or not record.project_path:
+        return True
+    record_root = Path(record.project_path).expanduser().resolve()
+    query_root = Path(project_path).expanduser().resolve()
+    return record_root == query_root
+
+
 def _resolve_baseline_run(args: argparse.Namespace) -> tuple[RunRecord, str | None, Path, Path]:
     """Resolve the run, its project root, and the baseline path for a command."""
     selector, project_path = _run_scope(args)
     record = _resolve_query_run(selector, project_path)
+    if not _run_belongs_to_project(record, project_path):
+        raise CliError(
+            f"Run {record.run_id} belongs to {record.project_path}, not {project_path}.",
+            code="run_project_mismatch",
+            exit_code=2,
+            details={"run_id": record.run_id, "project": record.project_path},
+        )
     root = _resolved_project_root(record, project_path)
     path = _baseline_target_path(args, root)
     effective_root = root if root is not None else path.resolve().parent

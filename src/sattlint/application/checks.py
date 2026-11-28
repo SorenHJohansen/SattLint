@@ -236,13 +236,15 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
                 project_wide_total=len(per_run_analyzers),
             )
         )
-    report_cache = report_cache_module.create_analysis_report_cache(
-        cfg,
-        use_cache=use_cache,
-        debug_enabled_fn=debug_enabled,
-        analysis_report_cache_cls=AnalysisReportCache,
-        get_cache_dir_fn=get_cache_dir_or_none,
-    )
+    report_cache: AnalysisReportCache | None = None
+    if per_target_analyzers:
+        report_cache = report_cache_module.create_analysis_report_cache(
+            cfg,
+            use_cache=use_cache,
+            debug_enabled_fn=debug_enabled,
+            analysis_report_cache_cls=AnalysisReportCache,
+            get_cache_dir_fn=get_cache_dir_or_none,
+        )
     profiler = profiling_module.create_profiler()
     # A per-run-only selection has no per-target analyzer, so loading the
     # project would pay the full parse cost for nothing.

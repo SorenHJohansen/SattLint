@@ -84,13 +84,13 @@ def _write_text(text: str, output: Path | None) -> None:
     if output is None:
         write_stream(sys.stdout, text)
         return
-    resolved = _resolve_output_path(output)
     try:
+        resolved = _resolve_output_path(output)
         resolved.parent.mkdir(parents=True, exist_ok=True)
         resolved.write_text(text, encoding="utf-8")
     except OSError as exc:
         raise CliError(
-            f"Could not write {resolved}: {exc}",
+            f"Could not write {output}: {exc}",
             code="output_write_failed",
             exit_code=2,
         ) from exc
@@ -144,7 +144,11 @@ def emit_error(error: CliError, *, output_format: str) -> None:
         write_stream(sys.stderr, encode_json_document(error_payload(error)))
         return
     write_stream(sys.stderr, f"sattlint: {sanitize_terminal_text(error.message, keep_tabs=True)}\n")
+    # Detail values that are mappings or collections stay in the JSON envelope.
+    # Printing them as Python reprs repeats the message in an unreadable form.
     for key, value in error.details.items():
+        if isinstance(value, (dict, list, tuple, set, frozenset)):
+            continue
         label = sanitize_terminal_text(str(key), keep_tabs=True)
         detail = sanitize_terminal_text(str(value), keep_tabs=True)
         write_stream(sys.stderr, f"  {label}: {detail}\n")

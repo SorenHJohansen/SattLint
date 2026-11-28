@@ -816,6 +816,15 @@ def _show_results_no_project(self: Any) -> None:
     lv = _query_required(self, "#results-runs-list", _TEXTUAL_LIST_VIEW)
     self._results_run_summaries = []
     self._selected_run_record = None
+    self._selected_results_module = None
+    self._results_tree_run_id = None
+    self._results_tree_render_key = None
+    tree = getattr(self, "_results_tree_widget", None)
+    if tree is not None:
+        tree.reset(NO_PROJECT_NOTICE, data=None)
+    findings_report = getattr(self, "_results_findings_widget", None)
+    if findings_report is not None:
+        findings_report.update(NO_PROJECT_NOTICE)
     lv.clear()
     lv.append(_TEXTUAL_LIST_ITEM(_TEXTUAL_STATIC(NO_PROJECT_NOTICE)))
 

@@ -443,6 +443,27 @@ def test_analyze_requires_an_analyzer_selection(
     assert "variables" in payload["error"]["details"]["available"]
 
 
+def test_no_analyzer_selection_text_error_lists_the_keys_once(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "programs").mkdir()
+    project = _write_project(tmp_path, analyzers=[])
+    monkeypatch.setattr(
+        "sattlint.cli.commands.collect_checks_result",
+        _fake_collect(_checks_result(_finding(module_path=("Demo", "A")))),
+    )
+
+    code = run_cli(["analyze", "--project", str(project), "--format", "text"])
+
+    assert code == 2
+    error = capsys.readouterr().err
+    assert "No analyzers selected" in error
+    assert "['" not in error
+    assert error.count("alarm-integrity") == 1
+
+
 def test_analyze_uses_the_project_analyzer_list(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -1502,6 +1523,13 @@ def test_blank_project_value_is_a_usage_error(capsys: pytest.CaptureFixture[str]
 
     assert code == 2
     assert "--project must not be empty." in capsys.readouterr().err
+
+
+def test_blank_output_value_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
+    code = run_cli(["analyze", "--output", ""])
+
+    assert code == 2
+    assert "--output must not be empty." in capsys.readouterr().err
 
 
 def test_repeated_format_flag_uses_the_last_value(capsys: pytest.CaptureFixture[str]) -> None:

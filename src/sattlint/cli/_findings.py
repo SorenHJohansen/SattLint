@@ -324,11 +324,14 @@ def _matching_skipped(
     """The newest skipped record that explains a missing selector."""
     candidates = [entry for entry in skipped if entry.run_id.startswith(selector)]
     if latest:
-        candidates = [
-            entry
-            for entry in skipped
-            if not project_path or not entry.project_path or _same_project_path(entry.project_path, project_path)
-        ]
+        if project_path:
+            candidates = [
+                entry
+                for entry in skipped
+                if entry.project_path and _same_project_path(entry.project_path, project_path)
+            ]
+        else:
+            candidates = list(skipped)
     if not candidates:
         return None
     return max(candidates, key=lambda entry: entry.run_id)
@@ -340,9 +343,10 @@ def _skipped_run_error(skipped: SkippedRun) -> CliError:
         if skipped.reason == "unknown_schema"
         else "the record could not be read"
     )
-    detail = f" {skipped.detail}" if skipped.detail else ""
+    detail = skipped.detail.strip() if skipped.detail else ""
+    detail_text = f" {detail[:1].upper()}{detail[1:]}." if detail else ""
     return CliError(
-        f"Run {skipped.run_id} cannot be read: {reason}.{detail} "
+        f"Run {skipped.run_id} cannot be read: {reason}.{detail_text} "
         "Run 'sattlint runs list' to see skipped records or 'sattlint runs prune' to remove them.",
         code="run_unreadable",
         exit_code=2,

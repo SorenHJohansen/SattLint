@@ -447,11 +447,16 @@ def _validate_args(args: argparse.Namespace) -> None:
             code="usage_error",
             exit_code=EXIT_USAGE_ERROR,
         )
-    for attribute in ("baseline", "path", "output_dir"):
+    for attribute, flag in (
+        ("baseline", "--baseline"),
+        ("path", "--path"),
+        ("output_dir", "--output-dir"),
+        ("output", "--output"),
+    ):
         value = getattr(args, attribute, None)
         if value is not None and not str(value).strip():
             raise _UsageError(
-                f"--{attribute} must not be empty.",
+                f"{flag} must not be empty.",
                 code="usage_error",
                 exit_code=EXIT_USAGE_ERROR,
             )

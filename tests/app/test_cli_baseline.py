@@ -568,3 +568,22 @@ def test_baseline_file_contains_no_absolute_paths_or_snippets(
         assert not Path(entry["file"]).is_absolute()
         assert "snippet" not in entry
         assert "source" not in entry
+
+
+def test_baseline_update_rejects_a_run_from_another_project(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    project_a = _write_project(tmp_path / "a")
+    project_b = _write_project(tmp_path / "b")
+    _install_runs(monkeypatch, [_run_record(project_b)])
+
+    code = run_cli(["baseline", "update", "--project", str(project_a), "--run", "run-1", "--format", "json"])
+
+    assert code == 2
+    payload = json.loads(capsys.readouterr().err)
+    assert payload["error"]["code"] == "run_project_mismatch"
+    assert not (project_a.parent / ".sattlint-baseline.json").exists()
