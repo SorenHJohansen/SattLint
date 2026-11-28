@@ -12,7 +12,6 @@ import io
 from collections.abc import Callable, Iterator
 from contextlib import redirect_stdout
 from dataclasses import replace
-from time import perf_counter
 from typing import Any, cast
 
 from sattlint.parser_api import BasePicture
@@ -28,11 +27,12 @@ from ..core.progress import AnalysisProgressEvent, ProgressCallback, ProgressPha
 from ..core.terminal import flush_stdout
 from ..models.project_graph import ProjectGraph
 from ..project import cache as report_cache_module
+from ..project import loading as project_loading_module
 from ..project.support import LoadFailureDetail
 from . import checks_execution, checks_records
 from . import output as output_module
 from . import project as project_application
-from .checks_execution import TargetExecution, execute_target, partition_analyzers, run_per_run_analyzer
+from .checks_execution import TargetExecution, partition_analyzers, run_per_run_analyzer
 from .checks_records import build_run_record
 from .checks_results import (
     AnalyzerFailure,
@@ -225,7 +225,8 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
 
     emit_line("\n--- Running checks ---")
     flush_stdout()
-    target_total = len(project_application.get_analyzed_targets(cfg)) if per_target_analyzers else 0
+    target_names = project_application.get_analyzed_targets(cfg) if per_target_analyzers else []
+    target_total = len(target_names)
     if progress is not None:
         progress(
             AnalysisProgressEvent(
@@ -275,41 +276,52 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
         progress=progress,
     )
     try:
-        load_started_at = perf_counter()
-        for completed_targets, (target_name, project_bp, graph) in enumerate(loaded_projects, start=1):
-            load_duration_ms = round((perf_counter() - load_started_at) * 1000, 3)
-            outcome = execute_target(
-                target_name,
-                project_bp,
-                graph,
+        with project_loading_module.parser_discovery_session(cfg, targets=target_names):
+            # A target whose selected analyzers all have a proven-current report
+            # is reported from the cache. Its parser index is shared with the
+            # targets that still have to load, so one discovery scan serves the
+            # whole run.
+            probes = checks_execution.probe_cached_targets(
+                cfg,
+                target_names,
                 execution=execution,
-                load_duration_ms=load_duration_ms,
+                project_cache_key_fn=project_application.cache_key_for_target,
+                refresh_ast=refresh_ast,
             )
-            target_results.append(outcome.target)
-            if progress is not None and not outcome.cancelled:
-                progress(
-                    AnalysisProgressEvent(
-                        phase=ProgressPhase.TARGET_COMPLETE,
-                        target_total=target_total,
-                        analyzer_total=len(per_target_analyzers),
-                        project_wide_total=len(per_run_analyzers),
-                        target_index=completed_targets,
-                        target_name=target_name,
-                    )
-                )
-            # Drop the graph before the iterator loads the next target. The
-            # loader generator clears its own reference as well, so the next
-            # load does not hold two full project graphs at once.
-            del project_bp, graph
-            if outcome.cancelled:
-                return build_run_result(
-                    output_lines=output_lines,
-                    targets=target_results,
-                    selected_analyzers=selected_analyzer_keys,
-                    cancelled=True,
-                    failures=load_failures.snapshot(),
-                )
-            load_started_at = perf_counter()
+            with project_loading_module.parser_discovery_session(
+                cfg,
+                targets=target_names,
+                skip_targets=tuple(probes),
+            ):
+                for completed_targets, outcome in enumerate(
+                    checks_execution.iter_target_outcomes(
+                        target_names,
+                        loaded_projects,
+                        execution=execution,
+                        cached=probes,
+                    ),
+                    start=1,
+                ):
+                    target_results.append(outcome.target)
+                    if progress is not None and not outcome.cancelled:
+                        progress(
+                            AnalysisProgressEvent(
+                                phase=ProgressPhase.TARGET_COMPLETE,
+                                target_total=target_total,
+                                analyzer_total=len(per_target_analyzers),
+                                project_wide_total=len(per_run_analyzers),
+                                target_index=completed_targets,
+                                target_name=outcome.target.target_name,
+                            )
+                        )
+                    if outcome.cancelled:
+                        return build_run_result(
+                            output_lines=output_lines,
+                            targets=target_results,
+                            selected_analyzers=selected_analyzer_keys,
+                            cancelled=True,
+                            failures=load_failures.snapshot(),
+                        )
         for per_run_result in _iter_per_run_analyzer_results(
             per_run_analyzers,
             cfg,

@@ -117,9 +117,25 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 - `findings --kind` and `--rule` accept documented finding labels as well as
   kind keys and run rule IDs, and reject an unknown value with exit `2`. Text
   finding lines name the target, and `--group-by target` groups by it.
+- A benchmark harness under `bench/` generates deterministic projects at run
+  time and measures cold, warm, and `--no-cache` analysis. CI gates on
+  warm-over-cold, 200-over-50, and per-line ratios; a nightly self-hosted job
+  applies a 25 percent absolute budget. The harness self-check proves a
+  synthetic regression fails the evaluator.
+- A warm target can now be reported without loading its graph when every
+  selected analyzer report is valid for the current file snapshot. The shared
+  parser discovery index and the presented-form report cache cut the 200-unit
+  warm benchmark from about 3.5 seconds to about 0.8 seconds.
 
 ### Changed
 
+- Analyzers now run one at a time in the parent process. The forked worker pool
+  was slower in every benchmark scenario, so it and the `--jobs` option are
+  removed. The declared analyzer order is preserved, with `variables` and
+  `datatype-fields` adjacent so the second pass reuses the first.
+- `--version` and `--help` no longer import the command tree, Textual UI,
+  Change Review, analyzer registry, or worker code, cutting their startup from
+  about 284 ms to 39 ms.
 - Installation uses `pipx install sattlint` as the primary path, with a
   dedicated virtual environment as the fallback. The bare `pip install --user`
   recommendation is gone from the readme, the getting started page, and the

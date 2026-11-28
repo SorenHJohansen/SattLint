@@ -82,6 +82,28 @@ unreadable file is reported as a read failure rather than a parse failure.
 The loop releases each target graph before loading the next one so two complete
 projects are not held at the same time.
 
+### Shared discovery and the warm target path
+
+One parser discovery index serves every target of a run. The session is created
+around the target loop, is keyed to the exact roots, mode, and debug setting,
+and is removed when the run ends, so an edited workspace never reads a stale
+index.
+
+Before a target is loaded, the run probes the analysis report cache for every
+selected per-target analyzer. When every report entry is valid for its own file
+snapshot, exposes a summary, needs no graph-derived definition-path rewrite, and
+the target can be classified as a program or library from discovery alone, the
+target is reported from the cache without loading, validating, or converting its
+graph. This is the warm path. A changed file, a changed analyzer setting, a
+missing or stale report, a module-tree or profile requirement, an input-limit
+failure, or an unclassifiable target falls back to the normal load. The fallback
+is the correctness rule; the shortcut never guesses.
+
+The report cache now stores reports in the form the run presents, including the
+instance-path rewrite, so a warm hit reproduces `TypeDef:` findings without
+rebuilding the module tree. An entry written before that change is cleared once
+and rebuilt through the normal path.
+
 ## 5. Analysis context
 
 For each target, `execute_target` builds one `AnalysisContext` shared by every

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Generator
-from dataclasses import dataclass
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
 from time import perf_counter
 from typing import Any, cast
 
@@ -18,6 +19,7 @@ from ..analyzers.framework import (
     SimpleReport,
     build_analysis_context,
 )
+from ..analyzers.shared.instance_paths import rewrite_typedef_paths
 from ..cache import AnalysisReportCache
 from ..config.types import ConfigDict
 from ..core import profiling as profiling_module
@@ -27,6 +29,8 @@ from ..core.terminal import flush_stdout
 from ..core.timings import NamedTimings, PhaseTiming, TimingBottleneck
 from ..models.project_graph import ProjectGraph
 from ..project import loading as project_loading_module
+from ..reporting.target_report import normalize_report_target_name
+from ..utils.casefolding import unit_key
 from . import analyzer_workers
 from . import output as output_module
 from .checks_records import snapshot_module_tree
@@ -35,11 +39,14 @@ from .findings import extract_report_findings
 
 __all__ = [
     "AnalyzerExecution",
+    "CachedTargetProbe",
     "TargetExecution",
     "TargetRunOutcome",
     "execute_target",
     "get_enabled_analyzers",
+    "iter_target_outcomes",
     "partition_analyzers",
+    "probe_cached_targets",
     "run_per_run_analyzer",
 ]
 
@@ -304,6 +311,39 @@ def _target_profiler_payload(
     return payload
 
 
+@dataclass(frozen=True, slots=True)
+class _PresentedReportCache:
+    """Store each report in the form the target run presents it.
+
+    A report can name a module type by its synthetic definition path until the
+    instance-path rewrite maps it to a real invocation in the analyzed picture.
+    Saving the presented form keeps that mapping with the entry that already
+    depends on the same picture, so a later warm run reproduces the finding
+    without rebuilding the module tree.
+    """
+
+    inner: AnalysisReportCache
+    base_picture: BasePicture
+
+    def load(self, key: str) -> object | None:
+        return self.inner.load(key)
+
+    def validate(self, payload: object, *, fast: bool = False) -> bool:
+        return self.inner.validate(payload, fast=fast)
+
+    def save(self, key: str, *, report: object, files: Iterable[Path]) -> bool:
+        for attribute in ("issues", "hits"):
+            records = getattr(report, attribute, None)
+            if not isinstance(records, list):
+                continue
+            setattr(
+                report,
+                attribute,
+                rewrite_typedef_paths(cast(list[object], records), self.base_picture),
+            )
+        return self.inner.save(key, report=report, files=files)
+
+
 def execute_target(
     target_name: str,
     project_bp: BasePicture,
@@ -339,12 +379,22 @@ def execute_target(
     )
     execution.emit_line(f"\n=== Target: {target_name} ===")
     flush_stdout()
+    # The report cache is read and written only through ``load``, ``validate``,
+    # and ``save`` here, so the presenting adapter is the cache this run uses.
+    report_cache: AnalysisReportCache | None = (
+        None
+        if execution.report_cache is None
+        else cast(
+            AnalysisReportCache,
+            _PresentedReportCache(execution.report_cache, project_bp),
+        )
+    )
     run = analyzer_workers.AnalyzerRun(
         cfg=execution.cfg,
         target_name=target_name,
         context=context,
         graph=graph,
-        report_cache=execution.report_cache,
+        report_cache=report_cache,
         report_cache_key=execution.report_cache_key,
         specs={spec.key: spec for spec in execution.per_target_analyzers},
     )
@@ -416,3 +466,275 @@ def execute_target(
             load_duration_ms=load_duration_ms,
         )
     )
+
+
+@dataclass(frozen=True, slots=True)
+class CachedTargetProbe:
+    """One target whose analyzer reports were proven current without a load."""
+
+    result: ChecksTargetResult
+    load_duration_ms: float
+
+
+#: A report saved before the presented form was stored still names a module type
+#: by its synthetic definition path. Reproducing that finding needs the target's
+#: module tree, which a cache hit cannot rebuild without loading the graph, so
+#: such an entry takes the full path once and is then stored in its presented
+#: form. The marker mirrors the rewrite in ``analyzers.shared.instance_paths``.
+_TYPEDEF_PATH_PREFIX = "TypeDef:"
+
+
+def _report_needs_instance_path_rewrite(report: object) -> bool:
+    """Whether a cached report names a definition path a load would rewrite."""
+    for attribute in ("issues", "hits"):
+        records = getattr(report, attribute, None)
+        if not isinstance(records, list):
+            continue
+        for record in cast(list[object], records):
+            module_path = getattr(record, "module_path", None)
+            if not isinstance(module_path, list | tuple):
+                continue
+            if any(
+                isinstance(segment, str) and segment.startswith(_TYPEDEF_PATH_PREFIX)
+                for segment in cast(list[object] | tuple[object, ...], module_path)
+            ):
+                return True
+    return False
+
+
+def _manifest_identity(payload: Mapping[str, object]) -> str | None:
+    """A stable identity for one report entry's file snapshot.
+
+    Every analyzer of a target saved at the same time carries the same file
+    snapshot, so validating it once proves all of them unchanged.
+    """
+    files = payload.get("files")
+    if not isinstance(files, dict):
+        return None
+    entries = cast(dict[object, object], files)
+    return repr(tuple(sorted((str(path), repr(meta)) for path, meta in entries.items())))
+
+
+def _ordered_per_target_specs(specs: Sequence[AnalyzerSpec]) -> tuple[AnalyzerSpec, ...]:
+    """Apply the run's analyzer grouping order to a selected analyzer set."""
+    specs_by_key = {spec.key: spec for spec in specs}
+    ordered_keys = [key for job in analyzer_workers.analyzer_jobs(tuple(specs_by_key)) for key in job]
+    return tuple(specs_by_key[key] for key in ordered_keys)
+
+
+def _probe_target(
+    cfg: ConfigDict,
+    target_name: str,
+    *,
+    specs: Sequence[AnalyzerSpec],
+    target_names: Sequence[str],
+    report_cache: AnalysisReportCache,
+    report_cache_key: Callable[[str, str], str],
+    project_cache_key_fn: Callable[[ConfigDict, str], str],
+    validated_manifests: dict[str, bool],
+) -> ChecksTargetResult | None:
+    """Build a target's result from proven-current reports, or ``None``.
+
+    ``None`` means the cache could not prove the whole target, so the caller
+    must load and analyze it exactly as before. Every check here is a reason to
+    decline the short cut, never a reason to run an analyzer against no graph.
+    """
+    try:
+        project_loading_module.validate_target_inputs(
+            cfg,
+            target_name=target_name,
+            target_names=target_names,
+        )
+    except (OSError, RuntimeError, ValueError):
+        # The loader reports this failure against the target; proving the
+        # reports current must not hide it.
+        return None
+
+    project_key = project_cache_key_fn(cfg, target_name)
+    analyzer_results: list[ChecksAnalyzerResult] = []
+    analyzer_timings_ms: dict[str, float] = {}
+    analyzer_phase_timings_ms: dict[str, tuple[PhaseTiming, ...]] = {}
+    cache_keys = [(spec, report_cache_key(project_key, spec.key)) for spec in specs]
+    for spec, cache_key in cache_keys:
+        started_at = perf_counter()
+        loaded_payload = report_cache.load(cache_key)
+        payload_map = cast(Mapping[str, object], loaded_payload) if isinstance(loaded_payload, Mapping) else None
+        if payload_map is None or "report" not in payload_map:
+            return None
+        identity = _manifest_identity(payload_map)
+        if identity is not None and identity in validated_manifests:
+            # The snapshot is proven unchanged by an earlier entry; only this
+            # entry's own schema still needs checking.
+            if not (validated_manifests[identity] and report_cache.validate(payload_map, fast=True)):
+                return None
+        else:
+            valid = report_cache.validate(payload_map, fast=False)
+            if identity is not None:
+                validated_manifests[identity] = valid
+            if not valid:
+                return None
+
+        report = payload_map["report"]
+        if _report_needs_instance_path_rewrite(report):
+            # This target's entries predate the presented form this build
+            # stores. Keeping them would make every run fall back forever,
+            # because a hit never rewrites what it returns, so drop them and
+            # let the full path rebuild them once.
+            for _spec, stale_key in cache_keys:
+                report_cache.clear(stale_key)
+            return None
+        summary_attr = getattr(report, "summary", None)
+        if not callable(summary_attr):
+            return None
+        report = normalize_report_target_name(report, target_name)
+        summary_text = str(cast(SimpleReport, report).summary())
+        findings = extract_report_findings(report, default_name=target_name)
+        duration_ms = round((perf_counter() - started_at) * 1000, 3)
+        analyzer_timings_ms[spec.key] = duration_ms
+        phase_timings = profiling_module.normalize_phase_timings_ms(getattr(report, "phase_timings", None))
+        if phase_timings:
+            analyzer_phase_timings_ms[spec.key] = phase_timings
+        analyzer_results.append(
+            ChecksAnalyzerResult(
+                key=spec.key,
+                name=str(spec.name),
+                status="completed",
+                summary=summary_text,
+                report_kind=type(report).__name__,
+                issue_count=len(findings),
+                findings=findings,
+                duration_ms=duration_ms,
+                phase_timings_ms=phase_timings,
+            )
+        )
+
+    is_library = project_loading_module.target_is_library_by_name(cfg, target_name)
+    if is_library is None:
+        # Classification is part of the target result, and discovery could not
+        # answer it, so the graph path must produce it.
+        return None
+    return ChecksTargetResult(
+        target_name=target_name,
+        is_library=is_library,
+        analyzers=tuple(analyzer_results),
+        analyzer_bottleneck=profiling_module.bottleneck_from_named_timings(analyzer_timings_ms, kind="analyzer"),
+        analyzer_phase_bottleneck=_analyzer_phase_bottleneck(analyzer_phase_timings_ms),
+    )
+
+
+def probe_cached_targets(
+    cfg: ConfigDict,
+    target_names: Sequence[str],
+    *,
+    execution: TargetExecution,
+    project_cache_key_fn: Callable[[ConfigDict, str], str],
+    refresh_ast: bool = False,
+) -> dict[str, CachedTargetProbe]:
+    """Prove which targets a warm run can report without loading their graphs.
+
+    A target is proven only when every selected per-target analyzer has a
+    report entry whose file snapshot still matches and whose report needs no
+    graph-derived rewrite. Anything the run must derive from the graph, such as
+    a module tree or a profile record, disables the short cut for the run.
+    """
+    if refresh_ast or execution.build_module_tree or execution.report_cache is None:
+        return {}
+    if _profile_analyzers_enabled() or profiling_module.is_profiling_enabled():
+        return {}
+    specs = _ordered_per_target_specs(execution.per_target_analyzers)
+    if not specs or not target_names:
+        return {}
+    report_cache = execution.report_cache
+    target_list = list(target_names)
+    validated_manifests: dict[str, bool] = {}
+    probes: dict[str, CachedTargetProbe] = {}
+    for target_name in target_list:
+        started_at = perf_counter()
+        result = _probe_target(
+            cfg,
+            target_name,
+            specs=specs,
+            target_names=target_list,
+            report_cache=report_cache,
+            report_cache_key=execution.report_cache_key,
+            project_cache_key_fn=project_cache_key_fn,
+            validated_manifests=validated_manifests,
+        )
+        if result is None:
+            continue
+        probes[target_name] = CachedTargetProbe(
+            result=result,
+            load_duration_ms=round((perf_counter() - started_at) * 1000, 3),
+        )
+    return probes
+
+
+def _emit_cached_target(probe: CachedTargetProbe, execution: TargetExecution) -> ChecksTargetResult:
+    """Print a proven-cached target's sections exactly like an analyzed one."""
+    result = probe.result
+    execution.emit_line(f"\n=== Target: {result.target_name} ===")
+    for analyzer in result.analyzers:
+        execution.emit_line(f"\n=== {analyzer.name} ({analyzer.key}) ===")
+        if analyzer.summary:
+            execution.emit_line(analyzer.summary)
+    flush_stdout()
+    return replace(result, load_duration_ms=probe.load_duration_ms)
+
+
+def iter_target_outcomes(
+    target_names: Sequence[str],
+    loaded_projects: Iterable[tuple[str, BasePicture, ProjectGraph]],
+    *,
+    execution: TargetExecution,
+    cached: Mapping[str, CachedTargetProbe],
+) -> Generator[TargetRunOutcome]:
+    """Yield every target's outcome in configured order.
+
+    A target the probe proved current is yielded without loading or converting
+    a graph. Every other target comes from ``loaded_projects`` and runs through
+    :func:`execute_target`, which is the fallback for a changed file, a changed
+    analyzer setting, an unproven report, or a load failure.
+    """
+    order = {unit_key(name): index for index, name in enumerate(target_names)}
+    cached_by_key = {unit_key(name): probe for name, probe in cached.items()}
+    pending = sorted((order.get(key, len(order)), key) for key in cached_by_key)
+    pending_index = 0
+
+    def take_cached_before(limit: int) -> Generator[TargetRunOutcome]:
+        nonlocal pending_index
+        while pending_index < len(pending) and pending[pending_index][0] < limit:
+            probe = cached_by_key.pop(pending[pending_index][1], None)
+            pending_index += 1
+            if probe is not None:
+                yield TargetRunOutcome(target=_emit_cached_target(probe, execution))
+
+    loaded_iterator = iter(loaded_projects)
+    while True:
+        load_started_at = perf_counter()
+        try:
+            target_name, project_bp, graph = next(loaded_iterator)
+        except StopIteration:
+            break
+        load_duration_ms = round((perf_counter() - load_started_at) * 1000, 3)
+        target_index = order.get(unit_key(target_name), len(order))
+        yield from take_cached_before(target_index)
+        probe = cached_by_key.pop(unit_key(target_name), None)
+        if probe is not None:
+            # A loader that does not know the skip set (a test double, or a
+            # caller-supplied iterator) still yields the target; the proven
+            # result wins and its loaded graph is dropped.
+            yield TargetRunOutcome(target=_emit_cached_target(probe, execution))
+            del project_bp, graph
+            continue
+        outcome = execute_target(
+            target_name,
+            project_bp,
+            graph,
+            execution=execution,
+            load_duration_ms=load_duration_ms,
+        )
+        del project_bp, graph
+        yield outcome
+        if outcome.cancelled:
+            return
+    yield from take_cached_before(len(order) + 1)

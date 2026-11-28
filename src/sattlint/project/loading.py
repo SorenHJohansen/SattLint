@@ -4,11 +4,13 @@ from __future__ import annotations
 import contextlib
 import os
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from stat import S_ISREG
+from threading import get_ident
 from typing import Any, cast
 
 from sattlint.parser_api import (
@@ -16,6 +18,7 @@ from sattlint.parser_api import (
     LoadMode,
     LoadValidation,
     ProjectLoadError,
+    ProjectLookup,
     code_ext_candidates,
     resolve_distribution_companion_path,
 )
@@ -200,6 +203,175 @@ def _reset_source_size_snapshot() -> None:
     _source_size_snapshot.cache_clear()
 
 
+@dataclass(frozen=True, slots=True)
+class _LoadSession:
+    """Parser state one project-load session shares across its targets.
+
+    ``lookup`` owns the parser's lazily built per-root ``SourceIndex``. Every
+    target of a run resolves the same configured roots, so rebuilding the index
+    per target repeats directory scans the first target already paid for.
+    Exactly one index is created per (roots, mode, debug) session, and the
+    context manager removes the session when the run ends, so an interactive
+    session that edits the workspace never reads a stale index.
+
+    ``targets`` and ``skip_keys`` carry the targets whose analysis reports the
+    caller proved current. The skip set only applies to a load whose target
+    list matches ``targets`` exactly, so an unrelated project with the same
+    roots cannot inherit it.
+    """
+
+    thread_id: int
+    roots: tuple[Path, ...]
+    mode: str
+    debug: bool
+    lookup: ProjectLookup
+    targets: tuple[str, ...] | None = None
+    skip_keys: frozenset[str] = frozenset()
+
+    @property
+    def discovery_key(self) -> tuple[tuple[Path, ...], str, bool]:
+        return (self.roots, self.mode, self.debug)
+
+
+_LOAD_SESSIONS: list[_LoadSession] = []
+
+
+def _session_binding_for(cfg: ConfigDict) -> ParserProjectBinding | None:
+    """The discovery-only binding for ``cfg``, or ``None`` when it is not loadable.
+
+    A configuration that cannot build a binding fails its target loads on its
+    own; starting a session for it would move that error out of the per-target
+    failure report.
+    """
+    try:
+        return build_parser_binding(cfg)
+    except (TypeError, ValueError):
+        return None
+
+
+def _session_discovery_key(binding: ParserProjectBinding) -> tuple[tuple[Path, ...], str, bool]:
+    return (binding.roots, binding.parser_mode().value, binding.debug_fn is not None)
+
+
+def _active_session_lookup(binding: object) -> ProjectLookup | None:
+    """The index of an active session that resolves exactly these roots, if any."""
+    if not isinstance(binding, ParserProjectBinding):
+        # A test double may stand in for the binding; it has no discovery state
+        # to share, and must keep loading exactly as it did before.
+        return None
+    key = _session_discovery_key(binding)
+    for session in reversed(tuple(_LOAD_SESSIONS)):
+        if session.thread_id != get_ident():
+            continue
+        if session.discovery_key == key:
+            return session.lookup
+    return None
+
+
+def _skip_keys_for(targets: Sequence[str]) -> frozenset[str]:
+    """Targets an enclosing session already produced, matched to this target list."""
+    target_names = tuple(targets)
+    for session in reversed(tuple(_LOAD_SESSIONS)):
+        if session.thread_id != get_ident():
+            continue
+        if session.targets == target_names:
+            return session.skip_keys
+    return frozenset()
+
+
+@contextmanager
+def parser_discovery_session(
+    cfg: ConfigDict,
+    *,
+    targets: Sequence[str] | None = None,
+    skip_targets: Sequence[str] = (),
+) -> Generator[None]:
+    """Share one parser discovery index across every target loaded in this block.
+
+    Nested sessions that resolve the same roots reuse the enclosing index
+    instead of scanning the workspace again. ``skip_targets`` names targets
+    whose analyzer reports the caller already proved current: the loader leaves
+    them to the caller rather than loading and converting their graphs.
+    """
+    session = _new_load_session(cfg, targets=targets, skip_targets=skip_targets)
+    if session is None:
+        yield
+        return
+    _LOAD_SESSIONS.append(session)
+    try:
+        yield
+    finally:
+        _discard_load_session(session)
+
+
+def _discard_load_session(session: _LoadSession) -> None:
+    """Remove this exact frame, never a structurally equal one from an outer block."""
+    for index in range(len(_LOAD_SESSIONS) - 1, -1, -1):
+        if _LOAD_SESSIONS[index] is session:
+            del _LOAD_SESSIONS[index]
+            return
+
+
+def _new_load_session(
+    cfg: ConfigDict,
+    *,
+    targets: Sequence[str] | None,
+    skip_targets: Sequence[str],
+) -> _LoadSession | None:
+    binding = _session_binding_for(cfg)
+    if binding is None:
+        return None
+    lookup = _active_session_lookup(binding)
+    if lookup is None:
+        lookup = binding.new_lookup()
+    return _LoadSession(
+        thread_id=get_ident(),
+        roots=binding.roots,
+        mode=binding.parser_mode().value,
+        debug=binding.debug_fn is not None,
+        lookup=lookup,
+        targets=None if targets is None else tuple(targets),
+        skip_keys=frozenset(unit_key(name) for name in skip_targets),
+    )
+
+
+def validate_target_inputs(
+    cfg: ConfigDict,
+    *,
+    target_name: str,
+    target_names: Sequence[str],
+) -> None:
+    """Refuse a load that would breach the configured input limits.
+
+    A caller that wants to skip a load must run the same preflight, so it never
+    hides a target the loader would have refused.
+    """
+    _enforce_input_limits(cfg, target_name=target_name, target_names=target_names)
+
+
+def target_is_library_by_name(cfg: ConfigDict, target_name: str) -> bool | None:
+    """Classify a target as a library without loading its project graph.
+
+    The parser resolves the target's body through the same ordered roots the
+    loader uses, and the loader classifies a target by where that body lives.
+    ``None`` means discovery could not answer, which sends the caller back to
+    the full load instead of guessing.
+    """
+    binding = _session_binding_for(cfg)
+    if binding is None:
+        return None
+    lookup = _active_session_lookup(binding)
+    if lookup is None:
+        return None
+    try:
+        code_path = lookup.find_code(target_name)
+    except (OSError, ProjectLoadError, RuntimeError, ValueError):
+        return None
+    if code_path is None:
+        return None
+    return target_is_library_for_code_path(cfg, code_path)
+
+
 def iter_loaded_projects(
     cfg: ConfigDict,
     *,
@@ -212,56 +384,62 @@ def iter_loaded_projects(
 ) -> Iterator[LoadedProject]:
     _reset_source_size_snapshot()
     target_names = require_analyzed_targets_fn(cfg)
+    # A caller that already proved some targets current published them in its
+    # enclosing session; those targets must not be loaded or converted here.
+    skip_keys = _skip_keys_for(target_names)
     target_total = len(target_names)
-    for target_index, target_name in enumerate(target_names, start=1):
-        if progress_fn is not None:
-            progress_fn(
-                AnalysisProgressEvent(
-                    phase=ProgressPhase.LOADING,
-                    target_total=target_total,
-                    target_index=target_index,
-                    target_name=target_name,
-                )
-            )
-        try:
-            project_bp, graph = load_project_fn(
-                cfg,
-                target_name=target_name,
-                refresh_ast=refresh_ast,
-                collect_stage_timings=_collect_analysis_timings(cfg),
-            )
-        except (OSError, RuntimeError, ValueError, ProjectLoadError) as exc:
-            detail = describe_load_failure(target_name, exc)
-            log_load_failure(
-                f"Failed to load analysis target {target_name!r}",
-                exc=exc,
-                logger=log,
-                debug=debug_enabled(cfg),
-            )
-            if failure_sink is not None:
-                failure_sink(target_name, detail)
-            emit_output_fn(f"\n=== Target: {target_name} ===")
-            emit_output_fn("? Failed to load target:")
-            emit_output_fn(detail.message)
+    with parser_discovery_session(cfg, targets=target_names):
+        for target_index, target_name in enumerate(target_names, start=1):
+            if unit_key(target_name) in skip_keys:
+                continue
             if progress_fn is not None:
-                # A failed target still finishes: the status bar must move past
-                # it instead of counting it as outstanding work forever.
                 progress_fn(
                     AnalysisProgressEvent(
-                        phase=ProgressPhase.TARGET_COMPLETE,
+                        phase=ProgressPhase.LOADING,
                         target_total=target_total,
                         target_index=target_index,
                         target_name=target_name,
                     )
                 )
-            continue
-        _emit_debug_load_summary(cfg, target_name=target_name, graph=graph, emit_output_fn=emit_output_fn)
-        yield target_name, project_bp, graph
-        # The consumer drops its references before asking for the next target.
-        # Clear this frame too, so loading the next target does not keep the
-        # previous graph alive alongside it.
-        del project_bp, graph
-        release_unused_memory()
+            try:
+                project_bp, graph = load_project_fn(
+                    cfg,
+                    target_name=target_name,
+                    refresh_ast=refresh_ast,
+                    collect_stage_timings=_collect_analysis_timings(cfg),
+                )
+            except (OSError, RuntimeError, ValueError, ProjectLoadError) as exc:
+                detail = describe_load_failure(target_name, exc)
+                log_load_failure(
+                    f"Failed to load analysis target {target_name!r}",
+                    exc=exc,
+                    logger=log,
+                    debug=debug_enabled(cfg),
+                )
+                if failure_sink is not None:
+                    failure_sink(target_name, detail)
+                emit_output_fn(f"\n=== Target: {target_name} ===")
+                emit_output_fn("? Failed to load target:")
+                emit_output_fn(detail.message)
+                if progress_fn is not None:
+                    # A failed target still finishes: the status bar must move past
+                    # it instead of counting it as outstanding work forever.
+                    progress_fn(
+                        AnalysisProgressEvent(
+                            phase=ProgressPhase.TARGET_COMPLETE,
+                            target_total=target_total,
+                            target_index=target_index,
+                            target_name=target_name,
+                        )
+                    )
+                continue
+            _emit_debug_load_summary(cfg, target_name=target_name, graph=graph, emit_output_fn=emit_output_fn)
+            yield target_name, project_bp, graph
+            # The consumer drops its references before asking for the next target.
+            # Clear this frame too, so loading the next target does not keep the
+            # previous graph alive alongside it.
+            del project_bp, graph
+            release_unused_memory()
 
 
 def source_paths_for_current_target(
@@ -308,6 +486,20 @@ def target_is_library(
 
     program_path = Path(program_dir)
     return all(not is_within_directory_fn(path, program_path) for path in source_paths)
+
+
+def target_is_library_for_code_path(cfg: ConfigDict, code_path: Path) -> bool:
+    """The same classification as :func:`target_is_library` for a resolved body.
+
+    A loaded target has exactly one source path, and its classification is
+    whether that body sits outside the configured program directory. A caller
+    that resolved the body through the parser's discovery can classify the
+    target without building the graph that would record the path.
+    """
+    program_dir = cfg.get("program_dir")
+    if not program_dir:
+        return False
+    return not is_within_directory(code_path, Path(program_dir))
 
 
 def _configured_search_roots(cfg: ConfigDict) -> set[Path]:
@@ -553,6 +745,13 @@ def load_project(  # noqa: PLR0915
         # a re-parse. A graph rebuild below still reuses these per-file parses.
         parser_cache_dir=cache_dir,
     )
+    # Every target of a run resolves the same roots, so reuse the discovery
+    # index the session built for the first one instead of rescanning them.
+    # Only the index is shared: the per-load program memo and indexed-name set
+    # stay local, because they describe this target's graph alone.
+    session_lookup = _active_session_lookup(binding)
+    if session_lookup is not None:
+        binding = replace(binding, _lookup=session_lookup)
     lib_names: dict[str, str] = {}
     graph = _load_parser_graph(
         binding,
@@ -842,41 +1041,43 @@ def ensure_ast_cache(
     ok = True
     total_targets = len(targets)
     emit_output_fn(f"Refreshing AST caches for {total_targets} target(s)...")
-    for index, target_name in enumerate(targets, start=1):
-        emit_output_fn(f"\nChecking AST cache for {target_name}... ({index}/{total_targets})")
-        key = cache_key_for_target_fn(cfg, target_name)
-        has_payload = cache.has_payload(key)
-        has_manifest = cache.has_manifest(key)
-        if has_payload:
-            is_valid = has_manifest and cache.has_cache_artifact(key)
-            if is_valid:
-                emit_output_fn("✔ AST cache OK")
-                continue
+    # One discovery index for the whole refresh, exactly like an analysis run.
+    with parser_discovery_session(cfg, targets=targets):
+        for index, target_name in enumerate(targets, start=1):
+            emit_output_fn(f"\nChecking AST cache for {target_name}... ({index}/{total_targets})")
+            key = cache_key_for_target_fn(cfg, target_name)
+            has_payload = cache.has_payload(key)
+            has_manifest = cache.has_manifest(key)
+            if has_payload:
+                is_valid = has_manifest and cache.has_cache_artifact(key)
+                if is_valid:
+                    emit_output_fn("✔ AST cache OK")
+                    continue
 
-            if has_manifest:
-                emit_output_fn("⚠ AST cache stale; rebuilding (this may take a while)...")
+                if has_manifest:
+                    emit_output_fn("⚠ AST cache stale; rebuilding (this may take a while)...")
+                else:
+                    emit_output_fn("⚠ AST cache missing file manifest; rebuilding (this may take a while)...")
             else:
-                emit_output_fn("⚠ AST cache missing file manifest; rebuilding (this may take a while)...")
-        else:
-            emit_output_fn("⚠ AST cache missing; building (this may take a while)...")
+                emit_output_fn("⚠ AST cache missing; building (this may take a while)...")
 
-        try:
-            load_project_fn(
-                cfg,
-                target_name=target_name,
-                refresh_ast=True,
-                status_update_fn=emit_output_fn,
-            )
-            emit_output_fn("✔ AST cache updated")
-        except (OSError, RuntimeError, ValueError, ProjectLoadError) as exc:
-            log_load_failure(
-                f"Failed to rebuild AST cache for {target_name!r}",
-                exc=exc,
-                logger=log,
-                debug=debug_enabled(cfg),
-            )
-            emit_output_fn(f"❌ Failed to build AST cache for {target_name}: {exc}")
-            ok = False
+            try:
+                load_project_fn(
+                    cfg,
+                    target_name=target_name,
+                    refresh_ast=True,
+                    status_update_fn=emit_output_fn,
+                )
+                emit_output_fn("✔ AST cache updated")
+            except (OSError, RuntimeError, ValueError, ProjectLoadError) as exc:
+                log_load_failure(
+                    f"Failed to rebuild AST cache for {target_name!r}",
+                    exc=exc,
+                    logger=log,
+                    debug=debug_enabled(cfg),
+                )
+                emit_output_fn(f"❌ Failed to build AST cache for {target_name}: {exc}")
+                ok = False
 
     return ok
 
