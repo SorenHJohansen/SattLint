@@ -605,7 +605,7 @@ next review does not rediscover them.
 - Add a spec template in `_registry_spec_templates.py` with key
   `library-contracts`, category `correctness`, and context kwargs
   `analysis_context`, `analyzed_target_is_library`, `unavailable_libraries`.
-- Add delivery metadata in `registry/_registry_delivery_data.py`.
+- Add the analyzer's default finding severity in `registry/_registry_delivery.py`.
 - Add a cache version marker in `src/sattlint/cache/__init__.py`.
 - Add the key to `tests/cache/test_analyzer_cache_versions.py` pins.
 - Add the key to `tests/analyzers/suites/test_registry_catalog.py`.
@@ -614,7 +614,7 @@ next review does not rediscover them.
 
 - Add `analyze_library_privileges` to the lazy exports.
 - Add a spec template with key `library-privileges`, category `heuristic`.
-- Add delivery metadata and a cache version marker.
+- Add the default finding severity and a cache version marker.
 - Add the key to the catalog and cache tests.
 
 ### `alarm-integrity`

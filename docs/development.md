@@ -227,7 +227,7 @@ The registry is the single rule catalog.
 2. Put implementation on a class or focused helper modules.
 3. Add a declarative spec with key, name, description, category, scope, and
    context inputs.
-4. Add delivery metadata with acceptance tests and shared-artifact ownership.
+4. Add a delivery severity default for its findings.
 5. Add a focused owner test and a minimal fixture.
 6. Update [Analyzers](analyzers.md) and any project examples that list keys.
 7. Run the analyzer architecture tests.

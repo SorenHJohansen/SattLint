@@ -496,7 +496,6 @@ def _located_run(
     line: int | None = 12,
     column: int | None = 4,
     end_line: int | None = None,
-    rule_id: str | None = None,
 ) -> RunRecord:
     return RunRecord(
         run_id=run_id,
@@ -523,7 +522,6 @@ def _located_run(
                                 line=line,
                                 column=column,
                                 end_line=end_line,
-                                rule_id=rule_id,
                             ),
                         ),
                     ),
@@ -627,6 +625,7 @@ def test_findings_rejects_an_unknown_kind_label(
     assert code == 2
     error = json.loads(capsys.readouterr().err)["error"]
     assert error["code"] == "invalid_filter"
+    assert "documented finding label or a kind key" in error["message"]
 
 
 def test_findings_text_lines_name_the_target(
@@ -675,30 +674,6 @@ def test_findings_json_quiet_writes_only_the_document(
     captured = capsys.readouterr()
     assert captured.err == ""
     assert json.loads(captured.out)["command"] == "findings"
-
-
-def test_findings_accepts_a_stored_rule_id(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    _install_runs(monkeypatch, [_located_run("rule", rule_id="VAR001")])
-
-    code = run_cli(["findings", "--run", "rule", "--rule", "VAR001", "--format", "json"])
-
-    assert code == 0
-    assert json.loads(capsys.readouterr().out)["summary"]["findings"] == 1
-
-
-def test_findings_rule_label_matches_a_finding_that_has_a_rule_id(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    _install_runs(monkeypatch, [_located_run("rule", rule_id="VAR001")])
-
-    code = run_cli(["findings", "--run", "rule", "--rule", "Unused variable", "--format", "json"])
-
-    assert code == 0
-    assert json.loads(capsys.readouterr().out)["summary"]["findings"] == 1
 
 
 def test_findings_quiet_keeps_the_final_error_line(

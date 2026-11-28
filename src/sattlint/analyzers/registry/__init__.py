@@ -7,6 +7,7 @@ from functools import lru_cache
 from importlib import import_module
 from typing import TypedDict
 
+from ...models.severity import Severity
 from .._registry_specs import build_default_analyzers
 from ..framework import AnalyzerSpec
 from ..plugin import (
@@ -62,69 +63,27 @@ class AnalyzerMetadataDict(TypedDict):
     name: str
     description: str
     category: str
-    enabled: bool
-    summary_output: str
-    scope: str
-    implementation_bucket: str
-    output_artifacts: list[str]
-    acceptance_tests: list[str]
-    depends_on_artifacts: list[str]
-    supports_baselines: bool
-    supports_incremental: bool
-    min_fixture_set: list[str]
-
-
-class AnalyzerCatalogReport(TypedDict):
-    generated_by: str
-    analyzers: list[AnalyzerMetadataDict]
+    severity: Severity
 
 
 @dataclass(frozen=True)
 class AnalyzerMetadata:
     spec: AnalyzerSpec
-    delivery: AnalyzerDeliveryMetadata = field(
-        default_factory=lambda: AnalyzerDeliveryMetadata(
-            delivery_scope="workspace",
-            implementation_bucket="analyzers",
-        )
-    )
-
-    @property
-    def summary_output(self) -> str:
-        return f"{self.spec.key}.summary"
+    delivery: AnalyzerDeliveryMetadata = field(default_factory=AnalyzerDeliveryMetadata)
 
     def to_dict(self) -> AnalyzerMetadataDict:
-        delivery = self.delivery
         return AnalyzerMetadataDict(
             key=self.spec.key,
             name=self.spec.name,
             description=self.spec.description,
             category=self.spec.category,
-            enabled=self.spec.enabled,
-            summary_output=self.summary_output,
-            scope=delivery.delivery_scope,
-            implementation_bucket=delivery.implementation_bucket,
-            output_artifacts=list(delivery.output_artifacts),
-            acceptance_tests=list(delivery.acceptance_tests),
-            depends_on_artifacts=list(delivery.depends_on_artifacts),
-            supports_baselines=delivery.supports_baselines,
-            supports_incremental=delivery.supports_incremental,
-            min_fixture_set=list(delivery.min_fixture_set),
+            severity=self.delivery.severity,
         )
 
 
 @dataclass(frozen=True)
 class AnalyzerCatalog:
     analyzers: tuple[AnalyzerMetadata, ...]
-
-    def enabled_specs(self) -> tuple[AnalyzerSpec, ...]:
-        return tuple(analyzer.spec for analyzer in self.analyzers if analyzer.spec.enabled)
-
-    def to_report(self, *, generated_by: str) -> AnalyzerCatalogReport:
-        return AnalyzerCatalogReport(
-            generated_by=generated_by,
-            analyzers=[analyzer.to_dict() for analyzer in self.analyzers],
-        )
 
 
 def canonicalize_analyzer_key(key: str) -> str:
@@ -137,11 +96,11 @@ def canonicalize_analyzer_keys(keys: tuple[str, ...] | list[str] | set[str]) -> 
 
 @lru_cache(maxsize=8)
 def _build_default_analyzer_catalog(plugin_generation: int) -> AnalyzerCatalog:
-    # Building this from the analyzer registry costs tens of ms (delivery-metadata
-    # construction for every analyzer), and was previously rebuilt from scratch on every
-    # collect_run_checks_result() call. The plugin generation is part of the cache key, so a
-    # plugin registered after the first build still reaches the catalogue; the remainder of
-    # the inputs is static module-level data. get_default_analyzer_catalog stays the public,
+    # Building the catalog resolves every analyzer spec runner, and was previously
+    # rebuilt from scratch on every collect_run_checks_result() call. The plugin
+    # generation is part of the cache key, so a plugin registered after the first
+    # build still reaches the catalogue; the remainder of the inputs is static
+    # module-level data. get_default_analyzer_catalog stays the public,
     # monkeypatch-friendly entry point tests already rely on.
     del plugin_generation
     analyzer_specs = tuple(get_default_analyzers())
@@ -161,12 +120,9 @@ def get_default_analyzer_catalog() -> AnalyzerCatalog:
     return _build_default_analyzer_catalog(get_plugin_registry_generation())
 
 
-def get_enabled_analyzers() -> list[AnalyzerSpec]:
-    return list(get_default_analyzer_catalog().enabled_specs())
-
-
 def get_selectable_analyzers() -> list[AnalyzerSpec]:
-    return list(get_default_analyzers())
+    """Every analyzer a run may select, honoring each spec's enablement."""
+    return [spec for spec in get_default_analyzers() if spec.enabled]
 
 
 def get_selectable_analyzer_keys() -> tuple[str, ...]:
@@ -183,7 +139,6 @@ def get_default_analyzers() -> list[AnalyzerSpec]:
 
 __all__ = [
     "AnalyzerCatalog",
-    "AnalyzerCatalogReport",
     "AnalyzerDeliveryMetadata",
     "AnalyzerMetadata",
     "AnalyzerMetadataDict",
@@ -193,7 +148,6 @@ __all__ = [
     "canonicalize_analyzer_keys",
     "get_default_analyzer_catalog",
     "get_default_analyzers",
-    "get_enabled_analyzers",
     "get_registered_plugin_analyzers",
     "get_selectable_analyzer_keys",
     "get_selectable_analyzers",

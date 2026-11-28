@@ -31,7 +31,6 @@ from sattlint.analyzers.plugin import (
     get_registered_plugin_analyzers,
     register_analyzer,
 )
-from sattlint.analyzers.registry._registry_delivery_data import default_delivery_templates
 from sattlint.analyzers.reset_contamination import ResetContaminationAnalyzer
 from sattlint.analyzers.shared.variable_utils import VariablesConstMixin
 from sattlint.analyzers.variables import VariablesAnalyzer
@@ -313,10 +312,6 @@ def test_registry_helper_templates_and_runners_cover_remaining_paths(monkeypatch
     standard_report = cast(SimpleReport, registry_specs_module._build_runner(spec, registry_stub)(context))
     assert "ControlLib" in (standard_report.note or "")
 
-    deliveries = default_delivery_templates(shared_fixtures=("fixture-a", "fixture-b"))
-    assert deliveries[0].key == "variables"
-    assert deliveries[0].min_fixture_set == ("fixture-a", "fixture-b")
-
     monkeypatch.setattr(
         registry_specs_module,
         "default_spec_templates",
@@ -438,6 +433,15 @@ def test_register_analyzer_defaults_and_casefold_key() -> None:
     assert spec.run is run
 
 
+def test_disabled_plugin_is_not_selectable() -> None:
+    @register_analyzer(key="disabled-plugin", enabled=False)
+    def run(context: AnalysisContext) -> SimpleReport:
+        return SimpleReport(name="disabled-plugin")
+
+    assert "disabled-plugin" in {spec.key for spec in registry_module.get_default_analyzers()}
+    assert "disabled-plugin" not in registry_module.get_selectable_analyzer_keys()
+
+
 def test_plugin_order_is_independent_of_registration_order() -> None:
     @register_analyzer(key="zeta-plugin")
     def zeta(context: AnalysisContext) -> SimpleReport:
@@ -520,17 +524,3 @@ def test_plugin_analyzer_runs_with_full_context_and_shared_artifacts() -> None:
 
     assert isinstance(report, SimpleReport)
     assert context_sa == [shared]
-
-
-def test_delivery_metadata_acceptance_tests_exist() -> None:
-    repo_root = Path(__file__).resolve().parents[2]
-
-    deliveries = default_delivery_templates(shared_fixtures=())
-    missing = [
-        test_path
-        for delivery in deliveries
-        for test_path in delivery.acceptance_tests
-        if not (repo_root / test_path).is_file()
-    ]
-
-    assert missing == []

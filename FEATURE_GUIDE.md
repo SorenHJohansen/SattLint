@@ -18,7 +18,7 @@ code.
 | `sattlint project targets` | List configured targets with kind and path |
 | `sattlint project init` | Create a minimal version 2 project file |
 | `sattlint project check` | Validate schema, roots, and targets without analysis |
-| `sattlint analyzers list` | List analyzer keys, categories, and rule IDs |
+| `sattlint analyzers list` | List analyzer keys, categories, and severities |
 | `sattlint analyze` | Run analyzers and report findings |
 | `sattlint review` | Generate Change Review JSON and Markdown artifacts |
 | `sattlint findings` | Query findings from a stored run |
@@ -78,9 +78,9 @@ sattlint project check
 
 ## `sattlint analyzers list`
 
-Lists every analyzer that can be selected, with its key, category, and rule
-IDs. Analyzer keys from this command are the valid values for
-`analyze --analyzer`.
+Lists every analyzer that can be selected, with its key, category, default
+finding severity, and name. Analyzer keys from this command are the valid
+values for `analyze --analyzer`.
 
 Options: `--format {json,text}`, `--output`, `--quiet`.
 
@@ -180,7 +180,6 @@ Reads findings from a stored run without analyzing again.
 | `--module PREFIX` | Filter by module path prefix; repeatable |
 | `--exact-module` | Require an exact module path match |
 | `--kind KIND` | Filter by finding kind or documented label; repeatable |
-| `--rule RULE` | Filter by rule ID, finding kind, or documented label; repeatable |
 | `--group-by {none,module,analyzer,target,kind}` | Also return grouped counts; default `none` |
 | `--limit N` | Return at most N findings after filtering |
 | `--format {json,ndjson,sarif,text}` | Output format; default `text` |
@@ -190,7 +189,6 @@ Reads findings from a stored run without analyzing again.
 ```bash
 sattlint findings --run latest
 sattlint findings --module Root.A --group-by module --format json
-sattlint findings --rule <rule-id> --limit 20 --format ndjson
 ```
 
 ## `sattlint show`

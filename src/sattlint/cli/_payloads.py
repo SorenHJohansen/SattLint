@@ -230,7 +230,6 @@ class FindingsFilters(TypedDict):
     module: list[str]
     exact_module: bool
     kind: list[str]
-    rule: list[str]
     group_by: GroupBy
     limit: int | None
 

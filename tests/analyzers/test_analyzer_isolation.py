@@ -17,7 +17,7 @@ from sattlint.analyzers.framework import (
     Report,
     build_analysis_context,
 )
-from sattlint.analyzers.registry import get_enabled_analyzers
+from sattlint.analyzers.registry import get_selectable_analyzers
 
 
 def _hdr(name: str) -> ModuleHeader:
@@ -47,7 +47,7 @@ def _make_context(
 
 
 def _get_enabled_specs() -> list[Any]:
-    return get_enabled_analyzers()
+    return get_selectable_analyzers()
 
 
 def _issues_key(report: Report) -> tuple[str, ...]:

@@ -128,10 +128,9 @@ def _finding(
     kind: str = "unused",
     message: str = "declared but never read",
     site: str | None = None,
-    rule_id: str | None = None,
 ) -> AnalysisFinding:
     data = {"site": site} if site is not None else {}
-    return AnalysisFinding(kind=kind, message=message, module_path=module_path, data=data, rule_id=rule_id)
+    return AnalysisFinding(kind=kind, message=message, module_path=module_path, data=data)
 
 
 def _fake_list_runs(*summaries: RunSummary) -> Callable[[], tuple[RunSummary, ...]]:
@@ -639,9 +638,10 @@ def test_analyzers_list_text(capsys: pytest.CaptureFixture[str], tmp_path: Path)
     assert code == 0
     out = capsys.readouterr().out
     assert out.startswith("Analyzers (select with --analyzer KEY):\n")
-    assert "Key" in out and "Category" in out and "Name" in out
+    assert "Key" in out and "Category" in out and "Severity" in out and "Name" in out
     assert "  variables " in out
     assert "correctness" in out
+    assert "warning" in out
 
 
 def test_findings_exact_module_text_ndjson_and_output(
@@ -935,7 +935,7 @@ def test_finding_filters_and_all_groupings() -> None:
     record = _run_record(
         _finding(module_path=("Demo", "A"), kind="unused"),
         _finding(module_path=("Demo", "B"), kind="shadowing"),
-        _finding(module_path=("Other", "A"), kind="unused", rule_id="rule-1"),
+        _finding(module_path=("Other", "A"), kind="unused"),
     )
     findings = flat_findings(record)
 
@@ -950,15 +950,10 @@ def test_finding_filters_and_all_groupings() -> None:
     )
     assert [finding.module for finding in selected] == ["Demo.A"]
 
-    by_rule = filter_findings(findings, FindingFilters(rules=("rule-1",)))
-    assert [finding.module for finding in by_rule] == ["Other.A"]
-
-    # Analyzers rarely set a rule ID, so the filter falls back to the kind.
-    # A kind match also covers a finding that does carry a rule ID.
-    by_kind_as_rule = filter_findings(findings, FindingFilters(rules=("unused",)))
-    assert [finding.module for finding in by_kind_as_rule] == ["Demo.A", "Other.A"]
-    by_kind_mixed = filter_findings(findings, FindingFilters(rules=("rule-1", "shadowing")))
-    assert [finding.module for finding in by_kind_mixed] == ["Demo.B", "Other.A"]
+    by_kind = filter_findings(findings, FindingFilters(kinds=("unused",)))
+    assert [finding.module for finding in by_kind] == ["Demo.A", "Other.A"]
+    by_mixed_kinds = filter_findings(findings, FindingFilters(kinds=("unused", "shadowing")))
+    assert [finding.module for finding in by_mixed_kinds] == ["Demo.A", "Demo.B", "Other.A"]
 
     assert group_findings(findings, "none") == []
     assert {group["key"] for group in group_findings(findings, "analyzer")} == {"variables"}

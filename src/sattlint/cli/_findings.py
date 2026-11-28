@@ -207,7 +207,6 @@ class FindingFilters:
     modules: tuple[str, ...] = ()
     exact_module: bool = False
     kinds: tuple[str, ...] = ()
-    rules: tuple[str, ...] = ()
 
 
 def _normalized_filter_values(
@@ -226,8 +225,7 @@ def _normalized_filter_values(
             kind = finding_kind_for_label(text)
             if kind is None:
                 raise CliError(
-                    f"Unknown {label} {text!r}. Use a documented finding label, a kind key, "
-                    "or a rule ID from the selected run.",
+                    f"Unknown {label} {text!r}. Use a documented finding label or a kind key.",
                     code="invalid_filter",
                     exit_code=2,
                     details={"filter": label, "value": text},
@@ -239,23 +237,16 @@ def _normalized_filter_values(
 
 def normalize_finding_filters(
     kinds: Iterable[str],
-    rules: Iterable[str],
     *,
     record_kinds: Iterable[str] = (),
-    record_rules: Iterable[str] = (),
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
+) -> tuple[str, ...]:
     """Resolve documented labels and reject an unknown filter value.
 
-    ``--kind`` and ``--rule`` both accept a kind key, its human label, or a
-    rule ID that the selected run actually contains. A typo raises a usage
+    ``--kind`` accepts a kind key or its human label. A typo raises a usage
     error instead of matching nothing and exiting zero.
     """
     kind_index = {kind.casefold(): kind for kind in (*known_finding_kinds(), *record_kinds)}
-    rule_index = {kind.casefold(): kind for kind in (*known_finding_kinds(), *record_kinds, *record_rules)}
-    return (
-        _normalized_filter_values(kinds, accepted=kind_index, label="finding kind"),
-        _normalized_filter_values(rules, accepted=rule_index, label="rule or finding kind"),
-    )
+    return _normalized_filter_values(kinds, accepted=kind_index, label="finding kind")
 
 
 def _normalized_module_pattern(value: str) -> str:
@@ -283,7 +274,6 @@ def filter_findings(findings: Iterable[FlatFinding], filters: FindingFilters) ->
     targets = {value.casefold() for value in filters.targets}
     analyzers = set(canonicalize_analyzer_keys(list(filters.analyzers)))
     kinds = {value.casefold() for value in filters.kinds}
-    rules = {value.casefold() for value in filters.rules}
     selected: list[FlatFinding] = []
     for finding in findings:
         if targets and finding.target.casefold() not in targets:
@@ -292,11 +282,6 @@ def filter_findings(findings: Iterable[FlatFinding], filters: FindingFilters) ->
             continue
         if kinds and finding.finding.kind.casefold() not in kinds:
             continue
-        if rules:
-            rule_id = (finding.finding.rule_id or "").casefold()
-            kind = finding.finding.kind.casefold()
-            if rule_id not in rules and kind not in rules:
-                continue
         if not _matches_module(finding.module, filters.modules, exact=filters.exact_module):
             continue
         selected.append(finding)

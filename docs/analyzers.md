@@ -15,7 +15,7 @@ CLI, the interactive Analyze view, output formatting, and run history.
   run first.
 
 Use `sattlint analyzers list` to see the current keys, names, categories, and
-scopes.
+default finding severities.
 
 ## Execution scope
 
@@ -402,7 +402,7 @@ A built-in analyzer has three parts:
 1. An analyzer module exposing a thin `analyze_*` entry point.
 2. A declarative spec in the analyzer catalog with key, name, description,
    category, scope, and context inputs.
-3. Delivery metadata that names its acceptance tests and shared artifacts.
+3. A default finding severity used when a kind has no curated entry.
 
 Follow the surrounding package conventions:
 

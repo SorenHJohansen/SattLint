@@ -122,7 +122,7 @@ def _build_project_parser(subparsers: _SubParserAction) -> None:
 def _build_analyzers_parser(subparsers: _SubParserAction) -> None:
     analyzers_parser = subparsers.add_parser("analyzers", help="List analyzer metadata.")
     analyzers_sub = analyzers_parser.add_subparsers(dest="analyzers_command", required=True)
-    listing = analyzers_sub.add_parser("list", help="List analyzers, keys, categories, and rule IDs.")
+    listing = analyzers_sub.add_parser("list", help="List analyzers, keys, and categories.")
     _add_output_args(listing)
 
 
@@ -223,13 +223,6 @@ def _build_findings_parser(subparsers: _SubParserAction) -> None:
         default=[],
         metavar="KIND",
         help="Filter by finding kind or its documented label; repeatable. An unknown value exits 2.",
-    )
-    parser.add_argument(
-        "--rule",
-        action="append",
-        default=[],
-        metavar="RULE",
-        help="Filter by rule ID, finding kind, or documented label; repeatable. An unknown value exits 2.",
     )
     parser.add_argument(
         "--group-by",
@@ -421,7 +414,7 @@ def _requested_format(argv: list[str]) -> str:
 _FILTER_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "analyze": ("analyzer", "target", "module"),
     "review": ("target",),
-    "findings": ("analyzer", "target", "module", "kind", "rule"),
+    "findings": ("analyzer", "target", "module", "kind"),
 }
 
 

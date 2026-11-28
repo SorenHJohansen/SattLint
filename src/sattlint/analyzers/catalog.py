@@ -11,7 +11,6 @@ from . import registry as analyzer_registry
 from .framework import AnalyzerSpec
 from .registry import (
     AnalyzerCatalog,
-    AnalyzerCatalogReport,
     AnalyzerMetadata,
     AnalyzerMetadataDict,
 )
@@ -39,7 +38,6 @@ def get_selectable_analyzer_keys() -> tuple[str, ...]:
 
 __all__ = [
     "AnalyzerCatalog",
-    "AnalyzerCatalogReport",
     "AnalyzerMetadata",
     "AnalyzerMetadataDict",
     "canonicalize_analyzer_key",

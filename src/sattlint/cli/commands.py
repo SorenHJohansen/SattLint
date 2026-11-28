@@ -566,10 +566,10 @@ def command_analyzers_list(args: argparse.Namespace) -> int:
 def _analyzers_text(analyzers: list[AnalyzerInfo]) -> list[str]:
     lines = [
         "Analyzers (select with --analyzer KEY):",
-        f"  {'Key':<24} {'Category':<12} Name",
+        f"  {'Key':<24} {'Category':<12} {'Severity':<9} Name",
     ]
     for entry in analyzers:
-        lines.append(f"  {entry['key']:<24} {entry['category']:<12} {entry['name']}")
+        lines.append(f"  {entry['key']:<24} {entry['category']:<12} {entry['severity']:<9} {entry['name']}")
     return lines
 
 
@@ -1461,11 +1461,9 @@ def command_findings(args: argparse.Namespace) -> int:
     _drain_quiet_warnings(options)
     record = _resolve_query_run(selector, project_path)
     flattened = flat_findings(record)
-    kinds, rules = normalize_finding_filters(
+    kinds = normalize_finding_filters(
         (str(value) for value in args.kind),
-        (str(value) for value in args.rule),
         record_kinds=(finding.finding.kind for finding in flattened),
-        record_rules=(finding.finding.rule_id for finding in flattened if finding.finding.rule_id),
     )
     filters = FindingFilters(
         targets=tuple(str(value) for value in args.target),
@@ -1473,7 +1471,6 @@ def command_findings(args: argparse.Namespace) -> int:
         modules=tuple(str(value) for value in args.module),
         exact_module=bool(args.exact_module),
         kinds=kinds,
-        rules=rules,
     )
     findings = filter_findings(flattened, filters)
     matched = len(findings)
@@ -1493,7 +1490,6 @@ def command_findings(args: argparse.Namespace) -> int:
             module=list(filters.modules),
             exact_module=filters.exact_module,
             kind=list(filters.kinds),
-            rule=list(filters.rules),
             group_by=group_by,
             limit=limit,
         ),

@@ -1,7 +1,6 @@
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import (
-    Any,
     cast,
 )
 
@@ -12,16 +11,19 @@ from sattlint.analyzers.framework import AnalysisContext, AnalyzerSpec, Report
 from sattlint.config.string_capacities import STANDARD_STRING_CAPACITIES
 
 
-def test_registry_catalog_report_and_key_helpers_cover_metadata_branches():
+def test_registry_catalog_metadata_and_key_helpers():
     catalog = registry_module.get_default_analyzer_catalog()
 
-    report = cast(dict[str, Any], catalog.to_report(generated_by="test-suite"))
+    entries = [metadata.to_dict() for metadata in catalog.analyzers]
 
-    assert catalog.enabled_specs()
-    assert report["generated_by"] == "test-suite"
-    assert {entry["key"] for entry in report["analyzers"]} == set(registry_module.get_selectable_analyzer_keys())
+    assert entries
+    assert {entry["key"] for entry in entries} == set(registry_module.get_selectable_analyzer_keys())
     # Selection is per run, so the catalogue publishes no default or CLI flag.
-    assert "cli_exposed" not in report["analyzers"][0]
+    assert "cli_exposed" not in entries[0]
+    # The public payload stays behaviour-backed: no fixture, acceptance, or
+    # implementation bookkeeping leaks into it.
+    expected_fields = {"key", "name", "description", "category", "severity"}
+    assert set(entries[0]) == expected_fields
 
 
 def test_removed_analyzers_are_neither_selectable_nor_catalogued():
@@ -44,10 +46,7 @@ def test_build_delivery_metadata_falls_back_for_unknown_analyzer_key():
 
     delivery = registry_module.build_delivery_metadata(spec)
 
-    assert delivery.delivery_scope == "workspace"
-    assert delivery.implementation_bucket == "analyzers"
     assert delivery.severity == "warning"
-    assert delivery.output_artifacts == ("custom-analyzer.summary",)
 
 
 def test_builtin_analyzer_delivery_severity_defaults():

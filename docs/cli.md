@@ -149,10 +149,9 @@ Lists every analyzer a run can select. The `key` value is the exact value for
 
 Options: `--format {json,text}`, `--output`, `--quiet`.
 
-The listing includes each analyzer's key, display name, description, category,
-scope, enablement, and delivery metadata such as acceptance tests and shared
-artifact dependencies. The same catalog drives the CLI and the interactive
-Analyze view.
+The text listing shows each analyzer's key, category, default finding severity,
+and display name. JSON output adds the description. The same catalog drives the
+CLI and the interactive Analyze view.
 
 ```bash
 sattlint analyzers list
@@ -360,7 +359,6 @@ Reads findings from a stored run without analyzing again.
 | `--module PREFIX` | Filter by module path prefix; repeatable. |
 | `--exact-module` | Require an exact module path match. |
 | `--kind KIND` | Filter by finding kind or its documented label; repeatable. |
-| `--rule RULE` | Filter by rule identifier, finding kind, or documented label; repeatable. |
 | `--group-by {none,module,analyzer,target,kind}` | Also return grouped counts; default `none`. |
 | `--limit N` | Return at most N findings after filtering. |
 | `--format {json,ndjson,sarif,text}` | Output format; default `text`. |
@@ -374,9 +372,8 @@ Rules:
 - A `.*` suffix is accepted and removed.
 - `--exact-module` requires at least one `--module`.
 - `--kind` accepts either the kind key (for example `unused`) or its documented
-  label (for example `Unused variable`). `--rule` accepts a rule ID that the
-  selected run contains, a kind key, or a documented label. An unknown value
-  exits `2`; it never returns an empty result with exit `0`.
+  label (for example `Unused variable`). An unknown value exits `2`; it never
+  returns an empty result with exit `0`.
 - The summary counts both findings and occurrences, and reports `by_severity`.
   Repeated identical findings collapse into one entry with an occurrence count.
 - `--limit` applies after filtering and before grouping.
@@ -410,7 +407,6 @@ sattlint findings --run 2026-11-26T10-00-00 --format json
 sattlint findings --module Root.A --group-by module --format json
 sattlint findings --group-by target --format text
 sattlint findings --kind "Unused variable" --format json
-sattlint findings --rule <rule-id> --limit 20 --format ndjson
 ```
 
 `--quiet` drops the progress and diagnostic lines on stderr, including the
@@ -662,7 +658,7 @@ produced, so a consumer can stream them.
 `sattlint analyze --format sarif` and `sattlint findings --format sarif` write a
 SARIF 2.1.0 document for a code-scanning consumer such as GitHub Code Scanning.
 
-- One run carries the SattLint tool driver, one rule per rule ID or analyzer and
+- One run carries the SattLint tool driver, one rule per analyzer and finding
   kind, and one result per selected finding.
 - A rule ID is the finding's rule identifier when it has one, otherwise
   `<analyzer>.<kind>`, for example `variables.unused`.

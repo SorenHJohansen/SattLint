@@ -36,7 +36,7 @@
 - `sattlint project show` inspects a `.slproj`
 - `sattlint analyze` runs analyzers headlessly and emits JSON/NDJSON/text
 - `sattlint findings` / `sattlint show` query stored runs without re-analyzing
-- `sattlint analyzers list` reports analyzer keys, categories, and rule IDs
+- `sattlint analyzers list` reports analyzer keys, categories, and default severities
 - `--project PATH` selects an explicit project file; otherwise discovery walks up from CWD
 - Project settings are merged over `~/.config/sattlint/config.toml` defaults
 - See `src/sattlint/project/` for the implementation: `types.py`, `io.py`, `models.py`
