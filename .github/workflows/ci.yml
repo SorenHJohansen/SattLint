@@ -6,6 +6,8 @@ on:
   push:
     branches:
       - main
+  schedule:
+    - cron: "0 4 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -18,6 +20,7 @@ permissions:
 jobs:
   linux-gate:
     name: Linux gate
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -90,8 +93,102 @@ jobs:
           /tmp/clean-venv/bin/python -c "import sattlint.ui; print('ui package importable')"
           /tmp/clean-venv/bin/python -c "from sattlint.cli.startup import cli; print('entry point reachable')"
 
+  # The ratio gate catches caching and scaling regressions without an absolute
+  # wall-clock limit, which would flake on a shared runner. The generated
+  # project and every cache live under a temporary directory.
+  benchmark:
+    name: Benchmark ratios
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install the locked dev environment
+        run: uv sync --locked --extra dev
+
+      - name: Pyright on the benchmark harness
+        run: uv run --frozen pyright bench
+
+      # Proves the gate fails on a synthetic regression before spending time on
+      # a real measurement.
+      - name: Benchmark gate self-check
+        timeout-minutes: 1
+        run: uv run --frozen python -m bench.run_benchmark --self-check
+
+      - name: Benchmark ratio gate
+        timeout-minutes: 5
+        run: >-
+          uv run --frozen python -m bench.run_benchmark
+          --json-out "$RUNNER_TEMP/benchmark.json"
+
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: benchmark-results
+          path: ${{ runner.temp }}/benchmark.json
+          if-no-files-found: ignore
+
+  # Absolute times are only comparable on one fixed machine. This nightly job
+  # runs on the repository's benchmark runner and allows a 25 percent growth
+  # over the checked-in medians. Refresh the baseline on that runner after a
+  # hardware or dependency change.
+  benchmark-budget:
+    name: Benchmark absolute budget
+    if: github.event_name == 'schedule'
+    # The repository's nightly budget runner is its single self-hosted Linux
+    # x86_64 runner. Absolute medians are only compared there.
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install the locked dev environment
+        run: uv sync --locked --extra dev
+
+      - name: Benchmark absolute budget
+        timeout-minutes: 15
+        run: >-
+          uv run --frozen python -m bench.run_benchmark
+          --absolute-budget
+          --json-out "$RUNNER_TEMP/benchmark-budget.json"
+
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: benchmark-budget-results
+          path: ${{ runner.temp }}/benchmark-budget.json
+          if-no-files-found: ignore
+
   packaging:
     name: Packaging (Python ${{ matrix.python-version }})
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -208,6 +305,7 @@ jobs:
 
   windows-gate:
     name: Windows gate
+    if: github.event_name != 'schedule'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -252,6 +350,7 @@ jobs:
 
   fuzz-smoke:
     name: Fuzz smoke (SattLint-owned readers)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -290,6 +389,7 @@ jobs:
 
   dependency-audit:
     name: Dependency audit
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -315,6 +415,7 @@ jobs:
 
   docs:
     name: Docs
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

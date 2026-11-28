@@ -45,6 +45,7 @@ you change dependencies and commit it with the change.
 | `src/sattlint/` | Product source. |
 | `tests/` | Owner suites, regression tests, and fixtures. |
 | `scripts/` | Repository tooling, including the docs checker and fuzzers. |
+| `bench/` | Opt-in performance harness, pinned unit template, and ratio baseline. |
 | `.github/` | Workflows, issue templates, pull request template, and scoped instruction files. |
 | `docs/` | Canonical documentation. |
 | `pyproject.toml` | Package metadata, dependencies, tool configuration. |
@@ -137,6 +138,82 @@ python -m pytest -q --tb=short
 ```
 
 See [Testing](testing.md) for the owner-suite map.
+
+## Performance benchmark
+
+The benchmark is opt in and never collected by the pytest suite. It generates a
+deterministic SattLine project in a temporary directory, runs the real
+`sattlint analyze` command in a subprocess, and reports cold, warm, and
+`--no-cache` medians for three scenarios:
+
+| Scenario | Units | Lines per unit | Purpose |
+| --- | --- | --- | --- |
+| `small` | 50 | 40 | Baseline size and warm-cache behavior. |
+| `large` | 200 | 40 | Scaling with the target count. |
+| `dense` | 50 | 160 | Scaling with the line count at a fixed target count. |
+
+Every repetition gets a fresh `HOME` and fresh XDG cache, config, data, and
+state directories, so the user's configuration and cache never participate.
+Each subprocess has a timeout (180 seconds by default), and the generated
+project is removed after a passing run. The generator pins one minimal unit
+template in `bench/unit_template.s`; project size and lines per unit come from
+the command line, so no large fixture is committed. The harness uses no
+randomness and makes no network calls.
+
+The harness also asserts correctness on every measured run: the target count
+and the finding counts must match the generated size. A changed or failed
+target stops the benchmark before ratios are considered.
+
+```bash
+uv run python -m bench.run_benchmark
+uv run python -m bench.run_benchmark --repeats 2 --json-out /tmp/benchmark.json
+uv run python -m bench.run_benchmark --self-check
+```
+
+Use `--keep-work-dir` to inspect the generated project after a failure, and
+`--max-ratio NAME=VALUE` to tighten one limit for a local experiment.
+
+### Ratios are the merge gate
+
+Shared runners vary in CPU, load, and neighbours, so an absolute wall-clock
+limit would flake. The merge gate uses within-run ratios, which cancel most of
+that variation:
+
+| Ratio | Limit | Catches |
+| --- | --- | --- |
+| Warm over cold | 0.95 | Cache not used on the second run. |
+| 200 units over 50 | 6.0 | Superlinear scaling with the target count. |
+| Per-line cost | 2.0 | Superlinear scaling with the unit size. |
+
+The checked-in baseline at `bench/baseline.json` stores the medians from a
+passing run and the ratio limits. Ratios are recomputed from the current run on
+every CI run. The stored medians are informational there; they are the gate
+only in the nightly budget job. A uniform slowdown keeps all three ratios
+stable, so the nightly absolute budget is the signal for that case.
+
+### Refreshing the baseline
+
+Refresh the baseline only after a deliberate performance change, and include
+the new values in the pull request:
+
+```bash
+uv run python -m bench.run_benchmark --update-baseline
+```
+
+The harness refuses to write a baseline that fails the ratio gate. Commit
+`bench/baseline.json` with the change.
+
+### Nightly absolute budget
+
+A separate nightly job runs on the repository's single self-hosted runner with
+the labels `self-hosted`, `linux`, and `x64`. It compares each median with the
+baseline and fails when a median grows by more than 25 percent. Refresh the
+baseline on that runner after a hardware or dependency change, because absolute
+times are only comparable on identical hardware. The ratio gate still runs in
+the same job, so the nightly result reports both signals. The medians in the
+checked-in baseline were recorded on a development machine; run
+`--update-baseline` once on the benchmark runner and commit the result before
+relying on the nightly budget.
 
 ## Adding an analyzer
 

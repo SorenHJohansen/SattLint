@@ -9,7 +9,7 @@ desktop platforms are Linux and Windows.
 
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
-| `ci.yml` | Pull request, push to `main`, manual, reusable call | Lint, type-check, test, fuzz, dependency audit, docs checks, packaging on 3.13 and 3.14. |
+| `ci.yml` | Pull request, push to `main`, manual, reusable call, nightly schedule | Lint, type-check, test, benchmark ratios, fuzz, dependency audit, docs checks, packaging on 3.13 and 3.14. |
 | `publish.yml` | `v*` tag or manual dispatch | Run the release gate, check tag ancestry, build, verify metadata and reproducibility, smoke both artifacts, publish to PyPI. |
 | `scorecard.yml` | Weekly schedule and push to `main` | OpenSSF supply-chain analysis. |
 
@@ -57,6 +57,21 @@ Runs on Python 3.13 and 3.14. Each job:
    `sattlint/assets` files. This is the check that catches a wheel built
    without its package data, because the UI import falls back instead of
    failing.
+
+### Benchmark
+
+Runs the deterministic `bench/` harness on the shared Linux runner for every
+pull request and `main` push. The merge gate is ratio-based: warm over cold, 200
+units over 50, and per-line cost must stay under the limits in
+`bench/baseline.json`. The job also runs the harness self-check, which proves a
+synthetic regression fails the same evaluator. It does not apply an absolute
+wall-clock limit, so shared-runner variance cannot flake the gate.
+
+A separate `benchmark-budget` job runs from the nightly schedule on the
+repository's fixed self-hosted Linux x86_64 runner. It compares the medians with
+the committed baseline and fails when one grows by more than 25 percent. Refresh
+the baseline on that runner before relying on the budget. See
+[Development](development.md).
 
 ### Fuzz smoke
 
