@@ -970,3 +970,58 @@ def test_alarm_integrity_run_walks_supported_nodes_and_module_code_filters_clear
     real_analyzer._check_module_code(ModuleCode(equationblocks=[]), ["Root"], {})
     real_analyzer._emit_never_cleared_issues()
     assert [issue.kind for issue in real_analyzer.issues] == ["alarm.never_cleared"]
+
+
+def _boolean_write_module(name: str, value: bool) -> SingleModule:
+    return SingleModule(
+        header=_hdr(name),
+        modulecode=ModuleCode(
+            equationblocks=[
+                Equation(
+                    name="Main",
+                    position=(0.0, 0.0),
+                    size=(1.0, 1.0),
+                    code=[FuncCallStmt(call=FuncCall(name="SetBooleanValue", args=(_varref("AlarmTrip"), value)))],
+                )
+            ]
+        ),
+    )
+
+
+def test_alarm_integrity_merges_a_sibling_clear_of_a_root_alarm() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[Variable(name="AlarmTrip", datatype=ScalarDatatype.BOOLEAN)],
+        moduletype_defs=[_event_detector_typedef(with_default_priority=True)],
+        submodules=[
+            ModuleTypeInstance(
+                header=_hdr("AlarmA"),
+                moduletype_name="EventDetector1",
+                parametermappings=[
+                    ParameterMapping(
+                        target=_varref("Tag"),
+                        source_type=MappingSource.VALUE,
+                        is_duration=False,
+                        is_source_global=False,
+                        source_literal="TRIP",
+                    ),
+                    ParameterMapping(
+                        target=_varref("Condition"),
+                        source_type=MappingSource.VARIABLE,
+                        is_duration=False,
+                        is_source_global=False,
+                        source=_varref("AlarmTrip"),
+                        source_literal=None,
+                    ),
+                ],
+            ),
+            _boolean_write_module("Setter", True),
+            _boolean_write_module("Clearer", False),
+        ],
+        origin_file="Root.s",
+    )
+
+    report = analyze_alarm_integrity(bp)
+
+    never_cleared_issues = [issue for issue in report.issues if issue.kind == "alarm.never_cleared"]
+    assert never_cleared_issues == []

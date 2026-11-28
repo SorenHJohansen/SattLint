@@ -631,3 +631,43 @@ def test_batch_loader_failure_falls_back_to_per_program_loads(monkeypatch: pytes
     )
 
     assert loaded == ["ProgramA", "ProgramB"]
+
+
+def test_batch_loader_carries_unavailable_libraries(monkeypatch: pytest.MonkeyPatch) -> None:
+    icf_dir = Path("icf")
+    f1 = icf_dir / "First.icf"
+    _patch_icf_inputs(monkeypatch, icf_dir, {f1: ["ProgramA"]})
+    _patch_merge(monkeypatch)
+
+    captured: list[frozenset[str]] = []
+
+    def _validate(
+        _base_picture_arg: BasePicture,
+        _entries: list[ICFEntry],
+        *,
+        expected_program: str,
+        debug: bool = False,
+        moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
+        unavailable_libraries: frozenset[str] | None = None,
+    ) -> ICFValidationReport:
+        del expected_program, debug, moduletype_index
+        captured.append(frozenset(unavailable_libraries or ()))
+        return _report()
+
+    monkeypatch.setattr(analyzer_module, "validate_icf_entries_against_program", _validate)
+
+    def _batch_loader(cfg: ConfigDict, program_names: Sequence[str]) -> tuple[dict[str, BasePicture], ProjectGraph]:
+        del cfg
+        return (
+            {name: _base_picture(name) for name in program_names},
+            ProjectGraph(unavailable_libraries={"MissingLib"}),
+        )
+
+    analyzer_module.analyze_icf_configuration(
+        None,
+        config=_config(icf_dir=str(icf_dir)),
+        program_ast_loader=_loader,
+        program_ast_batch_loader=_batch_loader,
+    )
+
+    assert captured == [frozenset({"MissingLib"})]

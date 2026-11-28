@@ -680,10 +680,10 @@ _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "moduletype-usage": "2026-11-28-context-file",
     "module-layout": "2026-11-28-context-file",
     "picture-display-paths": "2026-11-25-stable-string-pass",
-    "icf": "2026-11-27-reliability",
+    "icf": "2026-11-28-review-fixes",
     "dataflow": "2026-11-28-context-file",
     "same-cycle": "2026-11-28-context-file",
-    "alarm-integrity": "2026-11-28-context-file",
+    "alarm-integrity": "2026-11-28-review-fixes",
     "string-capacity": "2026-11-28-context-file",
     "string-style": "2026-11-28-context-file",
 }

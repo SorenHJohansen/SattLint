@@ -718,6 +718,12 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   sidecar into module-type resolution, so duplicate type names in one library
   resolve for parameter mapping checks, shadowing, and typedef analysis
   instead of being treated as external.
+- The ICF analyzer's batch load carries the graph's unavailable libraries,
+  so a reference that resolves through a missing library is reported as a
+  dependency skip instead of an unresolved path.
+- A sibling module that clears a root alarm flag now suppresses the
+  never-cleared finding. A child local that shadows the root name is no
+  longer mistaken for a write to the root global.
 
 ## [2026.11.4] - 2026-11-12
 

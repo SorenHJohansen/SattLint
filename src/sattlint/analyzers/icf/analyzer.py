@@ -259,6 +259,7 @@ def _preload_referenced_programs(
         program_cache[program_name.casefold()] = _LoadedProgram(
             base_picture=merge_project_basepicture(program_bp, graph),
             moduletype_index=moduletype_index,
+            unavailable_libraries=frozenset(graph.unavailable_libraries),
         )
 
 

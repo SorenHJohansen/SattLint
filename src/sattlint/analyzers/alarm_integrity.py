@@ -600,19 +600,22 @@ class AlarmIntegrityAnalyzer:
         if not condition_names:
             return
 
-        root_names = {variable.name.casefold() for variable in self.bp.localvariables or []}
+        root_variables = {variable.name.casefold(): variable for variable in self.bp.localvariables or []}
         root_values: dict[str, set[bool]] = {}
         root_first: dict[str, tuple[list[str], _AlarmBooleanWriteSummary]] = {}
         local_candidates: list[tuple[list[str], _AlarmBooleanWriteSummary]] = []
         for module_path, env, writes in self._module_writes:
-            env_names = {name.casefold() for name in env}
             for entry in writes.values():
                 display_key = entry.display.casefold()
                 base_key = display_key.split(".", 1)[0]
-                is_root_global = base_key in root_names and base_key not in env_names
+                # A child local can shadow a root global. Compare the variable
+                # object the write resolves through, not the name alone.
+                written_variable = env.get(base_key)
+                is_root_global = written_variable is not None and written_variable is root_variables.get(base_key)
                 if is_root_global:
                     root_values.setdefault(display_key, set()).update(entry.values)
-                    root_first.setdefault(display_key, (module_path, entry))
+                    if True in entry.values:
+                        root_first.setdefault(display_key, (module_path, entry))
                 elif display_key in condition_names or base_key in condition_names:
                     local_candidates.append((module_path, entry))
 
