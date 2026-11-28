@@ -212,7 +212,7 @@ def test_textual_project_picker_opens_a_path_outside_the_config_directory(tmp_pa
     asyncio.run(_run())
 
 
-def test_textual_setup_shows_empty_dirs_when_no_configuration_is_open() -> None:
+def test_textual_setup_hides_project_settings_when_no_configuration_is_open() -> None:
     if not app_textual.has_textual():
         pytest.skip("Textual not installed")
 
@@ -234,10 +234,12 @@ def test_textual_setup_shows_empty_dirs_when_no_configuration_is_open() -> None:
         )
 
         async with app_instance.run_test() as pilot:
-            await pilot.press("ctrl+4")
+            await pilot.press("ctrl+3")
             await pilot.pause()
 
             assert app_instance._project_loaded() is False
+            assert app_instance.query_one("#setup-settings-section").has_class("is-hidden") is True
+            assert app_instance.query_one("#setup-targets-actions").has_class("is-hidden") is True
             for label_id in (
                 "setup-label-program-dir",
                 "setup-label-abb-dir",
@@ -245,6 +247,25 @@ def test_textual_setup_shows_empty_dirs_when_no_configuration_is_open() -> None:
                 "setup-label-icf-dir",
             ):
                 assert str(app_instance.query_one(f"#{label_id}").renderable) == ""
+
+    asyncio.run(_run())
+
+
+def test_textual_setup_shows_project_settings_when_a_project_is_loaded() -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.press("ctrl+3")
+            await pilot.pause()
+
+            assert app_instance._project_loaded() is True
+            assert app_instance.query_one("#setup-settings-section").has_class("is-hidden") is False
+            assert app_instance.query_one("#setup-targets-actions").has_class("is-hidden") is False
+            assert app_instance.query_one("#setup-group-capacities") is not None
 
     asyncio.run(_run())
 

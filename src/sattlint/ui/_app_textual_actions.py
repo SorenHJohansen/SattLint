@@ -892,6 +892,12 @@ def _refresh_view(self: Any) -> None:  # noqa: PLR0915
             self._refresh_setup_target_list()
             self._refresh_setup_settings_labels()
             self._ensure_string_capacity_editor()
+        # Every control in this view belongs to a project. With no project the
+        # whole settings column and the target actions are hidden together,
+        # instead of leaving blank project fields and a missing capacity card.
+        with suppress(*_TEXTUAL_QUERY_ERRORS):
+            self.query_one("#setup-settings-section", _TEXTUAL_VERTICAL).set_class(no_project, "is-hidden")
+            self.query_one("#setup-targets-actions", _TEXTUAL_HORIZONTAL).set_class(no_project, "is-hidden")
 
     if settings_view:
         self._refresh_settings_labels()
