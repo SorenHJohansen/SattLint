@@ -256,6 +256,7 @@ class AnalysisReportCache:
         *,
         report: object,
         files: Iterable[Path],
+        presented: bool = False,
     ) -> bool:
         manifest = cache_module._snapshot_manifest(files)
         if manifest is None:
@@ -266,6 +267,7 @@ class AnalysisReportCache:
             "cache_key": key,
             "report": report,
             "files": manifest,
+            "presented": presented,
         }
 
         try:

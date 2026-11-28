@@ -63,9 +63,13 @@ Runs on Python 3.13 and 3.14. Each job:
 Runs the deterministic `bench/` harness on the shared Linux runner for every
 pull request and `main` push. The merge gate is ratio-based: warm over cold, 200
 units over 50, and per-line cost must stay under the limits in
-`bench/baseline.json`. The job also runs the harness self-check, which proves a
-synthetic regression fails the same evaluator. It does not apply an absolute
-wall-clock limit, so shared-runner variance cannot flake the gate.
+`bench/baseline.json`. The warm-over-cold limit is tight enough to catch a lost
+warm target path; the size and per-line limits stay loose for shared-runner
+noise. The benchmark uses `--no-save`, because a saved run builds the module
+tree the Results view needs and deliberately keeps the full load path. The job
+also runs the harness self-check, which proves a synthetic regression fails the
+same evaluator. It does not apply an absolute wall-clock limit, so shared-runner
+variance cannot flake the gate.
 
 A separate `benchmark-budget` job runs from the nightly schedule on the
 repository's fixed self-hosted Linux x86_64 runner. It compares the medians with

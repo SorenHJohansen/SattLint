@@ -108,9 +108,24 @@ def project_paths(cfg: ConfigDict) -> ProjectPaths:
     }
 
 
-def project_payload(project: SattLintProjectFile, *, quiet: bool = False) -> ProjectInfo:
-    from ..change_review.settings import review_output_dir_location  # noqa: PLC0415
+def _review_output_dir_location(cfg: ConfigDict) -> Path:
+    """The Change Review directory without importing the review engine.
 
+    The CLI light path only needs this path, so the resolution lives here
+    instead of loading the full Change Review package through its settings
+    module. The rules match ``change_review.settings.review_output_dir_location``.
+    """
+    from ..config.paths import config_dir_location, get_change_review_dir_location  # noqa: PLC0415
+
+    section = cfg.get("review")
+    raw = section.get("output_dir", "") if section else ""
+    if not isinstance(raw, str) or not raw.strip():
+        return get_change_review_dir_location()
+    path = Path(raw).expanduser()
+    return path if path.is_absolute() else config_dir_location() / path
+
+
+def project_payload(project: SattLintProjectFile, *, quiet: bool = False) -> ProjectInfo:
     cfg = effective_project_config(project, quiet=quiet)
     raw = project.data
     config_path = config_path_location()
@@ -128,7 +143,7 @@ def project_payload(project: SattLintProjectFile, *, quiet: bool = False) -> Pro
         "config": config,
         "cache_dir": str(cache_dir_location()),
         "runs_dir": str(runs_dir_location()),
-        "review_output_dir": str(review_output_dir_location(cfg)),
+        "review_output_dir": str(_review_output_dir_location(cfg)),
     }
 
 

@@ -646,7 +646,8 @@ def test_run_checks_uses_cached_report_when_available(monkeypatch: pytest.Monkey
             validate_calls.append((payload, fast))
             return True
 
-        def save(self, key: str, *, report: object, files: Iterable[Path]) -> bool:
+        def save(self, key: str, *, report: object, files: Iterable[Path], presented: bool = False) -> bool:
+            del presented
             save_calls.append((key, report, frozenset(files)))
             return True
 
@@ -722,7 +723,8 @@ def test_run_checks_rebuilds_report_cache_when_cached_payload_is_stale(monkeypat
             del payload, fast
             return False
 
-        def save(self, key: str, *, report: object, files: Iterable[Path]) -> bool:
+        def save(self, key: str, *, report: object, files: Iterable[Path], presented: bool = False) -> bool:
+            del presented
             save_calls.append((key, report, frozenset(files)))
             return True
 

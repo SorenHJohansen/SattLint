@@ -154,6 +154,10 @@ deterministic SattLine project in a temporary directory, runs the real
 
 Every repetition gets a fresh `HOME` and fresh XDG cache, config, data, and
 state directories, so the user's configuration and cache never participate.
+The subprocess runs `analyze --no-save`: the warm target path intentionally
+requires no persisted run record, because a saved run builds the module tree the
+Results view needs. The warm numbers therefore measure the cache-only path, not
+a saved TUI run.
 Each subprocess has a timeout (180 seconds by default), and the generated
 project is removed after a passing run. The generator pins one minimal unit
 template in `bench/unit_template.s`; project size and lines per unit come from

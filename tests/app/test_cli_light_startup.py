@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -44,8 +45,16 @@ print(json.dumps({{"status": status, "loaded": loaded, "entry_loaded": "sattlint
 """
 
 
-def _run_in_fresh_interpreter(argv: list[str]) -> dict[str, object]:
-    script = _SCRIPT.format(argv=argv, prefixes=_FORBIDDEN_PREFIXES)
+_UI_FORBIDDEN_PREFIXES = (
+    "sattlint.change_review",
+    "sattlint.application.analyzer_workers",
+    "sattlint.ui",
+    "textual",
+)
+
+
+def _run_in_fresh_interpreter(argv: list[str], *, prefixes: tuple[str, ...] = _FORBIDDEN_PREFIXES) -> dict[str, object]:
+    script = _SCRIPT.format(argv=argv, prefixes=prefixes)
     result = subprocess.run(
         [sys.executable, "-c", script],
         capture_output=True,
@@ -63,4 +72,46 @@ def test_light_flags_do_not_import_the_command_or_ui_tree(flag: str) -> None:
 
     assert outcome["status"] == 0
     assert outcome["entry_loaded"] is True
+    assert outcome["loaded"] == []
+
+
+def test_analyzers_list_does_not_load_change_review_or_the_ui() -> None:
+    outcome = _run_in_fresh_interpreter(["analyzers", "list"], prefixes=_UI_FORBIDDEN_PREFIXES)
+
+    assert outcome["status"] == 0
+    assert outcome["loaded"] == []
+
+
+def test_project_show_does_not_load_change_review_or_the_ui(tmp_path: Path) -> None:
+    project = tmp_path / "app.slproj"
+    project.write_text(
+        "\n".join(
+            [
+                "slproj_version = 2",
+                'analyzed_programs_and_libraries = ["Demo"]',
+                'analyzers = ["variables"]',
+                'mode = "official"',
+                'program_dir = "."',
+                'ABB_lib_dir = ""',
+                'icf_dir = ""',
+                "other_lib_dirs = []",
+                "",
+                "[string_capacities]",
+                "identstring = 15",
+                "tagstring = 30",
+                "string = 40",
+                "linestring = 80",
+                "maxstring = 140",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    outcome = _run_in_fresh_interpreter(
+        ["project", "show", "--project", str(project), "--format", "json"],
+        prefixes=_UI_FORBIDDEN_PREFIXES,
+    )
+
+    assert outcome["status"] == 0
     assert outcome["loaded"] == []

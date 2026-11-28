@@ -331,7 +331,7 @@ class _PresentedReportCache:
     def validate(self, payload: object, *, fast: bool = False) -> bool:
         return self.inner.validate(payload, fast=fast)
 
-    def save(self, key: str, *, report: object, files: Iterable[Path]) -> bool:
+    def save(self, key: str, *, report: object, files: Iterable[Path], presented: bool = False) -> bool:
         for attribute in ("issues", "hits"):
             records = getattr(report, attribute, None)
             if not isinstance(records, list):
@@ -341,7 +341,7 @@ class _PresentedReportCache:
                 attribute,
                 rewrite_typedef_paths(cast(list[object], records), self.base_picture),
             )
-        return self.inner.save(key, report=report, files=files)
+        return self.inner.save(key, report=report, files=files, presented=True)
 
 
 def execute_target(
@@ -575,11 +575,11 @@ def _probe_target(
                 return None
 
         report = payload_map["report"]
-        if _report_needs_instance_path_rewrite(report):
-            # This target's entries predate the presented form this build
-            # stores. Keeping them would make every run fall back forever,
-            # because a hit never rewrites what it returns, so drop them and
-            # let the full path rebuild them once.
+        if _report_needs_instance_path_rewrite(report) and payload_map.get("presented") is not True:
+            # This entry predates the presented form. Keeping it would make
+            # every run fall back forever, because a hit never rewrites what it
+            # returns, so drop every entry for the target and let the full path
+            # rebuild them once with ``presented`` set.
             for _spec, stale_key in cache_keys:
                 report_cache.clear(stale_key)
             return None

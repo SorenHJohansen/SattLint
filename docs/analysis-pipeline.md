@@ -84,20 +84,27 @@ projects are not held at the same time.
 
 ### Shared discovery and the warm target path
 
-One parser discovery index serves every target of a run. The session is created
-around the target loop, is keyed to the exact roots, mode, and debug setting,
-and is removed when the run ends, so an edited workspace never reads a stale
-index.
+One SattLint discovery lookup serves every target of a run. The session is
+created around the target loop, is keyed to the exact roots, mode, and debug
+setting, and is removed when the run ends, so an edited workspace never reads a
+stale index. The parser keeps its own per-target lookup, but the shared
+SattLint lookup no longer rebuilds the root index for each target.
 
 Before a target is loaded, the run probes the analysis report cache for every
 selected per-target analyzer. When every report entry is valid for its own file
-snapshot, exposes a summary, needs no graph-derived definition-path rewrite, and
-the target can be classified as a program or library from discovery alone, the
-target is reported from the cache without loading, validating, or converting its
-graph. This is the warm path. A changed file, a changed analyzer setting, a
-missing or stale report, a module-tree or profile requirement, an input-limit
-failure, or an unclassifiable target falls back to the normal load. The fallback
-is the correctness rule; the shortcut never guesses.
+snapshot, exposes a summary, is stored in the presented form (or needs no
+definition-path rewrite), and the target can be classified as a program or
+library from discovery alone, the target is reported from the cache without
+loading, validating, or converting its graph. This is the warm path. A changed
+file, a changed analyzer setting, a missing or stale report, a module-tree or
+profile requirement, an input-limit failure, or an unclassifiable target falls
+back to the normal load. The fallback is the correctness rule; the shortcut
+never guesses.
+
+A persisted run builds the module tree for the Results view, so the warm path is
+used only by runs that do not save history, including the benchmark's
+`--no-save` measurements. A normal saved run and every TUI analysis load the
+graph and use the existing caches.
 
 The report cache now stores reports in the form the run presents, including the
 instance-path rewrite, so a warm hit reproduces `TypeDef:` findings without
@@ -155,11 +162,12 @@ worker paid for setup the parent had already done. There is no pooled path.
 - analyzers that share work are grouped so the second one reuses what the first
   published instead of recomputing it (`variables` and `datatype-fields` run
   adjacent, in that order);
-- the declared analyzer order is the execution order, so the printed sections
-  and the stored run record are deterministic;
+- the declared analyzer order is the execution order, except that the grouped
+  `variables` and `datatype-fields` pair is hoisted to the first member's
+  position so the second pass reuses the first, and the printed sections and
+  stored run record stay deterministic;
 - an analyzer that raises becomes a failure record and the run continues;
-- cancelling the run stops between analyzers instead of waiting for the current
-  one to finish.
+- cancelling interrupts the current analyzer and the next one does not start.
 
 Analyzers may reuse another analyzer's shared artifacts as an optimization (the
 `variables` collector publishes views for derived analyzers). That costs time,

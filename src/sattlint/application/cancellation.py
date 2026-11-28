@@ -1,10 +1,9 @@
 """Cancel an analysis that runs in a child process.
 
-The interactive shell runs an analysis in a short-lived child process. That
-child forks its own analyzer pool, so stopping the run means stopping the whole
-process tree: signalling only the child leaves the forked workers running and
-keeps the child's stderr pipe open, which would block the parent's output
-reader.
+The interactive shell runs an analysis in a short-lived child process. Stopping
+the run means stopping the whole process tree: signalling only the child leaves
+any descendant it started running and keeps the child's stderr pipe open, which
+would block the parent's output reader.
 
 ``AnalysisCancellation`` is the thread-safe switch the UI flips. It signals the
 process group and returns immediately; a daemon watchdog escalates to a kill if
@@ -106,8 +105,8 @@ class AnalysisCancellation:
     def _escalate(self, process: subprocess.Popen[str]) -> None:
         with self._lock:
             self._watchdog = None
-        # The direct child may already be dead while a forked worker in its
-        # process group is still alive; signal the group, not the pid status.
+        # The direct child may already be dead while a process it started is
+        # still alive in its group; signal the group, not the pid status.
         terminate_process_tree(process, force=True)
 
 
@@ -119,17 +118,17 @@ def process_group_spawn_kwargs() -> _SpawnKwargs:
 
 
 def terminate_process_tree(process: subprocess.Popen[str], *, force: bool) -> None:
-    """Signal the child and every process it forked.
+    """Signal the child and every process it started.
 
     The signal goes to the process group even when the direct child has already
-    exited: a forked analyzer worker may still be running in that group and may
-    still hold the parent's stderr pipe open.
+    exited: a descendant may still be running in that group and may still hold
+    the parent's stderr pipe open.
     """
     if os.name == "nt":
         _terminate_windows_tree(process, force=force)
         return
     # ``start_new_session`` made the child the leader of its own session, so its
-    # pid is also the process-group id shared by its forked analyzer workers.
+    # pid is also the process-group id shared by its descendants.
     if force:
         try:
             os.killpg(process.pid, signal.SIGKILL)
@@ -178,6 +177,6 @@ def _stop_tracked_processes() -> None:
         processes = tuple(_live_processes.values())
         _live_processes.clear()
     # Signal every tracked group even when the direct child is already gone:
-    # a surviving forked worker is the case this safety net exists for.
+    # a surviving descendant is the case this safety net exists for.
     for process in processes:
         terminate_process_tree(process, force=True)

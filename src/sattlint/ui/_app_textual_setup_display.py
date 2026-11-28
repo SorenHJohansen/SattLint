@@ -164,7 +164,7 @@ def _analyze_note_text(self: Any) -> str:
     if self._busy and self._active_job_action_id == "action-analyze":
         if bool(getattr(self, "_cancel_requested", False)):
             return (
-                "Cancelling the run. The analyzer workers are being stopped and the app stays responsive; "
+                "Cancelling the run. The analysis process is being stopped and the app stays responsive; "
                 "Quit is also available."
             )
         return (

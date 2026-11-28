@@ -42,7 +42,9 @@ DEFAULT_BASELINE = BENCH_ROOT / "baseline.json"
 #: Merge-gate ratio limits. They are deliberately loose enough for a shared
 #: runner and tight enough to catch a caching or scaling regression.
 RATIO_LIMITS: dict[str, float] = {
-    "warm_over_cold": 0.95,
+    # The warm path keeps this near 0.18; the old full-load warm path was about
+    # 0.36, so 0.30 catches a lost fast path without failing on runner noise.
+    "warm_over_cold": 0.30,
     "large_over_small": 6.0,
     "per_line_cost": 2.0,
 }
@@ -616,20 +618,20 @@ def _run_self_check() -> int:
         }
 
     cases = (
-        ("normal", measurements(small_warm=400.0, large_warm=1600.0, dense_warm=800.0), None),
+        ("normal", measurements(small_warm=180.0, large_warm=720.0, dense_warm=360.0), None),
         (
             "warm/cold regression",
-            measurements(small_warm=1000.0, large_warm=1600.0, dense_warm=800.0),
+            measurements(small_warm=1000.0, large_warm=720.0, dense_warm=360.0),
             "warm_over_cold",
         ),
         (
             "size regression",
-            measurements(small_warm=400.0, large_warm=4000.0, dense_warm=800.0),
+            measurements(small_warm=180.0, large_warm=4000.0, dense_warm=360.0),
             "large_over_small",
         ),
         (
             "per-line regression",
-            measurements(small_warm=400.0, large_warm=1600.0, dense_warm=4000.0),
+            measurements(small_warm=180.0, large_warm=720.0, dense_warm=4000.0),
             "per_line_cost",
         ),
     )

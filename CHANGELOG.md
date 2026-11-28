@@ -124,15 +124,16 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   synthetic regression fails the evaluator.
 - A warm target can now be reported without loading its graph when every
   selected analyzer report is valid for the current file snapshot. The shared
-  parser discovery index and the presented-form report cache cut the 200-unit
-  warm benchmark from about 3.5 seconds to about 0.8 seconds.
+  discovery lookup and the presented-form report cache cut the 200-unit warm
+  `--no-save` benchmark from about 3.5 seconds to about 0.8 seconds. A saved run
+  builds the module tree and keeps the normal load path.
 
 ### Changed
 
 - Analyzers now run one at a time in the parent process. The forked worker pool
   was slower in every benchmark scenario, so it and the `--jobs` option are
   removed. The declared analyzer order is preserved, with `variables` and
-  `datatype-fields` adjacent so the second pass reuses the first.
+  `datatype-fields` hoisted adjacent so the second pass reuses the first.
 - `--version` and `--help` no longer import the command tree, Textual UI,
   Change Review, analyzer registry, or worker code, cutting their startup from
   about 284 ms to 39 ms.

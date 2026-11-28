@@ -431,3 +431,56 @@ def test_an_older_saved_report_is_rebuilt_once_and_then_reused(
     assert load_spy == []
     assert execute_spy == []
     assert _snapshot(reused) == _snapshot(cold)
+
+
+def test_a_presented_report_with_an_unresolvable_typedef_is_reused(
+    cache_env: Path,
+    load_spy: list[str],
+    execute_spy: list[str],
+) -> None:
+    cfg = _module_project(cache_env / "presented-project")
+    _run(cfg, keys=("variables", "moduletype-usage"))
+
+    report_cache = AnalysisReportCache(get_cache_dir())
+    project_key = cache_key_for_target(cfg, "TargetA", compute_cache_key_fn=compute_cache_key)
+    cache_key = compute_analysis_report_cache_key(project_key, "variables", analysis_settings=cfg.get("analysis"))
+    payload = report_cache.load(cache_key)
+    assert isinstance(payload, dict)
+    payload_map = cast(dict[str, object], payload)
+    cached_report = cast(Any, payload_map["report"])
+    cached_report.issues = [
+        replace(issue, module_path=["BasePicture", "TypeDef:Worker"]) for issue in cached_report.issues
+    ]
+    files = cast(dict[str, object], payload_map["files"])
+    report_cache.save(
+        cache_key,
+        report=cached_report,
+        files=[Path(str(path)) for path in files],
+        presented=True,
+    )
+
+    load_spy.clear()
+    execute_spy.clear()
+    _run(cfg, keys=("variables", "moduletype-usage"))
+
+    assert load_spy == []
+    assert execute_spy == []
+
+
+def test_an_ambiguous_stem_keeps_the_same_library_flag(
+    project: tuple[ConfigDict, Path],
+) -> None:
+    cfg, _libs = project
+    programs = Path(cfg["program_dir"])
+    (programs / "TargetA.s").write_text(
+        _SOURCE.format(name="TargetA", value=9),
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    cold = _run(cfg)
+    warm = _run(cfg)
+
+    cold_flags = {target.target_name: target.is_library for target in cold.targets if not target.is_pseudo}
+    warm_flags = {target.target_name: target.is_library for target in warm.targets if not target.is_pseudo}
+    assert warm_flags == cold_flags

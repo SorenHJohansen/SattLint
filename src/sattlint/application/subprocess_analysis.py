@@ -251,7 +251,7 @@ def run_checks_result_in_subprocess(
     parsed out of that stream, forwarded to ``progress``, and never shown as
     diagnostics.
 
-    ``cancellation`` stops the child (and the analyzer workers it forked) as
+    ``cancellation`` stops the child process (and any descendants it starts) as
     soon as it is set. The reader keeps draining the stream to EOF so a child
     that is still writing cannot block on a full pipe; the collected lines are
     kept for diagnostics, but no line or progress event is emitted after
