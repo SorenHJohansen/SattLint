@@ -60,6 +60,9 @@ class ScopeContext:
     display_module_path: list[str]
     moduleparameter_keys: frozenset[str] = field(default_factory=_moduleparameter_keys_factory)
     current_library: str | None = None
+    #: The unit whose code this scope belongs to, used to prefer same-file
+    #: module-type definitions and to narrow by the unit's dependency sidecar.
+    current_file: str | None = None
     parent_context: ScopeContext | None = None
     #: Symbols a direct child module can write through its parameter mappings.
     submodule_mapped_source_keys: set[tuple[str, ...]] = field(default_factory=_symbol_key_set_factory)

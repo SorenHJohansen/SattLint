@@ -74,6 +74,7 @@ def collect_shadowing_issues(self: Any) -> None:
         parent_path=root_path,
         parent_locals=parent_locals,
         current_library=getattr(bp, "origin_lib", None),
+        current_file=getattr(bp, "origin_file", None),
     )
 
 
@@ -84,6 +85,7 @@ def _walk_shadowing_submodules(
     parent_path: list[str],
     parent_locals: dict[str, _ShadowedVar],
     current_library: str | None,
+    current_file: str | None = None,
 ) -> None:
     for child in children:
         child_path = [*parent_path, child.header.name]
@@ -99,6 +101,7 @@ def _walk_shadowing_submodules(
                 parent_path=child_path,
                 parent_locals=next_locals,
                 current_library=current_library,
+                current_file=current_file,
             )
         elif isinstance(child, FrameModule):
             frame_variables = _declared_variables(child.moduleparameters, child.localvariables)
@@ -111,9 +114,10 @@ def _walk_shadowing_submodules(
                 parent_path=child_path,
                 parent_locals=frame_locals,
                 current_library=current_library,
+                current_file=current_file,
             )
         else:
-            moduletype = _resolve_moduletype(self, bp, child, current_library)
+            moduletype = _resolve_moduletype(self, bp, child, current_library, current_file)
             if moduletype is None:
                 continue
             if not self._is_from_root_origin(
@@ -132,6 +136,7 @@ def _walk_shadowing_submodules(
                 parent_path=child_path,
                 parent_locals=next_locals,
                 current_library=moduletype.origin_lib or current_library,
+                current_file=moduletype.origin_file or current_file,
             )
 
 
@@ -140,14 +145,17 @@ def _resolve_moduletype(
     bp: BasePicture,
     inst: ModuleTypeInstance,
     current_library: str | None,
+    current_file: str | None = None,
 ) -> ModuleTypeDef | None:
     try:
         return resolve_moduletype_def_strict(
             bp,
             inst.moduletype_name,
             current_library=current_library,
+            current_file=current_file,
             unavailable_libraries=getattr(self, "_unavailable_libraries", None) or set(),
             library_dependencies=getattr(self, "library_dependencies", None),
+            source_dependencies=getattr(self, "source_dependencies", None),
         )
     except ValueError:
         return None

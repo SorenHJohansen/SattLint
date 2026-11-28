@@ -44,6 +44,7 @@ def build_typedef_root_context(
         display_module_path=display_path,
         moduleparameter_keys=frozenset(variable.name.casefold() for variable in (moduletype.moduleparameters or [])),
         current_library=moduletype.origin_lib,
+        current_file=moduletype.origin_file,
         parent_context=None,
     )
     self._contexts_by_module_path[tuple(path)] = context
@@ -106,8 +107,10 @@ def _build_child_picture_display_context(
             self.bp,
             child.moduletype_name,
             current_library=current_context.current_library,
+            current_file=getattr(current_context, "current_file", None),
             unavailable_libraries=self.unavailable_libraries,
             library_dependencies=getattr(self, "library_dependencies", None),
+            source_dependencies=getattr(self, "source_dependencies", None),
         )
         child_context = self.context_builder.build_for_typedef(
             resolved_moduletype,
@@ -169,8 +172,10 @@ def seed_picture_display_context(self: VariablesAnalyzer, module_path: list[str]
                     self.bp,
                     child.moduletype_name,
                     current_library=current_context.current_library,
+                    current_file=getattr(current_context, "current_file", None),
                     unavailable_libraries=self.unavailable_libraries,
                     library_dependencies=getattr(self, "library_dependencies", None),
+                    source_dependencies=getattr(self, "source_dependencies", None),
                 )
             else:
                 current_node = child
@@ -218,8 +223,10 @@ def _seed_runtime_picture_display_context(self: VariablesAnalyzer, module_path: 
                     self.bp,
                     child.moduletype_name,
                     current_library=current_context.current_library,
+                    current_file=getattr(current_context, "current_file", None),
                     unavailable_libraries=self.unavailable_libraries,
                     library_dependencies=getattr(self, "library_dependencies", None),
+                    source_dependencies=getattr(self, "source_dependencies", None),
                 )
             else:
                 next_node = child

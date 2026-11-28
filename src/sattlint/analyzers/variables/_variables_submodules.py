@@ -210,9 +210,11 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
                 self.bp,
                 child.moduletype_name,
                 current_library=parent_context.current_library,
+                current_file=getattr(parent_context, "current_file", None),
                 unavailable_libraries=self.unavailable_libraries,
                 moduletype_index=getattr(self, "typedef_index", None),
                 library_dependencies=getattr(self, "library_dependencies", None),
+                source_dependencies=getattr(self, "source_dependencies", None),
             )
         except ValueError:
             moduletype = None

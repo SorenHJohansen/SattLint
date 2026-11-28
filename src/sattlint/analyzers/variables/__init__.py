@@ -214,6 +214,9 @@ def analyze_variables(
         library_dependencies=(
             getattr(analysis_context.graph, "library_dependencies", None) if analysis_context is not None else None
         ),
+        source_dependencies=(
+            getattr(analysis_context.graph, "source_dependencies", None) if analysis_context is not None else None
+        ),
         field_usage_only=field_usage_only,
     )
     init_duration_ms = round((time.perf_counter() - init_started_at) * 1000, 3)
@@ -413,12 +416,14 @@ class VariablesAnalyzer(
         shared_artifacts: AnalysisSharedArtifacts | None = None,
         graphics_attachments: GraphicsAttachments | None = None,
         library_dependencies: Mapping[str, Iterable[str]] | None = None,
+        source_dependencies: Mapping[str, Iterable[str]] | None = None,
         field_usage_only: bool = False,
     ):
         self.bp = base_picture
         self._field_usage_only = field_usage_only
         self.graphics_attachments = graphics_attachments or EMPTY_GRAPHICS_ATTACHMENTS
         self.library_dependencies = library_dependencies
+        self.source_dependencies = source_dependencies
         self.debug = debug
         self.fail_loudly = fail_loudly
         self._unavailable_libraries = unavailable_libraries or set()

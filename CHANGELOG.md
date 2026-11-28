@@ -714,6 +714,10 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   one directory level per root, and each file once when configured roots
   overlap. A valid project is no longer refused for a nested file or a
   double-counted root.
+- The variables analyzer passes the containing unit and its dependency
+  sidecar into module-type resolution, so duplicate type names in one library
+  resolve for parameter mapping checks, shadowing, and typedef analysis
+  instead of being treated as external.
 
 ## [2026.11.4] - 2026-11-12
 

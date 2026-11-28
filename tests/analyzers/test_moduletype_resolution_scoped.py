@@ -1,3 +1,4 @@
+# pyright: reportPrivateUsage=false
 """Tests for moduletype resolution within library scopes."""
 
 from typing import Any
@@ -20,6 +21,7 @@ from sattline_parser.models.expressions import FuncCall, FuncCallStmt, VarRef
 from sattlint.analyzers import variables as variables_module
 from sattlint.analyzers.framework import AnalysisContext
 from sattlint.analyzers.variables import VariablesAnalyzer, analyze_variables
+from sattlint.analyzers.variables import _variables_submodules as submodules_module
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.resolution.common import (
     find_all_aliases,
@@ -501,3 +503,34 @@ def test_missing_moduletype_lists_only_the_candidates_the_lookup_considered():
     message = str(exc_info.value)
     assert "Indexed" in message
     assert "Hidden" not in message
+
+
+def test_variables_submodule_resolution_passes_file_and_source_dependencies(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    calls: list[dict[str, Any]] = []
+    real_resolve = submodules_module.resolve_moduletype_def_strict
+
+    def record_call(*args: Any, **kwargs: Any) -> ModuleTypeDef:
+        calls.append(dict(kwargs))
+        return real_resolve(*args, **kwargs)
+
+    monkeypatch.setattr(submodules_module, "resolve_moduletype_def_strict", record_call)
+
+    definition = ModuleTypeDef(name="SharedType", origin_lib="ProjectLib", origin_file="AlphaUnitA.x")
+    instance = ModuleTypeInstance(header=_header("Shared"), moduletype_name="SharedType")
+    bp = BasePicture(
+        header=_header("Root"),
+        origin_lib="ProjectLib",
+        origin_file="AlphaUnitC.x",
+        moduletype_defs=[definition],
+        submodules=[instance],
+    )
+    graph = ProjectGraph()
+    graph.source_dependencies["alphaunitc"] = {"alphaunita"}
+
+    variables_module.analyze_variables(bp, AnalysisContext(bp, graph))
+
+    assert calls
+    assert calls[0]["current_file"] == "AlphaUnitC.x"
+    assert calls[0]["source_dependencies"] == graph.source_dependencies

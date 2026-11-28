@@ -837,15 +837,18 @@ def _collect_issues_from_module(
     mod: SingleModule | FrameModule | ModuleTypeInstance,
     path: list[str],
     current_library: str | None = None,
+    current_file: str | None = None,
 ) -> None:
     collect_issues_from_module(
         self,
         mod,
         path,
         current_library=current_library,
+        current_file=current_file,
         resolve_moduletype_def=partial(
             resolve_moduletype_def_strict,
             library_dependencies=getattr(self, "library_dependencies", None),
+            source_dependencies=getattr(self, "source_dependencies", None),
         ),
     )
 
@@ -893,5 +896,6 @@ class VariablesIssueCollectionMixin:
         mod: SingleModule | FrameModule | ModuleTypeInstance,
         path: list[str],
         current_library: str | None = None,
+        current_file: str | None = None,
     ) -> None:
-        _collect_issues_from_module(self, mod, path, current_library)
+        _collect_issues_from_module(self, mod, path, current_library, current_file)

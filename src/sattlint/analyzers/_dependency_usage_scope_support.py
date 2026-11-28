@@ -58,6 +58,7 @@ class _DependencyUsageScopeState(Protocol):
         module_path: list[str],
         current_library: str | None,
         parent_context: ScopeContext | None,
+        current_file: str | None = None,
     ) -> ScopeContext: ...
 
     def _build_parameter_mappings(
@@ -100,6 +101,7 @@ class DependencyUsageScopeSupportMixin:
         module_path: list[str],
         current_library: str | None,
         parent_context: ScopeContext | None,
+        current_file: str | None = None,
     ) -> ScopeContext:
         context = ScopeContext(
             env={casefold_key(variable.name): variable for variable in variables},
@@ -107,6 +109,7 @@ class DependencyUsageScopeSupportMixin:
             module_path=module_path.copy(),
             display_module_path=module_path.copy(),
             current_library=current_library,
+            current_file=current_file,
             parent_context=parent_context,
         )
         self._moduleparameter_keys_by_context[id(context)] = {
@@ -157,6 +160,7 @@ class DependencyUsageScopeSupportMixin:
                     module_path=child_path,
                     current_library=parent_context.current_library,
                     parent_context=parent_context,
+                    current_file=getattr(parent_context, "current_file", None),
                 )
                 self._walk_module_code(child.modulecode, child_context, child_path)
                 self._walk_modules(child.submodules or [], child_context, child_path)
@@ -187,8 +191,10 @@ class DependencyUsageScopeSupportMixin:
                 self.bp,
                 instance.moduletype_name,
                 current_library=parent_context.current_library,
+                current_file=getattr(parent_context, "current_file", None),
                 unavailable_libraries=self._unavailable_libraries,
                 library_dependencies=getattr(self, "library_dependencies", None),
+                source_dependencies=getattr(self, "source_dependencies", None),
             )
         except ValueError:
             return
@@ -206,6 +212,7 @@ class DependencyUsageScopeSupportMixin:
             module_path=child_path,
             current_library=moduletype.origin_lib or parent_context.current_library,
             parent_context=parent_context,
+            current_file=moduletype.origin_file or parent_context.current_file,
         )
         self._walk_typedef(moduletype, typedef_context, child_path)
 

@@ -455,6 +455,7 @@ class EffectFlowTracker:
             param_mappings={},
             module_path=decl_path.copy(),
             display_module_path=display_path,
+            current_file=parent_context.current_file if parent_context is not None else None,
             parent_context=None,
         )
 

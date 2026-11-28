@@ -56,6 +56,7 @@ def build_frame_scope(
         display_module_path=display_module_path,
         moduleparameter_keys=frozenset(variable.name.casefold() for variable in params),
         current_library=parent_context.current_library,
+        current_file=parent_context.current_file,
         parent_context=parent_context,
     )
 
@@ -173,7 +174,9 @@ class ContextBuilder:
                 current_node = child
                 continue
 
-            typedef = ContextBuilder._resolve_instance_typedef(base_picture, child, context.current_library)
+            typedef = ContextBuilder._resolve_instance_typedef(
+                base_picture, child, context.current_library, current_file=context.current_file
+            )
             if typedef is None:
                 return None
             context = ScopeContext(
@@ -189,6 +192,7 @@ class ContextBuilder:
                 ],
                 moduleparameter_keys=frozenset(variable.name.casefold() for variable in typedef.moduleparameters or []),
                 current_library=typedef.origin_lib or context.current_library,
+                current_file=typedef.origin_file or context.current_file,
                 parent_context=context,
             )
             current_node = typedef
@@ -214,12 +218,15 @@ class ContextBuilder:
         base_picture: BasePicture,
         instance: ModuleTypeInstance,
         current_library: str | None,
+        *,
+        current_file: str | None = None,
     ) -> ModuleTypeDef | None:
         try:
             return resolve_moduletype_def_strict(
                 base_picture,
                 instance.moduletype_name,
                 current_library=current_library,
+                current_file=current_file,
             )
         except ValueError:
             return None
@@ -343,6 +350,7 @@ class ContextBuilder:
             display_module_path=display_path,
             moduleparameter_keys=frozenset(variable.name.casefold() for variable in params),
             current_library=self.root_library,
+            current_file=self.bp.origin_file,
             parent_context=None,
         )
 
@@ -417,6 +425,7 @@ class ContextBuilder:
             display_module_path=display_module_path,
             moduleparameter_keys=frozenset(param_keys.keys()),
             current_library=parent_context.current_library,
+            current_file=parent_context.current_file,
             parent_context=parent_context,
         )
 
@@ -474,5 +483,6 @@ class ContextBuilder:
             display_module_path=display_module_path,
             moduleparameter_keys=template.moduleparameter_keys,
             current_library=current_library,
+            current_file=moduletype.origin_file or (parent_context.current_file if parent_context else None),
             parent_context=parent_context,
         )

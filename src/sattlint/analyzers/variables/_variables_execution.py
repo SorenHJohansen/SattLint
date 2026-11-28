@@ -627,7 +627,12 @@ def _collect_basepicture_issues(self: VariablesAnalyzer, bp_path: list[str]) -> 
     ):
         current_library = getattr(self.bp, "origin_lib", None)
         for module in self.bp.submodules or []:
-            self._collect_issues_from_module(module, path=bp_path, current_library=current_library)
+            self._collect_issues_from_module(
+                module,
+                path=bp_path,
+                current_library=current_library,
+                current_file=getattr(self.bp, "origin_file", None),
+            )
 
 
 def _collect_typedef_issues(self: VariablesAnalyzer) -> None:
@@ -705,7 +710,12 @@ def _collect_typedef_issues(self: VariablesAnalyzer) -> None:
                 )
                 continue
         for module in moduletype.submodules or []:
-            self._collect_issues_from_module(module, path=td_path, current_library=current_library)
+            self._collect_issues_from_module(
+                module,
+                path=td_path,
+                current_library=current_library,
+                current_file=moduletype.origin_file,
+            )
 
         for variable in moduletype.localvariables or []:
             role = DECLARATION_ROLE_LOCAL_VARIABLE

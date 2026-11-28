@@ -136,6 +136,7 @@ def collect_issues_from_module(
     mod: SingleModule | FrameModule | ModuleTypeInstance,
     path: list[str],
     current_library: str | None = None,
+    current_file: str | None = None,
     *,
     resolve_moduletype_def: Callable[..., ModuleTypeDef],
 ) -> None:
@@ -152,6 +153,7 @@ def collect_issues_from_module(
                 child,
                 my_path,
                 current_library=current_library,
+                current_file=current_file,
                 resolve_moduletype_def=resolve_moduletype_def,
             )
         return
@@ -163,6 +165,7 @@ def collect_issues_from_module(
                 child,
                 my_path,
                 current_library=current_library,
+                current_file=current_file,
                 resolve_moduletype_def=resolve_moduletype_def,
             )
         return
@@ -172,6 +175,7 @@ def collect_issues_from_module(
             self.bp,
             mod.moduletype_name,
             current_library=current_library,
+            current_file=current_file,
             unavailable_libraries=self.unavailable_libraries,
         )
     except ValueError:
@@ -190,11 +194,13 @@ def collect_issues_from_module(
     _collect_variable_issues(self, moduletype.localvariables, my_path, role=DECLARATION_ROLE_LOCAL_VARIABLE)
 
     child_library = moduletype.origin_lib or current_library
+    child_file = moduletype.origin_file or current_file
     for child in moduletype.submodules or []:
         collect_issues_from_module(
             self,
             child,
             my_path,
             current_library=child_library,
+            current_file=child_file,
             resolve_moduletype_def=resolve_moduletype_def,
         )

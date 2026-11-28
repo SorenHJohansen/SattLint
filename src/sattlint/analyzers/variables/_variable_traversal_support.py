@@ -106,6 +106,7 @@ def _repath_context(
         display_module_path=display_module_path,
         moduleparameter_keys=context.moduleparameter_keys,
         current_library=context.current_library,
+        current_file=context.current_file,
         parent_context=context,
     )
 

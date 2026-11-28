@@ -149,9 +149,11 @@ def _check_param_mappings_for_type_instance(
             self.bp,
             inst.moduletype_name,
             current_library=current_library,
+            current_file=getattr(parent_context, "current_file", None),
             unavailable_libraries=self.unavailable_libraries,
             moduletype_index=getattr(self, "typedef_index", None),
             library_dependencies=getattr(self, "library_dependencies", None),
+            source_dependencies=getattr(self, "source_dependencies", None),
         )
     except ValueError:
         return
