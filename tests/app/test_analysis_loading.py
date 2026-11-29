@@ -283,11 +283,10 @@ def test_visit_targets_into_graph_keeps_consumers_that_load(monkeypatch: pytest.
         *,
         binding: ParserProjectBinding,
         root_name: str,
-        strict: bool,
         lib_names: dict[str, str],
         extra_roots: tuple[Path, ...] = (),
     ) -> None:
-        del binding, strict, lib_names, extra_roots
+        del binding, lib_names, extra_roots
         converted.append(root_name)
 
     def fake_record_project_load_failure(_graph: ProjectGraph, name: str, exception: BaseException) -> None:
@@ -319,11 +318,10 @@ def test_visit_targets_into_graph_batch_marks_every_consumer_as_root(monkeypatch
         *,
         binding: ParserProjectBinding,
         root_name: str,
-        strict: bool,
         lib_names: dict[str, str],
         extra_roots: tuple[str, ...] = (),
     ) -> None:
-        del binding, strict, lib_names
+        del binding, lib_names
         calls.append((root_name, tuple(extra_roots)))
 
     monkeypatch.setattr(

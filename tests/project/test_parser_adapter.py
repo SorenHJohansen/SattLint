@@ -86,9 +86,7 @@ def test_convert_populates_graph_from_registry() -> None:
     b = _program("B", dependencies=("A",), source_path=prg / "B.s")
     project = SattLineProject.from_programs({"A": a, "B": b})
     graph = ProjectGraph()
-    convert_project_into_graph(
-        project, graph, binding=_binding(prg, other_lib_dirs=(lib,)), root_name="B", strict=False
-    )
+    convert_project_into_graph(project, graph, binding=_binding(prg, other_lib_dirs=(lib,)), root_name="B")
 
     assert set(graph.ast_by_name) == {"A", "B"}
     assert graph.ast_by_name["A"] is project.programs()["a"].code
@@ -104,7 +102,7 @@ def test_convert_flags_root_not_loaded_as_missing() -> None:
     a = _program("A", source_path=prg / "A.s")
     project = SattLineProject.from_programs({"A": a})
     graph = ProjectGraph()
-    convert_project_into_graph(project, graph, binding=_binding(prg), root_name="R", strict=False)
+    convert_project_into_graph(project, graph, binding=_binding(prg), root_name="R")
 
     assert set(graph.ast_by_name) == {"A"}
     assert "R" in graph.unavailable_libraries
@@ -122,7 +120,7 @@ def test_convert_failed_root_is_not_also_reported_as_missing() -> None:
     )
     project = SattLineProject.from_programs({"A": a})
     graph = ProjectGraph()
-    convert_project_into_graph(project, graph, binding=_binding(prg), root_name="A", strict=False)
+    convert_project_into_graph(project, graph, binding=_binding(prg), root_name="A")
 
     assert graph.ast_by_name == {}
     assert set(graph.failures) == {"A"}
@@ -141,9 +139,7 @@ def test_index_failure_retracts_a_partially_committed_program(monkeypatch: pytes
 
     monkeypatch.setattr(parser_adapter_module, "attach_graphics_companion", fail_attach)
     graph = ProjectGraph()
-    convert_project_into_graph(
-        SattLineProject.from_programs({"A": a}), graph, binding=binding, root_name="A", strict=False
-    )
+    convert_project_into_graph(SattLineProject.from_programs({"A": a}), graph, binding=binding, root_name="A")
 
     assert graph.ast_by_name == {}
     assert "A" not in binding._indexed_names
@@ -173,9 +169,7 @@ def test_index_failure_retracts_every_committed_definition(monkeypatch: pytest.M
 
     monkeypatch.setattr(ProjectGraph, "index_from_basepic", partial_index)
     graph = ProjectGraph()
-    convert_project_into_graph(
-        SattLineProject.from_programs({"A": a}), graph, binding=binding, root_name="A", strict=False
-    )
+    convert_project_into_graph(SattLineProject.from_programs({"A": a}), graph, binding=binding, root_name="A")
 
     assert graph.ast_by_name == {}
     assert graph.root_origins == {}
@@ -194,7 +188,7 @@ def test_convert_raises_on_cycle_always() -> None:
     project = SattLineProject.from_programs({"A": a, "B": b})
     graph = ProjectGraph()
     with pytest.raises(CircularDependencyError) as excinfo:
-        convert_project_into_graph(project, graph, binding=_binding(prg), root_name="A", strict=False)
+        convert_project_into_graph(project, graph, binding=_binding(prg), root_name="A")
     assert excinfo.value.library == "A"
 
 
@@ -204,11 +198,11 @@ def test_convert_skips_already_present_programs() -> None:
     owner = _program("B", dependencies=("A",), source_path=prg / "B.s")
     project = SattLineProject.from_programs({"A": lib, "B": owner})
     graph = ProjectGraph()
-    convert_project_into_graph(project, graph, binding=_binding(prg), root_name="B", strict=False)
+    convert_project_into_graph(project, graph, binding=_binding(prg), root_name="B")
     indexed_before = len(graph.moduletype_defs)
 
     other = SattLineProject.from_programs({"A": lib, "C": _program("C", dependencies=("A",), source_path=prg / "C.s")})
-    convert_project_into_graph(other, graph, binding=_binding(prg), root_name="C", strict=False)
+    convert_project_into_graph(other, graph, binding=_binding(prg), root_name="C")
 
     assert graph.ast_by_name["A"] is project.programs()["a"].code
     assert len(graph.moduletype_defs) == indexed_before
@@ -226,7 +220,6 @@ def test_convert_ast_only_skips_graphics_and_indexing() -> None:
         graph,
         binding=binding,
         root_name="A",
-        strict=False,
         index_program_view=False,
     )
 
@@ -251,7 +244,7 @@ def test_load_parser_project_round_trip_hermetic(tmp_path: Path) -> None:
     assert project.get("Main").source_path == (program_dir / "Main.s").resolve()
 
     graph = ProjectGraph()
-    convert_project_into_graph(project, graph, binding=binding, root_name="Main", strict=False)
+    convert_project_into_graph(project, graph, binding=binding, root_name="Main")
     assert set(graph.ast_by_name) == {"Main", "Dep"}
 
 
@@ -311,7 +304,7 @@ def test_library_name_falls_through_to_program_root() -> None:
     root = _program("Root", dependencies=("A", "B", "C"), source_path=prg / "Root.s")
     project = SattLineProject.from_programs({p.name: p for p in (a, b, c, root)})
     graph = ProjectGraph()
-    convert_project_into_graph(project, graph, binding=_bound(prg), root_name="Root", strict=False)
+    convert_project_into_graph(project, graph, binding=_bound(prg), root_name="Root")
 
     assert graph.library_dependencies["PRG"] == {"ABB", "LIBA", "LIBB"}
 
@@ -419,7 +412,6 @@ def test_convert_reuses_indexed_names_within_one_binding() -> None:
         graph,
         binding=binding,
         root_name="B",
-        strict=False,
     )
     indexed_before = len(graph.moduletype_defs)
 
@@ -429,7 +421,6 @@ def test_convert_reuses_indexed_names_within_one_binding() -> None:
         graph,
         binding=binding,
         root_name="C",
-        strict=False,
     )
 
     assert graph.ast_by_name["A"] is project.programs()["a"].code
@@ -469,7 +460,6 @@ def test_convert_batched_extra_roots_indexes_each_once() -> None:
         graph,
         binding=_binding(prg),
         root_name="R1",
-        strict=False,
         extra_roots=("R2",),
     )
 
@@ -489,7 +479,6 @@ def test_convert_extra_roots_records_each_missing_root() -> None:
         graph,
         binding=_binding(prg),
         root_name="R1",
-        strict=False,
         extra_roots=("R2",),
     )
 

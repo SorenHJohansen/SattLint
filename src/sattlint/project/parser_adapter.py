@@ -122,28 +122,17 @@ class CircularDependencyError(RuntimeError):
         super().__init__(message or f"Circular dependency detected: {' -> '.join([*cycle_path, cycle_path[0]])}")
 
 
-class DependencyVersionCompatibilityError(RuntimeError):
-    """Exception raised when conflicting dependency datecodes are detected."""
-
-    def __init__(self, conflicts: list[str]):
-        self.conflicts = conflicts
-        super().__init__(f"Dependency version compatibility check failed: {'; '.join(conflicts)}")
-
-
 def record_missing_library(
     graph: ProjectGraph,
     *,
     name: str,
     mode: str,
-    strict: bool,
     requester: str | None = None,
 ) -> None:
     if requester and not unit_equal(requester, name):
         message = f"Missing code file for dependency '{name}' referenced by '{requester}' ({mode})"
     else:
         message = f"Missing code file for '{name}' ({mode})"
-    if strict:
-        raise FileNotFoundError(message)
     # A missing library is a load failure like any other: keep the typed record
     # beside the human message so consumers never have to parse the message.
     graph.diagnostics.record_unavailable_library(
@@ -341,7 +330,6 @@ def convert_project_into_graph(
     *,
     binding: ParserProjectBinding,
     root_name: str,
-    strict: bool,
     lib_names: dict[str, str] | None = None,
     extra_roots: Sequence[str] = (),
     index_program_view: bool = True,
@@ -396,7 +384,6 @@ def convert_project_into_graph(
             graph,
             binding=binding,
             root_keys=root_keys,
-            strict=strict,
             lib_names=local_lib_names,
             indexed_names=indexed_names,
             index_program_view=index_program_view,
@@ -417,7 +404,6 @@ def convert_project_into_graph(
             graph,
             name=name,
             mode=binding.mode.value,
-            strict=strict,
             requester=None,
         )
 
@@ -428,7 +414,6 @@ def _index_program(
     *,
     binding: ParserProjectBinding,
     root_keys: frozenset[str],
-    strict: bool,
     lib_names: dict[str, str],
     indexed_names: set[str],
     index_program_view: bool,
@@ -440,7 +425,7 @@ def _index_program(
     is_root = unit_key(name) in root_keys
     try:
         _emit_status(binding, f"Loading {name}: validating {code_path.name}")
-        _apply_diagnostics(program, graph, is_root=is_root, strict=strict)
+        _apply_diagnostics(program, graph, is_root=is_root)
         _emit_status(binding, f"Loading {name}: validation complete")
         graph.ast_by_name[name] = program.code
         graph.source_dependencies[unit_key(name)] = {unit_key(dep) for dep in program.dependencies}
@@ -491,9 +476,7 @@ def _index_program(
         lib_names[unit_key(name)] = library_name
         if binding.stage_timing_sink is not None:
             binding.stage_timing_sink(name, "index", perf_counter() - index_started_at)
-    except Exception as ex:
-        if strict:
-            raise
+    except Exception as ex:  # noqa: BLE001 - one failed program is recorded, never re-raised
         # Validation, graphics, and indexing run after the name is committed
         # to the graph, so a later failure must retract every trace of the
         # partial program; otherwise it looks loaded while its definitions
@@ -511,24 +494,18 @@ def _apply_diagnostics(
     graph: ProjectGraph,
     *,
     is_root: bool,
-    strict: bool,
 ) -> None:
     """Translate the parser's diagnostics into SattLint policy outcomes.
 
-    A datecode conflict is fatal under ``strict`` (the old loader raised it for
-    every program). A root program's first error is fatal; the same diagnostic
-    on a dependency becomes a notice. Every parser diagnostic is final, because
-    a project load returns a complete closure or raises.
+    A root program's first error is fatal; the same diagnostic on a dependency
+    becomes a notice. Every parser diagnostic is final, because a project load
+    returns a complete closure or raises.
 
     Suppressed codes and the target's own errors are counted per code as they
     are applied. Only the first root error decides the failure, but the counts
     keep every diagnostic the parser reported, so a report can state how much
     of a target the analyzers never saw instead of presenting it as clean.
     """
-    conflicts = [item for item in program.diagnostics if item.code is DiagnosticCode.DATECODE_CONFLICT]
-    if conflicts and strict:
-        raise DependencyVersionCompatibilityError([item.message for item in conflicts])
-
     first_error: Diagnostic | None = None
     for diagnostic in program.diagnostics:
         if diagnostic.code in _SUPPRESSED_DIAGNOSTIC_CODES:
@@ -579,7 +556,6 @@ def _emit_status(binding: ParserProjectBinding, message: str) -> None:
 
 __all__ = [
     "CircularDependencyError",
-    "DependencyVersionCompatibilityError",
     "ParserProjectBinding",
     "convert_project_into_graph",
     "find_code_path",

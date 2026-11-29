@@ -1,8 +1,7 @@
 """Project graph invariant tests.
 
 Unique nodes, deterministic dependency edges, missing-dependency tracking,
-unavailable-vs-missing distinction, strict/non-strict behavior, and repeated
-load equivalence.
+unavailable-vs-missing distinction and repeated load equivalence.
 """
 
 from __future__ import annotations
@@ -95,8 +94,8 @@ def test_merge_project_basepicture_is_deterministic(graph: ProjectGraph, base_pi
     ]
 
 
-def test_record_missing_library_non_strict_records_missing(graph: ProjectGraph) -> None:
-    record_missing_library(graph, name="MissingLib", mode="draft", strict=False)
+def test_record_missing_library_records_missing(graph: ProjectGraph) -> None:
+    record_missing_library(graph, name="MissingLib", mode="draft")
 
     assert any("Missing code file for 'MissingLib'" in message for message in graph.missing)
     assert "MISSINGLIB" in graph.unavailable_libraries
@@ -105,16 +104,8 @@ def test_record_missing_library_non_strict_records_missing(graph: ProjectGraph) 
     assert failure.message == graph.missing[0]
 
 
-def test_record_missing_library_strict_raises_without_side_effects(graph: ProjectGraph) -> None:
-    with pytest.raises(FileNotFoundError, match="Missing code file for 'MissingLib'"):
-        record_missing_library(graph, name="MissingLib", mode="draft", strict=True)
-
-    assert graph.missing == []
-    assert "MISSINGLIB" not in graph.unavailable_libraries
-
-
 def test_record_missing_library_is_reported_like_any_other(graph: ProjectGraph) -> None:
-    record_missing_library(graph, name="AlphaUnitL", mode="official", strict=False)
+    record_missing_library(graph, name="AlphaUnitL", mode="official")
 
     assert "ALPHAUNITL" in graph.unavailable_libraries
     assert any("Missing code file for 'AlphaUnitL'" in message for message in graph.missing)

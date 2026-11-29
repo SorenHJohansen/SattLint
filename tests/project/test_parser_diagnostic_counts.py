@@ -81,7 +81,6 @@ def test_suppressed_diagnostics_are_counted_per_code_without_failing_the_load() 
         graph,
         binding=_binding(program_dir),
         root_name="A",
-        strict=False,
     )
 
     assert set(graph.ast_by_name) == {"A"}
@@ -105,7 +104,6 @@ def test_a_dependency_diagnostic_is_reported_as_a_notice_when_not_suppressed() -
         graph,
         binding=_binding(program_dir),
         root_name="R",
-        strict=False,
     )
 
     assert set(graph.ast_by_name) == {"Dep", "R"}
@@ -129,7 +127,6 @@ def test_a_suppressed_dependency_diagnostic_is_counted_not_reported_as_a_notice(
         graph,
         binding=_binding(program_dir),
         root_name="R",
-        strict=False,
     )
 
     assert set(graph.ast_by_name) == {"Dep", "R"}
@@ -149,7 +146,6 @@ def test_every_root_diagnostic_is_counted_while_the_first_still_decides() -> Non
         graph,
         binding=_binding(program_dir),
         root_name="A",
-        strict=False,
     )
 
     assert graph.ast_by_name == {}
@@ -178,7 +174,6 @@ def test_a_suppressed_code_is_never_counted_as_a_root_error() -> None:
         graph,
         binding=_binding(program_dir),
         root_name="A",
-        strict=False,
     )
 
     assert graph.root_diagnostics == {}

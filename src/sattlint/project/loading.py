@@ -622,7 +622,6 @@ def _load_parser_graph(
     binding: ParserProjectBinding,
     target_name: str,
     *,
-    strict: bool,
     lib_names: dict[str, str],
     validate: LoadValidation = LoadValidation.INVOKED,
     index_program_view: bool = True,
@@ -635,7 +634,6 @@ def _load_parser_graph(
         graph,
         binding=binding,
         root_name=target_name,
-        strict=strict,
         lib_names=lib_names,
         extra_roots=extra_roots,
         index_program_view=index_program_view,
@@ -683,7 +681,6 @@ def _visit_targets_into_graph(
                 graph,
                 binding=binding,
                 root_name=name,
-                strict=False,
                 lib_names=lib_names,
             )
         return
@@ -692,7 +689,6 @@ def _visit_targets_into_graph(
         graph,
         binding=binding,
         root_name=names[0],
-        strict=False,
         lib_names=lib_names,
         extra_roots=tuple(names[1:]),
     )
@@ -805,7 +801,6 @@ def load_project(  # noqa: PLR0915
     graph = _load_parser_graph(
         binding,
         selected_target,
-        strict=False,
         lib_names=lib_names,
         validate=LoadValidation.NONE if ast_only else LoadValidation.INVOKED,
         index_program_view=not ast_only,
@@ -933,7 +928,6 @@ def load_program_ast(
     graph = _load_parser_graph(
         binding,
         program_name,
-        strict=False,
         lib_names=lib_names,
         validate=LoadValidation.NONE,
     )
@@ -1027,7 +1021,6 @@ def load_program_asts(
     graph = _load_parser_graph(
         binding,
         names[0],
-        strict=False,
         lib_names=lib_names,
         validate=LoadValidation.NONE,
         extra_roots=tuple(names[1:]),

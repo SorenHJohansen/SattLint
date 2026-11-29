@@ -378,12 +378,10 @@ def test_load_project_ast_only_collects_stage_timings(monkeypatch: pytest.Monkey
         binding: ParserProjectBinding,
         target_name: str,
         *,
-        strict: bool,
         lib_names: dict[str, str],
         validate: LoadValidation,
         index_program_view: bool,
     ) -> AnalysisGraphStub:
-        assert strict is False
         assert validate.value == "none"
         assert index_program_view is False
         assert binding.stage_timing_sink is not None
