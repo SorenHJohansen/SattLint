@@ -19,6 +19,7 @@ from sattlint.parser_api import (
     SFCTransition,
     SFCTransitionSub,
     SingleModule,
+    VarRef,
 )
 
 from ..resolution import AccessKind, decorate_segment
@@ -48,6 +49,7 @@ type ParallelKey = tuple[tuple[str, ...], str, int]
 class _CycleEvent:
     kind: AccessKind
     canonical_path: CanonicalPath
+    state_access: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,6 +186,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         kind: AccessKind,
         *,
         is_ui_read: bool = False,
+        state_access: str | None = None,
     ) -> None:
         del is_ui_read
         variable, field_path, decl_module_path, _decl_display = context.resolve_variable(full_ref)
@@ -200,11 +203,35 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         event = _CycleEvent(
             kind=kind,
             canonical_path=canonical,
+            state_access=state_access,
         )
 
         for parallel_key, branch_index in self._parallel_stack:
             branch_events = self._parallel_events.setdefault(parallel_key, {})
             branch_events.setdefault(branch_index, []).append(event)
+
+    def _walk_stmt_or_expr(
+        self,
+        obj: object,
+        context: ScopeContext,
+        path: list[str],
+        *,
+        is_ui_read: bool = False,
+    ) -> None:
+        # The base walker keeps only the reference name. A scan-start ``:Old``
+        # read is not a hazard against a write in another parallel branch, so
+        # the state qualifier has to survive into the cycle event.
+        if isinstance(obj, VarRef):
+            if obj.name:
+                self._mark_ref_access(
+                    obj.name,
+                    context,
+                    path,
+                    AccessKind.READ,
+                    state_access=obj.state,
+                )
+            return
+        super()._walk_stmt_or_expr(obj, context, path, is_ui_read=is_ui_read)
 
     def _should_collect_issue_kind(self, *issue_kinds: str) -> bool:
         if self._selected_same_cycle_issue_kinds is None:
@@ -475,6 +502,8 @@ class SameCycleAnalyzer(VariablesAnalyzer):
                         for right_event in branch_events[right_branch]:
                             if not paths_conflict(left_event.canonical_path, right_event.canonical_path):
                                 continue
+                            if _is_scan_start_read(left_event) or _is_scan_start_read(right_event):
+                                continue
                             representative = conflict_rep(left_event.canonical_path, right_event.canonical_path)
                             if left_event.kind is AccessKind.WRITE and right_event.kind is AccessKind.WRITE:
                                 write_conflicts.setdefault(representative.key(), representative)
@@ -535,6 +564,15 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         if len(values) <= 6:
             return preview
         return f"{preview}, ... (+{len(values) - 6} more)"
+
+
+def _is_scan_start_read(event: _CycleEvent) -> bool:
+    """Whether the event reads the value the scanner had at the start of the scan.
+
+    ``:Old`` is captured before any branch runs, so a write in another parallel
+    branch cannot affect the value this read observes.
+    """
+    return event.kind is AccessKind.READ and event.state_access == "old"
 
 
 def analyze_same_cycle(

@@ -144,6 +144,53 @@ def test_same_cycle_reports_parallel_read_write_hazard() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("state_access", "expected_hazards"),
+    [(None, 1), ("new", 1), ("old", 0)],
+)
+def test_parallel_read_hazard_depends_on_the_state_qualifier(
+    state_access: str | None,
+    expected_hazards: int,
+) -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[
+            Variable(name="SharedValue", datatype=ScalarDatatype.INTEGER, state=True),
+            Variable(name="Output", datatype=ScalarDatatype.INTEGER),
+        ],
+        modulecode=ModuleCode(
+            sequences=[
+                _sequence(
+                    [
+                        SFCParallel(
+                            branches=[
+                                [
+                                    _step(
+                                        "Left",
+                                        [
+                                            Assignment(
+                                                target=_varref("Output"),
+                                                value=VarRef(name="SharedValue", state=state_access),
+                                            )
+                                        ],
+                                    )
+                                ],
+                                [_step("Right", [_assign("SharedValue", 2)])],
+                            ]
+                        )
+                    ]
+                )
+            ],
+            equationblocks=[],
+        ),
+    )
+
+    report = analyze_same_cycle(bp)
+
+    hazards = [issue for issue in report.issues if issue.kind == "same_cycle_parallel_read_write_hazard"]
+    assert len(hazards) == expected_hazards
+
+
 def _parallel_worker_typedef() -> ModuleTypeDef:
     return ModuleTypeDef(
         name="Worker",
