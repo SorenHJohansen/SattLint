@@ -91,6 +91,17 @@ if _TEXTUAL_APP is not None:
 
         CSS = TEXTUAL_SHELL_CSS
 
+        @property
+        def _dirty(self) -> bool:
+            """Whether the project or the app settings have unsaved changes."""
+            return self._project_dirty or self._app_settings_unsaved
+
+        @_dirty.setter
+        def _dirty(self, value: bool) -> None:
+            # A direct write describes the project configuration. A successful
+            # app-settings save clears its own flag in the settings view.
+            self._project_dirty = bool(value)
+
         def __init__(  # noqa: PLR0915 - the shell owns a lot of small pieces of session state
             self,
             *,
@@ -120,7 +131,11 @@ if _TEXTUAL_APP is not None:
             self._project_path: Path | None = None
             self._quit_app_error = quit_app_error
             self._busy = False
-            self._dirty = False
+            # Project changes are saved to the project file; app settings are
+            # saved to the user config. Keeping them apart stops a successful
+            # app save from claiming an unsaved project is saved.
+            self._project_dirty = False
+            self._app_settings_unsaved = False
             self._quitting = False
             self._active_cancellation = None
             self._cancel_requested = False

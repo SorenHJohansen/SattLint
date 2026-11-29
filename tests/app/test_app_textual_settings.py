@@ -149,3 +149,63 @@ def test_textual_settings_change_autosaves_to_app_config(monkeypatch: pytest.Mon
     saved_cfg, _default_used = config_module.load_config(config_module.get_config_path())
     assert saved_cfg["run_history"]["limit"] == 80
     assert saved_cfg["run_history"]["enabled"] is True
+
+
+def _isolate_settings_side_effects(app_instance: Any, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Keep an app-settings save from touching widgets that are not mounted."""
+    errors: list[str] = []
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "_write_output", lambda _text: None)
+    monkeypatch.setattr(app_instance, "_report_error", lambda title, message: errors.append(f"{title}: {message}"))
+    return errors
+
+
+def test_textual_app_save_keeps_unsaved_project_changes(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+    _isolate_settings_side_effects(app_instance, monkeypatch)
+
+    app_instance._dirty = True
+    app_instance._cfg["run_history"] = {"enabled": True, "limit": 80}
+    app_instance._mark_settings_changed("updated run history")
+
+    assert app_instance._dirty is True
+    saved_cfg, _default_used = config_module.load_config(config_module.get_config_path())
+    assert saved_cfg["run_history"]["limit"] == 80
+
+
+def test_textual_app_save_failure_keeps_unsaved_project_changes(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+    errors = _isolate_settings_side_effects(app_instance, monkeypatch)
+    monkeypatch.setattr(
+        config_module,
+        "save_app_settings",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("read-only configuration")),
+    )
+
+    app_instance._dirty = True
+    app_instance._mark_settings_changed("updated run history")
+
+    assert app_instance._dirty is True
+    assert errors == ["Save failed: App settings could not be saved: read-only configuration"]
+
+
+def test_textual_app_save_flag_clears_only_after_its_own_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+    _isolate_settings_side_effects(app_instance, monkeypatch)
+    failing = True
+
+    def _save(*_args: object, **_kwargs: object) -> None:
+        if failing:
+            raise OSError("read-only configuration")
+
+    monkeypatch.setattr(config_module, "save_app_settings", _save)
+
+    app_instance._mark_settings_changed("first attempt")
+    assert app_instance._dirty is True
+
+    failing = False
+    app_instance._mark_settings_changed("second attempt")
+    assert app_instance._dirty is False

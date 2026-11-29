@@ -201,10 +201,10 @@ def _mark_settings_changed(self: Any, message: str) -> None:
     try:
         config_module.save_app_settings(config_module.get_config_path(), self._app_only_cfg)
     except (OSError, ValueError) as exc:
-        self._dirty = True
+        self._app_settings_unsaved = True
         self._report_error("Save failed", f"App settings could not be saved: {exc}")
     else:
-        self._dirty = False
+        self._app_settings_unsaved = False
     self._apply_output_retention()
     self._refresh_summary()
     self._refresh_view()

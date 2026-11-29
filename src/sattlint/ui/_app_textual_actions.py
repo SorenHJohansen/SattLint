@@ -703,9 +703,10 @@ def action_save_config(self: Any) -> None:
         try:
             config_module.save_app_settings(config_module.get_config_path(), self._app_only_cfg)
         except ValueError as exc:
+            self._app_settings_unsaved = True
             self._report_error("Save failed", f"Save failed: {exc}")
             return
-        self._dirty = False
+        self._app_settings_unsaved = False
         self._write_output("App settings saved to your user config.")
         return
     if getattr(self, "_project_path", None) is not None:
