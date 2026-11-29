@@ -237,9 +237,10 @@ def _install_parent_death_signal(expected_parent_pid: int) -> None:
     another would end the child when the spawning thread finishes.
     """
     prctl = _prctl_fn()
-    if prctl is not None:
+    kill_signal = getattr(signal, "SIGKILL", None)
+    if prctl is not None and kill_signal is not None:
         try:
-            prctl(_PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)
+            prctl(_PR_SET_PDEATHSIG, kill_signal, 0, 0, 0)
         except (OSError, ValueError):
             return
     if os.getppid() != expected_parent_pid:

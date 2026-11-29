@@ -102,8 +102,11 @@ def test_a_fifo_entry_is_a_miss_and_never_blocks(tmp_path: Path) -> None:
     cache_dir.mkdir()
     planted_payload = cache_dir / "planted.pickle"
     planted_manifest = cache_dir / "planted.manifest.json"
-    os.mkfifo(planted_payload)
-    os.mkfifo(planted_manifest)
+    mkfifo = getattr(os, "mkfifo", None)
+    if mkfifo is None:
+        pytest.skip("FIFOs need POSIX semantics")
+    mkfifo(planted_payload)
+    mkfifo(planted_manifest)
 
     read_key = cache_dir / "key.pickle"
     read_manifest = cache_dir / "key.manifest.json"
