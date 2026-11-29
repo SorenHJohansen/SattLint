@@ -209,6 +209,102 @@ def test_convert_skips_already_present_programs() -> None:
     assert set(graph.ast_by_name) == {"A", "B", "C"}
 
 
+def _failing_program(name: str, source_path: Path) -> SattLineProgram:
+    return SattLineProgram(
+        name=name,
+        code=_code(),
+        source_path=source_path,
+        diagnostics=(Diagnostic(DiagnosticCode.DUPLICATE_VARIABLE_NAME, "duplicate variable"),),
+    )
+
+
+def test_convert_does_not_reindex_a_unit_that_already_failed() -> None:
+    """A failed root stays failed when a later project names it as a dependency."""
+    prg = Path("/tmp/base/prg")
+    binding = _binding(prg)
+    graph = ProjectGraph()
+    convert_project_into_graph(
+        SattLineProject.from_programs({"A": _failing_program("A", prg / "A.s")}),
+        graph,
+        binding=binding,
+        root_name="A",
+    )
+    assert set(graph.failures) == {"A"}
+
+    consumer = _program("B", dependencies=("A",), source_path=prg / "B.s")
+    convert_project_into_graph(
+        SattLineProject.from_programs(
+            {
+                "A": _program("A", source_path=prg / "A.s"),
+                "B": consumer,
+            }
+        ),
+        graph,
+        binding=binding,
+        root_name="B",
+    )
+
+    assert set(graph.ast_by_name) == {"B"}
+    assert set(graph.failures) == {"A"}
+    assert not set(graph.ast_by_name) & set(graph.failures)
+
+
+def test_an_unrelated_broken_consumer_leaves_the_target_graph_unchanged() -> None:
+    """Four units, where a failed root and an unrelated broken consumer do not bleed."""
+    prg = Path("/tmp/base/prg")
+    consumer = _program("B", dependencies=("A",), source_path=prg / "B.s")
+    target = _program("T", source_path=prg / "T.s")
+
+    def build(*, load_broken_consumer: bool) -> ProjectGraph:
+        binding = _binding(prg)
+        graph = ProjectGraph()
+        convert_project_into_graph(
+            SattLineProject.from_programs({"A": _failing_program("A", prg / "A.s")}),
+            graph,
+            binding=binding,
+            root_name="A",
+        )
+        convert_project_into_graph(
+            SattLineProject.from_programs(
+                {
+                    "A": _program("A", source_path=prg / "A.s"),
+                    "B": consumer,
+                }
+            ),
+            graph,
+            binding=binding,
+            root_name="B",
+        )
+        convert_project_into_graph(
+            SattLineProject.from_programs({"T": target}),
+            graph,
+            binding=binding,
+            root_name="T",
+        )
+        if load_broken_consumer:
+            convert_project_into_graph(
+                SattLineProject.from_programs({"X": _failing_program("X", prg / "X.s")}),
+                graph,
+                binding=binding,
+                root_name="X",
+            )
+        return graph
+
+    plain = build(load_broken_consumer=False)
+    with_broken_consumer = build(load_broken_consumer=True)
+
+    assert set(plain.ast_by_name) == {"B", "T"}
+    assert set(with_broken_consumer.ast_by_name) == {"B", "T"}
+    assert with_broken_consumer.root_origins == plain.root_origins
+    assert with_broken_consumer.moduletype_defs == plain.moduletype_defs
+    assert with_broken_consumer.datatype_defs == plain.datatype_defs
+    assert with_broken_consumer.source_files == plain.source_files
+    assert with_broken_consumer.source_file_libraries == plain.source_file_libraries
+    assert with_broken_consumer.source_dependencies == plain.source_dependencies
+    assert with_broken_consumer.library_dependencies == plain.library_dependencies
+    assert set(with_broken_consumer.failures) == {"A", "X"}
+
+
 def test_convert_ast_only_skips_graphics_and_indexing() -> None:
     prg = Path("/tmp/base/prg")
     binding = _binding(prg)

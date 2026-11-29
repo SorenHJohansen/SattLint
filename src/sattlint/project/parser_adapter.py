@@ -379,6 +379,12 @@ def convert_project_into_graph(
     for program in project.programs().values():
         if _graph_has_name(graph, program.name, indexed_names):
             continue
+        if unit_key(program.name) in graph.diagnostics.failures:
+            # The unit already failed in this graph, for example as an earlier
+            # target's root. Indexing it again as a dependency would make the
+            # same unit both loaded and failed, so its recorded failure is the
+            # outcome the graph keeps.
+            continue
         _index_program(
             program,
             graph,
