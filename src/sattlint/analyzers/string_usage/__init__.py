@@ -16,7 +16,7 @@ from sattlint.parser_api import BasePicture
 
 from ...config.string_capacities import StringCapacities
 from ...resolution import TypeGraph
-from ..framework import Issue, SimpleReport
+from ..framework import AnalysisContext, Issue, SimpleReport
 from ..string_contexts import AnalysisOriginScope, StringModuleContext, is_in_analyzed_origin
 from ..string_inference import ExactStringInferenceEngine
 from ._checks import (
@@ -31,7 +31,7 @@ from ._model import OverflowFact, SlotTypes, StringUsageFinding, dedupe_findings
 if TYPE_CHECKING:
     from ...models.project_graph import ProjectGraph
 
-__all__ = ["analyze_string_capacity", "analyze_string_style"]
+__all__ = ["analyze_string_capacity", "analyze_string_style", "run_string_capacity", "run_string_style"]
 
 
 def _types(base_picture: BasePicture, capacities: StringCapacities) -> SlotTypes:
@@ -197,3 +197,23 @@ def _report(
         for finding in dedupe_findings(findings)
     ]
     return SimpleReport(name=base_picture.header.name, issues=issues)
+
+
+def run_string_capacity(context: AnalysisContext) -> SimpleReport:
+    """Run the capacity analyzer from the registry's single context contract."""
+    return analyze_string_capacity(
+        context.base_picture,
+        string_capacities=context.string_capacities,
+        graph=context.graph,
+        analyzed_target_is_library=context.target_is_library,
+    )
+
+
+def run_string_style(context: AnalysisContext) -> SimpleReport:
+    """Run the style analyzer from the registry's single context contract."""
+    return analyze_string_style(
+        context.base_picture,
+        string_capacities=context.string_capacities,
+        graph=context.graph,
+        analyzed_target_is_library=context.target_is_library,
+    )

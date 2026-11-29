@@ -341,10 +341,16 @@ def analyze_sfc(
     return SimpleReport(name=base_picture.header.name, issues=issues)
 
 
+def run(context: AnalysisContext) -> SimpleReport:
+    """Run the analyzer from the registry's single context contract."""
+    return analyze_sfc(context.base_picture, analysis_context=context)
+
+
 __all__ = [
     "SfcReachabilityFinding",
     "SfcTerminator",
     "analyze_sfc",
     "collect_sfc_reachability_findings",
     "iter_modulecodes",
+    "run",
 ]

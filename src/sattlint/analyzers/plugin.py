@@ -1,12 +1,12 @@
-"""Public ``register_analyzer`` developer API (Phase G).
+"""Public ``register_analyzer`` developer API.
 
 New analyzers are written as a plain ``run(context: AnalysisContext) -> Report``
 function and declared with :func:`register_analyzer`. The framework owns
-shared-artifact memoization and telemetry, so adding an analyzer no longer
-requires touching ``context_kwargs``/provider plumbing.
+shared-artifact memoization and telemetry, so a plugin is one module plus its
+registration spec entry.
 
-Every registered analyzer is wired with ``direct_context=True``: its runnable always
-receives the full :class:`~.framework.AnalysisContext`, so there is no way for a spec to
+A registered runnable always receives the full
+:class:`~.framework.AnalysisContext`, so there is no way for a spec to
 (accidentally) omit access to ``shared_artifacts``.
 """
 
@@ -77,7 +77,6 @@ def register_analyzer(
             description=description,
             run=run,
             enabled=enabled,
-            direct_context=True,
             contributes=contributes,
             default_severity=default_severity,
             kinds=kinds,

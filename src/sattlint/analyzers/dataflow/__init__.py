@@ -20,7 +20,7 @@ from ...resolution import resolve_record
 from ...resolution.scope import ScopeContext
 from ...resolution.type_graph import TypeGraph
 from ...utils.casefolding import identifier_key
-from ..framework import AnalysisSharedArtifacts, AnalyzerLifecycleMixin, Issue, SimpleReport
+from ..framework import AnalysisContext, AnalysisSharedArtifacts, AnalyzerLifecycleMixin, Issue, SimpleReport
 from ..shared._array_builtins import get_dynamic_array_builtin_spec
 from ..shared.dependency_moduletype_usage import (
     DependencyParameterUsage,
@@ -492,4 +492,15 @@ __all__ = [
     "ScalarValue",
     "StateMap",
     "analyze_dataflow",
+    "run",
 ]
+
+
+def run(context: AnalysisContext) -> SimpleReport:
+    """Run the analyzer from the registry's single context contract."""
+    return analyze_dataflow(
+        context.base_picture,
+        unavailable_libraries=context.unavailable_libraries,
+        analyzed_target_is_library=context.target_is_library,
+        shared_artifacts=context.shared_artifacts,
+    )

@@ -599,3 +599,14 @@ __all__ = [
     "SameCycleReport",
     "analyze_same_cycle",
 ]
+
+
+def run(context: AnalysisContext) -> SameCycleReport:
+    """Run the analyzer from the registry's single context contract."""
+    return analyze_same_cycle(
+        context.base_picture,
+        analysis_context=context,
+        debug=context.debug,
+        unavailable_libraries=context.unavailable_libraries,
+        analyzed_target_is_library=context.target_is_library,
+    )

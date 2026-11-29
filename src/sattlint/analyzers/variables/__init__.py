@@ -74,7 +74,14 @@ class TraceRecorder(Protocol):
     def event(self, phase: str, action: str, **data: object) -> None: ...
 
 
-__all__ = ["ScopeContext", "TraceRecorder", "VariablesAnalyzer", "analyze_variables", "filter_variable_report"]
+__all__ = [
+    "ScopeContext",
+    "TraceRecorder",
+    "VariablesAnalyzer",
+    "analyze_variables",
+    "filter_variable_report",
+    "run",
+]
 
 
 def _collect_module_vars_for_artifacts(module: object, any_var_index: dict[str, list[Variable]]) -> None:
@@ -552,3 +559,16 @@ class VariablesAnalyzer(
                 replaced_module_path=existing_issue.module_path,
                 variable=(issue.variable.name if isinstance(issue, VariableTargetIssue) else None),
             )
+
+
+def run(context: AnalysisContext) -> VariablesReport:
+    """Run the analyzer from the registry's single context contract."""
+    return analyze_variables(
+        context.base_picture,
+        analysis_context=context,
+        debug=context.debug,
+        unavailable_libraries=context.unavailable_libraries,
+        analyzed_target_is_library=context.target_is_library,
+        include_dependency_moduletype_usage=context.include_dependency_moduletype_usage,
+        config=context.config,
+    )

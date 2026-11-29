@@ -13,15 +13,21 @@ type AnalyzerScope = Literal["per-target", "per-run"]
 
 @dataclass(frozen=True)
 class AnalyzerSpecTemplate:
+    """One analyzer entry: its public metadata and its lazy run entrypoint.
+
+    ``module`` is imported only when the analyzer is actually run, so importing
+    the registry does not import every analyzer module. ``entrypoint`` names a
+    ``run(context) -> Report`` function in that module.
+    """
+
     key: str
     name: str
     description: str
-    analyzer_attr: str
+    module: str
+    entrypoint: str
     category: AnalyzerCategory = "correctness"
     scope: AnalyzerScope = "per-target"
-    context_kwargs: tuple[str, ...] = ()
     enabled: bool = True
-    direct_context: bool = False
     #: Delivery fallback for kinds the per-kind table does not name.
     default_severity: Severity = "warning"
     #: The kind keys this analyzer can emit.
@@ -125,7 +131,8 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "\n"
                 "Datatype-field findings move to the dedicated opt-in 'datatype-fields' analyzer."
             ),
-            analyzer_attr="analyze_variables",
+            module="sattlint.analyzers.variables",
+            entrypoint="run",
             kinds=(
                 "unused",
                 "unused_datatype",
@@ -151,14 +158,6 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "reset_contamination",
                 "implicit_latch",
                 "secure_candidate",
-            ),
-            context_kwargs=(
-                "analysis_context",
-                "debug",
-                "unavailable_libraries",
-                "analyzed_target_is_library",
-                "include_dependency_moduletype_usage",
-                "config",
             ),
         ),
         AnalyzerSpecTemplate(
@@ -187,17 +186,11 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "it is slower than a plain 'variables' run. Because of that it "
                 "is opt-in."
             ),
-            analyzer_attr="analyze_datatype_fields",
+            module="sattlint.analyzers.datatype_fields",
+            entrypoint="run",
             kinds=(
                 "unused_datatype",
                 "unused_datatype_field",
-            ),
-            context_kwargs=(
-                "analysis_context",
-                "debug",
-                "unavailable_libraries",
-                "analyzed_target_is_library",
-                "config",
             ),
         ),
         AnalyzerSpecTemplate(
@@ -218,9 +211,9 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "\n"
                 "This workspace-wide check is opt-in, like datatype-field usage."
             ),
-            analyzer_attr="analyze_moduletype_usage",
+            module="sattlint.analyzers.moduletype_usage",
+            entrypoint="run",
             kinds=("module.unused_type",),
-            context_kwargs=("analysis_context", "analyzed_target_is_library"),
         ),
         AnalyzerSpecTemplate(
             key="module-layout",
@@ -255,7 +248,8 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "configured default applies. Geometry driven by variables is skipped, "
                 "because its written numbers are not the drawn values."
             ),
-            analyzer_attr="analyze_module_layout",
+            module="sattlint.analyzers.module_layout",
+            entrypoint="run",
             kinds=(
                 "module_layout.invalid_clipping",
                 "module_layout.origo_not_centered_or_corner",
@@ -264,7 +258,6 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "module_layout.object_outside_clipping",
             ),
             category="heuristic",
-            context_kwargs=("config", "analyzed_target_is_library"),
         ),
         AnalyzerSpecTemplate(
             key="picture-display-paths",
@@ -283,12 +276,12 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "External .wmf and .emf assets are skipped silently: their content "
                 "cannot be inspected, so they are never reported as unresolved."
             ),
-            analyzer_attr="analyze_picture_display_paths",
+            module="sattlint.analyzers.picture_display_paths",
+            entrypoint="run",
             kinds=(
                 "picture_display_paths.unresolved",
                 "picture_display_paths.above_base",
             ),
-            context_kwargs=("graph", "analyzed_target_is_library", "string_capacities"),
         ),
         AnalyzerSpecTemplate(
             key="string-capacity",
@@ -317,13 +310,13 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "mappings, or modelled string procedures are reported, so an unknown "
                 "input is never guessed."
             ),
-            analyzer_attr="analyze_string_capacity",
+            module="sattlint.analyzers.string_usage",
+            entrypoint="run_string_capacity",
             kinds=(
                 "string_capacity.literal_overflow",
                 "string_capacity.assignment_overflow",
                 "string_capacity.procedure_overflow",
             ),
-            context_kwargs=("graph", "string_capacities"),
         ),
         AnalyzerSpecTemplate(
             key="string-style",
@@ -350,14 +343,14 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "This analyzer is a suggestion set and is selected separately from the "
                 "capacity checks."
             ),
-            analyzer_attr="analyze_string_style",
+            module="sattlint.analyzers.string_usage",
+            entrypoint="run_string_style",
             default_severity="info",
             kinds=(
                 "string_style.narrower_datatype",
                 "string_style.generic_copy",
             ),
             category="heuristic",
-            context_kwargs=("graph", "string_capacities"),
         ),
         AnalyzerSpecTemplate(
             key="icf",
@@ -409,7 +402,8 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "  Example: an .icf file references a program that cannot be "
                 "read."
             ),
-            analyzer_attr="analyze_icf_configuration",
+            module="sattlint.analyzers.icf.analyzer",
+            entrypoint="run",
             kinds=(
                 "icf.program_mismatch",
                 "icf.unresolved_path",
@@ -426,7 +420,6 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             category="correctness",
             scope="per-run",
-            context_kwargs=("config", "debug", "program_ast_loader", "program_ast_batch_loader"),
         ),
         AnalyzerSpecTemplate(
             key="sfc",
@@ -463,7 +456,8 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "  Example: a transition in sequence 'Startup' forks to a step in "
                 "sequence 'Running'."
             ),
-            analyzer_attr="analyze_sfc",
+            module="sattlint.analyzers.sfc",
+            entrypoint="run",
             kinds=(
                 "sfc_missing_initial_step",
                 "sfc_unreachable_sequence_node",
@@ -472,7 +466,6 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "sfc_self_fork",
                 "sfc_cross_sequence_fork",
             ),
-            context_kwargs=("analysis_context",),
         ),
         AnalyzerSpecTemplate(
             key="comment-code",
@@ -486,11 +479,11 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "- Commented-out code - a comment contains real code.\n"
                 "  Example: '(* IF Running THEN Running = False; ENDIF; *)'."
             ),
-            analyzer_attr="analyze_comment_code",
+            module="sattlint.analyzers.comment_code",
+            entrypoint="analyze_comment_code",
             default_severity="info",
             kinds=("comment_code",),
             category="correctness",
-            direct_context=True,
         ),
         AnalyzerSpecTemplate(
             key="alarm-integrity",
@@ -520,7 +513,8 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "  Example: 'TempHigh = True;' with no later 'TempHigh = "
                 "False;'."
             ),
-            analyzer_attr="analyze_alarm_integrity",
+            module="sattlint.analyzers.alarm_integrity",
+            entrypoint="run",
             kinds=(
                 "alarm.duplicate_tag",
                 "alarm.duplicate_message_tag",
@@ -528,7 +522,6 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "alarm.duplicate_condition",
                 "alarm.never_cleared",
             ),
-            context_kwargs=("debug", "unavailable_libraries", "analyzed_target_is_library"),
         ),
         AnalyzerSpecTemplate(
             key="library-contracts",
@@ -552,12 +545,12 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "Values that come from variables are skipped, because only written "
                 "literals are checked."
             ),
-            analyzer_attr="analyze_library_contracts",
+            module="sattlint.analyzers.library_contracts",
+            entrypoint="run",
             kinds=(
                 "library.io_name_mismatch",
                 "library.usage_value_invalid",
             ),
-            context_kwargs=("graph", "unavailable_libraries", "analyzed_target_is_library"),
         ),
         AnalyzerSpecTemplate(
             key="cyclomatic-complexity",
@@ -580,7 +573,8 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "many paths.\n"
                 "  Example: an equation block with 12 paths when the limit is 10."
             ),
-            analyzer_attr="analyze_cyclomatic_complexity",
+            module="sattlint.analyzers.cyclomatic_complexity",
+            entrypoint="run",
             default_severity="info",
             kinds=(
                 "module.cyclomatic_complexity",
@@ -588,7 +582,6 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "equation.cyclomatic_complexity",
             ),
             category="style",
-            context_kwargs=("analyzed_target_is_library", "config"),
         ),
         AnalyzerSpecTemplate(
             key="same-cycle",
@@ -609,12 +602,12 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "variable.\n"
                 "  Example: two PARALLELSEQ branches both write 'SharedOutput'."
             ),
-            analyzer_attr="analyze_same_cycle",
+            module="sattlint.analyzers.same_cycle",
+            entrypoint="run",
             kinds=(
                 "same_cycle_parallel_read_write_hazard",
                 "sfc_parallel_write_race",
             ),
-            context_kwargs=("analysis_context", "debug", "unavailable_libraries", "analyzed_target_is_library"),
         ),
         AnalyzerSpecTemplate(
             key="dataflow",
@@ -659,7 +652,8 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "  Example: 'Temp' is written in an equation block and in an "
                 "active step; reads alone are not reported."
             ),
-            analyzer_attr="analyze_dataflow",
+            module="sattlint.analyzers.dataflow",
+            entrypoint="run",
             kinds=(
                 "dataflow.dead_overwrite",
                 "dataflow.conflicting_constants",
@@ -671,7 +665,6 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "dataflow.scan_cycle_implicit_new",
                 "dataflow.non_state_multi_site",
             ),
-            context_kwargs=("unavailable_libraries", "analyzed_target_is_library", "shared_artifacts"),
         ),
     )
 

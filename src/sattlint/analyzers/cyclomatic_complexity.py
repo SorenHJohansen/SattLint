@@ -41,7 +41,7 @@ from ..config.analysis import (
     cyclomatic_module_threshold,
     cyclomatic_step_threshold,
 )
-from .framework import Issue, SimpleReport
+from .framework import AnalysisContext, Issue, SimpleReport
 from .shared._walk_utils import iter_nested_modules
 from .shared.target_origin import build_target_origin_filter_for_basepicture
 
@@ -331,3 +331,12 @@ def analyze_cyclomatic_complexity(
         config=config,
     )
     return SimpleReport(name=base_picture.header.name, issues=analyzer.run())
+
+
+def run(context: AnalysisContext) -> SimpleReport:
+    """Run the analyzer from the registry's single context contract."""
+    return analyze_cyclomatic_complexity(
+        context.base_picture,
+        analyzed_target_is_library=context.target_is_library,
+        config=context.config,
+    )

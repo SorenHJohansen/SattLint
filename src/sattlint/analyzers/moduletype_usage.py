@@ -235,4 +235,13 @@ def _unused_type_issue(
     )
 
 
-__all__ = ["ModuleTypeUsageReport", "analyze_moduletype_usage"]
+def run(context: AnalysisContext) -> ModuleTypeUsageReport:
+    """Run the analyzer from the registry's single context contract."""
+    return analyze_moduletype_usage(
+        context.base_picture,
+        analysis_context=context,
+        analyzed_target_is_library=context.target_is_library,
+    )
+
+
+__all__ = ["ModuleTypeUsageReport", "analyze_moduletype_usage", "run"]

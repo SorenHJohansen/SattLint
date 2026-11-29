@@ -8,7 +8,6 @@ import pytest
 
 from sattlint.analyzers import registry as registry_module
 from sattlint.analyzers.framework import AnalysisContext, AnalyzerSpec, Report
-from sattlint.config.string_capacities import STANDARD_STRING_CAPACITIES
 
 
 def test_registry_catalog_metadata_and_key_helpers():
@@ -72,69 +71,33 @@ def test_builtin_analyzer_delivery_severity_defaults():
     }
 
 
-def test_default_runner_closures_cover_remaining_paths(monkeypatch: pytest.MonkeyPatch):
+def test_default_runner_closures_reach_every_declared_entrypoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sattlint.analyzers import _registry_specs as registry_specs_module  # noqa: PLC0415
+    from sattlint.analyzers._registry_spec_templates import default_spec_templates  # noqa: PLC0415
+
     calls: list[str] = []
 
-    def _record(name: str) -> Callable[..., str]:
-        def _runner(*_args: object, **_kwargs: object) -> str:
-            calls.append(name)
-            return name
+    class _EntrypointModule:
+        def __getattr__(self, name: str) -> Callable[..., str]:
+            def _run(_context: AnalysisContext) -> str:
+                calls.append(name)
+                return name
 
-        return _runner
+            return _run
 
-    monkeypatch.setattr(registry_module, "analyze_variables", _record("variables"))
-    monkeypatch.setattr(registry_module, "analyze_sfc", _record("sfc"))
-    monkeypatch.setattr(registry_module, "analyze_alarm_integrity", _record("alarm-integrity"))
-    monkeypatch.setattr(registry_module, "analyze_cyclomatic_complexity", _record("cyclomatic-complexity"))
-    monkeypatch.setattr(registry_module, "analyze_picture_display_paths", _record("picture-display-paths"))
-    monkeypatch.setattr(registry_module, "analyze_same_cycle", _record("same-cycle"))
-    monkeypatch.setattr(registry_module, "analyze_dataflow", _record("dataflow"))
-    monkeypatch.setattr(registry_module, "analyze_datatype_fields", _record("datatype-fields"))
-    monkeypatch.setattr(registry_module, "analyze_module_layout", _record("module-layout"))
-    monkeypatch.setattr(registry_module, "analyze_moduletype_usage", _record("moduletype-usage"))
-    monkeypatch.setattr(registry_module, "analyze_icf_configuration", _record("icf"))
-    monkeypatch.setattr(registry_module, "analyze_library_contracts", _record("library-contracts"))
-    monkeypatch.setattr(registry_module, "analyze_comment_code", _record("comment-code"))
-    monkeypatch.setattr(registry_module, "analyze_string_capacity", _record("string-capacity"))
-    monkeypatch.setattr(registry_module, "analyze_string_style", _record("string-style"))
+    def _import(_name: str) -> _EntrypointModule:
+        return _EntrypointModule()
 
+    monkeypatch.setattr(registry_specs_module, "import_module", _import)
+
+    context = cast(AnalysisContext, SimpleNamespace(base_picture="bp"))
     specs = {spec.key: spec for spec in registry_module.get_default_analyzers()}
-    context = cast(
-        AnalysisContext,
-        SimpleNamespace(
-            base_picture="bp",
-            graph=None,
-            debug=True,
-            unavailable_libraries={"MissingLib"},
-            target_is_library=True,
-            config={"profile": "test"},
-            string_capacities=STANDARD_STRING_CAPACITIES,
-            include_dependency_moduletype_usage=None,
-            program_ast_loader=None,
-        ),
-    )
-    expected_keys = {
-        "variables",
-        "picture-display-paths",
-        "sfc",
-        "alarm-integrity",
-        "cyclomatic-complexity",
-        "same-cycle",
-        "dataflow",
-        "comment-code",
-        "datatype-fields",
-        "module-layout",
-        "moduletype-usage",
-        "icf",
-        "library-contracts",
-        "string-capacity",
-        "string-style",
-    }
+    templates = {template.key: template for template in default_spec_templates()}
 
-    for key in expected_keys:
-        assert specs[key].run(context) == key
+    for key, template in templates.items():
+        assert specs[key].run(context) == template.entrypoint
 
-    assert set(calls) == expected_keys
+    assert set(calls) == {template.entrypoint for template in templates.values()}
 
 
 def test_run_registry_analyzer_falls_back_to_spec_runner_without_registry_attr():
@@ -148,7 +111,12 @@ def test_run_registry_analyzer_falls_back_to_spec_runner_without_registry_attr()
         return cast(Report, report)
 
     context = cast(AnalysisContext, SimpleNamespace(base_picture="bp", shared_artifacts=None))
-    spec = SimpleNamespace(key="custom-analyzer", run=_run)
+    spec = AnalyzerSpec(
+        key="custom-analyzer",
+        name="Custom analyzer",
+        description="",
+        run=_run,
+    )
 
     assert run_registry_analyzer(spec, context) is report
     assert seen["context"] is context

@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from sattlint.parser_api import BasePicture
 
 from ...models.project_graph import ProjectGraph
-from ..framework import Issue, empty_issues, format_report_header
+from ..framework import AnalysisContext, Issue, empty_issues, format_report_header
 from ._identity import LibraryContractIdentityChecker
 from ._mappings import ContractResolver
 
@@ -75,4 +75,14 @@ def analyze_library_contracts(
     return LibraryContractsReport(basepicture_name=base_picture.header.name, issues=checker.run())
 
 
-__all__ = ["LibraryContractsReport", "analyze_library_contracts"]
+def run(context: AnalysisContext) -> LibraryContractsReport:
+    """Run the analyzer from the registry's single context contract."""
+    return analyze_library_contracts(
+        context.base_picture,
+        graph=context.graph,
+        unavailable_libraries=context.unavailable_libraries,
+        analyzed_target_is_library=context.target_is_library,
+    )
+
+
+__all__ = ["LibraryContractsReport", "analyze_library_contracts", "run"]

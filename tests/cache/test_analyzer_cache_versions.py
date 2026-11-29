@@ -22,7 +22,6 @@ from importlib import import_module
 from pathlib import Path
 
 from sattlint import cache as cache_module
-from sattlint.analyzers import registry as registry_module
 from sattlint.analyzers._registry_spec_templates import default_spec_templates
 
 _ANALYZERS_ROOT = Path(__file__).resolve().parents[2] / "src" / "sattlint" / "analyzers"
@@ -55,77 +54,70 @@ def _is_wiring(path: Path) -> bool:
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
         "2026-11-29-wave5",
-        "8c75d56ec12798ae23989e78f055543f900a9bee75eba2bc88ebf54db2d4923c",
+        "9e02e3ab0bdd190f133b700a76098361e074972dc83e954289e420b46e624a25",
     ),
     "comment-code": (
         "2026-11-29-wave4b",
-        "a04cd56c92b4b4170dca5bc96d224904abe654858b1825d3f3e2fbc8f3279b04",
+        "b07a1fda05126497b82a15d493019df485c8507788cf52de096e5c84322c168b",
     ),
     "cyclomatic-complexity": (
         "2026-11-29-wave4b",
-        "76254db741f6cf278af06ef5e4e509a1ee2471809b0ab52bc4360bed80f2992f",
+        "0b412b0a4f768760b0d9610f73b478f557cabc66f96a4b7b5cd2109e03999065",
     ),
     "dataflow": (
         "2026-11-29-wave5",
-        "aad7ff26134a630145b185491a05ddd6aabcd7c3e851e9a327acae086ff56429",
+        "5d7b8a666da74640aed867ce0d792301235c93e986cf79dd6311f5095996adb9",
     ),
     "datatype-fields": (
         "2026-11-29-wave4b",
-        "049960b2fa21e62c66f3ee9f73164d677c31542f29d0a4a390e961468d725a91",
+        "bbd9353da0e713990a95600c279f6a22d80a9b77b75bd9d3d1acb4be4b5d8db8",
     ),
     "icf": (
         "2026-11-29-wave6-icf-budget",
-        "e06f2b0ebdc863fd853ce9b849b293d09fa1c6c25a448b00c6045b5cccc3cad5",
+        "02edfc97c3890e0b815d7d48eb1e56775c09f4baa95e09a8b1f6733a765ec6bb",
     ),
     "library-contracts": (
         "2026-11-29-identity",
-        "f9f9592730c490d3e2598aa69cfcfb66b9f1153d01888bb4a1bd7911a4776b39",
+        "27d586115e4ce87a08ed301c7155f49bb103600c21913a592b7fe8a8b32db2a8",
     ),
     "module-layout": (
         "2026-11-29-wave4b",
-        "80835b9ac0c4d0325c2611ab90e55dd7dd6535c459a79440b99318bb7d3972d7",
+        "84a36837f0c99fb305ed7df505cced3d07977b3c4e9bc210fba1345f4ecf1e1c",
     ),
     "moduletype-usage": (
         "2026-11-29-wave4b",
-        "99c7ae4e11ecc181371221413307c4a82e5f0932f8bd664468cf6fbb2d51fc32",
+        "e649ccbc7d6cd5628c118a71f965932bc5bf0296e7c6065713f4140e79ef7944",
     ),
     "picture-display-paths": (
         "2026-11-25-stable-string-pass",
-        "098f64db66b810fce9dede5e7205a2f8c14837ea5cef1c8ec6810c8b381e21bc",
+        "63d3303efdb5537b7bb180670690bf69b44d59a9863e39d27faff9b5520451a2",
     ),
     "same-cycle": (
         "2026-11-29-wave5",
-        "cd6cc0b32a93d77a43d54444425620a60c717584bf4efde6492d65d83b63328e",
+        "eb40202f69ff79f4d33b86ab04bee6998debf3ead4165f4947aa34b54003b419",
     ),
     "sfc": (
         "2026-11-29-wave4b",
-        "7ead32ddb6a01821091eb5e63edcf2376b874afc82c5a18810c289350550e895",
+        "8f88482a90d487b1fd9f7ae8954a878b07c6ab7857ba8b4cc7ef93ee9903957c",
     ),
     "string-capacity": (
         "2026-11-29-wave4b",
-        "74a96f495a29af43ff43289edf052aa489654822222d070e7571eb53c7bada91",
+        "a3658506cece5557edad45e209c61eb99c9abfa0c9a93e7ff99ec456fc9cf3e7",
     ),
     "string-style": (
         "2026-11-29-wave4b",
-        "74a96f495a29af43ff43289edf052aa489654822222d070e7571eb53c7bada91",
+        "a3658506cece5557edad45e209c61eb99c9abfa0c9a93e7ff99ec456fc9cf3e7",
     ),
     "variables": (
         "2026-11-29-latch-frontier",
-        "105f1b37d8a1928a258d2f6e66b4f3fe1f6c2925576800e198e32d70b13e91a9",
+        "4998ddb4bfd5088a6f8d5e7a5f84150737f85bed8720cc00dc88469657e63d85",
     ),
 }
 
 
 def _analyzer_module_names() -> dict[str, str]:
     """Map each selectable analyzer key to the module that implements it."""
-    lazy_exports = vars(registry_module)["_LAZY_ANALYZER_EXPORTS"]
-    modules: dict[str, str] = {}
-    for template in default_spec_templates():
-        entry = lazy_exports.get(template.analyzer_attr)
-        if entry is None:
-            continue
-        modules[template.key] = entry[0]
-    return modules
+    return {template.key: template.module for template in default_spec_templates()}
 
 
 def _module_path(module_name: str) -> Path | None:

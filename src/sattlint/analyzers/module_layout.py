@@ -8,7 +8,7 @@ from sattlint.parser_api import BasePicture
 
 from ..config.analysis import module_grid, module_grid_tolerance
 from ..graphics.module_geometry import diagnose_module_layout
-from .framework import Issue, SimpleReport
+from .framework import AnalysisContext, Issue, SimpleReport
 from .shared.target_origin import build_target_origin_filter_for_basepicture
 
 
@@ -43,4 +43,13 @@ def analyze_module_layout(
     return SimpleReport(name=base_picture.header.name, issues=issues)
 
 
-__all__ = ["analyze_module_layout"]
+def run(context: AnalysisContext) -> SimpleReport:
+    """Run the analyzer from the registry's single context contract."""
+    return analyze_module_layout(
+        context.base_picture,
+        config=context.config,
+        analyzed_target_is_library=context.target_is_library,
+    )
+
+
+__all__ = ["analyze_module_layout", "run"]

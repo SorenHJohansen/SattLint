@@ -5,7 +5,7 @@ from sattlint.parser_api import BasePicture
 from ..config.string_capacities import StringCapacities
 from ..graphics.picture_display_paths import diagnose_picture_display_paths, format_picture_display_path_diagnostic
 from ..models.project_graph import ProjectGraph
-from .framework import Issue, SimpleReport
+from .framework import AnalysisContext, Issue, SimpleReport
 
 
 def _is_library_suppressed(diagnostic: object, *, analyzed_target_is_library: bool) -> bool:
@@ -70,4 +70,14 @@ def analyze_picture_display_paths(
     return SimpleReport(name=base_picture.header.name, issues=issues)
 
 
-__all__ = ["analyze_picture_display_paths"]
+def run(context: AnalysisContext) -> SimpleReport:
+    """Run the analyzer from the registry's single context contract."""
+    return analyze_picture_display_paths(
+        context.base_picture,
+        string_capacities=context.string_capacities,
+        graph=context.graph,
+        analyzed_target_is_library=context.target_is_library,
+    )
+
+
+__all__ = ["analyze_picture_display_paths", "run"]

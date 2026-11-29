@@ -15,7 +15,7 @@ namespace.
 
 The underlying validation machinery lives in :mod:`sattlint.analyzers.icf`
 (:func:`validate_icf_entries_against_program`); this module only wraps it in the
-registry ``analyzer_attr`` contract and turns its findings into ``Issue``
+registry ``run(context)`` contract and turns its findings into ``Issue``
 objects.
 """
 
@@ -33,7 +33,7 @@ from ...models.project_graph import ProjectGraph, merge_project_basepicture, pro
 from ...project.support import configured_icf_files
 from ...reporting.icf_report import ICFEntry, ICFValidationIssue
 from ...utils.casefolding import identifier_equal, identifier_key
-from ..framework import Issue, ProgramAstBatchLoader, ProgramAstLoader, SimpleReport
+from ..framework import AnalysisContext, Issue, ProgramAstBatchLoader, ProgramAstLoader, SimpleReport
 from . import parse_icf_file, validate_icf_entries_against_program
 from ._icf_file_io import IcfFileTooLargeError, extract_icf_sattline_ref, is_placeholder_icf_value
 
@@ -425,4 +425,15 @@ def analyze_icf_configuration(
     return SimpleReport(name="ICF configuration", issues=issues)
 
 
-__all__ = ["analyze_icf_configuration"]
+def run(context: AnalysisContext) -> SimpleReport:
+    """Run the analyzer from the registry's single context contract."""
+    return analyze_icf_configuration(
+        context.base_picture,
+        config=cast(ConfigDict | None, context.config),
+        debug=context.debug,
+        program_ast_loader=context.program_ast_loader,
+        program_ast_batch_loader=context.program_ast_batch_loader,
+    )
+
+
+__all__ = ["analyze_icf_configuration", "run"]

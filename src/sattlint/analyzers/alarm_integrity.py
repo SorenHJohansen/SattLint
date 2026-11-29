@@ -34,7 +34,7 @@ from ._alarm_composite_tags import (
     emit_composite_tag_issues,
     literal_signature,
 )
-from .framework import Issue, format_report_header
+from .framework import AnalysisContext, Issue, format_report_header
 from .shared._walk_utils import walk_nested_modules_with_state
 from .shared.variable_utils import matches_root_origin, merge_variable_env
 
@@ -790,4 +790,14 @@ def analyze_alarm_integrity(
     return AlarmIntegrityReport(
         basepicture_name=base_picture.header.name,
         issues=analyzer.issues,
+    )
+
+
+def run(context: AnalysisContext) -> AlarmIntegrityReport:
+    """Run the analyzer from the registry's single context contract."""
+    return analyze_alarm_integrity(
+        context.base_picture,
+        debug=context.debug,
+        unavailable_libraries=context.unavailable_libraries,
+        analyzed_target_is_library=context.target_is_library,
     )

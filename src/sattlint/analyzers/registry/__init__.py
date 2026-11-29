@@ -8,6 +8,13 @@ from importlib import import_module
 from typing import TypedDict
 
 from ...models.severity import Severity
+from .._registry_dispatch import (
+    get_cli_dispatch_analyzers,
+    get_registry_analyzer_spec,
+    resolve_selected_analyzers,
+    run_registry_analyzer,
+    run_variables_registry_report,
+)
 from .._registry_specs import build_default_analyzers
 from ..framework import AnalyzerSpec
 from ..plugin import (
@@ -147,10 +154,15 @@ __all__ = [
     "build_delivery_metadata",
     "canonicalize_analyzer_key",
     "canonicalize_analyzer_keys",
+    "get_cli_dispatch_analyzers",
     "get_default_analyzer_catalog",
     "get_default_analyzers",
     "get_registered_plugin_analyzers",
+    "get_registry_analyzer_spec",
     "get_selectable_analyzer_keys",
     "get_selectable_analyzers",
     "register_analyzer",
+    "resolve_selected_analyzers",
+    "run_registry_analyzer",
+    "run_variables_registry_report",
 ]

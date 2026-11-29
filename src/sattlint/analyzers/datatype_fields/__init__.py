@@ -18,7 +18,7 @@ from ...reporting.variables_report import DATATYPE_FIELD_ANALYSIS_KINDS, Variabl
 from ..framework import AnalysisContext
 from ..variables import analyze_variables as _analyze_variables_impl
 
-__all__ = ["analyze_datatype_fields"]
+__all__ = ["analyze_datatype_fields", "run"]
 
 
 def analyze_datatype_fields(
@@ -56,4 +56,16 @@ def analyze_datatype_fields(
         status_update_fn=status_update_fn,
         field_usage_only=reuse_full_variables,
         publish_shared_artifacts=not reuse_full_variables,
+    )
+
+
+def run(context: AnalysisContext) -> VariablesReport:
+    """Run the analyzer from the registry's single context contract."""
+    return analyze_datatype_fields(
+        context.base_picture,
+        analysis_context=context,
+        debug=context.debug,
+        unavailable_libraries=context.unavailable_libraries,
+        analyzed_target_is_library=context.target_is_library,
+        config=context.config,
     )

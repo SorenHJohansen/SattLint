@@ -7,7 +7,6 @@ import ast
 import re
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
 
 import pytest
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader
@@ -15,7 +14,6 @@ from sattline_parser.models.ast_model import BasePicture, ModuleHeader
 from sattlint.analyzers import registry as registry_module
 from sattlint.analyzers._registry_dispatch import run_registry_analyzer
 from sattlint.analyzers._registry_spec_templates import AnalyzerSpecTemplate, default_spec_templates
-from sattlint.analyzers._registry_specs import build_context_kwargs, build_default_analyzers
 from sattlint.analyzers.dataflow import DataflowAnalyzer
 from sattlint.analyzers.framework import (
     AnalysisContext,
@@ -46,11 +44,6 @@ from sattlint.models.project_graph import ProjectGraph
 
 ANALYZER_DIR = Path(__file__).resolve().parents[2] / "src" / "sattlint" / "analyzers"
 KEBAB_CASE_KEY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-EXPLICIT_NON_REGISTRY_ANALYZE_FUNCTIONS = frozenset(
-    {
-        ("comment_code.py", "analyze_comment_code_files"),
-    }
-)
 
 
 def _iter_analyzer_modules() -> list[Path]:
@@ -65,14 +58,9 @@ def _analyzer_module_name(path: Path) -> str:
     return f"{path.parent.name}.py" if path.name == "__init__.py" else path.name
 
 
-def _public_analyze_defs() -> set[tuple[str, str]]:
-    definitions: set[tuple[str, str]] = set()
-    for path in _iter_analyzer_modules():
-        module = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in module.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("analyze_"):
-                definitions.add((_analyzer_module_name(path), node.name))
-    return definitions
+def _top_level_function_names(module_path: Path) -> set[str]:
+    module = ast.parse(module_path.read_text(encoding="utf-8"), filename=str(module_path))
+    return {node.name for node in module.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
 
 
 def _uses_absolute_analyzer_import(module: ast.Module) -> bool:
@@ -154,17 +142,20 @@ def test_registry_keys_are_kebab_case() -> None:
     assert invalid_keys == []
 
 
-def test_public_analyze_functions_are_registry_backed_or_explicit_exceptions() -> None:
-    registry_backed_functions = {
-        template.analyzer_attr for template in default_spec_templates() if template.analyzer_attr.startswith("analyze_")
-    }
+def test_every_template_entrypoint_exists_in_its_own_module() -> None:
+    from importlib.util import find_spec  # noqa: PLC0415
 
-    public_analyze_defs = _public_analyze_defs()
-    explicit_non_registry_defs = {
-        definition for definition in public_analyze_defs if definition[1] not in registry_backed_functions
-    }
+    missing: list[tuple[str, str, str]] = []
+    for template in default_spec_templates():
+        module_spec = find_spec(template.module)
+        origin = None if module_spec is None else module_spec.origin
+        if origin is None:
+            missing.append((template.key, template.module, template.entrypoint))
+            continue
+        if template.entrypoint not in _top_level_function_names(Path(origin)):
+            missing.append((template.key, template.module, template.entrypoint))
 
-    assert explicit_non_registry_defs == EXPLICIT_NON_REGISTRY_ANALYZE_FUNCTIONS
+    assert missing == []
 
 
 def test_analyzer_modules_do_not_mix_absolute_and_relative_package_imports() -> None:
@@ -247,7 +238,9 @@ def test_reset_contamination_module_uses_single_class_backed_owner() -> None:
     assert not (ANALYZER_DIR / "_reset_contamination.py").exists()
 
 
-def test_registry_helper_templates_and_runners_cover_remaining_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_registry_runners_resolve_the_declared_entrypoint_lazily(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sattlint.analyzers import _registry_specs as registry_specs_module  # noqa: PLC0415
+
     base_picture = BasePicture(
         header=ModuleHeader(name="Root", invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0)),
         datatype_defs=[],
@@ -264,64 +257,37 @@ def test_registry_helper_templates_and_runners_cover_remaining_paths(monkeypatch
         target_is_library=True,
         config={"mode": "test"},
     )
+    seen: list[str] = []
 
-    def _analyze_direct(analysis_context: AnalysisContext) -> SimpleReport:
+    def _run(analysis_context: AnalysisContext) -> SimpleReport:
+        seen.append(analysis_context.base_picture.header.name)
         return SimpleReport(name=analysis_context.base_picture.header.name)
 
-    def _analyze_picture(base_picture: BasePicture, **kwargs: object) -> SimpleReport:
-        return SimpleReport(name=base_picture.header.name, note=str(kwargs))
+    module = SimpleNamespace(run=_run)
+    imported: list[str] = []
 
-    registry_stub = SimpleNamespace(analyze_direct=_analyze_direct, analyze_picture=_analyze_picture)
+    def _import(name: str) -> SimpleNamespace:
+        imported.append(name)
+        return module
 
-    spec = AnalyzerSpecTemplate(
+    monkeypatch.setattr(registry_specs_module, "import_module", _import)
+    template = AnalyzerSpecTemplate(
         key="demo",
         name="Demo",
         description="demo",
-        analyzer_attr="analyze_picture",
-        context_kwargs=(
-            "analysis_context",
-            "analyzed_target_is_library",
-            "config",
-            "debug",
-            "graph",
-            "unavailable_libraries",
-        ),
+        module="sattlint.analyzers.demo",
+        entrypoint="run",
     )
-    kwargs = build_context_kwargs(spec, registry_stub, context)
-    assert kwargs["analysis_context"] is context
-    assert kwargs["analyzed_target_is_library"] is True
-    assert kwargs["config"] == {"mode": "test"}
-    assert kwargs["debug"] is True
-    assert kwargs["graph"] is context.graph
-    assert kwargs["unavailable_libraries"] == {"MissingVendorLib"}
+    monkeypatch.setattr(registry_specs_module, "default_spec_templates", lambda: (template,))
 
-    direct_template = AnalyzerSpecTemplate(
-        key="direct",
-        name="Direct",
-        description="direct",
-        analyzer_attr="analyze_direct",
-        direct_context=True,
-    )
-    direct_runner = build_default_analyzers()
-    assert any(spec.key == "variables" for spec in direct_runner)
-
-    from sattlint.analyzers import _registry_specs as registry_specs_module  # noqa: PLC0415
-
-    direct_report = cast(SimpleReport, registry_specs_module._build_runner(direct_template, registry_stub)(context))
-    assert direct_report.name == "Root"
-
-    standard_report = cast(SimpleReport, registry_specs_module._build_runner(spec, registry_stub)(context))
-    assert "MissingVendorLib" in (standard_report.note or "")
-
-    monkeypatch.setattr(
-        registry_specs_module,
-        "default_spec_templates",
-        lambda: (direct_template, spec),
-    )
-    built_specs = registry_specs_module.build_default_analyzers(registry_module=registry_stub)
-    assert [built.key for built in built_specs] == ["direct", "demo"]
-    assert built_specs[0].direct_context is True
-    assert built_specs[1].context_kwargs == spec.context_kwargs
+    built = registry_specs_module.build_default_analyzers()
+    assert [spec.key for spec in built] == ["demo"]
+    assert imported == []
+    report = built[0].run(context)
+    assert isinstance(report, SimpleReport)
+    assert report.name == "Root"
+    assert imported == ["sattlint.analyzers.demo"]
+    assert seen == ["Root"]
 
 
 def test_build_analysis_context_normalizes_config_and_shared_artifacts() -> None:
@@ -390,7 +356,7 @@ def _clean_plugin_registry():
     clear_registered_plugin_analyzers()
 
 
-def test_register_analyzer_builds_direct_context_spec_with_contributes() -> None:
+def test_register_analyzer_builds_context_spec_with_contributes() -> None:
     @register_analyzer(
         key="my-plugin",
         contributes="my-plugin-artifacts",
@@ -407,7 +373,8 @@ def test_register_analyzer_builds_direct_context_spec_with_contributes() -> None
     assert spec.name == "My Plugin"
     assert spec.description == "A plugin analyzer"
     assert spec.contributes == "my-plugin-artifacts"
-    assert spec.direct_context is True
+    assert spec.default_severity == "warning"
+    assert spec.kinds == ()
     assert spec.enabled is True
     assert spec.run is run
 
@@ -420,7 +387,7 @@ def test_register_analyzer_defaults_and_casefold_key() -> None:
     (spec,) = get_registered_plugin_analyzers()
     assert spec.name == "My-Upper"
     assert spec.contributes is None
-    assert spec.direct_context is True
+    assert spec.default_severity == "warning"
 
     # Keys are canonicalized case-insensitively, so a second registration with
     # a different case is a duplicate key, not a silent replacement.

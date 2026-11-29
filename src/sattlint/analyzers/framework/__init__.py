@@ -263,8 +263,6 @@ class AnalyzerSpec:
     category: str = "correctness"
     enabled: bool = True
     scope: AnalyzerScope = "per-target"
-    context_kwargs: tuple[str, ...] = ()
-    direct_context: bool = False
     # Phase G: optional discoverability label for the shared artifact this analyzer writes
     # (e.g. "my-analyzer-artifacts"), set via the public `register_analyzer` API.
     contributes: str | None = None
