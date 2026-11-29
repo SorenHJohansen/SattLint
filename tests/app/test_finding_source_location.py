@@ -280,11 +280,14 @@ def _finding(**overrides: object) -> AnalysisFinding:
 
 
 def test_locate_findings_attributes_the_analyzed_unit_file() -> None:
-    index = build_source_index(unit_file=Path("/work/programs/Alpha.s"), source_files=[])
+    unit_file = Path("/work/programs/Alpha.s")
+    index = build_source_index(unit_file=unit_file, source_files=[])
 
     located = locate_findings((_finding(),), index)
 
-    assert located[0].file == "/work/programs/Alpha.s"
+    # The product reports the path it was given, rendered by the host path
+    # flavour, so the expectation is the same path, not a POSIX literal.
+    assert located[0].file == str(unit_file)
     assert located[0].line is None
 
 
@@ -303,14 +306,15 @@ def test_locate_findings_never_guesses_between_same_named_files() -> None:
 
 
 def test_locate_findings_resolves_a_named_declaration_file() -> None:
+    declaration_file = Path("/work/libs/Types.s")
     index = build_source_index(
         unit_file=Path("/work/programs/Alpha.s"),
-        source_files=(Path("/work/programs/Alpha.s"), Path("/work/libs/Types.s")),
+        source_files=(Path("/work/programs/Alpha.s"), declaration_file),
     )
 
     located = locate_findings((_finding(data={"origin_file": "Types.s"}),), index)
 
-    assert located[0].file == "/work/libs/Types.s"
+    assert located[0].file == str(declaration_file)
 
 
 def test_locate_findings_keeps_a_file_the_analyzer_reported() -> None:
