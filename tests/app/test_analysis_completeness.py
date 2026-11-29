@@ -171,6 +171,18 @@ def test_a_healthy_project_has_zero_counts_and_no_text_section(
     assert code == 0
     assert "Completeness" not in out
 
+    # A warm run has no new parser diagnostics to recount, and a target with
+    # nothing to report must still not add a section.
+    code, out, _err = _analyze(capsys, project)
+    warm = json.loads(out)["summary"]["completeness"]
+    assert code == 0
+    assert warm["analyzed_from_cache"] == ["Healthy"]
+    assert warm["suppressed_parser_diagnostics"] == {}
+
+    code, out, _err = _analyze(capsys, project, output_format="text")
+    assert code == 0
+    assert "Completeness" not in out
+
 
 def test_one_failed_and_one_good_target_report_both_and_say_the_failure_was_not_analyzed(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
