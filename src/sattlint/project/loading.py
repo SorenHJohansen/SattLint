@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import time
 from collections import defaultdict
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -768,6 +769,10 @@ def load_project(  # noqa: PLR0915
     if session_lookup is not None:
         binding = replace(binding, _lookup=session_lookup)
     lib_names: dict[str, str] = {}
+    # Captured immediately before the parser reads any source byte. The AST
+    # save refuses to bless this graph when a manifest file was touched since
+    # then, because that parse may have read the older bytes.
+    parse_started_ns = time.time_ns()
     graph = _load_parser_graph(
         binding,
         selected_target,
@@ -844,6 +849,7 @@ def load_project(  # noqa: PLR0915
                 key,
                 project=(root_bp, graph),
                 files=manifest_files,
+                reject_if_modified_since=parse_started_ns,
             )
         except OSError as exc:
             log.debug("AST cache write failed for %s: %s", selected_target, exc)
@@ -988,6 +994,9 @@ def load_program_asts(
         parser_cache_dir=cache_dir,
     )
     lib_names: dict[str, str] = {}
+    # Same pre-parse guard as a target load: the batch result is only saved
+    # when no manifest file was touched while the parser was reading.
+    parse_started_ns = time.time_ns()
     graph = _load_parser_graph(
         binding,
         names[0],
@@ -1023,7 +1032,12 @@ def load_program_asts(
     _attach_analysis_cache_metadata(graph, cache_key=key, manifest_files=manifest_files)
     if cache is not None:
         try:
-            cache.save(key, project=(asts, graph), files=manifest_files)
+            cache.save(
+                key,
+                project=(asts, graph),
+                files=manifest_files,
+                reject_if_modified_since=parse_started_ns,
+            )
         except OSError as exc:
             log.debug("AST cache write failed for the program batch: %s", exc)
     return asts, graph

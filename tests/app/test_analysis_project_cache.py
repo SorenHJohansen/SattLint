@@ -492,15 +492,13 @@ def test_load_project_saves_full_mode_file_family_in_cache_manifest(
 
     assert saved_bp == ("bp-fresh", "TargetA")
     assert getattr(saved_graph, "source_files", None) == {code_path}
-    assert save_calls == [
-        (
-            "cache-key",
-            {
-                "project": (root_bp, saved_graph),
-                "files": {code_path, deps_path, graphics_path, programs_dir, abb_dir},
-            },
-        )
-    ]
+    assert len(save_calls) == 1
+    saved_key, saved_kwargs = save_calls[0]
+    assert saved_key == "cache-key"
+    assert saved_kwargs["project"] == (root_bp, saved_graph)
+    assert saved_kwargs["files"] == {code_path, deps_path, graphics_path, programs_dir, abb_dir}
+    # The loader captures the pre-parse instant and hands it to every save.
+    assert isinstance(saved_kwargs["reject_if_modified_since"], int)
 
 
 def test_load_project_raises_target_load_error_when_root_program_missing(monkeypatch: pytest.MonkeyPatch):
@@ -1359,8 +1357,15 @@ def test_load_program_asts_parses_the_batch_once_and_reuses_the_cache(monkeypatc
             del key
             return frozenset({Path("ProgramA.x")})
 
-        def save(self, key: str, *, project: object, files: object) -> None:
-            del files
+        def save(
+            self,
+            key: str,
+            *,
+            project: object,
+            files: object,
+            reject_if_modified_since: int | None = None,
+        ) -> None:
+            del files, reject_if_modified_since
             save_calls.append(key)
             cache_state[key] = {"project": project}
 

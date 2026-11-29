@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import pickle
 import time
 from collections.abc import Iterable
@@ -51,6 +52,28 @@ def _manifest_identity(files: object) -> ManifestIdentity | None:
         entries.append((path_str, mtime_ns, size, digest))
     entries.sort()
     return tuple(entries)
+
+
+def _manifest_touched_since(manifest: cache_module.CacheManifest, threshold_ns: int) -> bool:
+    """Whether any manifest entry was touched at or after ``threshold_ns``.
+
+    ``lstat`` is deliberate: an entry replaced by a symlink is still a change.
+    On POSIX the status-change instant is checked as well, so putting the
+    modification instant back does not hide a write. Windows keeps the creation
+    instant in ``st_ctime_ns``, so only the modification instant is usable
+    there.
+    """
+    check_ctime = os.name == "posix"
+    for path_str in manifest:
+        try:
+            info = Path(path_str).lstat()
+        except OSError:
+            return True
+        if info.st_mtime_ns >= threshold_ns:
+            return True
+        if check_ctime and info.st_ctime_ns >= threshold_ns:
+            return True
+    return False
 
 
 def _manifest_stats(identity: ManifestIdentity) -> tuple[tuple[str, int, int, int], ...] | None:
@@ -120,6 +143,7 @@ class ASTCache:
         project: object,
         files: Iterable[Path],
         snapshot: cache_module.CacheManifest | None = None,
+        reject_if_modified_since: int | None = None,
     ) -> None:
         """Store a graph and the file snapshot that proves it current.
 
@@ -129,6 +153,23 @@ class ASTCache:
         edit; the write is skipped instead. Without a snapshot the manifest is
         taken now, which is what a caller that cannot capture before the parse
         has always done.
+
+        ``reject_if_modified_since`` is a nanosecond instant captured just
+        before the parse began. Without parser cooperation the exact bytes the
+        parser read are unavailable, so this is a cheap one-stat-per-entry
+        guard instead: when any manifest file was written or metadata-touched at
+        or after that instant, the graph may describe older bytes and the write
+        is skipped, leaving the previous entry in place. A normal edit during
+        the parse is caught, including one that keeps the size. On POSIX the
+        status-change instant is checked too, so restoring the modification
+        instant does not hide the write. It still misses a same-size edit whose
+        modification instant is deliberately restored on a platform where the
+        status-change instant is creation time (Windows), a change whose recorded
+        instant lands below the captured instant because the filesystem samples
+        a coarser clock than ``time.time_ns()``, and a file that is neither a
+        manifest entry nor covered by a manifest directory entry. The parser's
+        own per-file cache remains exact for its own entries because it
+        verifies them against the source bytes.
         """
         if snapshot is None:
             manifest = cache_module._snapshot_manifest(files)
@@ -138,6 +179,9 @@ class ASTCache:
             if not cache_module._validate_manifest(snapshot):
                 return
             manifest = snapshot
+
+        if reject_if_modified_since is not None and _manifest_touched_since(manifest, reject_if_modified_since):
+            return
 
         payload: dict[str, object] = {
             "version": cache_module.CACHE_VERSION,
