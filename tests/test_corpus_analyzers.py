@@ -9,8 +9,8 @@ report. This harness loads every executable manifest, runs the matching
 analyzer over its target, and asserts the findings agree with the manifest
 expectations.
 
-The semantic, valid, edge, and workspace manifests are schema-checked by
-``tests/corpus/test_manifest_schema.py`` but have no runner yet.
+The workspace manifests run in ``tests/corpus/test_workspace_corpus.py``; the
+schema checks for every family live in ``tests/corpus/test_manifest_schema.py``.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from sattlint.analyzers.registry import (
     get_registry_analyzer_spec,
     run_registry_analyzer,
 )
-from sattlint.models._variable_issues import VariableIssueBase
+from tests.corpus.finding_support import analyzer_finding_id, report_finding_ids
 from tests.helpers.project_loading import load_target_project
 
 MANIFESTS_DIR = Path(__file__).resolve().parent / "fixtures" / "corpus" / "manifests"
@@ -99,59 +99,19 @@ def _build_context(
     )
 
 
-def _finding_id(issue: Any) -> str | None:
-    """The one identifier a finding is asserted and counted under.
-
-    A rule-backed finding uses its rule id; a finding without a rule uses its
-    own id, then the variable issue kind, then the issue kind. Only this first
-    identifier is used, so a manifest cannot pass by pinning a coarse kind
-    while the analyzer actually fired a different rule.
-    """
-    rule = getattr(issue, "rule", None)
-    if rule is not None and getattr(rule, "id", None):
-        return str(rule.id)
-
-    rule_id = getattr(issue, "rule_id", None)
-    if rule_id:
-        return str(rule_id)
-
-    if isinstance(issue, VariableIssueBase):
-        kind_value = getattr(issue.kind, "value", None)
-        if isinstance(kind_value, str):
-            return kind_value
-
-    kind = getattr(issue, "kind", None)
-    if isinstance(kind, str):
-        return kind
-    return None
-
-
 def test_finding_id_prefers_the_rule_over_a_coarse_kind() -> None:
     """A rule-backed finding is matched by its rule id, never by its kind."""
     rule = SimpleNamespace(id="alarm.duplicate_tag")
-    assert _finding_id(SimpleNamespace(rule=rule, kind="alarm")) == "alarm.duplicate_tag"
-    assert _finding_id(SimpleNamespace(rule_id="read_before_write", kind="variables")) == "read_before_write"
-    assert _finding_id(SimpleNamespace(kind="comment_code")) == "comment_code"
+    assert analyzer_finding_id(SimpleNamespace(rule=rule, kind="alarm")) == "alarm.duplicate_tag"
+    assert analyzer_finding_id(SimpleNamespace(rule_id="read_before_write", kind="variables")) == "read_before_write"
+    assert analyzer_finding_id(SimpleNamespace(kind="comment_code")) == "comment_code"
 
 
 def _collect_findings(report: Any, case_id: str) -> tuple[set[str], list[str]]:
     """Return every emitted id plus one counted id per finding."""
-    emitted: set[str] = set()
-    counted: list[str] = []
-
+    counted, emitted = report_finding_ids(report)
     for issue in getattr(report, "issues", ()) or ():
-        finding_id = _finding_id(issue)
-        assert finding_id, f"{case_id}: finding has no rule id or kind: {issue!r}"
-        emitted.add(finding_id)
-        counted.append(finding_id)
-
-    # Raw analyzer hits are evidence, not findings, so they contribute ids for
-    # expectation matching but never to the finding count.
-    for hit in getattr(report, "hits", ()) or ():
-        hit_id = _finding_id(hit)
-        if hit_id:
-            emitted.add(hit_id)
-
+        assert analyzer_finding_id(issue), f"{case_id}: finding has no rule id or kind: {issue!r}"
     return emitted, counted
 
 

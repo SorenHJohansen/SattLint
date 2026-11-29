@@ -1,11 +1,11 @@
 """Schema and presence checks for every corpus manifest.
 
-Only the analyzer family has an executing harness
-(``tests/test_corpus_analyzers.py``). The semantic, valid, edge, and workspace
-manifests describe workspace-level behavior that no runner executes yet, so this
-module keeps them honest: every manifest parses, declares the fields the corpus
-format requires, names an existing target fixture, and resolves every analyzer
-key it declares. These checks do not run analyzers or assert findings.
+The analyzer family runs in ``tests/test_corpus_analyzers.py`` and the workspace
+family runs in ``tests/corpus/test_workspace_corpus.py``. This module keeps the
+manifest format honest for every family: every manifest parses, declares the
+fields the corpus format requires, names an existing target fixture, and
+resolves every analyzer key it declares. These checks do not run analyzers or
+assert findings.
 """
 
 from __future__ import annotations

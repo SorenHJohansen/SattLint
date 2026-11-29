@@ -11,7 +11,8 @@ Layout:
 - `semantic/workspace/` for workspace-only semantic corpus fixtures
 - `semantic/analyzer/` for analyzer-only corpus fixtures
 - `semantic/shared/` for corpus fixtures reused by both workspace and analyzer manifests
-- `manifests/` for the corpus manifests; only the analyzer family has an executing harness
+- `manifests/` for the corpus manifests; the analyzer and workspace families have
+  executing harnesses
 
 Manifest shape:
 
@@ -46,6 +47,20 @@ Execution:
 - `tests/test_corpus_analyzers.py` loads every manifest whose `mode` starts
   with `analyzer-`, runs the named analyzer over the target, and asserts the
   finding ids and summary counts against the expectation.
+- `tests/corpus/test_workspace_corpus.py` loads every manifest whose `mode` is
+  `workspace` through the production project loader, runs every selectable
+  analyzer, and asserts the expected corpus rules, forbidden rules, per-rule
+  counts, summary count, execution status, exit code, and missing dependency
+  count. Workspace manifests state rules in the corpus vocabulary, for example
+  `semantic.never-read-write`; `tests/corpus/corpus_rules.py` is the one
+  translation to the analyzer finding id. A fixture that cannot meet its
+  manifest yet is listed in `SCHEMA_ONLY_WORKSPACE_CASES` with the reason, and
+  the suite re-checks every entry so a case that starts passing must leave the
+  list.
+- `tests/corpus/test_analyzer_family_files.py` runs one real `.s` fixture per
+  file-driven analyzer family, plus a shared clean control, and pins the exact
+  family findings. The `icf` family is configuration-driven and is recorded as
+  such instead of being given an `.s` fixture.
 - `tests/corpus/test_manifest_schema.py` validates every manifest under
   `manifests/`: it parses (rejecting duplicate JSON keys), declares the
   required fields, names an existing target, resolves every analyzer key it
