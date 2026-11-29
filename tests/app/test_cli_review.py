@@ -10,6 +10,7 @@ import pytest
 
 from sattlint.application import change_review as change_review_application
 from sattlint.cli.entry import run_cli
+from sattlint.config import io as config_io_module
 from tests.helpers.change_review_support import (
     DRAFT_PROGRAM,
     OFFICIAL_PROGRAM,
@@ -109,6 +110,27 @@ def test_headless_review_matches_the_tui_application_artifacts(
     tui_markdown = next(tui_dir.glob("*.md"))
     assert cli_json == tui_json.read_bytes()
     assert cli_markdown == tui_markdown.read_bytes()
+
+
+def test_project_show_and_review_resolve_the_same_output_directory(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    project, program_dir = _synthetic_project(tmp_path)
+    configured_dir = tmp_path / "configured-review"
+    config_io_module.save_config(
+        tmp_path / "config.toml",
+        build_cfg(tmp_path, program_dir=program_dir, review_output_dir=str(configured_dir)),
+    )
+
+    show_code = run_cli(["project", "show", "--project", str(project), "--format", "json"])
+    shown = json.loads(capsys.readouterr().out)["project"]["review_output_dir"]
+    review_code = run_cli(["review", "--project", str(project), "--format", "json"])
+    payload = json.loads(capsys.readouterr().out)
+
+    assert show_code == 0
+    assert review_code == 0
+    assert payload["output_dir"] == shown == str(configured_dir.resolve())
 
 
 def test_review_creates_a_missing_output_directory(

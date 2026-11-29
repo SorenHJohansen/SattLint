@@ -74,7 +74,7 @@ def test_relative_review_output_dir_resolves_against_the_config_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config_dir = tmp_path / "config-home"
-    monkeypatch.setattr("sattlint.change_review.settings.config_dir_location", lambda: config_dir)
+    monkeypatch.setattr("sattlint.config.review_paths.config_dir_location", lambda: config_dir)
     cfg = build_cfg(tmp_path, review_output_dir="reviews")
 
     first = resolve_review_output_dir(cfg)
@@ -84,5 +84,5 @@ def test_relative_review_output_dir_resolves_against_the_config_directory(
     monkeypatch.chdir(elsewhere)
     assert resolve_review_output_dir(cfg) == first == config_dir / "reviews"
 
-    monkeypatch.setattr("sattlint.change_review.settings.get_change_review_dir_location", lambda: config_dir)
+    monkeypatch.setattr("sattlint.config.review_paths.get_change_review_dir_location", lambda: config_dir)
     assert review_output_dir_location(cfg) == config_dir / "reviews"

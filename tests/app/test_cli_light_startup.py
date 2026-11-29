@@ -66,6 +66,47 @@ def _run_in_fresh_interpreter(argv: list[str], *, prefixes: tuple[str, ...] = _F
     return cast(dict[str, object], json.loads(result.stdout.strip().splitlines()[-1]))
 
 
+_HEAVY_CONFIG_IMPORT_PREFIXES = (
+    "sattlint.analyzers",
+    "sattlint.application",
+    "sattlint.change_review",
+    "sattlint.cli",
+    "sattlint.project",
+    "sattlint.ui",
+    "textual",
+)
+
+_CONFIG_IMPORT_SCRIPT = """
+import json
+import sys
+
+from sattlint.config import review_paths
+
+loaded = sorted(
+    name
+    for name in sys.modules
+    if name.startswith({prefixes!r}) or name == "textual" or name.startswith("textual.")
+)
+print(json.dumps({{"loaded": loaded, "resolved": str(review_paths.review_output_dir_location({{}}))}}))
+"""
+
+
+def test_review_paths_module_imports_no_heavy_package() -> None:
+    script = _CONFIG_IMPORT_SCRIPT.format(prefixes=_HEAVY_CONFIG_IMPORT_PREFIXES)
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    payload = cast(dict[str, object], json.loads(result.stdout.strip().splitlines()[-1]))
+    assert payload["loaded"] == []
+    assert isinstance(payload["resolved"], str)
+
+
 @pytest.mark.parametrize("flag", ["--version", "--help"])
 def test_light_flags_do_not_import_the_command_or_ui_tree(flag: str) -> None:
     outcome = _run_in_fresh_interpreter([flag])

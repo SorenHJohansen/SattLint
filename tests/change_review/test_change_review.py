@@ -607,7 +607,7 @@ def test_default_review_directory_is_narrowed_when_it_exists_broader(tmp_path: P
     output_dir.mkdir()
     output_dir.chmod(0o755)
     monkeypatch.setattr(
-        "sattlint.change_review.settings.get_change_review_dir_location",
+        "sattlint.config.review_paths.get_change_review_dir_location",
         lambda: output_dir,
     )
 
@@ -623,7 +623,7 @@ def test_default_review_directory_is_created_owner_only(tmp_path: Path, monkeypa
     review = _review_with_timestamp("2026-11-19T10:20:30Z")
     output_dir = tmp_path / "change-review"
     monkeypatch.setattr(
-        "sattlint.change_review.settings.get_change_review_dir_location",
+        "sattlint.config.review_paths.get_change_review_dir_location",
         lambda: output_dir,
     )
 
@@ -639,7 +639,7 @@ def test_refused_directory_narrowing_does_not_abort_generation(tmp_path: Path, m
     output_dir.mkdir()
     output_dir.chmod(0o755)
     monkeypatch.setattr(
-        "sattlint.change_review.settings.get_change_review_dir_location",
+        "sattlint.config.review_paths.get_change_review_dir_location",
         lambda: output_dir,
     )
 
