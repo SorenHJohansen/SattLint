@@ -81,8 +81,8 @@ LoadStageTimingSink = Callable[[str, str, float], None]
 #: analyzers own the structural findings they can prove (for example duplicate
 #: siblings); undefined names and unknown datatype/moduletype names stay the
 #: parser CLI's responsibility. Every suppressed diagnostic is counted on
-#: ``ProjectGraph.suppressed_diagnostics`` so a run can state it instead of
-#: reporting the target as fully analyzed.
+#: ``ProjectGraph.diagnostics.suppressed_diagnostics`` so a run can state it
+#: instead of reporting the target as fully analyzed.
 #: Do not add a code here without a written reason and a corpus case.
 _SUPPRESSED_DIAGNOSTIC_CODES = frozenset(
     {
@@ -144,13 +144,10 @@ def record_missing_library(
         message = f"Missing code file for '{name}' ({mode})"
     if strict:
         raise FileNotFoundError(message)
-    graph.missing.append(message)
-    graph.unavailable_libraries.add(unit_key(name))
     # A missing library is a load failure like any other: keep the typed record
     # beside the human message so consumers never have to parse the message.
-    graph.failures.setdefault(
-        unit_key(name),
-        ProjectFailure(name=name, message=message, detail=f"code file is missing ({mode})"),
+    graph.diagnostics.record_unavailable_library(
+        ProjectFailure(name=name, message=message, detail=f"code file is missing ({mode})")
     )
 
 
@@ -410,7 +407,11 @@ def convert_project_into_graph(
         # entry, and that entry is what the target report shows. Recording it
         # as missing as well would hide the validation detail behind a
         # generic missing-file message.
-        if _graph_has_name(graph, name, indexed_names) or key in graph.unavailable_libraries or key in graph.failures:
+        if (
+            _graph_has_name(graph, name, indexed_names)
+            or key in graph.diagnostics.unavailable_libraries
+            or key in graph.diagnostics.failures
+        ):
             continue
         record_missing_library(
             graph,
@@ -531,14 +532,14 @@ def _apply_diagnostics(
     first_error: Diagnostic | None = None
     for diagnostic in program.diagnostics:
         if diagnostic.code in _SUPPRESSED_DIAGNOSTIC_CODES:
-            _count_diagnostic(graph.suppressed_diagnostics, diagnostic.code)
+            _count_diagnostic(graph.diagnostics.suppressed_diagnostics, diagnostic.code)
             continue
         notice = notice_for(diagnostic)
         if diagnostic.code is DiagnosticCode.DATECODE_CONFLICT:
             _record_project_warning(graph, program.name, notice)
             continue
         if is_root:
-            _count_diagnostic(graph.root_diagnostics, diagnostic.code)
+            _count_diagnostic(graph.diagnostics.root_diagnostics, diagnostic.code)
             if first_error is None:
                 first_error = diagnostic
             continue

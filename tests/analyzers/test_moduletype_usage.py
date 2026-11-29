@@ -22,6 +22,7 @@ from sattlint.analyzers.framework import AnalysisContext
 from sattlint.analyzers.moduletype_usage import analyze_moduletype_usage
 from sattlint.application.findings import extract_report_findings, kind_human_label
 from sattlint.config import DEFAULT_CONFIG, ConfigDict
+from sattlint.models.load_diagnostics import LoadDiagnostics
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.project.loading_support import _include_reverse_library_consumers
 from sattlint.utils.casefolding import unit_key
@@ -280,7 +281,7 @@ def test_module_type_usage_reports_in_file_use_regardless_of_target_kind() -> No
 
 def test_module_type_usage_rejects_incomplete_graph() -> None:
     library = _picture()
-    graph = ProjectGraph(missing=["Consumer source is unavailable"])
+    graph = ProjectGraph(diagnostics=LoadDiagnostics(missing=["Consumer source is unavailable"]))
 
     with pytest.raises(ValueError, match="incomplete"):
         analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
@@ -296,8 +297,10 @@ def test_module_type_usage_ignores_missing_downstream_source() -> None:
     graph = ProjectGraph(
         ast_by_name={"EquipmentLib": library, "ConfigurationLib": dependency},
         source_dependencies={"EQUIPMENTLIB": {"CONFIGURATIONLIB"}, "CONFIGURATIONLIB": {"ALPHAUNITJ"}},
-        unavailable_libraries={"ALPHAUNITJ"},
-        missing=["Dependent source is unavailable"],
+        diagnostics=LoadDiagnostics(
+            unavailable_libraries={"ALPHAUNITJ"},
+            missing=["Dependent source is unavailable"],
+        ),
     )
 
     report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
@@ -309,8 +312,10 @@ def test_module_type_usage_still_rejects_missing_consumer_source() -> None:
     library = _picture()
     graph = ProjectGraph(
         source_dependencies={"CONSUMER": {"EQUIPMENTLIB"}},
-        unavailable_libraries={"CONSUMER"},
-        missing=["Consumer source is unavailable"],
+        diagnostics=LoadDiagnostics(
+            unavailable_libraries={"CONSUMER"},
+            missing=["Consumer source is unavailable"],
+        ),
     )
 
     with pytest.raises(ValueError, match="incomplete"):

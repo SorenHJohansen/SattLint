@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, cast, overload
 
 from ..parser_api import BasePicture, DataType, ModuleTypeDef
 from ..utils.casefolding import identifier_equal, unit_key
+from .load_diagnostics import LoadDiagnostics
 from .load_timings import LoadTimings
 
 if TYPE_CHECKING:
@@ -80,28 +81,8 @@ def _library_dependencies_factory() -> dict[str, set[str]]:
     return {}
 
 
-def _missing_factory() -> list[str]:
-    return []
-
-
-def _warnings_factory() -> list[str]:
-    return []
-
-
 def _root_origins_factory() -> dict[str, RootOrigin]:
     return {}
-
-
-def _failures_factory() -> dict[str, ProjectFailure]:
-    return {}
-
-
-def _diagnostic_counts_factory() -> dict[str, int]:
-    return {}
-
-
-def _unavailable_libraries_factory() -> set[str]:
-    return set()
 
 
 def _source_files_factory() -> set[Path]:
@@ -244,6 +225,49 @@ def _as_nested_float_map(value: object) -> dict[str, dict[str, float]]:
     return {name: _as_float_map(inner) for name, inner in entries.items() if isinstance(name, str)}
 
 
+#: The flat field names a graph pickled before the diagnostics were grouped carries.
+_LOAD_DIAGNOSTIC_FIELDS = (
+    "missing",
+    "warnings",
+    "failures",
+    "unavailable_libraries",
+    "suppressed_diagnostics",
+    "root_diagnostics",
+)
+
+
+def _as_string_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    entries = cast(list[object], value)
+    return [entry for entry in entries if isinstance(entry, str)]
+
+
+def _as_failure_map(value: object) -> dict[str, ProjectFailure]:
+    if not isinstance(value, dict):
+        return {}
+    entries = cast(dict[object, object], value)
+    return {
+        name: failure
+        for name, failure in entries.items()
+        if isinstance(name, str) and isinstance(failure, ProjectFailure)
+    }
+
+
+def _as_string_set(value: object) -> set[str]:
+    if not isinstance(value, (set, frozenset)):
+        return set()
+    entries = cast(set[object] | frozenset[object], value)
+    return {entry for entry in entries if isinstance(entry, str)}
+
+
+def _as_count_map(value: object) -> dict[str, int]:
+    if not isinstance(value, dict):
+        return {}
+    entries = cast(dict[object, object], value)
+    return {name: count for name, count in entries.items() if isinstance(name, str) and isinstance(count, int)}
+
+
 @dataclass
 class ProjectGraph:
     ast_by_name: dict[str, BasePicture] = field(default_factory=_ast_by_name_factory)
@@ -261,24 +285,8 @@ class ProjectGraph:
     # library identity key -> set of dependency library identity keys
     library_dependencies: dict[str, set[str]] = field(default_factory=_library_dependencies_factory)
     source_dependencies: dict[str, set[str]] = field(default_factory=_library_dependencies_factory)
-    missing: list[str] = field(default_factory=_missing_factory)
-    warnings: list[str] = field(default_factory=_warnings_factory)
-    #: Typed view of every parse, transform, and load failure. Keyed by the
-    #: program's language identity and the authoritative source for failure detail;
-    #: ``missing`` also carries entries that have no program, such as a missing
-    #: dependency file.
-    failures: dict[str, ProjectFailure] = field(default_factory=_failures_factory)
-    #: Parser diagnostics SattLint accepted without failing the load, keyed by
-    #: the parser's diagnostic name and counted once per occurrence across the
-    #: loaded closure. They never become findings, so a report that omits them
-    #: makes a target look complete when the parser refused part of it.
-    suppressed_diagnostics: dict[str, int] = field(default_factory=_diagnostic_counts_factory)
-    #: Parser diagnostics found on the target program itself, keyed by name. The
-    #: first one decides the load failure; the rest are counted so a report can
-    #: say how many the parser reported before the load stopped.
-    root_diagnostics: dict[str, int] = field(default_factory=_diagnostic_counts_factory)
-    # Track libraries that couldn't be loaded (e.g., proprietary ABB libraries)
-    unavailable_libraries: set[str] = field(default_factory=_unavailable_libraries_factory)
+    #: What the load could not fully process, and what it accepted anyway.
+    diagnostics: LoadDiagnostics = field(default_factory=LoadDiagnostics)
     source_files: set[Path] = field(default_factory=_source_files_factory)
     #: Source path -> library that owns it, recorded when the program is indexed.
     source_file_libraries: dict[Path, str] = field(default_factory=_source_file_libraries_factory)
@@ -298,21 +306,34 @@ class ProjectGraph:
             self.ast_by_name = ProgramIndex(self.ast_by_name)
 
     def __setstate__(self, state: dict[str, object]) -> None:
-        """Restore a graph, including one pickled before the timings were grouped.
+        """Restore a graph, including one pickled before the load state was grouped.
 
-        An AST cache entry written by an earlier release stores the timing
-        fields directly on the graph, and its cache version still matches. The
-        flat values move into :attr:`timings` instead of making an entry the
-        loader can still prove current unreadable.
+        An AST cache entry written by an earlier release stores the timing and
+        diagnostic fields directly on the graph, and its cache version still
+        matches. The flat values move into :attr:`timings` and
+        :attr:`diagnostics` instead of making an entry the loader can still
+        prove current unreadable.
         """
-        moved = {name: state.pop(name) for name in _LOAD_TIMING_FIELDS if name in state}
+        timings_state = {name: state.pop(name) for name in _LOAD_TIMING_FIELDS if name in state}
+        diagnostics_state = {name: state.pop(name) for name in _LOAD_DIAGNOSTIC_FIELDS if name in state}
         self.__dict__.update(state)
         if "timings" not in self.__dict__:
             self.__dict__["timings"] = LoadTimings(
-                load_stage_timings=_as_float_map(moved.get("load_stage_timings")),
-                load_stage_timings_by_program=_as_nested_float_map(moved.get("load_stage_timings_by_program")),
-                graphics_load_timings=_as_float_map(moved.get("graphics_load_timings")),
-                graphics_load_timings_by_program=_as_nested_float_map(moved.get("graphics_load_timings_by_program")),
+                load_stage_timings=_as_float_map(timings_state.get("load_stage_timings")),
+                load_stage_timings_by_program=_as_nested_float_map(timings_state.get("load_stage_timings_by_program")),
+                graphics_load_timings=_as_float_map(timings_state.get("graphics_load_timings")),
+                graphics_load_timings_by_program=_as_nested_float_map(
+                    timings_state.get("graphics_load_timings_by_program")
+                ),
+            )
+        if "diagnostics" not in self.__dict__:
+            self.__dict__["diagnostics"] = LoadDiagnostics(
+                missing=_as_string_list(diagnostics_state.get("missing")),
+                warnings=_as_string_list(diagnostics_state.get("warnings")),
+                failures=_as_failure_map(diagnostics_state.get("failures")),
+                unavailable_libraries=_as_string_set(diagnostics_state.get("unavailable_libraries")),
+                suppressed_diagnostics=_as_count_map(diagnostics_state.get("suppressed_diagnostics")),
+                root_diagnostics=_as_count_map(diagnostics_state.get("root_diagnostics")),
             )
 
     # Deprecated read/write views of :attr:`timings`. They keep callers that
@@ -353,6 +374,39 @@ class ProjectGraph:
     @graphics_load_timings_by_program.setter
     def graphics_load_timings_by_program(self, value: dict[str, dict[str, float]]) -> None:
         self.timings.graphics_load_timings_by_program = value
+
+    # Deprecated read-only views of :attr:`diagnostics`. They keep callers that
+    # still address the flat names working for one release; new code should use
+    # ``graph.diagnostics``.
+    @property
+    def missing(self) -> list[str]:
+        """Deprecated: use ``graph.diagnostics.missing``."""
+        return self.diagnostics.missing
+
+    @property
+    def warnings(self) -> list[str]:
+        """Deprecated: use ``graph.diagnostics.warnings``."""
+        return self.diagnostics.warnings
+
+    @property
+    def failures(self) -> dict[str, ProjectFailure]:
+        """Deprecated: use ``graph.diagnostics.failures``."""
+        return self.diagnostics.failures
+
+    @property
+    def unavailable_libraries(self) -> set[str]:
+        """Deprecated: use ``graph.diagnostics.unavailable_libraries``."""
+        return self.diagnostics.unavailable_libraries
+
+    @property
+    def suppressed_diagnostics(self) -> dict[str, int]:
+        """Deprecated: use ``graph.diagnostics.suppressed_diagnostics``."""
+        return self.diagnostics.suppressed_diagnostics
+
+    @property
+    def root_diagnostics(self) -> dict[str, int]:
+        """Deprecated: use ``graph.diagnostics.root_diagnostics``."""
+        return self.diagnostics.root_diagnostics
 
     def program_for(self, name: str) -> BasePicture | None:
         """The parsed program addressed by ``name``, or ``None`` when absent.

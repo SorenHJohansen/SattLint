@@ -19,6 +19,7 @@ from sattlint.analyzers.registry import (
     get_selectable_analyzers,
 )
 from sattlint.config.types import ConfigDict
+from sattlint.models.load_diagnostics import LoadDiagnostics
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.reporting.icf_report import ICFEntry, ICFValidationIssue, ICFValidationReport
 from sattlint.utils.casefolding import identifier_key
@@ -752,7 +753,7 @@ def test_batch_loader_carries_unavailable_libraries(monkeypatch: pytest.MonkeyPa
         del cfg
         return (
             {name: _base_picture(name) for name in program_names},
-            ProjectGraph(unavailable_libraries={"MissingLib"}),
+            ProjectGraph(diagnostics=LoadDiagnostics(unavailable_libraries={"MissingLib"})),
         )
 
     analyzer_module.analyze_icf_configuration(

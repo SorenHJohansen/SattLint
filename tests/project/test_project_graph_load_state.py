@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pickle
 
-from sattlint.models.project_graph import ProjectGraph
+from sattlint.models.project_graph import ProjectFailure, ProjectGraph
 
 
 def test_two_graphs_own_independent_timing_values() -> None:
@@ -63,13 +63,74 @@ def test_deprecated_timing_views_delegate_to_the_owned_value() -> None:
     assert graph.timings.graphics_load_timings_by_program == {"Target": {"attach_graphics": 0.5}}
 
 
-def test_a_graph_pickled_with_flat_timings_restores_into_the_owned_value() -> None:
+def test_timings_and_diagnostics_are_independently_owned() -> None:
+    graph = ProjectGraph()
+    graph.timings.graphics_load_timings["attach_graphics"] = 0.5
+    graph.diagnostics.suppressed_diagnostics["UNKNOWN_DATATYPE_NAME"] = 2
+    graph.diagnostics.missing.append("A source is unavailable")
+    graph.diagnostics.warnings.append("A notice")
+    graph.diagnostics.unavailable_libraries.add("MISSINGLIB")
+    graph.diagnostics.root_diagnostics["DUPLICATE_VARIABLE_NAME"] = 1
+    graph.diagnostics.failures["A"] = ProjectFailure(name="A", message="parse failed")
+
+    assert graph.timings is not graph.diagnostics
+    assert graph.timings.load_stage_timings == {}
+    assert graph.timings.load_stage_timings_by_program == {}
+    assert graph.timings.graphics_load_timings == {"attach_graphics": 0.5}
+    assert graph.timings.graphics_load_timings_by_program == {}
+    assert graph.diagnostics.missing == ["A source is unavailable"]
+
+
+def test_recording_diagnostics_leaves_the_timing_value_untouched() -> None:
+    graph = ProjectGraph()
+    graph.timings.load_stage_timings["index"] = 0.25
+    before = {
+        "stages": dict(graph.timings.load_stage_timings),
+        "stages_by_program": dict(graph.timings.load_stage_timings_by_program),
+        "graphics": dict(graph.timings.graphics_load_timings),
+        "graphics_by_program": dict(graph.timings.graphics_load_timings_by_program),
+    }
+
+    graph.diagnostics.record_failure(ProjectFailure(name="A", message="parse failed"))
+    graph.diagnostics.record_unavailable_library(ProjectFailure(name="B", message="code file is missing"))
+
+    assert graph.timings.load_stage_timings == before["stages"]
+    assert graph.timings.load_stage_timings_by_program == before["stages_by_program"]
+    assert graph.timings.graphics_load_timings == before["graphics"]
+    assert graph.timings.graphics_load_timings_by_program == before["graphics_by_program"]
+    assert graph.diagnostics.missing == ["parse failed", "code file is missing"]
+
+
+def test_deprecated_diagnostic_views_delegate_to_the_owned_value() -> None:
+    graph = ProjectGraph()
+    graph.diagnostics.missing.append("missing")
+    graph.diagnostics.warnings.append("warning")
+    graph.diagnostics.unavailable_libraries.add("MISSINGLIB")
+    graph.diagnostics.suppressed_diagnostics["UNKNOWN_DATATYPE_NAME"] = 1
+    graph.diagnostics.root_diagnostics["DUPLICATE_VARIABLE_NAME"] = 1
+    graph.diagnostics.failures["A"] = ProjectFailure(name="A", message="failed")
+
+    assert graph.missing is graph.diagnostics.missing
+    assert graph.warnings is graph.diagnostics.warnings
+    assert graph.unavailable_libraries is graph.diagnostics.unavailable_libraries
+    assert graph.suppressed_diagnostics is graph.diagnostics.suppressed_diagnostics
+    assert graph.root_diagnostics is graph.diagnostics.root_diagnostics
+    assert graph.failures is graph.diagnostics.failures
+
+
+def test_a_graph_pickled_with_flat_load_state_restores_into_the_owned_values() -> None:
     state: dict[str, object] = {
         "ast_by_name": {},
         "load_stage_timings": {"index": 0.25},
         "load_stage_timings_by_program": {"Target": {"index": 0.25}},
         "graphics_load_timings": {"attach_graphics": 0.5},
         "graphics_load_timings_by_program": {"Target": {"attach_graphics": 0.5}},
+        "missing": ["missing"],
+        "warnings": ["warning"],
+        "failures": {"A": ProjectFailure(name="A", message="failed")},
+        "unavailable_libraries": {"MISSINGLIB"},
+        "suppressed_diagnostics": {"UNKNOWN_DATATYPE_NAME": 2},
+        "root_diagnostics": {"DUPLICATE_VARIABLE_NAME": 1},
     }
 
     restored = ProjectGraph.__new__(ProjectGraph)
@@ -79,12 +140,21 @@ def test_a_graph_pickled_with_flat_timings_restores_into_the_owned_value() -> No
     assert restored.timings.load_stage_timings_by_program == {"Target": {"index": 0.25}}
     assert restored.timings.graphics_load_timings == {"attach_graphics": 0.5}
     assert restored.timings.graphics_load_timings_by_program == {"Target": {"attach_graphics": 0.5}}
+    assert restored.diagnostics.missing == ["missing"]
+    assert restored.diagnostics.warnings == ["warning"]
+    assert restored.diagnostics.failures == {"A": ProjectFailure(name="A", message="failed")}
+    assert restored.diagnostics.unavailable_libraries == {"MISSINGLIB"}
+    assert restored.diagnostics.suppressed_diagnostics == {"UNKNOWN_DATATYPE_NAME": 2}
+    assert restored.diagnostics.root_diagnostics == {"DUPLICATE_VARIABLE_NAME": 1}
+    assert "load_stage_timings" not in vars(restored)
 
 
-def test_a_round_trip_pickle_keeps_the_timing_value() -> None:
+def test_a_round_trip_pickle_keeps_the_owned_values() -> None:
     graph = ProjectGraph()
     graph.timings.load_stage_timings["index"] = 0.25
+    graph.diagnostics.missing.append("missing")
 
     restored = pickle.loads(pickle.dumps(graph))
 
     assert restored.timings.load_stage_timings == {"index": 0.25}
+    assert restored.diagnostics.missing == ["missing"]

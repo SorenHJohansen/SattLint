@@ -40,6 +40,7 @@ from sattlint.analyzers.variables._variables_contracts import VariablesContracts
 from sattlint.analyzers.variables._variables_execution import VariablesExecutionMixin
 from sattlint.analyzers.variables._variables_status import VariablesStatusMixin
 from sattlint.analyzers.variables._variables_submodules import VariablesSubmodulesMixin
+from sattlint.models.load_diagnostics import LoadDiagnostics
 from sattlint.models.project_graph import ProjectGraph
 
 ANALYZER_DIR = Path(__file__).resolve().parents[2] / "src" / "sattlint" / "analyzers"
@@ -252,7 +253,7 @@ def test_registry_runners_resolve_the_declared_entrypoint_lazily(monkeypatch: py
     )
     context = AnalysisContext(
         base_picture=base_picture,
-        graph=ProjectGraph(unavailable_libraries={"MissingVendorLib"}),
+        graph=ProjectGraph(diagnostics=LoadDiagnostics(unavailable_libraries={"MissingVendorLib"})),
         debug=True,
         target_is_library=True,
         config={"mode": "test"},
@@ -304,7 +305,7 @@ def test_build_analysis_context_normalizes_config_and_shared_artifacts() -> None
     config = {"mode": "workspace"}
     context = build_analysis_context(
         base_picture,
-        graph=ProjectGraph(unavailable_libraries={"MissingVendorLib"}),
+        graph=ProjectGraph(diagnostics=LoadDiagnostics(unavailable_libraries={"MissingVendorLib"})),
         config=config,
         create_shared_artifacts=True,
     )
