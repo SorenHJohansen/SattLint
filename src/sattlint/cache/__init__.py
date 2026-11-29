@@ -786,20 +786,20 @@ CACHE_KEY_SCHEMA_VERSION = 3
 CACHE_MODEL_VERSION = 1
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "comment-code": "2026-11-29-wave4b",
-    "cyclomatic-complexity": "2026-11-29-mapping-request",
-    "sfc": "2026-11-29-mapping-request",
-    "variables": "2026-11-29-mapping-request",
-    "datatype-fields": "2026-11-29-mapping-request",
-    "moduletype-usage": "2026-11-29-mapping-request",
-    "module-layout": "2026-11-29-mapping-request",
+    "cyclomatic-complexity": "2026-11-29-moduletype-index",
+    "sfc": "2026-11-29-moduletype-index",
+    "variables": "2026-11-29-moduletype-index",
+    "datatype-fields": "2026-11-29-moduletype-index",
+    "moduletype-usage": "2026-11-29-moduletype-index",
+    "module-layout": "2026-11-29-moduletype-index",
     "picture-display-paths": "2026-11-25-stable-string-pass",
-    "icf": "2026-11-29-wave6-icf-budget",
-    "dataflow": "2026-11-29-mapping-request",
-    "same-cycle": "2026-11-29-mapping-request",
-    "alarm-integrity": "2026-11-29-mapping-request",
-    "library-contracts": "2026-11-29-identity",
-    "string-capacity": "2026-11-29-mapping-request",
-    "string-style": "2026-11-29-mapping-request",
+    "icf": "2026-11-29-moduletype-index",
+    "dataflow": "2026-11-29-moduletype-index",
+    "same-cycle": "2026-11-29-moduletype-index",
+    "alarm-integrity": "2026-11-29-moduletype-index",
+    "library-contracts": "2026-11-29-moduletype-index",
+    "string-capacity": "2026-11-29-moduletype-index",
+    "string-style": "2026-11-29-moduletype-index",
 }
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol
