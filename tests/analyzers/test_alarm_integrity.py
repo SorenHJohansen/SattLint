@@ -23,11 +23,11 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import VarRef
 
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers import alarm_integrity as alarm_integrity_module
 from sattlint.analyzers.alarm_integrity import analyze_alarm_integrity
 from sattlint.analyzers.framework import Issue
 from sattlint.analyzers.registry import get_default_analyzers
+from sattlint.utils.casefolding import identifier_key
 
 
 def _hdr(name: str) -> ModuleHeader:

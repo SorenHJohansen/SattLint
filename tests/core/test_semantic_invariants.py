@@ -12,9 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from sattlint.utils.casefolding import identifier_key
 from sattlint.core import semantic as semantic_core_module
 from sattlint.core._semantic_snapshot import SemanticSnapshot
+from sattlint.utils.casefolding import identifier_key
 from tests.helpers.app_menus_support import VALID_SINGLE_FILE
 
 

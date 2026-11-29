@@ -8,12 +8,12 @@ from dataclasses import replace
 from sattline_parser import parse_source_text as parser_core_parse_source_text
 
 from sattlint.analyzers.variables import VariablesAnalyzer
-from sattlint.utils.casefolding import identifier_key
 from sattlint.core._semantic_index import SemanticIndexBuilder
 from sattlint.models.project_graph import program_identity
 from sattlint.parser_api import BasePicture, FrameModule, Variable
 from sattlint.resolution import CanonicalSymbolTable, ContextBuilder, TypeGraph
 from sattlint.resolution.context_builder import build_frame_scope
+from sattlint.utils.casefolding import identifier_key
 
 FRAME_SCOPE_SOURCE = """
 "Syntax version 2.23, date: 2026-06-19-12:00:00.000 N"

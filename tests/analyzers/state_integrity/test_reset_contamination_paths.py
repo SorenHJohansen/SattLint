@@ -19,7 +19,6 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import Assignment, BoolOp, IfStmt, NotOp
 
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.reset_contamination import ResetContaminationAnalyzer
 from sattlint.analyzers.reset_contamination._reset_latching import (
     BooleanPathState,
@@ -46,6 +45,7 @@ from sattlint.analyzers.variables import (
     IssueKind,
     VariablesAnalyzer,
 )
+from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import (
     hdr as _hdr,
 )

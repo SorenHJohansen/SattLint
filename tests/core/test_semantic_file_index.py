@@ -8,9 +8,9 @@ from pathlib import Path
 from sattline_parser import parse_source_text as parser_core_parse_source_text
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader
 
-from sattlint.utils.casefolding import identifier_key
 from sattlint.core._semantic_snapshot import ReferenceOccurrence, SymbolDefinition
 from sattlint.core.semantic import build_source_snapshot_from_basepicture
+from sattlint.utils.casefolding import identifier_key
 
 
 def _header(name: str) -> ModuleHeader:

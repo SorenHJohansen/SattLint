@@ -45,7 +45,6 @@ from sattline_parser.models.ast_model import (
     Variable,
 )
 
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.variables import (
     IssueKind,
     VariablesAnalyzer,
@@ -53,6 +52,7 @@ from sattlint.analyzers.variables import (
 )
 from sattlint.analyzers.variables._variables_contracts import TypedefUsageKey
 from sattlint.reporting.variables_report import DATATYPE_FIELD_ANALYSIS_KINDS
+from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import (
     hdr as _hdr,
 )

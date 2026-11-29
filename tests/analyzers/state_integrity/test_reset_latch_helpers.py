@@ -11,7 +11,6 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import Assignment, FuncCall, FuncCallStmt, NotOp
 
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.reset_contamination._reset_latching import (
     BooleanPathState,
     collect_boolean_seq_node_paths,
@@ -29,6 +28,7 @@ from sattlint.analyzers.reset_contamination._reset_path_stmt_handlers import (
     collect_stmt_block_paths,
 )
 from sattlint.reporting.variables_report import ImplicitLatchIssue, VariableIssue
+from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import varref as _varref
 
 

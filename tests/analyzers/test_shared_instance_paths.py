@@ -2,13 +2,13 @@ from pathlib import Path
 
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader, ModuleTypeDef, ModuleTypeInstance
 
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.framework import Issue
 from sattlint.analyzers.shared.instance_paths import (
     collect_instance_paths,
     rewrite_typedef_paths,
 )
 from sattlint.reporting.comment_code_report import CommentCodeHit
+from sattlint.utils.casefolding import identifier_key
 
 
 def _header(name: str) -> ModuleHeader:

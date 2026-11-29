@@ -19,11 +19,11 @@ from sattline_parser.models.ast_model import (
 
 from sattlint.analyzers.variables import _variables_effect_flow as effect_flow_module
 from sattlint.analyzers.variables import _variables_effect_sources as effect_sources_module
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.variables._variables_effect_flow import EffectFlowTracker
 from sattlint.core import call_signatures as call_signatures_module
 from sattlint.resolution import AccessKind
 from sattlint.resolution.scope import ScopeContext
+from sattlint.utils.casefolding import identifier_key
 
 
 def _varref(name: str) -> VarRef:

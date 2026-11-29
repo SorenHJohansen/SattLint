@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from sattline_parser.models.ast_model import BasePicture, ModuleHeader
+
 from sattlint.cache import compute_cache_key
+from sattlint.models.project_graph import ProjectGraph
 
 
 def test_ascii_case_variants_share_one_cache_entry() -> None:
@@ -21,10 +24,6 @@ def test_casefold_colliding_targets_keep_separate_cache_entries() -> None:
 
 
 def test_target_identity_matches_the_program_index() -> None:
-    from sattline_parser.models.ast_model import BasePicture, ModuleHeader
-
-    from sattlint.models.project_graph import ProjectGraph
-
     program = BasePicture(
         header=ModuleHeader(name="Library", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
         program_name="Library",

@@ -23,7 +23,6 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import NotOp
 
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.variables import (
     IssueKind,
     VariablesAnalyzer,
@@ -43,6 +42,7 @@ from sattlint.reporting.variables_report import (
     VariableTargetIssue,
 )
 from sattlint.resolution.scope import ScopeContext
+from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import (
     UsageStub as _UsageStub,
 )

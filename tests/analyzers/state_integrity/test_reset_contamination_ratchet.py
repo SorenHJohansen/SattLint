@@ -27,7 +27,6 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import Assignment, IfStmt, NotOp, VarRef
 
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.reset_contamination import (
     ResetContaminationAnalyzer,
     WriteMap,
@@ -64,6 +63,7 @@ from sattlint.analyzers.reset_contamination._reset_path_writes import (
     split_var_ref,
 )
 from sattlint.reporting.variables_report import ImplicitLatchIssue, ResetContaminationIssue, VariableIssue
+from sattlint.utils.casefolding import identifier_key
 
 
 def _hdr(name: str) -> ModuleHeader:

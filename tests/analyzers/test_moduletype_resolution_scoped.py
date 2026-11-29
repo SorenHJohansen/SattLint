@@ -18,7 +18,6 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import FuncCall, FuncCallStmt, VarRef
 
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers import variables as variables_module
 from sattlint.analyzers.framework import AnalysisContext
 from sattlint.analyzers.variables import VariablesAnalyzer, analyze_variables
@@ -36,6 +35,7 @@ from sattlint.resolution.common import (
 from sattlint.resolution.common import resolve_module_by_strict_path as _resolve_module_by_strict_path
 from sattlint.resolution.common import resolve_moduletype_def_strict as _resolve_moduletype_def_strict
 from sattlint.resolution.context_builder import find_var_in_scope
+from sattlint.utils.casefolding import identifier_key
 
 
 def _header(name: str = "BP") -> ModuleHeader:

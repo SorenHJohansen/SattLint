@@ -17,7 +17,6 @@ from sattline_parser.models.ast_model import (
 from sattlint.analyzers import dataflow as dataflow_module
 from sattlint.analyzers.dataflow import DataflowAnalyzer
 from sattlint.analyzers.shared import _dedupe as dedupe_module
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.variables import VariablesAnalyzer
 from sattlint.analyzers.variables import _variables_access as variables_access_module
 from sattlint.analyzers.variables import _variables_contracts as variables_contracts_module
@@ -27,6 +26,7 @@ from sattlint.reporting.variables_report import IssueKind
 from sattlint.resolution import AccessKind, CanonicalPath
 from sattlint.resolution._alias_utils import find_all_aliases
 from sattlint.resolution.type_graph import TypeGraph
+from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_access_contract_support import (
     DataflowAnalyzerType,
     dependency_scope_mixin_impl,

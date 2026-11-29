@@ -23,7 +23,6 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import Assignment, FuncCall, FuncCallStmt, IfStmt, NotOp, VarRef
 
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.reset_contamination import (
     ResetContaminationAnalyzer,
 )
@@ -36,6 +35,7 @@ from sattlint.analyzers.reset_contamination._reset_latching import (
     scan_stmt_for_latching,
 )
 from sattlint.reporting.variables_report import ImplicitLatchIssue, IssueKind, VariableIssue
+from sattlint.utils.casefolding import identifier_key
 
 
 def _varref(name: str) -> VarRef:

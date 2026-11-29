@@ -12,7 +12,6 @@ from sattline_parser.models.ast_model import (
     Variable,
 )
 
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers import variables as variables_module
 from sattlint.analyzers.shared import variable_utils as variable_utils_module
 from sattlint.analyzers.variables import IssueKind, VariablesAnalyzer
@@ -30,6 +29,7 @@ from sattlint.reporting.variables_report import (
     VariableIssue,
     VariablesReport,
 )
+from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import UsageStub as _UsageStub
 from tests.helpers.variable_test_support import ns as _ns
 

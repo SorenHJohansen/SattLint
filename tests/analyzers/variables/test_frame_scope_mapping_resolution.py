@@ -28,9 +28,9 @@ from sattline_parser.models.ast_model import (
     Variable,
 )
 
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.variables import IssueKind, VariablesAnalyzer
 from sattlint.models.usage import AccessKind
+from sattlint.utils.casefolding import identifier_key
 from tests.analyzers.variables.test_variables_effect_flow import build_tracker, scope_context
 from tests.helpers.variable_test_support import hdr as _hdr
 from tests.helpers.variable_test_support import varref as _varref

@@ -7,7 +7,6 @@ import logging
 from sattlint.analyzers.shared._walk_utils import iter_nested_modules
 from sattlint.analyzers.variables import VariablesAnalyzer
 from sattlint.core._semantic_helpers import format_moduletype_label
-from sattlint.utils.casefolding import identifier_key
 from sattlint.parser_api import (
     BasePicture,
     FrameModule,
@@ -20,6 +19,7 @@ from sattlint.resolution.common import (
     resolve_moduletype_def_strict,
 )
 from sattlint.resolution.paths import path_startswith_casefold
+from sattlint.utils.casefolding import identifier_key
 
 log = logging.getLogger("SattLint")
 

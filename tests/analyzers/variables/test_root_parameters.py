@@ -5,8 +5,8 @@ from __future__ import annotations
 
 from sattline_parser import parse_source_text
 
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.variables import VariablesAnalyzer, _build_variable_analysis_artifacts
+from sattlint.utils.casefolding import identifier_key
 
 SOURCE = """
 "SyntaxVersion"

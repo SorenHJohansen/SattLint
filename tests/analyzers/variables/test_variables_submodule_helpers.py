@@ -19,9 +19,9 @@ from sattline_parser.models.ast_model import (
     Variable,
 )
 
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.variables import VariableIssue
 from sattlint.analyzers.variables import _variables_submodules as variables_submodules_module
+from sattlint.utils.casefolding import identifier_key
 
 
 def _ns(**kwargs: Any) -> Any:

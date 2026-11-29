@@ -22,12 +22,12 @@ from sattline_parser.models.ast_model import (
 )
 
 from sattlint.analyzers import icf as icf_module
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.icf import _icf_datatype_resolution as icf_datatype_module
 from sattlint.analyzers.icf._icf_file_io import IcfFileTooLargeError
 from sattlint.config.analysis import DEFAULT_ICF_BYTE_LIMIT
 from sattlint.reporting.icf_report import ICFEntry, summarize_icf_unit_drift
 from sattlint.resolution.common import ResolvedModulePath
+from sattlint.utils.casefolding import identifier_key
 
 
 def _header(name: str) -> ModuleHeader:

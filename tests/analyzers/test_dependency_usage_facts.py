@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.shared._dependency_usage_facts import collect_statement_facts
 from sattlint.analyzers.shared.statement_sites import BlockKind
 from sattlint.parser_api import (
@@ -21,6 +20,7 @@ from sattlint.parser_api import (
     Variable,
     VarRef,
 )
+from sattlint.utils.casefolding import identifier_key
 
 
 def test_output_argument_inside_expression_is_a_write_not_a_read() -> None:

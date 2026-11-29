@@ -12,7 +12,6 @@ from typing import Any
 import pytest
 from sattline_parser.models.ast_model import ScalarDatatype, SFCAlternative, SFCParallel, Variable
 
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.reset_contamination import _reset_path_state as reset_path_state_module
 from sattlint.analyzers.reset_contamination._reset_latching import (
     BooleanPathState,
@@ -31,6 +30,7 @@ from sattlint.analyzers.reset_contamination._reset_path_writes import (
     split_var_ref,
 )
 from sattlint.reporting.variables_report import VariableIssue
+from sattlint.utils.casefolding import identifier_key
 
 
 def test_reset_contamination_helpers_cover_debug_and_parallel_edge_cases(caplog: pytest.LogCaptureFixture) -> None:

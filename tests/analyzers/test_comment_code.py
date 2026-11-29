@@ -7,7 +7,6 @@ from typing import cast
 
 import pytest
 
-from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers import comment_code as comment_code_module
 from sattlint.analyzers.comment_code import _comment_module_paths, analyze_comment_code_files
 from sattlint.analyzers.framework import AnalysisContext
@@ -24,6 +23,7 @@ from sattlint.parser_api import (
     SourceSpan,
 )
 from sattlint.utils import text_processing
+from sattlint.utils.casefolding import identifier_key
 from sattlint.utils.text_processing import find_comments_with_code
 
 

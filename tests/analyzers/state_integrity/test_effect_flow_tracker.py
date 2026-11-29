@@ -39,8 +39,8 @@ from sattlint.reporting.variables_report import (
     WriteWithoutEffectIssue,
 )
 from sattlint.resolution.scope import ScopeContext
-from sattlint.utils.casefolding import identifier_key
 from sattlint.types import VariableId
+from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import varref as _varref
 
 
