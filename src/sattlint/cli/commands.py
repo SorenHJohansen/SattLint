@@ -55,7 +55,7 @@ from ..runs import (
     scan_runs,
     utc_now_iso,
 )
-from ..utils.terminal_text import sanitize_terminal_text
+from ..utils.terminal_text import sanitize_terminal_label
 from ._findings import (
     FindingFilters,
     FlatFinding,
@@ -75,6 +75,7 @@ from ._output import (
     emit_ndjson,
     emit_text,
     output_path,
+    text_physical_lines,
     write_stream,
 )
 from ._payloads import (
@@ -253,6 +254,16 @@ def _output_options(args: argparse.Namespace) -> _OutputOptions:
     )
 
 
+def _label(value: object) -> str:
+    """Render one untrusted field as a single physical output line.
+
+    A target, module, path, or message comes from a project file. Treating it
+    as a label keeps it on one line even though the surrounding output may be a
+    multi-line block.
+    """
+    return sanitize_terminal_label(str(value))
+
+
 def _discard_output_file(options: _OutputOptions) -> None:
     """Remove a previous artifact so a failed run cannot be archived as fresh.
 
@@ -369,25 +380,25 @@ def _project_text(project: ProjectInfo) -> list[str]:
     paths = project["paths"]
     config_state = "" if project["config"]["exists"] else " (missing)"
     lines = [
-        f"Project:   {project['path']}",
-        f"Root:      {project['root']}",
-        f"Version:   {project['slproj_version']}",
-        f"Mode:      {project['mode']}",
-        f"Targets:   {', '.join(project['targets']) or '(none)'}",
-        f"Analyzers: {', '.join(project['analyzers']) or '(none)'}",
+        f"Project:   {_label(project['path'])}",
+        f"Root:      {_label(project['root'])}",
+        f"Version:   {_label(project['slproj_version'])}",
+        f"Mode:      {_label(project['mode'])}",
+        f"Targets:   {', '.join(_label(target) for target in project['targets']) or '(none)'}",
+        f"Analyzers: {', '.join(_label(analyzer) for analyzer in project['analyzers']) or '(none)'}",
         "String capacities:",
         *(f"  {key}: {project['string_capacities'][key]}" for key in STRING_CAPACITY_KEYS),
     ]
     lines.extend(_analysis_text(project["analysis"]))
     lines.extend(
         [
-            f"program_dir: {paths['program_dir']}",
-            f"ABB_lib_dir: {paths['ABB_lib_dir']}",
-            f"icf_dir: {paths['icf_dir']}",
-            f"other_lib_dirs: {', '.join(paths['other_lib_dirs']) or '(none)'}",
-            f"Runs:    {project['runs_dir']}",
-            f"Review:  {project['review_output_dir']}",
-            f"Config:  {project['config']['path']}{config_state}",
+            f"program_dir: {_label(paths['program_dir'])}",
+            f"ABB_lib_dir: {_label(paths['ABB_lib_dir'])}",
+            f"icf_dir: {_label(paths['icf_dir'])}",
+            f"other_lib_dirs: {', '.join(_label(path) for path in paths['other_lib_dirs']) or '(none)'}",
+            f"Runs:    {_label(project['runs_dir'])}",
+            f"Review:  {_label(project['review_output_dir'])}",
+            f"Config:  {_label(project['config']['path'])}{config_state}",
         ]
     )
     return lines
@@ -396,7 +407,10 @@ def _project_text(project: ProjectInfo) -> list[str]:
 def _analysis_text(analysis: Mapping[str, object]) -> list[str]:
     if not analysis:
         return ["Analysis: (defaults)"]
-    return ["Analysis:", *(f"  {key}: {_display_value(value)}" for key, value in sorted(analysis.items()))]
+    return [
+        "Analysis:",
+        *(f"  {_label(key)}: {_label(_display_value(value))}" for key, value in sorted(analysis.items())),
+    ]
 
 
 def _display_value(value: object) -> str:
@@ -469,15 +483,15 @@ def command_project_targets(args: argparse.Namespace) -> int:
 
 
 def _project_targets_text(payload: ProjectTargetsPayload) -> list[str]:
-    lines = [f"Project: {payload['project']}", f"Targets: {len(payload['targets'])}"]
+    lines = [f"Project: {_label(payload['project'])}", f"Targets: {len(payload['targets'])}"]
     for target in payload["targets"]:
-        lines.append(f"  {target['name']}  {target['kind']}  {target['path']}")
+        lines.append(f"  {_label(target['name'])}  {_label(target['kind'])}  {_label(target['path'])}")
     if payload["warnings"]:
         lines.append("Warnings:")
-        lines.extend(f"  - {warning}" for warning in payload["warnings"])
+        lines.extend(f"  - {_label(warning)}" for warning in payload["warnings"])
     if payload["errors"]:
         lines.append("Errors:")
-        lines.extend(f"  - {error}" for error in payload["errors"])
+        lines.extend(f"  - {_label(error)}" for error in payload["errors"])
     return lines
 
 
@@ -509,16 +523,16 @@ def command_project_check(args: argparse.Namespace) -> int:
 
 def _project_check_text(payload: ProjectCheckPayload) -> list[str]:
     lines = [
-        f"Project: {payload['project']}",
+        f"Project: {_label(payload['project'])}",
         f"Targets: {payload['target_count']}",
         "Result:  " + ("ok" if payload["ok"] else "failed"),
     ]
     if payload["warnings"]:
         lines.append("Warnings:")
-        lines.extend(f"  - {warning}" for warning in payload["warnings"])
+        lines.extend(f"  - {_label(warning)}" for warning in payload["warnings"])
     if payload["errors"]:
         lines.append("Errors:")
-        lines.extend(f"  - {error}" for error in payload["errors"])
+        lines.extend(f"  - {_label(error)}" for error in payload["errors"])
     return lines
 
 
@@ -569,7 +583,10 @@ def _analyzers_text(analyzers: list[AnalyzerInfo]) -> list[str]:
         f"  {'Key':<24} {'Category':<12} {'Severity':<9} Name",
     ]
     for entry in analyzers:
-        lines.append(f"  {entry['key']:<24} {entry['category']:<12} {entry['severity']:<9} {entry['name']}")
+        lines.append(
+            f"  {_label(entry['key']):<24} {_label(entry['category']):<12} "
+            f"{_label(entry['severity']):<9} {_label(entry['name'])}"
+        )
     return lines
 
 
@@ -999,7 +1016,7 @@ def _baseline_block(path: Path, diff: BaselineDiff) -> BaselineBlockPayload:
 
 def _baseline_counts_text(block: BaselineBlockPayload) -> str:
     return (
-        f"Baseline: {block['path']}  Added: {block['added']}  Moved: {block['moved']}  "
+        f"Baseline: {_label(block['path'])}  Added: {block['added']}  Moved: {block['moved']}  "
         f"Changed: {block['changed']}  Stale: {block['stale']}  Unchanged: {block['unchanged']}"
     )
 
@@ -1216,18 +1233,18 @@ def _review_exit_code(outcome: ChangeReviewOutcome) -> int:
 
 def _review_text(payload: ReviewPayload) -> list[str]:
     lines = [
-        f"Change Review for {payload['project']}",
-        f"Output: {payload['output_dir']}",
+        f"Change Review for {_label(payload['project'])}",
+        f"Output: {_label(payload['output_dir'])}",
         f"Generated: {payload['generated_targets']} target(s)",
     ]
     for entry in payload["targets"]:
-        lines.append(f"- {entry['target']}")
-        lines.append(f"  JSON: {entry['json']}")
-        lines.append(f"  Markdown: {entry['markdown']}")
+        lines.append(f"- {_label(entry['target'])}")
+        lines.append(f"  JSON: {_label(entry['json'])}")
+        lines.append(f"  Markdown: {_label(entry['markdown'])}")
     if payload["failures"]:
         lines.append(f"Failed: {payload['failed_targets']} target(s)")
         for failure in payload["failures"]:
-            lines.append(f"- {failure['target']}: {failure['message']}")
+            lines.append(f"- {_label(failure['target'])}: {_label(failure['message'])}")
     return lines
 
 
@@ -1271,19 +1288,19 @@ def _findings_reach_threshold(findings: Iterable[FlatFinding], fail_on: FailOn) 
 def _write_diagnostics(result: ChecksRunResult, options: _AnalyzeOptions) -> None:
     """Write human diagnostics through the shared sanitized stderr sink.
 
-    The lines can carry target and file names from the project, so they are
-    sanitized per line and cannot inject extra lines.
+    Entries can be multi-line report blocks, so each block is split into its
+    physical lines before sanitizing. A target or file name can still not
+    inject a control character or an extra break inside one physical line.
     """
     if not result.output_lines or options.output.quiet:
         return
-    lines = (sanitize_terminal_text(line, keep_tabs=True) for line in result.output_lines)
-    write_stream(sys.stderr, "\n".join(lines) + "\n")
+    write_stream(sys.stderr, "\n".join(text_physical_lines(result.output_lines)) + "\n")
 
 
 def _analyze_text(payload: AnalyzePayload) -> list[str]:
     summary = payload["summary"]
     lines = [
-        f"Run: {payload['run_id'] or '(not saved)'}",
+        f"Run: {_label(payload['run_id'] or '(not saved)')}",
         f"Targets: {summary.get('targets', 0)}  Analyzers: {summary.get('analyzers', 0)}  "
         f"Findings: {summary['findings']}  Fail on: {summary.get('fail_on', 'any')}",
     ]
@@ -1292,7 +1309,7 @@ def _analyze_text(payload: AnalyzePayload) -> list[str]:
         lines.append(f"Failed targets ({failed_total}):")
         for failure in payload.get("failures", []):
             message_lines = failure["message"].splitlines() or [""]
-            lines.append(f"  - {failure['target']} ({failure['kind']}): {message_lines[0]}")
+            lines.append(f"  - {_label(failure['target'])} ({_label(failure['kind'])}): {message_lines[0]}")
             lines.extend(f"    {line}" for line in message_lines[1:])
         omitted = failed_total - len(payload.get("failures", []))
         if omitted:
@@ -1306,17 +1323,22 @@ def _analyze_text(payload: AnalyzePayload) -> list[str]:
 
 
 def _finding_line(finding: FindingPayload) -> str:
-    module = finding["module"] or "(unknown)"
-    target = finding["target"] or "(project)"
-    location = format_source_location(
-        file=finding["file"],
-        line=finding["line"],
-        column=finding["column"],
-        end_line=finding["end_line"],
+    module = _label(finding["module"] or "(unknown)")
+    target = _label(finding["target"] or "(project)")
+    location = _label(
+        format_source_location(
+            file=finding["file"],
+            line=finding["line"],
+            column=finding["column"],
+            end_line=finding["end_line"],
+        )
     )
-    tag = f"[{finding['severity']}] "
+    tag = f"[{_label(finding['severity'])}] "
     prefix = f"{tag}{target}  {location}  " if location else f"{tag}{target}  "
-    return f"{prefix}{module}: {kind_human_label(finding['kind'])} - {finding['message']} ({finding['analyzer']})"
+    return (
+        f"{prefix}{module}: {kind_human_label(finding['kind'])} - "
+        f"{_label(finding['message'])} ({_label(finding['analyzer'])})"
+    )
 
 
 _LATEST_SELECTOR = "latest"
@@ -1526,17 +1548,17 @@ def _group_label(key: str, group_by: str) -> str:
         for metadata in catalog.analyzers:
             if metadata.spec.key == key:
                 return metadata.spec.name
-    return key
+    return _label(key)
 
 
 def _run_header(run: Mapping[str, object]) -> str:
-    header = f"Run: {run['run_id']}"
+    header = f"Run: {_label(run['run_id'])}"
     project_path = str(run.get("project_path") or "")
     if project_path:
-        header = f"{header}  Project: {project_path}"
+        header = f"{header}  Project: {_label(project_path)}"
     truncation_note = run.get("truncation_note")
     if run.get("truncated") and isinstance(truncation_note, str) and truncation_note:
-        header = f"{header}  Stored record truncated: {truncation_note}"
+        header = f"{header}  Stored record truncated: {_label(truncation_note)}"
     return header
 
 
@@ -1583,13 +1605,13 @@ def command_show(args: argparse.Namespace) -> int:
 def _finding_text(payload: ShowPayload) -> list[str]:
     finding = payload["finding"]
     lines = [
-        f"Finding: {finding['id']}",
-        f"Module:  {finding['module'] or '(unknown)'}",
+        f"Finding: {_label(finding['id'])}",
+        f"Module:  {_label(finding['module'] or '(unknown)')}",
         f"Kind:    {kind_human_label(finding['kind'])}",
-        f"Severity: {finding['severity']}",
+        f"Severity: {_label(finding['severity'])}",
     ]
     if finding["file"]:
-        lines.append(f"File:    {finding['file']}")
+        lines.append(f"File:    {_label(finding['file'])}")
     if finding["line"] is not None:
         line = f"{finding['line']}"
         if finding["end_line"] is not None and finding["end_line"] > finding["line"]:
@@ -1598,31 +1620,31 @@ def _finding_text(payload: ShowPayload) -> list[str]:
     if finding["column"] is not None:
         lines.append(f"Column:  {finding['column']}")
     if finding["site"]:
-        lines.append(f"Site:    {finding['site']}")
+        lines.append(f"Site:    {_label(finding['site'])}")
     lines.extend(
         [
-            f"Message: {finding['message']}",
-            f"Analyzer: {finding['analyzer']}",
-            f"Target:   {finding['target']}",
+            f"Message: {_label(finding['message'])}",
+            f"Analyzer: {_label(finding['analyzer'])}",
+            f"Target:   {_label(finding['target'])}",
         ]
     )
     if finding["explanation"]:
-        lines.append(f"Explanation: {finding['explanation']}")
+        lines.append(f"Explanation: {_label(finding['explanation'])}")
     if finding["suggestion"]:
-        lines.append(f"Suggestion: {finding['suggestion']}")
+        lines.append(f"Suggestion: {_label(finding['suggestion'])}")
     return lines
 
 
 def _finding_markdown(payload: ShowPayload) -> list[str]:
     finding = payload["finding"]
     lines = [
-        f"# {kind_human_label(finding['kind'])}: {finding['module'] or '(unknown)'}",
+        f"# {kind_human_label(finding['kind'])}: {_label(finding['module'] or '(unknown)')}",
         "",
-        f"- **Finding:** `{finding['id']}`",
-        f"- **Run:** `{payload['run']['run_id']}`",
-        f"- **Severity:** `{finding['severity']}`",
-        f"- **Analyzer:** `{finding['analyzer']}`",
-        f"- **Target:** `{finding['target']}`",
+        f"- **Finding:** `{_label(finding['id'])}`",
+        f"- **Run:** `{_label(payload['run']['run_id'])}`",
+        f"- **Severity:** `{_label(finding['severity'])}`",
+        f"- **Analyzer:** `{_label(finding['analyzer'])}`",
+        f"- **Target:** `{_label(finding['target'])}`",
     ]
     location = format_source_location(
         file=finding["file"],
@@ -1631,14 +1653,14 @@ def _finding_markdown(payload: ShowPayload) -> list[str]:
         end_line=finding["end_line"],
     )
     if location:
-        lines.append(f"- **Location:** `{location}`")
+        lines.append(f"- **Location:** `{_label(location)}`")
     if finding["site"]:
-        lines.append(f"- **Site:** `{finding['site']}`")
-    lines.extend(["", finding["message"]])
+        lines.append(f"- **Site:** `{_label(finding['site'])}`")
+    lines.extend(["", _label(finding["message"])])
     if finding["explanation"]:
-        lines.extend(["", "## Why it matters", "", str(finding["explanation"])])
+        lines.extend(["", "## Why it matters", "", _label(finding["explanation"])])
     if finding["suggestion"]:
-        lines.extend(["", "## Suggested fix", "", str(finding["suggestion"])])
+        lines.extend(["", "## Suggested fix", "", _label(finding["suggestion"])])
     return lines
 
 
@@ -1679,10 +1701,10 @@ def command_baseline_update(args: argparse.Namespace) -> int:
 
 def _baseline_update_text(payload: BaselineUpdatePayload) -> list[str]:
     lines = [
-        f"Baseline: {payload['path']}",
+        f"Baseline: {_label(payload['path'])}",
         f"Entries: {payload['entry_count']}",
-        f"Generated by: {payload['generated_by']}",
-        f"Created: {payload['created']}",
+        f"Generated by: {_label(payload['generated_by'])}",
+        f"Created: {_label(payload['created'])}",
     ]
     if "added" in payload and "pruned" in payload:
         lines.append(f"Added: {payload['added']}  Pruned: {payload['pruned']}")
@@ -1719,10 +1741,10 @@ def _baseline_diff_text(payload: BaselineDiffPayload) -> list[str]:
             column=None,
             end_line=None,
         )
-        prefix = f"{location}  " if location else ""
+        prefix = f"{_label(location)}  " if location else ""
         lines.append(
-            f"[{entry['status']}] [{entry['severity']}] {prefix}{entry['module'] or '(unknown)'}: "
-            f"{kind_human_label(entry['kind'])} - {entry['message']}"
+            f"[{_label(entry['status'])}] [{_label(entry['severity'])}] {prefix}{_label(entry['module'] or '(unknown)')}: "
+            f"{kind_human_label(entry['kind'])} - {_label(entry['message'])}"
         )
     return lines
 
@@ -1822,15 +1844,15 @@ def command_runs_list(args: argparse.Namespace) -> int:
 
 
 def _runs_list_text(payload: RunsListPayload) -> list[str]:
-    scope = payload["project"] or "(all projects)"
+    scope = _label(payload["project"] or "(all projects)")
     lines = [f"Runs: {len(payload['runs'])}  Project: {scope}"]
     if payload["runs"]:
         lines.append(f"  {'Run ID':<30}  {'Started':<24}  {'Targets':>7}  {'Findings':>8}  Status    Project")
         for run in payload["runs"]:
-            project = run["project_path"] or run["project_tag"] or "(unknown)"
-            status = run["status"] + (" [truncated]" if run["truncated"] else "")
+            project = _label(run["project_path"] or run["project_tag"] or "(unknown)")
+            status = _label(run["status"] + (" [truncated]" if run["truncated"] else ""))
             lines.append(
-                f"  {run['run_id']:<30}  {run['started_at']:<24}  {run['target_count']:>7}  "
+                f"  {_label(run['run_id']):<30}  {_label(run['started_at']):<24}  {run['target_count']:>7}  "
                 f"{run['finding_count']:>8}  {status:<8}  {project}"
             )
     else:
@@ -1839,8 +1861,8 @@ def _runs_list_text(payload: RunsListPayload) -> list[str]:
         lines.append("")
         lines.append(f"Skipped: {payload['skipped_count']} record(s) this build cannot read.")
         for skipped in payload["skipped"]:
-            detail = f" ({skipped['detail']})" if skipped["detail"] else ""
-            lines.append(f"  - {skipped['run_id']}: {_skip_reason_label(skipped['reason'])}{detail}")
+            detail = f" ({_label(skipped['detail'])})" if skipped["detail"] else ""
+            lines.append(f"  - {_label(skipped['run_id'])}: {_skip_reason_label(skipped['reason'])}{detail}")
         lines.append("Run 'sattlint runs prune' to remove them.")
     return lines
 
@@ -1878,23 +1900,23 @@ def command_runs_show(args: argparse.Namespace) -> int:
 
 def _runs_show_text(payload: RunShowPayload) -> list[str]:
     run = payload["run"]
-    project = run["project_path"] or run["project_tag"] or "(unknown)"
+    project = _label(run["project_path"] or run["project_tag"] or "(unknown)")
     lines = [
-        f"Run:       {run['run_id']}",
-        f"Started:   {run['started_at']}",
-        f"Finished:  {run['finished_at']}",
-        f"Status:    {run['status']}",
+        f"Run:       {_label(run['run_id'])}",
+        f"Started:   {_label(run['started_at'])}",
+        f"Finished:  {_label(run['finished_at'])}",
+        f"Status:    {_label(run['status'])}",
         f"Project:   {project}",
         f"Targets:   {run['target_count']}",
         f"Findings:  {run['finding_count']}",
         f"Analyzers: {run['analyzer_count']}",
     ]
     if run["status"] != RUN_STATUS_OK:
-        lines.append(f"Reason:    {payload['failure_reason']}")
+        lines.append(f"Reason:    {_label(payload['failure_reason'])}")
     if payload["cancelled"]:
         lines.append("Cancelled: yes")
     if payload["truncated"]:
-        lines.append(f"Record:    truncated ({payload['truncation_note']})")
+        lines.append(f"Record:    truncated ({_label(payload['truncation_note'])})")
     if payload["failures"]:
         lines.append(f"Failures ({len(payload['failures'])}):")
         lines.extend(_run_failure_text(failure) for failure in payload["failures"])
@@ -1905,29 +1927,29 @@ def _runs_show_text(payload: RunShowPayload) -> list[str]:
 
 
 def _run_failure_text(failure: _RunFailurePayload) -> str:
-    subject = failure["target"] or "(project)"
+    subject = _label(failure["target"] or "(project)")
     if failure["analyzer"]:
-        subject = f"{subject}/{failure['analyzer']}"
+        subject = f"{subject}/{_label(failure['analyzer'])}"
     location = format_source_location(
         file=failure["path"],
         line=failure["line"],
         column=failure["column"],
         end_line=None,
     )
-    where = f"  {location}" if location else ""
-    return f"  - [{failure['kind']}] {subject}: {failure['message']}{where}"
+    where = f"  {_label(location)}" if location else ""
+    return f"  - [{_label(failure['kind'])}] {subject}: {_label(failure['message'])}{where}"
 
 
 def _run_analyzer_text(analyzer: _RunAnalyzerPayload) -> str:
-    target = analyzer["target"] or "(project)"
+    target = _label(analyzer["target"] or "(project)")
     line = (
-        f"  {target}  {analyzer['key']} ({analyzer['name']}): {analyzer['status']}, "
+        f"  {target}  {_label(analyzer['key'])} ({_label(analyzer['name'])}): {_label(analyzer['status'])}, "
         f"{analyzer['finding_count']} finding(s)"
     )
     if analyzer["skip_reason"]:
-        line = f"{line}, skipped: {analyzer['skip_reason']}"
+        line = f"{line}, skipped: {_label(analyzer['skip_reason'])}"
     if analyzer["status"] == "failed" and analyzer["summary"]:
-        line = f"{line} - {analyzer['summary']}"
+        line = f"{line} - {_label(analyzer['summary'])}"
     return line
 
 

@@ -126,14 +126,26 @@ def emit_ndjson(records: Iterable[Mapping[str, object]], *, output: Path | None 
         ) from exc
 
 
-def emit_text(lines: Iterable[str], *, output: Path | None = None) -> None:
-    """Write human text, neutralizing control characters in every line.
+def text_physical_lines(entries: Iterable[str]) -> list[str]:
+    """Return every physical line of ``entries``, sanitized for a terminal.
 
-    Lines are sanitized before they are joined, so a finding or target name
-    cannot inject a second output line. Tabs are kept for column alignment;
-    newlines are refused because the sink owns the line structure.
+    One entry may be a single line or a multi-line block such as an analyzer
+    report. The entry is split on newlines before sanitizing, so a block keeps
+    its intended line structure while a single physical line can never contain
+    a control character. Tabs are kept for column alignment.
     """
-    text = "\n".join(sanitize_terminal_text(line, keep_tabs=True) for line in lines)
+    return [sanitize_terminal_text(line, keep_tabs=True) for entry in entries for line in str(entry).split("\n")]
+
+
+def emit_text(lines: Iterable[str], *, output: Path | None = None) -> None:
+    """Write human text, neutralizing control characters in every physical line.
+
+    Each entry may be a single line or a multi-line block. Physical lines are
+    sanitized before they are joined, so a block keeps its own line structure
+    and a finding or target name cannot inject a control character or an extra
+    break inside one physical line. Tabs are kept for column alignment.
+    """
+    text = "\n".join(text_physical_lines(lines))
     if text:
         text += "\n"
     _write_text(text, output)
@@ -171,4 +183,5 @@ __all__ = [
     "encode_json_record",
     "error_payload",
     "output_path",
+    "text_physical_lines",
 ]

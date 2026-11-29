@@ -1215,6 +1215,89 @@ def test_emit_text_survives_a_non_utf8_stdout(monkeypatch: pytest.MonkeyPatch) -
     assert stream.buffer.getvalue().decode("utf-8") == "café\n"
 
 
+def test_emit_text_preserves_a_two_line_report_block(capsys: pytest.CaptureFixture[str]) -> None:
+    output_module.emit_text(["Report: Variable issues\nTarget: Demo\nStatus: issues"])
+
+    out = capsys.readouterr().out
+
+    assert out == "Report: Variable issues\nTarget: Demo\nStatus: issues\n"
+    assert "?" not in out
+
+
+def test_emit_text_neutralizes_ansi_in_a_message(capsys: pytest.CaptureFixture[str]) -> None:
+    output_module.emit_text(["declared but never read \x1b[31mred\x1b[0m"])
+
+    out = capsys.readouterr().out
+
+    assert out == "declared but never read ?[31mred?[0m\n"
+    assert "\x1b" not in out
+
+
+def test_analyze_diagnostics_keep_report_line_structure(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "programs").mkdir()
+    project = _write_project(tmp_path)
+    base = _checks_result(_finding(module_path=("Demo", "A")))
+    result = ChecksRunResult(
+        output_lines=(
+            "\n--- Running checks ---",
+            "Report: Variable issues\nTarget: Demo\nStatus: issues",
+        ),
+        targets=base.targets,
+        selected_analyzers=base.selected_analyzers,
+        run_id=base.run_id,
+    )
+    monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fake_collect(result))
+
+    code = run_cli(["analyze", "--project", str(project), "--fail-on", "none"])
+
+    assert code == 0
+    err = capsys.readouterr().err
+    assert "--- Running checks ---\nReport: Variable issues\nTarget: Demo\nStatus: issues\n" in err
+    assert "?Target:" not in err
+
+
+def test_findings_text_keeps_a_target_name_newline_on_one_line(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    verbatim = AnalysisFinding(kind="unused", message="declared but never read", module_path=("Demo", "A"))
+    record = RunRecord(
+        run_id="newline-target",
+        started_at="2026-01-01T00:00:00Z",
+        finished_at="2026-01-01T00:00:01Z",
+        project_tag="Demo",
+        selected_analyzers=("variables",),
+        targets=(
+            RunTargetRecord(
+                target_name="Demo\nInjected",
+                is_library=False,
+                analyzers=(
+                    RunAnalyzerRecord(
+                        key="variables",
+                        name="Variable issues",
+                        status="completed",
+                        findings=(verbatim,),
+                    ),
+                ),
+            ),
+        ),
+    )
+    summary = RunSummary.from_record(record)
+    monkeypatch.setattr("sattlint.cli._findings.list_runs", _fake_list_runs(summary))
+    monkeypatch.setattr("sattlint.cli._findings.load_run", _fake_load_run(record))
+
+    code = run_cli(["findings", "--run", record.run_id])
+
+    assert code == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 2
+    assert "Demo?Injected" in lines[1]
+
+
 def test_emit_ndjson_streams_each_record_before_the_next_is_produced(monkeypatch: pytest.MonkeyPatch) -> None:
     writes: list[str] = []
 
