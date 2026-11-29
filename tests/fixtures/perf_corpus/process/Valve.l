@@ -1,0 +1,3 @@
+AnalogOutput
+DigitalInput
+AlarmLimit

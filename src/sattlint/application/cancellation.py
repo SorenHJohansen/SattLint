@@ -228,9 +228,13 @@ def _install_parent_death_signal(expected_parent_pid: int) -> None:
 
     Runs between ``fork`` and ``exec``, so it stays to a kernel call and two
     syscalls. The parent can die in that window, before the option is set; the
-    second ``getppid`` catches that instead of leaving an orphan behind. The
-    parent here is the thread that forked, which is the thread that also blocks
-    reading this child's output, so it outlives the child by construction.
+    second ``getppid`` catches that instead of leaving an orphan behind.
+
+    On Linux the parent-death signal follows the thread that forked, not the
+    whole process. The analysis path spawns and reads the child on one thread,
+    which lives until the child is reaped, so the signal fires only when the
+    process really is gone. A caller that spawns on one thread and reads on
+    another would end the child when the spawning thread finishes.
     """
     prctl = _prctl_fn()
     if prctl is not None:

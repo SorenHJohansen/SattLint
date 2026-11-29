@@ -1,0 +1,3 @@
+AnalogInput
+ScaleLinear
+AlarmLimit
