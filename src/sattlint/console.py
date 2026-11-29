@@ -9,6 +9,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from .utils.terminal_text import sanitize_terminal_text
+
 try:
     from rich.console import Console  # type: ignore[import-untyped]
     from rich.markup import escape as _rich_escape  # type: ignore[import-untyped]
@@ -64,7 +66,8 @@ class _LiveStatusLine:
     def update(self, message: str) -> None:
         if not self._enabled:
             return
-        text = " ".join(str(message).splitlines()).strip()
+        text = sanitize_terminal_text(str(message), keep_newlines=True, keep_tabs=True)
+        text = " ".join(text.splitlines()).strip()
         width = max(self._last_width, len(text))
         print_output(f"\r{text.ljust(width)}", end="", file=self._file, flush=True)
         self._last_width = width
