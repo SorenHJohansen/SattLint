@@ -802,7 +802,7 @@ _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "module-layout": "2026-11-29-typedef-cycle-walk",
     "picture-display-paths": "2026-11-29-finding-spans",
     "icf": "2026-11-29-finding-spans",
-    "dataflow": "2026-11-29-typedef-cycle-walk",
+    "dataflow": "2026-11-29-cross-module-record-write",
     "same-cycle": "2026-11-29-typedef-cycle-walk",
     "alarm-integrity": "2026-11-29-typedef-cycle-walk",
     "library-contracts": "2026-11-29-finding-spans",

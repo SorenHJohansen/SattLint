@@ -1,6 +1,7 @@
 """Regression tests for non-STATE cross-site write conflicts."""
 
 import pytest
+from sattline_parser.ast import MappingSource
 from sattline_parser.models.ast_model import (
     BasePicture,
     CodeItem,
@@ -11,6 +12,7 @@ from sattline_parser.models.ast_model import (
     ModuleHeader,
     ModuleTypeDef,
     ModuleTypeInstance,
+    ParameterMapping,
     ScalarDatatype,
     Sequence,
     SFCAlternative,
@@ -146,6 +148,90 @@ def test_a_non_state_record_with_field_writes_reports_one_conflict() -> None:
     assert len(issues) == 1
     assert issues[0].data is not None
     assert issues[0].data["symbol"] == "Root.Shared.Left"
+
+
+def _record_writer_picture(*children: SingleModule) -> BasePicture:
+    return BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[
+            DataType(
+                name="Payload",
+                description=None,
+                datecode=None,
+                var_list=[
+                    Variable(name="Left", datatype=ScalarDatatype.INTEGER),
+                    Variable(name="Right", datatype=ScalarDatatype.INTEGER),
+                ],
+            )
+        ],
+        localvariables=[Variable(name="Shared", datatype="Payload")],
+        submodules=list(children),
+        modulecode=ModuleCode(equationblocks=[], sequences=[]),
+    )
+
+
+def _mapped_record_child(
+    name: str,
+    code: list[CodeItem],
+    *,
+    localvariables: list[Variable] | None = None,
+) -> SingleModule:
+    return SingleModule(
+        header=_hdr(name),
+        moduledef=None,
+        moduleparameters=[Variable(name="Target", datatype="Payload")],
+        localvariables=localvariables or [],
+        submodules=[],
+        modulecode=ModuleCode(equationblocks=[_eq("Work", code)], sequences=[]),
+        parametermappings=[
+            ParameterMapping(
+                target=_varref("Target"),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=False,
+                source=_varref("Shared"),
+                source_literal=None,
+            )
+        ],
+    )
+
+
+def test_a_whole_record_write_conflicts_with_a_sibling_field_write() -> None:
+    """Two children reach one parent record, so the sites share a symbol."""
+    bp = _record_writer_picture(
+        _mapped_record_child("Whole", [_assign("Target", 1)]),
+        _mapped_record_child("Field", [_assign("Target.Left", 1)]),
+    )
+
+    issues = _multi_site_issues(bp)
+
+    assert len(issues) == 1
+    assert issues[0].data is not None
+    assert issues[0].data["symbol"] == "Root.Shared"
+
+
+def test_two_siblings_writing_disjoint_fields_do_not_conflict() -> None:
+    bp = _record_writer_picture(
+        _mapped_record_child("Left", [_assign("Target.Left", 1)]),
+        _mapped_record_child("Right", [_assign("Target.Right", 2)]),
+    )
+
+    assert _multi_site_issues(bp) == []
+
+
+def test_a_whole_record_read_does_not_group_disjoint_field_writes() -> None:
+    """A read holds the group together, but only overlapping writes conflict."""
+    bp = _record_writer_picture(
+        _mapped_record_child(
+            "Reader",
+            [_assign("Sink", _varref("Target"))],
+            localvariables=[Variable(name="Sink", datatype=ScalarDatatype.INTEGER)],
+        ),
+        _mapped_record_child("Left", [_assign("Target.Left", 1)]),
+        _mapped_record_child("Right", [_assign("Target.Right", 2)]),
+    )
+
+    assert _multi_site_issues(bp) == []
 
 
 def _writing_typedef(name: str, shared: str, *, partner: str | None = None) -> ModuleTypeDef:

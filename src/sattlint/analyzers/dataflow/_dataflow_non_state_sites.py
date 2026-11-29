@@ -89,7 +89,7 @@ class _SiteAccess:
 
 @dataclass(slots=True)
 class _SiteGroup:
-    """Every access that shares a conflicting symbol path within one module."""
+    """Every access that shares a conflicting symbol path."""
 
     representative: tuple[str, ...]
     decl_module_path: tuple[str, ...]
@@ -97,6 +97,7 @@ class _SiteGroup:
     actions: dict[_SiteKey, set[str]]
     sites: dict[_SiteKey, set[str]]
     write_guards: dict[_SiteKey, set[frozenset[GuardConstraint]]]
+    write_symbols: dict[_SiteKey, set[tuple[str, ...]]]
 
     def guard_facts_by_site(self) -> dict[_SiteKey, frozenset[GuardConstraint]]:
         """The facts every write at each site requires, or none when it varies.
@@ -119,25 +120,27 @@ class _SiteGroup:
 def _group_site_accesses(accesses: list[_SiteAccess]) -> list[_SiteGroup]:
     """Group accesses by the symbol path a prefix conflict would report.
 
-    Two accesses conflict when one symbol path is a prefix of the other inside
-    the same module, so every access joins the group of each of its own
-    prefixes that another eligible access also uses. That is the same relation
-    the pairwise scan applied, without comparing every access with every other.
+    Two accesses conflict when one symbol path is a prefix of the other, so
+    every access joins the group of each of its own prefixes that another
+    eligible access also uses. Symbol keys carry the declaring module path, so
+    the key set is shared across modules: two children that reach the same
+    parent record must land in one group even when their own module paths
+    differ. A group can also contain disjoint field writes through a shared
+    prefix such as a whole-record read, so a conflict still requires the two
+    writes to overlap on their concrete symbol keys.
     """
     eligible = [access for access in accesses if not access.is_state_variable and access.continuous_site is not None]
 
-    keys_by_module: dict[tuple[str, ...], set[tuple[str, ...]]] = defaultdict(set)
+    symbol_keys: set[tuple[str, ...]] = {access.symbol_key for access in eligible}
     first_by_key: dict[tuple[str, ...], _SiteAccess] = {}
     for access in eligible:
-        keys_by_module[access.module_path].add(access.symbol_key)
         first_by_key.setdefault(access.symbol_key, access)
 
     groups: dict[tuple[str, ...], _SiteGroup] = {}
     for access in eligible:
-        module_keys = keys_by_module[access.module_path]
         for size in range(1, len(access.symbol_key) + 1):
             prefix = access.symbol_key[:size]
-            if prefix not in module_keys:
+            if prefix not in symbol_keys:
                 continue
             group = groups.get(prefix)
             if group is None:
@@ -148,12 +151,14 @@ def _group_site_accesses(accesses: list[_SiteAccess]) -> list[_SiteGroup]:
                     actions=defaultdict(set),
                     sites=defaultdict(set),
                     write_guards=defaultdict(set),
+                    write_symbols=defaultdict(set),
                 )
                 groups[prefix] = group
             site_key: _SiteKey = (access.module_path, access.sequence_key, str(access.continuous_site))
             group.actions[site_key].add(access.kind)
             if access.kind == _WRITE:
                 group.write_guards[site_key].add(access.guard_facts)
+                group.write_symbols[site_key].add(access.symbol_key)
             if access.site:
                 group.sites[site_key].add(access.site)
 
@@ -170,8 +175,20 @@ def _group_site_accesses(accesses: list[_SiteAccess]) -> list[_SiteGroup]:
             existing.sites[site_key] |= sites
         for site_key, guard_sets in group.write_guards.items():
             existing.write_guards[site_key] |= guard_sets
+        for site_key, symbols in group.write_symbols.items():
+            existing.write_symbols[site_key] |= symbols
 
     return sorted(comparable.values(), key=lambda group: str(group.representative))
+
+
+def _write_symbols_overlap(left: set[tuple[str, ...]], right: set[tuple[str, ...]]) -> bool:
+    """Whether one write covers a symbol path the other write also covers."""
+    for left_key in left:
+        for right_key in right:
+            shorter, longer = (left_key, right_key) if len(left_key) <= len(right_key) else (right_key, left_key)
+            if longer[: len(shorter)] == shorter:
+                return True
+    return False
 
 
 def _sites_can_share_a_scan(
@@ -212,12 +229,20 @@ def _ordered_site_keys(site_keys: Iterable[_SiteKey]) -> list[_SiteKey]:
 def _conflicting_write_sites(
     actions: dict[_SiteKey, set[str]],
     guard_facts_by_site: dict[_SiteKey, frozenset[GuardConstraint]],
+    write_symbols: dict[_SiteKey, set[tuple[str, ...]]],
 ) -> list[_SiteKey]:
-    """The write sites that share a scan with at least one other write site."""
+    """The write sites that share a scan and a symbol with another write site.
+
+    Sharing a group is not enough: a group may be held together by a
+    whole-record read while its writes touch disjoint fields. The two writes
+    must cover the same concrete symbol path, so one write can lose the other.
+    """
     write_sites = [site_key for site_key, kinds in actions.items() if _WRITE in kinds]
     participating: set[_SiteKey] = set()
     for index, left in enumerate(write_sites):
         for right in write_sites[index + 1 :]:
+            if not _write_symbols_overlap(write_symbols.get(left, set()), write_symbols.get(right, set())):
+                continue
             if _sites_can_share_a_scan(left, right, guard_facts_by_site):
                 participating.add(left)
                 participating.add(right)
@@ -236,7 +261,7 @@ def collect_non_state_multi_site_issues(self: Any) -> None:
         actions = group.actions
         sites = group.sites
         guard_facts_by_site = group.guard_facts_by_site()
-        conflicting_sites = _conflicting_write_sites(actions, guard_facts_by_site)
+        conflicting_sites = _conflicting_write_sites(actions, guard_facts_by_site, group.write_symbols)
         if len(conflicting_sites) < 2:
             continue
 
