@@ -20,6 +20,14 @@ from ..parser_api import PARSER_VERSION
 #: UI process cannot grow the memo with every configuration it has seen.
 _MANIFEST_VERDICT_LIMIT = 64
 
+#: Whether a manifest verdict may be reused while its recorded stats still
+#: match. That is only sound where ``st_ctime_ns`` is the status-change instant
+#: (POSIX): a write moves it and ``utime`` cannot put it back, so a same-size
+#: edit with a restored modification instant is still noticed. Windows keeps
+#: the creation instant there, so nothing a write does is visible in the stats
+#: and every read must hash the files again.
+_MANIFEST_VERDICT_MEMO_IS_SOUND = os.name == "posix"
+
 type ManifestIdentity = tuple[tuple[str, int, int, str], ...]
 
 
@@ -79,9 +87,11 @@ def _manifest_touched_since(manifest: cache_module.CacheManifest, threshold_ns: 
 def _manifest_stats(identity: ManifestIdentity) -> tuple[tuple[str, int, int, int], ...] | None:
     """The cheap stat snapshot a verdict is bound to, or ``None`` when it moved.
 
-    ``st_ctime_ns`` is part of it because it changes on every write and cannot
-    be restored with ``utime``, so an edit that keeps the size and puts the
-    modification instant back is still noticed without hashing the file again.
+    ``st_ctime_ns`` is part of it because on POSIX it changes on every write and
+    cannot be restored with ``utime``, so an edit that keeps the size and puts
+    the modification instant back is still noticed without hashing the file
+    again. Callers only use this snapshot where that holds; see
+    :data:`_MANIFEST_VERDICT_MEMO_IS_SOUND`.
     """
     stats: list[tuple[str, int, int, int]] = []
     for path_str, mtime_ns, size, _digest in identity:
@@ -375,20 +385,27 @@ class AnalysisReportCache:
 
         With ``memoize`` the verdict is reused while the recorded stats still
         match, which is what makes one warm run prove a shared manifest once
-        instead of once per analyzer. A caller that must prove the bytes right
-        now passes ``False`` and pays the digest check.
+        instead of once per analyzer. The memo is only consulted where those
+        stats can see a write; on a platform where the status-change instant is
+        the creation instant, a same-size edit with a restored modification
+        instant would otherwise reuse a verdict that is no longer true. A
+        caller that must prove the bytes right now passes ``False`` and pays the
+        digest check.
         """
         identity = _manifest_identity(files)
         if identity is None:
             return False
-        stats = _manifest_stats(identity)
-        if memoize and stats is not None:
-            memo = self._manifest_verdicts.get(identity)
-            if memo is not None and memo.stats == stats:
-                return memo.valid
+        reuse_verdict = memoize and _MANIFEST_VERDICT_MEMO_IS_SOUND
+        stats: tuple[tuple[str, int, int, int], ...] | None = None
+        if reuse_verdict:
+            stats = _manifest_stats(identity)
+            if stats is not None:
+                memo = self._manifest_verdicts.get(identity)
+                if memo is not None and memo.stats == stats:
+                    return memo.valid
 
         valid = cache_module._validate_manifest(files)
-        if memoize:
+        if reuse_verdict:
             if len(self._manifest_verdicts) >= _MANIFEST_VERDICT_LIMIT:
                 self._manifest_verdicts.clear()
             self._manifest_verdicts[identity] = _ManifestVerdict(stats=stats or (), valid=valid)
