@@ -492,6 +492,17 @@ def run_history_policy(raw: Mapping[str, object]) -> RunHistoryPolicy:
     return RunHistoryPolicy(enabled=bool(mapping.get("enabled", True)), limit=limit)
 
 
+def _apply_history_limit(runs_dir: Path, *, limit: int, project_path: str) -> None:
+    """Apply the history limit to one project's readable runs.
+
+    Unreadable records are cleaned globally, and a record from another schema
+    version is left for its own build. Only the readable records that belong to
+    *project_path* are cut, so saving in one project never deletes another
+    project's history.
+    """
+    prune_unreadable_runs(runs_dir=runs_dir, keep=limit, project_path=project_path)
+
+
 def save_run_for_history(
     record: RunRecord,
     *,
@@ -503,14 +514,15 @@ def save_run_for_history(
     if resolved_runs_dir is None:
         return None
     if not policy.enabled:
-        # Recording is off, but retention still applies to records already on disk.
-        prune_runs(resolved_runs_dir, limit=policy.limit)
+        # Recording is off, but retention still applies to this project's
+        # records already on disk.
+        _apply_history_limit(resolved_runs_dir, limit=policy.limit, project_path=record.project_path)
         return None
     try:
         stored = save_run(record, runs_dir=resolved_runs_dir)
     except OSError:
         return None
-    prune_runs(resolved_runs_dir, limit=policy.limit)
+    _apply_history_limit(resolved_runs_dir, limit=policy.limit, project_path=stored.project_path)
     return stored
 
 

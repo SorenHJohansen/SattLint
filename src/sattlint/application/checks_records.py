@@ -20,7 +20,7 @@ from ..runs import (
     RunRecord,
     RunTargetRecord,
     get_runs_dir_or_none,
-    prune_runs,
+    prune_unreadable_runs,
     save_run,
 )
 from ..utils.casefolding import identifier_key
@@ -232,12 +232,12 @@ def persist_run_result(
     if not _run_history_enabled(cfg):
         # Recording is off, but retention still applies: otherwise turning the
         # history off silently stops pruning the records already on disk.
-        prune_runs(runs_dir, limit=_run_history_limit(cfg))
+        prune_unreadable_runs(runs_dir=runs_dir, keep=_run_history_limit(cfg), project_path=project_path)
         return None
     record = build_run_record(result, cfg, started_at=started_at, project_path=project_path)
     try:
         stored = save_run(record, runs_dir=runs_dir)
     except OSError:
         return None
-    prune_runs(runs_dir, limit=_run_history_limit(cfg))
+    prune_unreadable_runs(runs_dir=runs_dir, keep=_run_history_limit(cfg), project_path=stored.project_path)
     return stored

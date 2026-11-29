@@ -950,3 +950,64 @@ def test_save_run_for_history_prunes_and_respects_a_disabled_policy(tmp_path: Pa
 
     assert skipped is None
     assert [summary.run_id for summary in list_runs(runs_dir=tmp_path)] == [second.run_id]
+
+
+def test_save_run_for_history_applies_the_limit_per_project(tmp_path: Path) -> None:
+    def _record(run_id: str, project_path: str) -> RunRecord:
+        return RunRecord(
+            run_id=run_id,
+            started_at="2026-01-01T00:00:00Z",
+            finished_at="2026-01-01T00:00:01Z",
+            project_tag="RootProgram",
+            project_path=project_path,
+        )
+
+    policy = RunHistoryPolicy(enabled=True, limit=1)
+    old_a = save_run_for_history(
+        _record("20260101T000000000000Z-a1", "/work/a.slproj"), policy=policy, runs_dir=tmp_path
+    )
+    kept_b = save_run_for_history(
+        _record("20260102T000000000000Z-b1", "/work/b.slproj"), policy=policy, runs_dir=tmp_path
+    )
+    new_a = save_run_for_history(
+        _record("20260103T000000000000Z-a2", "/work/a.slproj"), policy=policy, runs_dir=tmp_path
+    )
+
+    assert old_a is not None
+    assert kept_b is not None
+    assert new_a is not None
+    assert {summary.run_id for summary in list_runs(runs_dir=tmp_path)} == {new_a.run_id, kept_b.run_id}
+
+    # Recording off still applies the limit, and still only to this project.
+    disabled = RunHistoryPolicy(enabled=False, limit=1)
+    assert (
+        save_run_for_history(
+            _record("20260104T000000000000Z-a3", "/work/a.slproj"),
+            policy=disabled,
+            runs_dir=tmp_path,
+        )
+        is None
+    )
+    assert {summary.run_id for summary in list_runs(runs_dir=tmp_path)} == {new_a.run_id, kept_b.run_id}
+
+
+def test_save_run_for_history_still_cleans_unreadable_records_globally(tmp_path: Path) -> None:
+    kept_b = _save_project_run(tmp_path, "20260101T000000000000Z-b1", "/work/b.slproj")
+    broken = tmp_path / "0000broken.json"
+    broken.write_text("not json", encoding="utf-8")
+
+    stored = save_run_for_history(
+        RunRecord(
+            run_id="20260102T000000000000Z-a1",
+            started_at="2026-01-01T00:00:00Z",
+            finished_at="2026-01-01T00:00:01Z",
+            project_tag="RootProgram",
+            project_path="/work/a.slproj",
+        ),
+        policy=RunHistoryPolicy(enabled=True, limit=5),
+        runs_dir=tmp_path,
+    )
+
+    assert stored is not None
+    assert not broken.exists()
+    assert {summary.run_id for summary in list_runs(runs_dir=tmp_path)} == {stored.run_id, kept_b.run_id}
