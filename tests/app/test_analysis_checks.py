@@ -1061,7 +1061,9 @@ def test_collect_run_checks_result_does_not_prune_when_save_fails(monkeypatch: p
 
     monkeypatch.setattr(checks_records, "get_runs_dir_or_none", lambda: tmp_path / "runs")
     monkeypatch.setattr(checks_records, "save_run", fail_save)
-    monkeypatch.setattr(checks_records, "prune_runs", lambda *_args, **_kwargs: pytest.fail("must not prune"))
+    monkeypatch.setattr(
+        checks_records, "prune_unreadable_runs", lambda *_args, **_kwargs: pytest.fail("must not prune")
+    )
 
     result = checks_application.collect_run_checks_result(
         cast(ConfigDict, DEFAULT_CONFIG.copy() | {"analyzed_programs_and_libraries": ["Demo"]}),
@@ -1400,7 +1402,7 @@ def test_per_target_analyzer_raise_is_reported_as_analyzer_failure() -> None:
 
 def test_failed_analyzer_still_saves_the_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(checks_records, "get_runs_dir_or_none", lambda: tmp_path / "runs")
-    monkeypatch.setattr(checks_records, "prune_runs", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(checks_records, "prune_unreadable_runs", lambda *_args, **_kwargs: None)
 
     def _explode(_context: AnalysisContext):
         raise RuntimeError("boom")
