@@ -53,24 +53,24 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-11-29-wave5",
-        "085440a84d7900e776368b797742527fb7898adda0d88e6194cb392c0bb42f45",
+        "2026-11-29-mapping-request",
+        "cff204c7f5ea6c603cc8a309f7031ba879e0a722c8a70a84f3d8271215bff84c",
     ),
     "comment-code": (
         "2026-11-29-wave4b",
         "4b18147b5e2a52d864eac05f57dca84b8f24f096ba90b3fcf04e1e872aef95cd",
     ),
     "cyclomatic-complexity": (
-        "2026-11-29-wave4b",
-        "b1db89f539beb7715c14ea54674a6127ca578de3f8e92ae4c75219e80ba547d4",
+        "2026-11-29-mapping-request",
+        "875add5295f83bf496306ad9354121bb30d732e91cb66caedde81956c4645cb3",
     ),
     "dataflow": (
-        "2026-11-29-guard-sites",
-        "1ace5e1e8618ccce3b4e6028ca5d6230fc8e03c643a87f786802961d1a9f31bd",
+        "2026-11-29-mapping-request",
+        "6e02e3f9b30ff95fcde253429abf6bfad061aeee110b02b11c3223c411e97a17",
     ),
     "datatype-fields": (
-        "2026-11-29-wave4b",
-        "11aad12e277df6ac792b15c0e296c6f2f2704b76f2ec9fd1a9690e554643dbcc",
+        "2026-11-29-mapping-request",
+        "ee74c1b09ce281eeb4361b3025c7ebba73f7eebbff00cd4b31625ac3e1c95438",
     ),
     "icf": (
         "2026-11-29-wave6-icf-budget",
@@ -81,36 +81,36 @@ PINS: dict[str, tuple[str, str]] = {
         "95f9e5901277f9cbde3c0398a829e47491e82ae049b504eb1ac72cad6b2be0b3",
     ),
     "module-layout": (
-        "2026-11-29-wave4b",
-        "2a4d4ed5d1e1b817dc4ece4b96d28398e42918f589e8d6002d8f5bacaec1d682",
+        "2026-11-29-mapping-request",
+        "b694943953ffbed8f0a0991e968b23ec08a879f4edf786bcb6578d1ef39b7f06",
     ),
     "moduletype-usage": (
-        "2026-11-29-wave4b",
-        "daf6f04922c8a4e64ae1fc1398a338ef9389ff4b8fc9761213000d681e25ad24",
+        "2026-11-29-mapping-request",
+        "035de3e234d5758dbac37118fb7f3bbc0af4dfe12255052c1d15a8224c36555a",
     ),
     "picture-display-paths": (
         "2026-11-25-stable-string-pass",
         "9b4d396a8c9da6b718f13ca1f643ec75f1f336a1ce0d252e0c2971ec0b97ba1c",
     ),
     "same-cycle": (
-        "2026-11-29-guard-sites",
-        "fea298d4d6a51890ad0b6246b0b169b780feec4a93fc9a22456ee71a8472777d",
+        "2026-11-29-mapping-request",
+        "1c4d3a511c4ded948b906bf4153bf5cbc19a2b3ad2cc0d3693278806a2a8fa71",
     ),
     "sfc": (
-        "2026-11-29-wave4b",
-        "10dce14f350f33da504b4868b04ebec593c74e8cfebf6af2799146e28045b793",
+        "2026-11-29-mapping-request",
+        "6bc4dde2f7bccd43ff3f044c612fc2c83428856f44d3bb34e065bd13d0416668",
     ),
     "string-capacity": (
-        "2026-11-29-wave4b",
-        "07ee729e38d4927831d3dc493c69b9ea65a34195b3cf321d097fa304ec1913d4",
+        "2026-11-29-mapping-request",
+        "60aab530e00e31c7a687e0a4b7945945b3271f2efd8d39342649cc3486a3f1a5",
     ),
     "string-style": (
-        "2026-11-29-wave4b",
-        "07ee729e38d4927831d3dc493c69b9ea65a34195b3cf321d097fa304ec1913d4",
+        "2026-11-29-mapping-request",
+        "60aab530e00e31c7a687e0a4b7945945b3271f2efd8d39342649cc3486a3f1a5",
     ),
     "variables": (
-        "2026-11-29-latch-frontier",
-        "449959e644066e876da74daeef80949c2686d6ff9d87826be46a29b7bb9f41e3",
+        "2026-11-29-mapping-request",
+        "47c4f453319a267100edf006386bf3d26c7925be3dc146a19e6e1af574b915d9",
     ),
 }
 
