@@ -32,6 +32,7 @@ from ...config.types import ConfigDict
 from ...models.project_graph import ProjectGraph, merge_project_basepicture, program_identity
 from ...project.support import configured_icf_files
 from ...reporting.icf_report import ICFEntry, ICFValidationIssue
+from ...resolution.moduletype_index import build_moduletype_index
 from ...utils.casefolding import identifier_equal, identifier_key
 from ..framework import AnalysisContext, Issue, ProgramAstBatchLoader, ProgramAstLoader, SimpleReport
 from . import parse_icf_file, validate_icf_entries_against_program
@@ -83,12 +84,18 @@ def _issue_data(issue: ICFValidationIssue, program_name: str) -> dict[str, Any]:
 
 
 def _moduletype_index_for(graph: ProjectGraph) -> dict[str, list[ModuleTypeDef]] | None:
-    index: dict[str, list[ModuleTypeDef]] = {}
-    for bp in graph.ast_by_name.values():
-        for mt in cast(list[ModuleTypeDef] | None, getattr(bp, "moduletype_defs", None)) or []:
-            key = identifier_key(mt.name)
-            index.setdefault(key, []).append(mt)
-    return index
+    """Every module type declared by a picture in the graph.
+
+    The per-program ICF pass receives a graph whose pictures are the source of
+    truth, so the candidate set walks those pictures rather than the graph's
+    flat definition map.
+    """
+    return build_moduletype_index(
+        None,
+        graph,
+        candidates=(moduletype for picture in graph.ast_by_name.values() for moduletype in picture.moduletype_defs),
+        dedupe_artifacts=False,
+    )
 
 
 @dataclass(frozen=True)
