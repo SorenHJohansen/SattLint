@@ -52,15 +52,18 @@ def test_version_two_project_loads_and_carries_the_typed_table(tmp_path: Path) -
     )
 
 
-def test_version_one_project_names_the_required_table_and_its_values(tmp_path: Path) -> None:
+def test_version_one_project_loads_with_a_warning_and_standard_values(tmp_path: Path) -> None:
     path = tmp_path / SLPROJ_FILENAME
     _write(path, version=1, table="")
 
-    with pytest.raises(
-        ValueError,
-        match=r"version 1.*\[string_capacities\].*identstring = 15.*tagstring = 30.*string = 40.*linestring = 80.*maxstring = 140",
-    ):
-        load_project(path)
+    project = load_project(path)
+
+    assert project.data["slproj_version"] == 1
+    assert project.data["string_capacities"] == STANDARD_STRING_CAPACITIES.as_dict()
+    warning = next(warning for warning in project.warnings if "version 1" in warning)
+    assert "identstring = 15" in warning
+    assert "maxstring = 140" in warning
+    assert "sattlint project migrate" in warning
 
 
 def test_missing_table_is_a_load_error(tmp_path: Path) -> None:

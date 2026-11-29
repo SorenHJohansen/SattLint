@@ -10,6 +10,7 @@ from typing import cast
 import pytest
 import tomli_w
 
+from sattlint.config.string_capacities import STANDARD_STRING_CAPACITIES
 from sattlint.config.types import ConfigDict
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.project.io import (
@@ -209,8 +210,9 @@ def test_load_project_missing_and_bad_version(tmp_path: Path) -> None:
         load_project(tmp_path / "missing" / SLPROJ_FILENAME)
     path = tmp_path / SLPROJ_FILENAME
     path.write_text("slproj_version = 1\n")
-    with pytest.raises(ValueError, match=r"Unsupported .slproj version 1.*\[string_capacities\]"):
-        load_project(path)
+    version_one = load_project(path)
+    assert version_one.data["slproj_version"] == 1
+    assert version_one.data["string_capacities"] == STANDARD_STRING_CAPACITIES.as_dict()
     path.write_text("slproj_version = 0\n")
     with pytest.raises(ValueError, match=r"Unsupported .slproj version"):
         load_project(path)

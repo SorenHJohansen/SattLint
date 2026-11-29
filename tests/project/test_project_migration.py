@@ -12,7 +12,14 @@ from sattlint.config.string_capacities import (
     STRING_CAPACITY_KEYS,
     StringCapacitiesDict,
 )
-from sattlint.project.io import SLPROJ_FILENAME, SLPROJ_VERSION, init_project, load_project, save_project
+from sattlint.project.io import (
+    SLPROJ_FILENAME,
+    SLPROJ_VERSION,
+    init_project,
+    load_project,
+    migrate_project,
+    save_project,
+)
 
 PROJECT_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "projects"
 
@@ -49,21 +56,128 @@ def _table(**overrides: str) -> str:
     return f"[string_capacities]\n{rows}\n"
 
 
-def test_version_one_project_is_rejected_and_names_the_required_table(tmp_path: Path) -> None:
+def test_version_one_project_is_read_with_a_warning_and_standard_capacities(tmp_path: Path) -> None:
     path = tmp_path / SLPROJ_FILENAME
     original = _version_one_project()
     path.write_text(original, encoding="utf-8")
 
-    with pytest.raises(ValueError) as excinfo:
+    project = load_project(path)
+
+    assert project.data["slproj_version"] == 1
+    assert project.data["analyzed_programs_and_libraries"] == ["pHByWeight"]
+    assert project.data["string_capacities"] == STANDARD_STRING_CAPACITIES.as_dict()
+    assert any("version 1" in warning and "[string_capacities]" in warning for warning in project.warnings)
+    assert any("sattlint project migrate" in warning for warning in project.warnings)
+    # Reading a version 1 file never rewrites it.
+    assert path.read_text(encoding="utf-8") == original
+
+
+def test_version_one_project_with_a_valid_table_is_read_with_a_warning(tmp_path: Path) -> None:
+    path = tmp_path / SLPROJ_FILENAME
+    path.write_text(f"{_version_one_project()}\n{_table(identstring='12')}", encoding="utf-8")
+
+    project = load_project(path)
+
+    assert project.data["string_capacities"]["identstring"] == 12
+    assert any("used as written" in warning for warning in project.warnings)
+
+
+def test_version_one_project_with_a_broken_table_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / SLPROJ_FILENAME
+    path.write_text(f"{_version_one_project()}\n{_table(identstring='0')}", encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"Invalid \[string_capacities\] value for 'identstring'.*positive integer"):
         load_project(path)
 
-    message = str(excinfo.value)
-    assert "version 1" in message
-    assert "[string_capacities]" in message
-    for key, value in STANDARD_STRING_CAPACITIES.as_dict().items():
-        assert f"{key} = {value}" in message
-    # Rejecting is not migrating: the file is left exactly as it was.
+
+def test_version_one_project_with_an_unknown_capacity_key_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / SLPROJ_FILENAME
+    path.write_text(f"{_version_one_project()}\n{_table()}\nbytes = 3\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"Unknown \[string_capacities\] key 'bytes'"):
+        load_project(path)
+
+
+def test_migrate_upgrades_a_version_one_project_and_keeps_a_backup(tmp_path: Path) -> None:
+    path = tmp_path / SLPROJ_FILENAME
+    original = _version_one_project().replace("\n[analysis]", '\ncustom_notes = "keep me"\n[analysis]')
+    path.write_text(original, encoding="utf-8")
+
+    migration = migrate_project(path)
+
+    assert migration.changed is True
+    assert migration.from_version == 1
+    assert migration.to_version == SLPROJ_VERSION
+    assert migration.backup_path is not None
+    assert migration.backup_path.read_text(encoding="utf-8") == original
+    migrated = load_project(path)
+    assert migrated.data["slproj_version"] == SLPROJ_VERSION
+    assert migrated.data["string_capacities"] == STANDARD_STRING_CAPACITIES.as_dict()
+    assert migrated.data["analyzed_programs_and_libraries"] == ["pHByWeight"]
+    with path.open("rb") as fh:
+        written = tomllib.load(fh)
+    assert written["custom_notes"] == "keep me"
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_migrate_keeps_a_version_one_capacity_table(tmp_path: Path) -> None:
+    path = tmp_path / SLPROJ_FILENAME
+    path.write_text(f"{_version_one_project()}\n{_table(identstring='12', maxstring='120')}", encoding="utf-8")
+
+    migration = migrate_project(path)
+
+    assert migration.changed is True
+    assert load_project(path).data["string_capacities"] == {
+        "identstring": 12,
+        "tagstring": 30,
+        "string": 40,
+        "linestring": 80,
+        "maxstring": 120,
+    }
+
+
+def test_migrate_is_idempotent_and_leaves_a_version_two_file_untouched(tmp_path: Path) -> None:
+    path = tmp_path / SLPROJ_FILENAME
+    init_project(path)
+    before = path.read_bytes()
+
+    migration = migrate_project(path)
+
+    assert migration.changed is False
+    assert migration.from_version == SLPROJ_VERSION
+    assert migration.to_version == SLPROJ_VERSION
+    assert migration.backup_path is None
+    assert path.read_bytes() == before
+    assert not list(tmp_path.glob("*.v1.bak"))
+
+
+def test_migrate_without_a_backup_writes_only_the_project(tmp_path: Path) -> None:
+    path = tmp_path / SLPROJ_FILENAME
+    path.write_text(_version_one_project(), encoding="utf-8")
+
+    migration = migrate_project(path, backup=False)
+
+    assert migration.changed is True
+    assert migration.backup_path is None
+    assert not list(tmp_path.glob("*.v1.bak"))
+    assert load_project(path).data["slproj_version"] == SLPROJ_VERSION
+
+
+def test_migrate_refuses_a_broken_capacity_table_without_touching_the_file(tmp_path: Path) -> None:
+    path = tmp_path / SLPROJ_FILENAME
+    original = f"{_version_one_project()}\n{_table(string='0')}"
+    path.write_text(original, encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"Invalid \[string_capacities\] value for 'string'.*positive integer"):
+        migrate_project(path)
+
     assert path.read_text(encoding="utf-8") == original
+    assert not list(tmp_path.glob("*.v1.bak"))
+
+
+def test_migrate_reports_a_missing_file(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        migrate_project(tmp_path / "absent.slproj")
 
 
 def test_migrated_version_one_project_keeps_its_settings(tmp_path: Path) -> None:

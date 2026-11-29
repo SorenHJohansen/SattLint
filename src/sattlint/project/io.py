@@ -14,7 +14,11 @@ from typing import Any, cast
 
 import tomli_w
 
-from ..config.string_capacities import validate_string_capacities
+from ..config.string_capacities import (
+    STANDARD_STRING_CAPACITIES,
+    StringCapacities,
+    validate_string_capacities,
+)
 from ..config.types import ConfigMode, ConfigObjectMap
 from ..utils.casefolding import identifier_key
 from .models import (
@@ -190,13 +194,18 @@ def _type_error(key: str, expected: str, path: Path) -> ValueError:
 
 def _version_error(version: int, path: Path) -> ValueError:
     hint = _project_path_hint(path)
-    if version == 1:
-        return ValueError(
-            f"Unsupported .slproj version 1 in {hint}; version 2 requires a top-level [string_capacities] "
-            "table with identstring = 15, tagstring = 30, string = 40, linestring = 80, maxstring = 140 "
-            "(or the project's own positive values)."
-        )
-    return ValueError(f"Unsupported .slproj version {version} in {hint}; this tool supports version {SLPROJ_VERSION}.")
+    return ValueError(
+        f"Unsupported .slproj version {version} in {hint}; this tool reads version 1 with a warning and "
+        f"writes version {SLPROJ_VERSION}."
+    )
+
+
+def _missing_capacities_error(path: Path) -> ValueError:
+    return ValueError(
+        f"Missing required [string_capacities] table in {_project_path_hint(path)}. "
+        "Declare identstring, tagstring, string, linestring, and maxstring as positive integers "
+        "(standard values: 15, 30, 40, 80, 140)."
+    )
 
 
 def _string_list(key: str, value: object, path: Path) -> list[str]:
@@ -206,6 +215,39 @@ def _string_list(key: str, value: object, path: Path) -> list[str]:
     if not all(isinstance(item, str) for item in items):
         raise _type_error(key, "a list of strings", path)
     return [cast(str, item) for item in items]
+
+
+def _project_capacities(
+    raw: Mapping[str, object],
+    *,
+    version: int,
+    path: Path,
+    warnings: list[str],
+) -> StringCapacities:
+    """The project's capacity table, with standard values filled for version 1.
+
+    A version 2 file states the table; a version 1 file predates it and is read
+    with a warning so an existing project keeps working. An explicit table in
+    either version is validated strictly, so a value that conflicts with the
+    required shape still refuses the file.
+    """
+    hint = _project_path_hint(path)
+    if "string_capacities" in raw:
+        capacities = validate_string_capacities(raw["string_capacities"], location=hint)
+        if version == 1:
+            warnings.append(
+                f"Project file {hint} uses .slproj version 1. Its [string_capacities] table is used as written. "
+                f"Run 'sattlint project migrate' to upgrade the file to version {SLPROJ_VERSION}."
+            )
+        return capacities
+    if version == SLPROJ_VERSION:
+        raise _missing_capacities_error(path)
+    warnings.append(
+        f"Project file {hint} uses .slproj version 1 and has no [string_capacities] table. "
+        "Using the standard values: identstring = 15, tagstring = 30, string = 40, linestring = 80, "
+        "maxstring = 140. Run 'sattlint project migrate' to write them into the file."
+    )
+    return STANDARD_STRING_CAPACITIES
 
 
 def _validate_project_data(raw: Mapping[str, object], path: Path) -> tuple[ProjectDict, tuple[str, ...]]:
@@ -227,16 +269,10 @@ def _validate_project_data(raw: Mapping[str, object], path: Path) -> tuple[Proje
     version = data["slproj_version"]
     if isinstance(version, bool) or not isinstance(version, int):
         raise _type_error("slproj_version", "an integer", path)
-    if version != SLPROJ_VERSION:
+    if version not in (1, SLPROJ_VERSION):
         raise _version_error(version, path)
 
-    if "string_capacities" not in raw:
-        raise ValueError(
-            f"Missing required [string_capacities] table in {_project_path_hint(path)}. "
-            "Declare identstring, tagstring, string, linestring, and maxstring as positive integers "
-            "(standard values: 15, 30, 40, 80, 140)."
-        )
-    capacities = validate_string_capacities(raw["string_capacities"], location=_project_path_hint(path))
+    capacities = _project_capacities(raw, version=version, path=path, warnings=warnings)
     data["string_capacities"] = capacities.as_dict()
 
     data["analyzed_programs_and_libraries"] = _string_list(
@@ -288,6 +324,21 @@ def _validate_project_data(raw: Mapping[str, object], path: Path) -> tuple[Proje
     return cast(ProjectDict, data), tuple(warnings)
 
 
+def _write_atomic(path: Path, payload: bytes) -> None:
+    """Replace *path* with *payload* without ever exposing a partial file."""
+    temp_path = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    try:
+        with temp_path.open("wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(temp_path, path)
+    except OSError:
+        with suppress(OSError):
+            temp_path.unlink()
+        raise
+
+
 def save_project(path: Path, data: ProjectDict) -> None:
     """Write a ProjectDict to a .slproj TOML file."""
     path = path.resolve()
@@ -297,17 +348,58 @@ def save_project(path: Path, data: ProjectDict) -> None:
         serializable[key] = _normalize(value)
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
-    try:
-        with temp_path.open("wb") as fh:
-            tomli_w.dump(serializable, fh)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(temp_path, path)
-    except OSError:
-        with suppress(OSError):
-            temp_path.unlink()
-        raise
+    _write_atomic(path, tomli_w.dumps(serializable).encode("utf-8"))
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectMigration:
+    """The outcome of upgrading one project file to the current version."""
+
+    path: Path
+    changed: bool
+    from_version: int
+    to_version: int
+    backup_path: Path | None = None
+
+
+def migrate_project(path: Path, *, backup: bool = True) -> ProjectMigration:
+    """Upgrade a version 1 .slproj file to the current version in place.
+
+    The file is validated before anything is written, so a version 1 file whose
+    explicit capacities conflict with the required shape is refused instead of
+    upgraded, and its settings stay untouched. Unknown top-level keys are
+    preserved. A current-version file is never rewritten, which makes the
+    command idempotent. The upgrade copies the original bytes to ``.v1.bak``
+    and replaces the file atomically.
+    """
+    path = path.resolve()
+    if not path.exists():
+        raise FileNotFoundError(f"Project file not found: {path}")
+    if path.is_dir():
+        raise ValueError(f"Project path is a directory, not a .slproj file: {path}")
+
+    original = path.read_bytes()
+    raw = cast(Mapping[str, object], tomllib.loads(original.decode("utf-8")))
+    data, _warnings = _validate_project_data(raw, path)
+    version = data["slproj_version"]
+    if version == SLPROJ_VERSION:
+        return ProjectMigration(path=path, changed=False, from_version=version, to_version=version)
+
+    document: dict[str, object] = dict(raw)
+    document["slproj_version"] = SLPROJ_VERSION
+    document["string_capacities"] = dict(data["string_capacities"])
+    backup_path: Path | None = None
+    if backup:
+        backup_path = path.with_name(f"{path.name}.v1.bak")
+        _write_atomic(backup_path, original)
+    _write_atomic(path, tomli_w.dumps(document).encode("utf-8"))
+    return ProjectMigration(
+        path=path,
+        changed=True,
+        from_version=version,
+        to_version=SLPROJ_VERSION,
+        backup_path=backup_path,
+    )
 
 
 def _normalize(value: object) -> object:
@@ -372,10 +464,12 @@ __all__ = [
     "SLPROJ_VERSION",
     "ProjectAmbiguousError",
     "ProjectDiscovery",
+    "ProjectMigration",
     "discover_project",
     "discover_project_result",
     "init_project",
     "load_project",
+    "migrate_project",
     "save_project",
     "select_project_in_directory",
 ]

@@ -473,6 +473,16 @@ class ProjectInitPayload(TypedDict):
     mode_reason: str
 
 
+class ProjectMigratePayload(TypedDict):
+    schema_version: int
+    command: str
+    project: str
+    changed: bool
+    from_version: int
+    to_version: int
+    backup: str | None
+
+
 def _project_target_payload(target: ProjectTarget) -> _ProjectTargetPayload:
     return {
         "name": target.name,
@@ -616,6 +626,40 @@ def command_project_init(args: argparse.Namespace) -> int:
         payload=payload,
         text_lines=[f"Created project: {project.path}", f"Mode: {inference.mode} ({inference.reason})"],
     )
+    return 0
+
+
+def command_project_migrate(args: argparse.Namespace) -> int:
+    """Upgrade a version 1 project file to the current version in place."""
+    from ..project.io import migrate_project  # noqa: PLC0415
+
+    options = _output_options(args)
+    project = _resolve_project(args.project, emit_warnings=False)
+    _drain_quiet_warnings(options)
+    try:
+        migration = migrate_project(project.path)
+    except FileNotFoundError as exc:
+        raise CliError(str(exc), code="project_not_found", exit_code=2) from exc
+    except (OSError, ValueError) as exc:
+        raise CliError(f"Could not migrate project: {exc}", code="project_invalid", exit_code=2) from exc
+    payload: ProjectMigratePayload = {
+        "schema_version": SCHEMA_VERSION,
+        "command": "project migrate",
+        "project": str(migration.path),
+        "changed": migration.changed,
+        "from_version": migration.from_version,
+        "to_version": migration.to_version,
+        "backup": None if migration.backup_path is None else str(migration.backup_path),
+    }
+    if migration.changed:
+        lines = [
+            f"Migrated project: {migration.path}",
+            f"Version: {migration.from_version} -> {migration.to_version}",
+            f"Backup:  {migration.backup_path if migration.backup_path is not None else '(none)'}",
+        ]
+    else:
+        lines = [f"Project is already version {migration.to_version}: {migration.path}"]
+    _emit_document(options, payload=payload, text_lines=lines)
     return 0
 
 
@@ -2136,6 +2180,7 @@ __all__ = [
     "command_findings",
     "command_project_check",
     "command_project_init",
+    "command_project_migrate",
     "command_project_show",
     "command_project_targets",
     "command_runs_list",
