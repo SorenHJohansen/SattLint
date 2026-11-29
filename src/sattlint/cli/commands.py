@@ -671,7 +671,7 @@ def command_project_migrate(args: argparse.Namespace) -> int:
 
 
 def command_analyzers_list(args: argparse.Namespace) -> int:
-    from ..analyzers.catalog import get_default_analyzer_catalog  # noqa: PLC0415
+    from ..analyzers.registry import get_default_analyzer_catalog  # noqa: PLC0415
 
     catalog = get_default_analyzer_catalog()
     analyzers: list[AnalyzerInfo] = [metadata.to_dict() for metadata in catalog.analyzers]
@@ -704,7 +704,7 @@ def _resolve_analyzer_keys(requested: tuple[str, ...]) -> list[str]:
     The command line wins; the project's ``analyzers`` list is the fallback. A
     run with neither is an error that names every selectable analyzer.
     """
-    from ..analyzers.catalog import (  # noqa: PLC0415
+    from ..analyzers.registry import (  # noqa: PLC0415
         canonicalize_analyzer_keys,
         get_selectable_analyzer_keys,
     )
@@ -1740,7 +1740,7 @@ def _group_label(key: str, group_by: str) -> str:
     if group_by == "kind":
         return kind_human_label(key)
     if group_by == "analyzer":
-        from ..analyzers.catalog import get_default_analyzer_catalog  # noqa: PLC0415
+        from ..analyzers.registry import get_default_analyzer_catalog  # noqa: PLC0415
 
         catalog = get_default_analyzer_catalog()
         for metadata in catalog.analyzers:

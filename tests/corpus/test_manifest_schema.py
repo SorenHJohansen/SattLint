@@ -16,7 +16,7 @@ from typing import cast
 
 import pytest
 
-from sattlint.analyzers.dispatch import get_registry_analyzer_spec
+from sattlint.analyzers.registry import get_registry_analyzer_spec
 
 CORPUS_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "corpus"
 MANIFEST_DIR = CORPUS_DIR / "manifests"

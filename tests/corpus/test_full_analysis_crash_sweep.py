@@ -11,9 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from sattlint.analyzers.dispatch import get_cli_dispatch_analyzers, run_registry_analyzer
 from sattlint.analyzers.framework import build_analysis_context
-from sattlint.analyzers.registry import get_selectable_analyzer_keys, get_selectable_analyzers
+from sattlint.analyzers.registry import (
+    get_cli_dispatch_analyzers,
+    get_selectable_analyzer_keys,
+    get_selectable_analyzers,
+    run_registry_analyzer,
+)
 from tests.helpers.project_loading import load_target_project
 
 FIXTURE_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "sample_sattline_files"

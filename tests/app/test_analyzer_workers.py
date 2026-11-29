@@ -8,7 +8,7 @@ from typing import Any, cast
 
 import pytest
 
-from sattlint.analyzers import dispatch as analysis_dispatch_module
+from sattlint.analyzers import registry as analysis_dispatch_module
 from sattlint.analyzers.framework import AnalysisContext, AnalyzerSpec, Issue
 from sattlint.application import analyzer_workers
 from sattlint.config import DEFAULT_CONFIG

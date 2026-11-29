@@ -17,7 +17,7 @@ from typing import Any, cast
 from sattlint.parser_api import BasePicture
 
 from .. import config as config_module
-from ..analyzers import dispatch as analysis_dispatch_module
+from ..analyzers import registry as analysis_dispatch_module
 from ..analyzers.framework import AnalyzerSpec
 from ..cache import AnalysisReportCache, compute_analysis_report_cache_key, get_cache_dir_or_none
 from ..config.types import ConfigDict

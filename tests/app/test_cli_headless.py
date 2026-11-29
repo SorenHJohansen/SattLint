@@ -16,7 +16,7 @@ import pytest
 from sattline_parser.models.ast_model import BasePicture
 
 from sattlint import cache as cache_module
-from sattlint.analyzers.catalog import get_selectable_analyzers
+from sattlint.analyzers.registry import get_selectable_analyzers
 from sattlint.application import checks as checks_module
 from sattlint.application import checks_records
 from sattlint.application.checks import (

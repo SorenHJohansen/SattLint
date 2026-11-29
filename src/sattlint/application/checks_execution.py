@@ -11,8 +11,7 @@ from typing import Any, cast
 
 from sattlint.parser_api import BasePicture
 
-from ..analyzers import catalog as analysis_catalog_module
-from ..analyzers import dispatch as analysis_dispatch_module
+from ..analyzers import registry as analyzer_registry_module
 from ..analyzers.framework import (
     AnalysisSharedArtifacts,
     AnalyzerSpec,
@@ -85,7 +84,7 @@ class TargetRunOutcome:
 
 
 def get_enabled_analyzers() -> list[Any]:
-    return cast(list[Any], analysis_catalog_module.get_selectable_analyzers())
+    return cast(list[Any], analyzer_registry_module.get_selectable_analyzers())
 
 
 def _analyzer_failure_message(name: str, exc: Exception, *, debug: bool) -> str:
@@ -126,7 +125,7 @@ def run_per_run_analyzer(
             program_ast_loader=project_loading_module.load_program_ast,
             program_ast_batch_loader=project_loading_module.load_program_asts,
         )
-        report = analysis_dispatch_module.run_registry_analyzer(spec, context)
+        report = analyzer_registry_module.run_registry_analyzer(spec, context)
     except Exception as exc:  # noqa: BLE001 - a per-run failure should not abort the run
         return ChecksAnalyzerResult(
             key=spec.key,

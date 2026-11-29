@@ -100,12 +100,10 @@ def _module_level_private_module_aliases(module: ast.Module) -> list[str]:
 
 
 _BANNED_ANALYZER_BOUNDARY_PREFIXES = (
-    "analyzers.registry",
     "analyzers._registry_dispatch",
     "analyzers.registry._registry_dispatch",
     "analyzers.registry._registry_specs",
     "analyzers.registry._registry_spec_templates",
-    "sattlint.analyzers.registry",
     "sattlint.analyzers._registry_dispatch",
     "sattlint.analyzers.registry._registry_dispatch",
     "sattlint.analyzers.registry._registry_specs",
@@ -123,7 +121,7 @@ def _imports_banned_analyzer_boundary(module: ast.Module) -> bool:
             ):
                 return True
             if imported_module in {"analyzers", "sattlint.analyzers"} and any(
-                alias.name in {"registry", "_registry_dispatch"} for alias in node.names
+                alias.name == "_registry_dispatch" for alias in node.names
             ):
                 return True
         if isinstance(node, ast.Import):
@@ -169,7 +167,7 @@ def test_analyzer_modules_do_not_mix_absolute_and_relative_package_imports() -> 
     assert mixed_import_modules == []
 
 
-def test_non_analyzer_layers_use_top_level_analysis_facades_for_registry_access() -> None:
+def test_non_analyzer_layers_reach_the_registry_only_through_its_public_package() -> None:
     project_dir = ANALYZER_DIR.parent
     direct_registry_importers: list[str] = []
 

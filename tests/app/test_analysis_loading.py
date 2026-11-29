@@ -9,7 +9,7 @@ from typing import (
 import pytest
 from sattline_parser.project import ProjectLoadError
 
-from sattlint.analyzers import catalog as analysis_catalog_module
+from sattlint.analyzers import registry as analyzer_registry_module
 from sattlint.application import (
     checks_execution,
 )
@@ -38,11 +38,11 @@ def test_app_analysis_wrappers_delegate_to_underlying_helpers(monkeypatch: pytes
         lambda target, warnings: [f"{target}:{len(warnings)}"],
     )
     monkeypatch.setattr(
-        project_application, "_iter_loaded_projects", lambda *_args, **_kwargs: iter([("TargetA", "bp", "g")])
+        project_application, "iter_loaded_projects", lambda *_args, **_kwargs: iter([("TargetA", "bp", "g")])
     )
-    monkeypatch.setattr(project_application, "_source_paths_for_current_target", lambda *_args: {Path("TargetA.s")})
-    monkeypatch.setattr(project_application, "_target_is_library", lambda *_args: True)
-    monkeypatch.setattr(analysis_catalog_module, "get_selectable_analyzers", lambda: ["variables"])
+    monkeypatch.setattr(project_application, "source_paths_for_current_target", lambda *_args: {Path("TargetA.s")})
+    monkeypatch.setattr(project_application, "target_is_library", lambda *_args: True)
+    monkeypatch.setattr(analyzer_registry_module, "get_selectable_analyzers", lambda: ["variables"])
 
     assert project_application._target_validation_warnings("TargetA", ["a", "b"]) == ["TargetA:2"]
     assert list(project_application.iter_loaded_projects(cast(ConfigDict, {}))) == [("TargetA", "bp", "g")]

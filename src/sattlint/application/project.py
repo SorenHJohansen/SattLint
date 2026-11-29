@@ -34,12 +34,11 @@ LoadedProject = tuple[str, BasePicture, ProjectGraph]
 
 
 def _get_analyzed_targets(cfg: ConfigDict) -> list[str]:
+    """The configured targets, after case-insensitive de-duplication."""
     return support_module.get_analyzed_targets(cfg)
 
 
-def get_analyzed_targets(cfg: ConfigDict) -> list[str]:
-    """The configured targets, after case-insensitive de-duplication."""
-    return _get_analyzed_targets(cfg)
+get_analyzed_targets = _get_analyzed_targets
 
 
 def _require_analyzed_targets(cfg: ConfigDict) -> list[str]:
@@ -54,8 +53,7 @@ def _cache_key_for_target(cfg: ConfigDict, target_name: str) -> str:
     )
 
 
-def cache_key_for_target(cfg: ConfigDict, target_name: str) -> str:
-    return _cache_key_for_target(cfg, target_name)
+cache_key_for_target = _cache_key_for_target
 
 
 def _target_validation_warnings(target_name: str, warnings: list[str]) -> list[str]:
@@ -81,8 +79,7 @@ def _source_paths_for_current_target(project_bp: BasePicture, graph: ProjectGrap
     )
 
 
-def source_paths_for_current_target(project_bp: BasePicture, graph: ProjectGraph) -> set[Path]:
-    return _source_paths_for_current_target(project_bp, graph)
+source_paths_for_current_target = _source_paths_for_current_target
 
 
 def _target_is_library(cfg: ConfigDict, project_bp: BasePicture, graph: ProjectGraph) -> bool:
@@ -95,8 +92,7 @@ def _target_is_library(cfg: ConfigDict, project_bp: BasePicture, graph: ProjectG
     )
 
 
-def target_is_library(cfg: ConfigDict, project_bp: BasePicture, graph: ProjectGraph) -> bool:
-    return _target_is_library(cfg, project_bp, graph)
+target_is_library = _target_is_library
 
 
 def _iter_loaded_projects(
@@ -120,25 +116,7 @@ def _iter_loaded_projects(
     )
 
 
-def iter_loaded_projects(
-    cfg: ConfigDict,
-    *,
-    refresh_ast: bool = False,
-    require_analyzed_targets_fn: Callable[[ConfigDict], list[str]] = _require_analyzed_targets,
-    load_project_fn: Callable[..., tuple[BasePicture, ProjectGraph]] | None = None,
-    failure_sink: Callable[[str, LoadFailureDetail], None] | None = None,
-    emit_output_fn: Callable[..., None] | None = None,
-    progress_fn: ProgressCallback | None = None,
-) -> Iterator[LoadedProject]:
-    return _iter_loaded_projects(
-        cfg,
-        refresh_ast=refresh_ast,
-        require_analyzed_targets_fn=require_analyzed_targets_fn,
-        load_project_fn=load_project_fn,
-        failure_sink=failure_sink,
-        emit_output_fn=emit_output_fn,
-        progress_fn=progress_fn,
-    )
+iter_loaded_projects = _iter_loaded_projects
 
 
 def load_project(

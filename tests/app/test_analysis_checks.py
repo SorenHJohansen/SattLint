@@ -17,7 +17,7 @@ from sattline_parser.models.ast_model import (
 )
 
 from sattlint import console as console_module
-from sattlint.analyzers import catalog as analysis_catalog_module
+from sattlint.analyzers import registry as analyzer_registry_module
 from sattlint.analyzers.framework import AnalysisContext, Issue, SimpleReport
 from sattlint.application import (
     checks as checks_application,
@@ -1054,7 +1054,7 @@ def test_disabling_the_report_cache_leaves_the_parsed_graph_cached(monkeypatch: 
 
 
 def test_collect_run_checks_result_does_not_prune_when_save_fails(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    spec = analysis_catalog_module.get_selectable_analyzers()[0]
+    spec = analyzer_registry_module.get_selectable_analyzers()[0]
 
     def fail_save(*_args: object, **_kwargs: object):
         raise OSError("disk full")

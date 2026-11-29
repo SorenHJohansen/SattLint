@@ -23,14 +23,14 @@ from typing import Any
 
 import pytest
 
-from sattlint.analyzers.dispatch import (
-    get_registry_analyzer_spec,
-    run_registry_analyzer,
-)
 from sattlint.analyzers.framework import (
     AnalysisContext,
     AnalysisSharedArtifacts,
     build_analysis_context,
+)
+from sattlint.analyzers.registry import (
+    get_registry_analyzer_spec,
+    run_registry_analyzer,
 )
 from sattlint.models._variable_issues import VariableIssueBase
 from tests.helpers.project_loading import load_target_project

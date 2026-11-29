@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
-from ..analyzers.catalog import AnalyzerMetadataDict
+from ..analyzers.registry import AnalyzerMetadataDict
 
 if TYPE_CHECKING:
     from ..application.findings import Severity

@@ -22,7 +22,7 @@ from typing import cast
 
 from sattlint.parser_api import BasePicture
 
-from ..analyzers import dispatch as analysis_dispatch_module
+from ..analyzers import registry as analysis_dispatch_module
 from ..analyzers.framework import AnalysisContext, AnalyzerSpec
 from ..analyzers.shared.instance_paths import rewrite_typedef_paths
 from ..cache import AnalysisReportCache

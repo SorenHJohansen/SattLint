@@ -8,7 +8,7 @@ import textwrap
 
 import pytest
 
-from sattlint.analyzers import dispatch as dispatch_module
+from sattlint.analyzers import registry as dispatch_module
 from sattlint.analyzers import registry as registry_module
 
 

@@ -29,7 +29,7 @@ _SEVERITY_ORDER: tuple[Severity, ...] = ("error", "warning", "info")
 
 def analyzer_default_severity(analyzer_key: str) -> Severity:
     """The delivery default for an analyzer, or ``warning`` outside the catalog."""
-    from ..analyzers.catalog import get_default_analyzer_catalog  # noqa: PLC0415
+    from ..analyzers.registry import get_default_analyzer_catalog  # noqa: PLC0415
 
     for metadata in get_default_analyzer_catalog().analyzers:
         if metadata.spec.key == analyzer_key:
@@ -280,7 +280,7 @@ def validate_module_filters(modules: Iterable[str], findings: Iterable[FlatFindi
 
 
 def filter_findings(findings: Iterable[FlatFinding], filters: FindingFilters) -> list[FlatFinding]:
-    from ..analyzers.catalog import canonicalize_analyzer_keys  # noqa: PLC0415
+    from ..analyzers.registry import canonicalize_analyzer_keys  # noqa: PLC0415
 
     targets = {identifier_key(value) for value in filters.targets}
     analyzers = set(canonicalize_analyzer_keys(list(filters.analyzers)))

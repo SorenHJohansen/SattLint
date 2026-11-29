@@ -17,9 +17,9 @@ from sattline_parser.models.ast_model import (
     SingleModule,
 )
 
-from sattlint.analyzers.catalog import get_selectable_analyzer_keys, get_selectable_analyzers
 from sattlint.analyzers.framework import AnalysisContext
 from sattlint.analyzers.moduletype_usage import analyze_moduletype_usage
+from sattlint.analyzers.registry import get_selectable_analyzer_keys, get_selectable_analyzers
 from sattlint.application.findings import extract_report_findings, kind_human_label
 from sattlint.config import DEFAULT_CONFIG, ConfigDict
 from sattlint.models.load_diagnostics import LoadDiagnostics
