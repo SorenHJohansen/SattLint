@@ -13,7 +13,6 @@ from typing import Any, ClassVar, Protocol
 from sattlint.parser_api import (
     BasePicture,
     FrameModule,
-    ModuleTypeDef,
     ModuleTypeInstance,
     ParameterMapping,
     SingleModule,
@@ -40,6 +39,7 @@ from ...reporting.variables_report import (
 )
 from ...resolution import AmbiguousRecordError, CanonicalSymbolTable, TypeGraph
 from ...resolution.context_builder import ContextBuilder
+from ...resolution.moduletype_index import build_moduletype_index
 from ...resolution.scope import ScopeContext
 from ...utils.casefolding import identifier_key
 from ..framework import (
@@ -101,15 +101,17 @@ def _collect_module_vars_for_artifacts(module: object, any_var_index: dict[str, 
 
 
 def _build_variable_analysis_artifacts(base_picture: BasePicture) -> VariableAnalysisArtifacts:
-    typedef_index: dict[str, list[ModuleTypeDef]] = {}
     dependency_library_display_names: dict[str, str] = {}
 
     root_origin_lib = getattr(base_picture, "origin_lib", None)
     if root_origin_lib:
         dependency_library_display_names[identifier_key(root_origin_lib)] = root_origin_lib
 
+    # The analyzed picture already carries the definitions the loader merged
+    # into it, so the index follows the picture and never the project graph.
+    typedef_index = build_moduletype_index(base_picture, None, include_graph=False, dedupe_artifacts=False)
+
     for moduletype in base_picture.moduletype_defs or []:
-        typedef_index.setdefault(identifier_key(moduletype.name), []).append(moduletype)
         if moduletype.origin_lib:
             dependency_library_display_names.setdefault(identifier_key(moduletype.origin_lib), moduletype.origin_lib)
 
