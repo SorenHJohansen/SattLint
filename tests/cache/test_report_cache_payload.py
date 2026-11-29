@@ -89,3 +89,23 @@ def test_a_cached_variable_report_restores_its_findings(tmp_path: Path) -> None:
     assert isinstance(restored_report, VariablesReport)
     assert [issue.kind for issue in restored_report.issues] == [issue.kind for issue in _report_with_evidence().issues]
     assert restored_report.accesses_by_definition_key == {}
+
+
+def test_a_cached_report_restores_bytes_a_text_mode_reader_would_swallow(tmp_path: Path) -> None:
+    """A stored report is bytes, not a text file.
+
+    A pickle can hold a ``0x1a`` byte and a carriage return, which a text-mode
+    reader treats as end of file or rewrites. The entry must still restore
+    exactly, or every warm run silently falls back to the full path.
+    """
+    report_cache = AnalysisReportCache(tmp_path)
+    key = cache_module.compute_analysis_report_cache_key("project", "variables")
+    manifest_file = tmp_path / "source.q"
+    manifest_file.write_text("program", encoding="utf-8")
+    report = {"text": "line\r\nend\x1a", "raw": b"\x1a\r\n"}
+
+    assert report_cache.save(key, report=report, files=[manifest_file]) is True
+
+    restored = cache_module._as_mapping(report_cache.load(key))
+    assert restored is not None
+    assert restored["report"] == report

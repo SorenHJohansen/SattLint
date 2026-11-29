@@ -89,8 +89,16 @@ MAX_CACHE_ENTRY_BYTES = 64 * 1024 * 1024
 #: open return instead of waiting, so a FIFO entry is refused by the
 #: regular-file check instead of blocking the process. ``O_NOFOLLOW`` is absent
 #: on Windows, where the reparse-point check refuses a link instead.
+#: ``O_BINARY`` keeps the Windows C runtime from translating newlines and from
+#: treating a ``0x1a`` byte inside a pickle as end of file: an entry is bytes on
+#: every platform, and a text-mode read would truncate a payload and turn it
+#: into a silent cache miss.
 _CACHE_ENTRY_FLAGS = (
-    os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+    os.O_RDONLY
+    | getattr(os, "O_BINARY", 0)
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_CLOEXEC", 0)
+    | getattr(os, "O_NONBLOCK", 0)
 )
 #: How many bytes of a manifest the startup prune reads to see its header.
 _MANIFEST_HEAD_BYTES = len(_MANIFEST_CACHE_MAGIC) + _SIGNATURE_HEX_LENGTH + 1
@@ -687,7 +695,7 @@ def _save_pickle_payload(path: Path, payload: object) -> None:
     temp_path = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
 
     try:
-        fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
         with os.fdopen(fd, "wb") as handle:
             handle.write(_PICKLE_CACHE_MAGIC)
             handle.write(signature)
@@ -731,7 +739,7 @@ def _save_manifest_payload(path: Path, manifest: CacheManifest, *, cache_key: st
     signature = hmac.new(key, body, hashlib.sha256).hexdigest().encode("ascii")
     temp_path = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     try:
-        fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
         with os.fdopen(fd, "wb") as handle:
             handle.write(_MANIFEST_CACHE_MAGIC)
             handle.write(signature)

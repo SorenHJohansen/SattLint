@@ -62,6 +62,20 @@ def _source(tmp_path: Path) -> Path:
     return source
 
 
+def test_a_cache_entry_is_read_byte_for_byte(tmp_path: Path) -> None:
+    """An entry is bytes, including the ones a text-mode reader would eat.
+
+    The Windows C runtime translates newlines and stops at ``0x1a`` unless the
+    descriptor is opened in binary mode. A pickle is full of such bytes, so a
+    text-mode read would truncate a present entry and report a silent miss.
+    """
+    entry = tmp_path / "entry.pickle"
+    content = cache_module._PICKLE_CACHE_MAGIC + b"\x1a\r\n\x00\xff\r"
+    entry.write_bytes(content)
+
+    assert cache_module._read_regular_entry(entry, read_limit=len(content)) == content
+
+
 def test_ast_cache_keeps_the_previous_manifest_when_the_payload_write_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
