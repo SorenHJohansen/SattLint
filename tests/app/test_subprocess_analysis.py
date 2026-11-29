@@ -7,8 +7,10 @@ parsed project graphs or analyzer indexes that produced it.
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -22,7 +24,11 @@ import pytest
 
 from sattlint.application import cancellation as cancellation_module
 from sattlint.application import subprocess_analysis as subprocess_analysis_module
-from sattlint.application.cancellation import AnalysisCancellation
+from sattlint.application.cancellation import (
+    AnalysisCancellation,
+    keep_child_with_parent,
+    process_group_spawn_kwargs,
+)
 from sattlint.application.checks_results import ChecksRunResult, TargetLoadFailure
 from sattlint.application.subprocess_analysis import run_checks_result_in_subprocess
 from sattlint.config.defaults import DEFAULT_CONFIG
@@ -610,3 +616,175 @@ def test_child_error_envelope_on_stderr_keeps_per_target_failures(
 
     assert result.total_failed_targets == 2
     assert [failure.target_name for failure in result.failures] == ["Bad", "Broken"]
+
+
+_PARENT_DEATH_SCRIPT = """
+import subprocess, sys, time
+from sattlint.application.cancellation import AnalysisCancellation, process_group_spawn_kwargs
+
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], **process_group_spawn_kwargs())
+AnalysisCancellation().attach(child)
+print(child.pid, flush=True)
+time.sleep(60)
+"""
+
+_PLAIN_SCRIPT = """
+import subprocess, sys, time
+
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+print(child.pid, flush=True)
+time.sleep(60)
+"""
+
+
+def _start_parent_with_child(script: str, tmp_path: Path) -> tuple[subprocess.Popen[str], int]:
+    """Start a stand-in parent and read the pid of the child it spawned."""
+    parent = subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdout=subprocess.PIPE,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert parent.stdout is not None
+    line = parent.stdout.readline()
+    parent.stdout.close()
+    reported = line.strip()
+    if not reported:
+        parent.kill()
+        parent.wait(timeout=5)
+        raise AssertionError("the parent did not report the pid of its child")
+    return parent, int(reported)
+
+
+def _windows_process_is_running(pid: int) -> bool:
+    win_dll = getattr(ctypes, "WinDLL", None)
+    if win_dll is None:
+        return False
+    kernel32 = win_dll("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        return False
+    try:
+        return kernel32.WaitForSingleObject(ctypes.c_void_p(handle), 0) != 0
+    finally:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+
+
+def _process_is_running(pid: int) -> bool:
+    """Whether ``pid`` still runs; a zombie counts as gone."""
+    if os.name == "nt":
+        return _windows_process_is_running(pid)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+    except OSError:
+        return True
+    return stat_text.rsplit(")", 1)[1].split()[0] != "Z"
+
+
+def _wait_until_stopped(pid: int, *, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not _process_is_running(pid):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _force_stop(pid: int) -> None:
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], check=False, capture_output=True)
+        return
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        return
+
+
+def _assert_child_stops_with_its_killed_parent(tmp_path: Path) -> None:
+    parent, child_pid = _start_parent_with_child(_PARENT_DEATH_SCRIPT, tmp_path)
+    try:
+        assert _process_is_running(child_pid)
+        parent.kill()  # SIGKILL: no atexit hook, no cancel request, no cleanup
+        parent.wait(timeout=5)
+        assert _wait_until_stopped(child_pid, timeout=5.0), "the analysis child outlived its killed parent"
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+            parent.wait(timeout=5)
+        _force_stop(child_pid)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX parent-death signal")
+def test_analysis_child_exits_when_its_parent_is_killed(tmp_path: Path) -> None:
+    _assert_child_stops_with_its_killed_parent(tmp_path)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows job objects")
+def test_analysis_child_exits_when_its_parent_is_killed_on_windows(tmp_path: Path) -> None:
+    _assert_child_stops_with_its_killed_parent(tmp_path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX parent-death signal")
+def test_without_the_lifetime_binding_a_killed_parent_leaves_the_child(tmp_path: Path) -> None:
+    """The control: the same kill must leave an unbound child running."""
+    parent, child_pid = _start_parent_with_child(_PLAIN_SCRIPT, tmp_path)
+    try:
+        parent.kill()
+        parent.wait(timeout=5)
+        time.sleep(0.5)
+        assert _process_is_running(child_pid)
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+            parent.wait(timeout=5)
+        _force_stop(child_pid)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX spawn options")
+def test_spawn_options_arm_the_parent_death_signal() -> None:
+    kwargs = process_group_spawn_kwargs()
+
+    assert kwargs.get("start_new_session") is True
+    assert callable(kwargs.get("preexec_fn"))
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX spawn options")
+def test_spawn_options_omit_the_hook_without_the_kernel_feature(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cancellation_module, "_prctl_fn", lambda: None)
+
+    assert process_group_spawn_kwargs() == {"start_new_session": True}
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX parent-death signal")
+def test_a_child_orphaned_before_arming_exits_instead_of_running() -> None:
+    """A parent that died in the fork window must not leave the child running."""
+    script = (
+        "import os\n"
+        "from sattlint.application.cancellation import _install_parent_death_signal\n"
+        "_install_parent_death_signal(os.getppid() + 1)\n"
+        "raise SystemExit(0)\n"
+    )
+
+    completed = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=False)
+
+    assert completed.returncode == 1
+    assert completed.stdout == ""
+
+
+def test_parent_lifetime_binding_accepts_a_finished_child() -> None:
+    process = subprocess.Popen([sys.executable, "-c", "pass"], text=True)
+    try:
+        keep_child_with_parent(process)
+        assert process.wait(timeout=10) == 0
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
