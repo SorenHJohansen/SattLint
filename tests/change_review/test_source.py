@@ -12,8 +12,10 @@ from pathlib import Path
 
 import pytest
 
-from sattlint.change_review.source import SourceTextProvider, source_key
-from sattlint.parser_api import source_text_for_parse
+from sattlint.change_review import source as source_module
+from sattlint.change_review.source import DISPLAY_DECODING_UNAVAILABLE, SourceTextProvider, source_key
+from sattlint.parser_api import is_compressed, load_source_text, source_text_for_parse, split_source_lines
+from tests.helpers.source_encoding import COMPRESSED_SOURCE, COMPRESSED_SOURCE_DECODED, encode_coded_stream
 
 pytestmark = pytest.mark.unit
 
@@ -30,49 +32,6 @@ _SOURCE = (
     "\r\n"
     "ENDDEF (*BasePicture*);\r\n"
 )
-
-_CODED_BLOCK_BYTES = 100
-_CODED_HEADER = b"\x80 3.1\r\n"
-_CODED_SYNC_BYTE = 0x01
-#: Bit 7 of a stored byte carries no information: the decoder masks it off. The
-#: writer uses it to keep a payload byte from being mistaken for a sync byte.
-_CODED_BIT7 = 0x80
-#: Padding past the final line terminator is dropped by the decoder. A space
-#: never decodes back to a CR, so padding cannot extend the payload.
-_CODED_PAD_CHARACTER = " "
-
-
-def _encode_coded_stream(text: str) -> bytes:
-    """Encode *text* as a byte-coded SattLine stream.
-
-    The stream layout is the parser's documented framing: a five-byte header
-    line, then 100-byte blocks terminated by CRLF, where each stored byte is the
-    plain byte XOR a running key. Characters above 0x7F do not survive the
-    encoding (the key mask drops bit 7), so coded fixtures stay ASCII.
-    """
-    lines = text.replace("\r\n", "\r").replace("\r", "\r\n")
-    if not lines.endswith("\r\n"):
-        lines += "\r\n"
-
-    payload = bytearray()
-    key_index = 0
-    for start in range(0, len(lines), _CODED_BLOCK_BYTES):
-        chunk = lines[start : start + _CODED_BLOCK_BYTES]
-        block = bytearray()
-        for character in chunk:
-            key = (7 * key_index + 8) % 128
-            stored = (ord(character) & 0x7F) ^ key
-            if stored == _CODED_SYNC_BYTE:
-                stored |= _CODED_BIT7
-            block.append(stored)
-            key_index += 1
-        block.extend(
-            (ord(_CODED_PAD_CHARACTER) & 0x7F) ^ ((7 * index + 8) % 128)
-            for index in range(key_index, key_index + (_CODED_BLOCK_BYTES - len(chunk)))
-        )
-        payload.extend(block)
-        payload.extend(b"\r\n")
-    return _CODED_HEADER + bytes(payload)
 
 
 def _coded_text() -> str:
@@ -91,7 +50,7 @@ def test_provider_reads_plain_windows_1252_text(tmp_path: Path):
 
 def test_provider_reads_byte_coded_source_as_the_parser_does(tmp_path: Path):
     source_path = tmp_path / "ProviderFixture.x"
-    source_path.write_bytes(_encode_coded_stream(_coded_text()))
+    source_path.write_bytes(encode_coded_stream(_coded_text()))
 
     provider = SourceTextProvider({source_key("ProviderFixture.x", None): source_path})
 
@@ -103,7 +62,7 @@ def test_provider_reads_byte_coded_source_as_the_parser_does(tmp_path: Path):
 
 def test_provider_keeps_offsets_aligned_with_the_parse_text(tmp_path: Path):
     source_path = tmp_path / "ProviderFixture.x"
-    source_path.write_bytes(_encode_coded_stream(_coded_text()))
+    source_path.write_bytes(encode_coded_stream(_coded_text()))
     parse_text = source_text_for_parse(source_path)
     start = parse_text.index("Value = 1;")
     end = start + len("Value = 1;")
@@ -183,3 +142,106 @@ def test_lines_keep_form_feed_inside_one_line(tmp_path: Path) -> None:
 
     assert provider.lines("Unit.s", 1, 1) == "a\x0cb"
     assert provider.lines("Unit.s", 2, 2) == "c"
+
+
+def test_empty_and_out_of_range_snippets_return_none(tmp_path: Path) -> None:
+    provider = _provider(tmp_path, "a\nb")
+
+    assert provider.snippet("Unit.s", None, 2) is None
+    assert provider.snippet("Unit.s", 0, None) is None
+    assert provider.snippet("Unit.s", 1, 1) is None
+    assert provider.snippet("Unit.s", 2, 1) is None
+    assert provider.snippet("Unit.s", -1, 1) is None
+    assert provider.snippet("Unit.s", 0, 10) is None
+
+
+def _compressed_provider(tmp_path: Path) -> tuple[Path, SourceTextProvider]:
+    path = tmp_path / "CompressedFixture.s"
+    path.write_bytes(COMPRESSED_SOURCE.encode("windows-1252"))
+    return path, SourceTextProvider({source_key("CompressedFixture.s", None): path})
+
+
+def test_compressed_fixture_decodes_with_the_same_line_count(tmp_path: Path) -> None:
+    path, provider = _compressed_provider(tmp_path)
+
+    parse_text = provider.text("CompressedFixture.s")
+    assert parse_text is not None
+    assert is_compressed(parse_text)
+    assert "#20" in parse_text
+    display_text = load_source_text(path)
+
+    assert len(split_source_lines(display_text)) == len(split_source_lines(parse_text))
+    assert display_text == COMPRESSED_SOURCE_DECODED
+    assert provider.line_count("CompressedFixture.s") == len(split_source_lines(parse_text))
+
+
+def test_lines_show_decoded_text_for_a_compressed_source(tmp_path: Path) -> None:
+    _path, provider = _compressed_provider(tmp_path)
+
+    assert provider.lines("CompressedFixture.s", 10, 10) == "   EQUATIONBLOCK B0 COORD 0.0, 0.0 OBJSIZE 1.0, 1.0 :"
+    assert provider.lines("CompressedFixture.s", 11, 11) == "      Value = 1;"
+    whole = provider.lines("CompressedFixture.s", 1, 13)
+    assert whole is not None
+    assert "#" not in whole
+
+
+def test_snippet_maps_a_compressed_span_onto_decoded_lines(tmp_path: Path) -> None:
+    _path, provider = _compressed_provider(tmp_path)
+    parse_text = provider.text("CompressedFixture.s")
+    assert parse_text is not None
+    start = parse_text.index("Value = 1;")
+    end = start + len("Value = 1;")
+
+    assert provider.snippet("CompressedFixture.s", start, end) == "      Value = 1;"
+
+
+def _two_line_decoder(_path: Path) -> str:
+    return "one\ntwo"
+
+
+def test_lines_show_stored_text_when_decoded_lines_disagree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(source_module, "load_source_text", _two_line_decoder)
+    _path, provider = _compressed_provider(tmp_path)
+
+    stored = provider.lines("CompressedFixture.s", 10, 10)
+
+    assert stored is not None
+    assert stored.startswith("   #20 B0")
+    assert stored.endswith(DISPLAY_DECODING_UNAVAILABLE)
+
+
+def test_snippet_marks_an_unmappable_decoded_span(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(source_module, "load_source_text", _two_line_decoder)
+    _path, provider = _compressed_provider(tmp_path)
+    parse_text = provider.text("CompressedFixture.s")
+    assert parse_text is not None
+    start = parse_text.index("Value = 1;")
+
+    snippet = provider.snippet("CompressedFixture.s", start, start + len("Value = 1;"))
+
+    assert snippet is not None
+    assert snippet.startswith("Value = 1;")
+    assert snippet.endswith(DISPLAY_DECODING_UNAVAILABLE)
+
+
+def test_lines_show_stored_text_when_decoding_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def _raise(_path: Path) -> str:
+        raise ValueError("malformed compressed source")
+
+    monkeypatch.setattr(source_module, "load_source_text", _raise)
+    _path, provider = _compressed_provider(tmp_path)
+
+    stored = provider.lines("CompressedFixture.s", 11, 11)
+
+    assert stored == f"      Value = 1;\n{DISPLAY_DECODING_UNAVAILABLE}"
+
+
+def test_plain_source_rendering_does_not_need_the_decoder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def _unexpected(_path: Path) -> str:
+        raise AssertionError("plain text must not be decoded twice")
+
+    monkeypatch.setattr(source_module, "load_source_text", _unexpected)
+    provider = _provider(tmp_path, "Value = 1;\nNext = 2;")
+
+    assert provider.lines("Unit.s", 1, 2) == "Value = 1;\nNext = 2;"
+    assert provider.snippet("Unit.s", 0, len("Value = 1;")) == "Value = 1;"

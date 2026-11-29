@@ -41,9 +41,15 @@ from sattlint.change_review import (
 )
 from sattlint.change_review._code_model import BlockModel, _iter_code_statements, build_code_model
 from sattlint.change_review.artifacts import write_review_artifacts
-from sattlint.change_review.review import ChangeReview, ReviewMetadata, ReviewSizeStats, _expand_block_start
+from sattlint.change_review.review import (
+    ChangeReview,
+    ReviewMetadata,
+    ReviewSizeStats,
+    _end_line_for_span,
+    _expand_block_start,
+)
 from sattlint.change_review.serialization.json_serializer import review_to_json
-from sattlint.change_review.source import SourceTextProvider
+from sattlint.change_review.source import SourceTextProvider, source_key
 from sattlint.core.semantic import build_snapshot_from_loaded_project
 from sattlint.models.project_graph import ProjectGraph
 from tests.helpers.change_review_support import (
@@ -613,3 +619,43 @@ def test_block_header_search_is_case_insensitive_and_prefers_the_nearest_match()
     )
 
     assert _expand_block_start(_Provider({}), block) == 3
+
+
+def _span_provider(tmp_path: Path, text: str) -> SourceTextProvider:
+    path = tmp_path / "Span.s"
+    path.write_bytes(text.encode("windows-1252"))
+    return SourceTextProvider({source_key("Span.s", None): path})
+
+
+def test_end_line_for_span_counts_crlf_lf_and_lone_cr(tmp_path: Path) -> None:
+    provider = _span_provider(tmp_path, "a\r\nb\rc\nd")
+
+    assert _end_line_for_span(provider, "Span.s", 1, 0, 1) == 1
+    assert _end_line_for_span(provider, "Span.s", 1, 0, 4) == 2
+    assert _end_line_for_span(provider, "Span.s", 2, 3, 6) == 3
+    assert _end_line_for_span(provider, "Span.s", 3, 5, 8) == 4
+
+
+def test_end_line_for_span_returns_none_or_the_span_line_on_missing_input(tmp_path: Path) -> None:
+    provider = _span_provider(tmp_path, "a\r\nb")
+
+    assert _end_line_for_span(provider, "Span.s", None, 0, 1) is None
+    assert _end_line_for_span(provider, "Span.s", 4, None, 1) == 4
+    assert _end_line_for_span(provider, "Span.s", 4, 1, None) == 4
+    assert _end_line_for_span(provider, "Span.s", 4, 1, 1) == 4
+    assert _end_line_for_span(provider, "Span.s", 4, 0, 500) == 4
+
+
+def test_lone_cr_block_excerpt_keeps_every_line(tmp_path: Path) -> None:
+    source = "   EQUATIONBLOCK Main COORD 0.0, 0.0 OBJSIZE 1.0, 1.0 :\r      X = 1;\r      Y = 2;\r   ENDEQUATIONBLOCK;"
+    provider = _span_provider(tmp_path, source)
+    first = source.index("X = 1;")
+    last = source.index("Y = 2;") + len("Y = 2;")
+
+    end_line = _end_line_for_span(provider, "Span.s", 2, first, last)
+    excerpt = provider.lines("Span.s", 1, end_line if end_line is not None else 1)
+
+    assert end_line == 3
+    assert excerpt is not None
+    assert "X = 1;" in excerpt
+    assert "Y = 2;" in excerpt

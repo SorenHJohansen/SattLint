@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from ..core._semantic_snapshot import SymbolDefinition
+from ..parser_api import split_source_lines
 from ..utils.casefolding import identifier_equal, identifier_key
 from ._code_model import BlockModel
 from .facts import BlockContext, RelevanceResult, SymbolFact
@@ -97,7 +98,12 @@ def _end_line_for_span(
     text = provider.text(file_name, library=library)
     if text is None or start < 0 or end > len(text):
         return span_line
-    return span_line + text[start:end].count("\n")
+    # The parser ends a line at CRLF, LF, or a lone CR, so counting only LF
+    # collapses a CR-delimited block onto its first line.
+    span_text = text[start:end]
+    if not span_text:
+        return span_line
+    return span_line + len(split_source_lines(span_text)) - 1
 
 
 _HEADER_PATTERN = re.compile(r"(EQUATIONBLOCK|SEQUENCE)\s+(\S+)", re.IGNORECASE)

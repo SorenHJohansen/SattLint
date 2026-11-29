@@ -12,8 +12,7 @@ from sattlint.parser_api import (
     ModuleTypeDef,
     ModuleTypeInstance,
     SingleModule,
-    is_compressed,
-    preprocess_sl_text,
+    load_source_text,
 )
 
 from ..analyzers.framework import AnalysisContext, Issue
@@ -27,10 +26,15 @@ _COMMENT_PREVIEW_MAX_LEN = 120
 
 
 def _read_source_text(path: Path) -> str:
-    text = path.read_text(encoding="utf-8", errors="replace")
-    if is_compressed(text):
-        text, _meta = preprocess_sl_text(text)
-    return text
+    """Return the file's decoded plain text, the same text the grammar reads.
+
+    SattLine sources reach disk as byte-coded streams, marker-compressed text,
+    or Windows-1252 text. Reading the bytes as UTF-8 leaves a coded or cp1252
+    file as mojibake, and leaves a compressed file full of ``#`` markers, so the
+    comment scanner sees no comment blocks at all. The parser's reader handles
+    all three flavors and keeps one line per source line.
+    """
+    return load_source_text(path)
 
 
 def _comment_preview(text: str, max_len: int = _COMMENT_PREVIEW_MAX_LEN) -> str:
