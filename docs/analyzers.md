@@ -310,6 +310,18 @@ Checks SFC sequences (step diagrams). It reports:
 
 The analyzer works from the parsed SFC structure, not from formatted text.
 
+A transition that forks back to the step it belongs to is reported even when
+that fork is the canonical way to loop the step. The fork re-enters a step that
+is already active, so its ENTER and EXIT code can run again in the same scan
+and the step never advances to the rest of the sequence. The finding marks a
+loop that the step diagram cannot distinguish from an accidental re-entry, so
+it stays a finding for a deliberate loop as well.
+
+The dataflow analyzer reads the same shape as a legitimate loop and treats the
+step's ACTIVE code as continuous from one iteration to the next. That is a
+value-flow question, not a statement about whether the fork is intended, so the
+two checks do not contradict each other.
+
 ## Commented-out code
 
 Key: `comment-code`
@@ -383,6 +395,12 @@ Follows variable values through the code step by step. It reports:
   marker;
 - a non-State variable written from several sites that can run in the same
   scan.
+
+A fork that targets the step it belongs to is a legitimate loop for this
+analyzer. It marks that step's ACTIVE code as continuous, so a value written in
+one iteration and read in the next is treated as reaching the read rather than
+going stale. The SFC analyzer reports the same fork separately because it
+re-enters an already active step; the two checks answer different questions.
 
 ## Analyzer independence
 

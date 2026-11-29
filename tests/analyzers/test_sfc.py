@@ -479,6 +479,10 @@ def test_step_that_forks_back_to_itself_is_reported() -> None:
 
 
 def test_transition_that_forks_back_to_its_own_step_is_reported() -> None:
+    # The canonical owning-step loop. It is reported on purpose: the fork
+    # re-enters an active step, so its ENTER and EXIT code can run again in the
+    # same scan. Dataflow models the same fork as a continuous loop, which is a
+    # separate value-flow question.
     bp = BasePicture(
         header=_hdr("Root"),
         modulecode=ModuleCode(
@@ -718,6 +722,8 @@ ENDDEF (*BasePicture*);
 
 
 def test_transition_self_fork_is_reported_from_parsed_source() -> None:
+    # The parser accepts the owning-step fork and resolves its target, so the
+    # canonical loop reaches the collector through the normal source path.
     base_picture = parse_source_text(FORK_SELF_SOURCE)
 
     report = analyze_sfc(base_picture, selected_issue_kinds={"sfc_self_fork"})
