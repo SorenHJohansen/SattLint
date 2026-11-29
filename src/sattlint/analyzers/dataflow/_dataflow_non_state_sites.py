@@ -62,7 +62,7 @@ from ..shared.dependency_moduletype_usage import (
     dependency_write_site_accesses,
 )
 from ..shared.guard_constraints import GuardConstraint, extract_guard_constraints, guard_sets_are_exclusive
-from ..shared.instance_paths import collect_instance_paths
+from ..shared.instance_paths import typedefs_to_walk_from_root
 
 _READ = "read"
 _WRITE = "write"
@@ -228,14 +228,7 @@ def collect_non_state_multi_site_issues(self: Any) -> None:
     """Append ``dataflow.non_state_multi_site`` issues for write conflicts."""
     accesses: list[_SiteAccess] = []
     _walk_root_scope(self, accesses)
-    # A moduletype that the picture already invokes was walked through that
-    # instance. Walking its root definition again would key the same logical
-    # sites under a second ``TypeDef:`` spelling, and path rewriting later
-    # collapses both spellings onto the first invocation.
-    invoked_typedefs = set(collect_instance_paths(_typed_bp(self)))
-    for moduletype in self._iter_root_typedefs():
-        if identifier_key(moduletype.name) in invoked_typedefs:
-            continue
+    for moduletype in typedefs_to_walk_from_root(_typed_bp(self), self._iter_root_typedefs()):
         _walk_typedef(self, moduletype, accesses)
 
     for group in _group_site_accesses(accesses):
@@ -307,9 +300,14 @@ def _walk_root_scope(self: Any, accesses: list[_SiteAccess]) -> None:
 def _walk_typedef(self: Any, moduletype: ModuleTypeDef, accesses: list[_SiteAccess]) -> None:
     bp = _typed_bp(self)
     path = [bp.header.name, f"TypeDef:{moduletype.name}"]
-    context, _state = self._build_typedef_seed(moduletype, path)
-    _walk_module_code(self, moduletype.modulecode, context, path, accesses)
-    _walk_modules(self, moduletype.submodules or [], context, path, accesses)
+    typedef_key = identifier_key(moduletype.name)
+    self._active_typedefs.add(typedef_key)
+    try:
+        context, _state = self._build_typedef_seed(moduletype, path)
+        _walk_module_code(self, moduletype.modulecode, context, path, accesses)
+        _walk_modules(self, moduletype.submodules or [], context, path, accesses)
+    finally:
+        self._active_typedefs.discard(typedef_key)
 
 
 def _walk_modules(

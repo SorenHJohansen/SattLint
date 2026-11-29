@@ -10,6 +10,7 @@ from sattline_parser.models.ast_model import (
     CodeItem,
     DataType,
     Equation,
+    FrameModule,
     ModuleCode,
     ModuleHeader,
     ModuleTypeDef,
@@ -214,6 +215,54 @@ def _parallel_worker_typedef() -> ModuleTypeDef:
             equationblocks=[],
         ),
     )
+
+
+def _parallel_typedef(name: str, *, partner: str | None = None) -> ModuleTypeDef:
+    submodules: list[SingleModule | FrameModule | ModuleTypeInstance] = (
+        []
+        if partner is None
+        else [ModuleTypeInstance(header=_hdr(f"{partner}Instance"), moduletype_name=partner, parametermappings=[])]
+    )
+    return ModuleTypeDef(
+        name=name,
+        moduleparameters=[],
+        localvariables=[Variable(name="Shared", datatype=ScalarDatatype.INTEGER)],
+        submodules=submodules,
+        moduledef=None,
+        modulecode=ModuleCode(
+            sequences=[
+                _sequence(
+                    [
+                        SFCParallel(
+                            branches=[
+                                [_step("Left", [_assign("Shared", 1)])],
+                                [_step("Right", [_assign("Shared", 2)])],
+                            ]
+                        )
+                    ]
+                )
+            ],
+            equationblocks=[],
+        ),
+    )
+
+
+def test_same_cycle_walks_mutually_recursive_uninstantiated_typedefs() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        moduletype_defs=[
+            _parallel_typedef("Alpha", partner="Beta"),
+            _parallel_typedef("Beta", partner="Alpha"),
+        ],
+        submodules=[],
+        modulecode=ModuleCode(equationblocks=[], sequences=[]),
+    )
+
+    report = analyze_same_cycle(bp)
+
+    write_races = [issue for issue in report.issues if issue.kind == "sfc_parallel_write_race"]
+    assert len(write_races) == 2
+    assert len({tuple(issue.module_path or ()) for issue in write_races}) == 2
 
 
 def test_same_cycle_reports_a_parallel_once_when_the_typedef_is_invoked() -> None:

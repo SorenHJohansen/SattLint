@@ -34,7 +34,7 @@ from .shared.dependency_moduletype_usage import (
     dependency_mapping_accesses,
     dependency_parameter_usage,
 )
-from .shared.instance_paths import collect_instance_paths
+from .shared.instance_paths import typedefs_to_walk_from_root
 from .variables import VariablesAnalyzer
 from .variables._variables_picture_display_support import build_typedef_root_context
 
@@ -125,18 +125,18 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         self._walk_modules(self.bp.submodules or [], root_context, root_path)
 
         # A moduletype the picture invokes was already walked where it runs, so
-        # its own parallel nodes are recorded once. Walking the root definition
-        # again would report the same node a second time under a ``TypeDef:``
-        # path, which path rewriting then maps onto the same invocation.
-        invoked_typedefs = set(collect_instance_paths(self.bp))
-        for moduletype in self.bp.moduletype_defs or []:
-            if not self._is_from_root_origin(
+        # its own parallel nodes are recorded once. Types that only reference
+        # each other's bodies have no invocation; one member of each such group
+        # is walked from a synthetic root so the group is not skipped entirely.
+        root_typedefs = [
+            moduletype
+            for moduletype in self.bp.moduletype_defs or []
+            if self._is_from_root_origin(
                 getattr(moduletype, "origin_file", None),
                 getattr(moduletype, "origin_lib", None),
-            ):
-                continue
-            if identifier_key(moduletype.name) in invoked_typedefs:
-                continue
+            )
+        ]
+        for moduletype in typedefs_to_walk_from_root(self.bp, root_typedefs):
             path = [self.bp.header.name, f"TypeDef:{moduletype.name}"]
             context = build_typedef_root_context(self, moduletype, path)
             self._walk_root_typedef(moduletype, context, path)

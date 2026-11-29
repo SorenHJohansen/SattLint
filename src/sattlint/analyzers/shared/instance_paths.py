@@ -17,7 +17,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import fields, is_dataclass, replace
 from typing import Any, cast
 
-from sattlint.parser_api import BasePicture, ModuleTypeInstance
+from sattlint.parser_api import BasePicture, ModuleTypeDef, ModuleTypeInstance
 
 from ...models.project_graph import ProjectGraph
 from ...utils.casefolding import identifier_key
@@ -74,6 +74,71 @@ def collect_instance_paths(
             _walk_modules(getattr(bp, "submodules", None) or (), [bp_name], out)
             _walk_moduletype_defs(getattr(bp, "moduletype_defs", None) or (), [bp_name], out)
     return out
+
+
+def typedefs_to_walk_from_root(
+    base_picture: BasePicture,
+    moduletypes: Iterable[ModuleTypeDef],
+) -> list[ModuleTypeDef]:
+    """Module types whose definition still needs a walk from a synthetic root.
+
+    A type the picture reaches from its module tree, directly or through
+    another type it instantiates, is walked at that invocation, so its root
+    definition must not be walked again. A type named only inside an
+    uninstantiated type's body has no invocation anywhere. Walking one member
+    of such a group reaches the rest, so the group's lexicographically first
+    name is chosen and the members it reaches are skipped.
+
+    Duplicate names keep the first definition. The order is by language
+    identity key, so the choice does not depend on declaration order.
+    """
+    definitions: dict[str, ModuleTypeDef] = {}
+    for moduletype in moduletypes:
+        definitions.setdefault(identifier_key(moduletype.name), moduletype)
+    if not definitions:
+        return []
+
+    edges: dict[str, set[str]] = {key: set() for key in definitions}
+    invoked_from_tree: set[str] = set()
+    for name, paths in collect_instance_paths(base_picture).items():
+        for path in paths:
+            enclosing = _enclosing_typedef_key(path)
+            if enclosing is None:
+                if name in definitions:
+                    invoked_from_tree.add(name)
+                continue
+            if enclosing in edges:
+                edges[enclosing].add(name)
+
+    reachable = _reachable_keys(invoked_from_tree, edges)
+
+    ordered: list[ModuleTypeDef] = []
+    covered: set[str] = set()
+    for key in sorted(definitions):
+        if key in reachable or key in covered:
+            continue
+        ordered.append(definitions[key])
+        covered |= _reachable_keys({key}, edges)
+    return ordered
+
+
+def _enclosing_typedef_key(path: list[str]) -> str | None:
+    for segment in reversed(path[:-1]):
+        if segment.startswith(_TYPEDEF_PREFIX):
+            return identifier_key(segment.removeprefix(_TYPEDEF_PREFIX))
+    return None
+
+
+def _reachable_keys(start: Iterable[str], edges: Mapping[str, set[str]]) -> set[str]:
+    reached: set[str] = set()
+    pending = list(start)
+    while pending:
+        key = pending.pop()
+        if key in reached:
+            continue
+        reached.add(key)
+        pending.extend(edges.get(key, ()))
+    return reached
 
 
 def rewrite_typedef_paths[RecordT](
@@ -209,4 +274,5 @@ def _typedef_replacement(moduletype_name: str, index: Mapping[str, list[list[str
 __all__ = [
     "collect_instance_paths",
     "rewrite_typedef_paths",
+    "typedefs_to_walk_from_root",
 ]

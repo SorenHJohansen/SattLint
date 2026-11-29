@@ -9,6 +9,7 @@ from sattline_parser.models.ast_model import (
     FrameModule,
     ModuleCode,
     ModuleHeader,
+    ModuleTypeDef,
     ModuleTypeInstance,
     ScalarDatatype,
     Sequence,
@@ -145,6 +146,81 @@ def test_a_non_state_record_with_field_writes_reports_one_conflict() -> None:
     assert len(issues) == 1
     assert issues[0].data is not None
     assert issues[0].data["symbol"] == "Root.Shared.Left"
+
+
+def _writing_typedef(name: str, shared: str, *, partner: str | None = None) -> ModuleTypeDef:
+    submodules: list[SingleModule | FrameModule | ModuleTypeInstance] = (
+        []
+        if partner is None
+        else [ModuleTypeInstance(header=_hdr(f"{partner}Instance"), moduletype_name=partner, parametermappings=[])]
+    )
+    return ModuleTypeDef(
+        name=name,
+        moduleparameters=[],
+        localvariables=[Variable(name=shared, datatype=ScalarDatatype.INTEGER)],
+        submodules=submodules,
+        moduledef=None,
+        modulecode=ModuleCode(
+            equationblocks=[
+                _eq("One", [_assign(shared, 1)]),
+                _eq("Two", [_assign(shared, 2)]),
+            ],
+            sequences=[],
+        ),
+    )
+
+
+def _typedef_picture(
+    moduletypes: list[ModuleTypeDef],
+    *,
+    submodules: list[SingleModule | FrameModule | ModuleTypeInstance] | None = None,
+) -> BasePicture:
+    return BasePicture(
+        header=_hdr("Root"),
+        moduletype_defs=moduletypes,
+        localvariables=[],
+        submodules=submodules or [],
+        modulecode=ModuleCode(equationblocks=[], sequences=[]),
+    )
+
+
+def test_mutually_recursive_uninstantiated_typedefs_are_walked() -> None:
+    """Neither member has an invocation, so one root walk reaches both bodies."""
+    bp = _typedef_picture(
+        [
+            _writing_typedef("Alpha", "AlphaShared", partner="Beta"),
+            _writing_typedef("Beta", "BetaShared", partner="Alpha"),
+        ]
+    )
+
+    issues = _multi_site_issues(bp)
+
+    symbols = sorted(str(issue.data["symbol"]) for issue in issues if issue.data is not None)
+    assert len(symbols) == 2
+    assert any("AlphaShared" in symbol for symbol in symbols)
+    assert any("BetaShared" in symbol for symbol in symbols)
+
+
+def test_a_single_uninstantiated_typedef_keeps_its_finding() -> None:
+    bp = _typedef_picture([_writing_typedef("Solo", "SoloShared")])
+
+    issues = _multi_site_issues(bp)
+
+    assert len(issues) == 1
+    assert issues[0].data is not None
+    assert "SoloShared" in str(issues[0].data["symbol"])
+
+
+def test_an_invoked_typedef_is_walked_once_at_its_instance() -> None:
+    bp = _typedef_picture(
+        [_writing_typedef("Worker", "Shared")],
+        submodules=[ModuleTypeInstance(header=_hdr("WorkerInst"), moduletype_name="Worker", parametermappings=[])],
+    )
+
+    issues = _multi_site_issues(bp)
+
+    assert len(issues) == 1
+    assert issues[0].module_path == ["Root", "WorkerInst"]
 
 
 def test_frame_local_written_by_two_equations_reports_one_conflict() -> None:
