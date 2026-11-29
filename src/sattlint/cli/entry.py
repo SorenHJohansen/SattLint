@@ -312,12 +312,24 @@ def _build_runs_parser(subparsers: _SubParserAction) -> None:
     _add_project_arg(show)
     _add_output_args(show)
 
-    prune = runs_sub.add_parser("prune", help="Remove run records this build cannot read.")
+    prune = runs_sub.add_parser(
+        "prune",
+        help="Remove unreadable run records, and optionally old readable ones for one project.",
+    )
+    _add_project_arg(prune)
     prune.add_argument(
         "--keep",
         type=_non_negative_int,
         metavar="N",
-        help="Also delete readable runs older than the newest N. Without it, readable runs are never deleted.",
+        help=(
+            "Also delete readable runs in the selected project older than the newest N. Without it, readable "
+            "runs are never deleted."
+        ),
+    )
+    prune.add_argument(
+        "--all-projects",
+        action="store_true",
+        help="Apply --keep across every project instead of the selected one.",
     )
     _add_output_args(prune)
 

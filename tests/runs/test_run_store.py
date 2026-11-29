@@ -834,13 +834,81 @@ def test_prune_unreadable_runs_drops_older_readable_records_only_with_keep(tmp_p
             runs_dir=tmp_path,
         )
 
-    report = prune_unreadable_runs(runs_dir=tmp_path, keep=1)
+    report = prune_unreadable_runs(runs_dir=tmp_path, keep=1, all_projects=True)
 
     assert report.removed == 2
     assert report.unreadable == 0
     assert report.over_limit == 2
     assert report.kept == 1
     assert [summary.run_id for summary in list_runs(runs_dir=tmp_path)] == [run_ids[-1]]
+
+
+def _save_project_run(runs_dir: Path, run_id: str, project_path: str) -> RunRecord:
+    return save_run(
+        RunRecord(
+            run_id=run_id,
+            started_at="2026-01-01T00:00:00Z",
+            finished_at="2026-01-01T00:00:01Z",
+            project_tag="RootProgram",
+            project_path=project_path,
+        ),
+        runs_dir=runs_dir,
+    )
+
+
+def test_prune_unreadable_runs_scopes_keep_to_one_project(tmp_path: Path) -> None:
+    old_a = _save_project_run(tmp_path, "20260101T000000000000Z-a1", "/work/a.slproj")
+    old_b = _save_project_run(tmp_path, "20260102T000000000000Z-b1", "/work/b.slproj")
+    new_a = _save_project_run(tmp_path, "20260103T000000000000Z-a2", "/work/a.slproj")
+    new_b = _save_project_run(tmp_path, "20260104T000000000000Z-b2", "/work/b.slproj")
+
+    report = prune_unreadable_runs(runs_dir=tmp_path, keep=1, project_path="/work/a.slproj")
+
+    assert report.removed == 1
+    assert report.over_limit == 1
+    assert report.kept == 1
+    assert report.removed_run_ids == (old_a.run_id,)
+    assert {summary.run_id for summary in list_runs(runs_dir=tmp_path)} == {new_a.run_id, old_b.run_id, new_b.run_id}
+
+
+def test_prune_unreadable_runs_all_projects_cuts_every_project(tmp_path: Path) -> None:
+    old_a = _save_project_run(tmp_path, "20260101T000000000000Z-a1", "/work/a.slproj")
+    old_b = _save_project_run(tmp_path, "20260102T000000000000Z-b1", "/work/b.slproj")
+    new_a = _save_project_run(tmp_path, "20260103T000000000000Z-a2", "/work/a.slproj")
+    new_b = _save_project_run(tmp_path, "20260104T000000000000Z-b2", "/work/b.slproj")
+
+    report = prune_unreadable_runs(runs_dir=tmp_path, keep=1, all_projects=True)
+
+    assert report.over_limit == 3
+    assert report.kept == 1
+    assert set(report.removed_run_ids) == {old_a.run_id, new_a.run_id, old_b.run_id}
+    assert [summary.run_id for summary in list_runs(runs_dir=tmp_path)] == [new_b.run_id]
+
+
+def test_prune_unreadable_runs_needs_a_scope_before_cutting_readable_records(tmp_path: Path) -> None:
+    first = _save_project_run(tmp_path, "20260101T000000000000Z-a1", "/work/a.slproj")
+    second = _save_project_run(tmp_path, "20260102T000000000000Z-a2", "/work/a.slproj")
+
+    report = prune_unreadable_runs(runs_dir=tmp_path, keep=0)
+
+    assert report.over_limit == 0
+    assert report.kept == 2
+    assert {summary.run_id for summary in list_runs(runs_dir=tmp_path)} == {first.run_id, second.run_id}
+
+
+def test_prune_unreadable_runs_still_removes_unreadable_records_inside_a_scope(tmp_path: Path) -> None:
+    kept_a = _save_project_run(tmp_path, "20260101T000000000000Z-a1", "/work/a.slproj")
+    kept_b = _save_project_run(tmp_path, "20260102T000000000000Z-b1", "/work/b.slproj")
+    (tmp_path / "0000unknown.json").write_text(
+        json.dumps({"schema_version": 999, "run_id": "0000unknown"}), encoding="utf-8"
+    )
+
+    report = prune_unreadable_runs(runs_dir=tmp_path, keep=1, project_path="/work/a.slproj")
+
+    assert report.unreadable == 1
+    assert report.over_limit == 0
+    assert report.removed_run_ids == ("0000unknown",)
+    assert {summary.run_id for summary in list_runs(runs_dir=tmp_path)} == {kept_a.run_id, kept_b.run_id}
 
 
 def test_run_history_policy_reads_the_merged_config() -> None:

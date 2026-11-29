@@ -379,25 +379,41 @@ class PruneReport:
     removed_run_ids: tuple[str, ...] = ()
 
 
-def prune_unreadable_runs(*, runs_dir: Path | None = None, keep: int | None = None) -> PruneReport:
+def _same_project_path(left: str, right: str) -> bool:
+    return os.path.normcase(left) == os.path.normcase(right)
+
+
+def prune_unreadable_runs(
+    *,
+    runs_dir: Path | None = None,
+    keep: int | None = None,
+    project_path: str | None = None,
+    all_projects: bool = False,
+) -> PruneReport:
     """Remove run records this build cannot load, and optionally old readable ones.
 
-    Without *keep* only unreadable records are removed: a readable run is
-    deleted only when the caller explicitly asks to keep a bounded number of
-    the newest. A negative *keep* disables that cut; zero removes every
-    readable run.
+    Unreadable records are always removed: no project can claim them, and a
+    record a newer build wrote must not block cleanup. A readable run is deleted
+    only when the caller asks to keep a bounded number of the newest. That cut
+    is scoped to *project_path* unless *all_projects* is set, so pruning one
+    project's history never deletes another project's runs. Without a project
+    scope and without *all_projects*, readable runs are left alone.
+
+    A negative *keep* disables the cut; zero removes every readable run in the
+    scope.
     """
     resolved_runs_dir = get_runs_dir() if runs_dir is None else runs_dir
     if not resolved_runs_dir.exists():
         return PruneReport()
 
     paths = sorted(resolved_runs_dir.glob(f"*{_RUN_JSON_SUFFIX}"), key=lambda path: path.name, reverse=True)
-    readable: list[str] = []
+    readable: list[tuple[str, str]] = []
     unreadable: list[str] = []
     for path in paths:
         run_id = path.name[: -len(_RUN_JSON_SUFFIX)]
-        if isinstance(_read_run_file(path, run_id), RunRecord):
-            readable.append(run_id)
+        record = _read_run_file(path, run_id)
+        if isinstance(record, RunRecord):
+            readable.append((run_id, record.project_path))
         else:
             unreadable.append(run_id)
 
@@ -408,9 +424,16 @@ def prune_unreadable_runs(*, runs_dir: Path | None = None, keep: int | None = No
             removed_ids.append(run_id)
             unreadable_removed += 1
 
+    scoped_readable = (
+        readable
+        if all_projects or project_path is None
+        else [
+            (run_id, record_path) for run_id, record_path in readable if _same_project_path(record_path, project_path)
+        ]
+    )
     over_limit_removed = 0
-    if keep is not None and keep >= 0:
-        for run_id in readable[keep:]:
+    if keep is not None and keep >= 0 and (all_projects or project_path is not None):
+        for run_id, _record_path in scoped_readable[keep:]:
             if _remove_run_files(resolved_runs_dir, run_id):
                 removed_ids.append(run_id)
                 over_limit_removed += 1
@@ -420,7 +443,7 @@ def prune_unreadable_runs(*, runs_dir: Path | None = None, keep: int | None = No
         removed=len(removed_ids),
         unreadable=unreadable_removed,
         over_limit=over_limit_removed,
-        kept=len(readable) - over_limit_removed,
+        kept=len(scoped_readable) - over_limit_removed,
         removed_run_ids=tuple(removed_ids),
     )
 

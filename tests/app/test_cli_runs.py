@@ -413,8 +413,10 @@ def test_runs_prune_removes_only_unreadable_records_until_keep_is_given(
     tmp_path: Path,
 ) -> None:
     runs_dir = tmp_path / "cache" / "runs"
-    first = save_run(_record(run_id="20200101T000000000000Z-aaa"))
-    second = save_run(_record(run_id="20200102T000000000000Z-bbb"))
+    project = _write_project(tmp_path / "project")
+    scope = _project_scope(project)
+    first = save_run(_record(run_id="20200101T000000000000Z-aaa", project=scope))
+    second = save_run(_record(run_id="20200102T000000000000Z-bbb", project=scope))
     (runs_dir / "20990101T000000000000Z-new.json").write_text(
         json.dumps({"schema_version": 999, "run_id": "20990101T000000000000Z-new"}),
         encoding="utf-8",
@@ -431,7 +433,7 @@ def test_runs_prune_removes_only_unreadable_records_until_keep_is_given(
     assert payload["kept"] == 2
     assert {summary.run_id for summary in list_runs()} == {first.run_id, second.run_id}
 
-    code = run_cli(["runs", "prune", "--keep", "1", "--format", "json"])
+    code = run_cli(["runs", "prune", "--project", str(project), "--keep", "1", "--format", "json"])
 
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
@@ -440,6 +442,118 @@ def test_runs_prune_removes_only_unreadable_records_until_keep_is_given(
     assert payload["over_limit"] == 1
     assert payload["kept"] == 1
     assert [summary.run_id for summary in list_runs()] == [second.run_id]
+
+
+def test_runs_prune_keep_is_scoped_to_the_selected_project(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    project_a = _write_project(tmp_path / "a")
+    project_b = _write_project(tmp_path / "b")
+    scope_a = _project_scope(project_a)
+    scope_b = _project_scope(project_b)
+    old_a = save_run(_record(run_id="20200101T000000000000Z-a1", project=scope_a))
+    old_b = save_run(_record(run_id="20200102T000000000000Z-b1", project=scope_b))
+    new_a = save_run(_record(run_id="20200103T000000000000Z-a2", project=scope_a))
+    new_b = save_run(_record(run_id="20200104T000000000000Z-b2", project=scope_b))
+
+    code = run_cli(["runs", "prune", "--project", str(project_a), "--keep", "1", "--format", "json"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["removed"] == 1
+    assert payload["over_limit"] == 1
+    assert payload["kept"] == 1
+    assert payload["removed_run_ids"] == [old_a.run_id]
+    assert [summary.run_id for summary in list_runs()] == [new_b.run_id, new_a.run_id, old_b.run_id]
+
+
+def test_runs_prune_keep_discovers_the_project_from_the_working_directory(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    project_a = _write_project(tmp_path / "a")
+    project_b = _write_project(tmp_path / "b")
+    scope_a = _project_scope(project_a)
+    scope_b = _project_scope(project_b)
+    old_a = save_run(_record(run_id="20200101T000000000000Z-a1", project=scope_a))
+    old_b = save_run(_record(run_id="20200102T000000000000Z-b1", project=scope_b))
+    new_a = save_run(_record(run_id="20200103T000000000000Z-a2", project=scope_a))
+    new_b = save_run(_record(run_id="20200104T000000000000Z-b2", project=scope_b))
+    monkeypatch.chdir(project_a.parent)
+
+    code = run_cli(["runs", "prune", "--keep", "1", "--format", "json"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["removed_run_ids"] == [old_a.run_id]
+    assert [summary.run_id for summary in list_runs()] == [new_b.run_id, new_a.run_id, old_b.run_id]
+
+
+def test_runs_prune_all_projects_applies_the_cut_globally(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    project_a = _write_project(tmp_path / "a")
+    project_b = _write_project(tmp_path / "b")
+    scope_a = _project_scope(project_a)
+    scope_b = _project_scope(project_b)
+    old_a = save_run(_record(run_id="20200101T000000000000Z-a1", project=scope_a))
+    old_b = save_run(_record(run_id="20200102T000000000000Z-b1", project=scope_b))
+    new_a = save_run(_record(run_id="20200103T000000000000Z-a2", project=scope_a))
+    new_b = save_run(_record(run_id="20200104T000000000000Z-b2", project=scope_b))
+
+    code = run_cli(["runs", "prune", "--all-projects", "--keep", "1", "--format", "json"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["removed"] == 3
+    assert payload["over_limit"] == 3
+    assert payload["kept"] == 1
+    assert set(payload["removed_run_ids"]) == {old_a.run_id, old_b.run_id, new_a.run_id}
+    assert [summary.run_id for summary in list_runs()] == [new_b.run_id]
+
+
+def test_runs_prune_scope_still_removes_unreadable_records_globally(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    project_a = _write_project(tmp_path / "a")
+    project_b = _write_project(tmp_path / "b")
+    scope_a = _project_scope(project_a)
+    scope_b = _project_scope(project_b)
+    old_a = save_run(_record(run_id="20200101T000000000000Z-a1", project=scope_a))
+    new_a = save_run(_record(run_id="20200103T000000000000Z-a2", project=scope_a))
+    kept_b = save_run(_record(run_id="20200102T000000000000Z-b1", project=scope_b))
+    unknown = "20990101T000000000000Z-new"
+    (tmp_path / "cache" / "runs" / f"{unknown}.json").write_text(
+        json.dumps({"schema_version": 999, "run_id": unknown}),
+        encoding="utf-8",
+    )
+
+    code = run_cli(["runs", "prune", "--project", str(project_a), "--keep", "1", "--format", "json"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["unreadable"] == 1
+    assert payload["over_limit"] == 1
+    assert set(payload["removed_run_ids"]) == {old_a.run_id, unknown}
+    assert [summary.run_id for summary in list_runs()] == [new_a.run_id, kept_b.run_id]
+
+
+def test_runs_prune_keep_without_a_project_is_refused(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    record = save_run(_record(run_id="20200101T000000000000Z-aaa", project="/work/demo.slproj"))
+
+    code = run_cli(["runs", "prune", "--keep", "1", "--format", "json"])
+
+    assert code == 2
+    payload = json.loads(capsys.readouterr().err)
+    assert payload["error"]["code"] == "project_not_found"
+    assert [summary.run_id for summary in list_runs()] == [record.run_id]
 
 
 def test_runs_prune_prints_a_human_summary(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:

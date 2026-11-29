@@ -1969,7 +1969,22 @@ def command_runs_prune(args: argparse.Namespace) -> int:
     """Remove run records this build cannot read, and optionally old readable ones."""
     options = _output_options(args)
     _drain_quiet_warnings(options)
-    report: PruneReport = prune_unreadable_runs(keep=args.keep)
+    all_projects = bool(args.all_projects)
+    project_path: str | None = None
+    if args.keep is not None and not all_projects:
+        project_path = _scoped_project_path(args.project)
+        if project_path is None:
+            raise CliError(
+                "No project found to scope the retention cut. Run inside a project, pass --project, or pass "
+                "--all-projects to prune every project's history.",
+                code="project_not_found",
+                exit_code=2,
+            )
+    report: PruneReport = prune_unreadable_runs(
+        keep=args.keep,
+        project_path=project_path,
+        all_projects=all_projects,
+    )
     payload: RunsPrunePayload = {
         "schema_version": SCHEMA_VERSION,
         "command": "runs prune",
