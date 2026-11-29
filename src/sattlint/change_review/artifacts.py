@@ -18,9 +18,11 @@ from uuid import uuid4
 from .review import ChangeReview
 from .serialization.json_serializer import review_to_json
 from .serialization.markdown_serializer import review_to_markdown
+from .settings import is_default_review_output_dir
 
 _REVIEW_DIRECTORY_MODE = 0o700
 _ARTIFACT_MODE = 0o600
+_DIRECTORY_PERMISSION_MASK = 0o777
 
 
 def _safe_component(value: str) -> str:
@@ -42,11 +44,33 @@ def artifact_base_name(project_name: str, generated_at: str = "") -> str:
     return f"{_safe_component(project_name)}-change-review-{_artifact_timestamp(generated_at)}"
 
 
-def _ensure_private_directory(path: Path) -> None:
-    """Create the dedicated artifact directory owner-only and keep it that way."""
-    path.mkdir(parents=True, exist_ok=True, mode=_REVIEW_DIRECTORY_MODE)
-    if path.stat().st_mode & 0o777 & ~_REVIEW_DIRECTORY_MODE:
-        path.chmod(_REVIEW_DIRECTORY_MODE)
+def _narrow_owned_directory(path: Path) -> None:
+    """Keep the tool-owned directory owner-only, without failing generation.
+
+    A permission change can be refused on a read-only or exotic filesystem. The
+    artifacts themselves still decide whether the run can be written, so a
+    refused narrowing is reported by the write and never aborts here.
+    """
+    try:
+        if path.stat().st_mode & _DIRECTORY_PERMISSION_MASK & ~_REVIEW_DIRECTORY_MODE:
+            path.chmod(_REVIEW_DIRECTORY_MODE)
+    except OSError:
+        return
+
+
+def _ensure_review_directory(path: Path) -> None:
+    """Create the output directory, honoring a configured directory's mode.
+
+    The built-in default directory is owned by the tool, so it is created
+    owner-only and narrowed if it already exists wider. A directory chosen in
+    configuration belongs to its owner: a missing one is created owner-only,
+    and an existing one keeps the mode it was given so publishing workflows
+    that share it are untouched.
+    """
+    if not path.is_dir():
+        path.mkdir(parents=True, exist_ok=True, mode=_REVIEW_DIRECTORY_MODE)
+    if is_default_review_output_dir(path):
+        _narrow_owned_directory(path)
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -70,7 +94,7 @@ def write_review_artifacts(
     output_dir: Path,
 ) -> tuple[Path, Path]:
     """Write JSON and Markdown artifacts, returning (json_path, markdown_path)."""
-    _ensure_private_directory(output_dir)
+    _ensure_review_directory(output_dir)
     base = artifact_base_name(review.metadata.project, review.metadata.generated_at)
     json_path = output_dir / f"{base}.json"
     markdown_path = output_dir / f"{base}.md"

@@ -42,4 +42,17 @@ def resolve_review_output_dir(cfg: ConfigDict) -> Path:
     return get_change_review_dir()
 
 
-__all__ = ["resolve_review_output_dir", "review_output_dir_location"]
+def is_default_review_output_dir(path: Path) -> bool:
+    """Whether *path* is the built-in Change Review directory.
+
+    Only the directory the tool owns is kept owner-only. A directory chosen in
+    configuration belongs to whoever configured it, so its mode is theirs to
+    decide.
+    """
+    try:
+        return path.expanduser().resolve() == get_change_review_dir_location().expanduser().resolve()
+    except OSError:
+        return False
+
+
+__all__ = ["is_default_review_output_dir", "resolve_review_output_dir", "review_output_dir_location"]

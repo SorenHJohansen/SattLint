@@ -577,15 +577,81 @@ def test_review_artifacts_are_owner_only(tmp_path: Path):
 
 
 @_posix_only
-def test_review_directory_is_narrowed_when_it_exists_broader(tmp_path: Path):
+def test_configured_review_directory_keeps_its_existing_mode(tmp_path: Path):
     review = _review_with_timestamp("2026-11-19T10:20:30Z")
-    output_dir = tmp_path / "change-review"
-    output_dir.mkdir()
+    output_dir = tmp_path / "docs" / "reviews"
+    output_dir.mkdir(parents=True)
     output_dir.chmod(0o755)
 
     json_path, markdown_path = write_review_artifacts(review, output_dir)
 
+    assert stat.S_IMODE(output_dir.stat().st_mode) == 0o755
+    assert stat.S_IMODE(json_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(markdown_path.stat().st_mode) == 0o600
+
+
+@_posix_only
+def test_missing_configured_review_directory_is_created_owner_only(tmp_path: Path):
+    review = _review_with_timestamp("2026-11-19T10:20:30Z")
+    output_dir = tmp_path / "configured" / "reviews"
+
+    _json_path, _markdown_path = write_review_artifacts(review, output_dir)
+
     assert stat.S_IMODE(output_dir.stat().st_mode) == 0o700
+
+
+@_posix_only
+def test_default_review_directory_is_narrowed_when_it_exists_broader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    review = _review_with_timestamp("2026-11-19T10:20:30Z")
+    output_dir = tmp_path / "change-review"
+    output_dir.mkdir()
+    output_dir.chmod(0o755)
+    monkeypatch.setattr(
+        "sattlint.change_review.settings.get_change_review_dir_location",
+        lambda: output_dir,
+    )
+
+    json_path, markdown_path = write_review_artifacts(review, output_dir)
+
+    assert stat.S_IMODE(output_dir.stat().st_mode) == 0o700
+    assert stat.S_IMODE(json_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(markdown_path.stat().st_mode) == 0o600
+
+
+@_posix_only
+def test_default_review_directory_is_created_owner_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    review = _review_with_timestamp("2026-11-19T10:20:30Z")
+    output_dir = tmp_path / "change-review"
+    monkeypatch.setattr(
+        "sattlint.change_review.settings.get_change_review_dir_location",
+        lambda: output_dir,
+    )
+
+    _json_path, _markdown_path = write_review_artifacts(review, output_dir)
+
+    assert stat.S_IMODE(output_dir.stat().st_mode) == 0o700
+
+
+@_posix_only
+def test_refused_directory_narrowing_does_not_abort_generation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    review = _review_with_timestamp("2026-11-19T10:20:30Z")
+    output_dir = tmp_path / "change-review"
+    output_dir.mkdir()
+    output_dir.chmod(0o755)
+    monkeypatch.setattr(
+        "sattlint.change_review.settings.get_change_review_dir_location",
+        lambda: output_dir,
+    )
+
+    def _refuse_chmod(_path: Path, _mode: int, *, follow_symlinks: bool = True) -> None:
+        raise PermissionError("read-only filesystem")
+
+    monkeypatch.setattr(Path, "chmod", _refuse_chmod)
+
+    json_path, markdown_path = write_review_artifacts(review, output_dir)
+
+    assert json_path.is_file()
+    assert markdown_path.is_file()
     assert stat.S_IMODE(json_path.stat().st_mode) == 0o600
     assert stat.S_IMODE(markdown_path.stat().st_mode) == 0o600
 
