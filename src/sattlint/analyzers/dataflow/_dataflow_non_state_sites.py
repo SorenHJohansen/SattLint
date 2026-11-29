@@ -425,9 +425,17 @@ def _walk_sequence_nodes(
             label = None if loop_step is None else f"STEP:{loop_step}:TRANS:{node.name or '<unnamed>'}"
             _record_expression(self, node.condition, context, module_path, label, sequence_key, None, accesses)
             continue
-        if isinstance(node, SFCAlternative | SFCParallel):
+        if isinstance(node, SFCAlternative):
             for branch in node.branches or []:
                 _walk_sequence_nodes(self, branch or [], context, module_path, sequence_key, accesses)
+            continue
+        if isinstance(node, SFCParallel):
+            # Branches of one parallel block run at the same time, so each gets
+            # its own sequence key. Alternative branches, by contrast, keep the
+            # key they share with their siblings and stay mutually exclusive.
+            for branch_index, branch in enumerate(node.branches or []):
+                branch_key = (*sequence_key, f"PAR:{index}:{branch_index}")
+                _walk_sequence_nodes(self, branch or [], context, module_path, branch_key, accesses)
             continue
         if isinstance(node, SFCSubsequence | SFCTransitionSub):
             _walk_sequence_nodes(self, node.body or [], context, module_path, sequence_key, accesses)
