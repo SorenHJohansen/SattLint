@@ -81,8 +81,8 @@ addopts = [
 markers = [
     # tests/conftest.py assigns these by path during collection; the decorators
     # in the suite are descriptive and never the source of truth.
-    "unit: fast tests outside the UI, integration, and slow sets",
-    "integration: tests that cross the process boundary or drive the CLI",
+    "unit: default fast set; every test that is not a Textual UI test",
+    "integration: tests that spawn a child process or drive the CLI",
     "slow: the five-second PTY smoke test (deselect with '-m \"not slow\"')",
     "parser: parser boundary, surface, and syntax-validation tests",
     "analyzer: tests under tests/analyzers",
