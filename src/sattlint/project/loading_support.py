@@ -223,7 +223,8 @@ def _include_reverse_library_consumers(
         visit_targets_fn(pending_targets)
 
 
-def record_project_failure(graph: ProjectGraph, name: str, exception: Exception) -> None:
+def project_failure(name: str, exception: Exception) -> ProjectFailure:
+    """Build the typed record for a program that failed to parse or index."""
     message = f"{name}{PARSE_FAILURE_MARKER}{exception}"
     line = getattr(exception, "line", None)
     column = getattr(exception, "column", None)
@@ -232,8 +233,7 @@ def record_project_failure(graph: ProjectGraph, name: str, exception: Exception)
         line = line if line is not None else getattr(exception.orig_exc, "line", None)
         column = column if column is not None else getattr(exception.orig_exc, "column", None)
         length = length if length is not None else getattr(exception.orig_exc, "length", None)
-    graph.missing.append(message)
-    graph.failures[unit_key(name)] = ProjectFailure(
+    return ProjectFailure(
         name=name,
         message=message,
         detail=str(exception),
@@ -241,6 +241,10 @@ def record_project_failure(graph: ProjectGraph, name: str, exception: Exception)
         column=column,
         length=length,
     )
+
+
+def record_project_failure(graph: ProjectGraph, name: str, exception: Exception) -> None:
+    graph.diagnostics.record_failure(project_failure(name, exception))
 
 
 def record_project_load_failure(graph: ProjectGraph, name: str, error: ProjectLoadError) -> None:
@@ -253,8 +257,7 @@ def record_project_load_failure(graph: ProjectGraph, name: str, error: ProjectLo
     existed.
     """
     message = f"{name}{LOAD_FAILURE_MARKER}{error}"
-    graph.missing.append(message)
-    graph.failures[unit_key(name)] = ProjectFailure(name=name, message=message, detail=str(error))
+    graph.diagnostics.record_failure(ProjectFailure(name=name, message=message, detail=str(error)))
 
 
 def format_debug_list(title: str, entries: Iterable[str]) -> str:

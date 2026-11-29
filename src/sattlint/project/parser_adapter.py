@@ -60,7 +60,7 @@ from ..models.project_graph import ProjectFailure, ProjectGraph
 from ..utils.casefolding import unit_equal, unit_key
 from ..validation.policy import error_for, notice_for
 from .loading_support import (
-    record_project_failure as _record_project_failure,
+    project_failure as _project_failure,
 )
 from .loading_support import (
     record_project_warning as _record_project_warning,
@@ -498,12 +498,12 @@ def _index_program(
         # to the graph, so a later failure must retract every trace of the
         # partial program; otherwise it looks loaded while its definitions
         # were never indexed.
-        graph.ast_by_name.pop(name, None)
-        graph.source_dependencies.pop(unit_key(name), None)
-        indexed_names.discard(unit_key(name))
-        graph.graphics_attachments.pop(name, None)
-        lib_names.pop(unit_key(name), None)
-        _record_project_failure(graph, name, ex)
+        graph.retract_partial_program(
+            name,
+            failure=_project_failure(name, ex),
+            indexed_names=indexed_names,
+            lib_names=lib_names,
+        )
 
 
 def _apply_diagnostics(

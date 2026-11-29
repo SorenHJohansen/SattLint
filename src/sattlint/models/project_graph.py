@@ -465,6 +465,30 @@ class ProjectGraph:
         """
         return self.ast_by_name.get(name)
 
+    def retract_partial_program(
+        self,
+        name: str,
+        *,
+        failure: ProjectFailure,
+        indexed_names: set[str],
+        lib_names: dict[str, str],
+    ) -> None:
+        """Remove every trace of a program whose indexing failed partway.
+
+        The name is committed to the graph before validation, graphics
+        attachment, and definition indexing run, so a later failure must leave
+        nothing behind that makes the program look loaded. The loader's own
+        index sets are passed in so one call retracts the graph and the loader
+        state together, and the failure lands on :attr:`diagnostics`.
+        """
+        key = unit_key(name)
+        self.ast_by_name.pop(name, None)
+        self.source_dependencies.pop(key, None)
+        self.graphics_attachments.pop(name, None)
+        indexed_names.discard(key)
+        lib_names.pop(key, None)
+        self.diagnostics.record_failure(failure)
+
     def add_library_dependencies(self, library_name: str | None, dep_libs: list[str]) -> None:
         if not library_name:
             return
