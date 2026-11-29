@@ -26,10 +26,12 @@ from sattlint.cache import (
     compute_cache_key,
     get_cache_dir,
 )
+from sattlint.cache import classes as cache_classes
 from sattlint.config import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
 from sattlint.project import loading as project_loading_module
 from sattlint.project.support import cache_key_for_target
+from sattlint.runs import RunRecord, load_run
 
 _TARGET_NAMES = ("TargetA", "TargetB")
 
@@ -151,6 +153,17 @@ def _run(cfg: ConfigDict, *, keys: Sequence[str] = ("variables",), use_cache: bo
     )
 
 
+def _persisted_run(cfg: ConfigDict) -> checks_application.ChecksRunResult:
+    return checks_application.collect_run_checks_result(
+        cfg,
+        ["variables"],
+        use_cache=True,
+        persist_run=True,
+        self_check_fn=lambda _cfg: True,
+        emit_output=None,
+    )
+
+
 def _snapshot(result: Any) -> dict[str, object]:
     """Every field a run exposes for a non-pseudo target, findings included."""
     return {
@@ -186,6 +199,24 @@ def load_spy(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(project_loading_module, "_load_parser_graph", spy)
     return loaded
+
+
+@pytest.fixture
+def graph_restore_spy(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record every restore of a cached project graph.
+
+    A warm run that only reads reports must not restore a graph at all, which is
+    the cost the short cut avoids even when the sources parse from cache.
+    """
+    restored: list[str] = []
+    real_restore = cache_classes.ASTCache.load_validated
+
+    def spy(self: Any, key: str) -> Any:
+        restored.append(key)
+        return real_restore(self, key)
+
+    monkeypatch.setattr(cache_classes.ASTCache, "load_validated", spy)
+    return restored
 
 
 @pytest.fixture
@@ -341,27 +372,145 @@ def test_definition_path_reports_are_reproduced_without_the_module_tree(
     )
 
 
-def test_persisted_run_request_keeps_the_full_path(
+def test_persisted_warm_run_reuses_the_cached_module_tree(
+    project: tuple[ConfigDict, Path],
+    load_spy: list[str],
+    execute_spy: list[str],
+    graph_restore_spy: list[str],
+) -> None:
+    cfg, _libs = project
+    cold = _persisted_run(cfg)
+    cold_trees = {target.target_name: target.module for target in cold.targets if not target.is_pseudo}
+    assert all(tree is not None for tree in cold_trees.values())
+
+    load_spy.clear()
+    execute_spy.clear()
+    graph_restore_spy.clear()
+    warm = _persisted_run(cfg)
+
+    # A stored run record needs each target's module tree, and the tree is
+    # cached with the reports that share its file snapshot.
+    assert load_spy == []
+    assert execute_spy == []
+    assert graph_restore_spy == []
+    assert {target.target_name: target.module for target in warm.targets if not target.is_pseudo} == cold_trees
+    assert _snapshot(warm) == _snapshot(cold)
+
+
+def test_persisted_run_without_a_cached_tree_keeps_the_full_path(
+    project: tuple[ConfigDict, Path],
+    load_spy: list[str],
+    execute_spy: list[str],
+    graph_restore_spy: list[str],
+) -> None:
+    cfg, _libs = project
+    # A run that is not stored builds no module tree, so nothing is cached for
+    # the record to reuse.
+    _run(cfg)
+
+    load_spy.clear()
+    execute_spy.clear()
+    graph_restore_spy.clear()
+    result = _persisted_run(cfg)
+
+    assert load_spy == []
+    assert execute_spy == list(_TARGET_NAMES)
+    assert graph_restore_spy != []
+    assert all(target.module is not None for target in result.targets if not target.is_pseudo)
+
+
+def test_a_changed_source_rebuilds_the_cached_tree_for_a_stored_run(
+    project: tuple[ConfigDict, Path],
+    load_spy: list[str],
+    execute_spy: list[str],
+    graph_restore_spy: list[str],
+) -> None:
+    cfg, libs = project
+    cold = _persisted_run(cfg)
+    cold_trees = {target.target_name: target.module for target in cold.targets if not target.is_pseudo}
+
+    _write_target(libs, "TargetB", value=7)
+    load_spy.clear()
+    execute_spy.clear()
+    graph_restore_spy.clear()
+    warm = _persisted_run(cfg)
+
+    # Only the edited target needs its graph; the other target's cached tree
+    # stays usable because its files did not move.
+    assert load_spy == ["TargetB"]
+    assert execute_spy == ["TargetB"]
+    assert graph_restore_spy != []
+    warm_trees = {target.target_name: target.module for target in warm.targets if not target.is_pseudo}
+    assert warm_trees["TargetA"] == cold_trees["TargetA"]
+    assert _snapshot(warm)["TargetB"] != _snapshot(cold)["TargetB"]
+
+    # A refreshed run rebuilds every tree from the sources, which is the ground
+    # truth for what the edited target's recorded tree must be.
+    rebuilt = checks_application.collect_run_checks_result(
+        cfg,
+        ["variables"],
+        use_cache=True,
+        refresh_ast=True,
+        persist_run=True,
+        self_check_fn=lambda _cfg: True,
+        emit_output=None,
+    )
+    rebuilt_trees = {target.target_name: target.module for target in rebuilt.targets if not target.is_pseudo}
+    assert warm_trees == rebuilt_trees
+
+
+def _stored_shape(record: RunRecord) -> object:
+    """A stored record without the wall-clock fields that vary between runs."""
+    return (
+        record.selected_analyzers,
+        tuple(
+            (
+                target.target_name,
+                target.is_library,
+                target.module,
+                target.stage_timings_ms,
+                target.graphics_timings_ms,
+                tuple(
+                    (
+                        analyzer.key,
+                        analyzer.name,
+                        analyzer.status,
+                        analyzer.summary,
+                        analyzer.report_kind,
+                        analyzer.issue_count,
+                        analyzer.findings,
+                        analyzer.skip_reason,
+                    )
+                    for analyzer in target.analyzers
+                ),
+            )
+            for target in record.targets
+        ),
+    )
+
+
+def test_a_cached_module_tree_stores_the_same_record_the_full_path_stores(
     project: tuple[ConfigDict, Path],
     execute_spy: list[str],
 ) -> None:
     cfg, _libs = project
     _run(cfg)
 
+    # Nothing cached the tree yet, so this run takes the full path and stores it.
     execute_spy.clear()
-    result = checks_application.collect_run_checks_result(
-        cfg,
-        ["variables"],
-        use_cache=True,
-        persist_run=True,
-        self_check_fn=lambda _cfg: True,
-        emit_output=None,
-    )
-
-    # A stored run record carries the module tree, which only a loaded graph
-    # can produce.
+    full_run_id = _persisted_run(cfg).run_id
     assert execute_spy == list(_TARGET_NAMES)
-    assert all(target.module is not None for target in result.targets if not target.is_pseudo)
+
+    # The tree is now cached, so the same project is reported from the cache.
+    execute_spy.clear()
+    cached_run_id = _persisted_run(cfg).run_id
+    assert execute_spy == []
+
+    assert full_run_id is not None and cached_run_id is not None
+    full_record = load_run(full_run_id)
+    cached_record = load_run(cached_run_id)
+    assert full_record is not None and cached_record is not None
+    assert _stored_shape(cached_record) == _stored_shape(full_record)
 
 
 def test_refresh_request_keeps_the_full_path(

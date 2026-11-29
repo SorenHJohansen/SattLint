@@ -20,7 +20,7 @@ from ..analyzers.framework import (
     build_analysis_context,
 )
 from ..analyzers.shared.instance_paths import rewrite_typedef_paths
-from ..cache import AnalysisReportCache
+from ..cache import AnalysisReportCache, CacheManifest
 from ..config.types import ConfigDict
 from ..core import profiling as profiling_module
 from ..core.debug import debug_enabled
@@ -28,8 +28,10 @@ from ..core.progress import AnalysisProgressEvent, ProgressCallback, ProgressPha
 from ..core.terminal import flush_stdout
 from ..core.timings import NamedTimings, PhaseTiming, TimingBottleneck
 from ..models.project_graph import ProjectGraph
+from ..project import cache as report_cache_module
 from ..project import loading as project_loading_module
 from ..reporting.target_report import normalize_report_target_name
+from ..runs import RunModuleRecord
 from ..utils.casefolding import unit_key
 from . import analyzer_workers
 from . import output as output_module
@@ -331,7 +333,15 @@ class _PresentedReportCache:
     def validate(self, payload: object, *, fast: bool = False) -> bool:
         return self.inner.validate(payload, fast=fast)
 
-    def save(self, key: str, *, report: object, files: Iterable[Path], presented: bool = False) -> bool:
+    def save(
+        self,
+        key: str,
+        *,
+        report: object,
+        files: Iterable[Path],
+        presented: bool = False,
+        snapshot: CacheManifest | None = None,
+    ) -> bool:
         for attribute in ("issues", "hits"):
             records = getattr(report, attribute, None)
             if not isinstance(records, list):
@@ -341,7 +351,62 @@ class _PresentedReportCache:
                 attribute,
                 rewrite_typedef_paths(cast(list[object], records), self.base_picture),
             )
-        return self.inner.save(key, report=report, files=files, presented=True)
+        return self.inner.save(key, report=report, files=files, presented=True, snapshot=snapshot)
+
+
+@dataclass(frozen=True, slots=True)
+class _TargetPresentation:
+    """The graph-derived part of one stored target record.
+
+    A stored run record navigates a target's modules, and the tree that backs
+    that navigation can only be built from a loaded graph. It is cached next to
+    the analyzer reports that share the same file snapshot, so a warm stored run
+    reuses it instead of loading every target just to rebuild the same tree.
+    """
+
+    module: RunModuleRecord
+
+
+#: Reserved report-cache entry that carries a target's presentation. The key
+#: space is the analyzer key space, so the reserved name is not a selectable
+#: analyzer and can never collide with a real report.
+_PRESENTATION_ENTRY_KEY = "@target-presentation"
+
+
+def _presentation_cache_key(
+    report_cache_key: Callable[[str, str], str],
+    project_key: str,
+) -> str:
+    return report_cache_key(project_key, _PRESENTATION_ENTRY_KEY)
+
+
+def _save_target_presentation(
+    graph: ProjectGraph,
+    *,
+    execution: TargetExecution,
+    module_tree: RunModuleRecord,
+) -> None:
+    """Store a target's module tree beside its reports, best effort."""
+    if execution.report_cache is None:
+        return
+    metadata = report_cache_module.graph_analysis_cache_metadata(graph)
+    if metadata is None:
+        return
+    project_key, manifest_files = metadata
+    execution.report_cache.save(
+        _presentation_cache_key(execution.report_cache_key, project_key),
+        report=_TargetPresentation(module=module_tree),
+        files=manifest_files,
+        presented=True,
+    )
+
+
+def _load_target_presentation(payload_map: Mapping[str, object]) -> RunModuleRecord | None:
+    """Read a presentation entry that its own manifest has already proven."""
+    presentation = payload_map.get("report")
+    if not isinstance(presentation, _TargetPresentation):
+        return None
+    return presentation.module
 
 
 def execute_target(
@@ -431,6 +496,11 @@ def execute_target(
             ),
             cancelled=True,
         )
+    if module_tree is not None:
+        # Stored beside the reports that share this target's file snapshot: a
+        # warm stored run reuses the tree instead of loading the graph to
+        # rebuild it.
+        _save_target_presentation(graph, execution=execution, module_tree=module_tree)
     analyzer_bottleneck = profiling_module.bottleneck_from_named_timings(analyzer_timings_ms, kind="analyzer")
     analyzer_phase_bottleneck = _analyzer_phase_bottleneck(analyzer_phase_timings_ms)
     execution.profiler.emit(
@@ -502,24 +572,28 @@ def _report_needs_instance_path_rewrite(report: object) -> bool:
     return False
 
 
-def _manifest_identity(payload: Mapping[str, object]) -> str | None:
-    """A stable identity for one report entry's file snapshot.
-
-    Every analyzer of a target saved at the same time carries the same file
-    snapshot, so validating it once proves all of them unchanged.
-    """
-    files = payload.get("files")
-    if not isinstance(files, dict):
-        return None
-    entries = cast(dict[object, object], files)
-    return repr(tuple(sorted((str(path), repr(meta)) for path, meta in entries.items())))
-
-
 def _ordered_per_target_specs(specs: Sequence[AnalyzerSpec]) -> tuple[AnalyzerSpec, ...]:
     """Apply the run's analyzer grouping order to a selected analyzer set."""
     specs_by_key = {spec.key: spec for spec in specs}
     ordered_keys = [key for job in analyzer_workers.analyzer_jobs(tuple(specs_by_key)) for key in job]
     return tuple(specs_by_key[key] for key in ordered_keys)
+
+
+def _probe_module_tree(
+    report_cache: AnalysisReportCache,
+    *,
+    presentation_key: str,
+) -> RunModuleRecord | None:
+    """A target's cached module tree, or ``None`` when it is not proven current.
+
+    ``load`` returns an entry only after its manifest proved the files on disk
+    unchanged, so a returned tree describes the bytes this run would parse.
+    """
+    payload = report_cache.load(presentation_key)
+    payload_map = cast(Mapping[str, object], payload) if isinstance(payload, Mapping) else None
+    if payload_map is None or "report" not in payload_map:
+        return None
+    return _load_target_presentation(payload_map)
 
 
 def _probe_target(
@@ -531,7 +605,7 @@ def _probe_target(
     report_cache: AnalysisReportCache,
     report_cache_key: Callable[[str, str], str],
     project_cache_key_fn: Callable[[ConfigDict, str], str],
-    validated_manifests: dict[str, bool],
+    build_module_tree: bool = False,
 ) -> ChecksTargetResult | None:
     """Build a target's result from proven-current reports, or ``None``.
 
@@ -551,6 +625,17 @@ def _probe_target(
         return None
 
     project_key = project_cache_key_fn(cfg, target_name)
+    module: RunModuleRecord | None = None
+    if build_module_tree:
+        # A stored run record navigates this target's modules. Without the
+        # cached tree the record would lose that navigation, so the full path
+        # must rebuild it.
+        module = _probe_module_tree(
+            report_cache,
+            presentation_key=_presentation_cache_key(report_cache_key, project_key),
+        )
+        if module is None:
+            return None
     analyzer_results: list[ChecksAnalyzerResult] = []
     analyzer_timings_ms: dict[str, float] = {}
     analyzer_phase_timings_ms: dict[str, tuple[PhaseTiming, ...]] = {}
@@ -561,18 +646,6 @@ def _probe_target(
         payload_map = cast(Mapping[str, object], loaded_payload) if isinstance(loaded_payload, Mapping) else None
         if payload_map is None or "report" not in payload_map:
             return None
-        identity = _manifest_identity(payload_map)
-        if identity is not None and identity in validated_manifests:
-            # The snapshot is proven unchanged by an earlier entry; only this
-            # entry's own schema still needs checking.
-            if not (validated_manifests[identity] and report_cache.validate(payload_map, fast=True)):
-                return None
-        else:
-            valid = report_cache.validate(payload_map, fast=False)
-            if identity is not None:
-                validated_manifests[identity] = valid
-            if not valid:
-                return None
 
         report = payload_map["report"]
         if _report_needs_instance_path_rewrite(report) and payload_map.get("presented") is not True:
@@ -617,6 +690,7 @@ def _probe_target(
         target_name=target_name,
         is_library=is_library,
         analyzers=tuple(analyzer_results),
+        module=module,
         analyzer_bottleneck=profiling_module.bottleneck_from_named_timings(analyzer_timings_ms, kind="analyzer"),
         analyzer_phase_bottleneck=_analyzer_phase_bottleneck(analyzer_phase_timings_ms),
     )
@@ -634,10 +708,12 @@ def probe_cached_targets(
 
     A target is proven only when every selected per-target analyzer has a
     report entry whose file snapshot still matches and whose report needs no
-    graph-derived rewrite. Anything the run must derive from the graph, such as
-    a module tree or a profile record, disables the short cut for the run.
+    graph-derived rewrite. A run that must also report a module tree needs the
+    tree to be cached with those reports; otherwise that target takes the full
+    path. A profile record is never cached, so profiling disables the short cut
+    for the whole run.
     """
-    if refresh_ast or execution.build_module_tree or execution.report_cache is None:
+    if refresh_ast or execution.report_cache is None:
         return {}
     if _profile_analyzers_enabled() or profiling_module.is_profiling_enabled():
         return {}
@@ -646,7 +722,6 @@ def probe_cached_targets(
         return {}
     report_cache = execution.report_cache
     target_list = list(target_names)
-    validated_manifests: dict[str, bool] = {}
     probes: dict[str, CachedTargetProbe] = {}
     for target_name in target_list:
         started_at = perf_counter()
@@ -658,7 +733,7 @@ def probe_cached_targets(
             report_cache=report_cache,
             report_cache_key=execution.report_cache_key,
             project_cache_key_fn=project_cache_key_fn,
-            validated_manifests=validated_manifests,
+            build_module_tree=execution.build_module_tree,
         )
         if result is None:
             continue
