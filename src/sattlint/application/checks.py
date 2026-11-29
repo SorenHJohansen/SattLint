@@ -9,9 +9,9 @@ layered refactor.
 from __future__ import annotations
 
 import io
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import redirect_stdout
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any, cast
 
 from sattlint.parser_api import BasePicture
@@ -29,6 +29,7 @@ from ..models.project_graph import ProjectGraph
 from ..project import cache as report_cache_module
 from ..project import loading as project_loading_module
 from ..project.support import LoadFailureDetail
+from ..utils.casefolding import unit_key
 from . import checks_execution, checks_records
 from . import output as output_module
 from . import project as project_application
@@ -40,6 +41,7 @@ from .checks_results import (
     ChecksRunResult,
     ChecksTargetResult,
     LoadFailureLog,
+    TargetCompleteness,
     TargetLoadFailure,
     build_run_result,
 )
@@ -49,6 +51,7 @@ __all__ = [
     "ChecksAnalyzerResult",
     "ChecksRunResult",
     "ChecksTargetResult",
+    "TargetCompleteness",
     "TargetLoadFailure",
     "_iter_loaded_projects",
     "build_run_record",
@@ -147,6 +150,132 @@ def _iter_per_run_analyzer_results(
         )
 
 
+#: Reserved report-cache entry that carries a target's parser-diagnostic counts.
+#: The key space is the analyzer key space, so the reserved name is not a
+#: selectable analyzer and can never collide with a real report.
+_COMPLETENESS_ENTRY_KEY = "@target-completeness"
+
+
+@dataclass(frozen=True, slots=True)
+class _TargetCompletenessRecord:
+    """The parser-diagnostic counts one target's load produced.
+
+    A warm run reports a target from its proven-current analyzer reports without
+    loading the graph, so it cannot recount what the parser dropped. The counts
+    ride beside those reports under their own key, which keeps a warm report as
+    truthful as the cold run that produced it.
+    """
+
+    suppressed_diagnostics: dict[str, int]
+    unavailable_libraries: tuple[str, ...]
+
+
+def _completeness_cache_key(
+    report_cache_key: Callable[[str, str], str],
+    project_key: str,
+) -> str:
+    return report_cache_key(project_key, _COMPLETENESS_ENTRY_KEY)
+
+
+def _save_completeness_record(
+    report_cache: AnalysisReportCache | None,
+    *,
+    report_cache_key: Callable[[str, str], str],
+    graph: ProjectGraph,
+    record: _TargetCompletenessRecord,
+) -> None:
+    """Store one target's counts beside the reports they belong to, best effort."""
+    if report_cache is None:
+        return
+    if not record.suppressed_diagnostics and not record.unavailable_libraries:
+        # An empty record carries no information a consumer needs, and writing
+        # it would pay a second manifest snapshot for every complete target.
+        return
+    metadata = report_cache_module.graph_analysis_cache_metadata(graph)
+    if metadata is None:
+        return
+    project_key, manifest_files = metadata
+    report_cache.save(
+        _completeness_cache_key(report_cache_key, project_key),
+        report=record,
+        files=manifest_files,
+        presented=True,
+    )
+
+
+def _load_completeness_record(
+    report_cache: AnalysisReportCache | None,
+    *,
+    report_cache_key: Callable[[str, str], str],
+    project_key: str,
+) -> _TargetCompletenessRecord | None:
+    if report_cache is None:
+        return None
+    payload = report_cache.load(_completeness_cache_key(report_cache_key, project_key))
+    payload_map = cast(Mapping[str, object], payload) if isinstance(payload, Mapping) else None
+    if payload_map is None:
+        return None
+    record = payload_map.get("report")
+    return record if isinstance(record, _TargetCompletenessRecord) else None
+
+
+class _CompletenessLog:
+    """Collects what each target's load left unanalyzed, in target order."""
+
+    def __init__(self) -> None:
+        self._entries: dict[str, TargetCompleteness] = {}
+
+    def record_loaded(self, target_name: str, graph: ProjectGraph) -> _TargetCompletenessRecord:
+        # A graph from an older cache or a test double may predate these fields,
+        # so an absent value counts as "nothing recorded" rather than a crash.
+        suppressed = dict(cast(dict[str, int], getattr(graph, "suppressed_diagnostics", {})))
+        unavailable = tuple(sorted(cast(set[str], getattr(graph, "unavailable_libraries", set[str]()))))
+        self._entries[unit_key(target_name)] = TargetCompleteness(
+            target_name=target_name,
+            suppressed_diagnostics=dict(suppressed),
+            unavailable_libraries=unavailable,
+        )
+        return _TargetCompletenessRecord(
+            suppressed_diagnostics=dict(suppressed),
+            unavailable_libraries=unavailable,
+        )
+
+    def record_from_cache(self, target_name: str, record: _TargetCompletenessRecord | None) -> None:
+        self._entries[unit_key(target_name)] = TargetCompleteness(
+            target_name=target_name,
+            suppressed_diagnostics={} if record is None else dict(record.suppressed_diagnostics),
+            unavailable_libraries=() if record is None else record.unavailable_libraries,
+            from_cache=True,
+        )
+
+    def snapshot(self) -> tuple[TargetCompleteness, ...]:
+        return tuple(self._entries.values())
+
+
+def _iter_tracked_projects(
+    projects: Iterator[LoadedProject],
+    *,
+    completeness: _CompletenessLog,
+    report_cache: AnalysisReportCache | None,
+    report_cache_key: Callable[[str, str], str],
+) -> Iterator[LoadedProject]:
+    """Record each target's load completeness, then let its graph go.
+
+    The save runs after the consumer moved past the target, while this frame
+    still holds the graph, so no graph outlives the target it was loaded for.
+    """
+    for target_name, project_bp, graph in projects:
+        record = completeness.record_loaded(target_name, graph)
+        yield target_name, project_bp, graph
+        _save_completeness_record(
+            report_cache,
+            report_cache_key=report_cache_key,
+            graph=graph,
+            record=record,
+        )
+        del project_bp, graph
+
+
 def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state in one place
     cfg: ConfigDict,
     selected_keys: list[str] | None,
@@ -175,6 +304,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
     output_lines: list[str] = []
     target_results: list[ChecksTargetResult] = []
     load_failures = LoadFailureLog()
+    completeness_log = _CompletenessLog()
 
     def emit_line(message: object) -> None:
         text = str(message)
@@ -208,6 +338,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
             output_lines=output_lines,
             targets=(),
             selected_analyzers=selected_analyzer_keys,
+            completeness=completeness_log.snapshot(),
         )
 
     per_target_analyzers, per_run_analyzers = partition_analyzers(analyzers)
@@ -221,6 +352,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
             output_lines=output_lines,
             targets=(),
             selected_analyzers=selected_analyzer_keys,
+            completeness=completeness_log.snapshot(),
         )
 
     emit_line("\n--- Running checks ---")
@@ -248,8 +380,9 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
     profiler = profiling_module.create_profiler()
     # A per-run-only selection has no per-target analyzer, so loading the
     # project would pay the full parse cost for nothing.
+    projects: Iterator[LoadedProject]
     if per_target_analyzers and progress is not None:
-        loaded_projects = resolved_iter_loaded_projects(
+        projects = resolved_iter_loaded_projects(
             cfg,
             refresh_ast=refresh_ast,
             failure_sink=load_failures.record,
@@ -257,14 +390,20 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
             progress_fn=progress,
         )
     elif per_target_analyzers:
-        loaded_projects = resolved_iter_loaded_projects(
+        projects = resolved_iter_loaded_projects(
             cfg,
             refresh_ast=refresh_ast,
             failure_sink=load_failures.record,
             emit_output_fn=emit_line,
         )
     else:
-        loaded_projects = ()
+        projects = iter(())
+    loaded_projects = _iter_tracked_projects(
+        projects,
+        completeness=completeness_log,
+        report_cache=report_cache,
+        report_cache_key=report_cache_key,
+    )
     execution = TargetExecution(
         cfg=cfg,
         analyzers=tuple(analyzers),
@@ -290,6 +429,17 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
                 project_cache_key_fn=project_application.cache_key_for_target,
                 refresh_ast=refresh_ast,
             )
+            for probe_name in probes:
+                # A cached target's graph is never loaded, so its counts come
+                # from the entry the cold run stored beside those reports.
+                completeness_log.record_from_cache(
+                    probe_name,
+                    _load_completeness_record(
+                        report_cache,
+                        report_cache_key=report_cache_key,
+                        project_key=project_application.cache_key_for_target(cfg, probe_name),
+                    ),
+                )
             with project_loading_module.parser_discovery_session(
                 cfg,
                 targets=target_names,
@@ -323,6 +473,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
                             selected_analyzers=selected_analyzer_keys,
                             cancelled=True,
                             failures=load_failures.snapshot(),
+                            completeness=completeness_log.snapshot(),
                         )
         for per_run_result in _iter_per_run_analyzer_results(
             per_run_analyzers,
@@ -338,6 +489,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
             selected_analyzers=selected_analyzer_keys,
             cancelled=True,
             failures=load_failures.snapshot(),
+            completeness=completeness_log.snapshot(),
         )
 
     result = build_run_result(
@@ -345,6 +497,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
         targets=target_results,
         selected_analyzers=selected_analyzer_keys,
         failures=load_failures.snapshot(),
+        completeness=completeness_log.snapshot(),
     )
     if persist_run:
         # ``persist_run_result`` keeps a cancelled run or a run with unloaded

@@ -16,6 +16,7 @@ __all__ = [
     "ChecksRunResult",
     "ChecksTargetResult",
     "LoadFailureLog",
+    "TargetCompleteness",
     "TargetLoadFailure",
     "build_run_result",
 ]
@@ -67,6 +68,28 @@ class AnalyzerFailure:
     message: str
 
 
+def _empty_diagnostic_counts() -> dict[str, int]:
+    return {}
+
+
+@dataclass(frozen=True, slots=True)
+class TargetCompleteness:
+    """What a target's parser load reported that the analyzers never saw.
+
+    ``suppressed_diagnostics`` counts, per parser diagnostic name, the reports
+    SattLint accepted instead of failing the load. ``unavailable_libraries``
+    names dependencies the graph could not resolve. Both are empty for a target
+    the parser fully understood.
+    """
+
+    target_name: str
+    suppressed_diagnostics: dict[str, int] = field(default_factory=_empty_diagnostic_counts)
+    unavailable_libraries: tuple[str, ...] = ()
+    #: True when the target's analyzer reports came from the analysis cache, so
+    #: this run did not parse the target again and the counts may be absent.
+    from_cache: bool = False
+
+
 @dataclass(frozen=True, slots=True)
 class ChecksRunResult:
     output_lines: tuple[str, ...]
@@ -78,6 +101,9 @@ class ChecksRunResult:
     #: Total failed targets when the stored failure list was capped for output.
     #: ``None`` means the list is complete.
     failed_target_count: int | None = None
+    #: Per-target load completeness, in target order. Targets that never loaded
+    #: have no entry; they are already in ``failures``.
+    completeness: tuple[TargetCompleteness, ...] = ()
 
     @property
     def total_failed_targets(self) -> int:
@@ -130,6 +156,7 @@ def build_run_result(
     selected_analyzers: tuple[str, ...],
     cancelled: bool = False,
     failures: tuple[TargetLoadFailure, ...] = (),
+    completeness: tuple[TargetCompleteness, ...] = (),
 ) -> ChecksRunResult:
     return ChecksRunResult(
         output_lines=tuple(output_lines),
@@ -137,4 +164,5 @@ def build_run_result(
         selected_analyzers=selected_analyzers,
         cancelled=cancelled,
         failures=failures,
+        completeness=completeness,
     )

@@ -122,11 +122,40 @@ class FindingSummary(TypedDict):
     by_severity: dict[str, int]
 
 
+class FailedTargetCompletenessPayload(TypedDict):
+    """One target the run could not analyze, and why."""
+
+    target: str
+    kind: LoadFailureKind
+    # The first line of the load failure: enough to act on without repeating
+    # the full bounded failure list the payload already carries.
+    reason: str
+
+
+class CompletenessPayload(TypedDict):
+    """How much of the configured target set one run actually analyzed.
+
+    ``suppressed_parser_diagnostics`` counts, per parser diagnostic name, the
+    reports SattLint accepted instead of failing the load. They never become
+    findings, so an empty finding list alone does not make a target clean.
+    ``analyzed_from_cache`` names analyzed targets whose reports were proven
+    current without parsing the target again, so their parser diagnostics were
+    not recounted by this run; the counts come from the run that did.
+    """
+
+    analyzed: list[str]
+    analyzed_from_cache: list[str]
+    failed: list[FailedTargetCompletenessPayload]
+    suppressed_parser_diagnostics: dict[str, int]
+    unavailable_libraries: list[str]
+
+
 class AnalyzeSummary(FindingSummary, total=False):
     total_findings: int
     targets: int
     analyzers: int
     fail_on: FailOn
+    completeness: CompletenessPayload
 
 
 class FindingsSummary(FindingSummary, total=False):
@@ -262,10 +291,12 @@ __all__ = [
     "BaselineDiffPayload",
     "BaselineEntryStatus",
     "BaselineUpdatePayload",
+    "CompletenessPayload",
     "ConfigInfo",
     "ErrorInfo",
     "ErrorPayload",
     "FailOn",
+    "FailedTargetCompletenessPayload",
     "FindingGroup",
     "FindingPayload",
     "FindingSummary",

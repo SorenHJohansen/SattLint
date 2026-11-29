@@ -87,6 +87,7 @@ from ._payloads import (
     BaselineDiffEntryPayload,
     BaselineDiffPayload,
     BaselineUpdatePayload,
+    CompletenessPayload,
     FailOn,
     FindingGroup,
     FindingPayload,
@@ -812,6 +813,45 @@ def _bounded_failures(failures: tuple[TargetLoadFailure, ...]) -> list[TargetLoa
     return [_failure_payload(failure) for failure in failures[:TARGET_FAILURE_DETAIL_LIMIT]]
 
 
+def _first_line(message: str) -> str:
+    lines = message.splitlines()
+    return lines[0] if lines else ""
+
+
+def _completeness_payload(result: ChecksRunResult) -> CompletenessPayload:
+    """State which targets this run analyzed and what the parser left out.
+
+    A target that failed to load is named here with its reason, because its
+    absence from the finding list means it was never analyzed, not that it was
+    clean. Suppressed parser diagnostics are summed across targets; a shared
+    dependency counted twice reflects one report per analyzed target.
+    """
+    analyzed: list[str] = [target.target_name for target in result.targets if not target.is_pseudo]
+    analyzed_from_cache: list[str] = []
+    suppressed: dict[str, int] = {}
+    unavailable: set[str] = set()
+    for entry in result.completeness:
+        if entry.from_cache:
+            analyzed_from_cache.append(entry.target_name)
+        for name, count in entry.suppressed_diagnostics.items():
+            suppressed[name] = suppressed.get(name, 0) + count
+        unavailable.update(entry.unavailable_libraries)
+    return {
+        "analyzed": analyzed,
+        "analyzed_from_cache": analyzed_from_cache,
+        "failed": [
+            {
+                "target": failure.target_name,
+                "kind": failure.kind,
+                "reason": _first_line(failure.message),
+            }
+            for failure in result.failures
+        ],
+        "suppressed_parser_diagnostics": dict(sorted(suppressed.items())),
+        "unavailable_libraries": sorted(unavailable),
+    }
+
+
 def _target_load_error(failures: tuple[TargetLoadFailure, ...]) -> CliError:
     shown = failures[:TARGET_FAILURE_DETAIL_LIMIT]
     omitted = len(failures) - len(shown)
@@ -1128,6 +1168,7 @@ def command_analyze(args: argparse.Namespace) -> int:
         "targets": sum(1 for target in result.targets if not target.is_pseudo),
         "analyzers": len(result.selected_analyzers),
         "fail_on": options.fail_on,
+        "completeness": _completeness_payload(result),
     }
     payload: AnalyzePayload = {
         "schema_version": SCHEMA_VERSION,
@@ -1327,10 +1368,43 @@ def _analyze_text(payload: AnalyzePayload) -> list[str]:
         if omitted:
             lines.append(f"  - ... and {omitted} more")
         lines.append("Fix the failed targets, then rerun. The other targets' results above are complete.")
+    completeness = summary.get("completeness")
+    if completeness is not None:
+        lines.extend(_completeness_text(completeness))
     baseline_block = payload.get("baseline")
     if baseline_block is not None:
         lines.append(_baseline_counts_text(baseline_block))
     lines.extend(_finding_line(finding) for finding in payload["findings"])
+    return lines
+
+
+def _completeness_text(block: CompletenessPayload) -> list[str]:
+    """Render what the run could not analyze, or nothing when it analyzed everything.
+
+    The failed-target list above already names each failure and its message.
+    This section adds the counts that have no finding of their own and states
+    plainly that a failed target was not analyzed, so a reader does not take an
+    empty finding list for a clean result.
+    """
+    failed = block["failed"]
+    suppressed = block["suppressed_parser_diagnostics"]
+    unavailable = block["unavailable_libraries"]
+    if not failed and not suppressed and not unavailable:
+        return []
+    analyzed_count = len(block["analyzed"])
+    total = analyzed_count + len(failed)
+    lines = [f"Completeness: {analyzed_count} of {total} target(s) analyzed."]
+    for name in unavailable:
+        lines.append(f"  Library could not be loaded: {_label(name)}")
+    if suppressed:
+        counts = "  ".join(f"{_label(name)}: {count}" for name, count in suppressed.items())
+        lines.append(f"  Parser diagnostics accepted without a finding: {counts}")
+    cached = block["analyzed_from_cache"]
+    if cached:
+        names = ", ".join(_label(name) for name in cached)
+        lines.append(f"  Reported from the analysis cache without recounting parser diagnostics: {names}")
+    if failed:
+        lines.append("  A failed target was not analyzed, so it produced no findings; that is not a clean result.")
     return lines
 
 

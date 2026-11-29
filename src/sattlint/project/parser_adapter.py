@@ -80,7 +80,9 @@ LoadStageTimingSink = Callable[[str, str, float], None]
 #: file. SattLint keeps these codes out of the load result and lets its
 #: analyzers own the structural findings they can prove (for example duplicate
 #: siblings); undefined names and unknown datatype/moduletype names stay the
-#: parser CLI's responsibility.
+#: parser CLI's responsibility. Every suppressed diagnostic is counted on
+#: ``ProjectGraph.suppressed_diagnostics`` so a run can state it instead of
+#: reporting the target as fully analyzed.
 #: Do not add a code here without a written reason and a corpus case.
 _SUPPRESSED_DIAGNOSTIC_CODES = frozenset(
     {
@@ -516,6 +518,11 @@ def _apply_diagnostics(
     every program). A root program's first error is fatal; the same diagnostic
     on a dependency becomes a notice. Every parser diagnostic is final, because
     a project load returns a complete closure or raises.
+
+    Suppressed codes and the target's own errors are counted per code as they
+    are applied. Only the first root error decides the failure, but the counts
+    keep every diagnostic the parser reported, so a report can state how much
+    of a target the analyzers never saw instead of presenting it as clean.
     """
     conflicts = [item for item in program.diagnostics if item.code is DiagnosticCode.DATECODE_CONFLICT]
     if conflicts and strict:
@@ -524,12 +531,14 @@ def _apply_diagnostics(
     first_error: Diagnostic | None = None
     for diagnostic in program.diagnostics:
         if diagnostic.code in _SUPPRESSED_DIAGNOSTIC_CODES:
+            _count_diagnostic(graph.suppressed_diagnostics, diagnostic.code)
             continue
         notice = notice_for(diagnostic)
         if diagnostic.code is DiagnosticCode.DATECODE_CONFLICT:
             _record_project_warning(graph, program.name, notice)
             continue
         if is_root:
+            _count_diagnostic(graph.root_diagnostics, diagnostic.code)
             if first_error is None:
                 first_error = diagnostic
             continue
@@ -537,6 +546,16 @@ def _apply_diagnostics(
 
     if first_error is not None:
         raise error_for(first_error)
+
+
+def _count_diagnostic(counts: dict[str, int], code: DiagnosticCode) -> None:
+    """Count one parser diagnostic under its language name.
+
+    The enum value is the parser's internal rule identifier; the name is the
+    stable handle a report shows, and the value never appears in output.
+    """
+    key = code.name
+    counts[key] = counts.get(key, 0) + 1
 
 
 def _graph_has_name(graph: ProjectGraph, name: str, indexed_names: set[str]) -> bool:

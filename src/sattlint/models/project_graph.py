@@ -95,6 +95,10 @@ def _failures_factory() -> dict[str, ProjectFailure]:
     return {}
 
 
+def _diagnostic_counts_factory() -> dict[str, int]:
+    return {}
+
+
 def _unavailable_libraries_factory() -> set[str]:
     return set()
 
@@ -243,6 +247,15 @@ class ProjectGraph:
     #: ``missing`` also carries entries that have no program, such as a missing
     #: dependency file.
     failures: dict[str, ProjectFailure] = field(default_factory=_failures_factory)
+    #: Parser diagnostics SattLint accepted without failing the load, keyed by
+    #: the parser's diagnostic name and counted once per occurrence across the
+    #: loaded closure. They never become findings, so a report that omits them
+    #: makes a target look complete when the parser refused part of it.
+    suppressed_diagnostics: dict[str, int] = field(default_factory=_diagnostic_counts_factory)
+    #: Parser diagnostics found on the target program itself, keyed by name. The
+    #: first one decides the load failure; the rest are counted so a report can
+    #: say how many the parser reported before the load stopped.
+    root_diagnostics: dict[str, int] = field(default_factory=_diagnostic_counts_factory)
     # Track libraries that couldn't be loaded (e.g., proprietary ABB libraries)
     unavailable_libraries: set[str] = field(default_factory=_unavailable_libraries_factory)
     source_files: set[Path] = field(default_factory=_source_files_factory)
