@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import cast
 
 from ..models._variable_issues import (
@@ -25,6 +26,7 @@ from ..models._variable_issues import (
 )
 from ..models.severity import SEVERITIES, Severity
 from ..reporting.variables_report import VariablesReport
+from ..utils.casefolding import identifier_key
 
 type FindingDataValue = str | int | float | bool | list[FindingDataValue] | dict[str, FindingDataValue] | None
 
@@ -172,6 +174,103 @@ def format_source_location(
     if column is not None:
         location = f"{location}, column {column}"
     return location
+
+
+def _empty_files_by_name() -> dict[str, str]:
+    return {}
+
+
+@dataclass(frozen=True, slots=True)
+class FindingSourceIndex:
+    """The source files one target's findings may be attributed to.
+
+    ``unit_file`` is the analyzed unit's own source path, exactly as the loader
+    recorded it. ``files_by_name`` maps a source-file name to its path and holds
+    only names that identify exactly one loaded file, so a lookup of a name that
+    several libraries share returns nothing instead of guessing. A SattLine
+    source file is named after the unit it holds, so its name is compared with
+    the language identity rule.
+
+    A finding keeps a file its analyzer already reported. Otherwise a
+    declaration finding that names the file it is declared in is resolved
+    through ``files_by_name``; everything else belongs to the analyzed unit and
+    takes ``unit_file``.
+    """
+
+    unit_file: str | None = None
+    files_by_name: Mapping[str, str] = field(default_factory=_empty_files_by_name)
+
+    def with_unit_file_name(self, name: str | None) -> FindingSourceIndex:
+        """Fill an unknown unit file from the unit's recorded file name."""
+        if self.unit_file is not None:
+            return self
+        resolved = self.resolved_name(name)
+        return self if resolved is None else replace(self, unit_file=resolved)
+
+    def resolved_name(self, name: str | None) -> str | None:
+        """The one loaded path a file name identifies, if any."""
+        text = optional_text(name)
+        if text is None:
+            return None
+        return self.files_by_name.get(identifier_key(Path(text).name))
+
+    def file_for(self, finding: AnalysisFinding) -> str | None:
+        """The source file a finding without one is attributed to."""
+        origin = optional_text(finding.data.get("origin_file"))
+        if origin is not None:
+            # The finding names the file its declaration lives in, so the unit
+            # file is not the answer even when no path for the name is known.
+            return self.resolved_name(origin)
+        return self.unit_file
+
+
+def build_source_index(
+    *,
+    unit_file: Path | str | None,
+    source_files: Iterable[Path | str],
+) -> FindingSourceIndex:
+    """Index a target's source files for finding attribution.
+
+    Only names that identify exactly one path are kept, so a name shared by two
+    libraries never attributes one unit's finding to the other's file. The
+    analyzed unit's own path is recorded as given: it is already exact.
+    """
+    unique: dict[str, str] = {}
+    ambiguous: set[str] = set()
+    for raw in source_files:
+        path = Path(raw)
+        key = identifier_key(path.name)
+        text = str(path)
+        existing = unique.get(key)
+        if existing is None:
+            unique[key] = text
+        elif existing != text:
+            ambiguous.add(key)
+    for key in ambiguous:
+        unique.pop(key, None)
+    return FindingSourceIndex(
+        unit_file=None if unit_file is None else str(unit_file),
+        files_by_name=unique,
+    )
+
+
+def locate_findings(
+    findings: Iterable[AnalysisFinding],
+    index: FindingSourceIndex,
+) -> tuple[AnalysisFinding, ...]:
+    """Attach the source file each finding without one is attributed to.
+
+    A finding that already carries a file keeps it, so an analyzer that reports
+    a real path is never overruled. Position, identity, and data are untouched.
+    """
+    located: list[AnalysisFinding] = []
+    for finding in findings:
+        if finding.file is not None:
+            located.append(finding)
+            continue
+        file = index.file_for(finding)
+        located.append(finding if file is None else replace(finding, file=file))
+    return tuple(located)
 
 
 def _kind_value(item: object) -> str:
@@ -352,13 +451,32 @@ def _literal_span_int(item: object, name: str) -> int | None:
     return _positive_int(getattr(span, name, None))
 
 
+def _declaration_site(item: object) -> _IssueLocation | None:
+    """The declaration site recorded on the variable an issue is about.
+
+    A variable issue carries the parsed ``Variable`` node it reports on, and the
+    parser records that node's declaration span. The span is the site the
+    analyzer actually read, so it needs no second lookup: an issue with no
+    variable, or a variable the parser gave no span, reports nothing.
+    """
+    variable = getattr(item, "variable", None)
+    span = getattr(variable, "declaration_span", None)
+    if span is None:
+        return None
+    line = _positive_int(getattr(span, "line", None))
+    if line is None:
+        return None
+    return _IssueLocation(line=line, column=_positive_int(getattr(span, "column", None)))
+
+
 def _issue_location(item: object) -> _IssueLocation:
     """Read the source location an issue carries, without inventing positions.
 
     Sources are the issue's ``data`` mapping (``file``/``path``,
-    ``line``/``start_line``, ``column``/``start_col``, ``end_line``) and the
-    ``literal_span`` a magic-number issue carries. A value the issue does not
-    report stays ``None``.
+    ``line``/``start_line``, ``column``/``start_col``, ``end_line``), the
+    ``literal_span`` a magic-number issue carries, and the declaration span of
+    the variable a declaration issue is about. A value the issue does not report
+    stays ``None``.
     """
     data = _raw_issue_data(item) or {}
     file = _data_text(data, "file")
@@ -372,6 +490,12 @@ def _issue_location(item: object) -> _IssueLocation:
     column = _data_int(data, "column", "start_col")
     if column is None:
         column = _literal_span_int(item, "column")
+    if line is None:
+        declaration = _declaration_site(item)
+        if declaration is not None:
+            line = declaration.line
+            if column is None:
+                column = declaration.column
     end_line = _data_int(data, "end_line")
     return _IssueLocation(file=file, line=line, column=column, end_line=end_line)
 
@@ -659,7 +783,9 @@ def kind_human_label(kind: str) -> str:
 
 __all__ = [
     "AnalysisFinding",
+    "FindingSourceIndex",
     "Severity",
+    "build_source_index",
     "extract_report_findings",
     "finding_data_key",
     "finding_kind_for_label",
@@ -667,4 +793,5 @@ __all__ = [
     "format_source_location",
     "kind_human_label",
     "known_finding_kinds",
+    "locate_findings",
 ]

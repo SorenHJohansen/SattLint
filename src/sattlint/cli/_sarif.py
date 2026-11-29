@@ -2,9 +2,10 @@
 
 The document is a standard static-analysis result file: one run, one tool
 driver, a rule entry per analyzer kind or rule, and one result per finding.
-A finding without a source location is emitted without a ``locations`` array,
-which SARIF treats as a document-level result. It is never given a synthetic
-line or column.
+A finding that names a source file carries one ``locations`` entry for it, with
+a ``region`` only when the finding also records a line. A finding with no source
+file is emitted without a ``locations`` array, which SARIF treats as a
+document-level result. It is never given a synthetic line or column.
 """
 
 from __future__ import annotations
@@ -56,17 +57,15 @@ def _region(finding: FlatFinding) -> dict[str, object] | None:
 
 def _location(finding: FlatFinding, project_root: Path | None) -> list[dict[str, object]] | None:
     file = finding.finding.file
-    region = _region(finding)
-    if not file or region is None:
+    if not file:
         return None
-    return [
-        {
-            "physicalLocation": {
-                "artifactLocation": {"uri": _artifact_uri(file, project_root)},
-                "region": region,
-            }
-        }
-    ]
+    physical_location: dict[str, object] = {
+        "artifactLocation": {"uri": _artifact_uri(file, project_root)},
+    }
+    region = _region(finding)
+    if region is not None:
+        physical_location["region"] = region
+    return [{"physicalLocation": physical_location}]
 
 
 def build_sarif(

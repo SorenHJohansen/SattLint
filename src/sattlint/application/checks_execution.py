@@ -30,14 +30,15 @@ from ..core.timings import NamedTimings, PhaseTiming, TimingBottleneck
 from ..models.project_graph import ProjectGraph
 from ..project import cache as report_cache_module
 from ..project import loading as project_loading_module
+from ..project import targets as project_targets_module
 from ..reporting.target_report import normalize_report_target_name
 from ..runs import RunModuleRecord
-from ..utils.casefolding import unit_key
+from ..utils.casefolding import unit_equal, unit_key
 from . import analyzer_workers
 from . import output as output_module
 from .checks_records import snapshot_module_tree
 from .checks_results import ChecksAnalyzerResult, ChecksTargetResult
-from .findings import extract_report_findings
+from .findings import FindingSourceIndex, build_source_index, extract_report_findings, locate_findings
 
 __all__ = [
     "AnalyzerExecution",
@@ -167,6 +168,57 @@ def partition_analyzers(analyzers: list[AnalyzerSpec]) -> tuple[list[AnalyzerSpe
     return per_target, per_run
 
 
+def _target_source_index(project_bp: BasePicture, graph: ProjectGraph) -> FindingSourceIndex:
+    """Index the source files one loaded target's findings may name.
+
+    The unit's own path comes from the graph's root origin, which is the exact
+    file the loader parsed. A target whose origin the graph cannot name still
+    resolves through its recorded file name when that name identifies one file.
+    """
+    paths = project_loading_module.source_paths_for_current_target(
+        project_bp,
+        graph,
+        unit_equal_fn=unit_equal,
+        unit_key_fn=unit_key,
+    )
+    unit_file = next(iter(paths)) if len(paths) == 1 else None
+    index = build_source_index(unit_file=unit_file, source_files=graph.source_files)
+    return index.with_unit_file_name(getattr(project_bp, "origin_file", None))
+
+
+def _located_result(result: ChecksAnalyzerResult, source_index: FindingSourceIndex) -> ChecksAnalyzerResult:
+    """Attach the source file to every finding of one analyzer result."""
+    if not result.findings:
+        return result
+    located = locate_findings(result.findings, source_index)
+    if located == result.findings:
+        return result
+    return replace(result, findings=located)
+
+
+def _configured_source_files(cfg: ConfigDict) -> tuple[dict[str, str], tuple[Path, ...]]:
+    """The code files the configured roots hold, keyed by unit identity.
+
+    A warm run proves a target current without loading its graph, so it cannot
+    ask the parsed target where its file is. The roots hold one directory level
+    of source files, which is the set the loader resolves targets from, so
+    listing them answers the same question without parsing anything.
+
+    An unreadable root answers nothing rather than failing the run: the loader
+    reports that root with its own error when the target is loaded.
+    """
+    try:
+        scan = project_targets_module.scan_project_targets(cfg)
+    except OSError:
+        return {}, ()
+    files_by_target: dict[str, str] = {}
+    paths: list[Path] = []
+    for target in scan.targets:
+        files_by_target.setdefault(unit_key(target.name), str(target.path))
+        paths.append(target.path)
+    return files_by_target, tuple(paths)
+
+
 def _run_target_analyzer(
     run: analyzer_workers.AnalyzerRun,
     spec: AnalyzerSpec,
@@ -176,6 +228,7 @@ def _run_target_analyzer(
     *,
     analyzer_index: int,
     analyzer_total: int,
+    source_index: FindingSourceIndex,
     compute_fn: Callable[[], analyzer_workers.AnalyzerJobResult],
 ) -> AnalyzerExecution:
     """Run one analyzer, print its section, and record its timing.
@@ -230,7 +283,7 @@ def _run_target_analyzer(
         analyzer_phase_timings_ms[spec.key] = job.phase_timings_ms
     if job.result.summary is not None:
         execution.emit_line(job.result.summary)
-    return AnalyzerExecution(result=job.result)
+    return AnalyzerExecution(result=_located_result(job.result, source_index))
 
 
 def _iter_analyzer_executions(
@@ -239,6 +292,8 @@ def _iter_analyzer_executions(
     execution: TargetExecution,
     analyzer_timings_ms: dict[str, float],
     analyzer_phase_timings_ms: dict[str, tuple[PhaseTiming, ...]],
+    *,
+    source_index: FindingSourceIndex,
 ) -> Generator[AnalyzerExecution]:
     """Yield one execution per analyzer, in the run's declared order.
 
@@ -259,6 +314,7 @@ def _iter_analyzer_executions(
             analyzer_phase_timings_ms,
             analyzer_index=analyzer_index,
             analyzer_total=analyzer_total,
+            source_index=source_index,
             compute_fn=lambda key=key: analyzer_workers.analyze_job(run, key),
         )
 
@@ -469,6 +525,7 @@ def execute_target(
         execution,
         analyzer_timings_ms,
         analyzer_phase_timings_ms,
+        source_index=_target_source_index(project_bp, graph),
     )
     for outcome in executions:
         target_analyzers.append(outcome.result)
@@ -605,6 +662,7 @@ def _probe_target(
     report_cache: AnalysisReportCache,
     report_cache_key: Callable[[str, str], str],
     project_cache_key_fn: Callable[[ConfigDict, str], str],
+    source_index: FindingSourceIndex,
     build_module_tree: bool = False,
 ) -> ChecksTargetResult | None:
     """Build a target's result from proven-current reports, or ``None``.
@@ -661,7 +719,7 @@ def _probe_target(
             return None
         report = normalize_report_target_name(report, target_name)
         summary_text = str(cast(SimpleReport, report).summary())
-        findings = extract_report_findings(report, default_name=target_name)
+        findings = locate_findings(extract_report_findings(report, default_name=target_name), source_index)
         duration_ms = round((perf_counter() - started_at) * 1000, 3)
         analyzer_timings_ms[spec.key] = duration_ms
         phase_timings = profiling_module.normalize_phase_timings_ms(getattr(report, "phase_timings", None))
@@ -722,6 +780,7 @@ def probe_cached_targets(
         return {}
     report_cache = execution.report_cache
     target_list = list(target_names)
+    files_by_target, source_files = _configured_source_files(cfg)
     probes: dict[str, CachedTargetProbe] = {}
     for target_name in target_list:
         started_at = perf_counter()
@@ -733,6 +792,10 @@ def probe_cached_targets(
             report_cache=report_cache,
             report_cache_key=execution.report_cache_key,
             project_cache_key_fn=project_cache_key_fn,
+            source_index=build_source_index(
+                unit_file=files_by_target.get(unit_key(target_name)),
+                source_files=source_files,
+            ),
             build_module_tree=execution.build_module_tree,
         )
         if result is None:

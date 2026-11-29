@@ -147,6 +147,23 @@ def test_sarif_omits_a_location_rather_than_inventing_one(
     assert "locations" not in result
 
 
+def test_sarif_keeps_a_file_only_location_without_a_region(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _write_project(tmp_path / ".slproj")
+    source = tmp_path / "programs" / "Demo.s"
+    source.parent.mkdir()
+    source.write_text("(* module *)\n", encoding="utf-8")
+    _install(monkeypatch, _run(file=str(source), line=None, project_path=str(project)))
+
+    code = run_cli(["findings", "--run", "run-sarif", "--format", "sarif"])
+
+    assert code == 0
+    locations = json.loads(capsys.readouterr().out)["runs"][0]["results"][0]["locations"]
+    assert locations[0]["physicalLocation"]["artifactLocation"]["uri"] == "programs/Demo.s"
+    assert "region" not in locations[0]["physicalLocation"]
+
+
 def test_sarif_quiet_writes_only_the_document(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
