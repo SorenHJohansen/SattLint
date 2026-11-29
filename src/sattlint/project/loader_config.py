@@ -59,17 +59,19 @@ def _coerce_optional_path_config_value(value: object, *, key: str) -> Path | Non
 
     A blank root is not the current directory. The parser would otherwise
     search the process working directory before the configured libraries, and
-    the project containment check never sees that path.
+    the project containment check never sees that path. A leading ``~`` is
+    expanded, matching target discovery and cache resolution, so the binding
+    and the listed targets name the same root.
     """
     if value is None:
         return None
     if isinstance(value, str):
-        return Path(value) if value.strip() else None
+        return Path(value).expanduser() if value.strip() else None
     if isinstance(value, Path):
-        return value
+        return value.expanduser()
     normalized_path = _coerce_fspath_text(value)
     if normalized_path is not None:
-        return Path(normalized_path) if normalized_path.strip() else None
+        return Path(normalized_path).expanduser() if normalized_path.strip() else None
     raise ValueError(f"Loader config key {key!r} must be path-like, got {type(value).__name__}")
 
 

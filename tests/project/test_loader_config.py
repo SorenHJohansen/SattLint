@@ -8,6 +8,7 @@ import pytest
 from sattlint.config.types import ConfigDict
 from sattlint.project.loader_config import build_parser_binding
 from sattlint.project.parser_adapter import find_code_path
+from sattlint.project.targets import scan_project_targets
 
 
 def _config(
@@ -78,3 +79,48 @@ def test_blank_program_dir_does_not_search_the_working_directory(
     binding = build_parser_binding(_config("", abb_lib_dir=str(library)))
 
     assert find_code_path(binding, "Main") == library_body
+
+
+def _set_home(monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+
+
+def test_home_relative_roots_are_expanded_for_the_binding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    library = home / "SattLine" / "Libraries"
+    _set_home(monkeypatch, home)
+
+    binding = build_parser_binding(
+        _config("~/SattLine/Programs", abb_lib_dir="~/SattLine/ABB", other_lib_dirs=("~/SattLine/Libraries",))
+    )
+
+    assert binding.program_dir == home / "SattLine" / "Programs"
+    assert binding.abb_lib_dir == home / "SattLine" / "ABB"
+    assert binding.other_lib_dirs == (library,)
+
+
+def test_home_relative_program_dir_resolves_the_targets_that_are_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    programs = home / "SattLine" / "Programs"
+    program_path = programs / "Demo.x"
+    program_path.parent.mkdir(parents=True)
+    program_path.write_text("(* module *)\n", encoding="utf-8")
+    _set_home(monkeypatch, home)
+    cfg = _config("~/SattLine/Programs")
+
+    binding = build_parser_binding(cfg)
+    scan = scan_project_targets(cfg)
+
+    assert [target.name for target in scan.targets] == ["Demo"]
+    assert binding.program_dir == scan.targets[0].path.parent
+    assert find_code_path(binding, "Demo") == program_path
+
+
+def test_absolute_program_dir_is_left_unchanged(tmp_path: Path) -> None:
+    binding = build_parser_binding(_config(tmp_path))
+
+    assert binding.program_dir == tmp_path
+    assert str(binding.program_dir) == str(tmp_path)

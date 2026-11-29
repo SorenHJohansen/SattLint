@@ -113,8 +113,7 @@ Useful fixture groups:
   string capacities;
 - `tests/fixtures/corpus/` for corpus inputs and manifests;
 - `tests/fixtures/analyzer_guardrails/` for analyzer invariant cases;
-- `tests/fixtures/parser_surface/` for parser API shape checks;
-- `tests/fixtures/sample_pds_scripts/` for PDS script samples.
+- `tests/fixtures/parser_surface/` for parser API shape checks.
 
 ## Test helpers
 

@@ -62,6 +62,10 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Added
 
+- A new `library-contracts` analyzer checks documented library module
+  contracts. It reports a PBIOLib hardware `Name` parameter that does not match
+  the instance name, and a `DispHeader.Usage` value outside `Control`, `Master`,
+  or empty. Values supplied by variables are skipped.
 - `alarm-integrity` composes message and event tags before comparing them.
   `OpMessage*`, `EventP2`, `EventP3`, and `RegularSystemAlarm` parts are joined
   from their parameter mappings, so two sources that compose the same tag in one

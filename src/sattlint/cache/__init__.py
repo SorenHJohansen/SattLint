@@ -684,6 +684,7 @@ _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "dataflow": "2026-11-28-final-cleanup",
     "same-cycle": "2026-11-28-final-cleanup",
     "alarm-integrity": "2026-11-29-composite-tags-v2",
+    "library-contracts": "2026-11-29-identity",
     "string-capacity": "2026-11-28-final-cleanup",
     "string-style": "2026-11-28-final-cleanup",
 }

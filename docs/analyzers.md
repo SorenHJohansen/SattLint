@@ -92,6 +92,7 @@ stays visible should use `--fail-on warning`, which fails on `warning` and
 | `sfc` | SFC checks | correctness | per target |
 | `comment-code` | Commented-out code | correctness | per target |
 | `alarm-integrity` | Alarm integrity | correctness | per target |
+| `library-contracts` | Library contracts | correctness | per target |
 | `cyclomatic-complexity` | Cyclomatic complexity | style | per target |
 | `same-cycle` | Same-cycle hazards | correctness | per target |
 | `dataflow` | Dataflow | correctness | per target |
@@ -322,6 +323,18 @@ Checks alarm blocks and alarm flag writes. It reports:
 - duplicate message tags and duplicate event tags composed from their parts;
 - duplicate alarm conditions;
 - an alarm flag that is set but never cleared.
+
+## Library contracts
+
+Key: `library-contracts`
+
+Checks the configured parameters of documented library module types. It reports:
+
+- a PBIOLib hardware I/O module whose `Name` parameter does not match the
+  instance name, because the rack lookup uses that name;
+- a `DispHeader.Usage` value other than `Control`, `Master`, or empty.
+
+Values that come from variables are skipped; only written literals are checked.
 
 ## Cyclomatic complexity
 

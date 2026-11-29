@@ -442,6 +442,31 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             context_kwargs=("debug", "unavailable_libraries", "analyzed_target_is_library"),
         ),
         AnalyzerSpecTemplate(
+            key="library-contracts",
+            name="Library contracts",
+            description=(
+                "Checks the configured parameters of library module types against "
+                "the contracts those types require.\n"
+                "\n"
+                "Finds:\n"
+                "\n"
+                "- I/O module name mismatch: a hardware I/O module instance is "
+                "configured with a Name parameter that does not match the instance "
+                "name, so the rack will not find it under that name.\n"
+                "  Example: a dim16 instance named 'Slot3' whose Name parameter is "
+                "'Slot4'.\n"
+                "\n"
+                "- Invalid DispHeader usage: an operator display header is configured "
+                "with a Usage value other than Control or Master.\n"
+                "  Example: Usage set to 'Status'.\n"
+                "\n"
+                "Values that come from variables are skipped, because only written "
+                "literals are checked."
+            ),
+            analyzer_attr="analyze_library_contracts",
+            context_kwargs=("graph", "unavailable_libraries", "analyzed_target_is_library"),
+        ),
+        AnalyzerSpecTemplate(
             key="cyclomatic-complexity",
             name="Cyclomatic complexity",
             description=(

@@ -77,6 +77,10 @@ PINS: dict[str, tuple[str, str]] = {
         "2026-11-28-review-fixes",
         "ab117552c8a63b05f2bf73e382f9b7fd6fec5d5e2bc09b7e9ea39f6b0b554960",
     ),
+    "library-contracts": (
+        "2026-11-29-identity",
+        "47489e60ff38249aac95ba12753b6fe5974794be09bfddaea3203200ffc3b9a8",
+    ),
     "module-layout": (
         "2026-11-28-final-cleanup",
         "0b84849b1fa16d8671500a88a858f9fd2bc24587215062c46c42f0b4e631dbe7",

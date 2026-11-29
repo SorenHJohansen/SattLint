@@ -68,6 +68,7 @@ def test_builtin_analyzer_delivery_severity_defaults():
         "cyclomatic-complexity": "info",
         "same-cycle": "warning",
         "dataflow": "warning",
+        "library-contracts": "warning",
     }
 
 
@@ -92,6 +93,7 @@ def test_default_runner_closures_cover_remaining_paths(monkeypatch: pytest.Monke
     monkeypatch.setattr(registry_module, "analyze_module_layout", _record("module-layout"))
     monkeypatch.setattr(registry_module, "analyze_moduletype_usage", _record("moduletype-usage"))
     monkeypatch.setattr(registry_module, "analyze_icf_configuration", _record("icf"))
+    monkeypatch.setattr(registry_module, "analyze_library_contracts", _record("library-contracts"))
     monkeypatch.setattr(registry_module, "analyze_comment_code", _record("comment-code"))
     monkeypatch.setattr(registry_module, "analyze_string_capacity", _record("string-capacity"))
     monkeypatch.setattr(registry_module, "analyze_string_style", _record("string-style"))
@@ -124,6 +126,7 @@ def test_default_runner_closures_cover_remaining_paths(monkeypatch: pytest.Monke
         "module-layout",
         "moduletype-usage",
         "icf",
+        "library-contracts",
         "string-capacity",
         "string-style",
     }
