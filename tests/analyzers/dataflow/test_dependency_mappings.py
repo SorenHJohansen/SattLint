@@ -5,6 +5,7 @@ from sattline_parser.models.ast_model import (
     BasePicture,
     CodeItem,
     Equation,
+    FrameModule,
     ModuleCode,
     ModuleHeader,
     ModuleTypeDef,
@@ -67,7 +68,7 @@ def _instance(name: str, *, mappings: list[ParameterMapping], moduletype_name: s
 
 def _root(
     *,
-    submodules: list[SingleModule | ModuleTypeInstance],
+    submodules: list[SingleModule | FrameModule | ModuleTypeInstance],
     moduletype_defs: list[ModuleTypeDef],
     modulecode: ModuleCode,
     origin_file: str = "Root.s",

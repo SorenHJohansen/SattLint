@@ -263,7 +263,9 @@ def test_frame_local_alarm_condition_is_not_merged_into_the_root_global() -> Non
                             name="FrameMain",
                             position=(0.0, 0.0),
                             size=(1.0, 1.0),
-                            code=[FuncCallStmt(call=FuncCall(name="SetBooleanValue", args=(_varref("AlarmTrip"), True)))],
+                            code=[
+                                FuncCallStmt(call=FuncCall(name="SetBooleanValue", args=(_varref("AlarmTrip"), True)))
+                            ],
                         )
                     ]
                 ),

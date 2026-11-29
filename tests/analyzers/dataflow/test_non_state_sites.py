@@ -11,6 +11,7 @@ from sattline_parser.models.ast_model import (
     ScalarDatatype,
     Sequence,
     SFCAlternative,
+    SFCBodyItem,
     SFCCodeBlocks,
     SFCParallel,
     SFCStep,
@@ -43,15 +44,11 @@ def _assign(name: str, value: SLExpression) -> Assignment:
     return Assignment(target=_varref(name), value=value)
 
 
-def _increment(name: str) -> Assignment:
-    return Assignment(target=_varref(name), value=BinOp(left=_varref(name), op="+", right=1))
-
-
 def _step(name: str, statements: list[CodeItem]) -> SFCStep:
     return SFCStep(kind="step", name=name, code=SFCCodeBlocks(active=statements))
 
 
-def _sequence(nodes: list[object]) -> Sequence:
+def _sequence(nodes: list[SFCBodyItem]) -> Sequence:
     return Sequence(
         name="SeqMain",
         type="sequence",
@@ -62,7 +59,7 @@ def _sequence(nodes: list[object]) -> Sequence:
 
 
 def _sequence_bp(branches: list[list[CodeItem]], *, parallel: bool) -> BasePicture:
-    steps = [[_step(f"Step{index}", statements)] for index, statements in enumerate(branches)]
+    steps: list[list[SFCBodyItem]] = [[_step(f"Step{index}", statements)] for index, statements in enumerate(branches)]
     block = SFCParallel(branches=steps) if parallel else SFCAlternative(branches=steps)
     return BasePicture(
         header=_hdr("Root"),
@@ -208,7 +205,7 @@ def _reset_guard(sequence: str) -> NotOp:
     return NotOp(operand=_varref(f"{sequence}.Reset"))
 
 
-def _if(condition: object, statements: list[CodeItem]) -> IfStmt:
+def _if(condition: SLExpression, statements: list[CodeItem]) -> IfStmt:
     return IfStmt(branches=((condition, tuple(statements)),), else_block=None)
 
 
@@ -274,3 +271,27 @@ def test_complementary_guards_in_separate_equations_are_still_reported() -> None
     assert len(issues) == 1
     assert issues[0].data is not None
     assert issues[0].data["symbol"] == "Root.Shared"
+
+
+def test_two_writing_equations_report_an_overwrite_and_a_multi_site_warning() -> None:
+    """Both findings describe the same site pair from different angles.
+
+    The dead overwrite is an error about the order inside one scan; the
+    multi-site warning is about sites that run independently. Neither is
+    suppressed, and the pair counts as one defect, not two.
+    """
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[Variable(name="Shared", datatype=ScalarDatatype.INTEGER)],
+        modulecode=ModuleCode(
+            equationblocks=[
+                _eq("First", [_assign("Shared", 1)]),
+                _eq("Second", [_assign("Shared", 2)]),
+            ],
+            sequences=[],
+        ),
+    )
+
+    kinds = sorted(issue.kind for issue in analyze_dataflow(bp).issues)
+
+    assert kinds == ["dataflow.dead_overwrite", "dataflow.non_state_multi_site"]

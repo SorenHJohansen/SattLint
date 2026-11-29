@@ -10,6 +10,12 @@ Only sequence membership and parallel-branch membership prove that two sites
 cannot run together. Equations guarded by different ``NOT <Seq>.Reset`` flags
 are still compared: nothing in the language establishes that only one operation
 can be out of reset at a time.
+
+Two writing equations also produce a dead-overwrite finding, because the later
+write replaces the earlier one within the same scan. Both findings are kept:
+the overwrite is an error about the order inside one scan, and the multi-site
+warning is about sites that run independently. They describe the same site pair
+from different angles, so do not read the pair as two separate defects.
 """
 
 from __future__ import annotations
