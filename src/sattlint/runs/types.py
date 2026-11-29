@@ -13,6 +13,7 @@ from typing import Literal, cast
 
 from ..application.findings import AnalysisFinding, optional_text
 from ..core.timings import NamedTimings, PhaseTiming
+from .finding_identity import FindingIdentity, finding_identity_key
 
 RUN_RECORD_SCHEMA_VERSION = 2
 
@@ -343,10 +344,35 @@ class RunRecord:
         return sum(len(target.analyzers) for target in self.targets) + len(self.project_analyzers)
 
     @property
-    def issue_count(self) -> int:
+    def occurrence_count(self) -> int:
+        """Every issue the analyzers reported, before repeated findings collapse."""
         return sum(len(analyzer.findings) for target in self.targets for analyzer in target.analyzers) + sum(
             len(analyzer.findings) for analyzer in self.project_analyzers
         )
+
+    @property
+    def issue_count(self) -> int:
+        """Deprecated alias for :attr:`occurrence_count`, kept for one release."""
+        return self.occurrence_count
+
+    @property
+    def finding_count(self) -> int:
+        """Distinct findings after repeated identical issues collapse."""
+        identities: set[FindingIdentity] = set()
+        for target in self.targets:
+            for analyzer in target.analyzers:
+                for finding in analyzer.findings:
+                    identities.add(
+                        finding_identity_key(
+                            target=target.target_name,
+                            analyzer_key=analyzer.key,
+                            finding=finding,
+                        )
+                    )
+        for analyzer in self.project_analyzers:
+            for finding in analyzer.findings:
+                identities.add(finding_identity_key(target="", analyzer_key=analyzer.key, finding=finding))
+        return len(identities)
 
     @property
     def failed_analyzers(self) -> tuple[RunAnalyzerRecord, ...]:
@@ -476,12 +502,16 @@ class RunSummary:
     project_tag: str
     target_count: int
     analyzer_count: int
+    #: Every issue the analyzers reported. ``issue_count`` remains the sidecar
+    #: name for this value so a note can be added without breaking readers.
     issue_count: int
     cancelled: bool
     project_path: str = ""
     status: RunStatus = RUN_STATUS_OK
     failure_count: int = 0
     truncated: bool = False
+    #: Distinct findings after repeated identical issues collapse.
+    finding_count: int = 0
 
     @classmethod
     def from_record(cls, record: RunRecord) -> RunSummary:
@@ -492,12 +522,13 @@ class RunSummary:
             project_tag=record.project_tag,
             target_count=record.target_count,
             analyzer_count=record.analyzer_count,
-            issue_count=record.issue_count,
+            issue_count=record.occurrence_count,
             cancelled=record.cancelled,
             project_path=record.project_path,
             status=record.effective_status,
             failure_count=len(record.failures) + len(record.failed_analyzers),
             truncated=record.truncated,
+            finding_count=record.finding_count,
         )
 
     def to_dict(self) -> dict[str, object]:
@@ -508,6 +539,9 @@ class RunSummary:
             "project_tag": self.project_tag,
             "target_count": self.target_count,
             "analyzer_count": self.analyzer_count,
+            "finding_count": self.finding_count,
+            "occurrences": self.issue_count,
+            # Kept as an alias for one release; new readers use "occurrences".
             "issue_count": self.issue_count,
             "cancelled": self.cancelled,
             "project_path": self.project_path,
@@ -519,6 +553,9 @@ class RunSummary:
     @classmethod
     def from_dict(cls, payload: Mapping[str, object]) -> RunSummary:
         status = _status_field(payload, "status", default=RUN_STATUS_OK)
+        issue_count = (
+            _int_field(payload, "occurrences") if "occurrences" in payload else _int_field(payload, "issue_count")
+        )
         return cls(
             run_id=_text_field(payload, "run_id"),
             started_at=_text_field(payload, "started_at"),
@@ -526,7 +563,7 @@ class RunSummary:
             project_tag=_text_field(payload, "project_tag"),
             target_count=_int_field(payload, "target_count"),
             analyzer_count=_int_field(payload, "analyzer_count"),
-            issue_count=_int_field(payload, "issue_count"),
+            issue_count=issue_count,
             cancelled=_bool_field(payload, "cancelled"),
             # Older records and sidecars predate the field; an empty path means unknown.
             project_path=_text_field(payload, "project_path"),
@@ -534,6 +571,9 @@ class RunSummary:
             status=status,
             failure_count=_int_field(payload, "failure_count"),
             truncated=_bool_field(payload, "truncated"),
+            # A payload with no collapsed count predates it; the raw count is the
+            # best available answer until the record beside it is read again.
+            finding_count=_int_field(payload, "finding_count") if "finding_count" in payload else issue_count,
         )
 
 

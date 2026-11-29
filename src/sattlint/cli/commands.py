@@ -136,6 +136,9 @@ class _RunSummaryPayload(TypedDict):
     target_count: int
     analyzer_count: int
     finding_count: int
+    occurrences: int
+    # Deprecated alias for "occurrences", kept for one release.
+    issue_count: int
     failure_count: int
     status: RunStatus
     truncated: bool
@@ -1446,7 +1449,7 @@ def _analyze_text(payload: AnalyzePayload) -> list[str]:
     lines = [
         f"Run: {_label(payload['run_id'] or '(not saved)')}",
         f"Targets: {summary.get('targets', 0)}  Analyzers: {summary.get('analyzers', 0)}  "
-        f"Findings: {summary['findings']}  Fail on: {summary.get('fail_on', 'any')}",
+        f"Findings: {summary['findings']} ({summary['occurrences']} occurrences)  Fail on: {summary.get('fail_on', 'any')}",
     ]
     failed_total = payload.get("failed_targets", 0)
     if failed_total:
@@ -1510,10 +1513,13 @@ def _finding_line(finding: FindingPayload) -> str:
     )
     tag = f"[{_label(finding['severity'])}] "
     prefix = f"{tag}{target}  {_label(location)}  " if location else f"{tag}{target}  "
-    return (
+    line = (
         f"{prefix}{module}: {kind_human_label(finding['kind'])} - "
         f"{_label(finding['message'])} ({_label(finding['analyzer'])})"
     )
+    if finding["occurrence_count"] > 1:
+        line = f"{line} \u00d7{finding['occurrence_count']}"
+    return line
 
 
 _LATEST_SELECTOR = "latest"
@@ -1740,7 +1746,8 @@ def _run_header(run: Mapping[str, object]) -> str:
 def _findings_text(payload: FindingsPayload) -> list[str]:
     summary = payload["summary"]
     lines = [
-        f"{_run_header(payload['run'])}  Findings: {summary['findings']} (matched {summary.get('matched', 0)})",
+        f"{_run_header(payload['run'])}  Findings: {summary['findings']} "
+        f"({summary['occurrences']} occurrences)  Matched: {summary.get('matched', 0)}",
     ]
     if payload["groups"]:
         group_by = payload["filters"]["group_by"]
@@ -1933,7 +1940,9 @@ def _run_summary_payload(summary: RunSummary) -> _RunSummaryPayload:
         "project_path": summary.project_path,
         "target_count": summary.target_count,
         "analyzer_count": summary.analyzer_count,
-        "finding_count": summary.issue_count,
+        "finding_count": summary.finding_count,
+        "occurrences": summary.issue_count,
+        "issue_count": summary.issue_count,
         "failure_count": summary.failure_count,
         "status": summary.status,
         "truncated": summary.truncated,
@@ -2087,7 +2096,7 @@ def _runs_show_text(payload: RunShowPayload) -> list[str]:
         f"Status:    {_label(run['status'])}",
         f"Project:   {project}",
         f"Targets:   {run['target_count']}",
-        f"Findings:  {run['finding_count']}",
+        f"Findings:  {run['finding_count']} ({run['occurrences']} occurrences)",
         f"Analyzers: {run['analyzer_count']}",
     ]
     if run["status"] != RUN_STATUS_OK:

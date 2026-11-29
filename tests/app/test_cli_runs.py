@@ -111,6 +111,67 @@ def _fake_collect(result: ChecksRunResult) -> Callable[..., ChecksRunResult]:
     return _collect
 
 
+def test_runs_and_findings_report_the_same_finding_and_occurrence_counts(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    findings = tuple(
+        AnalysisFinding(kind="unused", message=f"finding {index}", module_path=("Demo",)) for index in range(10)
+    )
+    repeated = findings[:5]
+    record = save_run(
+        RunRecord(
+            run_id="",
+            started_at="2026-01-01T00:00:00Z",
+            finished_at="2026-01-01T00:00:01Z",
+            project_tag="Demo",
+            selected_analyzers=("variables",),
+            targets=(
+                RunTargetRecord(
+                    target_name="Demo",
+                    is_library=False,
+                    analyzers=(
+                        RunAnalyzerRecord(
+                            key="variables",
+                            name="Variable issues",
+                            status="completed",
+                            findings=findings + repeated,
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+
+    code = run_cli(["runs", "show", record.run_id, "--format", "json"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["run"]["finding_count"] == 10
+    assert payload["run"]["occurrences"] == 15
+    assert payload["run"]["issue_count"] == 15
+
+    code = run_cli(["runs", "show", record.run_id])
+
+    assert code == 0
+    assert "Findings:  10 (15 occurrences)" in capsys.readouterr().out
+
+    code = run_cli(["findings", "--run", record.run_id, "--format", "json"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["summary"]["findings"] == 10
+    assert payload["summary"]["occurrences"] == 15
+    assert len(payload["findings"]) == 10
+
+    code = run_cli(["findings", "--run", record.run_id])
+
+    assert code == 0
+    text = capsys.readouterr().out
+    assert "Findings: 10 (15 occurrences)" in text
+    assert text.count("\u00d72") == 5
+
+
 def test_runs_list_and_show_report_stored_runs(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,

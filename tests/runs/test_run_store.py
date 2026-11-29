@@ -111,6 +111,8 @@ def test_run_record_round_trips_through_dict() -> None:
     assert restored.target_count == 1
     assert restored.analyzer_count == 1
     assert restored.issue_count == 1
+    assert restored.occurrence_count == 1
+    assert restored.finding_count == 1
     assert restored.targets[0].analyzers[0].findings[0].message == "declared but never read"
     assert restored.targets[0].module == record.targets[0].module
 
@@ -193,6 +195,7 @@ def test_run_summary_round_trips_through_dict() -> None:
         analyzer_count=3,
         issue_count=4,
         cancelled=True,
+        finding_count=2,
     )
 
     assert RunSummary.from_dict(summary.to_dict()) == summary
@@ -205,6 +208,8 @@ def test_save_run_writes_summary_sidecar(tmp_path: Path) -> None:
     assert summary_path.exists()
     payload = json.loads(summary_path.read_text(encoding="utf-8"))
     assert payload["run_id"] == record.run_id
+    assert payload["finding_count"] == 1
+    assert payload["occurrences"] == 1
     assert payload["issue_count"] == 1
 
 

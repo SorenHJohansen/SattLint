@@ -249,7 +249,9 @@ def _format_run_timestamp(iso_text: str) -> str:
 
 def _run_summary_label(summary: RunSummary) -> str:
     timestamp = _format_run_timestamp(summary.finished_at)
-    return f"{timestamp[5:16]} ({summary.issue_count})" if len(timestamp) >= 16 else timestamp
+    if len(timestamp) < 16:
+        return timestamp
+    return f"{timestamp[5:16]} ({summary.finding_count} findings, {summary.issue_count} occurrences)"
 
 
 _LEADING_MODULE_PATH_RE = re.compile(r"^\[[^\]]+\]\s*")

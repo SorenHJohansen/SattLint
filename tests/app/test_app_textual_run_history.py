@@ -26,6 +26,24 @@ __all__ = [
 ]
 
 
+def test_run_summary_label_shows_findings_and_occurrences() -> None:
+    summary = RunSummary(
+        run_id="run1",
+        started_at="2026-09-06T10:00:00Z",
+        finished_at="2026-09-06T10:05:00Z",
+        project_tag="TargetA",
+        target_count=1,
+        analyzer_count=1,
+        issue_count=15,
+        cancelled=False,
+        finding_count=10,
+    )
+
+    label = app_textual_results_module._run_summary_label(summary)
+
+    assert "10 findings, 15 occurrences" in label
+
+
 def test_textual_results_view_lists_runs_and_renders_tree(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     if not app_textual.has_textual():
         pytest.skip("Textual not installed")

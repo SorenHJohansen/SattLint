@@ -17,6 +17,7 @@ from ..application.findings import (
     known_finding_kinds,
 )
 from ..runs import RunRecord, SkippedRun, list_runs, load_run, scan_runs
+from ..runs.finding_identity import FindingIdentity, finding_context, finding_identity_key, finding_site
 from ..utils.casefolding import identifier_key
 from ._output import CliError
 from ._payloads import FindingGroup, FindingPayload, FindingSummary, GroupBy, RunPayload
@@ -66,22 +67,6 @@ class FlatFinding:
         return ".".join(self.module_path)
 
 
-def _finding_site(finding: AnalysisFinding) -> str | None:
-    raw = finding.data.get("site")
-    if raw is None:
-        return None
-    text = str(raw).strip()
-    return text or None
-
-
-def _finding_context(finding: AnalysisFinding) -> str | None:
-    raw = finding.data.get("relation", finding.data.get("context"))
-    if raw is None:
-        return None
-    text = str(raw).strip()
-    return text or None
-
-
 def _finding_id(
     *,
     target: str,
@@ -115,11 +100,8 @@ def flat_findings(record: RunRecord) -> list[FlatFinding]:
     site, context, and message) collapse into one entry with an occurrence
     count.
     """
-    counts: dict[tuple[str, str, str, str | None, tuple[str, ...], str | None, str | None, str, str], int] = {}
-    representatives: dict[
-        tuple[str, str, str, str | None, tuple[str, ...], str | None, str | None, str, str],
-        FlatFinding,
-    ] = {}
+    counts: dict[FindingIdentity, int] = {}
+    representatives: dict[FindingIdentity, FlatFinding] = {}
     project_analyzers = getattr(record, "project_analyzers", ())
     targets_with_analyzers = [
         *((target.target_name, analyzer) for target in record.targets for analyzer in target.analyzers),
@@ -127,19 +109,9 @@ def flat_findings(record: RunRecord) -> list[FlatFinding]:
     ]
     for target_name, analyzer in targets_with_analyzers:
         for finding in analyzer.findings:
-            site = _finding_site(finding)
-            context = _finding_context(finding)
-            key = (
-                target_name,
-                analyzer.key,
-                finding.kind,
-                finding.rule_id,
-                finding.module_path,
-                site,
-                context,
-                finding.message,
-                finding_data_key(finding),
-            )
+            site = finding_site(finding)
+            context = finding_context(finding)
+            key = finding_identity_key(target=target_name, analyzer_key=analyzer.key, finding=finding)
             counts[key] = counts.get(key, 0) + 1
             if key not in representatives:
                 representatives[key] = FlatFinding(

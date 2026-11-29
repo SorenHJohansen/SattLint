@@ -609,6 +609,11 @@ def _read_summary_sidecar(runs_dir: Path, run_id: str) -> RunSummary | None:
     payload_map = cast(dict[str, object], payload)
     if payload_map.get("schema_version") != RUN_RECORD_SCHEMA_VERSION:
         return None
+    if "finding_count" not in payload_map or "occurrences" not in payload_map:
+        # A sidecar written before the two counts existed cannot state both, and
+        # reporting its raw count as the finding count is the mismatch this
+        # avoids. The record beside it carries the truth, so summarize from it.
+        return None
     try:
         return RunSummary.from_dict(payload_map)
     except ValueError:
