@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import stat
 import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -94,6 +95,20 @@ def _write_temp_text(temp_path: Path, text: str) -> None:
         handle.write(text)
 
 
+def _keep_target_mode(temp_path: Path, resolved: Path) -> None:
+    """Give the temporary file an existing target's permission bits.
+
+    ``Path.write_text`` kept the mode of a file it truncated. The atomic
+    replace creates a new inode, so without this step a target written earlier
+    with a narrow mode would come back with the process umask instead.
+    """
+    try:
+        mode = stat.S_IMODE(resolved.stat().st_mode)
+    except OSError:
+        return
+    os.chmod(temp_path, mode)
+
+
 def _atomic_write_text(resolved: Path, text: str) -> None:
     """Publish a complete document through an atomic replace.
 
@@ -103,8 +118,11 @@ def _atomic_write_text(resolved: Path, text: str) -> None:
     temp_path = _temporary_sibling(resolved)
     try:
         _write_temp_text(temp_path, text)
+        _keep_target_mode(temp_path, resolved)
         os.replace(temp_path, resolved)
-    except OSError:
+    except BaseException:
+        # A generated iterator can raise anything, including KeyboardInterrupt.
+        # Any exit before the replace must not leave the partial sibling behind.
         with contextlib.suppress(OSError):
             temp_path.unlink()
         raise
@@ -152,10 +170,15 @@ def emit_ndjson(records: Iterable[Mapping[str, object]], *, output: Path | None 
             for record in records:
                 handle.write(encode_json_record(record))
                 handle.flush()
+        _keep_target_mode(temp_path, resolved)
         os.replace(temp_path, resolved)
-    except OSError as exc:
+    except BaseException as exc:
+        # Clean up for any failure, including an exception from the record
+        # iterator or an interrupt, not only for an I/O error.
         with contextlib.suppress(OSError):
             temp_path.unlink()
+        if not isinstance(exc, OSError):
+            raise
         raise CliError(
             f"Could not write {resolved}: {exc}",
             code="output_write_failed",

@@ -759,8 +759,10 @@ one.
 
 NDJSON output writes one compact JSON object per line. For finding queries it
 starts with one envelope record that carries the run, filters, summary, and
-groups, followed by one record per finding. Records are flushed as they are
-produced, so a consumer can stream them.
+groups, followed by one record per finding. On stdout, records are flushed as
+they are produced, so a consumer can stream them. A file target is written to a
+temporary sibling and published atomically when the stream ends, so the file
+appears complete or not at all.
 
 ### SARIF
 

@@ -17,16 +17,18 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .interaction import MenuInteraction
 from .interaction import (
-    clear_textual_menu_interaction as _ui_clear_textual_menu_interaction,
+    MenuInteraction,
+    clear_textual_menu_interaction,
+    set_textual_menu_interaction,
+    textual_menu_interaction,
 )
-from .interaction import (
-    set_textual_menu_interaction as _ui_set_textual_menu_interaction,
-)
-from .interaction import (
-    textual_menu_interaction as _ui_textual_menu_interaction,
-)
+
+# The public names below replace the interaction functions in this module, so
+# keep the imported implementations under a private name for the wrappers.
+_ui_clear_textual_menu_interaction = clear_textual_menu_interaction
+_ui_set_textual_menu_interaction = set_textual_menu_interaction
+_ui_textual_menu_interaction = textual_menu_interaction
 
 if TYPE_CHECKING:
     from ..application.cancellation import AnalysisCancellation

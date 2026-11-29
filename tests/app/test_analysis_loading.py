@@ -524,8 +524,13 @@ def test_cache_manifest_tracks_a_sidecar_of_a_unit_that_does_not_consume_the_tar
     assert not cache_module._validate_manifest(snapshot)
 
 
-def _graph_with_scr_asset(source_path: Path, raw_text: str) -> ProjectGraph:
-    graph = ProjectGraph(source_files={source_path})
+def _graph_with_scr_asset(
+    source_path: Path,
+    raw_text: str,
+    *,
+    source_files: set[Path] | None = None,
+) -> ProjectGraph:
+    graph = ProjectGraph(source_files={source_path} if source_files is None else source_files)
     graph.record_root_origin("Target", source_path=source_path, library_name="programs")
     graph.graphics_attachments["Target"] = graphics_attachments(
         file_name=source_path.with_suffix(".g").name,
@@ -591,4 +596,37 @@ def test_cache_manifest_tracks_a_picture_display_asset_candidate(tmp_path: Path)
     assert snapshot is not None
     assert cache_module._validate_manifest(snapshot)
     asset.unlink()
+    assert not cache_module._validate_manifest(snapshot)
+
+
+def test_cache_manifest_tracks_a_missing_asset_parent_directory(tmp_path: Path) -> None:
+    """A scr asset whose folder is absent must still go stale when it appears."""
+    program_dir = tmp_path / "programs"
+    body = program_dir / "Target.s"
+    graph = _graph_with_scr_asset(body, "scr:pump.bmp", source_files=set())
+    cfg = cast(
+        ConfigDict,
+        {"program_dir": str(program_dir), "other_lib_dirs": [], "ABB_lib_dir": None, "mode": "draft"},
+    )
+
+    def manifest_files() -> set[Path]:
+        return analysis_loading_module.cache_manifest_files(
+            cfg,
+            graph,
+            find_dependency_path_fn=lambda _name: None,
+            resolve_graphics_companion_path_fn=lambda *_args, **_kwargs: None,
+        )
+
+    # No candidate parent exists yet, so the closest existing directory is kept.
+    files = manifest_files()
+    assert tmp_path in files
+    snapshot = cache_module.snapshot_manifest(files)
+    assert snapshot is not None
+
+    # Negative control: an unchanged snapshot stays valid.
+    assert cache_module._validate_manifest(snapshot)
+
+    # Creating the folder that will hold the asset changes the directory entry,
+    # so the entry that recorded the missing location is no longer trusted.
+    program_dir.mkdir()
     assert not cache_module._validate_manifest(snapshot)

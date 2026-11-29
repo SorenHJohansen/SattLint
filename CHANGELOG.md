@@ -8,6 +8,48 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ## [Unreleased]
 
+### Added
+
+- Shared analyzer findings carry a line and column when the analyzer knows
+  the statement, so text output and `sattlint show` print a position. A
+  module-level finding with no single site stays null.
+
+### Changed
+
+- `--module` accepts a configured target name as the root of a filter, so
+  `--module Target` and `--module Target.Pump` return the target's findings.
+  A raw analyzer path without the target prefix still works.
+- `--output` documents are written to a temporary sibling and published with an
+  atomic replace, so a failed run leaves the previous document, or no document,
+  instead of a truncated one.
+- A repeated configured target produces a warning that names each duplicate and
+  the spelling that was kept, and `project check` reports `ok (warnings)`.
+  `project show` and `project targets` report the same count.
+- Cache keys and entries carry a resolution foundation version, and the AST
+  warm-up validates the manifest instead of trusting its presence, so a
+  resolution change or a changed source rebuilds instead of reusing stale data.
+- An empty or relative XDG base directory is treated as unset and falls back to
+  the home default, so cache and configuration paths stay absolute.
+
+### Fixed
+
+- Guarded equation writes that provably cannot run in the same scan are no
+  longer reported as a lost write, so complementary guards such as
+  `Mode == 1` and `Mode == 2` produce no multi-site finding.
+- Dependency parameter writes are recorded at their real site, including a
+  conditional or sequence site, instead of one continuous site.
+- Dataflow finds a whole-record write in one module and a field write in a
+  sibling, and resolves a `GLOBAL`-sourced parameter mapping to the declaration
+  it writes.
+- One member of an uninstantiated module-type cycle is walked, so mutually
+  recursive types are no longer skipped.
+- The `InsertString` third argument is modelled as a character count, so a
+  capacity check no longer treats it as a cursor position.
+- A per-run-only analyzer selection no longer requires configured targets.
+  Targets are required only when the selection includes a per-target analyzer.
+- A report generation written by another process is kept while it is still
+  being written instead of being pruned.
+
 ## [2026.11.6] - 2026-11-29
 
 SattLint 2026.11.6 pairs with `sattline-parser==2026.11.9`. Version 2026.11.5

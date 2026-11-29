@@ -1581,6 +1581,34 @@ def test_ndjson_output_publishes_every_record(tmp_path: Path) -> None:
     assert list(tmp_path.glob("*.tmp")) == []
 
 
+def test_emit_text_keeps_the_mode_of_an_existing_target(tmp_path: Path) -> None:
+    if os.name == "nt":
+        pytest.skip("POSIX permission bits are not meaningful on Windows")
+    target = tmp_path / "report.txt"
+    target.write_text("previous", encoding="utf-8")
+    target.chmod(0o600)
+
+    output_module.emit_text(["replacement"], output=target)
+
+    assert target.read_text(encoding="utf-8") == "replacement\n"
+    assert target.stat().st_mode & 0o777 == 0o600
+
+
+def test_ndjson_output_cleans_up_after_a_generator_error(tmp_path: Path) -> None:
+    target = tmp_path / "findings.ndjson"
+    target.write_text('{"stale":true}\n', encoding="utf-8")
+
+    def records() -> Iterator[dict[str, object]]:
+        yield {"record": 1}
+        raise RuntimeError("iterator failed")
+
+    with pytest.raises(RuntimeError, match="iterator failed"):
+        output_module.emit_ndjson(records(), output=target)
+
+    assert target.read_text(encoding="utf-8") == '{"stale":true}\n'
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
 def test_json_error_envelope_uses_the_document_formatting(capsys: pytest.CaptureFixture[str]) -> None:
     code = run_cli(["analyze", "--format", "json", "--bogus"])
 

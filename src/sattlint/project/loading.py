@@ -560,14 +560,32 @@ def _configured_search_roots(cfg: ConfigDict) -> set[Path]:
     return roots
 
 
+def _nearest_existing_directory(path: Path) -> Path | None:
+    """The closest directory at or above *path* that currently exists.
+
+    A missing path cannot be snapshotted, because a manifest entry needs a
+    stat result and a digest. Recording the closest existing directory keeps
+    the manifest valid and still notices the path appearing: creating the
+    first missing folder changes that directory's entry names.
+    """
+    for candidate in (path, *path.parents):
+        try:
+            if candidate.is_dir():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
 def _graphics_asset_manifest_paths(graph: ProjectGraph) -> set[Path]:
     """The workspace locations a PictureDisplay asset check probed.
 
     A missing asset leaves a warning on the graph, so the manifest must notice
     that file appearing or disappearing. An existing probe is recorded as a
-    file; a missing one is recorded through its directory entry, whose digest
-    covers the names it holds. The validator probes the directory that holds
-    the program's companion, which is the program body's own directory.
+    file; a missing one is recorded through its closest existing directory,
+    whose digest covers the names it holds. The validator probes the directory
+    that holds the program's companion, which is the program body's own
+    directory.
     """
     probed: set[Path] = set()
     for name, attachments in graph.graphics_attachments.items():
@@ -584,8 +602,10 @@ def _graphics_asset_manifest_paths(graph: ProjectGraph) -> set[Path]:
                 for candidate in picture_display_asset_probe_paths(source_path, row.raw_text):
                     if candidate.exists():
                         probed.add(candidate)
-                    elif candidate.parent.is_dir():
-                        probed.add(candidate.parent)
+                        continue
+                    existing = _nearest_existing_directory(candidate.parent)
+                    if existing is not None:
+                        probed.add(existing)
     return probed
 
 

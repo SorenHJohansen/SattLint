@@ -712,6 +712,7 @@ def _check_analyzer_coverage(budget: AnalyzerBudget | None) -> None:
     groups: list[tuple[str, set[str]]] = [
         ("bench/generate_project.py BENCHMARK_ANALYZERS", set(BENCHMARK_ANALYZERS)),
         ("the fixture project", set(_fixture_project_analyzers())),
+        ("the library fixture project", set(_project_list(LIBRARY_FIXTURE_PROJECT, "analyzers"))),
     ]
     if budget is not None:
         groups.append(("bench/analyzer_budget.json", set(budget.entries)))
