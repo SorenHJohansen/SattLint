@@ -30,6 +30,7 @@ from .manager import (
 
 __all__ = [
     "ANALYSIS_REPORT_CACHE_VERSION",
+    "CACHE_FOUNDATION_VERSION",
     "CACHE_KEY_SCHEMA_VERSION",
     "CACHE_MODEL_VERSION",
     "CACHE_VERSION",
@@ -785,6 +786,13 @@ CACHE_KEY_SCHEMA_VERSION = 3
 #: cached model class gains, loses, or reorders a field. Version 2 added the
 #: source span to analyzer issues, which a cached report is decoded into.
 CACHE_MODEL_VERSION = 2
+#: The resolution foundation a cached entry was resolved with: symbol tables, the
+#: type graph, scope lookup, and the module-type index. A change there changes the
+#: findings without changing the shape of a cached record, so it needs its own
+#: version rather than a model bump. Bump this when the modules under
+#: ``sattlint/resolution`` change behavior; ``tests/cache/test_resolution_cache_versions.py``
+#: pins their digest and fails until this is bumped. Version 1 introduced it.
+CACHE_FOUNDATION_VERSION = 1
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "comment-code": "2026-11-29-finding-spans",
     "cyclomatic-complexity": "2026-11-29-finding-spans",
@@ -872,6 +880,7 @@ def compute_cache_key(cfg: Mapping[str, object], *, analysis_target: str | None 
     payload: dict[str, object] = {
         "schema": CACHE_KEY_SCHEMA_VERSION,
         "model": CACHE_MODEL_VERSION,
+        "foundation": CACHE_FOUNDATION_VERSION,
         "parser": parser_api.PARSER_VERSION,
         # A target is a parser-owned name, so differently spelled requests for
         # one unit must produce one entry; the parser decides which spellings
@@ -926,6 +935,7 @@ def compute_analysis_report_cache_key(
     payload: dict[str, object] = {
         "schema": CACHE_KEY_SCHEMA_VERSION,
         "model": CACHE_MODEL_VERSION,
+        "foundation": CACHE_FOUNDATION_VERSION,
         "parser": parser_api.PARSER_VERSION,
         "project": project_cache_key,
         "analyzer": analyzer_key,

@@ -83,6 +83,18 @@ def test_the_cached_model_version_changes_both_cache_keys(monkeypatch: pytest.Mo
     assert cache_module.compute_analysis_report_cache_key(project_key, "variables") != report_key
 
 
+def test_the_resolution_foundation_version_changes_both_cache_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A resolution-only change must not replay an entry resolved by older logic."""
+    project_key = cache_module.compute_cache_key({})
+    report_key = cache_module.compute_analysis_report_cache_key(project_key, "variables")
+    assert cache_module.compute_cache_key({}) == project_key
+
+    monkeypatch.setattr(cache_module, "CACHE_FOUNDATION_VERSION", cache_module.CACHE_FOUNDATION_VERSION + 1)
+
+    assert cache_module.compute_cache_key({}) != project_key
+    assert cache_module.compute_analysis_report_cache_key(project_key, "variables") != report_key
+
+
 def _header(name: str) -> ModuleHeader:
     return ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0))
 

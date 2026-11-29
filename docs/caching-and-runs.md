@@ -66,6 +66,11 @@ The analysis report cache stores one analyzer report per target and analyzer.
   an upgrade does not replay an old report. A test pins a digest of each
   analyzer's implementation, so editing one without bumping its marker fails
   the suite instead of shipping a stale cache.
+- The key also carries a resolution foundation version, because symbol tables,
+  the type graph, scope lookup, and the module-type index decide what a finding
+  means without changing the shape of a cached record. A test pins a digest of
+  the resolution modules, so a resolution change fails the suite until the
+  version is bumped.
 - The payload includes the report and a file manifest; the manifest is
   validated before the report is used.
 - The cache is stored under a directory named for the report schema version and
@@ -127,6 +132,7 @@ An entry is invalid when any of these changes:
 - the parser version;
 - the cache schema or payload version;
 - the cached project and AST model version;
+- the resolution foundation version;
 - the analysis target;
 - the project roots, targets, or mode;
 - the string capacity table;
