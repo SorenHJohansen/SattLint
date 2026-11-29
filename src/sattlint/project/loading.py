@@ -27,7 +27,7 @@ from .. import cache as cache_module
 from ..config.analysis import project_byte_limit, source_byte_limit
 from ..config.types import ConfigDict
 from ..core.debug import debug_enabled, log_load_failure
-from ..core.memory import release_unused_memory
+from ..core.memory import MemoryReleaseSampler
 from ..core.progress import AnalysisProgressEvent, ProgressCallback, ProgressPhase
 from ..core.syntax import CodeMode, normalize_code_mode
 from ..graphics.graphics_context_helpers import resolve_graphics_companion_path
@@ -394,6 +394,9 @@ def iter_loaded_projects(
     # enclosing session; those targets must not be loaded or converted here.
     skip_keys = _skip_keys_for(cfg, target_names)
     target_total = len(target_names)
+    # One sampler per run: the footprint a release should return to belongs to
+    # this run, not to whatever an earlier run in the same process left behind.
+    memory_sampler = MemoryReleaseSampler()
     with parser_discovery_session(cfg, targets=target_names):
         for target_index, target_name in enumerate(target_names, start=1):
             if unit_key(target_name) in skip_keys:
@@ -443,9 +446,11 @@ def iter_loaded_projects(
             yield target_name, project_bp, graph
             # The consumer drops its references before asking for the next target.
             # Clear this frame too, so loading the next target does not keep the
-            # previous graph alive alongside it.
+            # previous graph alive alongside it. The sampler decides whether the
+            # allocator also needs a release; doing that per target cost more
+            # time than the memory it returned.
             del project_bp, graph
-            release_unused_memory()
+            memory_sampler.release_if_grown()
 
 
 def source_paths_for_current_target(
