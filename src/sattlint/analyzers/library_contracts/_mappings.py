@@ -16,6 +16,7 @@ from sattlint.parser_api import (
 
 from ...models.project_graph import ProjectGraph
 from ...resolution.common import resolve_moduletype_def_strict, varname_base, varname_full
+from ...resolution.moduletype_index import build_moduletype_index
 from ...utils.casefolding import identifier_key
 
 type ParameterValueKind = Literal["literal", "reference", "default", "unknown"]
@@ -56,12 +57,9 @@ class ContractResolver:
     ) -> None:
         self._base_picture = base_picture
         self._unavailable_libraries = set(unavailable_libraries or ())
-        self._moduletype_index: dict[str, list[ModuleTypeDef]] = {}
-        for moduletype in base_picture.moduletype_defs or ():
-            self._moduletype_index.setdefault(identifier_key(moduletype.name), []).append(moduletype)
-        if graph is not None:
-            for moduletype in graph.moduletype_defs.values():
-                self._moduletype_index.setdefault(identifier_key(moduletype.name), []).append(moduletype)
+        # Both sources are kept in full: the strict selector decides which
+        # definition wins, and it owns the deduplication of repeated artifacts.
+        self._moduletype_index = build_moduletype_index(base_picture, graph, dedupe_artifacts=False)
         self._library_dependencies = graph.library_dependencies if graph is not None else None
         self._source_dependencies = graph.source_dependencies if graph is not None else None
 
