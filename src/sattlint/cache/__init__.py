@@ -782,24 +782,25 @@ CACHE_KEY_SCHEMA_VERSION = 3
 #: The shape of the project and AST model a cache entry holds. A pickle is decoded
 #: against the classes loaded now, so an entry written by a build with a different
 #: model shape must miss even when the key schema is unchanged. Bump this when a
-#: cached model class gains, loses, or reorders a field.
-CACHE_MODEL_VERSION = 1
+#: cached model class gains, loses, or reorders a field. Version 2 added the
+#: source span to analyzer issues, which a cached report is decoded into.
+CACHE_MODEL_VERSION = 2
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
-    "comment-code": "2026-11-29-ast-comment-attribution",
-    "cyclomatic-complexity": "2026-11-29-moduletype-index",
-    "sfc": "2026-11-29-moduletype-index",
-    "variables": "2026-11-29-moduletype-index",
-    "datatype-fields": "2026-11-29-moduletype-index",
-    "moduletype-usage": "2026-11-29-moduletype-index",
-    "module-layout": "2026-11-29-moduletype-index",
-    "picture-display-paths": "2026-11-25-stable-string-pass",
-    "icf": "2026-11-29-moduletype-index",
-    "dataflow": "2026-11-29-moduletype-index",
-    "same-cycle": "2026-11-29-moduletype-index",
-    "alarm-integrity": "2026-11-29-moduletype-index",
-    "library-contracts": "2026-11-29-moduletype-index",
-    "string-capacity": "2026-11-29-moduletype-index",
-    "string-style": "2026-11-29-moduletype-index",
+    "comment-code": "2026-11-29-finding-spans",
+    "cyclomatic-complexity": "2026-11-29-finding-spans",
+    "sfc": "2026-11-29-finding-spans",
+    "variables": "2026-11-29-finding-spans",
+    "datatype-fields": "2026-11-29-finding-spans",
+    "moduletype-usage": "2026-11-29-finding-spans",
+    "module-layout": "2026-11-29-finding-spans",
+    "picture-display-paths": "2026-11-29-finding-spans",
+    "icf": "2026-11-29-finding-spans",
+    "dataflow": "2026-11-29-finding-spans",
+    "same-cycle": "2026-11-29-finding-spans",
+    "alarm-integrity": "2026-11-29-finding-spans",
+    "library-contracts": "2026-11-29-finding-spans",
+    "string-capacity": "2026-11-29-finding-spans",
+    "string-style": "2026-11-29-finding-spans",
 }
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol

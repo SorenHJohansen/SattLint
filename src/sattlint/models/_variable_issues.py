@@ -10,6 +10,7 @@ from typing import Any, ClassVar, Literal
 from sattlint.parser_api import ScalarDatatype, SourceSpan, Variable
 
 from ..types import VariableId
+from .finding_span import FindingSpan, span_from_parser
 from .severity import Severity
 
 type DeclarationRole = Literal["localvariable", "moduleparameter"]
@@ -277,6 +278,11 @@ class VariableIssueBase:
         """Variable issues carry typed fields instead of a generic mapping."""
         return None
 
+    @property
+    def span(self) -> FindingSpan | None:
+        """A variable issue names no code site of its own."""
+        return None
+
     def __str__(self) -> str:
         return f"[{'.'.join(self.module_path)}]"
 
@@ -286,6 +292,11 @@ class VariableTargetIssue(VariableIssueBase):
     """An issue raised about a declared variable."""
 
     variable: Variable
+
+    @property
+    def span(self) -> FindingSpan | None:
+        """The declaration site the parser recorded for the variable."""
+        return span_from_parser(self.variable.declaration_span)
 
     def __str__(self) -> str:
         return _variable_issue_text(self.module_path, self.variable, self.role)
@@ -451,6 +462,11 @@ class MagicNumberIssue(VariableIssueBase):
     literal_span: SourceSpan | None = None
     site: str | None = None
     context: str | None = None
+
+    @property
+    def span(self) -> FindingSpan | None:
+        """The literal's own source range, when the parser recorded one."""
+        return span_from_parser(self.literal_span)
 
     def __str__(self) -> str:
         return f"[{'.'.join(self.module_path)}] magic number {self.literal_value}"

@@ -11,9 +11,11 @@ from sattlint.analyzers.shared._validators import StringMappingValidator
 from sattlint.application.checks import ChecksAnalyzerResult, ChecksRunResult, ChecksTargetResult
 from sattlint.application.findings import (
     AnalysisFinding,
+    build_source_index,
     extract_report_findings,
     finding_severity,
     kind_human_label,
+    locate_findings,
 )
 from sattlint.cli._findings import (
     analyzer_default_severity,
@@ -24,6 +26,7 @@ from sattlint.cli._findings import (
 from sattlint.cli.entry import run_cli
 from sattlint.config.string_capacities import STANDARD_STRING_CAPACITIES
 from sattlint.models._variable_issues import IssueKind, variable_issue_metadata
+from sattlint.models.finding_span import FindingSpan
 from sattlint.parser_api import SourceSpan
 from sattlint.reporting.variables_report import (
     ImplicitLatchIssue,
@@ -193,6 +196,55 @@ def test_extract_report_findings_leaves_every_location_field_none_without_a_sour
     assert findings[0].line is None
     assert findings[0].column is None
     assert findings[0].end_line is None
+
+
+def test_extract_report_findings_reads_the_issue_span() -> None:
+    report = SimpleNamespace(
+        issues=[
+            Issue(
+                kind="string_capacity.procedure_overflow",
+                message="InsertString writes more characters than the target can hold.",
+                module_path=["Root"],
+                span=FindingSpan(line=9, column=7),
+            )
+        ]
+    )
+
+    findings = extract_report_findings(report, default_name="Root")
+
+    assert findings[0].line == 9
+    assert findings[0].column == 7
+    assert findings[0].end_line is None
+
+
+def test_extract_report_findings_reads_the_variable_declaration_span() -> None:
+    variable = Variable(
+        name="Value",
+        datatype=ScalarDatatype.INTEGER,
+        declaration_span=SourceSpan(start=10, end=15, line=6, column=4),
+    )
+    report = SimpleNamespace(issues=[UnusedIssue(module_path=["Root"], variable=variable)])
+
+    findings = extract_report_findings(report, default_name="Root")
+
+    assert findings[0].line == 6
+    assert findings[0].column == 4
+
+
+def test_a_module_level_verdict_keeps_no_position() -> None:
+    """A verdict about a whole module names no single site, so it stays null.
+
+    The shared issue contract documents the rule: a position must describe code
+    the finding was actually read from, and a module-level verdict has none.
+    """
+    report = SimpleNamespace(
+        issues=[Issue(kind="icf.program_mismatch", message="entry points to another program", module_path=["Root"])]
+    )
+
+    findings = extract_report_findings(report, default_name="Root")
+
+    assert findings[0].line is None
+    assert findings[0].column is None
 
 
 def test_extract_report_findings_ignores_a_picture_path_as_a_source_file() -> None:
@@ -893,6 +945,53 @@ def test_findings_json_includes_the_source_location_and_null_when_absent(
     assert plain["line"] is None
     assert plain["column"] is None
     assert plain["end_line"] is None
+
+
+def _procedure_overflow_finding() -> AnalysisFinding:
+    report = SimpleNamespace(
+        issues=[
+            Issue(
+                kind="string_capacity.procedure_overflow",
+                message="InsertString can write 24 characters into 'Result', but its capacity is 15.",
+                module_path=["Demo"],
+                span=FindingSpan(line=9, column=7),
+            )
+        ]
+    )
+    findings = extract_report_findings(report, default_name="Demo")
+    index = build_source_index(unit_file="Demo.s", source_files=())
+    return locate_findings(findings, index)[0]
+
+
+def test_findings_show_a_procedure_overflow_position_in_json_and_text(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    record = _run_with_findings("overflow", _procedure_overflow_finding())
+    _install_runs(monkeypatch, [record])
+
+    assert run_cli(["findings", "--run", "overflow", "--format", "json"]) == 0
+    payload = json.loads(capsys.readouterr().out)["findings"][0]
+    assert payload["line"] == 9
+    assert payload["column"] == 7
+
+    assert run_cli(["findings", "--run", "overflow"]) == 0
+    assert "Demo.s:9:7" in capsys.readouterr().out
+
+
+def test_show_prints_a_procedure_overflow_position(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    record = _run_with_findings("overflow", _procedure_overflow_finding())
+    _install_runs(monkeypatch, [record])
+    finding_id = flat_findings(record)[0].id
+
+    assert run_cli(["show", finding_id, "--run", "overflow"]) == 0
+    output = capsys.readouterr().out
+    assert "File:    Demo.s" in output
+    assert "Line:    9" in output
+    assert "Column:  7" in output
 
 
 def test_show_text_and_markdown_include_the_source_location(

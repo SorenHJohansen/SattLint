@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from sattline_parser import parse_source_text
-from sattline_parser.ast import MappingSource
+from sattline_parser.ast import MappingSource, SourceSpan
 from sattline_parser.models.ast_model import (
     Assignment,
     BasePicture,
@@ -30,6 +30,7 @@ from sattlint.analyzers.framework import SimpleReport
 from sattlint.analyzers.string_inference import _precise_state, _stabilize_unknown_flags
 from sattlint.analyzers.string_usage import analyze_string_capacity, analyze_string_style
 from sattlint.config.string_capacities import STANDARD_STRING_CAPACITIES
+from sattlint.models import FindingSpan
 
 
 def _hdr(name: str) -> ModuleHeader:
@@ -605,6 +606,106 @@ def test_sfc_step_literal_overflow_is_reported_from_parsed_source() -> None:
     assert _capacity_kinds(report) == ["string_capacity.literal_overflow"]
     assert report.issues[0].data is not None
     assert report.issues[0].data["site"] == "sequence 'OpSeq' step 'Init' ENTER"
+
+
+PROCEDURE_OVERFLOW_SOURCE = """"Syntax version 2.23, date: 2026-11-29-10:00:00.000 N"
+"Original file date: ---"
+"Program date: 2026-11-29-10:00:00.000, name: ProcOverflow"
+
+BasePicture Invocation
+   ( 0.0 , 0.0 , 0.0 , 1.0 , 1.0
+    ) : MODULEDEFINITION DateCode_ 1
+
+LOCALVARIABLES
+   Result: identstring  := "Test";
+   Source: identstring  := "AnotherIdent";
+   Status: integer  := 0;
+
+ModuleDef
+ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )
+
+ModuleCode
+   EQUATIONBLOCK Main :
+      SetStringPos(Result, 5, Status);
+      InsertString(Result, Source, 12, Status);
+
+ENDDEF (*BasePicture*);
+"""
+
+
+def test_procedure_overflow_carries_the_write_statement_position() -> None:
+    base_picture = parse_source_text(PROCEDURE_OVERFLOW_SOURCE)
+
+    report = analyze_string_capacity(base_picture, string_capacities=STANDARD_STRING_CAPACITIES)
+
+    assert _capacity_kinds(report) == ["string_capacity.procedure_overflow"]
+    write_statement = "      InsertString(Result, Source, 12, Status);"
+    expected_line = PROCEDURE_OVERFLOW_SOURCE.splitlines().index(write_statement) + 1
+    assert report.issues[0].span == FindingSpan(line=expected_line, column=7)
+
+
+def test_an_initializer_finding_uses_the_declaration_span() -> None:
+    variable = Variable(
+        name="BatchName",
+        datatype=ScalarDatatype.IDENTSTRING,
+        init_value="x" * 16,
+        declaration_span=SourceSpan(start=12, end=30, line=4, column=4),
+    )
+
+    report = analyze_string_capacity(_base_picture(variables=[variable]), string_capacities=STANDARD_STRING_CAPACITIES)
+
+    assert report.issues[0].span == FindingSpan(line=4, column=4)
+
+
+def test_a_write_finding_uses_the_statement_span() -> None:
+    bp = _base_picture(
+        variables=[
+            Variable(name="Source", datatype=ScalarDatatype.STRING, init_value="x" * 20),
+            Variable(name="Target", datatype=ScalarDatatype.IDENTSTRING),
+        ],
+        code=[
+            Assignment(
+                target=_varref("Target"),
+                value=_varref("Source"),
+                span=SourceSpan(start=40, end=60, line=9, column=7),
+            )
+        ],
+    )
+
+    report = analyze_string_capacity(bp, string_capacities=STANDARD_STRING_CAPACITIES)
+
+    assert _capacity_kinds(report) == ["string_capacity.assignment_overflow"]
+    assert report.issues[0].span == FindingSpan(line=9, column=7)
+
+
+def test_a_generic_copy_finding_uses_the_statement_span() -> None:
+    bp = _base_picture(
+        variables=[
+            Variable(name="Source", datatype=ScalarDatatype.STRING),
+            Variable(name="Target", datatype=ScalarDatatype.STRING),
+            Variable(name="Status", datatype=ScalarDatatype.INTEGER),
+        ],
+        code=[
+            FuncCallStmt(
+                call=FuncCall(name="CopyVariable", args=(_varref("Source"), _varref("Target"), _varref("Status"))),
+                span=SourceSpan(start=70, end=110, line=12, column=7),
+            )
+        ],
+    )
+
+    report = analyze_string_style(bp, string_capacities=STANDARD_STRING_CAPACITIES)
+
+    assert _style_kinds(report) == ["string_style.generic_copy"]
+    assert report.issues[0].span == FindingSpan(line=12, column=7)
+
+
+def test_a_finding_without_a_parser_span_keeps_no_position() -> None:
+    """No span in the tree means no position in the finding, never a guess."""
+    bp = _base_picture(variables=[Variable(name="BatchName", datatype=ScalarDatatype.IDENTSTRING, init_value="x" * 16)])
+
+    report = analyze_string_capacity(bp, string_capacities=STANDARD_STRING_CAPACITIES)
+
+    assert report.issues[0].span is None
 
 
 def _copy_typedef(name: str, *, origin_file: str, origin_lib: str) -> ModuleTypeDef:

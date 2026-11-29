@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, replace
 
 from sattlint.parser_api import Assignment, FuncCall, FuncCallStmt, IfStmt, ModuleCode
 
+from ...models.finding_span import FindingSpan, span_from_parser
 from ...resolution.common import varname_full
 from ...utils.casefolding import identifier_key
 from .._string_models import StringSlot, StringSlotKey
@@ -32,6 +33,14 @@ from ..string_contexts import (
 from ._model import OverflowFact, SlotTypes, statement_path
 
 __all__ = ["LiteralFlowResult", "analyze_literal_flow"]
+
+
+@dataclass(frozen=True, slots=True)
+class _Site:
+    """A statement's readable block label and the source site it starts at."""
+
+    name: str
+    span: FindingSpan | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,28 +126,36 @@ def _observe(run: _ModuleRun, key: StringSlotKey, length: int) -> None:
 def _execute_code(code: ModuleCode, run: _ModuleRun) -> set[StringSlotKey]:
     written: set[StringSlotKey] = set()
     for event in iter_statement_sites(code):
-        written |= _execute_statement(event.node, run, event.site)
+        written |= _execute_statement(event.node, run, _Site(event.site))
     return written
 
 
-def _execute_statements(statements: Sequence[object], run: _ModuleRun, site: str) -> set[StringSlotKey]:
+def _execute_statements(statements: Sequence[object], run: _ModuleRun, site: _Site) -> set[StringSlotKey]:
     written: set[StringSlotKey] = set()
     for statement in statements:
         written |= _execute_statement(statement, run, site)
     return written
 
 
-def _execute_statement(statement: object, run: _ModuleRun, site: str) -> set[StringSlotKey]:
+def _statement_span(statement: object) -> FindingSpan | None:
+    """The source site a statement starts at, when the parser recorded one."""
+    if isinstance(statement, Assignment | FuncCallStmt | IfStmt):
+        return span_from_parser(statement.span)
+    return None
+
+
+def _execute_statement(statement: object, run: _ModuleRun, site: _Site) -> set[StringSlotKey]:
+    location = replace(site, span=_statement_span(statement))
     if isinstance(statement, Assignment):
-        return _execute_assignment(statement, run, site)
+        return _execute_assignment(statement, run, location)
     if isinstance(statement, FuncCallStmt):
-        return _execute_call(statement.call, run, site)
+        return _execute_call(statement.call, run, location)
     if isinstance(statement, IfStmt):
-        return _execute_if(statement, run, site)
+        return _execute_if(statement, run, location)
     return set()
 
 
-def _execute_if(statement: IfStmt, run: _ModuleRun, site: str) -> set[StringSlotKey]:
+def _execute_if(statement: IfStmt, run: _ModuleRun, site: _Site) -> set[StringSlotKey]:
     written: set[StringSlotKey] = set()
     for _condition, body in statement.branches:
         branch = replace(run, known=dict(run.known))
@@ -152,7 +169,7 @@ def _execute_if(statement: IfStmt, run: _ModuleRun, site: str) -> set[StringSlot
     return written
 
 
-def _execute_assignment(statement: Assignment, run: _ModuleRun, site: str) -> set[StringSlotKey]:
+def _execute_assignment(statement: Assignment, run: _ModuleRun, site: _Site) -> set[StringSlotKey]:
     target = resolve_string_target(run.context.scope, statement.target)
     if target is None or not run.types.is_string(target):
         return set()
@@ -199,7 +216,7 @@ def _argument_slot(args: Sequence[object], index: int, run: _ModuleRun) -> Strin
     return slot
 
 
-def _execute_call(call: FuncCall, run: _ModuleRun, site: str) -> set[StringSlotKey]:
+def _execute_call(call: FuncCall, run: _ModuleRun, site: _Site) -> set[StringSlotKey]:
     name = identifier_key(call.name)
     args = list(call.args)
     handler = _CALL_HANDLERS_BY_KEY.get(name)
@@ -219,7 +236,7 @@ def _record(
     run: _ModuleRun,
     target: StringSlot,
     *,
-    site: str,
+    site: _Site,
     operation: str,
     length: int,
     source: str | None = None,
@@ -230,17 +247,18 @@ def _record(
     run.facts[
         OverflowFact(
             module_path=statement_path(run.context),
-            site=site,
+            site=site.name,
             operation=operation,
             target=target.display_name,
             capacity=capacity,
             length=length,
             source=source,
+            span=site.span,
         )
     ] = None
 
 
-def _clear_string(args: Sequence[object], run: _ModuleRun, site: str) -> set[StringSlotKey]:
+def _clear_string(args: Sequence[object], run: _ModuleRun, site: _Site) -> set[StringSlotKey]:
     target = _argument_slot(args, 0, run)
     if target is None:
         return set()
@@ -252,7 +270,7 @@ def _clear_string(args: Sequence[object], run: _ModuleRun, site: str) -> set[Str
 def _write_fixed_length(
     args: Sequence[object],
     run: _ModuleRun,
-    site: str,
+    site: _Site,
     *,
     operation: str,
     count_index: int,
@@ -269,11 +287,11 @@ def _write_fixed_length(
     return {target.key}
 
 
-def _read_only(args: Sequence[object], run: _ModuleRun, site: str) -> set[StringSlotKey]:
+def _read_only(args: Sequence[object], run: _ModuleRun, site: _Site) -> set[StringSlotKey]:
     return set()
 
 
-def _insert_string(args: Sequence[object], run: _ModuleRun, site: str) -> set[StringSlotKey]:
+def _insert_string(args: Sequence[object], run: _ModuleRun, site: _Site) -> set[StringSlotKey]:
     target = _argument_slot(args, 0, run)
     if target is None:
         return set()
@@ -288,19 +306,19 @@ def _insert_string(args: Sequence[object], run: _ModuleRun, site: str) -> set[St
     return {target.key}
 
 
-def _put_blanks(args: Sequence[object], run: _ModuleRun, site: str) -> set[StringSlotKey]:
+def _put_blanks(args: Sequence[object], run: _ModuleRun, site: _Site) -> set[StringSlotKey]:
     return _write_fixed_length(args, run, site, operation="PutBlanks", count_index=1)
 
 
-def _extract_string(args: Sequence[object], run: _ModuleRun, site: str) -> set[StringSlotKey]:
+def _extract_string(args: Sequence[object], run: _ModuleRun, site: _Site) -> set[StringSlotKey]:
     return _write_fixed_length(args, run, site, operation="ExtractString", count_index=2)
 
 
-def _integer_to_string(args: Sequence[object], run: _ModuleRun, site: str) -> set[StringSlotKey]:
+def _integer_to_string(args: Sequence[object], run: _ModuleRun, site: _Site) -> set[StringSlotKey]:
     return _write_fixed_length(args, run, site, operation="IntegerToString", count_index=2)
 
 
-def _copy_string(args: Sequence[object], run: _ModuleRun, site: str) -> set[StringSlotKey]:
+def _copy_string(args: Sequence[object], run: _ModuleRun, site: _Site) -> set[StringSlotKey]:
     target = _argument_slot(args, 1, run)
     if target is None:
         return set()
@@ -313,7 +331,7 @@ def _copy_string(args: Sequence[object], run: _ModuleRun, site: str) -> set[Stri
     return {target.key}
 
 
-def _concatenate(args: Sequence[object], run: _ModuleRun, site: str) -> set[StringSlotKey]:
+def _concatenate(args: Sequence[object], run: _ModuleRun, site: _Site) -> set[StringSlotKey]:
     target = _argument_slot(args, 2, run)
     if target is None:
         return set()

@@ -5,6 +5,11 @@ declared string capacity. The style analyzer suggests a narrower datatype when
 every observed value fits, and names the string-specific copy procedure when a
 generic copy is used between strings. Both are opt-in: a project selects the
 analyzer key it wants.
+
+A finding carries the source site it was read from: the write statement for a
+value or procedure finding, and the declaration for a declaration finding. A
+verdict about a whole module has no single site, so its finding keeps no
+position instead of naming one of the statements the verdict was derived from.
 """
 
 from __future__ import annotations
@@ -178,6 +183,7 @@ def _overflow_finding(fact: OverflowFact) -> StringUsageFinding:
         ),
         explanation=explanation,
         suggestion=suggestion,
+        span=fact.span,
     )
 
 
@@ -193,6 +199,7 @@ def _report(
             data=dict(finding.details),
             explanation=finding.explanation,
             suggestion=finding.suggestion,
+            span=finding.span,
         )
         for finding in dedupe_findings(findings)
     ]

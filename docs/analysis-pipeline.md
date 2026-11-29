@@ -221,8 +221,8 @@ The run result contains:
 
 Every report exposes `issues` as a typed `ReportIssue` sequence. Reports from
 structure analyzers and the variable analyzers share that protocol:
-`issue_kind`, `message`, `severity`, `module_path`, and `data`. The findings
-layer normalizes them into one immutable `AnalysisFinding`:
+`issue_kind`, `message`, `severity`, `module_path`, `data`, and `span`. The
+findings layer normalizes them into one immutable `AnalysisFinding`:
 
 - kind;
 - message;
@@ -232,6 +232,11 @@ layer normalizes them into one immutable `AnalysisFinding`:
 - optional explanation and suggestion;
 - optional source file, line, column, and end line;
 - structured data.
+
+The `span` is the statement or declaration a finding was read from. A finding
+that names no single site, such as a verdict about a whole module, carries no
+span, so its normalized line and column stay null instead of pointing at one of
+the statements the verdict was derived from.
 
 Severity and the human label come from one source: the per-kind metadata table
 in the analyzer framework. A kind without a severity falls back to the

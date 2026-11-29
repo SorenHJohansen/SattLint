@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from sattlint.parser_api import Assignment, FuncCallStmt, ScalarDatatype
 
 from ...config.string_capacities import StringCapacities
+from ...models.finding_span import FindingSpan, span_from_parser
 from ...utils.casefolding import identifier_key
 from .._string_models import StringSlot, StringSlotKey
 from ..shared._string_capacity import capacity_for_datatype, is_string_datatype
@@ -111,6 +112,7 @@ def collect_literal_findings(
                     module_path=display_path(context.path),
                     site="initializer",
                     is_initializer=True,
+                    span=span_from_parser(variable.declaration_span),
                 )
             )
 
@@ -133,6 +135,7 @@ def collect_literal_findings(
                     module_path=statement_path(context),
                     site=site,
                     is_initializer=False,
+                    span=span_from_parser(statement.span),
                 )
             )
     return dedupe_findings(findings)
@@ -147,6 +150,7 @@ def _literal_finding(
     module_path: tuple[str, ...],
     site: str,
     is_initializer: bool,
+    span: FindingSpan | None = None,
 ) -> StringUsageFinding:
     return StringUsageFinding(
         kind="string_capacity.literal_overflow",
@@ -165,6 +169,7 @@ def _literal_finding(
         ),
         explanation="A value longer than the declared capacity is truncated or loses characters.",
         suggestion="Shorten the value, or declare the target with a string datatype that fits it.",
+        span=span,
     )
 
 
@@ -224,6 +229,7 @@ def collect_copy_findings(
                     ),
                     explanation=explanation,
                     suggestion=suggestion,
+                    span=span_from_parser(statement.span),
                 )
             )
     return dedupe_findings(findings)
@@ -278,6 +284,7 @@ def collect_rightsizing_findings(
                 ),
                 explanation=("A wider datatype than the stored values need makes the capacity contract less precise."),
                 suggestion="Declare the variable with the smaller string datatype that already fits every value.",
+                span=span_from_parser(declaration.slot.variable.declaration_span),
             )
         )
     return dedupe_findings(findings)

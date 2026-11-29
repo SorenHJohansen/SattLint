@@ -62,13 +62,14 @@ def test_variable_issue_layout_change_invalidates_cached_variable_reports() -> N
     expected fingerprint and tags in this test.
     """
     assert _variable_issue_layout_fingerprint() == "5a9a47422408ce18"
-    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["variables"] == "2026-11-29-moduletype-index"
-    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["datatype-fields"] == "2026-11-29-moduletype-index"
-    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["same-cycle"] == "2026-11-29-moduletype-index"
+    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["variables"] == "2026-11-29-finding-spans"
+    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["datatype-fields"] == "2026-11-29-finding-spans"
+    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["same-cycle"] == "2026-11-29-finding-spans"
     # The string checks changed twice (literal-only analysis, analyzed-origin
-    # scope). A stale report would replay the old, out-of-scope findings.
-    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["string-capacity"] == "2026-11-29-moduletype-index"
-    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["string-style"] == "2026-11-29-moduletype-index"
+    # scope), and now report the source site each finding was read from. A stale
+    # report would replay the old, out-of-scope findings without a position.
+    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["string-capacity"] == "2026-11-29-finding-spans"
+    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["string-style"] == "2026-11-29-finding-spans"
 
 
 def test_the_cached_model_version_changes_both_cache_keys(monkeypatch: pytest.MonkeyPatch) -> None:

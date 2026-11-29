@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
 from ...models._variable_issues import IssueKind
+from ...models.finding_span import FindingSpan
 from ...models.severity import Severity
 
 type Findings[T] = list[T]
@@ -48,6 +49,11 @@ class ReportIssue(Protocol):
     @property
     def data(self) -> Mapping[str, Any] | None: ...
 
+    @property
+    def span(self) -> FindingSpan | None:
+        """The source site the finding names, or ``None`` when it names none."""
+        ...
+
 
 @dataclass(frozen=True)
 class Issue:
@@ -58,6 +64,9 @@ class Issue:
     rule_id: str | None = None
     explanation: str | None = None
     suggestion: str | None = None
+    #: The statement or declaration the finding points at. A finding about a
+    #: whole module has no single site and leaves this unset.
+    span: FindingSpan | None = None
 
     @property
     def issue_kind(self) -> str:

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from sattlint.parser_api import ModuleTypeDef, ScalarDatatype, resolve_variable_field_datatype
 
 from ...config.string_capacities import StringCapacities
+from ...models.finding_span import FindingSpan
 from ...resolution import AmbiguousRecordError, TypeGraph
 from .._string_models import StringSlot
 from ..shared._string_capacity import capacity_for_datatype, is_string_datatype
@@ -46,6 +47,9 @@ class StringUsageFinding:
     details: tuple[tuple[str, str | int | None], ...] = ()
     explanation: str | None = None
     suggestion: str | None = None
+    #: The statement or declaration the finding points at. A finding about a
+    #: whole module has no single site and leaves this unset.
+    span: FindingSpan | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +63,7 @@ class OverflowFact:
     capacity: int
     length: int
     source: str | None = None
+    span: FindingSpan | None = None
 
 
 def statement_path(context: StringModuleContext) -> tuple[str, ...]:

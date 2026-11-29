@@ -22,7 +22,6 @@ from ..models._variable_issues import (
     DECLARATION_ROLE_LOCAL_VARIABLE,
     DECLARATION_ROLE_MODULE_PARAMETER,
     FieldPathVariableIssue,
-    MagicNumberIssue,
     UnusedDatatypeFieldIssue,
     VariableIssueBase,
     VariableTargetIssue,
@@ -433,42 +432,14 @@ def _data_int(data: Mapping[str, object], *keys: str) -> int | None:
     return None
 
 
-def _literal_span_int(item: ReportIssue, name: str) -> int | None:
-    if not isinstance(item, MagicNumberIssue):
-        return None
-    span = item.literal_span
-    if span is None:
-        return None
-    return _positive_int(getattr(span, name, None))
-
-
-def _declaration_site(item: ReportIssue) -> _IssueLocation | None:
-    """The declaration site recorded on the variable an issue is about.
-
-    A variable issue carries the parsed ``Variable`` node it reports on, and the
-    parser records that node's declaration span. The span is the site the
-    analyzer actually read, so it needs no second lookup: an issue with no
-    variable, or a variable the parser gave no span, reports nothing.
-    """
-    if not isinstance(item, VariableTargetIssue):
-        return None
-    span = item.variable.declaration_span
-    if span is None:
-        return None
-    line = _positive_int(span.line)
-    if line is None:
-        return None
-    return _IssueLocation(line=line, column=_positive_int(span.column))
-
-
 def _issue_location(item: ReportIssue) -> _IssueLocation:
     """Read the source location an issue carries, without inventing positions.
 
     Sources are the issue's ``data`` mapping (``file``/``path``,
-    ``line``/``start_line``, ``column``/``start_col``, ``end_line``), the
-    ``literal_span`` a magic-number issue carries, and the declaration span of
-    the variable a declaration issue is about. A value the issue does not report
-    stays ``None``.
+    ``line``/``start_line``, ``column``/``start_col``, ``end_line``) and the
+    ``span`` it reports. A token issue reports its literal or declaration span;
+    a finding about a whole module reports no span. A value the issue does not
+    report stays ``None``.
     """
     data = _raw_issue_data(item) or {}
     file = _data_text(data, "file")
@@ -476,19 +447,16 @@ def _issue_location(item: ReportIssue) -> _IssueLocation:
         path_text = _data_text(data, "path")
         if path_text is not None and _looks_like_source_path(path_text):
             file = path_text
+    span = item.span
     line = _data_int(data, "line", "start_line")
-    if line is None:
-        line = _literal_span_int(item, "line")
+    if line is None and span is not None:
+        line = _positive_int(span.line)
     column = _data_int(data, "column", "start_col")
-    if column is None:
-        column = _literal_span_int(item, "column")
-    if line is None:
-        declaration = _declaration_site(item)
-        if declaration is not None:
-            line = declaration.line
-            if column is None:
-                column = declaration.column
+    if column is None and span is not None:
+        column = _positive_int(span.column)
     end_line = _data_int(data, "end_line")
+    if end_line is None and span is not None:
+        end_line = _positive_int(span.end_line)
     return _IssueLocation(file=file, line=line, column=column, end_line=end_line)
 
 
