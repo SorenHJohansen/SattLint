@@ -9,6 +9,7 @@ try:
 except ImportError:  # pragma: no cover - optional dependency path
     _RichText = None
 
+from ..utils.casefolding import casefold_key
 from ._app_textual_shared import (
     _SetupTargetCandidate,
     _stringify_list_values,
@@ -88,12 +89,23 @@ def _setup_filter_value(self: Any) -> str:
     return str(getattr(self, "_setup_filter_text", "") or "").strip()
 
 
+def _setup_filter_key(value: str) -> str:
+    """Fold the Setup filter text and the names it searches.
+
+    Filtering is a search aid, not an identity comparison. A user looking for
+    a target keeps finding it when the spelling differs only by Unicode
+    folding, so this deliberately stays wider than the language identity rule
+    used to key, group, or deduplicate names.
+    """
+    return casefold_key(value)
+
+
 def _visible_configured_target_names(self: Any) -> tuple[str, ...]:
     configured_targets = self._configured_target_names()
-    filter_text = self._setup_filter_value().casefold()
+    filter_text = _setup_filter_key(self._setup_filter_value())
     if not filter_text:
         return configured_targets
-    return tuple(target for target in configured_targets if filter_text in target.casefold())
+    return tuple(target for target in configured_targets if filter_text in _setup_filter_key(target))
 
 
 def _summary_text(self: Any) -> str:

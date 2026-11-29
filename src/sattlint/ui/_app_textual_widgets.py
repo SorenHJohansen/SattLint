@@ -18,6 +18,7 @@ except ImportError:  # pragma: no cover - optional dependency path
     _DirEntry = None
 
 from ..project.io import SLPROJ_FILENAME as _SLPROJ_FILENAME
+from ..utils.casefolding import casefold_key, identifier_key
 from ._app_textual_shared import (
     _TEXTUAL_APP,
     _TEXTUAL_BUTTON,
@@ -39,6 +40,16 @@ from ._app_textual_shared import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _configuration_file_sort_key(path: Path) -> str:
+    """Order configuration picker rows by their displayed file label.
+
+    A configuration file name is an ordinary file-system label, not a SattLine
+    name, so it folds as text rather than by the language identity rule.
+    """
+    label = path.name
+    return casefold_key(label)
 
 
 @dataclass(frozen=True)
@@ -321,7 +332,7 @@ if _TEXTUAL_APP is not None:
             seen_stems: set[str] = set()
             for path in content:
                 if self._show_stem and path.is_file():
-                    stem = path.stem.casefold()
+                    stem = identifier_key(path.stem)
                     if stem in seen_stems:
                         continue
                     seen_stems.add(stem)
@@ -565,7 +576,7 @@ if _TEXTUAL_APP is not None:
         def _refresh_list(self) -> None:
             self._project_paths = sorted(
                 (p for p in self._projects_dir.glob("*.slproj") if p.is_file()),
-                key=lambda p: p.name.casefold(),
+                key=_configuration_file_sort_key,
             )
             list_view = _query_required(self, "#project-picker-list", _TEXTUAL_LIST_VIEW)
             list_view.clear()

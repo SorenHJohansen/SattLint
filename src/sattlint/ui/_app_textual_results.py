@@ -25,6 +25,7 @@ from ..runs import (
     list_runs,
     load_run,
 )
+from ..utils.casefolding import identifier_key
 from ..utils.terminal_text import sanitize_terminal_label
 from ._app_textual_shared import (
     _TEXTUAL_LIST_ITEM,
@@ -303,6 +304,15 @@ def _finding_module_path(finding: AnalysisFinding, analyzer: RunAnalyzerRecord) 
     return finding.module_path if finding.module_path else (analyzer.name,)
 
 
+def _module_path_key(path: tuple[str, ...]) -> tuple[str, ...]:
+    """The language identity key for a module path.
+
+    Every segment of a module path is a parser-owned name, so the path keys
+    with the CP1252 identity rule rather than Unicode case folding.
+    """
+    return tuple(identifier_key(part) for part in path)
+
+
 def _analyzer_label(analyzer: RunAnalyzerRecord) -> str:
     label = analyzer.name
     return label if analyzer.status == "completed" else f"{label} — {analyzer.status}"
@@ -348,14 +358,14 @@ def _normalized_finding_path(
     aliases: dict[str, tuple[str, ...]] | None = None,
 ) -> tuple[str, ...]:
     path = _finding_module_path(finding, analyzer)
-    if path[0].casefold() == target.target_name.casefold():
+    if identifier_key(path[0]) == identifier_key(target.target_name):
         normalized = (root_name, *path[1:])
-    elif path[0].casefold() == root_name.casefold():
+    elif identifier_key(path[0]) == identifier_key(root_name):
         normalized = path
     else:
         normalized = (root_name, *path)
     if aliases is not None and len(normalized) > 1:
-        invoked_path = aliases.get(normalized[1].casefold())
+        invoked_path = aliases.get(identifier_key(normalized[1]))
         if invoked_path is not None:
             return (*invoked_path, *normalized[2:])
     return normalized
@@ -367,25 +377,25 @@ def _module_path_aliases(target: RunTargetRecord, root_name: str) -> dict[str, t
         for analyzer in target.analyzers
         for finding in analyzer.findings
     ]
-    direct_names = {path[1].casefold() for path in paths if len(path) > 1 and ":" not in path[1]}
+    direct_names = {identifier_key(path[1]) for path in paths if len(path) > 1 and ":" not in path[1]}
     candidates: dict[str, dict[tuple[str, ...], tuple[str, ...]]] = {}
     if target.module is not None:
-        actual_roots = {child.name.casefold() for child in target.module.children}
+        actual_roots = {identifier_key(child.name) for child in target.module.children}
         pending = [(child, (root_name, child.name)) for child in target.module.children]
         while pending:
             module, path = pending.pop()
-            name = module.name.casefold()
+            name = identifier_key(module.name)
             if len(path) > 2 and module.moduletype_name and name in direct_names and name not in actual_roots:
-                candidates.setdefault(name, {})[tuple(part.casefold() for part in path)] = path
+                candidates.setdefault(name, {})[_module_path_key(path)] = path
             pending.extend((child, (*path, child.name)) for child in module.children)
     else:
-        direct_findings = {path[1].casefold() for path in paths if len(path) == 2}
+        direct_findings = {identifier_key(path[1]) for path in paths if len(path) == 2}
         for path in paths:
             for length in range(3, len(path) + 1):
-                name = path[length - 1].casefold()
+                name = identifier_key(path[length - 1])
                 if name in direct_names and name not in direct_findings:
                     invoked_path = path[:length]
-                    candidates.setdefault(name, {})[tuple(part.casefold() for part in invoked_path)] = invoked_path
+                    candidates.setdefault(name, {})[_module_path_key(invoked_path)] = invoked_path
     return {name: next(iter(matches.values())) for name, matches in candidates.items() if len(matches) == 1}
 
 
@@ -401,28 +411,28 @@ def _add_module_children(
 ) -> None:
     for child in children:
         child_path = (*path, child.name)
-        if tuple(part.casefold() for part in child_path) not in finding_prefixes:
+        if _module_path_key(child_path) not in finding_prefixes:
             continue
         merged_paths = [child_path]
         final = child
         retained_children = tuple(
             descendant
             for descendant in final.children
-            if tuple(part.casefold() for part in (*child_path, descendant.name)) in finding_prefixes
+            if _module_path_key((*child_path, descendant.name)) in finding_prefixes
         )
-        while len(retained_children) == 1 and tuple(part.casefold() for part in child_path) not in finding_paths:
+        while len(retained_children) == 1 and _module_path_key(child_path) not in finding_paths:
             final = retained_children[0]
             child_path = (*child_path, final.name)
             merged_paths.append(child_path)
             retained_children = tuple(
                 descendant
                 for descendant in final.children
-                if tuple(part.casefold() for part in (*child_path, descendant.name)) in finding_prefixes
+                if _module_path_key((*child_path, descendant.name)) in finding_prefixes
             )
         label = _module_label(final)
         if len(merged_paths) > 1:
             label = f"{'.'.join(segment[-1] for segment in merged_paths)}{label.removeprefix(final.name)}"
-        child_key = tuple(part.casefold() for part in child_path)
+        child_key = _module_path_key(child_path)
         child_node = parent.add(
             _module_node_label(
                 label,
@@ -431,7 +441,7 @@ def _add_module_children(
             data=_ModuleSelection(target, child_path, aliases),
         )
         for merged_path in merged_paths:
-            branches[tuple(part.casefold() for part in merged_path)] = child_node
+            branches[_module_path_key(merged_path)] = child_node
         _add_module_children(
             child_node,
             retained_children,
@@ -447,7 +457,7 @@ def _add_module_children(
 def _fallback_module_children(
     path: tuple[str, ...], path_children: dict[tuple[str, ...], dict[str, str]]
 ) -> tuple[RunModuleRecord, ...]:
-    key = tuple(part.casefold() for part in path)
+    key = _module_path_key(path)
     return tuple(
         RunModuleRecord(name=name, children=_fallback_module_children((*path, name), path_children))
         for name in path_children.get(key, {}).values()
@@ -500,16 +510,16 @@ def _populate_module_navigation(
             _module_label(module)
             if module
             else f"{target.target_name}:{root_name}"
-            if root_name.casefold() != target.target_name.casefold()
+            if identifier_key(root_name) != identifier_key(target.target_name)
             else target.target_name
         )
         finding_paths = {
-            tuple(part.casefold() for part in _normalized_finding_path(target, root_name, finding, analyzer, aliases))
+            _module_path_key(_normalized_finding_path(target, root_name, finding, analyzer, aliases))
             for analyzer in target.analyzers
             for finding in analyzer.findings
         }
         finding_prefixes = {path[:length] for path in finding_paths for length in range(1, len(path) + 1)}
-        root_key = (root_name.casefold(),)
+        root_key = (identifier_key(root_name),)
         root_node = tree.root.add(
             _module_node_label(
                 root_label,
@@ -536,8 +546,8 @@ def _populate_module_navigation(
                 for finding in analyzer.findings:
                     path = _normalized_finding_path(target, root_name, finding, analyzer, aliases)
                     for length in range(1, len(path)):
-                        parent_key = tuple(part.casefold() for part in path[:length])
-                        path_children.setdefault(parent_key, {}).setdefault(path[length].casefold(), path[length])
+                        parent_key = _module_path_key(path[:length])
+                        path_children.setdefault(parent_key, {}).setdefault(identifier_key(path[length]), path[length])
 
             _add_module_children(
                 root_node,
@@ -554,9 +564,9 @@ def _populate_module_navigation(
                 path = _normalized_finding_path(target, root_name, finding, analyzer, aliases)
                 for length in range(2, len(path) + 1):
                     prefix = path[:length]
-                    key = tuple(part.casefold() for part in prefix)
+                    key = _module_path_key(prefix)
                     if key not in branches:
-                        parent_key = tuple(part.casefold() for part in prefix[:-1])
+                        parent_key = _module_path_key(prefix[:-1])
                         node = branches[parent_key].add(
                             _module_node_label(
                                 prefix[-1],
@@ -578,16 +588,15 @@ def _build_module_findings_report(
     expanded_details: frozenset[int] = frozenset(),
 ) -> Text:
     target = selection.target
-    path = tuple(part.casefold() for part in selection.path)
+    path = _module_path_key(selection.path)
     lines: list[Text] = []
     detail_index = 0
     for analyzer in target.analyzers:
         matching = tuple(
             finding
             for finding in analyzer.findings
-            if tuple(
-                part.casefold()
-                for part in _normalized_finding_path(target, selection.path[0], finding, analyzer, selection.aliases)
+            if _module_path_key(
+                _normalized_finding_path(target, selection.path[0], finding, analyzer, selection.aliases)
             )
             == path
         )

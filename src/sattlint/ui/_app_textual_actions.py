@@ -41,6 +41,7 @@ from ..project.io import (
     save_project as _save_slproj,
 )
 from ..project.types import ProjectDict
+from ..utils.casefolding import casefold_key
 from ..utils.terminal_text import sanitize_terminal_text
 from ._app_textual_shared import (
     _ANALYZER_LIST_ID_PREFIX,
@@ -304,6 +305,21 @@ def _resolve_request(self: Any, request: InteractionRequest, response: object) -
         self.call_after_refresh(previous_focus.focus)
 
 
+def _project_display_name(project: object) -> str:
+    """The label the status bar shows for the open configuration.
+
+    The project file's stem is a display label for a configuration file, not
+    a SattLine name, so it folds as text when checked against the project
+    suffix and falls back to the folder that holds the file.
+    """
+    path = getattr(project, "path", None)
+    label = str(getattr(path, "stem", "") or "").strip()
+    if label and casefold_key(label) not in {casefold_key(_SLPROJ_FILENAME), ""}:
+        return label
+    root = getattr(project, "root", None)
+    return str(getattr(root, "name", "") or "").strip()
+
+
 def _refresh_summary(self: Any) -> None:
     if not tuple(getattr(self, "children", ())):
         return
@@ -312,15 +328,7 @@ def _refresh_summary(self: Any) -> None:
     except _TEXTUAL_QUERY_ERRORS:
         return
     project = getattr(self, "_project", None)
-    project_name = ""
-    if project is not None:
-        path = getattr(project, "path", None)
-        stem = str(getattr(path, "stem", "") or "").strip()
-        if stem and stem.casefold() not in {".slproj", ""}:
-            project_name = stem
-        else:
-            root = getattr(project, "root", None)
-            project_name = str(getattr(root, "name", "") or "").strip()
+    project_name = "" if project is None else _project_display_name(project)
     project_widget.update(project_name or "No configuration")
     self._refresh_status_progress()
     try:
@@ -671,6 +679,23 @@ def _make_project_relative(path: str, anchor: Path) -> str:
         return p.relative_to(anchor).as_posix()
     except ValueError:
         return p.as_posix()
+
+
+def _saved_root_is_external(path: str) -> bool:
+    """Whether a saved root names a location outside the project directory.
+
+    A rooted or drive-qualified path resolves outside the project even when it
+    is not fully absolute. On Windows a path such as ``/some/dir``, or its
+    backslash spelling, is rooted but drive-relative: ``is_absolute()`` is
+    false, yet joining it onto the project directory keeps the project drive
+    and replaces the rest of the path. Recording ``allow_external_roots`` for
+    that shape keeps the saved file consistent with the containment check the
+    loader applies on the next open.
+    """
+    if not path:
+        return False
+    candidate = Path(path)
+    return candidate.is_absolute() or bool(candidate.root) or bool(candidate.drive)
 
 
 def action_save_config(self: Any) -> None:
@@ -1111,7 +1136,7 @@ def _persist_project(self: Any) -> bool:
         _make_project_relative(str(p), root) for p in cast(list[str], cfg_raw.get("other_lib_dirs") or [])
     ]
     saved_roots = (program_dir, abb_lib_dir, icf_dir, *other_lib_dirs)
-    external_root = any(path and Path(path).is_absolute() for path in saved_roots)
+    external_root = any(_saved_root_is_external(path) for path in saved_roots)
     allow_external_roots = external_root or bool(project.data.get("allow_external_roots", False))
     project_data: ProjectDict = {
         "slproj_version": _SLPROJ_VERSION,

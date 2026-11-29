@@ -267,6 +267,20 @@ def test_guard_allows_prose_and_config_normalization(snippet: str) -> None:
     assert all(_casefold_violation_for(call) is None for call in calls), snippet
 
 
+def test_guard_allows_search_text_folding_and_keeps_identity_names_strict() -> None:
+    """A search value folds as text while a name receiver stays an identity.
+
+    Filtering a list of names is a search aid: the needle is user text, so it
+    folds with ``casefold_key``. The same fold on a parser-owned name is still
+    a violation. The distinction is the receiver's role, not the call itself.
+    """
+    search_calls = _casefold_call_sites(ast.parse("casefold_key(search_text)"))
+    identity_calls = _casefold_call_sites(ast.parse("casefold_key(target_name)"))
+
+    assert search_calls and all(_casefold_violation_for(call) is None for call in search_calls)
+    assert identity_calls and all(_casefold_violation_for(call) is not None for call in identity_calls)
+
+
 @pytest.mark.parametrize(
     "snippet",
     [

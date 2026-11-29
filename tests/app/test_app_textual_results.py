@@ -810,3 +810,30 @@ def test_finding_role_without_recorded_data_has_no_group() -> None:
     )
 
     assert results_module._finding_declaration_role(finding) is None
+
+
+def test_normalized_finding_path_matches_names_by_language_identity() -> None:
+    analyzer = RunAnalyzerRecord(key="variables", name="Variable issues", status="completed", findings=())
+    target = RunTargetRecord(target_name="Library", analyzers=(analyzer,))
+    finding = AnalysisFinding(kind="unused", message="m", module_path=("LIBRARY", "Child"))
+
+    assert results_module._normalized_finding_path(target, "Library", finding, analyzer) == ("Library", "Child")
+
+
+def test_normalized_finding_path_keeps_names_unicode_folding_merges_apart() -> None:
+    analyzer = RunAnalyzerRecord(key="variables", name="Variable issues", status="completed", findings=())
+    target = RunTargetRecord(target_name="Straße", analyzers=(analyzer,))
+    finding = AnalysisFinding(kind="unused", message="m", module_path=("STRASSE", "Child"))
+
+    assert results_module._normalized_finding_path(target, "Straße", finding, analyzer) == (
+        "Straße",
+        "STRASSE",
+        "Child",
+    )
+
+
+def test_module_path_keys_treat_identity_names_as_one_branch() -> None:
+    assert results_module._module_path_key(("Library", "Child")) == results_module._module_path_key(
+        ("library", "CHILD")
+    )
+    assert results_module._module_path_key(("Straße",)) != results_module._module_path_key(("STRASSE",))

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -779,6 +780,88 @@ def test_textual_make_project_relative_keeps_empty_paths_empty(tmp_path: Path) -
     assert app_textual_actions_module._make_project_relative("relative/dir", project_dir) == "relative/dir"
     assert app_textual_actions_module._make_project_relative(str(project_dir / "icf"), project_dir) == "icf"
     assert app_textual_actions_module._make_project_relative(str(elsewhere), project_dir) == elsewhere.as_posix()
+
+
+def test_textual_setup_target_identity_merges_ascii_case_and_keeps_folding_apart() -> None:
+    library_app = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Library"]})
+    assert library_app._is_target_configured("library") is True
+    assert library_app._is_target_configured("LIBRARY") is True
+    assert library_app._is_target_configured("Other") is False
+
+    folded_app = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Straße"]})
+    assert folded_app._is_target_configured("STRASSE") is False
+
+
+def test_textual_setup_filter_search_matches_across_unicode_folding() -> None:
+    app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["TargetA", "Straße", "Other"]})
+
+    assert app_instance._configured_target_names() == ("TargetA", "Straße", "Other")
+
+    app_instance._setup_filter_text = "targetA"
+    assert app_instance._visible_configured_target_names() == ("TargetA",)
+
+    app_instance._setup_filter_text = "STRASSE"
+    assert app_instance._visible_configured_target_names() == ("Straße",)
+
+    app_instance._setup_filter_text = "missing"
+    assert app_instance._visible_configured_target_names() == ()
+
+
+def test_textual_setup_remove_target_matches_identity_not_unicode_folding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Library"]})
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "_write_output", lambda _text: None)
+
+    app_instance._remove_selected_setup_target("library")
+
+    assert app_instance._cfg["analyzed_programs_and_libraries"] == []
+
+
+def test_textual_setup_remove_target_keeps_unicode_folding_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Straße"]})
+    messages: list[str] = []
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+
+    app_instance._remove_selected_setup_target("STRASSE")
+
+    assert app_instance._cfg["analyzed_programs_and_libraries"] == ["Straße"]
+    assert messages == ["Target 'STRASSE' is not currently configured."]
+
+
+def test_textual_saved_root_external_detection_for_absolute_and_relative_paths(tmp_path: Path) -> None:
+    assert app_textual_actions_module._saved_root_is_external(str(tmp_path / "outside")) is True
+    assert app_textual_actions_module._saved_root_is_external("relative/dir") is False
+    assert app_textual_actions_module._saved_root_is_external("") is False
+
+
+@pytest.mark.skipif(os.name != "nt", reason="drive-relative rooted paths are Windows semantics")
+def test_textual_saved_root_external_detection_for_windows_drive_relative_paths() -> None:
+    assert app_textual_actions_module._saved_root_is_external("/some/dir") is True
+    assert app_textual_actions_module._saved_root_is_external("\\some\\dir") is True
+    assert app_textual_actions_module._saved_root_is_external("some\\dir") is False
+    assert app_textual_actions_module._saved_root_is_external("some/dir") is False
+
+
+@pytest.mark.skipif(os.name != "nt", reason="drive-relative rooted paths are Windows semantics")
+def test_textual_saved_drive_relative_root_records_external_roots_and_reloads() -> None:
+    app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": []})
+    project_path = app_instance._project.path
+    app_instance._cfg["program_dir"] = "/some/dir"
+
+    assert app_instance._persist_project() is True
+
+    saved = load_project(project_path)
+    assert saved.data["program_dir"] == "/some/dir"
+    assert saved.data["allow_external_roots"] is True
 
 
 def test_textual_add_target_from_path_does_not_reannounce_an_unchanged_folder(

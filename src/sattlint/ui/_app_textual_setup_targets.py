@@ -7,6 +7,7 @@ from typing import Any, cast
 from ..__version__ import __version__ as _sattlint_version
 from ..assets import sqhj_banner
 from ..core.syntax import CodeMode, code_ext_candidates, deps_ext_candidates, normalize_code_mode
+from ..utils.casefolding import identifier_key
 from ._app_textual_setup_display import (
     _configured_target_names,
     _setup_filter_value,
@@ -31,12 +32,12 @@ from ._app_textual_widgets import _FileBrowserScreen, _HelpScreen
 
 
 def _is_target_configured(self: Any, target_name: str) -> bool:
-    return any(existing.casefold() == target_name.casefold() for existing in self._configured_target_names())
+    return any(identifier_key(existing) == identifier_key(target_name) for existing in self._configured_target_names())
 
 
 def _set_setup_candidate_by_name(self: Any, target_name: str) -> None:
     for index, candidate in enumerate(self._setup_candidates()):
-        if candidate.name.casefold() == target_name.casefold():
+        if identifier_key(candidate.name) == identifier_key(target_name):
             self._setup_candidate_index = index
             return
 
@@ -89,7 +90,7 @@ def _refresh_setup_target_list(self: Any) -> None:
 
     configured_targets = list(_visible_configured_target_names(self))
     if self._selected_configured_target is not None and not any(
-        t.casefold() == self._selected_configured_target.casefold() for t in configured_targets
+        identifier_key(t) == identifier_key(self._selected_configured_target) for t in configured_targets
     ):
         self._selected_configured_target = None
 
@@ -98,7 +99,7 @@ def _refresh_setup_target_list(self: Any) -> None:
     highlight_index: int | None = None
     if self._selected_configured_target is not None:
         for index, name in enumerate(configured_targets):
-            if name.casefold() == self._selected_configured_target.casefold():
+            if identifier_key(name) == identifier_key(self._selected_configured_target):
                 highlight_index = index
                 break
 
@@ -141,7 +142,7 @@ def _selected_setup_target_index(self: Any) -> int | None:
     if self._selected_configured_target is None:
         return None
     for index, name in enumerate(self._setup_target_names_list):
-        if name.casefold() == self._selected_configured_target.casefold():
+        if identifier_key(name) == identifier_key(self._selected_configured_target):
             return index
     return None
 
@@ -212,12 +213,12 @@ def _add_selected_setup_target(self: Any, target_name: str | None = None) -> Non
     if candidate is None:
         self._write_output("No discovered target is available to add from the Setup view.")
         return
-    if target_name is not None and candidate.name.casefold() != target_name.casefold():
+    if target_name is not None and identifier_key(candidate.name) != identifier_key(target_name):
         self._write_output(f"Target '{target_name}' is not currently discovered in the Setup view.")
         return
 
     target_values = list(_stringify_list_values(self._cfg.get("analyzed_programs_and_libraries")))
-    if any(existing.casefold() == candidate.name.casefold() for existing in target_values):
+    if any(identifier_key(existing) == identifier_key(candidate.name) for existing in target_values):
         self._write_output(f"Target '{candidate.name}' is already configured.")
         return
     if not candidate.available:
@@ -246,7 +247,11 @@ def _remove_selected_setup_target(self: Any, target_name: str | None = None) -> 
     target_values = list(_stringify_list_values(self._cfg.get("analyzed_programs_and_libraries")))
 
     remove_index = next(
-        (index for index, existing in enumerate(target_values) if existing.casefold() == selected_name.casefold()),
+        (
+            index
+            for index, existing in enumerate(target_values)
+            if identifier_key(existing) == identifier_key(selected_name)
+        ),
         None,
     )
     if remove_index is None:
@@ -272,7 +277,7 @@ def _add_target_from_path(self: Any, selected_path: Path) -> None:
         stem = selected_path.stem
 
     target_values = list(_stringify_list_values(self._cfg.get("analyzed_programs_and_libraries")))
-    if stem is not None and any(existing.casefold() == stem.casefold() for existing in target_values):
+    if stem is not None and any(identifier_key(existing) == identifier_key(stem) for existing in target_values):
         self._write_output(f"Target '{stem}' is already configured.")
         return
 
