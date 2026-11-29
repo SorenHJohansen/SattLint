@@ -119,15 +119,23 @@ def test_run_records_are_owner_only(tmp_path: Path) -> None:
         assert {_mode(path) for path in artifacts} == {0o600}
 
 
-def test_signing_key_lives_outside_the_cache_tree(tmp_path: Path) -> None:
+def test_signing_key_lives_in_the_users_cache_directory(tmp_path: Path) -> None:
+    """The key must not sit in a directory other writers share.
+
+    A key one level above the cache root is reachable by every account that
+    shares a home or a cache mount, and replacing it there silently invalidates
+    the entries another writer signed. The key belongs to one user's SattLint
+    tree, in a directory of its own.
+    """
     source = _source(tmp_path)
     ASTCache(tmp_path / "caches").save("key", project={"generation": 1}, files=[source])
 
     cache_root = cache_module.cache_dir_location()
     key_path = cache_module._pickle_hmac_key_path()
 
-    assert key_path.parent != cache_root
-    assert cache_root not in key_path.parents
+    assert key_path.is_relative_to(cache_root)
+    assert key_path.parent != cache_root.parent
+    assert key_path.parent.name == cache_module._current_user_token()
     assert key_path.exists()
 
 
@@ -368,8 +376,9 @@ def test_a_signed_manifest_still_loads_and_validates(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(os.name != "posix", reason="creating a symlink needs POSIX semantics")
-def test_a_symlinked_signing_key_is_not_trusted(tmp_path: Path) -> None:
+def test_a_symlinked_signing_key_is_not_trusted_and_is_not_removed(tmp_path: Path) -> None:
     key_path = cache_module._pickle_hmac_key_path()
+    key_path.parent.mkdir(parents=True, exist_ok=True)
     target = tmp_path / "elsewhere.key"
     target.write_bytes(b"k" * cache_module._PICKLE_HMAC_SIZE)
     target.chmod(0o600)
@@ -377,34 +386,32 @@ def test_a_symlinked_signing_key_is_not_trusted(tmp_path: Path) -> None:
 
     assert cache_module._read_pickle_hmac_key(key_path) is None
 
-    replacement = cache_module._load_or_create_pickle_hmac_key()
-
-    assert replacement is not None
-    assert replacement != target.read_bytes()
-    # The link itself is replaced; its target keeps its bytes.
-    assert key_path.is_symlink() is False
-    assert stat.S_IMODE(key_path.stat().st_mode) == 0o600
+    # Deleting the planted entry would invalidate whatever writer owns it, so
+    # the run refuses to cache instead.
+    assert cache_module._load_or_create_pickle_hmac_key() is None
+    assert key_path.is_symlink() is True
     assert target.read_bytes() == b"k" * cache_module._PICKLE_HMAC_SIZE
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits do not exist here")
 @pytest.mark.parametrize("mode", [0o644, 0o666])
-def test_a_key_with_group_or_other_permissions_is_not_trusted(tmp_path: Path, mode: int) -> None:
+def test_a_key_with_group_or_other_permissions_is_refused_and_left_in_place(tmp_path: Path, mode: int) -> None:
     key_path = cache_module._pickle_hmac_key_path()
+    key_path.parent.mkdir(parents=True, exist_ok=True)
     key_path.write_bytes(b"k" * cache_module._PICKLE_HMAC_SIZE)
     key_path.chmod(mode)
 
     assert cache_module._read_pickle_hmac_key(key_path) is None
 
-    replacement = cache_module._load_or_create_pickle_hmac_key()
-
-    assert replacement is not None
-    assert stat.S_IMODE(key_path.stat().st_mode) == 0o600
+    assert cache_module._load_or_create_pickle_hmac_key() is None
+    assert key_path.read_bytes() == b"k" * cache_module._PICKLE_HMAC_SIZE
+    assert stat.S_IMODE(key_path.stat().st_mode) == mode
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX file ownership does not exist here")
 def test_a_key_owned_by_another_user_is_not_trusted(tmp_path: Path) -> None:
     key_path = cache_module._pickle_hmac_key_path()
+    key_path.parent.mkdir(parents=True, exist_ok=True)
     key_path.write_bytes(b"k" * cache_module._PICKLE_HMAC_SIZE)
     key_path.chmod(0o600)
     other_uid = 1 if _posix_getuid() == 0 else 0
@@ -414,6 +421,8 @@ def test_a_key_owned_by_another_user_is_not_trusted(tmp_path: Path) -> None:
         pytest.skip("changing the key owner needs a privilege this platform does not grant")
 
     assert cache_module._read_pickle_hmac_key(key_path) is None
+    assert cache_module._load_or_create_pickle_hmac_key() is None
+    assert key_path.exists()
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits do not exist here")

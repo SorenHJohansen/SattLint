@@ -60,6 +60,14 @@ def graph_analysis_cache_metadata(graph: ProjectGraph) -> tuple[str, frozenset[P
     return cache_key, manifest_files
 
 
+def _load_current_report(report_cache: AnalysisReportCache, cache_key: str) -> Mapping[str, object] | None:
+    """A report entry that its own manifest has already proven current."""
+    payload = report_cache.load(cache_key)
+    if payload is None:
+        return None
+    return cast(Mapping[str, object], payload) if isinstance(payload, Mapping) else None
+
+
 def run_with_analysis_report_cache[ReportT](
     graph: ProjectGraph,
     *,
@@ -76,21 +84,27 @@ def run_with_analysis_report_cache[ReportT](
 
     project_cache_key, manifest_files = metadata
     cache_key = compute_analysis_report_cache_key_fn(project_cache_key, analyzer_cache_key)
-    cached = report_cache.load(cache_key)
-    if cached and report_cache.validate(cached, fast=False):
-        cached_map = cast(Mapping[str, object], cached) if isinstance(cached, Mapping) else None
-        if cached_map is not None and "report" in cached_map:
-            if log.isEnabledFor(logging.DEBUG):
-                log.debug("Analysis report cache hit: %s", analyzer_cache_key)
-            return cast(ReportT, cached_map["report"])
+    cached_map = _load_current_report(report_cache, cache_key)
+    if cached_map is not None and "report" in cached_map:
+        if log.isEnabledFor(logging.DEBUG):
+            log.debug("Analysis report cache hit: %s", analyzer_cache_key)
+        return cast(ReportT, cached_map["report"])
 
     if log.isEnabledFor(logging.DEBUG):
         log.debug("Analysis report cache miss: %s", analyzer_cache_key)
 
+    # Capture the file snapshot before the analysis runs. A file that changes
+    # while the analyzer works would otherwise be paired with a report that
+    # describes the older bytes, and every later warm run would replay it. The
+    # cache refuses the write when any digest moved, so a failed capture means
+    # there is nothing to prove and the entry is not written at all.
+    snapshot = cache_module.snapshot_manifest(manifest_files)
     report = run_fn()
-    report_cache.save(
-        cache_key,
-        report=cache_module.cacheable_report_payload(report),
-        files=manifest_files,
-    )
+    if snapshot is not None:
+        report_cache.save(
+            cache_key,
+            report=cache_module.cacheable_report_payload(report),
+            files=manifest_files,
+            snapshot=snapshot,
+        )
     return report

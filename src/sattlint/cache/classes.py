@@ -7,10 +7,66 @@ import pickle
 import time
 from collections.abc import Iterable
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from .. import cache as cache_module
 from ..parser_api import PARSER_VERSION
+
+#: How many manifest verdicts one cache instance remembers. A run has one
+#: manifest per project target, so a small bound covers it while a long-lived
+#: UI process cannot grow the memo with every configuration it has seen.
+_MANIFEST_VERDICT_LIMIT = 64
+
+type ManifestIdentity = tuple[tuple[str, int, int, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _ManifestVerdict:
+    """A proven manifest verdict and the file stats it was proven against."""
+
+    stats: tuple[tuple[str, int, int, int], ...]
+    valid: bool
+
+
+def _manifest_identity(files: object) -> ManifestIdentity | None:
+    """A stable identity for a manifest, or ``None`` when it is not one.
+
+    Two entries saved at the same instant over the same bytes describe the same
+    manifest, so the identity covers the paths and their recorded revisions.
+    """
+    if not isinstance(files, dict) or not files:
+        return None
+    entries: list[tuple[str, int, int, str]] = []
+    for path_str, entry in cast(dict[object, object], files).items():
+        if not isinstance(path_str, str) or not isinstance(entry, tuple):
+            return None
+        entry_values = cast(tuple[object, ...], entry)
+        if len(entry_values) != 3:
+            return None
+        mtime_ns, size, digest = entry_values
+        if not isinstance(mtime_ns, int) or not isinstance(size, int) or not isinstance(digest, str):
+            return None
+        entries.append((path_str, mtime_ns, size, digest))
+    entries.sort()
+    return tuple(entries)
+
+
+def _manifest_stats(identity: ManifestIdentity) -> tuple[tuple[str, int, int, int], ...] | None:
+    """The cheap stat snapshot a verdict is bound to, or ``None`` when it moved.
+
+    ``st_ctime_ns`` is part of it because it changes on every write and cannot
+    be restored with ``utime``, so an edit that keeps the size and puts the
+    modification instant back is still noticed without hashing the file again.
+    """
+    stats: list[tuple[str, int, int, int]] = []
+    for path_str, mtime_ns, size, _digest in identity:
+        info = cache_module._safe_stat(Path(path_str))
+        if info is None or info.st_mtime_ns != mtime_ns or info.st_size != size:
+            return None
+        stats.append((path_str, mtime_ns, size, info.st_ctime_ns))
+    return tuple(stats)
 
 
 class ASTCache:
@@ -63,10 +119,25 @@ class ASTCache:
         *,
         project: object,
         files: Iterable[Path],
+        snapshot: cache_module.CacheManifest | None = None,
     ) -> None:
-        manifest = cache_module._snapshot_manifest(files)
-        if manifest is None:
-            return
+        """Store a graph and the file snapshot that proves it current.
+
+        ``snapshot`` must describe the bytes the parse read. A file that changed
+        after that snapshot makes this graph describe an older revision, so
+        pairing it with the new bytes would serve stale syntax until the next
+        edit; the write is skipped instead. Without a snapshot the manifest is
+        taken now, which is what a caller that cannot capture before the parse
+        has always done.
+        """
+        if snapshot is None:
+            manifest = cache_module._snapshot_manifest(files)
+            if manifest is None:
+                return
+        else:
+            if not cache_module._validate_manifest(snapshot):
+                return
+            manifest = snapshot
 
         payload: dict[str, object] = {
             "version": cache_module.CACHE_VERSION,
@@ -114,10 +185,11 @@ class ASTCache:
         for payload_path in self.cache_dir.glob("*.pickle"):
             payload_stems.add(payload_path.stem)
             manifest_path = self._manifest_path(payload_path.stem)
-            manifest_valid = (
-                manifest_path.exists()
-                and cache_module._load_manifest_payload(manifest_path, cache_key=payload_path.stem) is not None
-            )
+            # Construction runs on every invocation, so this pass only checks
+            # that a manifest is present and shaped like one of ours. Verifying
+            # every signature and snapshot here made starting a run read the
+            # whole cache; the keyed read is where a manifest is trusted.
+            manifest_valid = cache_module._manifest_has_expected_shape(manifest_path)
 
             if manifest_valid:
                 continue
@@ -219,6 +291,11 @@ class AnalysisReportCache:
         self._root_dir = cache_dir / "analysis_reports"
         self.cache_dir = self._root_dir / f"v{cache_module.ANALYSIS_REPORT_CACHE_VERSION}-p{PARSER_VERSION}"
         self.cache_dir.mkdir(parents=True, exist_ok=True)
+        # Every analyzer of a target sees the same file snapshot, and proving a
+        # large project unchanged costs about a second. The verdict is reused
+        # while the recorded stats still match, so an edit during the run is
+        # still noticed instead of served from the memo.
+        self._manifest_verdicts: dict[ManifestIdentity, _ManifestVerdict] = {}
         # An entry is only valid for the schema version and parser release
         # that wrote it, and the key path carries both. Entries from another
         # generation are never read again, so they are removed here rather
@@ -246,13 +323,53 @@ class AnalysisReportCache:
     def _path(self, key: str) -> Path:
         return self.cache_dir / f"{key}.pickle"
 
+    def _manifest_path(self, key: str) -> Path:
+        return self.cache_dir / f"{key}.manifest.json"
+
+    def _manifest_is_current(self, files: object, *, memoize: bool) -> bool:
+        """Whether *files* still describes the bytes on disk.
+
+        With ``memoize`` the verdict is reused while the recorded stats still
+        match, which is what makes one warm run prove a shared manifest once
+        instead of once per analyzer. A caller that must prove the bytes right
+        now passes ``False`` and pays the digest check.
+        """
+        identity = _manifest_identity(files)
+        if identity is None:
+            return False
+        stats = _manifest_stats(identity)
+        if memoize and stats is not None:
+            memo = self._manifest_verdicts.get(identity)
+            if memo is not None and memo.stats == stats:
+                return memo.valid
+
+        valid = cache_module._validate_manifest(files)
+        if memoize:
+            if len(self._manifest_verdicts) >= _MANIFEST_VERDICT_LIMIT:
+                self._manifest_verdicts.clear()
+            self._manifest_verdicts[identity] = _ManifestVerdict(stats=stats or (), valid=valid)
+        return valid
+
     def load(self, key: str) -> object | None:
-        p = self._path(key)
-        if not p.exists():
+        """The stored payload for *key*, or ``None`` unless it is provably current.
+
+        The signed manifest is read and proven before the payload is
+        deserialized, so a stale entry never pays the unpickle cost. The payload
+        carries its own copy of the snapshot, and a copy that disagrees with the
+        manifest means one of the pair was replaced: the entry is not trusted.
+        """
+        manifest = cache_module._load_manifest_payload(self._manifest_path(key), cache_key=key)
+        if manifest is None or not self._manifest_is_current(manifest, memoize=True):
             return None
-        payload = cache_module._load_pickle_payload(p)
+
+        payload = cache_module._load_pickle_payload(self._path(key))
         payload_map = cache_module._as_mapping(payload)
-        if payload_map is None or payload_map.get("cache_key") != key:
+        if (
+            payload_map is None
+            or payload_map.get("version") != cache_module.ANALYSIS_REPORT_CACHE_VERSION
+            or payload_map.get("cache_key") != key
+            or payload_map.get("files") != manifest
+        ):
             return None
         return payload
 
@@ -263,10 +380,24 @@ class AnalysisReportCache:
         report: object,
         files: Iterable[Path],
         presented: bool = False,
+        snapshot: cache_module.CacheManifest | None = None,
     ) -> bool:
-        manifest = cache_module._snapshot_manifest(files)
-        if manifest is None:
-            return False
+        """Store *report* with the snapshot that proves it current.
+
+        ``snapshot`` must be captured before the analysis. A file that changed
+        after that snapshot makes this report describe an older revision, so
+        pairing it with the new bytes would replay stale findings until the next
+        edit; the write is refused instead. Without a snapshot the manifest is
+        taken now.
+        """
+        if snapshot is None:
+            manifest = cache_module._snapshot_manifest(files)
+            if manifest is None:
+                return False
+        else:
+            if not cache_module._validate_manifest(snapshot):
+                return False
+            manifest = snapshot
 
         payload: dict[str, object] = {
             "version": cache_module.ANALYSIS_REPORT_CACHE_VERSION,
@@ -281,6 +412,13 @@ class AnalysisReportCache:
         except (OSError, pickle.PicklingError, TypeError, AttributeError, ValueError):
             return False
 
+        try:
+            cache_module._save_manifest_payload(self._manifest_path(key), manifest, cache_key=key)
+        except OSError:
+            # The payload and manifest are written in that order, so a failed
+            # manifest write leaves a payload whose snapshot the next read
+            # cannot prove. That is a miss, not a corrupt hit.
+            return False
         return True
 
     def validate(self, payload: object, *, fast: bool = False) -> bool:
@@ -291,10 +429,11 @@ class AnalysisReportCache:
         if fast:
             return "report" in payload_map
 
-        return cache_module._validate_manifest(payload_map.get("files"))
+        return self._manifest_is_current(payload_map.get("files"), memoize=True)
 
     def clear(self, key: str) -> None:
         cache_module._remove_file(self._path(key))
+        cache_module._remove_file(self._manifest_path(key))
 
     def clear_all(self) -> int:
         removed = 0
@@ -304,16 +443,26 @@ class AnalysisReportCache:
             except OSError:
                 continue
             removed += 1
+        for manifest_path in self.cache_dir.glob("*.manifest.json"):
+            cache_module._remove_file(manifest_path)
         return removed
 
     def prune_stale_entries(self) -> int:
         removed = 0
+        payload_stems: set[str] = set()
         for path in self.cache_dir.glob("*.pickle"):
+            payload_stems.add(path.stem)
+            manifest_path = self._manifest_path(path.stem)
             payload = cache_module._load_pickle_payload(path)
-            if self.validate(payload, fast=True):
+            if self.validate(payload, fast=True) and cache_module._manifest_has_expected_shape(manifest_path):
                 continue
             if cache_module._remove_file(path):
                 removed += 1
+            cache_module._remove_file(manifest_path)
+        for manifest_path in self.cache_dir.glob("*.manifest.json"):
+            if manifest_path.name[: -len(".manifest.json")] in payload_stems:
+                continue
+            cache_module._remove_file(manifest_path)
         for temp_path in self.cache_dir.glob("*.tmp"):
             cache_module._remove_file(temp_path)
         return removed

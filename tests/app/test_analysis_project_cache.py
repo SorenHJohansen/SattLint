@@ -259,12 +259,11 @@ def test_analysis_report_cache_invalidates_stale_manifest(tmp_path: Path):
     key = compute_analysis_report_cache_key("project-key", "variables:unused")
 
     assert report_cache.save(key, report={"issues": []}, files=[source_path]) is True
+    assert report_cache.load(key) is not None
 
     source_path.write_text("code changed", encoding="utf-8")
-    loaded = report_cache.load(key)
 
-    assert loaded is not None
-    assert report_cache.validate(loaded, fast=False) is False
+    assert report_cache.load(key) is None
 
 
 def test_analysis_report_cache_rejects_legacy_payload(tmp_path: Path):
@@ -282,10 +281,7 @@ def test_analysis_report_cache_rejects_legacy_payload(tmp_path: Path):
 
     cache_mod._save_pickle_payload(report_cache.cache_dir / f"{key}.pickle", payload)
 
-    loaded = report_cache.load(key)
-
-    assert loaded is not None
-    assert report_cache.validate(loaded, fast=False) is False
+    assert report_cache.load(key) is None
 
 
 def test_analysis_report_cache_save_returns_false_for_unpicklable_report(tmp_path: Path):

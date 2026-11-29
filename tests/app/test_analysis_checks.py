@@ -663,8 +663,16 @@ def test_run_checks_uses_cached_report_when_available(monkeypatch: pytest.Monkey
             validate_calls.append((payload, fast))
             return True
 
-        def save(self, key: str, *, report: object, files: Iterable[Path], presented: bool = False) -> bool:
-            del presented
+        def save(
+            self,
+            key: str,
+            *,
+            report: object,
+            files: Iterable[Path],
+            presented: bool = False,
+            snapshot: object = None,
+        ) -> bool:
+            del presented, snapshot
             save_calls.append((key, report, frozenset(files)))
             return True
 
@@ -709,16 +717,22 @@ def test_run_checks_uses_cached_report_when_available(monkeypatch: pytest.Monkey
 
     assert run_calls == []
     assert load_keys == ["project-key:state-inference"]
-    assert validate_calls == [({"report": cached_report}, False)]
+    # A load only returns an entry its manifest has already proven, so the hit
+    # path does not check the snapshot a second time.
+    assert validate_calls == []
     assert save_calls == []
     assert any("state inference summary for TargetA" in line for line in lines)
 
 
-def test_run_checks_rebuilds_report_cache_when_cached_payload_is_stale(monkeypatch: pytest.MonkeyPatch):
+def test_run_checks_rebuilds_report_cache_when_cached_payload_is_stale(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     lines: list[str] = []
     run_calls: list[str] = []
     load_keys: list[str] = []
     save_calls: list[tuple[str, object, frozenset[Path]]] = []
+    # The cache only stores an entry it can prove against the files it read, so
+    # the manifest must name something that exists.
+    manifest_file = tmp_path / "TargetA.s"
+    manifest_file.write_text("code", encoding="utf-8")
 
     class MutableReport:
         def __init__(self, name: str) -> None:
@@ -732,16 +746,26 @@ def test_run_checks_rebuilds_report_cache_when_cached_payload_is_stale(monkeypat
         def __init__(self, cache_dir: Path):
             assert cache_dir == Path("report-cache-dir")
 
-        def load(self, key: str) -> dict[str, object]:
+        def load(self, key: str) -> dict[str, object] | None:
+            # A stale entry is one the cache refuses to return at all, so the
+            # load is a miss and the analyzer has to run.
             load_keys.append(key)
-            return {"report": MutableReport("Stale")}
+            return None
 
         def validate(self, payload: object, *, fast: bool = False) -> bool:
             del payload, fast
             return False
 
-        def save(self, key: str, *, report: object, files: Iterable[Path], presented: bool = False) -> bool:
-            del presented
+        def save(
+            self,
+            key: str,
+            *,
+            report: object,
+            files: Iterable[Path],
+            presented: bool = False,
+            snapshot: object = None,
+        ) -> bool:
+            del presented, snapshot
             save_calls.append((key, report, frozenset(files)))
             return True
 
@@ -767,7 +791,7 @@ def test_run_checks_rebuilds_report_cache_when_cached_payload_is_stale(monkeypat
                         AnalysisGraphStub(
                             unavailable_libraries=set(),
                             analysis_cache_key="project-key",
-                            analysis_manifest_files=frozenset({Path("programs/TargetA.s")}),
+                            analysis_manifest_files=frozenset({manifest_file}),
                         ),
                     )
                 ]
@@ -790,7 +814,7 @@ def test_run_checks_rebuilds_report_cache_when_cached_payload_is_stale(monkeypat
         (
             "project-key:state-inference",
             save_calls[0][1],
-            frozenset({Path("programs/TargetA.s")}),
+            frozenset({manifest_file}),
         )
     ]
     assert any("state inference summary for TargetA" in line for line in lines)

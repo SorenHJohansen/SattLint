@@ -50,6 +50,7 @@ __all__ = [
     "get_cache_manager",
     "payloads_over_budget",
     "prune_cache_dir",
+    "snapshot_manifest",
 ]
 
 #: One manifest entry: the modification instant, the size, and the SHA-256 of the
@@ -61,7 +62,9 @@ CACHE_VERSION = (
 )
 # Bumped to 9 with the blank-root fix: an entry built when an empty program_dir
 # searched the process working directory must not be replayed.
-ANALYSIS_REPORT_CACHE_VERSION = 9
+# Bumped to 10 when the file snapshot moved into a signed manifest beside the
+# payload: an entry without one cannot be proven current before it is unpickled.
+ANALYSIS_REPORT_CACHE_VERSION = 10
 #: A parsed project graph is tens to hundreds of megabytes and every distinct
 #: directory setting and target produces its own entry, so abandoned
 #: configurations would otherwise accumulate without limit. The least recently
@@ -74,7 +77,23 @@ _PICKLE_CACHE_MAGIC = b"SATTLINT-PICKLE-V1\n"
 _MANIFEST_CACHE_MAGIC = b"SATTLINT-MANIFEST-V2\n"
 _SIGNATURE_HEX_LENGTH = hashlib.sha256().digest_size * 2
 _PICKLE_HMAC_KEY_NAME = ".sattlint-cache-key"
+#: The key lives in a directory of its own inside the SattLint cache tree, so a
+#: cache clear or a directory copy cannot carry it along with the entries it
+#: signs, and no payload glob matches it.
+_PICKLE_HMAC_KEY_DIR_NAME = "signing"
 _PICKLE_HMAC_SIZE = 32
+#: A single cache entry larger than this is refused instead of read into memory.
+#: An AST graph, a report, and a manifest are all far below it.
+MAX_CACHE_ENTRY_BYTES = 64 * 1024 * 1024
+#: The descriptor flags every cache entry open uses. ``O_NONBLOCK`` makes the
+#: open return instead of waiting, so a FIFO entry is refused by the
+#: regular-file check instead of blocking the process. ``O_NOFOLLOW`` is absent
+#: on Windows, where the reparse-point check refuses a link instead.
+_CACHE_ENTRY_FLAGS = (
+    os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+)
+#: How many bytes of a manifest the startup prune reads to see its header.
+_MANIFEST_HEAD_BYTES = len(_MANIFEST_CACHE_MAGIC) + _SIGNATURE_HEX_LENGTH + 1
 #: Windows reports a symlink or another reparse point through
 #: ``st_file_attributes``, where ``lstat`` alone cannot see a junction.
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
@@ -187,6 +206,74 @@ def _safe_stat(path: Path) -> os.stat_result | None:
         return None
 
 
+def _read_regular_entry(path: Path, *, read_limit: int, size_limit: int = MAX_CACHE_ENTRY_BYTES) -> bytes | None:
+    """Read a bounded prefix of a regular, unlinked cache entry.
+
+    A cache entry is untrusted storage. A symlink can point at another user's
+    file, a FIFO has no bytes but blocks every reader forever, and an oversized
+    file would be allocated whole before any header could refuse it. ``lstat``
+    refuses a link or a non-regular entry, the open uses ``O_NOFOLLOW`` and
+    ``O_NONBLOCK`` so a swapped link or a FIFO is refused without waiting, and
+    ``fstat`` re-checks the descriptor that was actually opened. Every failure
+    is a cache miss, never an error.
+
+    ``read_limit`` bounds how much is returned and ``size_limit`` how large the
+    entry may be at all, so a caller that only needs a header still refuses an
+    entry that is too large to ever be read.
+    """
+    try:
+        link_info = path.lstat()
+    except OSError:
+        return None
+    if _is_symlink_or_reparse_point(link_info) or not stat.S_ISREG(link_info.st_mode):
+        return None
+    if link_info.st_size > size_limit:
+        return None
+    try:
+        fd = os.open(path, _CACHE_ENTRY_FLAGS)
+    except OSError:
+        return None
+    chunks: list[bytes] = []
+    try:
+        info = os.fstat(fd)
+        if _is_symlink_or_reparse_point(info) or not stat.S_ISREG(info.st_mode) or info.st_size > size_limit:
+            return None
+        remaining = read_limit
+        while remaining > 0:
+            chunk = os.read(fd, min(remaining, 1 << 16))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        data = b"".join(chunks)
+        # A whole-entry read must have read the whole entry: a shorter result
+        # means the file was truncated or replaced mid-read.
+        if read_limit >= size_limit and os.fstat(fd).st_size != len(data):
+            return None
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    return data
+
+
+def _manifest_has_expected_shape(path: Path) -> bool:
+    """Whether *path* holds a manifest header this module could have written.
+
+    The startup prune only needs to know that a payload is paired with
+    something that is a signed manifest, not that the signature verifies. A
+    manifest written for another key or recording an older snapshot is still a
+    real entry, and verifying every manifest made constructing the cache read
+    the whole family. The keyed read remains the only place a manifest is
+    trusted.
+    """
+    head = _read_regular_entry(path, read_limit=_MANIFEST_HEAD_BYTES)
+    if head is None:
+        return False
+    signature, _body = _read_signed_envelope(head, _MANIFEST_CACHE_MAGIC)
+    return signature is not None
+
+
 def payloads_over_budget(payloads: Sequence[Path], now: float) -> list[Path]:
     """The least recently used payloads to drop so a cache family fits its budget.
 
@@ -279,6 +366,16 @@ def _snapshot_manifest(files: Iterable[Path]) -> CacheManifest | None:
     return manifest or None
 
 
+def snapshot_manifest(files: Iterable[Path]) -> CacheManifest | None:
+    """The manifest *files* describe right now, or ``None`` when one is unreadable.
+
+    A caller that is about to do expensive work captures this first and hands it
+    to the cache's ``save``, so a file that changes in between cannot be paired
+    with a result built from the older bytes.
+    """
+    return _snapshot_manifest(files)
+
+
 def _load_manifest_payload(path: Path, *, cache_key: str) -> CacheManifest | None:
     """Read a manifest signed for ``cache_key``, or ``None`` when it is untrusted.
 
@@ -289,9 +386,8 @@ def _load_manifest_payload(path: Path, *, cache_key: str) -> CacheManifest | Non
     key, a wrong signature length, and a signature mismatch are all a cache
     miss, never an error.
     """
-    try:
-        raw_bytes = path.read_bytes()
-    except OSError:
+    raw_bytes = _read_regular_entry(path, read_limit=MAX_CACHE_ENTRY_BYTES)
+    if raw_bytes is None:
         return None
 
     signature, body = _read_signed_envelope(raw_bytes, _MANIFEST_CACHE_MAGIC)
@@ -385,9 +481,8 @@ class _RestrictedUnpickler(pickle.Unpickler):
 
 
 def _load_pickle_payload(path: Path) -> object | None:
-    try:
-        payload_bytes = path.read_bytes()
-    except OSError:
+    payload_bytes = _read_regular_entry(path, read_limit=MAX_CACHE_ENTRY_BYTES)
+    if payload_bytes is None:
         return None
 
     signature, pickled_payload = _read_signed_pickle_envelope(payload_bytes)
@@ -410,15 +505,30 @@ def _load_pickle_payload(path: Path) -> object | None:
         return None
 
 
-def _pickle_hmac_key_path() -> Path:
-    """The key file, kept outside the cache tree it signs.
+def _current_user_token() -> str:
+    """A path component that separates one account's key from another's.
 
-    A key stored beside the payloads it protects is readable and replaceable by
-    anything that can reach the payloads, so it protects nothing. The file sits
-    one level above the cache root: it survives a cache clear or a directory
-    copy, and neither operation carries it along with the data.
+    The cache directory is normally per user, but a shared ``XDG_CACHE_HOME``
+    (a shared home, a CI account, a container mount) puts several writers in one
+    tree. The platform user id names the writer where the platform reports one.
     """
-    return cache_dir_location().parent / _PICKLE_HMAC_KEY_NAME
+    getuid = getattr(os, "getuid", None)
+    if getuid is None:  # pragma: no cover - Windows has no user ids
+        return "default"
+    return f"uid-{getuid()}"
+
+
+def _pickle_hmac_key_path() -> Path:
+    """The key file, kept inside the SattLint cache directory for this user.
+
+    The key used to sit one level above the cache root, which on a shared home
+    or CI account is a directory several users and jobs write to: an untrusted
+    key there was removed and replaced, so one writer silently invalidated
+    every other writer's entries. Keeping it in a per-user directory inside the
+    SattLint cache tree makes it survive a cache clear and keeps two accounts
+    from reaching one key.
+    """
+    return cache_dir_location() / _PICKLE_HMAC_KEY_DIR_NAME / _current_user_token() / _PICKLE_HMAC_KEY_NAME
 
 
 def _load_or_create_pickle_hmac_key() -> bytes | None:
@@ -426,13 +536,18 @@ def _load_or_create_pickle_hmac_key() -> bytes | None:
     existing_key = _read_pickle_hmac_key(key_path)
     if existing_key is not None:
         return existing_key
-    # A key that exists but cannot be trusted is replaced at its own path, so a
-    # planted link or a loosened mode cannot keep the cache unusable. ``unlink``
-    # removes the directory entry itself and never the link target.
-    if _directory_entry_exists(key_path) and not _remove_file(key_path):
+    # An entry that exists but cannot be trusted is left where it is. Another
+    # writer may own it, and removing it would invalidate the entries that
+    # writer signed; caching is refused instead, so no payload is ever signed
+    # by a key this run did not create.
+    if _directory_entry_exists(key_path):
         return None
 
-    key_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        key_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        key_path.parent.chmod(0o700)
+    except OSError:
+        return None
     key = secrets.token_bytes(_PICKLE_HMAC_SIZE)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     try:
@@ -501,9 +616,10 @@ def _read_pickle_hmac_key(path: Path) -> bytes | None:
     The key decides what the cache trusts, so its location is checked before
     its bytes: a symlink, a foreign owner, or a group or world readable mode
     lets another user supply a payload and a matching signature. ``lstat``
-    rejects a link up front, the descriptor is opened with ``O_NOFOLLOW``, and
-    the opened descriptor is rechecked with ``fstat``, so a link swapped in
-    between the two calls is still refused.
+    rejects a link up front, the descriptor is opened with ``O_NOFOLLOW`` and
+    ``O_NONBLOCK`` (so a planted FIFO is refused instead of waited on), and the
+    opened descriptor is rechecked with ``fstat``, so a link swapped in between
+    the two calls is still refused.
     """
     try:
         link_info = path.lstat()
@@ -512,7 +628,13 @@ def _read_pickle_hmac_key(path: Path) -> bytes | None:
     if _is_symlink_or_reparse_point(link_info):
         return None
 
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
     try:
         fd = os.open(path, flags)
     except OSError:
