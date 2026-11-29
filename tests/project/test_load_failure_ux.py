@@ -23,8 +23,14 @@ from sattlint.application.findings import AnalysisFinding
 from sattlint.cli.entry import run_cli
 from sattlint.config.types import ConfigDict
 from sattlint.core.debug import log_load_failure
+from sattlint.parser_api import LoadMode, ProjectLoadError, SattLineProject
 from sattlint.project.loading import iter_loaded_projects
-from sattlint.project.support import TARGET_FAILURE_DETAIL_LIMIT, LoadFailureDetail, TargetLoadError
+from sattlint.project.support import (
+    TARGET_FAILURE_DETAIL_LIMIT,
+    LoadFailureDetail,
+    TargetLoadError,
+    describe_load_failure,
+)
 from sattlint.runs.io import runs_dir_location
 
 _PROGRAM = """"Syntax version 2.23, date: 2026-02-02-11:05:04.749 N"
@@ -237,6 +243,104 @@ def test_mixed_targets_json_adds_typed_failures_with_a_parser_position(
     assert failure["path"].endswith("Broken.s")
     assert isinstance(failure["line"], int)
     assert isinstance(failure["column"], int)
+    assert "unexpected 'THIS'" in failure["message"]
+    assert "expected 'ClippingBounds'" in failure["message"]
+
+
+def _broken_program(programs: Path) -> Path:
+    return _write_program(
+        programs,
+        "Broken",
+        body=_PROGRAM.format(name="Broken").replace(
+            "ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )",
+            "THIS IS NOT VALID @@@",
+        ),
+    )
+
+
+def _load_broken_program(programs: Path) -> ProjectLoadError:
+    with pytest.raises(ProjectLoadError) as caught:
+        SattLineProject.load(roots=(programs,), mode=LoadMode.DRAFT, targets=["Broken"])
+    return caught.value
+
+
+def test_parse_failure_message_names_the_unexpected_token(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    broken = _broken_program(programs)
+
+    detail = describe_load_failure("Broken", _load_broken_program(programs))
+
+    assert detail.kind == "parse"
+    assert detail.path == str(broken)
+    assert isinstance(detail.line, int)
+    assert isinstance(detail.column, int)
+    assert "failed to parse Broken.s" in detail.message
+    assert "unexpected 'THIS'" in detail.message
+    assert "expected 'ClippingBounds'" in detail.message
+    assert "THIS IS NOT VALID @@@" in detail.message
+
+
+def test_parse_failure_without_a_readable_source_keeps_the_parser_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    programs = tmp_path / "programs"
+    _broken_program(programs)
+    failure = _load_broken_program(programs)
+
+    def _unreadable(_path: Path) -> str:
+        raise OSError("permission denied")
+
+    monkeypatch.setattr("sattlint.project.support.load_source_text", _unreadable)
+
+    detail = describe_load_failure("Broken", failure)
+
+    assert detail.kind == "parse"
+    assert "unexpected 'THIS'" in detail.message
+    assert "expected 'ClippingBounds'" in detail.message
+    assert "THIS IS NOT VALID @@@" not in detail.message
+
+
+def test_missing_target_file_keeps_its_message(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    _write_program(programs, "Good")
+    _missing_dependency(programs, "Bad")
+    project = _write_project(tmp_path, targets=["Good", "Bad"])
+
+    code = run_cli(["analyze", "--project", str(project), "--format", "json", "--fail-on", "none"])
+
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 2
+    failure = payload["failures"][0]
+    assert failure["target"] == "Bad"
+    assert failure["kind"] == "load"
+    assert "missing code file" in failure["message"]
+    assert "unexpected" not in failure["message"]
+
+
+def test_resolution_failure_keeps_its_message() -> None:
+    error = TargetLoadError("Bad", resolved=[], missing=["Bad: missing code file for 'Missing'"])
+
+    detail = describe_load_failure("Bad", error)
+
+    assert detail.kind == "load"
+    assert detail.message == str(error)
+    assert "failed to parse" not in detail.message
+
+
+def test_read_failure_keeps_its_message() -> None:
+    try:
+        raise PermissionError(13, "Permission denied", "/tmp/Bad.s")
+    except PermissionError as cause:
+        wrapper = RuntimeError("load failed")
+        wrapper.__cause__ = cause
+
+    detail = describe_load_failure("Bad", wrapper)
+
+    assert detail.kind == "read"
+    assert detail.message == (
+        "Could not read /tmp/Bad.s for target 'Bad': Permission denied. "
+        "Check that the file exists, is a regular file, and is readable."
+    )
 
 
 def test_successful_json_keeps_the_analyze_shape_without_failure_fields(

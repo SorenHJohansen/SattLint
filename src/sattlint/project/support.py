@@ -6,8 +6,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypeGuard, cast
 
+from lark.exceptions import UnexpectedInput
+
 from ..config.types import ConfigDict
 from ..models.project_graph import ProjectFailure
+from ..parser_api import describe_parse_error, load_source_text
 from ..utils.casefolding import dedupe_unit_names, unit_equal, unit_key
 
 type LoadFailureKind = Literal["load", "read", "parse"]
@@ -109,6 +112,28 @@ def classify_load_failure(exc: BaseException) -> LoadFailureKind:
     return "load"
 
 
+def _parse_failure_reason(exc: BaseException, cause: BaseException | None, path: str | None) -> str | None:
+    """Return the parser's own explanation for a parse failure, if it has one.
+
+    The wrapped message only names the file (``failed to parse X.s``). The
+    parser error kept as the cause knows the unexpected token and the expected
+    alternatives, and formats them against the decoded source.
+    """
+    parser_error = cause if isinstance(cause, UnexpectedInput) else exc if isinstance(exc, UnexpectedInput) else None
+    if parser_error is None:
+        return None
+    source_text = ""
+    if path is not None:
+        try:
+            source_text = load_source_text(Path(path))
+        except (OSError, ValueError):
+            # Without the file the excerpt is missing, but the parser's own
+            # sentence still names the token and what it expected.
+            source_text = ""
+    message = describe_parse_error(parser_error, source_text).message.strip()
+    return message or None
+
+
 def describe_load_failure(target_name: str, exc: BaseException) -> LoadFailureDetail:
     """Build the one failure record the loader reports for ``target_name``."""
     cause = _failure_cause(exc)
@@ -128,7 +153,9 @@ def describe_load_failure(target_name: str, exc: BaseException) -> LoadFailureDe
         if root_failure is not None:
             line = root_failure.line
             column = root_failure.column
-    return LoadFailureDetail(message=str(exc), kind=kind, path=path, line=line, column=column)
+    reason = _parse_failure_reason(exc, cause, path) if kind == "parse" else None
+    message = str(exc) if reason is None else f"{exc}: {reason}"
+    return LoadFailureDetail(message=message, kind=kind, path=path, line=line, column=column)
 
 
 def _root_failure(exc: TargetLoadError) -> ProjectFailure | None:
