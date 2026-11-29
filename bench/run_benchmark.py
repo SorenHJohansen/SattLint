@@ -4,6 +4,12 @@ The harness runs the real CLI in a subprocess so startup, project loading, and
 analysis are all inside the measurement. Each repetition gets a fresh HOME and
 XDG tree, so the user configuration and cache never participate.
 
+The modes cover the unsaved paths (``cold``, ``warm``, ``no_cache``) and the
+stored path (``saved``), plus a warm run after one unit's source changed
+(``edit``). A stored run is the default shape of a normal run, so the harness
+gates it against the unsaved warm run instead of leaving the persisted path
+unmeasured.
+
 Ratios, not absolute wall-clock times, are the merge gate on shared CI
 runners. The nightly budget job runs on one fixed runner and compares absolute
 medians with a 25 percent tolerance.
@@ -14,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import shutil
 import statistics
 import subprocess
@@ -21,19 +28,28 @@ import sys
 import tempfile
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, cast
 
 import sattlint
+from sattlint.parser_api import PARSER_VERSION
 
-from .generate_project import FINDINGS_PER_UNIT, GeneratedProject, generate_project
+from .generate_project import FINDINGS_PER_UNIT, GeneratedProject, generate_project, unit_name
 
-Mode = Literal["cold", "warm", "no_cache"]
+Mode = Literal["cold", "warm", "no_cache", "saved", "edit"]
 
-MODES: tuple[Mode, ...] = ("cold", "warm", "no_cache")
+MODES: tuple[Mode, ...] = ("cold", "warm", "no_cache", "saved")
+
+#: Every mode the harness collects, in reporting order. ``edit`` belongs to one
+#: scenario only.
+ALL_MODES: tuple[Mode, ...] = (*MODES, "edit")
 
 WARM_MODES: tuple[Mode, ...] = ("cold", "warm")
+
+#: Modes that run the CLI without ``--no-save``, the shape a normal user run
+#: has. ``edit`` is a warm run after one unit's source changed.
+PERSISTED_MODES: frozenset[Mode] = frozenset({"saved", "edit"})
 
 BENCH_ROOT = Path(__file__).resolve().parent
 
@@ -47,6 +63,13 @@ RATIO_LIMITS: dict[str, float] = {
     "warm_over_cold": 0.30,
     "large_over_small": 6.0,
     "per_line_cost": 2.0,
+    # A stored run must not pay for the graph work the short cut avoids. The
+    # measured value is near 1.15; the gate fails once the persisted path starts
+    # loading targets again, which puts it above 4.
+    "saved_over_unsaved": 3.0,
+    # A one-unit edit must not invalidate the whole cache. The measured value
+    # is near 1.4; a full reload of every target lands far above this.
+    "edit_over_warm": 6.0,
 }
 
 #: Nightly absolute budgets allow this much growth over the checked-in medians
@@ -68,16 +91,10 @@ class ScenarioSpec:
 
 @dataclass(frozen=True, slots=True)
 class ModeTimings:
-    cold: tuple[float, ...] = ()
-    warm: tuple[float, ...] = ()
-    no_cache: tuple[float, ...] = ()
+    samples_ms: Mapping[Mode, tuple[float, ...]] = field(default_factory=dict[Mode, tuple[float, ...]])
 
     def samples(self, mode: Mode) -> tuple[float, ...]:
-        if mode == "cold":
-            return self.cold
-        if mode == "warm":
-            return self.warm
-        return self.no_cache
+        return self.samples_ms.get(mode, ())
 
     def median(self, mode: Mode) -> float:
         samples = self.samples(mode)
@@ -177,6 +194,7 @@ def _scenario_specs(args: argparse.Namespace) -> tuple[ScenarioSpec, ...]:
         ScenarioSpec("small", args.units_small, args.lines_per_unit, MODES),
         ScenarioSpec("large", args.units_large, args.lines_per_unit, MODES),
         ScenarioSpec("dense", args.units_small, dense_lines, WARM_MODES),
+        ScenarioSpec("edit", args.units_small, args.lines_per_unit, ("edit",)),
     )
 
 
@@ -233,7 +251,7 @@ def _isolated_env(root: Path, source_root: Path) -> dict[str, str]:
     return env
 
 
-def _analyze_command(project_file: Path, *, no_cache: bool) -> list[str]:
+def _analyze_command(project_file: Path, mode: Mode) -> list[str]:
     command = [
         sys.executable,
         "-m",
@@ -245,9 +263,12 @@ def _analyze_command(project_file: Path, *, no_cache: bool) -> list[str]:
         "json",
         "--fail-on",
         "none",
-        "--no-save",
     ]
-    if no_cache:
+    # Only the persisted modes omit ``--no-save``: they are the shape of a
+    # normal run, which stores its run record and navigation tree.
+    if mode not in PERSISTED_MODES:
+        command.append("--no-save")
+    if mode == "no_cache":
         command.append("--no-cache")
     return command
 
@@ -349,6 +370,57 @@ def _run_once(
     return elapsed_ms, _mapping(payload, "analysis output")
 
 
+#: Appended to one unit's body for the edit scenario. It reads and writes the
+#: variable the generated body already uses and has no literal, so the unit
+#: keeps its two findings and the correctness assertion stays valid.
+EDIT_STATEMENT = "      Acc = Acc + Acc;"
+
+
+def edit_one_unit(generated: GeneratedProject) -> None:
+    """Change exactly one generated unit's source in place."""
+    target = generated.root / "libs" / f"{unit_name(0)}.s"
+    text = target.read_text(encoding="utf-8")
+    marker = "      Output = Acc;"
+    if marker not in text:
+        raise BenchmarkError("the generated unit is missing the line the edit scenario changes")
+    target.write_text(
+        text.replace(marker, f"{EDIT_STATEMENT}\n{marker}", 1),
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def _measure_mode(
+    generated: GeneratedProject,
+    mode: Mode,
+    *,
+    env: Mapping[str, str],
+    timeout: float,
+) -> tuple[float, Mapping[str, object]]:
+    """Measure one mode, priming the cache state that mode describes.
+
+    ``cold`` is the first run in a fresh tree, and ``warm`` reuses it. The
+    persisted modes prime themselves: the first stored run in a tree also
+    writes the run record and the navigation tree, so only the following one is
+    the steady state being measured.
+    """
+    if mode in PERSISTED_MODES:
+        _run_once(
+            _analyze_command(generated.project_file, mode),
+            cwd=generated.root,
+            env=env,
+            timeout=timeout,
+        )
+    if mode == "edit":
+        edit_one_unit(generated)
+    return _run_once(
+        _analyze_command(generated.project_file, mode),
+        cwd=generated.root,
+        env=env,
+        timeout=timeout,
+    )
+
+
 def _measure(
     work_dir: Path,
     specs: Sequence[ScenarioSpec],
@@ -368,18 +440,13 @@ def _measure(
             units=spec.units,
             lines_per_unit=spec.lines_per_unit,
         )
-        collected: dict[Mode, list[float]] = {mode: [] for mode in MODES}
+        collected: dict[Mode, list[float]] = {}
         for repetition in range(repeats):
             env = _isolated_env(environment_root / spec.name / f"rep-{repetition:02d}", source_root)
             for mode in spec.modes:
-                elapsed_ms, document = _run_once(
-                    _analyze_command(generated.project_file, no_cache=mode == "no_cache"),
-                    cwd=generated.root,
-                    env=env,
-                    timeout=timeout,
-                )
+                elapsed_ms, document = _measure_mode(generated, mode, env=env, timeout=timeout)
                 _assert_correct(document, generated)
-                collected[mode].append(elapsed_ms)
+                collected.setdefault(mode, []).append(elapsed_ms)
                 print(
                     f"{spec.name} rep {repetition + 1}/{repeats} {mode}: {elapsed_ms:.1f} ms",
                     file=sys.stderr,
@@ -388,11 +455,7 @@ def _measure(
         measurements[spec.name] = ScenarioMeasurement(
             spec=spec,
             total_lines=generated.total_lines,
-            timings=ModeTimings(
-                cold=tuple(collected["cold"]),
-                warm=tuple(collected["warm"]),
-                no_cache=tuple(collected["no_cache"]),
-            ),
+            timings=ModeTimings({mode: tuple(samples) for mode, samples in collected.items()}),
         )
     return measurements
 
@@ -405,12 +468,13 @@ def _ratio_checks(
     measurements: Mapping[str, ScenarioMeasurement],
     limits: Mapping[str, float],
 ) -> dict[str, RatioCheck]:
-    for required in ("small", "large", "dense"):
+    for required in ("small", "large", "dense", "edit"):
         if required not in measurements:
             raise BenchmarkError(f"missing scenario {required!r}")
     small = measurements["small"]
     large = measurements["large"]
     dense = measurements["dense"]
+    edit = measurements["edit"]
 
     warm_over_cold: dict[str, float] = {}
     for name, measurement in sorted(measurements.items()):
@@ -420,15 +484,31 @@ def _ratio_checks(
     if not warm_over_cold:
         raise BenchmarkError("no scenario has both cold and warm samples")
 
+    saved_over_unsaved: dict[str, float] = {}
+    for name, measurement in sorted(measurements.items()):
+        if not measurement.timings.samples("saved") or not measurement.timings.samples("warm"):
+            continue
+        saved_over_unsaved[name] = measurement.timings.median("saved") / measurement.timings.median("warm")
+    if not saved_over_unsaved:
+        raise BenchmarkError("no scenario has both warm and saved samples")
+
     large_over_small = large.timings.median("warm") / small.timings.median("warm")
 
     small_per_line = small.timings.median("warm") / small.total_lines
     dense_per_line = dense.timings.median("warm") / dense.total_lines
     per_line_cost = dense_per_line / small_per_line
 
+    edit_over_warm = edit.timings.median("edit") / small.timings.median("warm")
+
     return {
         "warm_over_cold": _ratio(
             "warm_over_cold", max(warm_over_cold.values()), limits["warm_over_cold"], warm_over_cold
+        ),
+        "saved_over_unsaved": _ratio(
+            "saved_over_unsaved",
+            max(saved_over_unsaved.values()),
+            limits["saved_over_unsaved"],
+            saved_over_unsaved,
         ),
         "large_over_small": _ratio(
             "large_over_small",
@@ -441,6 +521,12 @@ def _ratio_checks(
             per_line_cost,
             limits["per_line_cost"],
             {"dense_over_small": per_line_cost},
+        ),
+        "edit_over_warm": _ratio(
+            "edit_over_warm",
+            edit_over_warm,
+            limits["edit_over_warm"],
+            {"edit_over_small_warm": edit_over_warm},
         ),
     }
 
@@ -456,7 +542,7 @@ def _absolute_checks(
         if raw_scenario is None:
             continue
         medians = _mapping(_mapping(raw_scenario, f"baseline.scenarios.{name}").get("medians_ms"), "medians_ms")
-        for mode in MODES:
+        for mode in ALL_MODES:
             if not measurement.timings.samples(mode):
                 continue
             raw_baseline = medians.get(mode)
@@ -475,6 +561,57 @@ def _absolute_checks(
     return checks
 
 
+def _host_metadata() -> dict[str, object]:
+    return {
+        "hostname": platform.node(),
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "cpu_count": os.cpu_count(),
+    }
+
+
+def _load_average() -> list[float] | None:
+    try:
+        return [round(value, 3) for value in os.getloadavg()]
+    except OSError:
+        return None
+
+
+#: How each mode leaves the cache before it is measured. Times are only
+#: comparable when the cache state behind them is known.
+_CACHE_STATE: dict[str, str] = {
+    "isolation": "every repetition uses a fresh HOME and XDG tree",
+    "cold": "first run in the fresh tree",
+    "warm": "second unsaved run in the same tree",
+    "no_cache": "--no-cache in the fresh tree",
+    "saved": "second stored run in the same tree",
+    "edit": "stored run after one unit's source changed",
+}
+
+
+def _metadata(
+    measurements: Mapping[str, ScenarioMeasurement],
+    *,
+    load_start: list[float] | None,
+    load_end: list[float] | None,
+) -> dict[str, object]:
+    return {
+        "host": _host_metadata(),
+        "load_average": {"start": load_start, "end": load_end},
+        "python_version": platform.python_version(),
+        "parser_version": PARSER_VERSION,
+        "sattlint_version": str(getattr(sattlint, "__version__", "unknown")),
+        "cache_state": _CACHE_STATE,
+        "samples_ms": {
+            name: {
+                mode: [round(sample, 3) for sample in samples]
+                for mode, samples in sorted(measurement.timings.samples_ms.items())
+            }
+            for name, measurement in sorted(measurements.items())
+        },
+    }
+
+
 def _scenario_document(measurement: ScenarioMeasurement, *, include_samples: bool) -> dict[str, object]:
     document: dict[str, object] = {
         "units": measurement.spec.units,
@@ -482,13 +619,13 @@ def _scenario_document(measurement: ScenarioMeasurement, *, include_samples: boo
         "total_lines": measurement.total_lines,
         "expected_findings": measurement.spec.units * FINDINGS_PER_UNIT,
         "medians_ms": {
-            mode: round(measurement.timings.median(mode), 3) for mode in MODES if measurement.timings.samples(mode)
+            mode: round(measurement.timings.median(mode), 3) for mode in ALL_MODES if measurement.timings.samples(mode)
         },
     }
     if include_samples:
         document["samples_ms"] = {
             mode: [round(sample, 3) for sample in measurement.timings.samples(mode)]
-            for mode in MODES
+            for mode in ALL_MODES
             if measurement.timings.samples(mode)
         }
     return document
@@ -499,11 +636,13 @@ def _document(
     ratios: Mapping[str, RatioCheck],
     config: Mapping[str, object],
     *,
+    metadata: Mapping[str, object],
     include_samples: bool,
 ) -> dict[str, object]:
     return {
         "schema_version": 1,
         "config": dict(config),
+        "metadata": dict(metadata),
         "scenarios": {
             name: _scenario_document(measurement, include_samples=include_samples)
             for name, measurement in sorted(measurements.items())
@@ -540,16 +679,29 @@ def _print_report(
     ratios: Mapping[str, RatioCheck],
     absolute: Sequence[GateCheck],
     baseline: Mapping[str, object] | None,
+    metadata: Mapping[str, object],
     *,
     repeats: int,
 ) -> None:
+    host = _mapping(metadata.get("host"), "metadata.host")
+    load_average = _mapping(metadata.get("load_average"), "metadata.load_average")
+    print(
+        f"Host {host.get('hostname')!s} ({host.get('platform')!s}), "
+        f"load {load_average.get('start')!s} -> {load_average.get('end')!s}"
+    )
+    print(
+        f"Python {metadata.get('python_version')!s}, "
+        f"parser {metadata.get('parser_version')!s}, "
+        f"sattlint {metadata.get('sattlint_version')!s}"
+    )
+    print(f"Cache: {_mapping(metadata.get('cache_state'), 'metadata.cache_state').get('isolation')!s}")
     print(f"Scenario timings (median of {repeats}):")
     for name, measurement in sorted(measurements.items()):
         print(
             f"  {name}: units={measurement.spec.units} "
             f"lines/unit={measurement.spec.lines_per_unit} total_lines={measurement.total_lines}"
         )
-        for mode in MODES:
+        for mode in ALL_MODES:
             samples = measurement.timings.samples(mode)
             if not samples:
                 continue
@@ -575,7 +727,7 @@ def _print_report(
             if raw_scenario is None:
                 continue
             medians = _mapping(_mapping(raw_scenario, f"baseline.scenarios.{name}").get("medians_ms"), "medians_ms")
-            for mode in MODES:
+            for mode in ALL_MODES:
                 raw_value = medians.get(mode)
                 if not measurement.timings.samples(mode) or isinstance(raw_value, bool):
                     continue
@@ -589,32 +741,61 @@ def _print_report(
 def _synthetic_measurement(
     spec: ScenarioSpec,
     total_lines: int,
-    *,
-    cold: float,
-    warm: float,
-    no_cache: float | None = None,
+    samples_ms: Mapping[Mode, float],
 ) -> ScenarioMeasurement:
     return ScenarioMeasurement(
         spec=spec,
         total_lines=total_lines,
-        timings=ModeTimings(
-            cold=(cold,),
-            warm=(warm,),
-            no_cache=() if no_cache is None else (no_cache,),
-        ),
+        timings=ModeTimings({mode: (value,) for mode, value in samples_ms.items()}),
     )
+
+
+def _self_check_commands() -> None:
+    """Prove the harness measures the persisted path and the unsaved path."""
+    project_file = Path("bench.slproj")
+    for mode in PERSISTED_MODES:
+        if "--no-save" in _analyze_command(project_file, mode):
+            raise BenchmarkError(f"the {mode} mode must not pass --no-save")
+    for mode in set(MODES) - PERSISTED_MODES:
+        if "--no-save" not in _analyze_command(project_file, mode):
+            raise BenchmarkError(f"the {mode} mode must pass --no-save")
+    specs = _scenario_specs(
+        argparse.Namespace(units_small=50, units_large=200, lines_per_unit=40, dense_line_multiplier=4)
+    )
+    by_name = {spec.name: spec for spec in specs}
+    for name in ("small", "large"):
+        if "saved" not in by_name[name].modes:
+            raise BenchmarkError(f"the {name} scenario must measure the saved mode")
+        if "warm" not in by_name[name].modes:
+            raise BenchmarkError(f"the {name} scenario must measure the unsaved warm mode")
+    if by_name["edit"].modes != ("edit",):
+        raise BenchmarkError("the edit scenario must measure the warm run after one unit changed")
 
 
 def _run_self_check() -> int:
     small_spec = ScenarioSpec("small", 50, 40, MODES)
     large_spec = ScenarioSpec("large", 200, 40, MODES)
     dense_spec = ScenarioSpec("dense", 50, 160, WARM_MODES)
+    edit_spec = ScenarioSpec("edit", 50, 40, ("edit",))
 
-    def measurements(*, small_warm: float, large_warm: float, dense_warm: float) -> dict[str, ScenarioMeasurement]:
+    def measurements(
+        *,
+        small_warm: float,
+        large_warm: float,
+        dense_warm: float,
+        small_saved: float = 200.0,
+        large_saved: float = 800.0,
+        edit: float = 300.0,
+    ) -> dict[str, ScenarioMeasurement]:
         return {
-            "small": _synthetic_measurement(small_spec, 2000, cold=1000.0, warm=small_warm, no_cache=450.0),
-            "large": _synthetic_measurement(large_spec, 8000, cold=4000.0, warm=large_warm, no_cache=1800.0),
-            "dense": _synthetic_measurement(dense_spec, 8000, cold=2000.0, warm=dense_warm),
+            "small": _synthetic_measurement(
+                small_spec, 2000, {"cold": 1000.0, "warm": small_warm, "no_cache": 450.0, "saved": small_saved}
+            ),
+            "large": _synthetic_measurement(
+                large_spec, 8000, {"cold": 4000.0, "warm": large_warm, "no_cache": 1800.0, "saved": large_saved}
+            ),
+            "dense": _synthetic_measurement(dense_spec, 8000, {"cold": 2000.0, "warm": dense_warm}),
+            "edit": _synthetic_measurement(edit_spec, 2000, {"edit": edit}),
         }
 
     cases = (
@@ -623,6 +804,11 @@ def _run_self_check() -> int:
             "warm/cold regression",
             measurements(small_warm=1000.0, large_warm=720.0, dense_warm=360.0),
             "warm_over_cold",
+        ),
+        (
+            "saved/unsaved regression",
+            measurements(small_warm=180.0, large_warm=720.0, dense_warm=360.0, large_saved=4000.0),
+            "saved_over_unsaved",
         ),
         (
             "size regression",
@@ -634,6 +820,11 @@ def _run_self_check() -> int:
             measurements(small_warm=180.0, large_warm=720.0, dense_warm=4000.0),
             "per_line_cost",
         ),
+        (
+            "edit regression",
+            measurements(small_warm=180.0, large_warm=720.0, dense_warm=360.0, edit=5000.0),
+            "edit_over_warm",
+        ),
     )
     for label, case, expected_failure in cases:
         checks = _ratio_checks(case, RATIO_LIMITS)
@@ -643,6 +834,16 @@ def _run_self_check() -> int:
                 raise BenchmarkError(f"self-check {label!r} unexpectedly failed {sorted(failed)}")
         elif expected_failure not in failed:
             raise BenchmarkError(f"self-check {label!r} did not fail {expected_failure!r}")
+
+    _self_check_commands()
+    metadata = _metadata(
+        measurements(small_warm=180.0, large_warm=720.0, dense_warm=360.0), load_start=[0.0], load_end=[0.0]
+    )
+    recorded_samples = _mapping(metadata.get("samples_ms"), "metadata.samples_ms")
+    large_samples = _mapping(recorded_samples.get("large"), "metadata.samples_ms.large")
+    for mode in ("warm", "saved"):
+        if mode not in large_samples:
+            raise BenchmarkError(f"the baseline metadata must record the {mode} samples")
 
     with tempfile.TemporaryDirectory(prefix="sattlint-bench-selfcheck-") as temporary:
         root = Path(temporary)
@@ -655,8 +856,16 @@ def _run_self_check() -> int:
         for relative in first_files:
             if (first.root / relative).read_bytes() != (second.root / relative).read_bytes():
                 raise BenchmarkError(f"generator is not deterministic: {relative}")
+        edited = generate_project(root / "edited", units=3, lines_per_unit=40)
+        edit_one_unit(edited)
+        edited_files = {path.name: path.read_bytes() for path in edited.root.rglob("*") if path.is_file()}
+        original_files = {path.name: path.read_bytes() for path in first.root.rglob("*") if path.is_file()}
+        changed = [name for name, content in edited_files.items() if original_files.get(name) != content]
+        if changed != [f"{unit_name(0)}.s"]:
+            raise BenchmarkError(f"the edit scenario must change exactly one unit, changed {sorted(changed)}")
     print(
-        "Self-check passed: normal ratios pass; warm, size, and per-line regressions fail; generation is deterministic."
+        "Self-check passed: normal ratios pass; warm, saved, size, per-line, and edit regressions fail; "
+        "both saved and unsaved modes are measured; generation and the one-unit edit are deterministic."
     )
     return 0
 
@@ -689,6 +898,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.update_baseline and args.max_ratio:
             raise BenchmarkError("--update-baseline cannot be combined with --max-ratio")
 
+        load_start = _load_average()
         measurements = _measure(
             work_dir,
             specs,
@@ -696,6 +906,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             timeout=args.timeout,
             source_root=_sattlint_source_root(),
         )
+        metadata = _metadata(measurements, load_start=load_start, load_end=_load_average())
         ratios = _ratio_checks(measurements, limits)
         absolute = _absolute_checks(measurements, baseline) if args.absolute_budget and baseline is not None else []
         passed = all(check.passed for check in ratios.values()) and all(check.passed for check in absolute)
@@ -703,11 +914,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.update_baseline:
             if not passed:
                 raise BenchmarkError("refusing to write a baseline that fails the ratio gate")
-            _write_json(args.baseline, _document(measurements, ratios, config, include_samples=False))
+            _write_json(
+                args.baseline,
+                _document(measurements, ratios, config, metadata=metadata, include_samples=False),
+            )
             print(f"baseline written to {args.baseline}")
 
         if args.json_out is not None:
-            result = _document(measurements, ratios, config, include_samples=True)
+            result = _document(measurements, ratios, config, metadata=metadata, include_samples=True)
             result["absolute_budget"] = {
                 "tolerance": ABSOLUTE_TOLERANCE,
                 "checks": [
@@ -718,7 +932,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             result["passed"] = passed
             _write_json(args.json_out, result)
 
-        _print_report(measurements, ratios, absolute, baseline, repeats=args.repeats)
+        _print_report(measurements, ratios, absolute, baseline, metadata, repeats=args.repeats)
         print("PASS" if passed else "FAIL")
         completed = True
         return 0 if passed else 1
