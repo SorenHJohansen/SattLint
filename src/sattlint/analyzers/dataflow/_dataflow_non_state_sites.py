@@ -46,6 +46,7 @@ from ...resolution.common import resolve_moduletype_def_strict
 from ...resolution.scope import ScopeContext
 from ...utils.casefolding import identifier_key
 from ..shared.ast_node_helpers import sequence_as_list as _sequence_as_list
+from ..shared.dependency_moduletype_usage import dependency_mapping_accesses, dependency_parameter_usage
 from ..shared.instance_paths import collect_instance_paths
 
 _READ = "read"
@@ -319,6 +320,7 @@ def _walk_moduletype_instance(
         getattr(moduletype, "origin_file", None),
         getattr(moduletype, "origin_lib", None),
     ):
+        _record_dependency_mapping_accesses(self, instance, moduletype, parent_context, child_path, accesses)
         return
     typedef_key = identifier_key(moduletype.name)
     if typedef_key in self._active_typedefs:
@@ -330,6 +332,42 @@ def _walk_moduletype_instance(
         _walk_modules(self, moduletype.submodules or [], context, child_path, accesses)
     finally:
         self._active_typedefs.discard(typedef_key)
+
+
+def _record_dependency_mapping_accesses(
+    self: Any,
+    instance: ModuleTypeInstance,
+    moduletype: ModuleTypeDef,
+    parent_context: ScopeContext,
+    child_path: list[str],
+    accesses: list[_SiteAccess],
+) -> None:
+    """Record the mapped sources a dependency instance reads and writes.
+
+    The dependency's own code is not walked, because its findings belong to the
+    library it comes from. What it does through its parameters is still visible
+    at the instance, every scan, so the mapped source is a continuous site.
+    """
+    usage = dependency_parameter_usage(
+        _typed_bp(self),
+        moduletype,
+        cache=self._dependency_usage_cache,
+        shared_artifacts=self._shared_artifacts,
+        unavailable_libraries=getattr(self, "_unavailable_libraries", None) or set(),
+        analyzed_target_is_library=bool(self._analyzed_target_is_library),
+    )
+    for access in dependency_mapping_accesses(instance, usage):
+        _record_ref(
+            self,
+            VarRef(name=access.source_ref),
+            _WRITE if access.is_write else _READ,
+            parent_context,
+            child_path,
+            "INSTANCE",
+            None,
+            None,
+            accesses,
+        )
 
 
 def _walk_module_code(

@@ -28,11 +28,13 @@ from ..resolution.scope import ScopeContext
 from ..utils.casefolding import identifier_key
 from .framework import AnalysisContext, Issue, empty_issues, format_report_header
 from .sfc._sfc_guard_logic import conflict_rep, paths_conflict
+from .shared.dependency_moduletype_usage import (
+    DependencyParameterUsage,
+    dependency_mapping_accesses,
+    dependency_parameter_usage,
+)
 from .shared.instance_paths import collect_instance_paths
-from .shared.variable_utils import mapping_target_name
 from .variables import VariablesAnalyzer
-from .variables._variables_contracts import typedef_usage_key
-from .variables._variables_mapping_refs import mapping_source_ref
 from .variables._variables_picture_display_support import build_typedef_root_context
 
 _SAME_CYCLE_PARALLEL_READ_WRITE_KIND = "same_cycle_parallel_read_write_hazard"
@@ -106,10 +108,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         self._parallel_counter = 0
         self._current_seq_name = "<unnamed>"
         self._active_typedefs: set[str] = set()
-        self._dependency_param_usage_cache: dict[
-            tuple[str, str, str],
-            tuple[frozenset[str], frozenset[str]],
-        ] = {}
+        self._dependency_param_usage_cache: dict[tuple[str, str], DependencyParameterUsage] = {}
 
     # pyright: ignore[reportIncompatibleMethodOverride]
     def run(  # type: ignore[override]
@@ -327,56 +326,18 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         parent_context: ScopeContext,
         child_path: list[str],
     ) -> None:
-        reads, writes = self._dependency_parameter_usage(moduletype)
-        if not reads and not writes:
-            return
-
-        for mapping in instance.parametermappings or []:
-            source_ref = mapping_source_ref(mapping)
-            target_name = mapping_target_name(mapping)
-            if source_ref is None or target_name is None:
-                continue
-
-            target_key = identifier_key(target_name)
-            if target_key in reads:
-                self._mark_ref_access(source_ref, parent_context, child_path, AccessKind.READ)
-            if target_key in writes:
-                self._mark_ref_access(source_ref, parent_context, child_path, AccessKind.WRITE)
-
-    def _dependency_parameter_usage(
-        self,
-        moduletype: ModuleTypeDef,
-    ) -> tuple[frozenset[str], frozenset[str]]:
-        cache_key = (
-            identifier_key(moduletype.name),
-            identifier_key(getattr(moduletype, "origin_lib", None) or ""),
-            identifier_key(getattr(moduletype, "origin_file", None) or ""),
-        )
-        cached = self._dependency_param_usage_cache.get(cache_key)
-        if cached is not None:
-            return cached
-
-        temp_analyzer = VariablesAnalyzer(
+        usage = dependency_parameter_usage(
             self.bp,
-            debug=self.debug,
-            fail_loudly=False,
+            moduletype,
+            cache=self._dependency_param_usage_cache,
+            shared_artifacts=self._shared_artifacts,
             unavailable_libraries=self.unavailable_libraries,
             analyzed_target_is_library=self.analyzed_target_is_library,
-            include_dependency_moduletype_usage=True,
-            shared_artifacts=self._shared_artifacts,
+            debug=self.debug,
         )
-        context_path = [self.bp.header.name, f"TypeDef:{moduletype.name}"]
-        temp_context = build_typedef_root_context(temp_analyzer, moduletype, context_path)
-        with temp_analyzer.divert_issue_collection():
-            temp_analyzer.analyze_typedef_with_context(moduletype, temp_context, context_path)
-
-        mt_key = typedef_usage_key(moduletype)
-        usage = (
-            frozenset(identifier_key(name) for name in temp_analyzer.param_reads_by_typedef.get(mt_key, set())),
-            frozenset(identifier_key(name) for name in temp_analyzer.param_writes_by_typedef.get(mt_key, set())),
-        )
-        self._dependency_param_usage_cache[cache_key] = usage
-        return usage
+        for access in dependency_mapping_accesses(instance, usage):
+            kind = AccessKind.WRITE if access.is_write else AccessKind.READ
+            self._mark_ref_access(access.source_ref, parent_context, child_path, kind)
 
     def _walk_module_code(
         self,

@@ -22,6 +22,10 @@ from ...resolution.type_graph import TypeGraph
 from ...utils.casefolding import identifier_key
 from ..framework import AnalysisSharedArtifacts, AnalyzerLifecycleMixin, Issue, SimpleReport
 from ..shared._array_builtins import get_dynamic_array_builtin_spec
+from ..shared.dependency_moduletype_usage import (
+    DependencyParameterUsage,
+    DependencyUsageKey,
+)
 from ..shared.variable_utils import matches_root_origin
 from ._dataflow_common import (
     INITIALIZED,
@@ -62,6 +66,8 @@ class DataflowAnalyzer(
         self._initialize_lifecycle(trace_namespace="dataflow", status_prefix="Analyzing dataflow")
         self._unavailable_libraries = unavailable_libraries or set()
         self._analyzed_target_is_library = analyzed_target_is_library
+        self._shared_artifacts = shared_artifacts
+        self._dependency_usage_cache: dict[DependencyUsageKey, DependencyParameterUsage] = {}
         variable_artifacts = shared_artifacts.variable_analysis if shared_artifacts is not None else None
         self._type_graph = (
             variable_artifacts.type_graph
