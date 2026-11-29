@@ -105,6 +105,13 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - name: Require the benchmark unit template
+        run: |
+          if [[ ! -f bench/unit_template.s ]]; then
+            echo "::error::bench/unit_template.s is missing from the checkout; .gitignore must not ignore it"
+            exit 1
+          fi
+
       - name: Set up Python 3.13
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -156,6 +163,13 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Require the benchmark unit template
+        run: |
+          if [[ ! -f bench/unit_template.s ]]; then
+            echo "::error::bench/unit_template.s is missing from the checkout; .gitignore must not ignore it"
+            exit 1
+          fi
 
       - name: Set up Python 3.13
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

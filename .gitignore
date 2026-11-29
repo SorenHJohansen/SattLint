@@ -20,6 +20,9 @@
 *.s#*
 *.p#*
 
+# The benchmark unit template is shared source, not a local SattLine file.
+!bench/unit_template.s
+
 # OPC files
 *.icf
 *.cfg
