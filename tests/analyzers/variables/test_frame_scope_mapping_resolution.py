@@ -29,6 +29,7 @@ from sattline_parser.models.ast_model import (
 )
 
 from sattlint.analyzers.variables import IssueKind, VariablesAnalyzer
+from sattlint.analyzers.variables._variables_effect_flow import MappingPropagation
 from sattlint.models.usage import AccessKind
 from sattlint.utils.casefolding import identifier_key
 from tests.analyzers.variables.test_variables_effect_flow import build_tracker, scope_context
@@ -82,17 +83,19 @@ def test_propagate_mapping_resolves_an_ancestor_actual_with_its_declaration_path
     child_context = scope_context(env={"input": formal}, module_path=["Root", "Vessel", "Panel", "Gauge"])
 
     tracker.propagate_mapping_to_parent(
-        pm=_mapping("Input", "Signal"),
-        child_used_reads={identifier_key("INPUT")},
-        child_ui_reads=set(),
-        child_non_ui_reads={identifier_key("INPUT")},
-        child_used_writes=set(),
-        # A frame's own environment holds only its own declarations.
-        parent_env={},
-        parent_path=["Root", "Vessel", "Panel"],
-        external_typename=None,
-        parent_context=frame,
-        child_context=child_context,
+        MappingPropagation(
+            mapping=_mapping("Input", "Signal"),
+            child_used_reads={identifier_key("INPUT")},
+            child_ui_reads=set(),
+            child_non_ui_reads={identifier_key("INPUT")},
+            child_used_writes=set(),
+            # A frame's own environment holds only its own declarations.
+            parent_env={},
+            parent_path=["Root", "Vessel", "Panel"],
+            external_typename=None,
+            parent_context=frame,
+            child_context=child_context,
+        )
     )
 
     assert usage_by_name["Signal"].read_paths == [("Root", "Vessel")]
@@ -109,15 +112,17 @@ def test_external_mapping_records_the_ancestor_declaration_path() -> None:
     frame = scope_context(env={}, module_path=["Root", "Vessel", "Panel"], parent_context=vessel)
 
     tracker.propagate_mapping_to_parent(
-        pm=_mapping("Input", "Signal"),
-        child_used_reads={identifier_key("INPUT")},
-        child_ui_reads=set(),
-        child_non_ui_reads={identifier_key("INPUT")},
-        child_used_writes={identifier_key("INPUT")},
-        parent_env={},
-        parent_path=["Root", "Vessel", "Panel"],
-        external_typename="OpaqueType",
-        parent_context=frame,
+        MappingPropagation(
+            mapping=_mapping("Input", "Signal"),
+            child_used_reads={identifier_key("INPUT")},
+            child_ui_reads=set(),
+            child_non_ui_reads={identifier_key("INPUT")},
+            child_used_writes={identifier_key("INPUT")},
+            parent_env={},
+            parent_path=["Root", "Vessel", "Panel"],
+            external_typename="OpaqueType",
+            parent_context=frame,
+        )
     )
 
     assert usage_by_name["Signal"].read_paths == [("Root", "Vessel")]

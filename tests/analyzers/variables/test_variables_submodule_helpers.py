@@ -21,6 +21,7 @@ from sattline_parser.models.ast_model import (
 
 from sattlint.analyzers.variables import VariableIssue
 from sattlint.analyzers.variables import _variables_submodules as variables_submodules_module
+from sattlint.analyzers.variables._variables_effect_flow import MappingPropagation
 from sattlint.utils.casefolding import identifier_key
 
 
@@ -187,8 +188,8 @@ def test_dependency_mapping_distinguishes_program_and_library_targets(monkeypatc
     def _resolve_dependency(*args: object, **kwargs: object) -> ModuleTypeDef:
         return dependency_typedef
 
-    def _record_propagation(helper: object, mapping: object, **kwargs: str | None) -> None:
-        propagated.append(kwargs["external_typename"])
+    def _record_propagation(helper: object, request: MappingPropagation) -> None:
+        propagated.append(request.external_typename)
 
     def _record_mapping_check(
         child: object,
@@ -355,8 +356,8 @@ def test_missing_typedef_and_singlemodule_branch_gaps(monkeypatch: pytest.Monkey
     def _raise_missing_typedef(*args: object, **kwargs: object) -> ModuleTypeDef:
         raise ValueError("missing")
 
-    def _record_propagation(helper: object, mapping: object, **kwargs: str | None) -> None:
-        propagate_calls.append(kwargs["external_typename"])
+    def _record_propagation(helper: object, request: MappingPropagation) -> None:
+        propagate_calls.append(request.external_typename)
 
     helper: Any = _ns(
         is_external_typename=_no_external_type,

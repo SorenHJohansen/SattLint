@@ -25,6 +25,7 @@ from ...resolution.scope import ScopeContext
 from ...utils.casefolding import identifier_key
 from ..shared.variable_utils import external_mapping_usage, mapping_target_name
 from ._variables_contracts import typedef_usage_key
+from ._variables_effect_flow import MappingPropagation
 
 if TYPE_CHECKING:
     from . import VariablesAnalyzer
@@ -140,16 +141,18 @@ def _walk_singlemodule_subtree(
     for mapping in child.parametermappings or []:
         _propagate_mapping_to_parent(
             self,
-            mapping,
-            child_used_reads=used_reads,
-            child_ui_reads=used_ui_reads,
-            child_non_ui_reads=used_non_ui_reads,
-            child_used_writes=used_writes,
-            parent_env=parent_context.env,
-            parent_path=parent_path,
-            external_typename=None,
-            parent_context=parent_context,
-            child_context=child_context,
+            _mapping_propagation(
+                mapping=mapping,
+                child_used_reads=used_reads,
+                child_ui_reads=used_ui_reads,
+                child_non_ui_reads=used_non_ui_reads,
+                child_used_writes=used_writes,
+                parent_env=parent_context.env,
+                parent_path=parent_path,
+                external_typename=None,
+                parent_context=parent_context,
+                child_context=child_context,
+            ),
         )
 
     self.check_param_mappings_for_single(
@@ -308,20 +311,22 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
             self.effect_flow_tracker.record_external_mapping_input(mapping, parent_context.env, parent_context)
         _propagate_mapping_to_parent(
             self,
-            mapping,
-            child_used_reads=mapping_reads,
-            child_ui_reads=ui_reads,
-            child_non_ui_reads=non_ui_reads,
-            child_used_writes=mapping_writes,
-            parent_env=parent_context.env,
-            parent_path=parent_path,
-            external_typename=(
-                child.moduletype_name
-                if (external or needs_dependency_field_propagation) and known_external_usage is None
-                else None
+            _mapping_propagation(
+                mapping=mapping,
+                child_used_reads=mapping_reads,
+                child_ui_reads=ui_reads,
+                child_non_ui_reads=non_ui_reads,
+                child_used_writes=mapping_writes,
+                parent_env=parent_context.env,
+                parent_path=parent_path,
+                external_typename=(
+                    child.moduletype_name
+                    if (external or needs_dependency_field_propagation) and known_external_usage is None
+                    else None
+                ),
+                parent_context=parent_context,
+                child_context=typedef_context,
             ),
-            parent_context=parent_context,
-            child_context=typedef_context,
         )
 
     if moduletype is not None:
@@ -383,9 +388,9 @@ def _walk_submodules(
             )
 
 
-def _propagate_mapping_to_parent(
-    self: VariablesAnalyzer,
-    pm: ParameterMapping,
+def _mapping_propagation(
+    *,
+    mapping: ParameterMapping,
     child_used_reads: set[str] | None,
     child_ui_reads: set[str] | None,
     child_non_ui_reads: set[str] | None,
@@ -395,19 +400,24 @@ def _propagate_mapping_to_parent(
     external_typename: str | None,
     parent_context: ScopeContext | None = None,
     child_context: ScopeContext | None = None,
-) -> None:
-    self.effect_flow_tracker.propagate_mapping_to_parent(
-        pm,
-        child_used_reads,
-        child_ui_reads,
-        child_non_ui_reads,
-        child_used_writes,
-        parent_env,
-        parent_path,
-        external_typename,
-        parent_context,
-        child_context,
+) -> MappingPropagation:
+    """Build the request that propagates one mapping into the parent scope."""
+    return MappingPropagation(
+        mapping=mapping,
+        child_used_reads=child_used_reads,
+        child_ui_reads=child_ui_reads,
+        child_non_ui_reads=child_non_ui_reads,
+        child_used_writes=child_used_writes,
+        parent_env=parent_env,
+        parent_path=parent_path,
+        external_typename=external_typename,
+        parent_context=parent_context,
+        child_context=child_context,
     )
+
+
+def _propagate_mapping_to_parent(self: VariablesAnalyzer, request: MappingPropagation) -> None:
+    self.effect_flow_tracker.propagate_mapping_to_parent(request)
 
 
 def _record_out_of_origin_consumer_actual(
@@ -618,30 +628,9 @@ class VariablesSubmodulesMixin:
 
     def _propagate_mapping_to_parent(
         self: Any,
-        pm: ParameterMapping,
-        child_used_reads: set[str] | None,
-        child_ui_reads: set[str] | None,
-        child_non_ui_reads: set[str] | None,
-        child_used_writes: set[str] | None,
-        parent_env: dict[str, Variable],
-        parent_path: list[str],
-        external_typename: str | None,
-        parent_context: ScopeContext | None = None,
-        child_context: ScopeContext | None = None,
+        request: MappingPropagation,
     ) -> None:
-        _propagate_mapping_to_parent(
-            self,
-            pm,
-            child_used_reads,
-            child_ui_reads,
-            child_non_ui_reads,
-            child_used_writes,
-            parent_env,
-            parent_path,
-            external_typename,
-            parent_context=parent_context,
-            child_context=child_context,
-        )
+        _propagate_mapping_to_parent(self, request)
 
     def _lookup_env_var_from_varname_dict(
         self: Any,

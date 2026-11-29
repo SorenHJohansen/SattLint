@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Any, Protocol, cast
 
 from sattlint.parser_api import BasePicture, ParameterMapping, Variable
@@ -49,6 +50,28 @@ class UsageRecorder(Protocol):
     def mark_field_read(self, field_path: str, path: list[str], *, ui: bool = False) -> None: ...
 
     def mark_field_written(self, field_path: str, path: list[str]) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class MappingPropagation:
+    """Inputs for propagating one parameter mapping into the parent scope.
+
+    The child usage sets hold identifier keys of the child's formal parameters.
+    A set that is ``None`` means the child usage is unknown, so that direction is
+    not credited. Both contexts are optional because callers without a resolved
+    scope fall back to the environment and the global index.
+    """
+
+    mapping: ParameterMapping
+    child_used_reads: set[str] | None
+    child_ui_reads: set[str] | None
+    child_non_ui_reads: set[str] | None
+    child_used_writes: set[str] | None
+    parent_env: dict[str, Variable]
+    parent_path: list[str]
+    external_typename: str | None
+    parent_context: ScopeContext | None = None
+    child_context: ScopeContext | None = None
 
 
 class EffectFlowTracker:
@@ -475,20 +498,18 @@ class EffectFlowTracker:
         self._record_access(AccessKind.READ, canonical_path, use_context, full_source)
         self._record_access(AccessKind.WRITE, canonical_path, use_context, full_source)
 
-    def propagate_mapping_to_parent(  # noqa: PLR0915
-        self,
-        pm: ParameterMapping,
-        child_used_reads: set[str] | None,
-        child_ui_reads: set[str] | None,
-        child_non_ui_reads: set[str] | None,
-        child_used_writes: set[str] | None,
-        parent_env: dict[str, Variable],
-        parent_path: list[str],
-        external_typename: str | None,
-        parent_context: ScopeContext | None = None,
-        child_context: ScopeContext | None = None,
-    ) -> None:
+    def propagate_mapping_to_parent(self, request: MappingPropagation) -> None:  # noqa: PLR0915
         """Propagate mapping effects to parent scope."""
+        pm = request.mapping
+        child_used_reads = request.child_used_reads
+        child_ui_reads = request.child_ui_reads
+        child_non_ui_reads = request.child_non_ui_reads
+        child_used_writes = request.child_used_writes
+        parent_env = request.parent_env
+        parent_path = request.parent_path
+        external_typename = request.external_typename
+        parent_context = request.parent_context
+        child_context = request.child_context
         target_ref = _mapping_target_ref(pm)
         target_name = varname_base(target_ref) if target_ref is not None else None
 
