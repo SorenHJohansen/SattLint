@@ -166,11 +166,30 @@ def test_state_integrity_top_level_detection_covers_typedef_origin_limit_and_roo
     bp.origin_file = "root.s"
 
     reset_issues: list[VariableIssue] = []
-    reset_contamination_module.detect_reset_contamination(bp, reset_issues)
+    trace_events: list[tuple[str, dict[str, object]]] = []
+
+    def _record_trace(action: str, **data: object) -> None:
+        trace_events.append((action, data))
+
+    reset_contamination_module.detect_reset_contamination(
+        bp,
+        reset_issues,
+        debug=True,
+        trace_fn=_record_trace,
+    )
 
     assert [
         (issue.module_path, issue.variable.name) for issue in reset_issues if isinstance(issue, ResetContaminationIssue)
     ] == [(["Root", "TypeDef:ResetType"], "Counter")]
+    assert any(action == "reset-contamination-modulecode-path-summary" for action, _data in trace_events)
+
+    limited_reset_issues: list[VariableIssue] = []
+    reset_contamination_module.detect_reset_contamination(
+        bp,
+        limited_reset_issues,
+        limit_to_module_path=["Root", "NoMatch"],
+    )
+    assert limited_reset_issues == []
 
     latch_issues: list[VariableIssue] = []
     reset_contamination_module.detect_implicit_latching(bp, latch_issues)
@@ -180,6 +199,18 @@ def test_state_integrity_top_level_detection_covers_typedef_origin_limit_and_roo
         (["Root"], "RootLatched"),
         (["Root", "TypeDef:LatchType"], "AlarmLatched"),
     ]
+
+    limited_latch_issues: list[VariableIssue] = []
+    reset_contamination_module.detect_implicit_latching(
+        bp,
+        limited_latch_issues,
+        limit_to_module_path=["Root", "NoMatch"],
+    )
+    assert [
+        (issue.module_path, issue.variable.name)
+        for issue in limited_latch_issues
+        if isinstance(issue, ImplicitLatchIssue)
+    ] == [(["Root"], "RootLatched")]
 
 
 def _reset_picture(

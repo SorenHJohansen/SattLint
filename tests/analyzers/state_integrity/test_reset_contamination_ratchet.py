@@ -30,8 +30,6 @@ from sattline_parser.models.expressions import Assignment, IfStmt, NotOp, VarRef
 from sattlint.analyzers.reset_contamination import (
     ResetContaminationAnalyzer,
     WriteMap,
-    detect_implicit_latching,
-    detect_reset_contamination,
     is_from_root_origin,
 )
 from sattlint.analyzers.reset_contamination._reset_latching import (
@@ -62,7 +60,7 @@ from sattlint.analyzers.reset_contamination._reset_path_writes import (
     record_write,
     split_var_ref,
 )
-from sattlint.reporting.variables_report import ImplicitLatchIssue, ResetContaminationIssue, VariableIssue
+from sattlint.reporting.variables_report import VariableIssue
 from sattlint.utils.casefolding import identifier_key
 
 
@@ -106,151 +104,6 @@ def _reset_modulecode(run_target: str = "Counter", reset_target: str = "Other") 
         sequences=[Sequence(name="OpSeq", type="sequence", position=(0.0, 0.0), size=(1.0, 1.0), code=[])],
         equationblocks=[_reset_equation(run_target, reset_target)],
     )
-
-
-def _typedef_with_latch(name: str) -> ModuleTypeDef:
-    return ModuleTypeDef(
-        name=name,
-        moduleparameters=[],
-        localvariables=[
-            Variable(name="Start", datatype=ScalarDatatype.BOOLEAN),
-            Variable(name="AlarmLatched", datatype=ScalarDatatype.BOOLEAN),
-        ],
-        moduledef=None,
-        modulecode=ModuleCode(
-            equationblocks=[
-                Equation(
-                    name="LatchEq",
-                    position=(0.0, 0.0),
-                    size=(1.0, 1.0),
-                    code=cast(
-                        list[CodeItem],
-                        [
-                            IfStmt(
-                                branches=(
-                                    (_varref("Start"), (Assignment(target=_varref("AlarmLatched"), value=True),)),
-                                ),
-                                else_block=(),
-                            )
-                        ],
-                    ),
-                )
-            ]
-        ),
-    )
-
-
-def test_state_integrity_top_level_detection_covers_typedef_origin_limit_and_root() -> None:
-    typedef_reset = ModuleTypeDef(
-        name="ResetType",
-        moduleparameters=[],
-        localvariables=[
-            Variable(name="Counter", datatype=ScalarDatatype.INTEGER),
-            Variable(name="Other", datatype=ScalarDatatype.INTEGER),
-            Variable(name="ResetValue", datatype=ScalarDatatype.INTEGER),
-            Variable(name="SeqResetOld", datatype=ScalarDatatype.BOOLEAN),
-        ],
-        moduledef=None,
-        modulecode=_reset_modulecode(),
-    )
-    typedef_reset.origin_file = "root.s"
-
-    typedef_skipped = ModuleTypeDef(
-        name="SkippedType",
-        moduleparameters=[],
-        localvariables=[
-            Variable(name="Counter", datatype=ScalarDatatype.INTEGER),
-            Variable(name="Other", datatype=ScalarDatatype.INTEGER),
-            Variable(name="ResetValue", datatype=ScalarDatatype.INTEGER),
-            Variable(name="SeqResetOld", datatype=ScalarDatatype.BOOLEAN),
-        ],
-        moduledef=None,
-        modulecode=_reset_modulecode(),
-    )
-    typedef_skipped.origin_file = "other.s"
-
-    typedef_latch = _typedef_with_latch("LatchType")
-    typedef_latch.origin_file = "root.s"
-
-    bp = BasePicture(
-        header=_hdr("Root"),
-        datatype_defs=[],
-        moduletype_defs=[typedef_reset, typedef_skipped, typedef_latch],
-        localvariables=[
-            Variable(name="Start", datatype=ScalarDatatype.BOOLEAN),
-            Variable(name="RootLatched", datatype=ScalarDatatype.BOOLEAN),
-        ],
-        submodules=[],
-        modulecode=ModuleCode(
-            equationblocks=[
-                Equation(
-                    name="RootEq",
-                    position=(0.0, 0.0),
-                    size=(1.0, 1.0),
-                    code=cast(
-                        list[CodeItem],
-                        [
-                            IfStmt(
-                                branches=(
-                                    (_varref("Start"), (Assignment(target=_varref("RootLatched"), value=True),)),
-                                ),
-                                else_block=(),
-                            )
-                        ],
-                    ),
-                )
-            ]
-        ),
-        moduledef=None,
-    )
-    bp.origin_file = "root.s"
-
-    reset_issues: list[VariableIssue] = []
-    trace_events: list[tuple[str, dict[str, Any]]] = []
-
-    def _record_trace(action: str, **data: Any) -> None:
-        trace_events.append((action, data))
-
-    detect_reset_contamination(
-        bp,
-        reset_issues,
-        debug=True,
-        trace_fn=_record_trace,
-    )
-
-    assert [
-        (issue.module_path, issue.variable.name) for issue in reset_issues if isinstance(issue, ResetContaminationIssue)
-    ] == [(["Root", "TypeDef:ResetType"], "Counter")]
-    assert any(action == "reset-contamination-modulecode-path-summary" for action, _data in trace_events)
-
-    limited_reset_issues: list[VariableIssue] = []
-    detect_reset_contamination(
-        bp,
-        limited_reset_issues,
-        limit_to_module_path=["Root", "NoMatch"],
-    )
-    assert limited_reset_issues == []
-
-    latch_issues: list[VariableIssue] = []
-    detect_implicit_latching(bp, latch_issues)
-    assert sorted(
-        (issue.module_path, issue.variable.name) for issue in latch_issues if isinstance(issue, ImplicitLatchIssue)
-    ) == [
-        (["Root"], "RootLatched"),
-        (["Root", "TypeDef:LatchType"], "AlarmLatched"),
-    ]
-
-    limited_latch_issues: list[VariableIssue] = []
-    detect_implicit_latching(
-        bp,
-        limited_latch_issues,
-        limit_to_module_path=["Root", "NoMatch"],
-    )
-    assert [
-        (issue.module_path, issue.variable.name)
-        for issue in limited_latch_issues
-        if isinstance(issue, ImplicitLatchIssue)
-    ] == [(["Root"], "RootLatched")]
 
 
 def test_reset_contamination_helper_guard_paths_and_write_filters(monkeypatch: Any) -> None:  # noqa: PLR0915

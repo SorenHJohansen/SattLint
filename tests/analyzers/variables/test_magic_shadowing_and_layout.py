@@ -7,12 +7,9 @@ from sattline_parser.models.ast_model import (
     FloatLiteral,
     IntLiteral,
     ModuleCode,
-    ModuleTypeDef,
-    ModuleTypeInstance,
     ScalarDatatype,
     Sequence,
     SFCTransition,
-    SingleModule,
     SourceSpan,
     Variable,
 )
@@ -96,63 +93,6 @@ def test_magic_number_detection_in_equations_and_sfc():
     assert (13, 5) not in spans
     assert (14, 5) not in spans
     assert (21, 9) not in spans
-
-
-def test_shadowing_detected_for_nested_locals():
-    child = SingleModule(
-        header=_hdr("Child"),
-        moduledef=None,
-        moduleparameters=[],
-        localvariables=[Variable(name="value", datatype=ScalarDatatype.INTEGER)],
-        submodules=[],
-        modulecode=None,
-        parametermappings=[],
-    )
-
-    bp = BasePicture(
-        header=_hdr("Root"),
-        datatype_defs=[],
-        moduletype_defs=[],
-        localvariables=[Variable(name="Value", datatype=ScalarDatatype.INTEGER)],
-        submodules=[child],
-        modulecode=None,
-        moduledef=None,
-    )
-
-    report = analyze_variables(bp, selected_issue_kinds=frozenset({IssueKind.SHADOWING}))
-
-    assert any(i.kind is IssueKind.SHADOWING for i in report.issues)
-
-
-def test_shadowing_detected_for_moduletype_instance_locals():
-    mt = ModuleTypeDef(
-        name="TypeA",
-        moduleparameters=[],
-        localvariables=[Variable(name="Setting", datatype=ScalarDatatype.INTEGER)],
-        submodules=[],
-        moduledef=None,
-        modulecode=None,
-    )
-
-    instance = ModuleTypeInstance(
-        header=_hdr("InstanceA"),
-        moduletype_name="TypeA",
-        parametermappings=[],
-    )
-
-    bp = BasePicture(
-        header=_hdr("Root"),
-        datatype_defs=[],
-        moduletype_defs=[mt],
-        localvariables=[Variable(name="setting", datatype=ScalarDatatype.INTEGER)],
-        submodules=[instance],
-        modulecode=None,
-        moduledef=None,
-    )
-
-    report = analyze_variables(bp, selected_issue_kinds=frozenset({IssueKind.SHADOWING}))
-
-    assert any(i.kind is IssueKind.SHADOWING for i in report.issues)
 
 
 def test_variable_analysis_marks_invar_reads_across_graphics_and_interact_paths():

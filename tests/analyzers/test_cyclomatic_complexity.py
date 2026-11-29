@@ -350,6 +350,55 @@ def test_cyclomatic_complexity_honors_configured_thresholds() -> None:
     assert issues[0].data["threshold"] == 2
 
 
+def test_cyclomatic_complexity_honors_explicit_threshold_arguments() -> None:
+    bp = BasePicture(
+        header=_hdr("Program"),
+        datatype_defs=[],
+        moduletype_defs=[],
+        localvariables=[],
+        submodules=[],
+        modulecode=ModuleCode(
+            equationblocks=[
+                Equation(
+                    name="MainEq",
+                    position=(0.0, 0.0),
+                    size=(1.0, 1.0),
+                    code=_decision_statements("EqCond", 3),
+                )
+            ],
+            sequences=[
+                Sequence(
+                    name="MainSeq",
+                    type="SEQUENCE",
+                    position=(0.0, 0.0),
+                    size=(1.0, 1.0),
+                    code=[
+                        SFCStep(
+                            kind="step",
+                            name="HeatUp",
+                            code=SFCCodeBlocks(active=_decision_statements("StepCond", 3)),
+                        ),
+                        SFCTransition(name="Continue", condition=_varref("Proceed")),
+                    ],
+                )
+            ],
+        ),
+        moduledef=None,
+    )
+
+    report = analyze_cyclomatic_complexity(
+        bp,
+        module_threshold=2,
+        step_threshold=2,
+        equation_block_threshold=2,
+    )
+
+    kinds = [issue.kind for issue in report.issues]
+    assert kinds.count("equation.cyclomatic_complexity") == 1
+    assert kinds.count("step.cyclomatic_complexity") == 1
+    assert kinds.count("module.cyclomatic_complexity") == 1
+
+
 def test_cyclomatic_complexity_moduletype_findings_land_on_the_invocation() -> None:
     decisions: list[CodeItem] = [
         IfStmt(
