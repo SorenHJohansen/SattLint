@@ -811,13 +811,16 @@ def test_prune_unreadable_runs_keeps_every_readable_record(tmp_path: Path) -> No
 
     report = prune_unreadable_runs(runs_dir=tmp_path)
 
-    assert report.removed == 2
-    assert report.unreadable == 2
+    assert report.removed == 1
+    assert report.unreadable == 1
     assert report.over_limit == 0
     assert report.kept == 2
-    assert set(report.removed_run_ids) == {"0000unknown", "0000broken"}
+    assert report.protected == 1
+    assert report.removed_run_ids == ("0000broken",)
     assert {summary.run_id for summary in list_runs(runs_dir=tmp_path)} == {record.run_id for record in kept}
-    assert not (tmp_path / "0000unknown.json").exists()
+    # A record from another schema version may still be readable by the build
+    # that wrote it, so it is left for an explicit --force.
+    assert (tmp_path / "0000unknown.json").exists()
     assert not (tmp_path / "0000broken.json").exists()
 
 
@@ -899,15 +902,13 @@ def test_prune_unreadable_runs_needs_a_scope_before_cutting_readable_records(tmp
 def test_prune_unreadable_runs_still_removes_unreadable_records_inside_a_scope(tmp_path: Path) -> None:
     kept_a = _save_project_run(tmp_path, "20260101T000000000000Z-a1", "/work/a.slproj")
     kept_b = _save_project_run(tmp_path, "20260102T000000000000Z-b1", "/work/b.slproj")
-    (tmp_path / "0000unknown.json").write_text(
-        json.dumps({"schema_version": 999, "run_id": "0000unknown"}), encoding="utf-8"
-    )
+    (tmp_path / "0000broken.json").write_text("not json", encoding="utf-8")
 
     report = prune_unreadable_runs(runs_dir=tmp_path, keep=1, project_path="/work/a.slproj")
 
     assert report.unreadable == 1
     assert report.over_limit == 0
-    assert report.removed_run_ids == ("0000unknown",)
+    assert report.removed_run_ids == ("0000broken",)
     assert {summary.run_id for summary in list_runs(runs_dir=tmp_path)} == {kept_a.run_id, kept_b.run_id}
 
 

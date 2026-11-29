@@ -202,6 +202,8 @@ class RunsPrunePayload(TypedDict):
     over_limit: int
     kept: int
     removed_run_ids: list[str]
+    protected: int
+    protected_run_ids: list[str]
 
 
 class _ReviewTargetPayload(TypedDict):
@@ -1648,7 +1650,7 @@ def _resolve_query_run(
             label = _SKIP_REASON_LABELS.get(unreadable.reason, unreadable.reason)
             raise CliError(
                 f"Run {unreadable.run_id} is newer than the selected run but cannot be read: {label}. "
-                "Run 'sattlint runs prune' to remove it, or pass --run ID to read a specific run.",
+                "Run 'sattlint runs prune' to remove an unreadable record, or pass --run ID to read a specific run.",
                 code="run_unreadable",
                 exit_code=2,
                 details={
@@ -2036,7 +2038,11 @@ def _runs_list_text(payload: RunsListPayload) -> list[str]:
         for skipped in payload["skipped"]:
             detail = f" ({_label(skipped['detail'])})" if skipped["detail"] else ""
             lines.append(f"  - {_label(skipped['run_id'])}: {_skip_reason_label(skipped['reason'])}{detail}")
-        lines.append("Run 'sattlint runs prune' to remove them.")
+        lines.append("Run 'sattlint runs prune' to remove unreadable records.")
+        if any(skipped["reason"] == "unknown_schema" for skipped in payload["skipped"]):
+            lines.append(
+                "Records from another schema version are kept; add --force to 'sattlint runs prune' to delete them."
+            )
     return lines
 
 
@@ -2145,6 +2151,7 @@ def command_runs_prune(args: argparse.Namespace) -> int:
         keep=args.keep,
         project_path=project_path,
         all_projects=all_projects,
+        force=bool(args.force),
     )
     payload: RunsPrunePayload = {
         "schema_version": SCHEMA_VERSION,
@@ -2154,6 +2161,8 @@ def command_runs_prune(args: argparse.Namespace) -> int:
         "over_limit": report.over_limit,
         "kept": report.kept,
         "removed_run_ids": list(report.removed_run_ids),
+        "protected": report.protected,
+        "protected_run_ids": list(report.protected_run_ids),
     }
     _emit_document(options, payload=payload, text_lines=_runs_prune_text(payload))
     return 0
@@ -2167,6 +2176,11 @@ def _runs_prune_text(payload: RunsPrunePayload) -> list[str]:
     ]
     if payload["over_limit"]:
         lines.insert(2, f"  older than the requested keep count: {payload['over_limit']}")
+    if payload["protected"]:
+        lines.append(
+            f"  from another schema version, left in place: {payload['protected']} "
+            "(use 'sattlint runs prune --force' to remove them)"
+        )
     return lines
 
 

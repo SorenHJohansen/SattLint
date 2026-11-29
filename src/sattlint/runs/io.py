@@ -26,6 +26,15 @@ from .types import (
 
 DEFAULT_RUN_HISTORY_LIMIT = 50
 
+#: Record schemas this build can read. Schema 1 predates the project-level
+#: analyzer bucket and the truncation and failure fields; all of those are
+#: additive, so a schema-1 record loads through the same field reader.
+_READABLE_SCHEMA_VERSIONS = frozenset({1, RUN_RECORD_SCHEMA_VERSION})
+
+#: A stored record must carry these fields. Without them a truncated file
+#: would parse as a successful run with no findings.
+_REQUIRED_RUN_TEXT_FIELDS = ("run_id", "started_at")
+
 RUN_RECORD_MAX_BYTES = 8 * 1024 * 1024
 RUN_OUTPUT_LINE_LIMIT = 2000
 RUN_OUTPUT_CHAR_LIMIT = 512 * 1024
@@ -377,6 +386,10 @@ class PruneReport:
     over_limit: int = 0
     kept: int = 0
     removed_run_ids: tuple[str, ...] = ()
+    #: Records this build cannot read but another schema version wrote. They are
+    #: left for the build that wrote them unless the caller forces removal.
+    protected: int = 0
+    protected_run_ids: tuple[str, ...] = ()
 
 
 def _same_project_path(left: str, right: str) -> bool:
@@ -389,15 +402,18 @@ def prune_unreadable_runs(
     keep: int | None = None,
     project_path: str | None = None,
     all_projects: bool = False,
+    force: bool = False,
 ) -> PruneReport:
     """Remove run records this build cannot load, and optionally old readable ones.
 
-    Unreadable records are always removed: no project can claim them, and a
-    record a newer build wrote must not block cleanup. A readable run is deleted
-    only when the caller asks to keep a bounded number of the newest. That cut
-    is scoped to *project_path* unless *all_projects* is set, so pruning one
-    project's history never deletes another project's runs. Without a project
-    scope and without *all_projects*, readable runs are left alone.
+    Corrupt records are always removed: no project can claim them, and a record
+    a newer build wrote must not block cleanup. A record from another schema
+    version is left in place unless *force* is set, because it may be history a
+    newer build still needs; deleting it is a permanent loss. A readable run is
+    deleted only when the caller asks to keep a bounded number of the newest.
+    That cut is scoped to *project_path* unless *all_projects* is set, so
+    pruning one project's history never deletes another project's runs. Without
+    a project scope and without *all_projects*, readable runs are left alone.
 
     A negative *keep* disables the cut; zero removes every readable run in the
     scope.
@@ -409,11 +425,14 @@ def prune_unreadable_runs(
     paths = sorted(resolved_runs_dir.glob(f"*{_RUN_JSON_SUFFIX}"), key=lambda path: path.name, reverse=True)
     readable: list[tuple[str, str]] = []
     unreadable: list[str] = []
+    protected: list[str] = []
     for path in paths:
         run_id = path.name[: -len(_RUN_JSON_SUFFIX)]
         record = _read_run_file(path, run_id)
         if isinstance(record, RunRecord):
             readable.append((run_id, record.project_path))
+        elif isinstance(record, SkippedRun) and record.reason == "unknown_schema" and not force:
+            protected.append(run_id)
         else:
             unreadable.append(run_id)
 
@@ -445,6 +464,8 @@ def prune_unreadable_runs(
         over_limit=over_limit_removed,
         kept=len(scoped_readable) - over_limit_removed,
         removed_run_ids=tuple(removed_ids),
+        protected=len(protected),
+        protected_run_ids=tuple(protected),
     )
 
 
@@ -647,7 +668,7 @@ def _read_run_file(path: Path, run_id: str) -> RunRecord | SkippedRun | None:
         return SkippedRun(run_id, "unreadable", "the file is not a JSON object")
     payload_map = cast(dict[str, object], payload)
     version = payload_map.get("schema_version")
-    if version != RUN_RECORD_SCHEMA_VERSION:
+    if version not in _READABLE_SCHEMA_VERSIONS:
         return SkippedRun(
             run_id=run_id,
             reason="unknown_schema",
@@ -656,10 +677,36 @@ def _read_run_file(path: Path, run_id: str) -> RunRecord | SkippedRun | None:
             ),
             project_path=_lenient_text(payload_map, "project_path"),
         )
+    missing = _missing_required_run_fields(payload_map)
+    if missing:
+        return SkippedRun(run_id, "unreadable", missing, project_path=_lenient_text(payload_map, "project_path"))
     try:
+        if version == 1:
+            return RunRecord.from_v1(payload_map)
         return RunRecord.from_dict(payload_map)
     except ValueError as exc:
         return SkippedRun(run_id, "unreadable", str(exc))
+
+
+def _missing_required_run_fields(payload: Mapping[str, object]) -> str:
+    """Describe the required fields a stored record does not carry.
+
+    A record with no ``run_id``, ``started_at``, or ``targets`` is a truncated
+    or manually written file, not a run with no findings. Reading it as a
+    completed empty run would let prune keep it and ``latest`` serve it.
+    """
+    problems: list[str] = []
+    for key in _REQUIRED_RUN_TEXT_FIELDS:
+        value = payload.get(key)
+        if key not in payload:
+            problems.append(f"required field {key!r} is missing")
+        elif not isinstance(value, str) or not value.strip():
+            problems.append(f"required field {key!r} must be a non-empty string")
+    if "targets" not in payload:
+        problems.append("required field 'targets' is missing")
+    elif not isinstance(payload.get("targets"), (list, tuple)):
+        problems.append("required field 'targets' must be a list")
+    return "; ".join(problems)
 
 
 __all__ = [

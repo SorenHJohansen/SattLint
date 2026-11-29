@@ -396,6 +396,18 @@ class RunRecord:
         }
 
     @classmethod
+    def from_v1(cls, payload: Mapping[str, object]) -> RunRecord:
+        """Read a schema-1 record.
+
+        Schema 1 predates the project-level analyzer bucket and every later
+        field: ``project_analyzers``, the truncation bounds, and the failure
+        status. All of them are additive with a default, so the same field
+        reader applies. The record is rewritten with the current schema only
+        when a later save writes it again.
+        """
+        return cls.from_dict(payload)
+
+    @classmethod
     def from_dict(cls, payload: Mapping[str, object]) -> RunRecord:
         raw_project_analyzers = payload.get("project_analyzers")
         project_analyzers = (

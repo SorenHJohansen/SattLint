@@ -357,7 +357,8 @@ def _skipped_run_error(skipped: SkippedRun) -> CliError:
     detail_text = f" {detail[:1].upper()}{detail[1:]}." if detail else ""
     return CliError(
         f"Run {skipped.run_id} cannot be read: {reason}.{detail_text} "
-        "Run 'sattlint runs list' to see skipped records or 'sattlint runs prune' to remove them.",
+        "Run 'sattlint runs list' to see skipped records, 'sattlint runs prune' to remove unreadable ones, "
+        "or 'sattlint runs prune --force' to delete a record from another schema version.",
         code="run_unreadable",
         exit_code=2,
         details={"run_id": skipped.run_id, "reason": skipped.reason, "detail": skipped.detail},

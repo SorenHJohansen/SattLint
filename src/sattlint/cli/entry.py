@@ -331,6 +331,14 @@ def _build_runs_parser(subparsers: _SubParserAction) -> None:
         action="store_true",
         help="Apply --keep across every project instead of the selected one.",
     )
+    prune.add_argument(
+        "--force",
+        action="store_true",
+        help=(
+            "Also delete run records written by another schema version. Without it those records are listed and "
+            "left in place, because a newer build may still read them."
+        ),
+    )
     _add_output_args(prune)
 
 

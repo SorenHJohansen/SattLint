@@ -395,11 +395,12 @@ def test_latest_findings_refuse_a_run_listed_from_a_legacy_sidecar_but_unreadabl
     assert payload["error"]["code"] == "run_unreadable"
     assert unknown in payload["error"]["message"]
 
-    code = run_cli(["runs", "prune", "--format", "json"])
+    code = run_cli(["runs", "prune", "--force", "--format", "json"])
 
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["unreadable"] == 1
+    assert payload["removed"] == 1
+    assert payload["protected"] == 0
     assert payload["removed_run_ids"] == [unknown]
 
     code = run_cli(["findings", "--project", str(project), "--run", "latest", "--format", "json"])
@@ -427,11 +428,22 @@ def test_runs_prune_removes_only_unreadable_records_until_keep_is_given(
 
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["removed"] == 2
-    assert payload["unreadable"] == 2
+    assert payload["removed"] == 1
+    assert payload["unreadable"] == 1
+    assert payload["protected"] == 1
     assert payload["over_limit"] == 0
     assert payload["kept"] == 2
+    assert payload["removed_run_ids"] == ["20990102T000000000000Z-broken"]
     assert {summary.run_id for summary in list_runs()} == {first.run_id, second.run_id}
+    assert (runs_dir / "20990101T000000000000Z-new.json").exists()
+
+    code = run_cli(["runs", "prune", "--force", "--format", "json"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["removed"] == 1
+    assert payload["protected"] == 0
+    assert not (runs_dir / "20990101T000000000000Z-new.json").exists()
 
     code = run_cli(["runs", "prune", "--project", str(project), "--keep", "1", "--format", "json"])
 
@@ -536,9 +548,10 @@ def test_runs_prune_scope_still_removes_unreadable_records_globally(
 
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["unreadable"] == 1
+    assert payload["unreadable"] == 0
+    assert payload["protected"] == 1
     assert payload["over_limit"] == 1
-    assert set(payload["removed_run_ids"]) == {old_a.run_id, unknown}
+    assert payload["removed_run_ids"] == [old_a.run_id]
     assert [summary.run_id for summary in list_runs()] == [new_a.run_id, kept_b.run_id]
 
 
@@ -558,10 +571,7 @@ def test_runs_prune_keep_without_a_project_is_refused(
 
 def test_runs_prune_prints_a_human_summary(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     save_run(_record(run_id="20200101T000000000000Z-aaa"))
-    (tmp_path / "cache" / "runs" / "20990101T000000000000Z-new.json").write_text(
-        json.dumps({"schema_version": 999, "run_id": "20990101T000000000000Z-new"}),
-        encoding="utf-8",
-    )
+    (tmp_path / "cache" / "runs" / "20990101T000000000000Z-new.json").write_text("not json", encoding="utf-8")
 
     code = run_cli(["runs", "prune"])
 
