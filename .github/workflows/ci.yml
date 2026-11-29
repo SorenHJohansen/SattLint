@@ -223,8 +223,8 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install build tooling
-        run: python -m pip install --upgrade pip build twine
+      - name: Install the pinned build frontend
+        run: python -m pip install "build==1.6.1" "twine==7.0.0"
 
       - name: Build both distributions twice
         shell: bash
@@ -271,45 +271,10 @@ jobs:
             python scripts/check_release_artifacts.py install-smoke "${artifact}"
           done
 
-      - name: Verify the wheel contents
-        shell: bash
-        run: |
-          python - <<'PY'
-          import glob
-          import zipfile
-
-          wheel = glob.glob("dist-a/*.whl")[0]
-          with zipfile.ZipFile(wheel) as archive:
-              names = archive.namelist()
-
-          assert "sattlint/ui/app_textual.tcss" in names
-          assets = [name for name in names if name.startswith("sattlint/assets/") and not name.endswith("/")]
-          assert assets, "wheel carries no package assets"
-          print("wheel contents OK")
-          PY
-
-      - name: Verify the sdist contents
-        shell: bash
-        run: |
-          python - <<'PY'
-          import glob
-          import tarfile
-
-          sdist = glob.glob("dist-a/*.tar.gz")[0]
-          with tarfile.open(sdist) as archive:
-              names = archive.getnames()
-
-          required = ("CHANGELOG.md", "LICENSE", "README.md", "app_textual.tcss")
-          for suffix in required:
-              assert any(name.endswith(suffix) for name in names), suffix
-          for excluded in ("/tests/", "/.github/", "/docs/", "/scripts/"):
-              assert not any(excluded in name for name in names), excluded
-          # ``SOURCES.txt`` is the one egg-info member setuptools appends after
-          # the manifest is applied; nothing else from the generated tree ships.
-          egg_info = [name for name in names if ".egg-info/" in name and not name.endswith("/SOURCES.txt")]
-          assert not egg_info, egg_info
-          print("sdist contents OK")
-          PY
+      # The archives must carry exactly the expected assets and stylesheet, and
+      # must leave tests, documentation, scripts, and generated egg-info out.
+      - name: Verify the distribution contents
+        run: python scripts/check_release_artifacts.py contents dist-a
 
   windows-gate:
     name: Windows gate
