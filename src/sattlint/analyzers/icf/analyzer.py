@@ -27,7 +27,7 @@ from typing import Any, cast
 
 from sattlint.parser_api import BasePicture, ModuleTypeDef, ProjectLoadError
 
-from ...config.analysis import icf_byte_limit
+from ...config.analysis import icf_byte_limit, icf_file_limit, icf_project_byte_limit
 from ...config.types import ConfigDict
 from ...models.project_graph import ProjectGraph, merge_project_basepicture, program_identity
 from ...project.support import configured_icf_files
@@ -264,6 +264,58 @@ def _preload_referenced_programs(
         )
 
 
+def _oversized_file_issue(icf_file: Path, exc: IcfFileTooLargeError) -> Issue:
+    return Issue(
+        kind=_KIND_FOR_OVERSIZED_FILE,
+        message=str(exc),
+        module_path=[icf_file.name],
+        data={
+            "file": str(icf_file),
+            "observed_bytes": exc.observed_bytes,
+            "limit": exc.limit,
+            "site": str(icf_file),
+            "context": f"{icf_file.name} exceeds the configured ICF byte limit",
+        },
+    )
+
+
+def _icf_count_issue(icf_dir: Path, *, file_count: int, limit: int) -> Issue:
+    """One finding for a file count above the run's ICF file cap."""
+    return Issue(
+        kind=_KIND_FOR_OVERSIZED_FILE,
+        message=(
+            f"ICF input in {icf_dir} has {file_count} files, above [analysis].icf_file_limit of {limit} files. "
+            "Raise the limit or exclude ICF files."
+        ),
+        module_path=[icf_dir.name or "ICF configuration"],
+        data={
+            "directory": str(icf_dir),
+            "file_count": file_count,
+            "limit": limit,
+            "scope": "file_count",
+        },
+    )
+
+
+def _icf_total_issue(icf_dir: Path, *, total_bytes: int, file_count: int, limit: int) -> Issue:
+    """One finding for an aggregate ICF size above the run's ICF budget."""
+    return Issue(
+        kind=_KIND_FOR_OVERSIZED_FILE,
+        message=(
+            f"ICF input in {icf_dir} is {total_bytes} bytes across {file_count} files, above "
+            f"[analysis].icf_project_byte_limit of {limit} bytes. Raise the limit or exclude ICF files."
+        ),
+        module_path=[icf_dir.name or "ICF configuration"],
+        data={
+            "directory": str(icf_dir),
+            "total_bytes": total_bytes,
+            "file_count": file_count,
+            "limit": limit,
+            "scope": "total_bytes",
+        },
+    )
+
+
 def analyze_icf_configuration(
     base_picture: BasePicture | None,
     *,
@@ -286,33 +338,56 @@ def analyze_icf_configuration(
     if config is None:
         return SimpleReport(name="ICF configuration", issues=[])
 
-    _, icf_files = configured_icf_files(config)
+    icf_dir, icf_files = configured_icf_files(config)
     if not icf_files:
         return SimpleReport(name="ICF configuration", issues=[])
 
     limit = icf_byte_limit(config)
-    file_entries: list[tuple[Path, list[ICFEntry]]] = []
     issues: list[Issue] = []
+
+    # A single file keeps the per-file finding it always had. Counting and
+    # summing only the files inside that per-file limit bounds the aggregate
+    # separately, so many capped files cannot exhaust memory together.
+    file_cap = icf_file_limit(config)
+    if len(icf_files) > file_cap:
+        directory = icf_dir if icf_dir is not None else Path(".")
+        issues.append(_icf_count_issue(directory, file_count=len(icf_files), limit=file_cap))
+        return SimpleReport(name="ICF configuration", issues=issues)
+
+    budget = icf_project_byte_limit(config)
+    candidates: list[Path] = []
+    total_bytes = 0
     for icf_file in icf_files:
         try:
-            entries = parse_icf_file(icf_file, max_bytes=limit)
-        except IcfFileTooLargeError as exc:
+            observed_bytes = icf_file.stat().st_size
+        except OSError:
+            # The parse reports an unreadable file with its own error.
+            candidates.append(icf_file)
+            continue
+        if observed_bytes > limit:
             # One oversized file must not hide the findings in the other
             # configured files.
             issues.append(
-                Issue(
-                    kind=_KIND_FOR_OVERSIZED_FILE,
-                    message=str(exc),
-                    module_path=[icf_file.name],
-                    data={
-                        "file": str(icf_file),
-                        "observed_bytes": exc.observed_bytes,
-                        "limit": exc.limit,
-                        "site": str(icf_file),
-                        "context": f"{icf_file.name} exceeds the configured ICF byte limit",
-                    },
+                _oversized_file_issue(
+                    icf_file, IcfFileTooLargeError(icf_file, observed_bytes=observed_bytes, limit=limit)
                 )
             )
+            continue
+        candidates.append(icf_file)
+        total_bytes += observed_bytes
+
+    if total_bytes > budget:
+        directory = icf_dir if icf_dir is not None else Path(".")
+        issues.append(_icf_total_issue(directory, total_bytes=total_bytes, file_count=len(candidates), limit=budget))
+        return SimpleReport(name="ICF configuration", issues=issues)
+
+    file_entries: list[tuple[Path, list[ICFEntry]]] = []
+    for icf_file in candidates:
+        try:
+            entries = parse_icf_file(icf_file, max_bytes=limit)
+        except IcfFileTooLargeError as exc:
+            # A file that grew after the stat pass keeps the per-file behavior.
+            issues.append(_oversized_file_issue(icf_file, exc))
             continue
         file_entries.append((icf_file, entries))
 

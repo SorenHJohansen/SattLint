@@ -26,6 +26,29 @@ DEFAULT_SOURCE_BYTE_LIMIT = 8 * 1024 * 1024
 DEFAULT_ICF_BYTE_LIMIT = 16 * 1024 * 1024
 #: Largest total of source bytes over every configured root.
 DEFAULT_PROJECT_BYTE_LIMIT = 512 * 1024 * 1024
+#: Largest total of ICF bytes the ICF analyzer reads in one run.
+DEFAULT_ICF_PROJECT_BYTE_LIMIT = 256 * 1024 * 1024
+#: Most ICF files the ICF analyzer reads in one run.
+DEFAULT_ICF_FILE_LIMIT = 64
+
+#: User-level ceilings a project file cannot raise. A project controls the
+#: limits above, so without a ceiling an untrusted project could set one high
+#: enough to exhaust memory. The ceiling lives in the user configuration and is
+#: stamped over the project's value when the effective configuration is built.
+DEFAULT_SOURCE_BYTE_LIMIT_CEILING = 8 * DEFAULT_SOURCE_BYTE_LIMIT
+DEFAULT_PROJECT_BYTE_LIMIT_CEILING = 8 * DEFAULT_PROJECT_BYTE_LIMIT
+DEFAULT_ICF_BYTE_LIMIT_CEILING = 8 * DEFAULT_ICF_BYTE_LIMIT
+DEFAULT_ICF_PROJECT_BYTE_LIMIT_CEILING = 4 * DEFAULT_ICF_PROJECT_BYTE_LIMIT
+DEFAULT_ICF_FILE_LIMIT_CEILING = 8 * DEFAULT_ICF_FILE_LIMIT
+
+#: The ceiling key that bounds each configured limit, with its default.
+BYTE_LIMIT_CEILINGS: dict[str, int] = {
+    "source_byte_limit_ceiling": DEFAULT_SOURCE_BYTE_LIMIT_CEILING,
+    "project_byte_limit_ceiling": DEFAULT_PROJECT_BYTE_LIMIT_CEILING,
+    "icf_byte_limit_ceiling": DEFAULT_ICF_BYTE_LIMIT_CEILING,
+    "icf_project_byte_limit_ceiling": DEFAULT_ICF_PROJECT_BYTE_LIMIT_CEILING,
+    "icf_file_limit_ceiling": DEFAULT_ICF_FILE_LIMIT_CEILING,
+}
 
 #: The drawing grid a module uses when it writes no ``Grid`` clause.
 DEFAULT_MODULE_GRID = 0.02
@@ -110,28 +133,170 @@ def module_grid_tolerance(config: dict[str, Any] | None) -> float:
     )
 
 
+def _requested_int(config: Mapping[str, Any] | None, key: str, default: int) -> int:
+    return _positive_int(_analysis_section(config).get(key), default)
+
+
+def _effective_int(
+    config: Mapping[str, Any] | None, key: str, default: int, ceiling_key: str, ceiling_default: int
+) -> int:
+    requested = _requested_int(config, key, default)
+    ceiling = _requested_int(config, ceiling_key, ceiling_default)
+    return min(requested, ceiling)
+
+
+def byte_limit_ceilings(config: Mapping[str, Any] | None) -> dict[str, int]:
+    """The user-level ceilings the effective configuration must not exceed."""
+    section = _analysis_section(config)
+    return {key: _positive_int(section.get(key), default) for key, default in BYTE_LIMIT_CEILINGS.items()}
+
+
+def source_byte_limit_requested(config: Mapping[str, Any] | None) -> int:
+    """Largest source file the configuration asks for, before the ceiling."""
+    return _requested_int(config, "source_byte_limit", DEFAULT_SOURCE_BYTE_LIMIT)
+
+
+def source_byte_limit_ceiling(config: Mapping[str, Any] | None) -> int:
+    """Largest source-file limit the user configuration allows."""
+    return _requested_int(config, "source_byte_limit_ceiling", DEFAULT_SOURCE_BYTE_LIMIT_CEILING)
+
+
 def source_byte_limit(config: Mapping[str, Any] | None) -> int:
-    """Largest source file the loader parses, in bytes."""
-    return _positive_int(
-        _analysis_section(config).get("source_byte_limit"),
+    """Largest source file the loader parses, in bytes, after the ceiling."""
+    return _effective_int(
+        config,
+        "source_byte_limit",
         DEFAULT_SOURCE_BYTE_LIMIT,
+        "source_byte_limit_ceiling",
+        DEFAULT_SOURCE_BYTE_LIMIT_CEILING,
     )
+
+
+def icf_byte_limit_requested(config: Mapping[str, Any] | None) -> int:
+    """Largest ICF file the configuration asks for, before the ceiling."""
+    return _requested_int(config, "icf_byte_limit", DEFAULT_ICF_BYTE_LIMIT)
+
+
+def icf_byte_limit_ceiling(config: Mapping[str, Any] | None) -> int:
+    """Largest per-file ICF limit the user configuration allows."""
+    return _requested_int(config, "icf_byte_limit_ceiling", DEFAULT_ICF_BYTE_LIMIT_CEILING)
 
 
 def icf_byte_limit(config: Mapping[str, Any] | None) -> int:
-    """Largest ICF file the ICF analyzer reads, in bytes."""
-    return _positive_int(
-        _analysis_section(config).get("icf_byte_limit"),
+    """Largest ICF file the ICF analyzer reads, in bytes, after the ceiling."""
+    return _effective_int(
+        config,
+        "icf_byte_limit",
         DEFAULT_ICF_BYTE_LIMIT,
+        "icf_byte_limit_ceiling",
+        DEFAULT_ICF_BYTE_LIMIT_CEILING,
     )
+
+
+def icf_project_byte_limit_requested(config: Mapping[str, Any] | None) -> int:
+    """Largest total of ICF bytes the configuration asks for, before the ceiling."""
+    return _requested_int(config, "icf_project_byte_limit", DEFAULT_ICF_PROJECT_BYTE_LIMIT)
+
+
+def icf_project_byte_limit_ceiling(config: Mapping[str, Any] | None) -> int:
+    """Largest aggregate ICF budget the user configuration allows."""
+    return _requested_int(
+        config,
+        "icf_project_byte_limit_ceiling",
+        DEFAULT_ICF_PROJECT_BYTE_LIMIT_CEILING,
+    )
+
+
+def icf_project_byte_limit(config: Mapping[str, Any] | None) -> int:
+    """Largest total of ICF bytes the ICF analyzer reads in one run."""
+    return _effective_int(
+        config,
+        "icf_project_byte_limit",
+        DEFAULT_ICF_PROJECT_BYTE_LIMIT,
+        "icf_project_byte_limit_ceiling",
+        DEFAULT_ICF_PROJECT_BYTE_LIMIT_CEILING,
+    )
+
+
+def icf_file_limit_requested(config: Mapping[str, Any] | None) -> int:
+    """Most ICF files the configuration asks for, before the ceiling."""
+    return _requested_int(config, "icf_file_limit", DEFAULT_ICF_FILE_LIMIT)
+
+
+def icf_file_limit_ceiling(config: Mapping[str, Any] | None) -> int:
+    """Largest ICF file count the user configuration allows."""
+    return _requested_int(config, "icf_file_limit_ceiling", DEFAULT_ICF_FILE_LIMIT_CEILING)
+
+
+def icf_file_limit(config: Mapping[str, Any] | None) -> int:
+    """Most ICF files the ICF analyzer reads in one run."""
+    return _effective_int(
+        config,
+        "icf_file_limit",
+        DEFAULT_ICF_FILE_LIMIT,
+        "icf_file_limit_ceiling",
+        DEFAULT_ICF_FILE_LIMIT_CEILING,
+    )
+
+
+def project_byte_limit_requested(config: Mapping[str, Any] | None) -> int:
+    """Largest total of source bytes the configuration asks for, before the ceiling."""
+    return _requested_int(config, "project_byte_limit", DEFAULT_PROJECT_BYTE_LIMIT)
+
+
+def project_byte_limit_ceiling(config: Mapping[str, Any] | None) -> int:
+    """Largest aggregate source budget the user configuration allows."""
+    return _requested_int(config, "project_byte_limit_ceiling", DEFAULT_PROJECT_BYTE_LIMIT_CEILING)
 
 
 def project_byte_limit(config: Mapping[str, Any] | None) -> int:
-    """Largest total of source bytes over every configured root, in bytes."""
-    return _positive_int(
-        _analysis_section(config).get("project_byte_limit"),
+    """Largest total of source bytes over every configured root, after the ceiling."""
+    return _effective_int(
+        config,
+        "project_byte_limit",
         DEFAULT_PROJECT_BYTE_LIMIT,
+        "project_byte_limit_ceiling",
+        DEFAULT_PROJECT_BYTE_LIMIT_CEILING,
     )
+
+
+def limit_override_notices(config: Mapping[str, Any] | None) -> tuple[str, ...]:
+    """Name every limit a ceiling lowered, with both values.
+
+    The ceiling is part of the user configuration, so a project file can lower a
+    limit but not raise it past the ceiling. Reporting the pair keeps the clamp
+    visible instead of silently changing the limit the project asked for.
+    """
+    notices: list[str] = []
+    for key, requested, ceiling, unit in (
+        (
+            "source_byte_limit",
+            source_byte_limit_requested(config),
+            source_byte_limit_ceiling(config),
+            "bytes",
+        ),
+        (
+            "project_byte_limit",
+            project_byte_limit_requested(config),
+            project_byte_limit_ceiling(config),
+            "bytes",
+        ),
+        ("icf_byte_limit", icf_byte_limit_requested(config), icf_byte_limit_ceiling(config), "bytes"),
+        (
+            "icf_project_byte_limit",
+            icf_project_byte_limit_requested(config),
+            icf_project_byte_limit_ceiling(config),
+            "bytes",
+        ),
+        ("icf_file_limit", icf_file_limit_requested(config), icf_file_limit_ceiling(config), "files"),
+    ):
+        if requested <= ceiling:
+            continue
+        notices.append(
+            f"[analysis].{key} is {requested} {unit}, above the user-config "
+            f"[analysis].{key}_ceiling of {ceiling} {unit}; the run uses {ceiling} {unit}."
+        )
+    return tuple(notices)
 
 
 def effective_analysis_settings(config: Mapping[str, Any] | None) -> dict[str, object]:
@@ -152,29 +317,54 @@ def effective_analysis_settings(config: Mapping[str, Any] | None) -> dict[str, o
         "source_byte_limit": source_byte_limit(config),
         "icf_byte_limit": icf_byte_limit(config),
         "project_byte_limit": project_byte_limit(config),
+        "icf_project_byte_limit": icf_project_byte_limit(config),
+        "icf_file_limit": icf_file_limit(config),
+        **byte_limit_ceilings(config),
     }
 
 
 __all__ = [
+    "BYTE_LIMIT_CEILINGS",
     "DEFAULT_CYCLOMATIC_EQUATION_BLOCK_THRESHOLD",
     "DEFAULT_CYCLOMATIC_MODULE_THRESHOLD",
     "DEFAULT_CYCLOMATIC_STEP_THRESHOLD",
     "DEFAULT_FAN_IN_OUT_THRESHOLD",
     "DEFAULT_ICF_BYTE_LIMIT",
+    "DEFAULT_ICF_BYTE_LIMIT_CEILING",
+    "DEFAULT_ICF_FILE_LIMIT",
+    "DEFAULT_ICF_FILE_LIMIT_CEILING",
+    "DEFAULT_ICF_PROJECT_BYTE_LIMIT",
+    "DEFAULT_ICF_PROJECT_BYTE_LIMIT_CEILING",
     "DEFAULT_MODULE_GRID",
     "DEFAULT_MODULE_GRID_TOLERANCE",
     "DEFAULT_PROJECT_BYTE_LIMIT",
+    "DEFAULT_PROJECT_BYTE_LIMIT_CEILING",
     "DEFAULT_SOURCE_BYTE_LIMIT",
+    "DEFAULT_SOURCE_BYTE_LIMIT_CEILING",
     "DEFAULT_UNSAFE_DEFAULT_TOKENS",
+    "byte_limit_ceilings",
     "cyclomatic_equation_block_threshold",
     "cyclomatic_module_threshold",
     "cyclomatic_step_threshold",
     "effective_analysis_settings",
     "fan_in_out_threshold",
     "icf_byte_limit",
+    "icf_byte_limit_ceiling",
+    "icf_byte_limit_requested",
+    "icf_file_limit",
+    "icf_file_limit_ceiling",
+    "icf_file_limit_requested",
+    "icf_project_byte_limit",
+    "icf_project_byte_limit_ceiling",
+    "icf_project_byte_limit_requested",
+    "limit_override_notices",
     "module_grid",
     "module_grid_tolerance",
     "project_byte_limit",
+    "project_byte_limit_ceiling",
+    "project_byte_limit_requested",
     "source_byte_limit",
+    "source_byte_limit_ceiling",
+    "source_byte_limit_requested",
     "unsafe_default_tokens",
 ]

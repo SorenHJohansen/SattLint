@@ -74,8 +74,8 @@ PINS: dict[str, tuple[str, str]] = {
         "049960b2fa21e62c66f3ee9f73164d677c31542f29d0a4a390e961468d725a91",
     ),
     "icf": (
-        "2026-11-29-identity",
-        "de16382d4390bb19286b0a3f92f110cf492ed551b342a44819225fb88b6b27a2",
+        "2026-11-29-wave6-icf-budget",
+        "e06f2b0ebdc863fd853ce9b849b293d09fa1c6c25a448b00c6045b5cccc3cad5",
     ),
     "library-contracts": (
         "2026-11-29-identity",

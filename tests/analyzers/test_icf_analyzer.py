@@ -384,8 +384,99 @@ def test_oversized_icf_file_reports_a_finding_and_validates_the_others(
     assert str(oversized) in message
     assert "4096" in message
     assert "1024" in message
+    # A single oversized file keeps the per-file message, not the aggregate one.
+    assert "icf_project_byte_limit" not in message
+    assert "icf_file_limit" not in message
     # The readable file still validates even though its neighbor was refused.
     assert seen == [("Program", ["F::Program:Module.Var"])]
+
+
+def test_too_many_icf_files_are_refused_by_the_file_limit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    icf_dir = tmp_path / "icf"
+    icf_dir.mkdir()
+    files = [icf_dir / f"Config{index}.icf" for index in range(3)]
+    for path in files:
+        path.write_text("Key=F::Program:Module.Var\n", encoding="utf-8")
+
+    def _configured(_config: ConfigDict) -> tuple[Path | None, list[Path]]:
+        return icf_dir, files
+
+    monkeypatch.setattr(analyzer_module, "configured_icf_files", _configured)
+
+    report = analyzer_module.analyze_icf_configuration(
+        None,
+        config=_config(icf_dir=str(icf_dir), analysis={"icf_file_limit": 2}),
+    )
+
+    assert [issue.kind for issue in report.issues] == ["icf.file_too_large"]
+    message = report.issues[0].message
+    assert "has 3 files" in message
+    assert "[analysis].icf_file_limit of 2 files" in message
+    assert report.issues[0].data is not None
+    assert report.issues[0].data["scope"] == "file_count"
+
+
+def test_many_capped_icf_files_are_refused_by_the_aggregate_budget(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    icf_dir = tmp_path / "icf"
+    icf_dir.mkdir()
+    files = [icf_dir / f"Config{index}.icf" for index in range(3)]
+    for path in files:
+        path.write_bytes(b"x" * 10)
+
+    def _configured(_config: ConfigDict) -> tuple[Path | None, list[Path]]:
+        return icf_dir, files
+
+    monkeypatch.setattr(analyzer_module, "configured_icf_files", _configured)
+
+    report = analyzer_module.analyze_icf_configuration(
+        None,
+        config=_config(icf_dir=str(icf_dir), analysis={"icf_project_byte_limit": 15}),
+    )
+
+    assert [issue.kind for issue in report.issues] == ["icf.file_too_large"]
+    message = report.issues[0].message
+    assert "30 bytes across 3 files" in message
+    assert "[analysis].icf_project_byte_limit of 15 bytes" in message
+    assert report.issues[0].data is not None
+    assert report.issues[0].data["scope"] == "total_bytes"
+
+
+def test_icf_files_within_the_aggregate_budget_still_validate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    icf_dir = tmp_path / "icf"
+    icf_dir.mkdir()
+    first = icf_dir / "First.icf"
+    second = icf_dir / "Second.icf"
+    for path in (first, second):
+        path.write_text("Key=F::Program:Module.Var\n", encoding="utf-8")
+
+    def _configured(_config: ConfigDict) -> tuple[Path | None, list[Path]]:
+        return icf_dir, [first, second]
+
+    monkeypatch.setattr(analyzer_module, "configured_icf_files", _configured)
+    _patch_merge(monkeypatch)
+    seen: list[tuple[str, list[str]]] = []
+    _patch_validation(monkeypatch, _report(), seen=seen)
+
+    report = analyzer_module.analyze_icf_configuration(
+        None,
+        config=_config(
+            icf_dir=str(icf_dir),
+            analysis={"icf_project_byte_limit": 1024, "icf_file_limit": 2},
+        ),
+        program_ast_loader=_loader,
+    )
+
+    assert report.issues == []
+    assert seen == [("Program", ["F::Program:Module.Var"]), ("Program", ["F::Program:Module.Var"])]
 
 
 def test_oversized_only_icf_inputs_need_no_program_loader(

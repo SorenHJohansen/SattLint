@@ -50,6 +50,13 @@ class AnalysisConfig(TypedDict):
     source_byte_limit: int
     icf_byte_limit: int
     project_byte_limit: int
+    icf_project_byte_limit: int
+    icf_file_limit: int
+    source_byte_limit_ceiling: int
+    project_byte_limit_ceiling: int
+    icf_byte_limit_ceiling: int
+    icf_project_byte_limit_ceiling: int
+    icf_file_limit_ceiling: int
 
 
 class AnalysisConfigOverride(TypedDict, total=False):
@@ -63,6 +70,13 @@ class AnalysisConfigOverride(TypedDict, total=False):
     source_byte_limit: int
     icf_byte_limit: int
     project_byte_limit: int
+    icf_project_byte_limit: int
+    icf_file_limit: int
+    source_byte_limit_ceiling: int
+    project_byte_limit_ceiling: int
+    icf_byte_limit_ceiling: int
+    icf_project_byte_limit_ceiling: int
+    icf_file_limit_ceiling: int
 
 
 class ConfigDict(TypedDict):

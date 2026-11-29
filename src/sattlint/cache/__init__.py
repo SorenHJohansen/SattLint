@@ -803,7 +803,7 @@ _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "moduletype-usage": "2026-11-29-wave4b",
     "module-layout": "2026-11-29-wave4b",
     "picture-display-paths": "2026-11-25-stable-string-pass",
-    "icf": "2026-11-29-identity",
+    "icf": "2026-11-29-wave6-icf-budget",
     "dataflow": "2026-11-29-wave5",
     "same-cycle": "2026-11-29-wave5",
     "alarm-integrity": "2026-11-29-wave5",

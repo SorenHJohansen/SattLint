@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
+from ..config.analysis import BYTE_LIMIT_CEILINGS, byte_limit_ceilings
 from ..config.defaults import DEFAULT_CONFIG
 from ..config.types import ConfigDict
 from ..config.validation import deep_merge_dict
@@ -105,6 +106,10 @@ class SattLintProjectFile:
 
     def to_config_dict(self) -> ConfigDict:
         d = self.data
+        # Ceilings are a user-configuration bound, not a project setting. A
+        # project that declares one is ignored, so no code path that reads the
+        # project config alone can widen its own bound.
+        project_analysis = cast(dict[str, object], d.get("analysis", {}))
         cfg = cast(
             ConfigDict,
             {
@@ -115,7 +120,9 @@ class SattLintProjectFile:
                 "icf_dir": self._maybe_resolve(d["icf_dir"], key="icf_dir"),
                 "other_lib_dirs": [self._resolve(p, key=OTHER_LIB_DIRS_KEY) for p in d["other_lib_dirs"] if p.strip()],
                 "string_capacities": dict(d["string_capacities"]),
-                "analysis": deepcopy(d.get("analysis", {})),
+                "analysis": {
+                    key: deepcopy(value) for key, value in project_analysis.items() if key not in BYTE_LIMIT_CEILINGS
+                },
             },
         )
         return cfg
@@ -131,6 +138,11 @@ class SattLintProjectFile:
         if base is not None:
             base_config = deep_merge_dict(base_config, dict(base))
         merged = deep_merge_dict(base_config, cast(dict[str, object], self.to_config_dict()))
+        merged_analysis = merged.get("analysis")
+        if isinstance(merged_analysis, dict):
+            # The ceilings belong to the user configuration. Copying them over
+            # the merged table keeps a project file from raising its own bound.
+            cast(dict[str, object], merged_analysis).update(byte_limit_ceilings(base))
         return cast(ConfigDict, merged)
 
 

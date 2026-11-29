@@ -38,6 +38,13 @@ VALID_ANALYSIS_KEYS: frozenset[str] = frozenset(
         "source_byte_limit",
         "icf_byte_limit",
         "project_byte_limit",
+        "icf_project_byte_limit",
+        "icf_file_limit",
+        "source_byte_limit_ceiling",
+        "project_byte_limit_ceiling",
+        "icf_byte_limit_ceiling",
+        "icf_project_byte_limit_ceiling",
+        "icf_file_limit_ceiling",
     }
 )
 VALID_RUN_HISTORY_KEYS = frozenset({"enabled", "limit"})
@@ -447,6 +454,13 @@ def _analysis_validation_errors(analysis: ConfigObjectMap) -> list[ConfigValidat
         "source_byte_limit",
         "icf_byte_limit",
         "project_byte_limit",
+        "icf_project_byte_limit",
+        "icf_file_limit",
+        "source_byte_limit_ceiling",
+        "project_byte_limit_ceiling",
+        "icf_byte_limit_ceiling",
+        "icf_project_byte_limit_ceiling",
+        "icf_file_limit_ceiling",
     ):
         threshold = analysis.get(threshold_key)
         if threshold is None:

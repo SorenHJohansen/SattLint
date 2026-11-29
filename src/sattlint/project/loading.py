@@ -25,7 +25,14 @@ from sattlint.parser_api import (
 )
 
 from .. import cache as cache_module
-from ..config.analysis import project_byte_limit, source_byte_limit
+from ..config.analysis import (
+    project_byte_limit,
+    project_byte_limit_ceiling,
+    project_byte_limit_requested,
+    source_byte_limit,
+    source_byte_limit_ceiling,
+    source_byte_limit_requested,
+)
 from ..config.types import ConfigDict
 from ..core.debug import debug_enabled, log_load_failure
 from ..core.memory import MemoryReleaseSampler
@@ -160,6 +167,16 @@ def _source_size_snapshot(
     )
 
 
+def _limit_clause(key: str, *, requested: int, effective: int, ceiling: int) -> str:
+    """Name the limit the run uses, and both values when a ceiling lowered it."""
+    if requested > effective:
+        return (
+            f"[analysis].{key} of {effective} bytes (the configuration asks for {requested} bytes, "
+            f"above the user-config [analysis].{key}_ceiling of {ceiling} bytes)"
+        )
+    return f"[analysis].{key} of {effective} bytes"
+
+
 def _enforce_input_limits(
     cfg: ConfigDict,
     *,
@@ -186,14 +203,26 @@ def _enforce_input_limits(
     for oversized in snapshot.oversized_files:
         if oversized.unit_key != selected_key and oversized.unit_key in target_keys:
             continue
+        clause = _limit_clause(
+            "source_byte_limit",
+            requested=source_byte_limit_requested(cfg),
+            effective=source_limit,
+            ceiling=source_byte_limit_ceiling(cfg),
+        )
         raise ValueError(
-            f"Source file {oversized.path} is {oversized.size} bytes, above "
-            f"[analysis].source_byte_limit of {source_limit} bytes. Raise the limit or exclude the file."
+            f"Source file {oversized.path} is {oversized.size} bytes, above {clause}. "
+            "Raise the limit or exclude the file."
         )
     if snapshot.total_bytes > project_limit:
+        clause = _limit_clause(
+            "project_byte_limit",
+            requested=project_byte_limit_requested(cfg),
+            effective=project_limit,
+            ceiling=project_byte_limit_ceiling(cfg),
+        )
         raise ValueError(
             f"Project source total is {snapshot.total_bytes} bytes across {snapshot.file_count} files, above "
-            f"[analysis].project_byte_limit of {project_limit} bytes. Raise the limit or exclude source files."
+            f"{clause}. Raise the limit or exclude source files."
         )
 
 

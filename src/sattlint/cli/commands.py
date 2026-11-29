@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 from ..__version__ import __version__
 from ..application.findings import format_source_location, kind_human_label
+from ..config.analysis import limit_override_notices
 from ..config.string_capacities import STRING_CAPACITY_KEYS
 from ..config.types import ConfigDict
 from ..config.validation import validate_loaded_config
@@ -542,7 +543,7 @@ def command_project_check(args: argparse.Namespace) -> int:
     validation = validate_loaded_config(check_cfg)
     scan = scan_project_targets(cfg)
     errors = [f"{error.key_path}: {error.message}" for error in validation.errors] + list(scan.errors)
-    warnings = [*project.warnings, *scan.warnings]
+    warnings = [*project.warnings, *scan.warnings, *limit_override_notices(cfg)]
     payload: ProjectCheckPayload = {
         "schema_version": SCHEMA_VERSION,
         "command": "project check",

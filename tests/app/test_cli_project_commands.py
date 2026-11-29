@@ -315,6 +315,27 @@ def test_project_check_accepts_a_valid_project(
     assert "Result:  ok" in capsys.readouterr().out
 
 
+def test_project_check_reports_a_limit_above_the_user_ceiling(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_program(tmp_path / "programs", "Demo")
+    project = _write_project(tmp_path, ["Demo"])
+    with project.open("a", encoding="utf-8") as handle:
+        handle.write("\n[analysis]\nsource_byte_limit = 2000000000\n")
+
+    code = run_cli(["project", "check", "--format", "json"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    notices = [warning for warning in payload["warnings"] if "source_byte_limit_ceiling" in warning]
+    assert len(notices) == 1
+    assert "2000000000" in notices[0]
+    assert "67108864" in notices[0]
+
+
 def test_project_check_requires_icf_dir_when_the_analyzer_is_selected(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
