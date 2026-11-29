@@ -267,46 +267,6 @@ class ASTCache:
             ast_manifest_entries=removed_manifests,
         )
 
-    def prune_stale_entries(self) -> cache_module.CachePruneResult:
-        removed_payloads = 0
-        removed_manifests = 0
-        payload_stems: set[str] = set()
-
-        for payload_path in self.cache_dir.glob("*.pickle"):
-            payload_stems.add(payload_path.stem)
-            manifest_path = self._manifest_path(payload_path.stem)
-            payload = cache_module._load_pickle_payload(payload_path)
-            payload_map = cache_module._as_mapping(payload)
-            manifest = (
-                cache_module._load_manifest_payload(manifest_path, cache_key=payload_path.stem)
-                if manifest_path.exists()
-                else None
-            )
-            payload_valid = payload_map is not None and payload_map.get("version") == cache_module.CACHE_VERSION
-            manifest_valid = manifest is not None
-
-            if payload_valid and manifest_valid:
-                continue
-
-            if cache_module._remove_file(payload_path):
-                removed_payloads += 1
-            if manifest_path.exists() and cache_module._remove_file(manifest_path):
-                removed_manifests += 1
-
-        for manifest_path in self.cache_dir.glob("*.manifest.json"):
-            if manifest_path.name[: -len(".manifest.json")] in payload_stems:
-                continue
-            if cache_module._remove_file(manifest_path):
-                removed_manifests += 1
-
-        for temp_path in self.cache_dir.glob("*.tmp"):
-            cache_module._remove_file(temp_path)
-
-        return cache_module.CachePruneResult(
-            ast_payload_entries=removed_payloads,
-            ast_manifest_entries=removed_manifests,
-        )
-
     def prune_over_budget_entries(self, *, now: float | None = None) -> cache_module.CachePruneResult:
         """Drop the least recently used entries once the family exceeds its budget."""
         payload_paths = sorted(self.cache_dir.glob("*.pickle"))
@@ -495,38 +455,6 @@ class AnalysisReportCache:
     def clear(self, key: str) -> None:
         cache_module._remove_file(self._path(key))
         cache_module._remove_file(self._manifest_path(key))
-
-    def clear_all(self) -> int:
-        removed = 0
-        for path in self.cache_dir.glob("*.pickle"):
-            try:
-                path.unlink()
-            except OSError:
-                continue
-            removed += 1
-        for manifest_path in self.cache_dir.glob("*.manifest.json"):
-            cache_module._remove_file(manifest_path)
-        return removed
-
-    def prune_stale_entries(self) -> int:
-        removed = 0
-        payload_stems: set[str] = set()
-        for path in self.cache_dir.glob("*.pickle"):
-            payload_stems.add(path.stem)
-            manifest_path = self._manifest_path(path.stem)
-            payload = cache_module._load_pickle_payload(path)
-            if self.validate(payload, fast=True) and cache_module._manifest_has_expected_shape(manifest_path):
-                continue
-            if cache_module._remove_file(path):
-                removed += 1
-            cache_module._remove_file(manifest_path)
-        for manifest_path in self.cache_dir.glob("*.manifest.json"):
-            if manifest_path.name[: -len(".manifest.json")] in payload_stems:
-                continue
-            cache_module._remove_file(manifest_path)
-        for temp_path in self.cache_dir.glob("*.tmp"):
-            cache_module._remove_file(temp_path)
-        return removed
 
     def drain_startup_pruned_entries(self) -> int:
         removed = self._startup_pruned_entries

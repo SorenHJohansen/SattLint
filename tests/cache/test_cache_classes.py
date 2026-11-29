@@ -150,18 +150,6 @@ def test_ast_cache_prune_orphan_artifacts(tmp_path: Path) -> None:
     assert empty.ast_manifest_entries == 0
 
 
-def test_ast_cache_prune_stale_entries_validates_payloads(tmp_path: Path) -> None:
-    source = tmp_path / "mod.sl"
-    source.write_text("x := 1;")
-    cache = ASTCache(tmp_path / "caches")
-    cache.save("key", project={"proj": True}, files=[source])
-    assert cache.prune_stale_entries().ast_payload_entries == 0
-    (tmp_path / "caches" / "bad.pickle").write_text("junk")
-    result = cache.prune_stale_entries()
-    assert result.ast_payload_entries == 1
-    assert cache.has_cache_artifact("key") is True
-
-
 def test_ast_cache_drain_startup_prune_result(tmp_path: Path) -> None:
     cache = ASTCache(tmp_path / "caches")
     result = cache.drain_startup_prune_result()
@@ -189,23 +177,9 @@ def test_analysis_report_cache_save_failure_and_clear(tmp_path: Path) -> None:
     source = tmp_path / "mod.sl"
     source.write_text("x := 1;")
     cache.save("key", report={"report": True}, files=[source])
-    cache.save("key2", report={"report": True}, files=[source])
-    assert cache.clear_all() == 2
     cache.save("key3", report={"report": True}, files=[source])
     cache.clear("key3")
     assert cache.load("key3") is None
-
-
-def test_analysis_report_cache_prune_and_drain(tmp_path: Path) -> None:
-    source = tmp_path / "mod.sl"
-    source.write_text("x := 1;")
-    cache = AnalysisReportCache(tmp_path / "caches")
-    cache.save("key", report={"report": True}, files=[source])
-    assert cache.prune_stale_entries() == 0
-    for path in cache.cache_dir.glob("*.pickle"):
-        path.write_text("junk")
-    assert cache.prune_stale_entries() == 1
-    assert cache.drain_startup_pruned_entries() >= 0
 
 
 def test_analysis_report_cache_key_tracks_analyzer_settings() -> None:

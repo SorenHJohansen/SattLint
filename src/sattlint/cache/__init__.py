@@ -26,7 +26,6 @@ from .manager import (
     build_analysis_report_cache,
     build_ast_cache,
     get_cache_manager,
-    prune_cache_dir,
 )
 
 __all__ = [
@@ -49,7 +48,6 @@ __all__ = [
     "get_cache_dir_or_none",
     "get_cache_manager",
     "payloads_over_budget",
-    "prune_cache_dir",
     "snapshot_manifest",
 ]
 
@@ -172,13 +170,6 @@ class CachePruneResult:
     @property
     def removed_entries(self) -> int:
         return self.ast_payload_entries + self.ast_manifest_entries + self.analysis_report_entries
-
-    def combine(self, other: CachePruneResult) -> CachePruneResult:
-        return CachePruneResult(
-            ast_payload_entries=self.ast_payload_entries + other.ast_payload_entries,
-            ast_manifest_entries=self.ast_manifest_entries + other.ast_manifest_entries,
-            analysis_report_entries=self.analysis_report_entries + other.analysis_report_entries,
-        )
 
 
 def _as_mapping(value: object) -> Mapping[str, object] | None:
@@ -311,15 +302,6 @@ def payloads_over_budget(payloads: Sequence[Path], now: float) -> list[Path]:
         over_budget.append(path)
         total -= size
     return over_budget
-
-
-def _matches_stat_snapshot(path: Path, *, mtime_ns: object, size: object) -> bool:
-    if not isinstance(mtime_ns, int) or not isinstance(size, int):
-        return False
-    stat_result = _safe_stat(path)
-    if stat_result is None:
-        return False
-    return stat_result.st_mtime_ns == mtime_ns and stat_result.st_size == size
 
 
 def _source_digest(path: Path) -> str | None:

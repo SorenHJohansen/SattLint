@@ -38,48 +38,6 @@ class CacheManager:
             self._analysis_report_cache = self._analysis_report_cache_cls(self.cache_dir)
         return self._analysis_report_cache
 
-    def prune_stale_entries(self) -> cache_module.CachePruneResult:
-        result = cache_module.CachePruneResult()
-        ast_cache = self.ast_cache
-        analysis_report_cache = self.analysis_report_cache
-        result = result.combine(ast_cache.drain_startup_prune_result().combine(ast_cache.prune_stale_entries()))
-        result = result.combine(ast_cache.prune_over_budget_entries())
-        result = result.combine(
-            cache_module.CachePruneResult(
-                analysis_report_entries=analysis_report_cache.drain_startup_pruned_entries()
-                + analysis_report_cache.prune_stale_entries()
-            )
-        )
-        return result
-
-    def clear_all(self) -> cache_module.CachePruneResult:
-        result = cache_module.CachePruneResult()
-
-        ast_payload_entries = 0
-        ast_manifest_entries = 0
-        ast_cache_dir = self.ast_cache.cache_dir
-        for path in ast_cache_dir.glob("*.pickle"):
-            if cache_module._remove_file(path):
-                ast_payload_entries += 1
-        for path in ast_cache_dir.glob("*.tmp"):
-            cache_module._remove_file(path)
-        for path in ast_cache_dir.glob("*.manifest.json"):
-            if cache_module._remove_file(path):
-                ast_manifest_entries += 1
-        result = result.combine(
-            cache_module.CachePruneResult(
-                ast_payload_entries=ast_payload_entries,
-                ast_manifest_entries=ast_manifest_entries,
-            )
-        )
-        self._ast_cache = self._ast_cache_cls(self.cache_dir)
-
-        analysis_report_entries = self.analysis_report_cache.clear_all()
-        result = result.combine(cache_module.CachePruneResult(analysis_report_entries=analysis_report_entries))
-        self._analysis_report_cache = self._analysis_report_cache_cls(self.cache_dir)
-
-        return result
-
 
 # The manager memo is a small process cache, not a permanent registry: a
 # caller that asks for many cache roots must not grow it without bound.
@@ -154,7 +112,3 @@ def build_analysis_report_cache(
         ).analysis_report_cache
     except OSError:
         return None
-
-
-def prune_cache_dir(cache_dir: Path | None = None) -> cache_module.CachePruneResult:
-    return get_cache_manager(cache_dir).prune_stale_entries()

@@ -54,63 +54,63 @@ def _is_wiring(path: Path) -> bool:
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
         "2026-11-29-wave5",
-        "9e02e3ab0bdd190f133b700a76098361e074972dc83e954289e420b46e624a25",
+        "941cc5ad4704a943521e464c72f892f9240d4276f26544bc8c9cf81da7ff7ce8",
     ),
     "comment-code": (
         "2026-11-29-wave4b",
-        "b07a1fda05126497b82a15d493019df485c8507788cf52de096e5c84322c168b",
+        "4b18147b5e2a52d864eac05f57dca84b8f24f096ba90b3fcf04e1e872aef95cd",
     ),
     "cyclomatic-complexity": (
         "2026-11-29-wave4b",
-        "0b412b0a4f768760b0d9610f73b478f557cabc66f96a4b7b5cd2109e03999065",
+        "bd68e4c61e1b1a15864cfbe1309f72aec239cdd334fad324304a50fdad38b612",
     ),
     "dataflow": (
         "2026-11-29-wave5",
-        "5d7b8a666da74640aed867ce0d792301235c93e986cf79dd6311f5095996adb9",
+        "c82eaa1bf090967fef608b143a7accf666b1d6ee232241445d6df4edf34d3f13",
     ),
     "datatype-fields": (
         "2026-11-29-wave4b",
-        "bbd9353da0e713990a95600c279f6a22d80a9b77b75bd9d3d1acb4be4b5d8db8",
+        "a9061aee0c94a44955195682b4430b48a727db50881e456a1eb464060829173b",
     ),
     "icf": (
         "2026-11-29-wave6-icf-budget",
-        "02edfc97c3890e0b815d7d48eb1e56775c09f4baa95e09a8b1f6733a765ec6bb",
+        "33b82eb459aa1c880743b959a8006cfdac621ecd97a8d006515a92ec34caec23",
     ),
     "library-contracts": (
         "2026-11-29-identity",
-        "27d586115e4ce87a08ed301c7155f49bb103600c21913a592b7fe8a8b32db2a8",
+        "95f9e5901277f9cbde3c0398a829e47491e82ae049b504eb1ac72cad6b2be0b3",
     ),
     "module-layout": (
         "2026-11-29-wave4b",
-        "84a36837f0c99fb305ed7df505cced3d07977b3c4e9bc210fba1345f4ecf1e1c",
+        "5fa05766c61664b98d5493e006616600c40b2eaf54cba93850158911e65d99d3",
     ),
     "moduletype-usage": (
         "2026-11-29-wave4b",
-        "e649ccbc7d6cd5628c118a71f965932bc5bf0296e7c6065713f4140e79ef7944",
+        "4cf83a5535606e21e976af7d8bcbf72112561fcc4817c331681356bdd432b04e",
     ),
     "picture-display-paths": (
         "2026-11-25-stable-string-pass",
-        "63d3303efdb5537b7bb180670690bf69b44d59a9863e39d27faff9b5520451a2",
+        "9b4d396a8c9da6b718f13ca1f643ec75f1f336a1ce0d252e0c2971ec0b97ba1c",
     ),
     "same-cycle": (
         "2026-11-29-wave5",
-        "eb40202f69ff79f4d33b86ab04bee6998debf3ead4165f4947aa34b54003b419",
+        "823403d752ad79baef82063147d372c32516c296ecf44db136c3f1a60d7d1a92",
     ),
     "sfc": (
         "2026-11-29-wave4b",
-        "8f88482a90d487b1fd9f7ae8954a878b07c6ab7857ba8b4cc7ef93ee9903957c",
+        "9bf4be9b6edc1edf8dd1ac728dabad33bde8d884fe66b4259b5ae29e4be8cc32",
     ),
     "string-capacity": (
         "2026-11-29-wave4b",
-        "a3658506cece5557edad45e209c61eb99c9abfa0c9a93e7ff99ec456fc9cf3e7",
+        "17cbd71edb4319459a5fc71b002e04d7626a542b596019979a7a42ad7fe0238a",
     ),
     "string-style": (
         "2026-11-29-wave4b",
-        "a3658506cece5557edad45e209c61eb99c9abfa0c9a93e7ff99ec456fc9cf3e7",
+        "17cbd71edb4319459a5fc71b002e04d7626a542b596019979a7a42ad7fe0238a",
     ),
     "variables": (
         "2026-11-29-latch-frontier",
-        "4998ddb4bfd5088a6f8d5e7a5f84150737f85bed8720cc00dc88469657e63d85",
+        "0b4dd2c2024b54bcad16d010634aabf2f885ddc751ede79d4dfcdd6b636a3345",
     ),
 }
 
