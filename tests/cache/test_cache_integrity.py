@@ -35,6 +35,27 @@ def _mode(path: Path) -> int:
     return stat.S_IMODE(path.stat().st_mode)
 
 
+def _posix_getuid() -> int:
+    """Return the effective user id, reached through ``getattr``.
+
+    ``os.getuid`` is absent from the Windows typeshed, so the module attribute
+    is looked up dynamically and guarded before the call.
+    """
+    getuid = getattr(os, "getuid", None)
+    if getuid is None:  # pragma: no cover - Windows has no user ids
+        pytest.skip("user ids need POSIX semantics")
+    uid: int = getuid()
+    return uid
+
+
+def _posix_chown(path: Path, uid: int) -> None:
+    """Give *path* a new owner, reached through ``getattr`` for Windows typing."""
+    chown = getattr(os, "chown", None)
+    if chown is None:  # pragma: no cover - Windows cannot change an owner
+        pytest.skip("changing a file owner needs POSIX semantics")
+    chown(path, uid, -1)
+
+
 def _source(tmp_path: Path) -> Path:
     source = tmp_path / "mod.sl"
     source.write_text("x := 1;", encoding="utf-8")
@@ -378,9 +399,9 @@ def test_a_key_owned_by_another_user_is_not_trusted(tmp_path: Path) -> None:
     key_path = cache_module._pickle_hmac_key_path()
     key_path.write_bytes(b"k" * cache_module._PICKLE_HMAC_SIZE)
     key_path.chmod(0o600)
-    other_uid = 1 if os.getuid() == 0 else 0
+    other_uid = 1 if _posix_getuid() == 0 else 0
     try:
-        os.chown(key_path, other_uid, -1)
+        _posix_chown(key_path, other_uid)
     except OSError:
         pytest.skip("changing the key owner needs a privilege this platform does not grant")
 
