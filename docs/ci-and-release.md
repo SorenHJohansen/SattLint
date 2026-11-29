@@ -71,6 +71,11 @@ also runs the harness self-check, which proves a synthetic regression fails the
 same evaluator. It does not apply an absolute wall-clock limit, so shared-runner
 variance cannot flake the gate.
 
+The same job analyzes the committed branch-heavy performance corpus and fails
+when peak RSS exceeds `--max-rss-mb` (512 MB by default). That fixture contains
+sequential branch, SFC, and record-field latch units, so a path-frontier
+regression fails the ceiling instead of only making the run slower.
+
 A separate `benchmark-budget` job runs from the nightly schedule on the
 repository's fixed self-hosted Linux x86_64 runner. It compares the medians with
 the committed baseline and fails when one grows by more than 25 percent. Refresh

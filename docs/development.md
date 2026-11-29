@@ -163,8 +163,15 @@ a saved TUI run.
 Each subprocess has a timeout (180 seconds by default), and the generated
 project is removed after a passing run. The generator pins one minimal unit
 template in `bench/unit_template.s`; project size and lines per unit come from
-the command line, so no large fixture is committed. The harness uses no
-randomness and makes no network calls.
+the command line, so the timing scenarios need no committed fixture. The
+harness uses no randomness and makes no network calls.
+
+The harness also analyzes the committed branch-heavy fixture at
+`tests/fixtures/perf_corpus/perf_corpus.slproj` and gates its peak resident set
+against `--max-rss-mb` (512 MB by default). That fixture contains sequential
+branch, SFC, and record-field latch units, so a path-frontier regression that
+once grew to gigabytes fails the ceiling. Peak RSS is sampled from
+`/proc/<pid>/status` `VmHWM`; on a platform without it the RSS gate is skipped.
 
 The harness also asserts correctness on every measured run: the target count
 and the finding counts must match the generated size. A changed or failed
@@ -173,6 +180,7 @@ target stops the benchmark before ratios are considered.
 ```bash
 uv run python -m bench.run_benchmark
 uv run python -m bench.run_benchmark --repeats 2 --json-out /tmp/benchmark.json
+uv run python -m bench.run_benchmark --max-rss-mb 256
 uv run python -m bench.run_benchmark --self-check
 ```
 

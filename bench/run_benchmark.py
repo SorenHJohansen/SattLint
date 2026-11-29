@@ -13,6 +13,10 @@ unmeasured.
 Ratios, not absolute wall-clock times, are the merge gate on shared CI
 runners. The nightly budget job runs on one fixed runner and compares absolute
 medians with a 25 percent tolerance.
+
+A separate fixture check analyzes the committed branch-heavy performance corpus
+and fails when peak RSS exceeds ``--max-rss-mb`` (512 MB by default). That
+fixture reproduces the path frontier that once grew into gigabytes.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -54,6 +59,16 @@ PERSISTED_MODES: frozenset[Mode] = frozenset({"saved", "edit"})
 BENCH_ROOT = Path(__file__).resolve().parent
 
 DEFAULT_BASELINE = BENCH_ROOT / "baseline.json"
+
+#: Committed branch-heavy project used for the peak-RSS ceiling. The fixture is
+#: small enough to run on every benchmark job, and its latching units reproduce
+#: the path frontier that once grew into gigabytes.
+FIXTURE_PROJECT = BENCH_ROOT.parent / "tests" / "fixtures" / "perf_corpus" / "perf_corpus.slproj"
+
+#: Peak RSS ceiling for the fixture. The fixed corpus peaks near 85 MB; a
+#: runaway frontier reaches gigabytes. The limit leaves room for a different
+#: Python build while still failing long before the runner starts swapping.
+DEFAULT_MAX_FIXTURE_RSS_MB = 512.0
 
 #: Merge-gate ratio limits. They are deliberately loose enough for a shared
 #: runner and tight enough to catch a caching or scaling regression.
@@ -133,6 +148,22 @@ class GateCheck:
         return self.value <= self.limit
 
 
+@dataclass(frozen=True, slots=True)
+class RssCheck:
+    """Peak resident memory for one fixture analysis against an absolute ceiling."""
+
+    peak_kb: int
+    limit_mb: float
+
+    @property
+    def peak_mb(self) -> float:
+        return self.peak_kb / 1024.0
+
+    @property
+    def passed(self) -> bool:
+        return self.peak_mb <= self.limit_mb
+
+
 def _positive_int(value: str) -> int:
     try:
         parsed = int(value)
@@ -166,6 +197,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--repeats", type=_positive_int, default=3, help="Fresh-cache repetitions per scenario.")
     parser.add_argument("--timeout", type=_positive_float, default=180.0, help="Per-run subprocess timeout in seconds.")
+    parser.add_argument(
+        "--max-rss-mb",
+        type=_positive_float,
+        default=DEFAULT_MAX_FIXTURE_RSS_MB,
+        help="Peak RSS ceiling for the committed branch-heavy fixture.",
+    )
     parser.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE, help="Baseline JSON path.")
     parser.add_argument("--update-baseline", action="store_true", help="Rewrite the baseline with this run's medians.")
     parser.add_argument(
@@ -368,6 +405,125 @@ def _run_once(
     except json.JSONDecodeError as error:
         raise BenchmarkError("analysis output was not JSON") from error
     return elapsed_ms, _mapping(payload, "analysis output")
+
+
+def _read_vm_hwm_kb(pid: int) -> int | None:
+    """Read a process's peak resident set from ``/proc``.
+
+    ``VmHWM`` is the kernel's high-water mark, so polling it gives the true
+    peak even when the largest allocation happened between two samples.
+    """
+    try:
+        with open(f"/proc/{pid}/status", encoding="ascii", errors="replace") as handle:
+            for line in handle:
+                if line.startswith("VmHWM:"):
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[1].isdigit():
+                        return int(parts[1])
+    except OSError:
+        return None
+    return None
+
+
+def _run_with_rss(
+    command: Sequence[str],
+    *,
+    cwd: Path,
+    env: Mapping[str, str],
+    timeout: float,
+) -> tuple[int | None, Mapping[str, object]]:
+    """Run one analysis, returning its peak RSS in kilobytes and JSON output.
+
+    The child writes to temporary files rather than pipes, so a large finding
+    payload cannot fill a pipe while the parent is polling the high-water mark.
+    """
+    with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+        started = time.perf_counter()
+        process = subprocess.Popen(
+            list(command),
+            cwd=cwd,
+            env=dict(env),
+            stdout=stdout_file,
+            stderr=stderr_file,
+        )
+        peak_kb = 0
+        sampled = False
+        try:
+            while process.poll() is None:
+                current = _read_vm_hwm_kb(process.pid)
+                if current is not None:
+                    sampled = True
+                    peak_kb = max(peak_kb, current)
+                if time.perf_counter() - started > timeout:
+                    process.kill()
+                    process.wait()
+                    raise BenchmarkError(f"analysis timed out after {timeout:.0f} seconds: {' '.join(command)}")
+                time.sleep(0.02)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+        stdout_file.seek(0)
+        stderr_file.seek(0)
+        stdout = stdout_file.read().decode("utf-8", "replace")
+        stderr = stderr_file.read().decode("utf-8", "replace")
+
+    if process.returncode != 0:
+        tail = "\n".join((stderr or stdout).strip().splitlines()[-8:])
+        raise BenchmarkError(f"analysis exited {process.returncode}:\n{tail}")
+    try:
+        payload = json.loads(stdout)
+    except json.JSONDecodeError as error:
+        raise BenchmarkError("analysis output was not JSON") from error
+    return (peak_kb if sampled else None), _mapping(payload, "analysis output")
+
+
+def _measure_fixture_rss(
+    work_dir: Path,
+    *,
+    timeout: float,
+    source_root: Path,
+    limit_mb: float,
+) -> RssCheck | None:
+    """Analyze the committed branch-heavy fixture and gate its peak RSS."""
+    if not FIXTURE_PROJECT.is_file():
+        raise BenchmarkError(f"the fixture project is missing: {FIXTURE_PROJECT}")
+    project = tomllib.loads(FIXTURE_PROJECT.read_text(encoding="utf-8"))
+    raw_targets = project.get("analyzed_programs_and_libraries")
+    if not isinstance(raw_targets, list) or not raw_targets:
+        raise BenchmarkError(f"the fixture project has no targets: {FIXTURE_PROJECT}")
+    target_count = len(cast(list[object], raw_targets))
+
+    env = _isolated_env(work_dir / "fixture-env", source_root)
+    command = [
+        sys.executable,
+        "-m",
+        "sattlint",
+        "analyze",
+        "--project",
+        str(FIXTURE_PROJECT),
+        "--no-save",
+        "--no-cache",
+        "--fail-on",
+        "none",
+        "--format",
+        "json",
+        "--quiet",
+    ]
+    peak_kb, document = _run_with_rss(command, cwd=FIXTURE_PROJECT.parent, env=env, timeout=timeout)
+    if document.get("command") != "analyze":
+        raise BenchmarkError(f"unexpected command in fixture output: {document.get('command')!r}")
+    summary = _mapping(document.get("summary"), "summary")
+    observed_targets = _int_field(summary, "targets", "summary")
+    if observed_targets != target_count:
+        raise BenchmarkError(f"fixture analyzed {observed_targets} targets, expected {target_count}")
+    failures = document.get("failures")
+    if isinstance(failures, list) and cast(list[object], failures):
+        raise BenchmarkError(f"fixture analysis reported {len(cast(list[object], failures))} target failures")
+    if peak_kb is None:
+        print("RSS measurement is unavailable on this platform; skipping the fixture RSS gate", file=sys.stderr)
+        return None
+    return RssCheck(peak_kb=peak_kb, limit_mb=limit_mb)
 
 
 #: Appended to one unit's body for the edit scenario. It reads and writes the
@@ -638,6 +794,7 @@ def _document(
     *,
     metadata: Mapping[str, object],
     include_samples: bool,
+    rss_check: RssCheck | None,
 ) -> dict[str, object]:
     return {
         "schema_version": 1,
@@ -655,6 +812,16 @@ def _document(
             }
             for name, check in sorted(ratios.items())
         },
+        "fixture_rss": (
+            None
+            if rss_check is None
+            else {
+                "project": FIXTURE_PROJECT.relative_to(BENCH_ROOT.parent).as_posix(),
+                "peak_kb": rss_check.peak_kb,
+                "limit_mb": rss_check.limit_mb,
+                "passed": rss_check.passed,
+            }
+        ),
         "absolute_budget": {"tolerance": ABSOLUTE_TOLERANCE},
     }
 
@@ -680,6 +847,7 @@ def _print_report(
     absolute: Sequence[GateCheck],
     baseline: Mapping[str, object] | None,
     metadata: Mapping[str, object],
+    rss_check: RssCheck | None,
     *,
     repeats: int,
 ) -> None:
@@ -712,6 +880,12 @@ def _print_report(
     for name, check in sorted(ratios.items()):
         outcome = "PASS" if check.passed else "FAIL"
         print(f"  {name:<18} {check.value:8.3f}  limit {check.limit:8.3f}  {outcome}")
+
+    if rss_check is not None:
+        outcome = "PASS" if rss_check.passed else "FAIL"
+        project = FIXTURE_PROJECT.relative_to(BENCH_ROOT.parent).as_posix()
+        print("Fixture peak RSS:")
+        print(f"  {project}  {rss_check.peak_mb:8.1f} MB  limit {rss_check.limit_mb:8.1f} MB  {outcome}")
 
     if absolute:
         print(f"Absolute budget (baseline x {1.0 + ABSOLUTE_TOLERANCE:.2f}):")
@@ -863,9 +1037,20 @@ def _run_self_check() -> int:
         changed = [name for name, content in edited_files.items() if original_files.get(name) != content]
         if changed != [f"{unit_name(0)}.s"]:
             raise BenchmarkError(f"the edit scenario must change exactly one unit, changed {sorted(changed)}")
+
+    if not FIXTURE_PROJECT.is_file():
+        raise BenchmarkError(f"the RSS fixture project is missing: {FIXTURE_PROJECT}")
+    if RssCheck(peak_kb=1024 * 1024, limit_mb=DEFAULT_MAX_FIXTURE_RSS_MB).passed:
+        raise BenchmarkError("the RSS gate must fail above its limit")
+    if not RssCheck(peak_kb=85 * 1024, limit_mb=DEFAULT_MAX_FIXTURE_RSS_MB).passed:
+        raise BenchmarkError("the RSS gate must pass below its limit")
+    if sys.platform.startswith("linux") and _read_vm_hwm_kb(os.getpid()) is None:
+        raise BenchmarkError("the harness cannot read VmHWM on this Linux host")
+
     print(
         "Self-check passed: normal ratios pass; warm, saved, size, per-line, and edit regressions fail; "
-        "both saved and unsaved modes are measured; generation and the one-unit edit are deterministic."
+        "both saved and unsaved modes are measured; the RSS gate fails above its ceiling; "
+        "generation and the one-unit edit are deterministic."
     )
     return 0
 
@@ -891,6 +1076,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "dense_line_multiplier": args.dense_line_multiplier,
             "repeats": args.repeats,
             "timeout_seconds": args.timeout,
+            "max_fixture_rss_mb": args.max_rss_mb,
         }
         baseline = _load_baseline(args.baseline)
         if args.absolute_budget and baseline is None:
@@ -906,22 +1092,46 @@ def main(argv: Sequence[str] | None = None) -> int:
             timeout=args.timeout,
             source_root=_sattlint_source_root(),
         )
+        rss_check = _measure_fixture_rss(
+            work_dir,
+            timeout=args.timeout,
+            source_root=_sattlint_source_root(),
+            limit_mb=args.max_rss_mb,
+        )
         metadata = _metadata(measurements, load_start=load_start, load_end=_load_average())
         ratios = _ratio_checks(measurements, limits)
         absolute = _absolute_checks(measurements, baseline) if args.absolute_budget and baseline is not None else []
-        passed = all(check.passed for check in ratios.values()) and all(check.passed for check in absolute)
+        passed = (
+            all(check.passed for check in ratios.values())
+            and all(check.passed for check in absolute)
+            and (rss_check is None or rss_check.passed)
+        )
 
         if args.update_baseline:
             if not passed:
-                raise BenchmarkError("refusing to write a baseline that fails the ratio gate")
+                raise BenchmarkError("refusing to write a baseline that fails a gate")
             _write_json(
                 args.baseline,
-                _document(measurements, ratios, config, metadata=metadata, include_samples=False),
+                _document(
+                    measurements,
+                    ratios,
+                    config,
+                    metadata=metadata,
+                    include_samples=False,
+                    rss_check=rss_check,
+                ),
             )
             print(f"baseline written to {args.baseline}")
 
         if args.json_out is not None:
-            result = _document(measurements, ratios, config, metadata=metadata, include_samples=True)
+            result = _document(
+                measurements,
+                ratios,
+                config,
+                metadata=metadata,
+                include_samples=True,
+                rss_check=rss_check,
+            )
             result["absolute_budget"] = {
                 "tolerance": ABSOLUTE_TOLERANCE,
                 "checks": [
@@ -932,7 +1142,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             result["passed"] = passed
             _write_json(args.json_out, result)
 
-        _print_report(measurements, ratios, absolute, baseline, metadata, repeats=args.repeats)
+        _print_report(measurements, ratios, absolute, baseline, metadata, rss_check, repeats=args.repeats)
         print("PASS" if passed else "FAIL")
         completed = True
         return 0 if passed else 1
