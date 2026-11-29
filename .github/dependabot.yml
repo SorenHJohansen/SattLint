@@ -8,9 +8,16 @@ updates:
     labels:
       - "dependencies"
     groups:
+      # Parser upgrades follow their own migration rule, so they get a
+      # single-purpose pull request instead of a bundle with other updates.
+      sattline-parser:
+        patterns:
+          - "sattline-parser"
       python-dependencies:
         patterns:
           - "*"
+        exclude-patterns:
+          - "sattline-parser"
 
   - package-ecosystem: "github-actions"
     directory: "/"
