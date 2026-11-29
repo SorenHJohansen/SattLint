@@ -1497,6 +1497,90 @@ def test_emit_ndjson_streams_each_record_before_the_next_is_produced(monkeypatch
     assert writes == ['{"record":1}\n', '{"record":2}\n']
 
 
+def test_emit_text_publishes_a_complete_document(tmp_path: Path) -> None:
+    target = tmp_path / "report.txt"
+    target.write_text("previous", encoding="utf-8")
+
+    output_module.emit_text(["first", "second"], output=target)
+
+    assert target.read_text(encoding="utf-8") == "first\nsecond\n"
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_emit_json_publishes_a_complete_document(tmp_path: Path) -> None:
+    target = tmp_path / "report.json"
+
+    output_module.emit_json({"command": "analyze", "findings": [1, 2]}, output=target)
+
+    assert json.loads(target.read_text(encoding="utf-8")) == {"command": "analyze", "findings": [1, 2]}
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_text_output_failure_leaves_the_previous_document(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "report.txt"
+    target.write_text("previous", encoding="utf-8")
+
+    def _fail_mid_write(temp_path: Path, text: str) -> None:
+        temp_path.write_text(text[:3], encoding="utf-8")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(output_module, "_write_temp_text", _fail_mid_write)
+
+    with pytest.raises(CliError) as error:
+        output_module.emit_text(["replacement"], output=target)
+
+    assert error.value.code == "output_write_failed"
+    assert target.read_text(encoding="utf-8") == "previous"
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_json_output_failure_leaves_no_partial_document(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "report.json"
+
+    def _fail_replace(_source: Path, _target: Path) -> None:
+        raise OSError("cross-device link")
+
+    monkeypatch.setattr(output_module.os, "replace", _fail_replace)
+
+    with pytest.raises(CliError) as error:
+        output_module.emit_json({"command": "analyze"}, output=target)
+
+    assert error.value.code == "output_write_failed"
+    assert not target.exists()
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_ndjson_output_failure_leaves_the_previous_document(tmp_path: Path) -> None:
+    target = tmp_path / "findings.ndjson"
+    target.write_text('{"stale":true}\n', encoding="utf-8")
+
+    def records() -> Iterator[dict[str, object]]:
+        yield {"record": 1}
+        raise OSError("disk full")
+
+    with pytest.raises(CliError) as error:
+        output_module.emit_ndjson(records(), output=target)
+
+    assert error.value.code == "output_write_failed"
+    assert target.read_text(encoding="utf-8") == '{"stale":true}\n'
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_ndjson_output_publishes_every_record(tmp_path: Path) -> None:
+    target = tmp_path / "findings.ndjson"
+
+    output_module.emit_ndjson([{"record": 1}, {"record": 2}], output=target)
+
+    assert target.read_text(encoding="utf-8") == '{"record":1}\n{"record":2}\n'
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
 def test_json_error_envelope_uses_the_document_formatting(capsys: pytest.CaptureFixture[str]) -> None:
     code = run_cli(["analyze", "--format", "json", "--bogus"])
 

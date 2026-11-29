@@ -6,11 +6,14 @@ Every JSON document carries a ``schema_version`` so agents can pin the contract.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from ..utils.terminal_text import sanitize_terminal_text
 from ._payloads import ErrorPayload
@@ -80,6 +83,33 @@ def _resolve_output_path(output: Path) -> Path:
     return output.expanduser().resolve()
 
 
+def _temporary_sibling(resolved: Path) -> Path:
+    """A unique temporary file beside the target, on the same filesystem."""
+    return resolved.with_name(f"{resolved.name}.{os.getpid()}.{uuid4().hex}.tmp")
+
+
+def _write_temp_text(temp_path: Path, text: str) -> None:
+    """Create the temporary file exclusively and write the whole document."""
+    with temp_path.open("x", encoding="utf-8", newline="") as handle:
+        handle.write(text)
+
+
+def _atomic_write_text(resolved: Path, text: str) -> None:
+    """Publish a complete document through an atomic replace.
+
+    A failure before the replace leaves the target as it was, or absent when
+    there was none, so a pipeline never reads a partial document.
+    """
+    temp_path = _temporary_sibling(resolved)
+    try:
+        _write_temp_text(temp_path, text)
+        os.replace(temp_path, resolved)
+    except OSError:
+        with contextlib.suppress(OSError):
+            temp_path.unlink()
+        raise
+
+
 def _write_text(text: str, output: Path | None) -> None:
     if output is None:
         write_stream(sys.stdout, text)
@@ -87,7 +117,7 @@ def _write_text(text: str, output: Path | None) -> None:
     try:
         resolved = _resolve_output_path(output)
         resolved.parent.mkdir(parents=True, exist_ok=True)
-        resolved.write_text(text, encoding="utf-8")
+        _atomic_write_text(resolved, text)
     except OSError as exc:
         raise CliError(
             f"Could not write {output}: {exc}",
@@ -104,7 +134,10 @@ def emit_ndjson(records: Iterable[Mapping[str, object]], *, output: Path | None 
     """Write NDJSON records as they are produced.
 
     Each record is flushed before the next one is requested from the iterator,
-    so a consumer reads partial results while the run is still feeding them.
+    so a stdout consumer reads partial results while the run is still feeding
+    them. A file target is written through a temporary sibling and replaced on
+    success, so a failure leaves the previous document, or no document, rather
+    than a truncated one.
     """
     if output is None:
         for record in records:
@@ -112,13 +145,17 @@ def emit_ndjson(records: Iterable[Mapping[str, object]], *, output: Path | None 
         return
 
     resolved = _resolve_output_path(output)
+    temp_path = _temporary_sibling(resolved)
     try:
         resolved.parent.mkdir(parents=True, exist_ok=True)
-        with resolved.open("w", encoding="utf-8") as handle:
+        with temp_path.open("x", encoding="utf-8", newline="") as handle:
             for record in records:
                 handle.write(encode_json_record(record))
                 handle.flush()
+        os.replace(temp_path, resolved)
     except OSError as exc:
+        with contextlib.suppress(OSError):
+            temp_path.unlink()
         raise CliError(
             f"Could not write {resolved}: {exc}",
             code="output_write_failed",
