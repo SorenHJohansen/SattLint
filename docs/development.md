@@ -188,10 +188,25 @@ The harness also asserts correctness on every measured run: the target count
 and the finding counts must match the generated size. A changed or failed
 target stops the benchmark before ratios are considered.
 
+A second committed fixture at
+`tests/fixtures/perf_corpus/library_targets.slproj` configures only the three
+latching library units, so it measures the library-target path on its own. The
+harness runs it once cold and once warm in a fresh HOME and XDG tree and gates
+each run against `--max-library-rss-mb` (256 MB) and `--max-library-seconds`
+(30 seconds); the call is `_run_library_fixture_check`, and both limits appear
+in the result JSON under `library_fixture`. The measured cold run peaks near
+63 MB and finishes in 1.2 to 2.1 seconds, and the warm run peaks near 45 MB and
+finishes in about 0.3 to 0.5 seconds, so the ceiling catches a target that
+starts growing towards the hundreds of megabytes while leaving room for a
+different Python build and a busy shared runner. The project file keeps the
+same analyzer set and roots as the main corpus, so its numbers are comparable
+with a full-corpus run.
+
 ```bash
 uv run python -m bench.run_benchmark
 uv run python -m bench.run_benchmark --repeats 2 --json-out /tmp/benchmark.json
 uv run python -m bench.run_benchmark --max-rss-mb 256 --max-fixture-seconds 20
+uv run python -m bench.run_benchmark --max-library-rss-mb 192 --max-library-seconds 20
 uv run python -m bench.run_benchmark --update-analyzer-budget
 uv run python -m bench.run_benchmark --self-check
 ```

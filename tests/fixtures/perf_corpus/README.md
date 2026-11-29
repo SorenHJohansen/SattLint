@@ -40,6 +40,14 @@ pipeline. The benchmark analyzes this project and gates its peak RSS, wall time,
 and each analyzer's share of analyzer time. Names are generic and the content is
 synthetic; no production or third-party source is included.
 
+`library_targets.slproj` is a second project on the same tree. It configures
+only the three latching library units, so a run measures a library target
+without the programs. The benchmark runs it cold and warm and gates each run at
+256 MB peak RSS and 30 seconds, because a library target can carry a much larger
+branch frontier than a program and its complete cost was previously unmeasured.
+The measured cold run peaks near 63 MB and finishes in about 2 seconds; the warm
+run peaks near 45 MB and finishes in about half a second.
+
 ## Measure
 
 Cold run with peak resident memory reported by `time`:
@@ -54,6 +62,17 @@ The `Maximum resident set size` line is the peak RSS in kilobytes. Drop
 `--no-cache` for a warm run in the same tree. For comparable numbers, point
 `HOME` and `XDG_CACHE_HOME` at fresh temporary directories so the user
 configuration and cache stay out of the measurement.
+
+Bare `time` is not installed everywhere. The benchmark harness reads
+`VmHWM` from `/proc/<pid>/status` and measures both project files in a fresh
+`HOME` and XDG tree, once cold and once warm:
+
+```bash
+.venv/bin/python -m bench.run_benchmark --repeats 1 --json-out /tmp/benchmark.json
+```
+
+The `fixture` and `library_fixture` sections of that JSON record the peak and
+wall time for each measured run.
 
 `--no-save` keeps the run out of run history. Use `--format json` instead of
 `--quiet` when you need the finding breakdown.

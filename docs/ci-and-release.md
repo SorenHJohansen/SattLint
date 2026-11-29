@@ -85,6 +85,11 @@ that becomes slow while the rest stay flat fails its share of
 list, the fixture project, and the budget must name the same set, so a new
 analyzer cannot silently stay outside the gate.
 
+It also analyzes the committed library-only project cold and warm, because a
+library target can carry a much larger branch frontier than any single program.
+Each run is bounded at 256 MB peak RSS and 30 seconds, which is several times
+the measured 63 MB cold peak and 2 second cold run.
+
 A separate `benchmark-budget` job runs from the nightly schedule on the
 repository's fixed self-hosted Linux x86_64 runner. It compares the medians with
 the committed baseline and fails when one grows by more than 25 percent. Refresh

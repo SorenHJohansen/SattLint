@@ -21,6 +21,12 @@ analyzer's share of total analyzer time against the checked-in
 ``bench/analyzer_budget.json``. The fixture reproduces the path frontier that
 once grew into gigabytes, and the share gate catches one analyzer that becomes
 slow while the rest stay flat.
+
+A second fixture check analyzes the committed library-only project, cold and
+warm, and gates peak RSS and wall time for each run against
+``--max-library-rss-mb`` (256 MB) and ``--max-library-seconds`` (30 seconds).
+Its three targets are library units, so it measures the target shape whose
+sequential cost was previously unmeasured.
 """
 
 from __future__ import annotations
@@ -85,6 +91,17 @@ DEFAULT_MAX_FIXTURE_RSS_MB = 512.0
 #: seconds; this catches a severe regression or a hang without flaking on a
 #: shared runner.
 DEFAULT_MAX_FIXTURE_SECONDS = 60.0
+
+#: Committed library-only project. Its three targets are the latching library
+#: units, the shape whose complete sequential cost was previously unmeasured.
+LIBRARY_FIXTURE_PROJECT = BENCH_ROOT.parent / "tests" / "fixtures" / "perf_corpus" / "library_targets.slproj"
+
+#: Peak RSS and wall-clock ceilings for the library project. The measured cold
+#: run peaks near 63 MB and finishes in about 1.4 seconds; the ceilings leave
+#: room for a different Python build and a busy shared runner while still
+#: failing long before a runaway library frontier starts swapping.
+DEFAULT_MAX_LIBRARY_RSS_MB = 256.0
+DEFAULT_MAX_LIBRARY_SECONDS = 30.0
 
 #: Per-analyzer budget file and share tolerance. A single analyzer that doubles
 #: while the rest stay flat roughly doubles its share of the total analyzer
@@ -237,6 +254,50 @@ class FixtureCheck:
         return self.rss_passed and self.time_passed and self.analyzers_passed
 
 
+@dataclass(frozen=True, slots=True)
+class LibraryRunMeasurement:
+    peak_kb: int | None
+    elapsed_ms: float
+
+
+@dataclass(frozen=True, slots=True)
+class LibraryFixtureMeasurement:
+    """One cold and one warm run of the library-only project."""
+
+    cold: LibraryRunMeasurement
+    warm: LibraryRunMeasurement
+
+    def peak_mb(self, run: LibraryRunMeasurement) -> float | None:
+        return None if run.peak_kb is None else run.peak_kb / 1024.0
+
+
+@dataclass(frozen=True, slots=True)
+class LibraryFixtureCheck:
+    """RSS and wall-clock gates for the library-only fixture, per mode."""
+
+    measurement: LibraryFixtureMeasurement
+    rss_limit_mb: float
+    time_limit_seconds: float
+
+    @property
+    def runs(self) -> tuple[LibraryRunMeasurement, ...]:
+        return (self.measurement.cold, self.measurement.warm)
+
+    @property
+    def rss_passed(self) -> bool:
+        return all(
+            peak is None or peak <= self.rss_limit_mb for peak in (self.measurement.peak_mb(run) for run in self.runs)
+        )
+
+    @property
+    def time_passed(self) -> bool:
+        return all(run.elapsed_ms <= self.time_limit_seconds * 1000.0 for run in self.runs)
+
+    @property
+    def passed(self) -> bool:
+        return self.rss_passed and self.time_passed
+
+
 def _positive_int(value: str) -> int:
     try:
         parsed = int(value)
@@ -281,6 +342,18 @@ def _build_parser() -> argparse.ArgumentParser:
         type=_positive_float,
         default=DEFAULT_MAX_FIXTURE_SECONDS,
         help="Wall-clock ceiling for the committed branch-heavy fixture.",
+    )
+    parser.add_argument(
+        "--max-library-rss-mb",
+        type=_positive_float,
+        default=DEFAULT_MAX_LIBRARY_RSS_MB,
+        help="Peak RSS ceiling for each run of the committed library-only fixture.",
+    )
+    parser.add_argument(
+        "--max-library-seconds",
+        type=_positive_float,
+        default=DEFAULT_MAX_LIBRARY_SECONDS,
+        help="Wall-clock ceiling for each run of the committed library-only fixture.",
     )
     parser.add_argument(
         "--analyzer-tolerance",
@@ -531,8 +604,8 @@ def _run_with_rss(
     cwd: Path,
     env: Mapping[str, str],
     timeout: float,
-) -> tuple[int | None, Mapping[str, object]]:
-    """Run one analysis, returning its peak RSS in kilobytes and JSON output.
+) -> tuple[int | None, float, Mapping[str, object]]:
+    """Run one analysis, returning peak RSS in kilobytes, wall time, and JSON output.
 
     The child writes to temporary files rather than pipes, so a large finding
     payload cannot fill a pipe while the parent is polling the high-water mark.
@@ -563,6 +636,7 @@ def _run_with_rss(
             if process.poll() is None:
                 process.kill()
                 process.wait()
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
         stdout_file.seek(0)
         stderr_file.seek(0)
         stdout = stdout_file.read().decode("utf-8", "replace")
@@ -575,7 +649,7 @@ def _run_with_rss(
         payload = json.loads(stdout)
     except json.JSONDecodeError as error:
         raise BenchmarkError("analysis output was not JSON") from error
-    return (peak_kb if sampled else None), _mapping(payload, "analysis output")
+    return (peak_kb if sampled else None), elapsed_ms, _mapping(payload, "analysis output")
 
 
 def _load_analyzer_budget(path: Path) -> AnalyzerBudget:
@@ -620,12 +694,17 @@ def _write_analyzer_budget(
     _write_json(path, {"schema_version": 1, "analyzers": entries})
 
 
+def _project_list(project: Path, key: str) -> tuple[str, ...]:
+    """The string entries of one project-file list, with a missing list reported."""
+    document = tomllib.loads(project.read_text(encoding="utf-8"))
+    raw_values = document.get(key)
+    if not isinstance(raw_values, list):
+        raise BenchmarkError(f"{project} has no {key} list")
+    return tuple(item for item in cast(list[object], raw_values) if isinstance(item, str))
+
+
 def _fixture_project_analyzers() -> tuple[str, ...]:
-    project = tomllib.loads(FIXTURE_PROJECT.read_text(encoding="utf-8"))
-    raw_analyzers = project.get("analyzers")
-    if not isinstance(raw_analyzers, list):
-        raise BenchmarkError(f"the fixture project has no analyzer list: {FIXTURE_PROJECT}")
-    return tuple(item for item in cast(list[object], raw_analyzers) if isinstance(item, str))
+    return _project_list(FIXTURE_PROJECT, "analyzers")
 
 
 def _check_analyzer_coverage(budget: AnalyzerBudget | None) -> None:
@@ -711,6 +790,19 @@ def _fixture_check(
     )
 
 
+def _assert_fixture_targets(document: Mapping[str, object], expected_targets: int, label: str) -> None:
+    """Fail unless the document is a complete analysis of the expected targets."""
+    if document.get("command") != "analyze":
+        raise BenchmarkError(f"unexpected command in {label} output: {document.get('command')!r}")
+    summary = _mapping(document.get("summary"), "summary")
+    observed_targets = _int_field(summary, "targets", "summary")
+    if observed_targets != expected_targets:
+        raise BenchmarkError(f"{label} analyzed {observed_targets} targets, expected {expected_targets}")
+    failures = document.get("failures")
+    if isinstance(failures, list) and cast(list[object], failures):
+        raise BenchmarkError(f"{label} analysis reported {len(cast(list[object], failures))} target failures")
+
+
 def _measure_fixture(
     work_dir: Path,
     *,
@@ -721,11 +813,9 @@ def _measure_fixture(
     """Analyze the committed branch-heavy fixture with profiling enabled."""
     if not FIXTURE_PROJECT.is_file():
         raise BenchmarkError(f"the fixture project is missing: {FIXTURE_PROJECT}")
-    project = tomllib.loads(FIXTURE_PROJECT.read_text(encoding="utf-8"))
-    raw_targets = project.get("analyzed_programs_and_libraries")
-    if not isinstance(raw_targets, list) or not raw_targets:
+    target_count = len(_project_list(FIXTURE_PROJECT, "analyzed_programs_and_libraries"))
+    if target_count == 0:
         raise BenchmarkError(f"the fixture project has no targets: {FIXTURE_PROJECT}")
-    target_count = len(cast(list[object], raw_targets))
 
     env = _isolated_env(work_dir / "fixture-env", source_root)
     env["SATTLINT_PROFILE_ANALYZERS"] = "1"
@@ -745,18 +835,8 @@ def _measure_fixture(
         "--quiet",
     ]
     hard_timeout = min(timeout, time_limit_seconds + 5.0)
-    started = time.perf_counter()
-    peak_kb, document = _run_with_rss(command, cwd=FIXTURE_PROJECT.parent, env=env, timeout=hard_timeout)
-    elapsed_ms = (time.perf_counter() - started) * 1000.0
-    if document.get("command") != "analyze":
-        raise BenchmarkError(f"unexpected command in fixture output: {document.get('command')!r}")
-    summary = _mapping(document.get("summary"), "summary")
-    observed_targets = _int_field(summary, "targets", "summary")
-    if observed_targets != target_count:
-        raise BenchmarkError(f"fixture analyzed {observed_targets} targets, expected {target_count}")
-    failures = document.get("failures")
-    if isinstance(failures, list) and cast(list[object], failures):
-        raise BenchmarkError(f"fixture analysis reported {len(cast(list[object], failures))} target failures")
+    peak_kb, elapsed_ms, document = _run_with_rss(command, cwd=FIXTURE_PROJECT.parent, env=env, timeout=hard_timeout)
+    _assert_fixture_targets(document, target_count, "the fixture")
     profile_log = Path(env["XDG_CACHE_HOME"]) / "sattlint" / "profile" / "profile.jsonl"
     analyzer_ms = _read_analyzer_totals(profile_log)
     return (
@@ -797,6 +877,61 @@ def _run_fixture_check(
         rss_limit_mb=args.max_rss_mb,
         time_limit_seconds=args.max_fixture_seconds,
         tolerance=args.analyzer_tolerance,
+    )
+
+
+def _measure_library_fixture(
+    work_dir: Path,
+    *,
+    timeout: float,
+    source_root: Path,
+) -> LibraryFixtureMeasurement:
+    """Analyze the library-only fixture once cold and once warm."""
+    if not LIBRARY_FIXTURE_PROJECT.is_file():
+        raise BenchmarkError(f"the library fixture project is missing: {LIBRARY_FIXTURE_PROJECT}")
+    target_count = len(_project_list(LIBRARY_FIXTURE_PROJECT, "analyzed_programs_and_libraries"))
+    if target_count == 0:
+        raise BenchmarkError(f"the library fixture project has no targets: {LIBRARY_FIXTURE_PROJECT}")
+
+    env = _isolated_env(work_dir / "library-env", source_root)
+    runs: dict[Mode, LibraryRunMeasurement] = {}
+    for mode in WARM_MODES:
+        peak_kb, elapsed_ms, document = _run_with_rss(
+            _analyze_command(LIBRARY_FIXTURE_PROJECT, mode),
+            cwd=LIBRARY_FIXTURE_PROJECT.parent,
+            env=env,
+            timeout=timeout,
+        )
+        _assert_fixture_targets(document, target_count, f"the library fixture {mode} run")
+        runs[mode] = LibraryRunMeasurement(peak_kb=peak_kb, elapsed_ms=elapsed_ms)
+    return LibraryFixtureMeasurement(cold=runs["cold"], warm=runs["warm"])
+
+
+def _library_fixture_check(
+    measurement: LibraryFixtureMeasurement,
+    *,
+    rss_limit_mb: float,
+    time_limit_seconds: float,
+) -> LibraryFixtureCheck:
+    return LibraryFixtureCheck(
+        measurement=measurement,
+        rss_limit_mb=rss_limit_mb,
+        time_limit_seconds=time_limit_seconds,
+    )
+
+
+def _run_library_fixture_check(
+    args: argparse.Namespace,
+    work_dir: Path,
+    *,
+    source_root: Path,
+) -> LibraryFixtureCheck:
+    """Measure the library-only fixture and evaluate its RSS and time gates."""
+    measurement = _measure_library_fixture(work_dir, timeout=args.timeout, source_root=source_root)
+    return _library_fixture_check(
+        measurement,
+        rss_limit_mb=args.max_library_rss_mb,
+        time_limit_seconds=args.max_library_seconds,
     )
 
 
@@ -1069,6 +1204,7 @@ def _document(
     metadata: Mapping[str, object],
     include_samples: bool,
     fixture_check: FixtureCheck | None,
+    library_check: LibraryFixtureCheck | None,
 ) -> dict[str, object]:
     fixture_document: dict[str, object] | None = None
     if fixture_check is not None:
@@ -1097,6 +1233,30 @@ def _document(
             },
             "passed": fixture_check.passed,
         }
+    library_document: dict[str, object] | None = None
+    if library_check is not None:
+        library_document = {
+            "project": LIBRARY_FIXTURE_PROJECT.relative_to(BENCH_ROOT.parent).as_posix(),
+            "runs": {
+                mode: {
+                    "peak_kb": run.peak_kb,
+                    "elapsed_ms": round(run.elapsed_ms, 3),
+                }
+                for mode, run in (
+                    ("cold", library_check.measurement.cold),
+                    ("warm", library_check.measurement.warm),
+                )
+            },
+            "rss": {
+                "limit_mb": library_check.rss_limit_mb,
+                "passed": library_check.rss_passed,
+            },
+            "wall_time": {
+                "limit_seconds": library_check.time_limit_seconds,
+                "passed": library_check.time_passed,
+            },
+            "passed": library_check.passed,
+        }
     return {
         "schema_version": 1,
         "config": dict(config),
@@ -1114,6 +1274,7 @@ def _document(
             for name, check in sorted(ratios.items())
         },
         "fixture": fixture_document,
+        "library_fixture": library_document,
         "absolute_budget": {"tolerance": ABSOLUTE_TOLERANCE},
     }
 
@@ -1133,6 +1294,20 @@ def _load_baseline(path: Path) -> Mapping[str, object] | None:
     return _mapping(payload, str(path))
 
 
+def _print_library_gates(check: LibraryFixtureCheck) -> None:
+    project = LIBRARY_FIXTURE_PROJECT.relative_to(BENCH_ROOT.parent).as_posix()
+    print("Library target gates:")
+    print(f"  {project}")
+    for mode, run in (("cold", check.measurement.cold), ("warm", check.measurement.warm)):
+        peak_mb = check.measurement.peak_mb(run)
+        peak = "unavailable" if peak_mb is None else f"{peak_mb:8.1f} MB"
+        print(
+            f"  {mode:<5} RSS {peak:>12}  limit {check.rss_limit_mb:8.1f} MB  "
+            f"time {run.elapsed_ms / 1000.0:8.1f} s  limit {check.time_limit_seconds:8.1f} s"
+        )
+    print(f"  result {'PASS' if check.passed else 'FAIL'}")
+
+
 def _print_report(
     measurements: Mapping[str, ScenarioMeasurement],
     ratios: Mapping[str, RatioCheck],
@@ -1140,6 +1315,7 @@ def _print_report(
     baseline: Mapping[str, object] | None,
     metadata: Mapping[str, object],
     fixture_check: FixtureCheck | None,
+    library_check: LibraryFixtureCheck | None,
     *,
     repeats: int,
 ) -> None:
@@ -1196,6 +1372,9 @@ def _print_report(
                 f"  {check.key:<24} {check.observed_ms:9.1f} ms  "
                 f"share {check.observed_ratio:7.3f}  limit {check.limit_ratio:7.3f}  {outcome}"
             )
+
+    if library_check is not None:
+        _print_library_gates(library_check)
 
     if absolute:
         print(f"Absolute budget (baseline x {1.0 + ABSOLUTE_TOLERANCE:.2f}):")
@@ -1301,6 +1480,44 @@ def _self_check_fixture_gates() -> None:
     )
     if over_time.time_passed:
         raise BenchmarkError("the fixture wall-time gate must fail above its limit")
+    if not LIBRARY_FIXTURE_PROJECT.is_file():
+        raise BenchmarkError(f"the library fixture project is missing: {LIBRARY_FIXTURE_PROJECT}")
+    if not _project_list(LIBRARY_FIXTURE_PROJECT, "analyzed_programs_and_libraries"):
+        raise BenchmarkError(f"the library fixture project has no targets: {LIBRARY_FIXTURE_PROJECT}")
+    library_limits = {
+        "rss_limit_mb": DEFAULT_MAX_LIBRARY_RSS_MB,
+        "time_limit_seconds": DEFAULT_MAX_LIBRARY_SECONDS,
+    }
+    library_over_rss = _library_fixture_check(
+        LibraryFixtureMeasurement(
+            cold=LibraryRunMeasurement(peak_kb=int(DEFAULT_MAX_LIBRARY_RSS_MB) * 1024 + 1024, elapsed_ms=1000.0),
+            warm=LibraryRunMeasurement(peak_kb=40 * 1024, elapsed_ms=300.0),
+        ),
+        **library_limits,
+    )
+    if library_over_rss.rss_passed:
+        raise BenchmarkError("the library RSS gate must fail above its limit")
+    library_over_time = _library_fixture_check(
+        LibraryFixtureMeasurement(
+            cold=LibraryRunMeasurement(
+                peak_kb=60 * 1024,
+                elapsed_ms=DEFAULT_MAX_LIBRARY_SECONDS * 1000.0 + 1.0,
+            ),
+            warm=LibraryRunMeasurement(peak_kb=40 * 1024, elapsed_ms=300.0),
+        ),
+        **library_limits,
+    )
+    if library_over_time.time_passed:
+        raise BenchmarkError("the library wall-time gate must fail above its limit")
+    library_within_limits = _library_fixture_check(
+        LibraryFixtureMeasurement(
+            cold=LibraryRunMeasurement(peak_kb=63 * 1024, elapsed_ms=1400.0),
+            warm=LibraryRunMeasurement(peak_kb=44 * 1024, elapsed_ms=340.0),
+        ),
+        **library_limits,
+    )
+    if not library_within_limits.passed:
+        raise BenchmarkError("the library gates must pass below their limits")
     if sys.platform.startswith("linux") and _read_vm_hwm_kb(os.getpid()) is None:
         raise BenchmarkError("the harness cannot read VmHWM on this Linux host")
 
@@ -1402,7 +1619,8 @@ def _run_self_check() -> int:
     print(
         "Self-check passed: normal ratios pass; warm, saved, size, per-line, and edit regressions fail; "
         "both saved and unsaved modes are measured; analyzer coverage, share, RSS, and wall-time gates fail "
-        "above their limits; generation and the one-unit edit are deterministic."
+        "above their limits; the library fixture RSS and wall-time gates behave the same way; "
+        "generation and the one-unit edit are deterministic."
     )
     return 0
 
@@ -1430,6 +1648,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "timeout_seconds": args.timeout,
             "max_fixture_rss_mb": args.max_rss_mb,
             "max_fixture_seconds": args.max_fixture_seconds,
+            "max_library_rss_mb": args.max_library_rss_mb,
+            "max_library_seconds": args.max_library_seconds,
             "analyzer_tolerance": args.analyzer_tolerance,
         }
         budget = None if args.update_analyzer_budget else _load_analyzer_budget(ANALYZER_BUDGET_PATH)
@@ -1449,6 +1669,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             source_root=_sattlint_source_root(),
         )
         fixture_check = _run_fixture_check(args, work_dir, source_root=_sattlint_source_root())
+        library_check = _run_library_fixture_check(args, work_dir, source_root=_sattlint_source_root())
         metadata = _metadata(measurements, load_start=load_start, load_end=_load_average())
         ratios = _ratio_checks(measurements, limits)
         absolute = _absolute_checks(measurements, baseline) if args.absolute_budget and baseline is not None else []
@@ -1456,6 +1677,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             all(check.passed for check in ratios.values())
             and all(check.passed for check in absolute)
             and fixture_check.passed
+            and library_check.passed
         )
 
         if args.update_baseline:
@@ -1470,6 +1692,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     metadata=metadata,
                     include_samples=False,
                     fixture_check=fixture_check,
+                    library_check=library_check,
                 ),
             )
             print(f"baseline written to {args.baseline}")
@@ -1482,6 +1705,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 metadata=metadata,
                 include_samples=True,
                 fixture_check=fixture_check,
+                library_check=library_check,
             )
             result["absolute_budget"] = {
                 "tolerance": ABSOLUTE_TOLERANCE,
@@ -1493,7 +1717,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             result["passed"] = passed
             _write_json(args.json_out, result)
 
-        _print_report(measurements, ratios, absolute, baseline, metadata, fixture_check, repeats=args.repeats)
+        _print_report(
+            measurements,
+            ratios,
+            absolute,
+            baseline,
+            metadata,
+            fixture_check,
+            library_check,
+            repeats=args.repeats,
+        )
         print("PASS" if passed else "FAIL")
         completed = True
         return 0 if passed else 1
