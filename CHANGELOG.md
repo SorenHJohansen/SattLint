@@ -224,6 +224,11 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Changed
 
+- The performance benchmark now analyzes the committed branch-heavy corpus and
+  gates peak RSS, wall time, and each analyzer's share of analyzer time. The
+  analyzer registry, the generated benchmark list, the fixture project, and
+  `bench/analyzer_budget.json` must name the same set, so a new analyzer cannot
+  stay outside the gate.
 - Analyzers now run one at a time in the parent process. The forked worker pool
   was slower in every benchmark scenario, so it and the `--jobs` option are
   removed. The declared analyzer order is preserved, with `variables` and

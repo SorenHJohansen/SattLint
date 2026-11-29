@@ -167,11 +167,22 @@ the command line, so the timing scenarios need no committed fixture. The
 harness uses no randomness and makes no network calls.
 
 The harness also analyzes the committed branch-heavy fixture at
-`tests/fixtures/perf_corpus/perf_corpus.slproj` and gates its peak resident set
-against `--max-rss-mb` (512 MB by default). That fixture contains sequential
-branch, SFC, and record-field latch units, so a path-frontier regression that
-once grew to gigabytes fails the ceiling. Peak RSS is sampled from
-`/proc/<pid>/status` `VmHWM`; on a platform without it the RSS gate is skipped.
+`tests/fixtures/perf_corpus/perf_corpus.slproj` and gates three things:
+
+- peak RSS against `--max-rss-mb` (512 MB by default);
+- wall time against `--max-fixture-seconds` (60 seconds by default);
+- each analyzer's share of total analyzer time against
+  `bench/analyzer_budget.json`, with `--analyzer-tolerance` (1.5 by default).
+
+The fixture contains sequential branch, SFC, and record-field latch units, so a
+path-frontier regression that once grew to gigabytes fails the RSS or wall-time
+ceiling. The share gate catches one analyzer that becomes slow while the rest
+stay flat, because a single doubling roughly doubles that analyzer's share.
+Peak RSS is sampled from `/proc/<pid>/status` `VmHWM`; on a platform without it
+the RSS gate is skipped. The analyzer registry, `BENCHMARK_ANALYZERS`, the
+fixture project, and the analyzer budget must name the same set, so a new
+analyzer cannot stay outside the gate. Run `--update-analyzer-budget` after
+adding or intentionally retiming an analyzer.
 
 The harness also asserts correctness on every measured run: the target count
 and the finding counts must match the generated size. A changed or failed
@@ -180,7 +191,8 @@ target stops the benchmark before ratios are considered.
 ```bash
 uv run python -m bench.run_benchmark
 uv run python -m bench.run_benchmark --repeats 2 --json-out /tmp/benchmark.json
-uv run python -m bench.run_benchmark --max-rss-mb 256
+uv run python -m bench.run_benchmark --max-rss-mb 256 --max-fixture-seconds 20
+uv run python -m bench.run_benchmark --update-analyzer-budget
 uv run python -m bench.run_benchmark --self-check
 ```
 

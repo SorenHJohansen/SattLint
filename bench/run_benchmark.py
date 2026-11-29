@@ -15,8 +15,12 @@ runners. The nightly budget job runs on one fixed runner and compares absolute
 medians with a 25 percent tolerance.
 
 A separate fixture check analyzes the committed branch-heavy performance corpus
-and fails when peak RSS exceeds ``--max-rss-mb`` (512 MB by default). That
-fixture reproduces the path frontier that once grew into gigabytes.
+and gates three things: peak RSS against ``--max-rss-mb`` (512 MB by default),
+wall time against ``--max-fixture-seconds`` (60 seconds by default), and each
+analyzer's share of total analyzer time against the checked-in
+``bench/analyzer_budget.json``. The fixture reproduces the path frontier that
+once grew into gigabytes, and the share gate catches one analyzer that becomes
+slow while the rest stay flat.
 """
 
 from __future__ import annotations
@@ -38,9 +42,16 @@ from pathlib import Path
 from typing import Literal, cast
 
 import sattlint
+from sattlint.analyzers.registry import get_selectable_analyzer_keys
 from sattlint.parser_api import PARSER_VERSION
 
-from .generate_project import FINDINGS_PER_UNIT, GeneratedProject, generate_project, unit_name
+from .generate_project import (
+    BENCHMARK_ANALYZERS,
+    FINDINGS_PER_UNIT,
+    GeneratedProject,
+    generate_project,
+    unit_name,
+)
 
 Mode = Literal["cold", "warm", "no_cache", "saved", "edit"]
 
@@ -69,6 +80,20 @@ FIXTURE_PROJECT = BENCH_ROOT.parent / "tests" / "fixtures" / "perf_corpus" / "pe
 #: runaway frontier reaches gigabytes. The limit leaves room for a different
 #: Python build while still failing long before the runner starts swapping.
 DEFAULT_MAX_FIXTURE_RSS_MB = 512.0
+
+#: Wall-clock ceiling for the same fixture. The fixed corpus runs in about 2.5
+#: seconds; this catches a severe regression or a hang without flaking on a
+#: shared runner.
+DEFAULT_MAX_FIXTURE_SECONDS = 60.0
+
+#: Per-analyzer budget file and share tolerance. A single analyzer that doubles
+#: while the rest stay flat roughly doubles its share of the total analyzer
+#: time, so a 1.5x share limit catches it without needing a fixed-runner
+#: baseline for every analyzer.
+ANALYZER_BUDGET_PATH = BENCH_ROOT / "analyzer_budget.json"
+DEFAULT_ANALYZER_TOLERANCE = 1.5
+MIN_GATED_ANALYZER_MS = 10.0
+ANALYZER_RATIO_ALLOWANCE = 0.05
 
 #: Merge-gate ratio limits. They are deliberately loose enough for a shared
 #: runner and tight enough to catch a caching or scaling regression.
@@ -149,19 +174,67 @@ class GateCheck:
 
 
 @dataclass(frozen=True, slots=True)
-class RssCheck:
-    """Peak resident memory for one fixture analysis against an absolute ceiling."""
+class AnalyzerBudgetEntry:
+    """Baseline time share for one analyzer, independent of host speed."""
 
-    peak_kb: int
-    limit_mb: float
+    ratio: float
+    baseline_ms: float
 
-    @property
-    def peak_mb(self) -> float:
-        return self.peak_kb / 1024.0
+
+@dataclass(frozen=True, slots=True)
+class AnalyzerBudget:
+    entries: Mapping[str, AnalyzerBudgetEntry]
+
+
+@dataclass(frozen=True, slots=True)
+class AnalyzerCheck:
+    key: str
+    observed_ms: float
+    observed_ratio: float
+    baseline_ms: float
+    baseline_ratio: float
+    limit_ratio: float
 
     @property
     def passed(self) -> bool:
-        return self.peak_mb <= self.limit_mb
+        return self.observed_ms < MIN_GATED_ANALYZER_MS or self.observed_ratio <= self.limit_ratio
+
+
+@dataclass(frozen=True, slots=True)
+class FixtureMeasurement:
+    peak_kb: int | None
+    elapsed_ms: float
+    analyzer_ms: Mapping[str, float]
+
+
+@dataclass(frozen=True, slots=True)
+class FixtureCheck:
+    """RSS, wall-clock, and per-analyzer gates for the committed fixture."""
+
+    measurement: FixtureMeasurement
+    rss_limit_mb: float
+    time_limit_seconds: float
+    analyzer_checks: tuple[AnalyzerCheck, ...]
+
+    @property
+    def peak_mb(self) -> float | None:
+        return None if self.measurement.peak_kb is None else self.measurement.peak_kb / 1024.0
+
+    @property
+    def rss_passed(self) -> bool:
+        return self.peak_mb is None or self.peak_mb <= self.rss_limit_mb
+
+    @property
+    def time_passed(self) -> bool:
+        return self.measurement.elapsed_ms <= self.time_limit_seconds * 1000.0
+
+    @property
+    def analyzers_passed(self) -> bool:
+        return all(check.passed for check in self.analyzer_checks)
+
+    @property
+    def passed(self) -> bool:
+        return self.rss_passed and self.time_passed and self.analyzers_passed
 
 
 def _positive_int(value: str) -> int:
@@ -202,6 +275,23 @@ def _build_parser() -> argparse.ArgumentParser:
         type=_positive_float,
         default=DEFAULT_MAX_FIXTURE_RSS_MB,
         help="Peak RSS ceiling for the committed branch-heavy fixture.",
+    )
+    parser.add_argument(
+        "--max-fixture-seconds",
+        type=_positive_float,
+        default=DEFAULT_MAX_FIXTURE_SECONDS,
+        help="Wall-clock ceiling for the committed branch-heavy fixture.",
+    )
+    parser.add_argument(
+        "--analyzer-tolerance",
+        type=_positive_float,
+        default=DEFAULT_ANALYZER_TOLERANCE,
+        help="Allowed growth of one analyzer's share of fixture analyzer time.",
+    )
+    parser.add_argument(
+        "--update-analyzer-budget",
+        action="store_true",
+        help="Rewrite bench/analyzer_budget.json from this fixture run.",
     )
     parser.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE, help="Baseline JSON path.")
     parser.add_argument("--update-baseline", action="store_true", help="Rewrite the baseline with this run's medians.")
@@ -326,6 +416,16 @@ def _int_field(mapping: Mapping[str, object], key: str, label: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise BenchmarkError(f"{label}.{key} is not an integer")
     return value
+
+
+def _float_field(mapping: Mapping[str, object], key: str, label: str) -> float:
+    value = mapping.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise BenchmarkError(f"{label}.{key} is not a number")
+    result = float(value)
+    if result < 0.0:
+        raise BenchmarkError(f"{label}.{key} must not be negative")
+    return result
 
 
 def _string_list(mapping: Mapping[str, object], key: str, label: str) -> list[str]:
@@ -478,14 +578,147 @@ def _run_with_rss(
     return (peak_kb if sampled else None), _mapping(payload, "analysis output")
 
 
-def _measure_fixture_rss(
+def _load_analyzer_budget(path: Path) -> AnalyzerBudget:
+    if not path.is_file():
+        raise BenchmarkError(f"analyzer budget is missing: {path}")
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise BenchmarkError(f"cannot read analyzer budget {path}: {error}") from error
+    document = _mapping(payload, str(path))
+    if document.get("schema_version") != 1:
+        raise BenchmarkError(f"unsupported analyzer budget schema in {path}")
+    raw_entries = _mapping(document.get("analyzers"), "analyzer_budget.analyzers")
+    entries: dict[str, AnalyzerBudgetEntry] = {}
+    for key, raw_entry in raw_entries.items():
+        label = f"analyzer_budget.analyzers.{key}"
+        entry = _mapping(raw_entry, label)
+        entries[key] = AnalyzerBudgetEntry(
+            ratio=_float_field(entry, "ratio", label),
+            baseline_ms=_float_field(entry, "ms", label),
+        )
+    return AnalyzerBudget(entries=entries)
+
+
+def _write_analyzer_budget(
+    path: Path,
+    analyzer_ms: Mapping[str, float],
+    *,
+    known_keys: Sequence[str],
+) -> None:
+    total = sum(max(value, 0.0) for value in analyzer_ms.values())
+    if total <= 0.0:
+        raise BenchmarkError("the fixture reported no analyzer time to record")
+    entries: dict[str, object] = {}
+    for key in sorted(known_keys):
+        value = max(analyzer_ms.get(key, 0.0), 0.0)
+        other = total - value
+        entries[key] = {
+            "ratio": round(value / other, 6) if other > 0.0 else 0.0,
+            "ms": round(value, 3),
+        }
+    _write_json(path, {"schema_version": 1, "analyzers": entries})
+
+
+def _fixture_project_analyzers() -> tuple[str, ...]:
+    project = tomllib.loads(FIXTURE_PROJECT.read_text(encoding="utf-8"))
+    raw_analyzers = project.get("analyzers")
+    if not isinstance(raw_analyzers, list):
+        raise BenchmarkError(f"the fixture project has no analyzer list: {FIXTURE_PROJECT}")
+    return tuple(item for item in cast(list[object], raw_analyzers) if isinstance(item, str))
+
+
+def _check_analyzer_coverage(budget: AnalyzerBudget | None) -> None:
+    registered = set(get_selectable_analyzer_keys())
+    groups: list[tuple[str, set[str]]] = [
+        ("bench/generate_project.py BENCHMARK_ANALYZERS", set(BENCHMARK_ANALYZERS)),
+        ("the fixture project", set(_fixture_project_analyzers())),
+    ]
+    if budget is not None:
+        groups.append(("bench/analyzer_budget.json", set(budget.entries)))
+    for label, keys in groups:
+        missing = sorted(registered - keys)
+        unknown = sorted(keys - registered)
+        if missing or unknown:
+            raise BenchmarkError(
+                f"{label} does not match the analyzer registry; "
+                f"missing {missing}, unknown {unknown}. "
+                "Update the list and run --update-analyzer-budget."
+            )
+
+
+def _read_analyzer_totals(path: Path) -> dict[str, float]:
+    if not path.is_file():
+        raise BenchmarkError(f"the fixture profiling log is missing: {path}")
+    totals: dict[str, float] = {}
+    checks_events = 0
+    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            raw_event = json.loads(line)
+        except json.JSONDecodeError as error:
+            raise BenchmarkError(f"invalid profile event at {path}:{line_number}") from error
+        if not isinstance(raw_event, dict):
+            continue
+        event = cast(dict[str, object], raw_event)
+        if event.get("operation") != "checks":
+            continue
+        payload = _mapping(event.get("payload"), f"profile event {line_number}")
+        timings = _mapping(payload.get("analyzer_timings_ms"), f"profile event {line_number} analyzer timings")
+        for key, value in timings.items():
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            totals[key] = totals.get(key, 0.0) + float(value)
+        checks_events += 1
+    if checks_events == 0:
+        raise BenchmarkError(f"the fixture profile log has no checks events: {path}")
+    return totals
+
+
+def _fixture_check(
+    measurement: FixtureMeasurement,
+    budget: AnalyzerBudget,
+    *,
+    rss_limit_mb: float,
+    time_limit_seconds: float,
+    tolerance: float,
+) -> FixtureCheck:
+    total = sum(max(value, 0.0) for value in measurement.analyzer_ms.values())
+    checks: list[AnalyzerCheck] = []
+    for key in sorted(set(budget.entries) | set(measurement.analyzer_ms)):
+        observed_ms = measurement.analyzer_ms.get(key, 0.0)
+        other_ms = total - observed_ms
+        observed_ratio = observed_ms / other_ms if other_ms > 0.0 else 0.0
+        entry = budget.entries.get(key)
+        baseline_ms = 0.0 if entry is None else entry.baseline_ms
+        baseline_ratio = 0.0 if entry is None else entry.ratio
+        checks.append(
+            AnalyzerCheck(
+                key=key,
+                observed_ms=round(observed_ms, 3),
+                observed_ratio=round(observed_ratio, 6),
+                baseline_ms=baseline_ms,
+                baseline_ratio=baseline_ratio,
+                limit_ratio=round(baseline_ratio * tolerance + ANALYZER_RATIO_ALLOWANCE, 6),
+            )
+        )
+    return FixtureCheck(
+        measurement=measurement,
+        rss_limit_mb=rss_limit_mb,
+        time_limit_seconds=time_limit_seconds,
+        analyzer_checks=tuple(checks),
+    )
+
+
+def _measure_fixture(
     work_dir: Path,
     *,
     timeout: float,
+    time_limit_seconds: float,
     source_root: Path,
-    limit_mb: float,
-) -> RssCheck | None:
-    """Analyze the committed branch-heavy fixture and gate its peak RSS."""
+) -> tuple[FixtureMeasurement, Path]:
+    """Analyze the committed branch-heavy fixture with profiling enabled."""
     if not FIXTURE_PROJECT.is_file():
         raise BenchmarkError(f"the fixture project is missing: {FIXTURE_PROJECT}")
     project = tomllib.loads(FIXTURE_PROJECT.read_text(encoding="utf-8"))
@@ -495,6 +728,7 @@ def _measure_fixture_rss(
     target_count = len(cast(list[object], raw_targets))
 
     env = _isolated_env(work_dir / "fixture-env", source_root)
+    env["SATTLINT_PROFILE_ANALYZERS"] = "1"
     command = [
         sys.executable,
         "-m",
@@ -510,7 +744,10 @@ def _measure_fixture_rss(
         "json",
         "--quiet",
     ]
-    peak_kb, document = _run_with_rss(command, cwd=FIXTURE_PROJECT.parent, env=env, timeout=timeout)
+    hard_timeout = min(timeout, time_limit_seconds + 5.0)
+    started = time.perf_counter()
+    peak_kb, document = _run_with_rss(command, cwd=FIXTURE_PROJECT.parent, env=env, timeout=hard_timeout)
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
     if document.get("command") != "analyze":
         raise BenchmarkError(f"unexpected command in fixture output: {document.get('command')!r}")
     summary = _mapping(document.get("summary"), "summary")
@@ -520,10 +757,47 @@ def _measure_fixture_rss(
     failures = document.get("failures")
     if isinstance(failures, list) and cast(list[object], failures):
         raise BenchmarkError(f"fixture analysis reported {len(cast(list[object], failures))} target failures")
-    if peak_kb is None:
-        print("RSS measurement is unavailable on this platform; skipping the fixture RSS gate", file=sys.stderr)
-        return None
-    return RssCheck(peak_kb=peak_kb, limit_mb=limit_mb)
+    profile_log = Path(env["XDG_CACHE_HOME"]) / "sattlint" / "profile" / "profile.jsonl"
+    analyzer_ms = _read_analyzer_totals(profile_log)
+    return (
+        FixtureMeasurement(peak_kb=peak_kb, elapsed_ms=elapsed_ms, analyzer_ms=analyzer_ms),
+        profile_log,
+    )
+
+
+def _run_fixture_check(
+    args: argparse.Namespace,
+    work_dir: Path,
+    *,
+    source_root: Path,
+) -> FixtureCheck:
+    """Measure the fixture, optionally refresh its budget, and evaluate every gate."""
+    budget = None if args.update_analyzer_budget else _load_analyzer_budget(ANALYZER_BUDGET_PATH)
+    _check_analyzer_coverage(budget)
+    measurement, _profile_log = _measure_fixture(
+        work_dir,
+        timeout=args.timeout,
+        time_limit_seconds=args.max_fixture_seconds,
+        source_root=source_root,
+    )
+    if args.update_analyzer_budget:
+        _write_analyzer_budget(
+            ANALYZER_BUDGET_PATH,
+            measurement.analyzer_ms,
+            known_keys=get_selectable_analyzer_keys(),
+        )
+        budget = _load_analyzer_budget(ANALYZER_BUDGET_PATH)
+        _check_analyzer_coverage(budget)
+        print(f"analyzer budget written to {ANALYZER_BUDGET_PATH}")
+    if budget is None:
+        raise BenchmarkError("the analyzer budget is unavailable")
+    return _fixture_check(
+        measurement,
+        budget,
+        rss_limit_mb=args.max_rss_mb,
+        time_limit_seconds=args.max_fixture_seconds,
+        tolerance=args.analyzer_tolerance,
+    )
 
 
 #: Appended to one unit's body for the edit scenario. It reads and writes the
@@ -794,8 +1068,35 @@ def _document(
     *,
     metadata: Mapping[str, object],
     include_samples: bool,
-    rss_check: RssCheck | None,
+    fixture_check: FixtureCheck | None,
 ) -> dict[str, object]:
+    fixture_document: dict[str, object] | None = None
+    if fixture_check is not None:
+        fixture_document = {
+            "project": FIXTURE_PROJECT.relative_to(BENCH_ROOT.parent).as_posix(),
+            "rss": {
+                "peak_kb": fixture_check.measurement.peak_kb,
+                "limit_mb": fixture_check.rss_limit_mb,
+                "passed": fixture_check.rss_passed,
+            },
+            "wall_time": {
+                "elapsed_ms": round(fixture_check.measurement.elapsed_ms, 3),
+                "limit_seconds": fixture_check.time_limit_seconds,
+                "passed": fixture_check.time_passed,
+            },
+            "analyzers": {
+                check.key: {
+                    "observed_ms": check.observed_ms,
+                    "observed_ratio": check.observed_ratio,
+                    "baseline_ms": check.baseline_ms,
+                    "baseline_ratio": check.baseline_ratio,
+                    "limit_ratio": check.limit_ratio,
+                    "passed": check.passed,
+                }
+                for check in fixture_check.analyzer_checks
+            },
+            "passed": fixture_check.passed,
+        }
     return {
         "schema_version": 1,
         "config": dict(config),
@@ -812,16 +1113,7 @@ def _document(
             }
             for name, check in sorted(ratios.items())
         },
-        "fixture_rss": (
-            None
-            if rss_check is None
-            else {
-                "project": FIXTURE_PROJECT.relative_to(BENCH_ROOT.parent).as_posix(),
-                "peak_kb": rss_check.peak_kb,
-                "limit_mb": rss_check.limit_mb,
-                "passed": rss_check.passed,
-            }
-        ),
+        "fixture": fixture_document,
         "absolute_budget": {"tolerance": ABSOLUTE_TOLERANCE},
     }
 
@@ -847,7 +1139,7 @@ def _print_report(
     absolute: Sequence[GateCheck],
     baseline: Mapping[str, object] | None,
     metadata: Mapping[str, object],
-    rss_check: RssCheck | None,
+    fixture_check: FixtureCheck | None,
     *,
     repeats: int,
 ) -> None:
@@ -881,11 +1173,29 @@ def _print_report(
         outcome = "PASS" if check.passed else "FAIL"
         print(f"  {name:<18} {check.value:8.3f}  limit {check.limit:8.3f}  {outcome}")
 
-    if rss_check is not None:
-        outcome = "PASS" if rss_check.passed else "FAIL"
+    if fixture_check is not None:
         project = FIXTURE_PROJECT.relative_to(BENCH_ROOT.parent).as_posix()
-        print("Fixture peak RSS:")
-        print(f"  {project}  {rss_check.peak_mb:8.1f} MB  limit {rss_check.limit_mb:8.1f} MB  {outcome}")
+        peak = "unavailable" if fixture_check.peak_mb is None else f"{fixture_check.peak_mb:8.1f} MB"
+        print("Fixture gates:")
+        print(f"  {project}")
+        print(
+            f"  peak RSS   {peak:>12}  limit {fixture_check.rss_limit_mb:8.1f} MB  "
+            f"{'PASS' if fixture_check.rss_passed else 'FAIL'}"
+        )
+        print(
+            f"  wall time  {fixture_check.measurement.elapsed_ms / 1000.0:8.1f} s   "
+            f"limit {fixture_check.time_limit_seconds:8.1f} s   "
+            f"{'PASS' if fixture_check.time_passed else 'FAIL'}"
+        )
+        print("Analyzer time shares:")
+        for check in sorted(fixture_check.analyzer_checks, key=lambda item: (-item.observed_ms, item.key)):
+            if check.observed_ms <= 0.0:
+                continue
+            outcome = "PASS" if check.passed else "FAIL"
+            print(
+                f"  {check.key:<24} {check.observed_ms:9.1f} ms  "
+                f"share {check.observed_ratio:7.3f}  limit {check.limit_ratio:7.3f}  {outcome}"
+            )
 
     if absolute:
         print(f"Absolute budget (baseline x {1.0 + ABSOLUTE_TOLERANCE:.2f}):")
@@ -944,6 +1254,55 @@ def _self_check_commands() -> None:
             raise BenchmarkError(f"the {name} scenario must measure the unsaved warm mode")
     if by_name["edit"].modes != ("edit",):
         raise BenchmarkError("the edit scenario must measure the warm run after one unit changed")
+
+
+def _self_check_fixture_gates() -> None:
+    if not FIXTURE_PROJECT.is_file():
+        raise BenchmarkError(f"the fixture project is missing: {FIXTURE_PROJECT}")
+    budget = _load_analyzer_budget(ANALYZER_BUDGET_PATH)
+    _check_analyzer_coverage(budget)
+    if AnalyzerCheck(
+        key="sample",
+        observed_ms=100.0,
+        observed_ratio=1.0,
+        baseline_ms=10.0,
+        baseline_ratio=0.1,
+        limit_ratio=0.2,
+    ).passed:
+        raise BenchmarkError("the analyzer share gate must fail above its limit")
+    if not AnalyzerCheck(
+        key="sample",
+        observed_ms=20.0,
+        observed_ratio=0.1,
+        baseline_ms=10.0,
+        baseline_ratio=0.1,
+        limit_ratio=0.2,
+    ).passed:
+        raise BenchmarkError("the analyzer share gate must pass below its limit")
+    over_rss = _fixture_check(
+        FixtureMeasurement(peak_kb=600 * 1024, elapsed_ms=1000.0, analyzer_ms={"variables": 10.0}),
+        budget,
+        rss_limit_mb=DEFAULT_MAX_FIXTURE_RSS_MB,
+        time_limit_seconds=DEFAULT_MAX_FIXTURE_SECONDS,
+        tolerance=DEFAULT_ANALYZER_TOLERANCE,
+    )
+    if over_rss.rss_passed:
+        raise BenchmarkError("the fixture RSS gate must fail above its limit")
+    over_time = _fixture_check(
+        FixtureMeasurement(
+            peak_kb=100 * 1024,
+            elapsed_ms=DEFAULT_MAX_FIXTURE_SECONDS * 1000.0 + 1.0,
+            analyzer_ms={"variables": 10.0},
+        ),
+        budget,
+        rss_limit_mb=DEFAULT_MAX_FIXTURE_RSS_MB,
+        time_limit_seconds=DEFAULT_MAX_FIXTURE_SECONDS,
+        tolerance=DEFAULT_ANALYZER_TOLERANCE,
+    )
+    if over_time.time_passed:
+        raise BenchmarkError("the fixture wall-time gate must fail above its limit")
+    if sys.platform.startswith("linux") and _read_vm_hwm_kb(os.getpid()) is None:
+        raise BenchmarkError("the harness cannot read VmHWM on this Linux host")
 
 
 def _run_self_check() -> int:
@@ -1038,19 +1397,12 @@ def _run_self_check() -> int:
         if changed != [f"{unit_name(0)}.s"]:
             raise BenchmarkError(f"the edit scenario must change exactly one unit, changed {sorted(changed)}")
 
-    if not FIXTURE_PROJECT.is_file():
-        raise BenchmarkError(f"the RSS fixture project is missing: {FIXTURE_PROJECT}")
-    if RssCheck(peak_kb=1024 * 1024, limit_mb=DEFAULT_MAX_FIXTURE_RSS_MB).passed:
-        raise BenchmarkError("the RSS gate must fail above its limit")
-    if not RssCheck(peak_kb=85 * 1024, limit_mb=DEFAULT_MAX_FIXTURE_RSS_MB).passed:
-        raise BenchmarkError("the RSS gate must pass below its limit")
-    if sys.platform.startswith("linux") and _read_vm_hwm_kb(os.getpid()) is None:
-        raise BenchmarkError("the harness cannot read VmHWM on this Linux host")
+    _self_check_fixture_gates()
 
     print(
         "Self-check passed: normal ratios pass; warm, saved, size, per-line, and edit regressions fail; "
-        "both saved and unsaved modes are measured; the RSS gate fails above its ceiling; "
-        "generation and the one-unit edit are deterministic."
+        "both saved and unsaved modes are measured; analyzer coverage, share, RSS, and wall-time gates fail "
+        "above their limits; generation and the one-unit edit are deterministic."
     )
     return 0
 
@@ -1077,7 +1429,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             "repeats": args.repeats,
             "timeout_seconds": args.timeout,
             "max_fixture_rss_mb": args.max_rss_mb,
+            "max_fixture_seconds": args.max_fixture_seconds,
+            "analyzer_tolerance": args.analyzer_tolerance,
         }
+        budget = None if args.update_analyzer_budget else _load_analyzer_budget(ANALYZER_BUDGET_PATH)
+        _check_analyzer_coverage(budget)
         baseline = _load_baseline(args.baseline)
         if args.absolute_budget and baseline is None:
             raise BenchmarkError(f"--absolute-budget needs a baseline, but {args.baseline} does not exist")
@@ -1092,19 +1448,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             timeout=args.timeout,
             source_root=_sattlint_source_root(),
         )
-        rss_check = _measure_fixture_rss(
-            work_dir,
-            timeout=args.timeout,
-            source_root=_sattlint_source_root(),
-            limit_mb=args.max_rss_mb,
-        )
+        fixture_check = _run_fixture_check(args, work_dir, source_root=_sattlint_source_root())
         metadata = _metadata(measurements, load_start=load_start, load_end=_load_average())
         ratios = _ratio_checks(measurements, limits)
         absolute = _absolute_checks(measurements, baseline) if args.absolute_budget and baseline is not None else []
         passed = (
             all(check.passed for check in ratios.values())
             and all(check.passed for check in absolute)
-            and (rss_check is None or rss_check.passed)
+            and fixture_check.passed
         )
 
         if args.update_baseline:
@@ -1118,7 +1469,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     config,
                     metadata=metadata,
                     include_samples=False,
-                    rss_check=rss_check,
+                    fixture_check=fixture_check,
                 ),
             )
             print(f"baseline written to {args.baseline}")
@@ -1130,7 +1481,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 config,
                 metadata=metadata,
                 include_samples=True,
-                rss_check=rss_check,
+                fixture_check=fixture_check,
             )
             result["absolute_budget"] = {
                 "tolerance": ABSOLUTE_TOLERANCE,
@@ -1142,7 +1493,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             result["passed"] = passed
             _write_json(args.json_out, result)
 
-        _print_report(measurements, ratios, absolute, baseline, metadata, rss_check, repeats=args.repeats)
+        _print_report(measurements, ratios, absolute, baseline, metadata, fixture_check, repeats=args.repeats)
         print("PASS" if passed else "FAIL")
         completed = True
         return 0 if passed else 1

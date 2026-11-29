@@ -28,6 +28,7 @@ BENCHMARK_ANALYZERS: tuple[str, ...] = (
     "sfc",
     "comment-code",
     "alarm-integrity",
+    "library-contracts",
     "cyclomatic-complexity",
     "same-cycle",
     "dataflow",

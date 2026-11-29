@@ -118,6 +118,7 @@ def _iter_per_run_analyzer_results(
     cfg: ConfigDict,
     emit_line: Callable[[str], None],
     *,
+    profiler: profiling_module.ProfileRecorder | None = None,
     progress: ProgressCallback | None = None,
 ) -> Iterator[ChecksTargetResult]:
     """Yield each per-run result as soon as it finishes.
@@ -139,6 +140,14 @@ def _iter_per_run_analyzer_results(
                 )
             )
         per_run_result = run_per_run_analyzer(per_run_spec, cfg)
+        if profiler is not None:
+            profiler.emit(
+                operation="checks",
+                target_name=str(getattr(per_run_spec, "name", per_run_spec.key)),
+                duration_ms=per_run_result.duration_ms or 0.0,
+                success=per_run_result.status == "completed",
+                payload={"analyzer_timings_ms": {per_run_result.key: per_run_result.duration_ms or 0.0}},
+            )
         emit_line(f"\n=== {per_run_result.name} ({per_run_result.key}) ===")
         if per_run_result.summary:
             emit_line(per_run_result.summary)
@@ -479,6 +488,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
             per_run_analyzers,
             cfg,
             emit_line,
+            profiler=profiler,
             progress=progress,
         ):
             target_results.append(per_run_result)

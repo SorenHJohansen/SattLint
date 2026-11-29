@@ -36,8 +36,9 @@ loads them directly and asserts that the latch survives.
 
 The project file enables the same analyzer set the benchmark harness uses, so a
 run covers parsing, project loading, semantic indexing, and the analyzer
-pipeline. Names are generic and the content is synthetic; no production or
-third-party source is included.
+pipeline. The benchmark analyzes this project and gates its peak RSS, wall time,
+and each analyzer's share of analyzer time. Names are generic and the content is
+synthetic; no production or third-party source is included.
 
 ## Measure
 
