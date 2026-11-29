@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 
 from sattlint.parser_api import Variable
 
+from ..utils.casefolding import identifier_key
+
 
 def _resolve_cache_factory() -> dict[str, tuple[Variable | None, str, list[str], list[str]]]:
     return {}
@@ -21,7 +23,7 @@ def _module_path_prefix_matches(reference_segments: list[str], module_path: list
     if len(reference_segments) <= len(module_path):
         return False
     return all(
-        reference.casefold() == segment.casefold()
+        identifier_key(reference) == identifier_key(segment)
         for reference, segment in zip(reference_segments, module_path, strict=False)
     )
 
@@ -37,7 +39,7 @@ def find_nearest_declaration(
     in between. Walking the environments instead finds the declaration a
     reference actually names.
     """
-    key = base_name.casefold()
+    key = identifier_key(base_name)
     current: ScopeContext | None = context
     while current is not None:
         variable = current.env.get(key)
@@ -82,12 +84,12 @@ class ScopeContext:
         - "Dv.I.WT001.Comp_signal.value" in parent scope
           returns (Dv_variable, "I.WT001.Comp_signal.value")
         """
-        cache_key = var_ref.casefold()
+        cache_key = identifier_key(var_ref)
         cached = self._resolve_cache.get(cache_key)
         if cached is not None:
             return cached
 
-        base = var_ref.split(".", 1)[0].casefold()
+        base = identifier_key(var_ref.split(".", 1)[0])
         field_path = var_ref.split(".", 1)[1] if "." in var_ref else ""
 
         # Resolve parameter aliases first (field-aware).
@@ -119,7 +121,7 @@ class ScopeContext:
             while ancestor is not None:
                 if _module_path_prefix_matches(reference_segments, ancestor.module_path):
                     scoped_ref = ".".join(reference_segments[len(ancestor.module_path) :])
-                    if scoped_ref.casefold() != cache_key:
+                    if identifier_key(scoped_ref) != cache_key:
                         result = ancestor.resolve_variable(scoped_ref)
                         if result[0] is not None:
                             self._resolve_cache[cache_key] = result
@@ -149,7 +151,7 @@ class ScopeContext:
         if not base_name:
             return None, self.module_path, self.display_module_path
 
-        key = base_name.casefold()
+        key = identifier_key(base_name)
         var = self.env.get(key)
         if var is not None:
             return var, self.module_path, self.display_module_path

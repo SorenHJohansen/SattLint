@@ -8,6 +8,7 @@ from sattlint.parser_api import (
     SingleModule,
 )
 
+from ..utils.casefolding import identifier_key
 from . import _alias_utils as alias_utils
 from . import _moduletype_resolution as _moduletype_resolution
 from . import paths as _paths
@@ -39,17 +40,17 @@ def is_external_to_module(location_path: list[str], module_path: list[str]) -> b
 
 def find_module_by_name(bp: BasePicture, name: str) -> ModuleLookupResult | None:
     """Recursively find a module by name in the AST."""
-    name_lower = name.casefold()
+    name_key = identifier_key(name)
 
     # First check if it's a ModuleTypeDef
     for mt in bp.moduletype_defs or []:
-        if mt.name.casefold() == name_lower:
+        if identifier_key(mt.name) == name_key:
             return mt
 
     # Then search in submodules (instances)
     def search(modules: list[ResolvableModule] | None) -> ModuleLookupResult | None:
         for mod in modules or []:
-            if mod.header.name.casefold() == name_lower:
+            if identifier_key(mod.header.name) == name_key:
                 return mod
             if isinstance(mod, SingleModule | FrameModule):
                 result = search(mod.submodules)

@@ -9,12 +9,42 @@ owns.
 from __future__ import annotations
 
 from sattlint.core.origin import is_root_origin
-from sattlint.utils.casefolding import casefold_key, dedupe_unit_names, is_anytype_name, unit_equal, unit_key
+from sattlint.utils.casefolding import (
+    casefold_key,
+    dedupe_unit_names,
+    identifier_equal,
+    identifier_key,
+    is_anytype_name,
+    unit_equal,
+    unit_key,
+)
 
 
 def test_unit_key_folds_ascii_names_by_language_identity() -> None:
     assert unit_key("library") == "LIBRARY"
     assert unit_equal("Library", "library")
+
+
+def test_identifier_key_is_the_parser_identity_rule() -> None:
+    assert identifier_key("Library") == unit_key("Library") == "LIBRARY"
+    assert identifier_equal("Library", "library")
+    assert identifier_key("œ") == identifier_key("Œ")
+    assert identifier_key("Straße") == "STRAßE"
+
+
+def test_identifier_key_does_not_fold_the_pairs_unicode_casefold_merges() -> None:
+    assert casefold_key("Straße") == casefold_key("STRASSE")
+    assert identifier_key("Straße") != identifier_key("STRASSE")
+    assert not identifier_equal("Straße", "STRASSE")
+    assert casefold_key("ﬁ") == casefold_key("FI")
+    assert identifier_key("ﬁ") != identifier_key("FI")
+
+
+def test_quoted_identifiers_stay_distinct_from_bare_ones() -> None:
+    assert identifier_key('"Library"') == identifier_key('"library"')
+    assert identifier_key('"Library"') != identifier_key("Library")
+    assert identifier_key('"Straße"') == '"STRAßE"'
+    assert not identifier_equal('"Straße"', "STRASSE")
 
 
 def test_unit_key_keeps_casefold_collisions_apart() -> None:

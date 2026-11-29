@@ -8,6 +8,7 @@ from sattline_parser.models.ast_model import BasePicture, DataType, ScalarDataty
 from sattlint.parser_api import BUILTIN_RECORD_SPECS
 from sattlint.resolution import AmbiguousRecordError, TypeGraph
 from sattlint.resolution.type_graph import LeafExpansionIssue, LeafExpansionPolicy
+from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import hdr as _hdr
 
 
@@ -153,7 +154,7 @@ def test_a_library_record_shadows_the_builtin_of_the_same_name() -> None:
 
     record = graph.record(builtin_name, library="LibA")
     assert record is not None and record.library == "LibA"
-    assert set(record.fields_by_key) == {"onlyfield"}
+    assert set(record.fields_by_key) == {identifier_key("OnlyField")}
 
 
 def test_from_basepicture_uses_the_picture_library_as_root() -> None:

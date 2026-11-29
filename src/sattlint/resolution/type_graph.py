@@ -9,14 +9,12 @@ from typing import Literal
 
 from sattlint.parser_api import BUILTIN_RECORD_SPECS, BasePicture, DataType, ScalarDatatype, Variable
 
-
-def _cf(s: str) -> str:
-    return s.casefold()
+from ..utils.casefolding import identifier_key
 
 
 def _library_key(library: str | None) -> str:
-    """Casefolded library key; the empty string means "no library"."""
-    return library.casefold() if library else ""
+    """Language identity key for a library; the empty string means "no library"."""
+    return identifier_key(library) if library else ""
 
 
 def _require_datatype(value: object) -> DataType:
@@ -130,7 +128,7 @@ class TypeGraph:
         self._root_library = root_library
         records_by_name: dict[str, list[RecordDef]] = {}
         for record in records_by_key.values():
-            records_by_name.setdefault(_cf(record.name), []).append(record)
+            records_by_name.setdefault(identifier_key(record.name), []).append(record)
         self._records_by_name: dict[str, tuple[RecordDef, ...]] = {
             name: tuple(records) for name, records in records_by_name.items()
         }
@@ -147,9 +145,10 @@ class TypeGraph:
         records: dict[str, RecordDef] = {}
         for datatype_name, field_specs in BUILTIN_RECORD_SPECS.items():
             fields = {
-                _cf(field_name): FieldDef(name=field_name, datatype=datatype) for field_name, datatype in field_specs
+                identifier_key(field_name): FieldDef(name=field_name, datatype=datatype)
+                for field_name, datatype in field_specs
             }
-            records[_cf(datatype_name)] = RecordDef(name=datatype_name, fields_by_key=fields)
+            records[identifier_key(datatype_name)] = RecordDef(name=datatype_name, fields_by_key=fields)
         return records
 
     @classmethod
@@ -165,9 +164,9 @@ class TypeGraph:
             fields: dict[str, FieldDef] = {}
             for field in _datatype_fields(datatype):
                 definition = _field_definition(field)
-                fields[_cf(definition.name)] = definition
+                fields[identifier_key(definition.name)] = definition
             library = datatype.origin_lib
-            records_by_key[(_library_key(library), _cf(datatype.name))] = RecordDef(
+            records_by_key[(_library_key(library), identifier_key(datatype.name))] = RecordDef(
                 name=datatype.name,
                 fields_by_key=fields,
                 library=library,
@@ -185,7 +184,7 @@ class TypeGraph:
         return cls.from_datatypes(bp.datatype_defs or [], root_library=effective_root)
 
     def _resolve_record(self, type_name: str, library: str | None) -> RecordDef | None:
-        name_key = _cf(type_name)
+        name_key = identifier_key(type_name)
         library_key = _library_key(library)
         if library_key:
             record = self._records_by_key.get((library_key, name_key))
@@ -219,7 +218,7 @@ class TypeGraph:
         rec = self.record(record_type, library=library)
         if rec is None:
             return None
-        return rec.fields_by_key.get(_cf(field_name))
+        return rec.fields_by_key.get(identifier_key(field_name))
 
     def iter_leaf_field_paths(
         self,
@@ -276,7 +275,7 @@ class TypeGraph:
         library: str | None,
     ) -> tuple[tuple[str, ...], ...]:
         """Expand one datatype's leaf paths once and reuse them for later variables."""
-        cache_key = (_library_key(library), _cf(type_name))
+        cache_key = (_library_key(library), identifier_key(type_name))
         cached = self._leaf_paths_by_key.get(cache_key)
         if cached is not None:
             return cached
@@ -324,7 +323,7 @@ class TypeGraph:
                 yield prefix
                 continue
 
-            type_key = (_library_key(record.library), _cf(tname))
+            type_key = (_library_key(record.library), identifier_key(tname))
             if type_key in ancestors:
                 # Cycle; stop expanding.
                 policy.on_issue(LeafExpansionIssue(kind="cycle", type_name=tname))

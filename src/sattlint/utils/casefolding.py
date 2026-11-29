@@ -9,11 +9,33 @@ _ANYTYPE_KEY = UnitIdentity.of(ANYTYPE_NAME).key
 
 
 def casefold_key(value: str) -> str:
+    """Normalize prose, configuration values, and literal text for comparison.
+
+    This is Unicode case folding and not the language identity rule. Never use
+    it to match a name the parser owns (units, module types, variables, fields,
+    libraries): Unicode folding merges pairs the language keeps apart, such as
+    ``Straße`` and ``STRASSE``. Use :func:`identifier_key` for those names.
+    """
     return value.casefold()
 
 
 def casefold_equal(left: str, right: str) -> bool:
     return casefold_key(left) == casefold_key(right)
+
+
+def identifier_key(value: str) -> str:
+    """The language identity key for any SattLine identifier name.
+
+    One rule covers every name the parser owns: units, module types, modules,
+    variables, field names, libraries, and directory names that hold them. It
+    is the parser's CP1252 name-table fold, so ``Library`` and ``library``
+    match while ``Straße`` and ``STRASSE`` stay distinct.
+    """
+    return unit_key(value)
+
+
+def identifier_equal(left: str, right: str) -> bool:
+    return identifier_key(left) == identifier_key(right)
 
 
 def unit_key(name: str) -> str:

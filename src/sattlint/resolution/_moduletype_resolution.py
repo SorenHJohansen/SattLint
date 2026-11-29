@@ -13,7 +13,7 @@ from sattlint.parser_api import (
     SingleModule,
 )
 
-from ..utils.casefolding import unit_equal, unit_key
+from ..utils.casefolding import identifier_key, unit_equal, unit_key
 
 type SubmoduleNode = SingleModule | FrameModule | ModuleTypeInstance
 type ModuleNode = BasePicture | SubmoduleNode
@@ -178,7 +178,7 @@ def resolve_moduletype_def_strict(
     library_dependencies: Mapping[str, Iterable[str]] | None = None,
     source_dependencies: Mapping[str, Iterable[str]] | None = None,
 ) -> ModuleTypeDef:
-    key = moduletype_name.casefold()
+    key = identifier_key(moduletype_name)
     available_names: Callable[[], list[str]] | None
     if moduletype_index is not None:
         index = moduletype_index
@@ -191,7 +191,7 @@ def resolve_moduletype_def_strict(
 
         available_names = list_available_names
     else:
-        matches = [mt for mt in (bp.moduletype_defs or []) if mt.name.casefold() == key]
+        matches = [mt for mt in (bp.moduletype_defs or []) if identifier_key(mt.name) == key]
         available_names = None
     return select_moduletype_def_strict(
         bp,
@@ -228,7 +228,7 @@ def resolve_module_by_strict_path(  # noqa: PLR0915
         raise ValueError("Empty module path")
 
     bp_prefix = f"{bp.header.name}."
-    if raw.casefold().startswith(bp_prefix.casefold()):
+    if identifier_key(raw).startswith(identifier_key(bp_prefix)):
         raw = raw[len(bp_prefix) :].strip()
     if not raw:
         raise ValueError("Module path cannot point to BasePicture itself")
@@ -252,7 +252,7 @@ def resolve_module_by_strict_path(  # noqa: PLR0915
             if cached is not None:
                 return cached[1]
         resolved: ModuleTypeDef
-        matches = moduletype_index.get(node.moduletype_name.casefold(), []) if moduletype_index is not None else []
+        matches = moduletype_index.get(identifier_key(node.moduletype_name), []) if moduletype_index is not None else []
         if matches and moduletype_index is not None:
             index = moduletype_index
             resolved = select_moduletype_def_strict(
@@ -291,7 +291,7 @@ def resolve_module_by_strict_path(  # noqa: PLR0915
             )
 
         matches: list[ModuleNode] = [
-            module for module in candidates if module.header.name.casefold() == wanted.casefold()
+            module for module in candidates if identifier_key(module.header.name) == identifier_key(wanted)
         ]
 
         if not matches:

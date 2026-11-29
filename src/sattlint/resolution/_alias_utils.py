@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from sattlint.parser_api import Variable, VarRef
 
+from ..utils.casefolding import identifier_key
+
 
 def varname_base(var_dict_or_str: object) -> str | None:
     """Extract base variable name from a variable reference or string."""
@@ -9,7 +11,7 @@ def varname_base(var_dict_or_str: object) -> str | None:
     if full is None:
         return None
     base, _separator, _tail = full.partition(".")
-    return base.casefold()
+    return identifier_key(base)
 
 
 def varname_full(var_dict_or_str: object) -> str | None:

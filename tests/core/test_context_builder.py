@@ -18,6 +18,7 @@ from sattlint.resolution.context_builder import ContextBuilder
 from sattlint.resolution.scope import ScopeContext
 from sattlint.resolution.symbol_table import CanonicalSymbolTable
 from sattlint.resolution.type_graph import TypeGraph
+from sattlint.utils.casefolding import identifier_key
 
 
 def _hdr(name: str) -> ModuleHeader:
@@ -99,7 +100,7 @@ def test_build_for_basepicture_registers_moduleparameters() -> None:
     local, _local_field, _local_decl, _local_display = context.resolve_variable("Local")
     assert parameter is not None and parameter.name == "Input"
     assert local is not None and local.name == "Local"
-    assert context.moduleparameter_keys == {"input"}
+    assert context.moduleparameter_keys == {identifier_key("Input")}
     assert issues == []
 
 
@@ -276,7 +277,7 @@ def test_build_for_typedef_reuses_cached_template_for_equivalent_mappings() -> N
     )
     builder, issues = _builder(base_picture)
     parent_context = ScopeContext(
-        env={"outer": outer},
+        env={identifier_key("Outer"): outer},
         param_mappings={},
         module_path=["Root"],
         display_module_path=["Root<BP>"],
@@ -332,7 +333,7 @@ def test_build_for_typedef_reuses_cached_template_for_equivalent_mappings() -> N
     assert calls["count"] == 1
     assert first.env is second.env
     assert first.param_mappings is second.param_mappings
-    assert first.param_mappings["input"][0] is outer
+    assert first.param_mappings[identifier_key("Input")][0] is outer
     assert issues == []
 
 

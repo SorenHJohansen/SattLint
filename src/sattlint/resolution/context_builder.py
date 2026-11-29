@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from sattlint.parser_api import BasePicture, FrameModule, ModuleTypeInstance, SingleModule, Variable
 
 from ..models._variable_issues import VariableIssue
+from ..utils.casefolding import casefold_key, identifier_key
 from ._alias_utils import varname_base, varname_full
 from ._moduletype_resolution import resolve_moduletype_def_strict
 from .paths import decorate_segment
@@ -45,16 +46,16 @@ def build_frame_scope(
     locals_ = list(frame.localvariables or [])
     env: dict[str, Variable] = {}
     for variable in params:
-        env[variable.name.casefold()] = variable
+        env[identifier_key(variable.name)] = variable
     for variable in locals_:
-        env[variable.name.casefold()] = variable
+        env[identifier_key(variable.name)] = variable
 
     return ScopeContext(
         env=env,
         param_mappings={},
         module_path=module_path,
         display_module_path=display_module_path,
-        moduleparameter_keys=frozenset(variable.name.casefold() for variable in params),
+        moduleparameter_keys=frozenset(identifier_key(variable.name) for variable in params),
         current_library=parent_context.current_library,
         current_file=parent_context.current_file,
         parent_context=parent_context,
@@ -88,14 +89,14 @@ class ContextBuilder:
         for parameter_mapping in instance.parametermappings or []:
             signature.append(
                 (
-                    (varname_full(parameter_mapping.target) or "").casefold(),
-                    (parameter_mapping.source_type or "").casefold(),
-                    (varname_full(parameter_mapping.source) or "").casefold(),
+                    identifier_key(varname_full(parameter_mapping.target) or ""),
+                    casefold_key(parameter_mapping.source_type or ""),
+                    identifier_key(varname_full(parameter_mapping.source) or ""),
                     "1" if parameter_mapping.is_source_global else "0",
                     "1" if parameter_mapping.is_duration else "0",
                     ""
                     if parameter_mapping.source_literal is None
-                    else str(parameter_mapping.source_literal).casefold(),
+                    else casefold_key(str(parameter_mapping.source_literal)),
                 )
             )
         return tuple(signature)
@@ -107,15 +108,15 @@ class ContextBuilder:
         parent_context: ScopeContext | None,
     ) -> tuple[object, ...]:
         parent_key = (
-            () if parent_context is None else tuple(segment.casefold() for segment in parent_context.module_path)
+            () if parent_context is None else tuple(identifier_key(segment) for segment in parent_context.module_path)
         )
         return (
-            moduletype.name.casefold(),
+            identifier_key(moduletype.name),
             parent_key,
             self._typedef_mapping_signature(instance),
             None
             if parent_context is None
-            else parent_context.current_library.casefold()
+            else identifier_key(parent_context.current_library)
             if parent_context.current_library
             else None,
         )
@@ -132,7 +133,7 @@ class ContextBuilder:
             return None
 
         context = ScopeContext(
-            env={variable.name.casefold(): variable for variable in base_picture.localvariables or []},
+            env={identifier_key(variable.name): variable for variable in base_picture.localvariables or []},
             param_mappings={},
             module_path=[base_picture.header.name],
             display_module_path=[decorate_segment(base_picture.header.name, "BP")],
@@ -143,7 +144,7 @@ class ContextBuilder:
             return context.resolve_global_name(var_name)[0]
 
         raw_segments = list(instance_path)
-        if raw_segments and raw_segments[0].casefold() == base_picture.header.name.casefold():
+        if raw_segments and identifier_key(raw_segments[0]) == identifier_key(base_picture.header.name):
             raw_segments = raw_segments[1:]
 
         current_node: BasePicture | SingleModule | FrameModule | ModuleTypeDef = base_picture
@@ -155,14 +156,14 @@ class ContextBuilder:
             if isinstance(child, SingleModule):
                 context = ScopeContext(
                     env={
-                        variable.name.casefold(): variable
+                        identifier_key(variable.name): variable
                         for variable in [*list(child.moduleparameters or []), *list(child.localvariables or [])]
                     },
                     param_mappings={},
                     module_path=[*context.module_path, child.header.name],
                     display_module_path=[*context.display_module_path, decorate_segment(child.header.name, "SM")],
                     moduleparameter_keys=frozenset(
-                        variable.name.casefold() for variable in child.moduleparameters or []
+                        identifier_key(variable.name) for variable in child.moduleparameters or []
                     ),
                     current_library=context.current_library,
                     parent_context=context,
@@ -181,7 +182,7 @@ class ContextBuilder:
                 return None
             context = ScopeContext(
                 env={
-                    variable.name.casefold(): variable
+                    identifier_key(variable.name): variable
                     for variable in [*list(typedef.moduleparameters or []), *list(typedef.localvariables or [])]
                 },
                 param_mappings={},
@@ -190,7 +191,9 @@ class ContextBuilder:
                     *context.display_module_path,
                     decorate_segment(child.header.name, "MT", child.moduletype_name),
                 ],
-                moduleparameter_keys=frozenset(variable.name.casefold() for variable in typedef.moduleparameters or []),
+                moduleparameter_keys=frozenset(
+                    identifier_key(variable.name) for variable in typedef.moduleparameters or []
+                ),
                 current_library=typedef.origin_lib or context.current_library,
                 current_file=typedef.origin_file or context.current_file,
                 parent_context=context,
@@ -207,9 +210,9 @@ class ContextBuilder:
         current_library: str | None,
     ) -> SingleModule | FrameModule | ModuleTypeInstance | None:
         children = list(current_node.submodules or [])
-        wanted = segment.casefold()
+        wanted = identifier_key(segment)
         for child in children:
-            if child.header.name.casefold() == wanted:
+            if identifier_key(child.header.name) == wanted:
                 return child
         return None
 
@@ -264,19 +267,19 @@ class ContextBuilder:
         params = list(moduletype.moduleparameters or [])
         locals_ = list(moduletype.localvariables or [])
 
-        param_keys = {variable.name.casefold(): variable for variable in params}
+        param_keys = {identifier_key(variable.name): variable for variable in params}
 
         for variable in params:
-            env[variable.name.casefold()] = variable
+            env[identifier_key(variable.name)] = variable
         for variable in locals_:
-            env[variable.name.casefold()] = variable
+            env[identifier_key(variable.name)] = variable
 
         param_mappings: dict[str, tuple[Variable, str, list[str], list[str]]] = {}
         for parameter_mapping in instance.parametermappings or []:
             target_name = varname_base(parameter_mapping.target)
             if not target_name:
                 continue
-            target_key = target_name.casefold()
+            target_key = identifier_key(target_name)
 
             if target_key not in param_keys:
                 continue
@@ -319,9 +322,9 @@ class ContextBuilder:
         locals_ = list(self.bp.localvariables or [])
         env: dict[str, Variable] = {}
         for variable in params:
-            env[variable.name.casefold()] = variable
+            env[identifier_key(variable.name)] = variable
         for variable in locals_:
-            env[variable.name.casefold()] = variable
+            env[identifier_key(variable.name)] = variable
 
         module_path = [self.bp.header.name]
         display_path = [decorate_segment(self.bp.header.name, "BP")]
@@ -348,7 +351,7 @@ class ContextBuilder:
             param_mappings={},
             module_path=module_path,
             display_module_path=display_path,
-            moduleparameter_keys=frozenset(variable.name.casefold() for variable in params),
+            moduleparameter_keys=frozenset(identifier_key(variable.name) for variable in params),
             current_library=self.root_library,
             current_file=self.bp.origin_file,
             parent_context=None,
@@ -367,10 +370,10 @@ class ContextBuilder:
         params = list(mod.moduleparameters or [])
         locals_ = list(mod.localvariables or [])
 
-        param_keys = {variable.name.casefold(): variable for variable in params}
+        param_keys = {identifier_key(variable.name): variable for variable in params}
 
         for variable in params:
-            env[variable.name.casefold()] = variable
+            env[identifier_key(variable.name)] = variable
             self.symbol_table.add_variable_root(
                 module_path=module_path,
                 var=variable,
@@ -379,7 +382,7 @@ class ContextBuilder:
                 library=parent_context.current_library,
             )
         for variable in locals_:
-            env[variable.name.casefold()] = variable
+            env[identifier_key(variable.name)] = variable
             self.symbol_table.add_variable_root(
                 module_path=module_path,
                 var=variable,
@@ -394,7 +397,7 @@ class ContextBuilder:
             target_name = varname_base(parameter_mapping.target)
             if not target_name:
                 continue
-            target_key = target_name.casefold()
+            target_key = identifier_key(target_name)
 
             if target_key not in param_keys:
                 continue

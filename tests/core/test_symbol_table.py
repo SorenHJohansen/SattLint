@@ -49,4 +49,5 @@ def test_symbol_table_collects_root_and_leaf_fields_by_default() -> None:
         _record_type_graph(),
     )
 
-    assert set(table.symbols_by_key) == {("root", "rec"), ("root", "rec", "a"), ("root", "rec", "b")}
+    root = CanonicalPath(("Root", "Rec"))
+    assert set(table.symbols_by_key) == {root.key(), root.join("A").key(), root.join("B").key()}
