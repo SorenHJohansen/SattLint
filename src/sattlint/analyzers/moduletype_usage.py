@@ -147,6 +147,7 @@ def analyze_moduletype_usage(
         target_type_names=target_type_names,
     )
     consumer_units = _consumer_units(graph)
+    declared_units_by_origin = _declared_units_by_origin(graph)
 
     issues: list[Issue] = []
     for definition in definitions:
@@ -168,7 +169,7 @@ def analyze_moduletype_usage(
         # the type. A library instantiating its own type proves only that the
         # library is self-consistent; its consumers decide whether the type has
         # an audience.
-        if consumer_units.get(_declaring_unit_key(definition), set()):
+        if consumer_units.get(_declaring_unit_key(definition, declared_units_by_origin), set()):
             continue
         issues.append(_unused_type_issue(definition, uses, base_picture.header.name))
     return ModuleTypeUsageReport(base_picture.header.name, issues)
@@ -188,16 +189,40 @@ def _consumer_units(graph: ProjectGraph | None) -> dict[str, set[str]]:
     return consumers
 
 
-def _declaring_unit_key(definition: ModuleTypeDef) -> str:
+def _declared_units_by_origin(graph: ProjectGraph | None) -> dict[str, str]:
+    """Map each recorded source file name to the unit name the loader resolved.
+
+    Dependency edges name units, while a definition records the file it came
+    from. A code file whose name carries a version suffix does not share the
+    unit's spelling, so the loader's own origin record is the reliable bridge.
+    """
+    declared: dict[str, str] = {}
+    if graph is None:
+        return declared
+    for unit_name, origin in graph.root_origins.items():
+        origin_file = origin.origin_file
+        if origin_file is None:
+            continue
+        declared[unit_key(origin_file)] = unit_key(unit_name)
+    return declared
+
+
+def _declaring_unit_key(definition: ModuleTypeDef, declared_units_by_origin: dict[str, str]) -> str:
     """The dependency-edge key of the unit that declares ``definition``.
 
     Dependency sidecars name programs, while a definition records the source
-    file it came from, so the file stem is the shared identity. A definition
+    file it came from. The loader's origin record connects the two, so a
+    versioned file name still resolves to the unit that owns it. A definition
+    the graph has no record of falls back to its file stem, and a definition
     without a source file has no unit identity the edges can match.
     """
-    if definition.origin_file:
-        return unit_key(Path(definition.origin_file).stem)
-    return ""
+    if not definition.origin_file:
+        return ""
+    origin_name = Path(definition.origin_file).name
+    declared = declared_units_by_origin.get(unit_key(origin_name))
+    if declared is not None:
+        return declared
+    return unit_key(Path(origin_name).stem)
 
 
 def _declaring_unit_label(definition: ModuleTypeDef) -> str:

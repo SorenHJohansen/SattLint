@@ -76,6 +76,47 @@ def _stop_drain_instance(name: str) -> ModuleTypeInstance:
     )
 
 
+def _versioned_picture() -> BasePicture:
+    definition = ModuleTypeDef(
+        name="Equipment",
+        datecode=1,
+        origin_file="EquipmentLib_2.s",
+        origin_lib="EquipmentLib",
+    )
+    return BasePicture(
+        header=_header("EquipmentLib"),
+        moduletype_defs=[definition],
+        submodules=[_instance("LibraryInstance")],
+        origin_file="EquipmentLib_2.s",
+        origin_lib="EquipmentLib",
+    )
+
+
+def test_versioned_origin_file_resolves_to_its_declared_unit_with_a_consumer() -> None:
+    library = _versioned_picture()
+    consumer = _picture("Consumer", definitions=[], instances=[])
+    graph = ProjectGraph(
+        ast_by_name={"EquipmentLib": library, "Consumer": consumer},
+        source_dependencies={"CONSUMER": {"EQUIPMENTLIB"}},
+    )
+    graph.record_root_origin("EquipmentLib", source_path=Path("EquipmentLib_2.s"))
+
+    report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
+
+    assert report.issues == []
+
+
+def test_versioned_origin_file_without_a_consumer_still_reports_the_type() -> None:
+    library = _versioned_picture()
+    graph = ProjectGraph(ast_by_name={"EquipmentLib": library})
+    graph.record_root_origin("EquipmentLib", source_path=Path("EquipmentLib_2.s"))
+
+    report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
+
+    assert len(report.issues) == 1
+    assert "Equipment" in report.issues[0].message
+
+
 def test_same_library_duplicate_type_names_resolve_by_declaring_file() -> None:
     local_definition = ModuleTypeDef(
         name="Stop_Drain",
