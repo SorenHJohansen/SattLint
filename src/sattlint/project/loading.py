@@ -827,14 +827,12 @@ def load_project(  # noqa: PLR0915
         raise target_load_error_factory(selected_target, **error_kwargs)
 
     if collect_stage_timings:
-        graph.load_stage_timings = dict(stage_timings)
-        graph.load_stage_timings_by_program = {
-            name: dict(program_timings) for name, program_timings in stage_timings_by_program.items()
-        }
-        graph.graphics_load_timings = dict(graphics_timings)
-        graph.graphics_load_timings_by_program = {
-            name: dict(program_timings) for name, program_timings in graphics_timings_by_program.items()
-        }
+        graph.timings.record(
+            stages=stage_timings,
+            stages_by_program=stage_timings_by_program,
+            graphics=graphics_timings,
+            graphics_by_program=graphics_timings_by_program,
+        )
 
     if ast_only:
         return root_bp, graph

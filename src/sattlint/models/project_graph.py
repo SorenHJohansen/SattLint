@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, overload
+from typing import TYPE_CHECKING, cast, overload
 
 from ..parser_api import BasePicture, DataType, ModuleTypeDef
 from ..utils.casefolding import identifier_equal, unit_key
+from .load_timings import LoadTimings
 
 if TYPE_CHECKING:
     from ..graphics.picture_display_paths import PictureDisplayOccurrence, PictureDisplayPathDiagnostic
@@ -115,10 +116,6 @@ def _analysis_manifest_files_factory() -> frozenset[Path]:
     return frozenset()
 
 
-def _timings_factory() -> dict[str, float]:
-    return {}
-
-
 @dataclass(frozen=True)
 class GraphicsAttachments:
     """SattLint's graphics view of one program, kept off the parser's AST.
@@ -145,10 +142,6 @@ EMPTY_GRAPHICS_ATTACHMENTS = GraphicsAttachments()
 
 
 def _graphics_attachments_factory() -> dict[str, GraphicsAttachments]:
-    return {}
-
-
-def _timings_by_program_factory() -> dict[str, dict[str, float]]:
     return {}
 
 
@@ -223,6 +216,34 @@ def program_identity(bp: BasePicture) -> str:
     return bp.name or header_name
 
 
+#: The flat field names a graph pickled before the timings were grouped carries.
+_LOAD_TIMING_FIELDS = (
+    "load_stage_timings",
+    "load_stage_timings_by_program",
+    "graphics_load_timings",
+    "graphics_load_timings_by_program",
+)
+
+
+def _as_float_map(value: object) -> dict[str, float]:
+    """A stored timing map, ignoring entries the pickled layout cannot express."""
+    if not isinstance(value, dict):
+        return {}
+    entries = cast(dict[object, object], value)
+    return {
+        name: float(seconds)
+        for name, seconds in entries.items()
+        if isinstance(name, str) and isinstance(seconds, (int, float))
+    }
+
+
+def _as_nested_float_map(value: object) -> dict[str, dict[str, float]]:
+    if not isinstance(value, dict):
+        return {}
+    entries = cast(dict[object, object], value)
+    return {name: _as_float_map(inner) for name, inner in entries.items() if isinstance(name, str)}
+
+
 @dataclass
 class ProjectGraph:
     ast_by_name: dict[str, BasePicture] = field(default_factory=_ast_by_name_factory)
@@ -263,10 +284,8 @@ class ProjectGraph:
     source_file_libraries: dict[Path, str] = field(default_factory=_source_file_libraries_factory)
     analysis_cache_key: str | None = None
     analysis_manifest_files: frozenset[Path] = field(default_factory=_analysis_manifest_files_factory)
-    load_stage_timings: dict[str, float] = field(default_factory=_timings_factory)
-    load_stage_timings_by_program: dict[str, dict[str, float]] = field(default_factory=_timings_by_program_factory)
-    graphics_load_timings: dict[str, float] = field(default_factory=_timings_factory)
-    graphics_load_timings_by_program: dict[str, dict[str, float]] = field(default_factory=_timings_by_program_factory)
+    #: How long this load took, per stage and per program.
+    timings: LoadTimings = field(default_factory=LoadTimings)
     # Program name -> SattLint's graphics view of that program.
     graphics_attachments: dict[str, GraphicsAttachments] = field(default_factory=_graphics_attachments_factory)
     # True only when this whole graph was replayed from the project-level analysis-result cache
@@ -277,6 +296,63 @@ class ProjectGraph:
     def __post_init__(self) -> None:
         if not isinstance(self.ast_by_name, ProgramIndex):
             self.ast_by_name = ProgramIndex(self.ast_by_name)
+
+    def __setstate__(self, state: dict[str, object]) -> None:
+        """Restore a graph, including one pickled before the timings were grouped.
+
+        An AST cache entry written by an earlier release stores the timing
+        fields directly on the graph, and its cache version still matches. The
+        flat values move into :attr:`timings` instead of making an entry the
+        loader can still prove current unreadable.
+        """
+        moved = {name: state.pop(name) for name in _LOAD_TIMING_FIELDS if name in state}
+        self.__dict__.update(state)
+        if "timings" not in self.__dict__:
+            self.__dict__["timings"] = LoadTimings(
+                load_stage_timings=_as_float_map(moved.get("load_stage_timings")),
+                load_stage_timings_by_program=_as_nested_float_map(moved.get("load_stage_timings_by_program")),
+                graphics_load_timings=_as_float_map(moved.get("graphics_load_timings")),
+                graphics_load_timings_by_program=_as_nested_float_map(moved.get("graphics_load_timings_by_program")),
+            )
+
+    # Deprecated read/write views of :attr:`timings`. They keep callers that
+    # still address the flat names working for one release; new code should use
+    # ``graph.timings``.
+    @property
+    def load_stage_timings(self) -> dict[str, float]:
+        """Deprecated: use ``graph.timings.load_stage_timings``."""
+        return self.timings.load_stage_timings
+
+    @load_stage_timings.setter
+    def load_stage_timings(self, value: dict[str, float]) -> None:
+        self.timings.load_stage_timings = value
+
+    @property
+    def load_stage_timings_by_program(self) -> dict[str, dict[str, float]]:
+        """Deprecated: use ``graph.timings.load_stage_timings_by_program``."""
+        return self.timings.load_stage_timings_by_program
+
+    @load_stage_timings_by_program.setter
+    def load_stage_timings_by_program(self, value: dict[str, dict[str, float]]) -> None:
+        self.timings.load_stage_timings_by_program = value
+
+    @property
+    def graphics_load_timings(self) -> dict[str, float]:
+        """Deprecated: use ``graph.timings.graphics_load_timings``."""
+        return self.timings.graphics_load_timings
+
+    @graphics_load_timings.setter
+    def graphics_load_timings(self, value: dict[str, float]) -> None:
+        self.timings.graphics_load_timings = value
+
+    @property
+    def graphics_load_timings_by_program(self) -> dict[str, dict[str, float]]:
+        """Deprecated: use ``graph.timings.graphics_load_timings_by_program``."""
+        return self.timings.graphics_load_timings_by_program
+
+    @graphics_load_timings_by_program.setter
+    def graphics_load_timings_by_program(self, value: dict[str, dict[str, float]]) -> None:
+        self.timings.graphics_load_timings_by_program = value
 
     def program_for(self, name: str) -> BasePicture | None:
         """The parsed program addressed by ``name``, or ``None`` when absent.

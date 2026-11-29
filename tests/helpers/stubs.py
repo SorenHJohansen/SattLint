@@ -12,6 +12,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from sattlint.models.load_timings import LoadTimings
 from sattlint.utils.casefolding import unit_key
 
 
@@ -84,6 +85,20 @@ class AnalysisGraphStub:
     load_stage_timings_by_program: dict[str, dict[str, float]] = field(default_factory=_nested_float_dict)
     graphics_load_timings: dict[str, float] = field(default_factory=_float_dict)
     graphics_load_timings_by_program: dict[str, dict[str, float]] = field(default_factory=_nested_float_dict)
+
+    @property
+    def timings(self) -> LoadTimings:
+        """The flat timing fields as the value the loader records into.
+
+        The stub predates that value and keeps its fields flat, so the view
+        shares the stub's dictionaries instead of copying them.
+        """
+        return LoadTimings(
+            load_stage_timings=self.load_stage_timings,
+            load_stage_timings_by_program=self.load_stage_timings_by_program,
+            graphics_load_timings=self.graphics_load_timings,
+            graphics_load_timings_by_program=self.graphics_load_timings_by_program,
+        )
 
     def program_for(self, name: str) -> object | None:
         """The indexed program, matched the way the real graph matches it."""
