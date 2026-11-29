@@ -683,7 +683,7 @@ _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "icf": "2026-11-28-review-fixes",
     "dataflow": "2026-11-28-final-cleanup",
     "same-cycle": "2026-11-28-final-cleanup",
-    "alarm-integrity": "2026-11-28-final-cleanup",
+    "alarm-integrity": "2026-11-29-composite-tags-v2",
     "string-capacity": "2026-11-28-final-cleanup",
     "string-style": "2026-11-28-final-cleanup",
 }

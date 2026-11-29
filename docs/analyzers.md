@@ -319,6 +319,7 @@ Key: `alarm-integrity`
 Checks alarm blocks and alarm flag writes. It reports:
 
 - duplicate alarm tags;
+- duplicate message tags and duplicate event tags composed from their parts;
 - duplicate alarm conditions;
 - an alarm flag that is set but never cleared.
 

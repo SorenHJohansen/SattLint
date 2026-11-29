@@ -395,6 +395,7 @@ def test_alarm_integrity_helper_methods_cover_origins_mappings_and_value_formatt
         status="reference",
         source="GLOBAL GlobalCondition",
         signature="globalcondition",
+        reference_kind="global",
     )
     init_mapping = ParameterMapping(
         target=_varref("Condition"),
@@ -409,6 +410,7 @@ def test_alarm_integrity_helper_methods_cover_origins_mappings_and_value_formatt
         value=True,
         source="init value of variable AlarmFlag",
         signature="alarmflag",
+        reference_kind="local",
     )
     dotted_mapping = ParameterMapping(
         target=_varref("Condition"),
@@ -422,6 +424,7 @@ def test_alarm_integrity_helper_methods_cover_origins_mappings_and_value_formatt
         status="reference",
         source="mapped variable reference Alarm.Flag",
         signature="alarm.flag",
+        reference_kind="local",
     )
     assert (
         analyzer._resolve_mapping_value(

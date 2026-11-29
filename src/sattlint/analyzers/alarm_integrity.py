@@ -23,6 +23,17 @@ from ..resolution.common import (
 )
 from ..utils.casefolding import casefold_equal, casefold_key
 from . import _alarm_path_traversal as _alarm_path_traversal_module
+from ._alarm_composite_tags import (
+    CompositeReferenceKind,
+    CompositeTagCandidate,
+    CompositeTagPart,
+    composite_tag_display,
+    composite_tag_fingerprint,
+    composite_tag_issue_labels,
+    composite_tag_rule,
+    emit_composite_tag_issues,
+    literal_signature,
+)
 from .framework import Issue, format_report_header
 from .shared._walk_utils import walk_nested_modules_with_state
 from .shared.variable_utils import matches_root_origin, merge_variable_env
@@ -46,6 +57,7 @@ _CONDITION_PARAMETER_NAMES: tuple[str, ...] = (
 )
 _ISSUE_LABELS = {
     "alarm.duplicate_tag": "Duplicate alarm tags",
+    **composite_tag_issue_labels(),
     "alarm.duplicate_condition": "Duplicate alarm conditions",
     "alarm.never_cleared": "Never-cleared alarm writes",
 }
@@ -79,6 +91,7 @@ class _ParameterValue:
     value: object | None = None
     source: str | None = None
     signature: str | None = None
+    reference_kind: CompositeReferenceKind | None = None
 
 
 @dataclass(frozen=True)
@@ -147,6 +160,7 @@ class AlarmIntegrityAnalyzer:
         self._analyzed_target_is_library = analyzed_target_is_library
         self._issues: list[Issue] = []
         self._candidates: list[_AlarmCandidate] = []
+        self._composite_tag_candidates: list[CompositeTagCandidate] = []
         self._module_writes: list[tuple[list[str], dict[str, Variable], dict[str, _AlarmBooleanWriteSummary]]] = []
 
     @property
@@ -180,6 +194,7 @@ class AlarmIntegrityAnalyzer:
             self._walk_moduletype_def(moduletype, root_path, base_env)
 
         self._emit_duplicate_tag_issues()
+        self._emit_duplicate_composite_tag_issues()
         self._emit_duplicate_condition_issues()
         self._emit_never_cleared_issues()
         return self._issues
@@ -278,6 +293,13 @@ class AlarmIntegrityAnalyzer:
             )
             if candidate is not None:
                 self._candidates.append(candidate)
+            self._collect_composite_tag_candidates(
+                child,
+                module_path=child_path,
+                scope_key=tuple(child_path[:-1]),
+                env=state[0],
+                current_library=state[1],
+            )
 
         walk_nested_modules_with_state(
             children,
@@ -338,6 +360,51 @@ class AlarmIntegrityAnalyzer:
             condition_key=condition_key,
             condition_display=self._condition_display(condition_value),
         )
+
+    def _collect_composite_tag_candidates(
+        self,
+        inst: ModuleTypeInstance,
+        module_path: list[str],
+        scope_key: tuple[str, ...],
+        env: dict[str, Variable],
+        current_library: str | None,
+    ) -> None:
+        rule = composite_tag_rule(inst.moduletype_name)
+        if rule is None:
+            return
+        mt_def = self._resolve_moduletype(inst, current_library)
+        if mt_def is None:
+            return
+        parameter_names = self._parameter_names(inst, mt_def)
+        for group in rule.groups:
+            if not all(name in parameter_names for name in group):
+                continue
+            values = [self._get_parameter_value(inst, mt_def, env, name) for name in group]
+            parts = [
+                CompositeTagPart(
+                    status=value.status,
+                    value=value.value,
+                    display=self._tag_display(value),
+                    signature=value.signature,
+                    reference_kind=value.reference_kind,
+                )
+                for value in values
+            ]
+            fingerprint = composite_tag_fingerprint(parts)
+            if fingerprint is None:
+                continue
+            all_literal = all(part.status == "resolved" and isinstance(part.value, str) for part in parts)
+            self._composite_tag_candidates.append(
+                CompositeTagCandidate(
+                    module_path=tuple(module_path),
+                    instance_name=inst.header.name,
+                    scope_key=scope_key,
+                    rule=rule,
+                    fingerprint=fingerprint,
+                    display=composite_tag_display(parts, rule, all_literal=all_literal),
+                    all_literal=all_literal,
+                )
+            )
 
     def _resolve_moduletype(
         self,
@@ -442,6 +509,7 @@ class AlarmIntegrityAnalyzer:
                 status="reference",
                 source=f"GLOBAL {full_ref}",
                 signature=signature,
+                reference_kind="global",
             )
 
         if "." not in full_ref and ":" not in full_ref:
@@ -452,12 +520,14 @@ class AlarmIntegrityAnalyzer:
                     value=variable.init_value,
                     source=f"init value of variable {variable.name}",
                     signature=signature,
+                    reference_kind="local",
                 )
 
         return _ParameterValue(
             status="reference",
             source=f"mapped variable reference {full_ref}",
             signature=signature,
+            reference_kind="local",
         )
 
     def _find_variable(
@@ -507,9 +577,7 @@ class AlarmIntegrityAnalyzer:
         return value.source or value.signature
 
     def _literal_signature(self, value: object | None) -> str:
-        if isinstance(value, str):
-            return f"literal:{casefold_key(value.strip())}"
-        return f"literal:{value!r}"
+        return literal_signature(value)
 
     def _emit_duplicate_tag_issues(self) -> None:
         by_tag: dict[str, list[_AlarmCandidate]] = defaultdict(list)
@@ -538,6 +606,14 @@ class AlarmIntegrityAnalyzer:
                         },
                     )
                 )
+
+    def _emit_duplicate_composite_tag_issues(self) -> None:
+        self._issues.extend(
+            emit_composite_tag_issues(
+                self._composite_tag_candidates,
+                basepicture_name=self.bp.header.name,
+            )
+        )
 
     def _emit_duplicate_condition_issues(self) -> None:
         by_condition: dict[str, list[_AlarmCandidate]] = defaultdict(list)
