@@ -4,16 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from sattlint.parser_api import ModuleTypeDef, Variable
 
 from ...resolution import TypeGraph
-from ...resolution.access_graph import AccessGraph
-from ...resolution.scope import ScopeContext
-
-if TYPE_CHECKING:
-    from ..variables._usage_tracker import UsageTracker
 
 
 @dataclass(slots=True)
@@ -33,29 +28,9 @@ class VariableAnalysisArtifacts:
     any_var_index: dict[str, tuple[Variable, ...]]
 
 
-@dataclass(frozen=True, slots=True)
-class CollectedViews:
-    """The one instance-aware collection pass, exposed for derived analyzers.
-
-    Populated once by the canonical ``variables`` analyzer after ``run()`` so layered
-    consumers (sfc, and cheap derived issue-kind analyzers) read typed collected
-    state instead of re-running the instance traversal or reaching into analyzer internals.
-    """
-
-    access_graph: AccessGraph | None = None
-    usage_tracker: UsageTracker | None = None
-    alias_links: tuple[tuple[Variable, Variable, str], ...] = ()
-    effect_flow_edges: dict[tuple[str, ...], tuple[tuple[str, ...], ...]] | None = None
-    effect_flow_display_names: dict[tuple[str, ...], str] | None = None
-    contexts_by_module_path: dict[tuple[str, ...], ScopeContext] | None = None
-    root_env: dict[str, Variable] | None = None
-    typedef_index: dict[str, tuple[ModuleTypeDef, ...]] | None = None
-
-
 @dataclass(slots=True)
 class AnalysisSharedArtifacts:
     variable_analysis: VariableAnalysisArtifacts | None = None
-    collected_views: CollectedViews | None = None
     local_variable_envs: dict[int, dict[str, Variable]] = field(default_factory=lambda: {})
     counters: AnalysisPerformanceCounters = field(default_factory=AnalysisPerformanceCounters)
     # The canonical, fully-run VariablesAnalyzer for the current target (populated by the
@@ -81,6 +56,5 @@ class AnalysisSharedArtifacts:
 __all__ = [
     "AnalysisPerformanceCounters",
     "AnalysisSharedArtifacts",
-    "CollectedViews",
     "VariableAnalysisArtifacts",
 ]

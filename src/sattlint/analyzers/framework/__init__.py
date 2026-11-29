@@ -18,7 +18,7 @@ from ...config.types import ConfigDict
 from ...core.timings import PhaseTiming
 from ...models.project_graph import ProjectGraph
 from ...models.severity import Severity
-from ._shared_analysis import AnalysisSharedArtifacts, CollectedViews, VariableAnalysisArtifacts
+from ._shared_analysis import AnalysisSharedArtifacts, VariableAnalysisArtifacts
 from .finding_kinds import FINDING_KINDS, FindingKindMetadata
 from .issue import Findings, Issue, ReportIssue, format_report_header
 
@@ -34,7 +34,6 @@ __all__ = [
     "AnalyzerScope",
     "AnalyzerSpec",
     "BasePictureAnalyzer",
-    "CollectedViews",
     "FindingKindMetadata",
     "Findings",
     "Issue",

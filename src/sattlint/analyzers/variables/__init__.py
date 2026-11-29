@@ -46,7 +46,6 @@ from ..framework import (
     AnalysisContext,
     AnalysisSharedArtifacts,
     AnalyzerLifecycleMixin,
-    CollectedViews,
     VariableAnalysisArtifacts,
 )
 from ..shared._dedupe import get_or_register_index
@@ -148,19 +147,7 @@ def _publish_shared_artifacts(
 ) -> None:
     if analysis_context is None or analysis_context.shared_artifacts is None:
         return
-    shared_artifacts = analysis_context.shared_artifacts
-    shared_artifacts.variable_analyzer = analyzer
-    variable_analysis = shared_artifacts.variable_analysis
-    shared_artifacts.collected_views = CollectedViews(
-        access_graph=analyzer.access_graph,
-        usage_tracker=analyzer.usage_tracker,
-        alias_links=tuple(analyzer.alias_links),
-        effect_flow_edges=analyzer.effect_flow_edges,
-        effect_flow_display_names=analyzer.effect_flow_display_names,
-        contexts_by_module_path=dict(analyzer.contexts_by_module_path),
-        root_env=dict(variable_analysis.root_env) if variable_analysis is not None else None,
-        typedef_index=variable_analysis.typedef_index if variable_analysis is not None else None,
-    )
+    analysis_context.shared_artifacts.variable_analyzer = analyzer
 
 
 def _analysis_graphics_attachments(
