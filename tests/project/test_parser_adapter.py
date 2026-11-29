@@ -406,6 +406,53 @@ def test_a_successful_index_commits_every_definition_collection() -> None:
     assert graph.failures == {}
 
 
+def test_a_failed_root_drops_the_warnings_it_recorded() -> None:
+    """A datecode warning recorded before a fatal diagnostic describes no loaded unit."""
+    prg = Path("/tmp/base/prg")
+    program = SattLineProgram(
+        name="A",
+        code=_code(),
+        source_path=prg / "A.s",
+        diagnostics=(
+            Diagnostic(DiagnosticCode.DATECODE_CONFLICT, "conflicting datecode"),
+            Diagnostic(DiagnosticCode.DUPLICATE_VARIABLE_NAME, "duplicate variable"),
+        ),
+    )
+    graph = ProjectGraph()
+    convert_project_into_graph(
+        SattLineProject.from_programs({"A": program}),
+        graph,
+        binding=_binding(prg),
+        root_name="A",
+    )
+
+    assert graph.warnings == []
+    assert set(graph.failures) == {"A"}
+
+
+def test_a_dependency_keeps_the_warning_it_recorded() -> None:
+    """The non-failing control keeps a notice that belongs to an indexed dependency."""
+    prg = Path("/tmp/base/prg")
+    dependency = SattLineProgram(
+        name="A",
+        code=_code(),
+        source_path=prg / "A.s",
+        diagnostics=(Diagnostic(DiagnosticCode.DATECODE_CONFLICT, "conflicting datecode"),),
+    )
+    root = _program("B", dependencies=("A",), source_path=prg / "B.s")
+    graph = ProjectGraph()
+    convert_project_into_graph(
+        SattLineProject.from_programs({"A": dependency, "B": root}),
+        graph,
+        binding=_binding(prg),
+        root_name="B",
+    )
+
+    assert set(graph.ast_by_name) == {"A", "B"}
+    assert graph.failures == {}
+    assert graph.warnings == ["A: conflicting datecode"]
+
+
 def test_convert_ast_only_skips_graphics_and_indexing() -> None:
     prg = Path("/tmp/base/prg")
     binding = _binding(prg)

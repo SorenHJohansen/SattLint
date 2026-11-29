@@ -474,6 +474,7 @@ class ProjectGraph:
         failure: ProjectFailure,
         indexed_names: set[str],
         lib_names: dict[str, str],
+        warnings_before: int,
     ) -> None:
         """Remove every trace of a program whose indexing failed partway.
 
@@ -482,6 +483,12 @@ class ProjectGraph:
         nothing behind that makes the program look loaded. The loader's own
         index sets are passed in so one call retracts the graph and the loader
         state together, and the failure lands on :attr:`diagnostics`.
+
+        Warnings recorded while this program was being indexed are dropped too:
+        a notice from a validation step that then failed describes a program the
+        graph does not hold, so keeping it would report a warning about a unit
+        that is only recorded as failed. ``warnings_before`` is the warning count
+        captured when the program's indexing started.
         """
         key = unit_key(name)
         self.ast_by_name.pop(name, None)
@@ -489,6 +496,7 @@ class ProjectGraph:
         self.graphics_attachments.pop(name, None)
         indexed_names.discard(key)
         lib_names.pop(key, None)
+        del self.diagnostics.warnings[warnings_before:]
         self.diagnostics.record_failure(failure)
 
     def add_library_dependencies(self, library_name: str | None, dep_libs: list[str]) -> None:

@@ -429,6 +429,7 @@ def _index_program(
     if code_path is None:
         return
     is_root = unit_key(name) in root_keys
+    warnings_before = len(graph.diagnostics.warnings)
     try:
         _emit_status(binding, f"Loading {name}: validating {code_path.name}")
         _apply_diagnostics(program, graph, is_root=is_root)
@@ -496,6 +497,7 @@ def _index_program(
             failure=_project_failure(name, ex),
             indexed_names=indexed_names,
             lib_names=lib_names,
+            warnings_before=warnings_before,
         )
 
 
