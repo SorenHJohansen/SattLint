@@ -173,9 +173,11 @@ def test_a_graph_pickled_with_flat_load_state_restores_into_the_owned_values() -
         "loaded_from_cache": True,
     }
 
+    original_keys = set(state)
     restored = ProjectGraph.__new__(ProjectGraph)
     restored.__setstate__(state)
 
+    assert set(state) == original_keys
     assert restored.timings.load_stage_timings == {"index": 0.25}
     assert restored.timings.load_stage_timings_by_program == {"Target": {"index": 0.25}}
     assert restored.timings.graphics_load_timings == {"attach_graphics": 0.5}

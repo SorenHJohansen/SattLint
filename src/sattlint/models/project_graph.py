@@ -324,8 +324,10 @@ class ProjectGraph:
         diagnostic, and provenance fields directly on the graph, and its cache
         version still matches. The flat values move into the owned values
         instead of making an entry the loader can still prove current
-        unreadable.
+        unreadable. The state mapping is copied first, because a shallow copy
+        may hand over the source object's own dictionary.
         """
+        state = dict(state)
         timings_state = {name: state.pop(name) for name in _LOAD_TIMING_FIELDS if name in state}
         diagnostics_state = {name: state.pop(name) for name in _LOAD_DIAGNOSTIC_FIELDS if name in state}
         provenance_state = {name: state.pop(name) for name in _CACHE_PROVENANCE_FIELDS if name in state}
