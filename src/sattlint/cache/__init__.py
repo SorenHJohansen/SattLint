@@ -785,7 +785,7 @@ CACHE_KEY_SCHEMA_VERSION = 3
 #: cached model class gains, loses, or reorders a field.
 CACHE_MODEL_VERSION = 1
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
-    "comment-code": "2026-11-29-wave4b",
+    "comment-code": "2026-11-29-ast-comment-attribution",
     "cyclomatic-complexity": "2026-11-29-moduletype-index",
     "sfc": "2026-11-29-moduletype-index",
     "variables": "2026-11-29-moduletype-index",
