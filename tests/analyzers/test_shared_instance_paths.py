@@ -6,6 +6,7 @@ from sattlint.analyzers.framework import Issue
 from sattlint.analyzers.shared.instance_paths import (
     collect_instance_paths,
     rewrite_typedef_paths,
+    typedefs_to_walk_from_root,
 )
 from sattlint.reporting.comment_code_report import CommentCodeHit
 from sattlint.utils.casefolding import identifier_key
@@ -131,6 +132,36 @@ def test_rewrite_leaves_non_typedef_paths_unchanged() -> None:
     (rewritten,) = rewrite_typedef_paths([issue], bp)
 
     assert rewritten is issue
+
+
+def test_a_type_instantiated_only_inside_a_library_type_is_walked_from_root() -> None:
+    """The library body is never walked, so that instance is not a reported invocation."""
+    library_type = ModuleTypeDef(
+        name="LibHolder",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[_instance("Inner", "RootWorker")],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Lib.s",
+        origin_lib="Lib",
+    )
+    root_worker = ModuleTypeDef(
+        name="RootWorker",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Root.s",
+        origin_lib="RootLib",
+    )
+    bp = BasePicture(
+        header=_header("Root"),
+        moduletype_defs=[library_type, root_worker],
+    )
+
+    assert typedefs_to_walk_from_root(bp, [root_worker]) == [root_worker]
 
 
 def test_rewrite_leaves_a_non_dataclass_record_unchanged() -> None:

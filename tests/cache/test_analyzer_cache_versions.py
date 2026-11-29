@@ -53,24 +53,24 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-11-29-typedef-cycle-walk",
-        "8dfa68a25109be5e78506b15bb2fcaf679f46bee3f42140ba358b0d0f7c94001",
+        "2026-11-29-instance-path-notes",
+        "091fa9afcc6fbcca49489e21d8c7b5e760ccd8032e890681b1ed98bfa5f5ef7c",
     ),
     "comment-code": (
         "2026-11-29-unit-ast-resolution",
         "e1853ffbfe68df611e4f792a8f76808de6bd63dc0be095ecd3beb7745f94e50d",
     ),
     "cyclomatic-complexity": (
-        "2026-11-29-typedef-cycle-walk",
-        "d00e2e077f7ab847235f4fd8f80a324c23e13d5c274a6d4c9e631d38255d8b95",
+        "2026-11-29-instance-path-notes",
+        "541a2b271045fc922c766fb4380b854f8bed6704d7624010ee1596e273b8439d",
     ),
     "dataflow": (
-        "2026-11-29-global-parameter-mapping",
-        "274aa5e16be4c6963ffe094dccd520719d4411d14ef4cbfb30bb4ddaa97ffe80",
+        "2026-11-29-child-write-sites",
+        "6782d41330cc303917992081716fa5488fca953296c5c620f9e45552e1dab7e8",
     ),
     "datatype-fields": (
-        "2026-11-29-typedef-cycle-walk",
-        "fefa1dcb1db976764bfed4573809970aef040bbfbdbb39e7f19dc2e3d2194ce0",
+        "2026-11-29-instance-path-notes",
+        "2b0d66222020731ff1a2675e9931fa66b572b3093123bc5ee5092cad639130a1",
     ),
     "icf": (
         "2026-11-29-finding-spans",
@@ -81,36 +81,36 @@ PINS: dict[str, tuple[str, str]] = {
         "8aac8fa3e02eb682ee66694bf48235f40e297bc3be40d71ef34105d37fd3c222",
     ),
     "module-layout": (
-        "2026-11-29-typedef-cycle-walk",
-        "bf4fd577d4e6e1a71b3b56a5df41cb58401b8f8789f273488961ad9953946d5b",
+        "2026-11-29-instance-path-notes",
+        "2a507b76956cf66522bec878f6d5890195869723dea8e8fd9a0755600666faf2",
     ),
     "moduletype-usage": (
-        "2026-11-29-typedef-cycle-walk",
-        "da33c06a6f4eaf2b8dee4acfea4950d0d1af1ee39f9f6f5c2ba74cf1fa6f28ea",
+        "2026-11-29-instance-path-notes",
+        "e50891651fef775f612bd2b0cc8b362b414fb27eded3c115bb306791fa9b77b0",
     ),
     "picture-display-paths": (
         "2026-11-29-finding-spans",
         "5988edcf44a7bef01b60ff7b9ff2b7df94eec318812bc808418737368bf1a45d",
     ),
     "same-cycle": (
-        "2026-11-29-typedef-cycle-walk",
-        "b469cbdf138e5ff9a7c4e9242a08347066e41da82ab6070ec2c76f097f98e446",
+        "2026-11-29-child-write-sites",
+        "5e1c9b8d218757cb435eca8c7f23114bff029e8dce5a1fe495643b27c54491ea",
     ),
     "sfc": (
-        "2026-11-29-typedef-cycle-walk",
-        "c2ad2537fd2e8bb734cf43a0a58e20238a8e6824c9b4b089bd0ab448ba40c1a5",
+        "2026-11-29-instance-path-notes",
+        "5f164bbcee4d09e52a672165a8190ccbab21321819b5facf93f7b867c6bd6c53",
     ),
     "string-capacity": (
-        "2026-11-29-insertstring-length",
-        "b339ebbe3bef04a21d7ac6cb0ede23ecd7de7325c32f955368ef85526966227c",
+        "2026-11-29-instance-path-notes",
+        "b16040a93da80a2478a80020c1d2a0bee6068370a73ee9ee32d47e9eaad96063",
     ),
     "string-style": (
-        "2026-11-29-insertstring-length",
-        "b339ebbe3bef04a21d7ac6cb0ede23ecd7de7325c32f955368ef85526966227c",
+        "2026-11-29-instance-path-notes",
+        "b16040a93da80a2478a80020c1d2a0bee6068370a73ee9ee32d47e9eaad96063",
     ),
     "variables": (
-        "2026-11-29-typedef-cycle-walk",
-        "7c589e7c4385d8c77a048fe77a394922f8c3c35bdf38623ea2ea0b22f2659d98",
+        "2026-11-29-instance-path-notes",
+        "ce6017e6483b873f745d6da81365524a86f3f5c2b9b2d59788fbe20e10c004e3",
     ),
 }
 

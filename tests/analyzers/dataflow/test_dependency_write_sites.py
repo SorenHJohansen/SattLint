@@ -37,7 +37,9 @@ from sattline_parser.models.expressions import (
 
 from sattlint.analyzers.dataflow import analyze_dataflow
 from sattlint.analyzers.shared.dependency_moduletype_usage import dependency_parameter_usage
-from sattlint.analyzers.shared.dependency_write_sites import dependency_write_sites
+from sattlint.analyzers.shared.dependency_write_sites import dependency_write_sites, instance_guard_facts
+from sattlint.analyzers.shared.guard_constraints import GuardConstraint
+from sattlint.resolution.scope import ScopeContext
 from sattlint.utils.casefolding import identifier_key
 
 _MULTI_SITE_KIND = "dataflow.non_state_multi_site"
@@ -78,6 +80,7 @@ def _dependency(
     parallel: bool = False,
     parameters: list[str] | None = None,
     locals_: list[str] | None = None,
+    submodules: list[SingleModule | FrameModule | ModuleTypeInstance] | None = None,
 ) -> ModuleTypeDef:
     sequences: list[Sequence] = []
     if branches is not None:
@@ -90,11 +93,32 @@ def _dependency(
         name="DepWriter",
         moduleparameters=[Variable(name=name, datatype=ScalarDatatype.INTEGER) for name in (parameters or ["Out"])],
         localvariables=[Variable(name=name, datatype=ScalarDatatype.INTEGER) for name in (locals_ or [])],
-        submodules=[],
+        submodules=submodules or [],
         moduledef=None,
         modulecode=ModuleCode(equationblocks=equations or [], sequences=sequences),
         origin_file="Dependency.s",
         origin_lib="DependencyLib",
+    )
+
+
+def _single_child_writer(name: str, *, output: str, target: str) -> SingleModule:
+    """A child module that writes its own parameter through to its mapping source."""
+    return SingleModule(
+        header=_hdr(name),
+        moduleparameters=[Variable(name=output, datatype=ScalarDatatype.INTEGER)],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=ModuleCode(equationblocks=[_eq("ChildWrite", [_assign(output, 1)])], sequences=[]),
+        parametermappings=[
+            ParameterMapping(
+                target=_varref(output),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=False,
+                source=_varref(target),
+            )
+        ],
     )
 
 
@@ -138,7 +162,7 @@ def _conflict_count(bp: BasePicture) -> int:
     return sum(1 for issue in analyze_dataflow(bp).issues if issue.kind == _MULTI_SITE_KIND)
 
 
-def _assert_written_sites(bp: BasePicture, dependency: ModuleTypeDef, *continuous_sites: str) -> None:
+def _assert_written_sites(bp: BasePicture, dependency: ModuleTypeDef, *continuous_sites: str | None) -> None:
     usage = dependency_parameter_usage(bp, dependency)
     parameter = identifier_key("Out")
     assert parameter in usage.writes
@@ -162,6 +186,39 @@ def test_a_guarded_dependency_write_conflicts_with_a_root_write_in_another_equat
 
 
 def test_a_dependency_guard_and_a_root_guard_on_the_same_symbol_can_be_exclusive() -> None:
+    dependency = _dependency(
+        equations=[_eq("Write", [_if(_compare("Mode", "==", 1), [_assign("Out", 1)])])],
+        parameters=["Out", "Mode"],
+    )
+    bp = _picture(
+        dependency,
+        [_instance("Dep", {"Out": "Shared", "Mode": "Mode"})],
+        root_locals=["Shared", "Mode"],
+        root_equations=[_eq("RootWrite", [_if(_compare("Mode", "==", 2), [_assign("Shared", 0)])])],
+    )
+    _assert_written_sites(bp, dependency, "EQ:Write")
+
+    assert _conflict_count(bp) == 0
+
+
+def test_a_child_module_write_adds_an_unconditional_site_to_a_conditional_one() -> None:
+    dependency = _dependency(
+        equations=[_eq("Write", [_if(_compare("Mode", "==", 1), [_assign("Out", 1)])])],
+        parameters=["Out", "Mode"],
+        submodules=[_single_child_writer("Child", output="ChildOut", target="Out")],
+    )
+    bp = _picture(
+        dependency,
+        [_instance("Dep", {"Out": "Shared", "Mode": "Mode"})],
+        root_locals=["Shared", "Mode"],
+        root_equations=[_eq("RootWrite", [_if(_compare("Mode", "==", 2), [_assign("Shared", 0)])])],
+    )
+    _assert_written_sites(bp, dependency, "EQ:Write", None)
+
+    assert _conflict_count(bp) == 1
+
+
+def test_a_conditional_dependency_write_without_a_child_stays_exclusive() -> None:
     dependency = _dependency(
         equations=[_eq("Write", [_if(_compare("Mode", "==", 1), [_assign("Out", 1)])])],
         parameters=["Out", "Mode"],
@@ -406,6 +463,36 @@ def test_a_literal_output_argument_is_not_a_parameter_write() -> None:
     sites = dependency_write_sites(dependency)
 
     assert {site.parameter for site in sites} == {identifier_key("Out")}
+
+
+def test_a_global_mapped_guard_rebinds_past_a_same_named_parameter_alias() -> None:
+    global_variable = Variable(name="Mode", datatype=ScalarDatatype.INTEGER)
+    alias_variable = Variable(name="Mode", datatype=ScalarDatatype.INTEGER)
+    parent_context = ScopeContext(
+        env={identifier_key("Mode"): global_variable},
+        param_mappings={
+            identifier_key("Mode"): (
+                alias_variable,
+                "",
+                ["Root", "AliasHolder"],
+                ["Root", "AliasHolder"],
+            )
+        },
+        module_path=["Root"],
+        display_module_path=["Root"],
+    )
+    mapping = ParameterMapping(
+        target=_varref("Mode"),
+        source_type=MappingSource.VARIABLE,
+        is_duration=False,
+        is_source_global=True,
+        source=_varref("Mode"),
+    )
+    guard_facts = frozenset({GuardConstraint(symbol=("param", identifier_key("Mode")), operator="==", value=1)})
+
+    rebound = instance_guard_facts(guard_facts, {identifier_key("Mode"): mapping}, parent_context, ["Root", "Dep"])
+
+    assert {fact.symbol for fact in rebound} == {(identifier_key("Root"), identifier_key("Mode"))}
 
 
 def test_a_function_output_in_a_condition_is_a_parameter_write() -> None:

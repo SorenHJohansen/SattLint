@@ -89,6 +89,12 @@ def typedefs_to_walk_from_root(
     of such a group reaches the rest, so the group's lexicographically first
     name is chosen and the members it reaches are skipped.
 
+    An instance inside a type that is not among ``moduletypes``, such as a
+    library-owned type, is not a reported invocation: this walk never visits
+    that body, so the invoked type still needs its synthetic-root walk under a
+    ``TypeDef:`` path. Treating that edge as an invocation would drop its
+    findings instead of reporting them.
+
     Duplicate names keep the first definition. The order is by language
     identity key, so the choice does not depend on declaration order.
     """

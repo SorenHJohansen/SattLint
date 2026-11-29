@@ -794,20 +794,20 @@ CACHE_MODEL_VERSION = 2
 CACHE_FOUNDATION_VERSION = 1
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "comment-code": "2026-11-29-unit-ast-resolution",
-    "cyclomatic-complexity": "2026-11-29-typedef-cycle-walk",
-    "sfc": "2026-11-29-typedef-cycle-walk",
-    "variables": "2026-11-29-typedef-cycle-walk",
-    "datatype-fields": "2026-11-29-typedef-cycle-walk",
-    "moduletype-usage": "2026-11-29-typedef-cycle-walk",
-    "module-layout": "2026-11-29-typedef-cycle-walk",
+    "cyclomatic-complexity": "2026-11-29-instance-path-notes",
+    "sfc": "2026-11-29-instance-path-notes",
+    "variables": "2026-11-29-instance-path-notes",
+    "datatype-fields": "2026-11-29-instance-path-notes",
+    "moduletype-usage": "2026-11-29-instance-path-notes",
+    "module-layout": "2026-11-29-instance-path-notes",
     "picture-display-paths": "2026-11-29-finding-spans",
     "icf": "2026-11-29-finding-spans",
-    "dataflow": "2026-11-29-global-parameter-mapping",
-    "same-cycle": "2026-11-29-typedef-cycle-walk",
-    "alarm-integrity": "2026-11-29-typedef-cycle-walk",
+    "dataflow": "2026-11-29-child-write-sites",
+    "same-cycle": "2026-11-29-child-write-sites",
+    "alarm-integrity": "2026-11-29-instance-path-notes",
     "library-contracts": "2026-11-29-finding-spans",
-    "string-capacity": "2026-11-29-insertstring-length",
-    "string-style": "2026-11-29-insertstring-length",
+    "string-capacity": "2026-11-29-instance-path-notes",
+    "string-style": "2026-11-29-instance-path-notes",
 }
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol

@@ -32,6 +32,7 @@ from sattlint.parser_api import (
     SFCSubsequence,
     SFCTransition,
     SFCTransitionSub,
+    Variable,
     VarRef,
     walk,
 )
@@ -395,10 +396,20 @@ def _instance_guard_symbol(
         field_keys = symbol[2:]
         mapping = mappings_by_target.get(parameter)
         source_ref = varname_full(mapping.source) if mapping is not None else None
-        if source_ref:
+        if mapping is not None and source_ref:
             if field_keys:
                 source_ref = ".".join([source_ref, *field_keys])
-            variable, field_path, decl_path, _display = parent_context.resolve_variable(source_ref)
+            variable: Variable | None
+            field_path: str
+            decl_path: list[str]
+            if mapping.is_source_global:
+                # A GLOBAL source names the declaration directly, so a parent
+                # parameter alias with the same name must not capture it. This
+                # matches how the dataflow write target resolves a GLOBAL.
+                base, _, field_path = source_ref.partition(".")
+                variable, decl_path, _display = parent_context.resolve_global_name(base)
+            else:
+                variable, field_path, decl_path, _display = parent_context.resolve_variable(source_ref)
             if variable is not None:
                 return (
                     *(identifier_key(segment) for segment in decl_path),

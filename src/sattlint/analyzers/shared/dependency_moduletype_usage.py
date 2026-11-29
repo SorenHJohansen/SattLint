@@ -186,12 +186,23 @@ def dependency_write_site_accesses(
 
 
 def _with_write_sites(moduletype: ModuleTypeDef, usage: DependencyParameterUsage) -> DependencyParameterUsage:
-    """Attach the recorded write sites, filling gaps with unconditional sites."""
+    """Attach the recorded write sites, filling gaps with unconditional sites.
+
+    The site walk covers only the type's own module code, while the usage fact
+    also carries writes a child module or module-type instance performs through
+    its parameter mappings. A child invocation is not guard-bound, so a
+    parameter it writes is written on every scan. When the type has any child,
+    keep an unconditional site for every written parameter alongside the
+    recorded conditional ones, so a root write under a disjoint guard still
+    conflicts with the child's every-scan write.
+    """
     if not usage.writes:
         return usage
     sites = {site for site in dependency_write_sites(moduletype) if site.parameter in usage.writes}
     covered = {site.parameter for site in sites}
     sites.update(unconditional_write_site(parameter) for parameter in usage.writes - covered)
+    if moduletype.submodules:
+        sites.update(unconditional_write_site(parameter) for parameter in usage.writes)
     return replace(usage, write_sites=frozenset(sites))
 
 
