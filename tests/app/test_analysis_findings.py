@@ -26,8 +26,10 @@ from sattlint.config.string_capacities import STANDARD_STRING_CAPACITIES
 from sattlint.models._variable_issues import IssueKind, variable_issue_metadata
 from sattlint.parser_api import SourceSpan
 from sattlint.reporting.variables_report import (
+    ImplicitLatchIssue,
     MagicNumberIssue,
     ProcedureStatusIssue,
+    StringMappingMismatchIssue,
     UnknownParameterTargetIssue,
     UnusedDatatypeFieldIssue,
     UnusedIssue,
@@ -89,27 +91,22 @@ def test_extract_report_findings_keeps_distinct_data_at_the_same_site() -> None:
 
 
 def test_extract_report_findings_handles_enum_kind_and_empty_module_path() -> None:
-    class Kind:
-        value = "never_read"
-
-    report = SimpleNamespace(issues=[SimpleNamespace(kind=Kind(), message="written but never read", module_path=[])])
+    report = SimpleNamespace(issues=[MagicNumberIssue(module_path=[], literal_value=1)])
 
     findings = extract_report_findings(report, default_name="Root")
 
     assert len(findings) == 1
-    assert findings[0].kind == "never_read"
+    assert findings[0].kind == "magic_number"
     assert findings[0].module_path == ("Root",)
 
 
-def test_extract_report_findings_handles_rule_based_issues_and_message_fallback() -> None:
+def test_extract_report_findings_uses_issue_text_for_variable_issues() -> None:
+    variable = Variable(name="Value", datatype=ScalarDatatype.INTEGER)
+    issue = UnusedIssue(module_path=["Root", "Seq"], variable=variable)
     report = SimpleNamespace(
         issues=[
-            SimpleNamespace(
-                rule=SimpleNamespace(id="icf.program_mismatch"),
-                message="entry points to another program",
-                module_path=["Root", "Seq"],
-            ),
-            SimpleNamespace(kind="unused", module_path=["Root"]),
+            Issue(kind="icf.program_mismatch", message="entry points to another program", module_path=["Root", "Seq"]),
+            issue,
         ]
     )
 
@@ -119,7 +116,7 @@ def test_extract_report_findings_handles_rule_based_issues_and_message_fallback(
     assert findings[0].message == "entry points to another program"
     assert findings[0].module_path == ("Root", "Seq")
     assert findings[1].kind == "unused"
-    assert findings[1].message  # falls back to str(item)
+    assert findings[1].message == str(issue)
 
 
 def test_extract_report_findings_reads_icf_source_location() -> None:
@@ -351,15 +348,12 @@ def test_extract_report_findings_carries_issue_data_and_sanitizes_values() -> No
 
 
 def test_extract_report_findings_synthesizes_site_and_context_from_attributes() -> None:
-    variable = SimpleNamespace(name="TargetVal")
-    source_variable = SimpleNamespace(name="SourceVal")
     report = SimpleNamespace(
         issues=[
-            SimpleNamespace(
-                kind="string_mapping_mismatch",
+            StringMappingMismatchIssue(
                 module_path=["Root", "Child"],
-                variable=variable,
-                source_variable=source_variable,
+                variable=Variable(name="TargetVal", datatype=ScalarDatatype.STRING),
+                source_variable=Variable(name="SourceVal", datatype=ScalarDatatype.STRING),
                 source_display_name="SourceVal",
                 target_display_name="TargetVal",
             )
@@ -390,16 +384,27 @@ def test_stored_runs_still_render_removed_analyzer_kinds() -> None:
 
 
 def test_extract_report_findings_synthesizes_site_from_sequence_name() -> None:
-    report = SimpleNamespace(issues=[SimpleNamespace(kind="unused", module_path=["Root"], sequence_name="MainSeq")])
+    report = SimpleNamespace(
+        issues=[
+            ImplicitLatchIssue(
+                module_path=["Root"],
+                variable=Variable(name="Running", datatype=ScalarDatatype.BOOLEAN),
+                site="STEP:One",
+                sequence_name="MainSeq",
+            )
+        ]
+    )
 
     findings = extract_report_findings(report, default_name="Root")
 
     assert findings[0].data["site"] == "SQ:MainSeq"
-    assert "context" not in findings[0].data
+    assert findings[0].data["context"] == "Running"
 
 
 def test_extract_report_findings_sources_explanation_and_suggestion_from_variable_metadata() -> None:
-    report = SimpleNamespace(issues=[SimpleNamespace(kind=IssueKind.UNUSED, module_path=["Root"])])
+    report = SimpleNamespace(
+        issues=[UnusedIssue(module_path=["Root"], variable=Variable(name="Value", datatype=ScalarDatatype.INTEGER))]
+    )
 
     findings = extract_report_findings(report, default_name="Root")
 
@@ -426,9 +431,9 @@ def test_retired_kind_aliases_are_not_special_cased() -> None:
 def test_extract_report_findings_uses_explicit_context_attribute() -> None:
     report = SimpleNamespace(
         issues=[
-            SimpleNamespace(
-                kind=IssueKind.MAGIC_NUMBER,
+            MagicNumberIssue(
                 module_path=["Root"],
+                literal_value=1,
                 context="Output = 1",
             )
         ]

@@ -42,6 +42,7 @@ from sattlint.analyzers.variables._variables_contracts import VariablesContracts
 from sattlint.analyzers.variables._variables_execution import VariablesExecutionMixin
 from sattlint.analyzers.variables._variables_status import VariablesStatusMixin
 from sattlint.analyzers.variables._variables_submodules import VariablesSubmodulesMixin
+from sattlint.models.project_graph import ProjectGraph
 
 ANALYZER_DIR = Path(__file__).resolve().parents[2] / "src" / "sattlint" / "analyzers"
 KEBAB_CASE_KEY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -258,7 +259,7 @@ def test_registry_helper_templates_and_runners_cover_remaining_paths(monkeypatch
     )
     context = AnalysisContext(
         base_picture=base_picture,
-        graph=SimpleNamespace(unavailable_libraries={"ControlLib"}),
+        graph=ProjectGraph(unavailable_libraries={"MissingVendorLib"}),
         debug=True,
         target_is_library=True,
         config={"mode": "test"},
@@ -292,7 +293,7 @@ def test_registry_helper_templates_and_runners_cover_remaining_paths(monkeypatch
     assert kwargs["config"] == {"mode": "test"}
     assert kwargs["debug"] is True
     assert kwargs["graph"] is context.graph
-    assert kwargs["unavailable_libraries"] == {"ControlLib"}
+    assert kwargs["unavailable_libraries"] == {"MissingVendorLib"}
 
     direct_template = AnalyzerSpecTemplate(
         key="direct",
@@ -310,7 +311,7 @@ def test_registry_helper_templates_and_runners_cover_remaining_paths(monkeypatch
     assert direct_report.name == "Root"
 
     standard_report = cast(SimpleReport, registry_specs_module._build_runner(spec, registry_stub)(context))
-    assert "ControlLib" in (standard_report.note or "")
+    assert "MissingVendorLib" in (standard_report.note or "")
 
     monkeypatch.setattr(
         registry_specs_module,
@@ -337,7 +338,7 @@ def test_build_analysis_context_normalizes_config_and_shared_artifacts() -> None
     config = {"mode": "workspace"}
     context = build_analysis_context(
         base_picture,
-        graph=SimpleNamespace(unavailable_libraries={"ControlLib"}),
+        graph=ProjectGraph(unavailable_libraries={"MissingVendorLib"}),
         config=config,
         create_shared_artifacts=True,
     )
@@ -346,7 +347,7 @@ def test_build_analysis_context_normalizes_config_and_shared_artifacts() -> None
     assert context.config is not config
     assert context.shared_artifacts is not None
     assert context.shared_artifacts.counters.shared_artifact_holders_created == 1
-    assert context.unavailable_libraries == {"ControlLib"}
+    assert context.unavailable_libraries == {"MissingVendorLib"}
 
 
 def _make_foundation() -> VariableAnalysisArtifacts:

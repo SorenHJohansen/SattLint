@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
+
+from ...models._variable_issues import IssueKind
+from ...models.severity import Severity
 
 type Findings[T] = list[T]
 
@@ -15,6 +19,36 @@ def format_report_header(report_type: str, target: str, status: str | None = Non
     return lines
 
 
+@runtime_checkable
+class ReportIssue(Protocol):
+    """The finding fields every analyzer issue record exposes.
+
+    Analyzer reports carry two disjoint issue models: the framework
+    :class:`Issue` for structure findings and the variable issue records for
+    the variables analyzer. Both satisfy this contract, so a report can be
+    consumed without probing its issue objects.
+
+    ``issue_kind`` is the contract view of the kind. The variable records keep
+    a literal ``kind`` class variable so their union stays discriminated, and
+    :class:`Issue` derives ``issue_kind`` from its ``kind`` field.
+    """
+
+    @property
+    def issue_kind(self) -> str | IssueKind: ...
+
+    @property
+    def message(self) -> str: ...
+
+    @property
+    def severity(self) -> Severity | None: ...
+
+    @property
+    def module_path(self) -> Sequence[str] | None: ...
+
+    @property
+    def data(self) -> Mapping[str, Any] | None: ...
+
+
 @dataclass(frozen=True)
 class Issue:
     kind: str
@@ -24,3 +58,13 @@ class Issue:
     rule_id: str | None = None
     explanation: str | None = None
     suggestion: str | None = None
+
+    @property
+    def issue_kind(self) -> str:
+        """The kind text, as the common finding contract reads it."""
+        return self.kind
+
+    @property
+    def severity(self) -> Severity | None:
+        """A per-finding severity; structure findings take the kind table's."""
+        return None

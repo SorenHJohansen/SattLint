@@ -10,17 +10,20 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from enum import Enum
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
+from ..analyzers.framework.issue import ReportIssue
 from ..models._variable_issues import (
     DECLARATION_ROLE_LOCAL_VARIABLE,
     DECLARATION_ROLE_MODULE_PARAMETER,
     FieldPathVariableIssue,
-    IssueKind,
+    MagicNumberIssue,
     UnusedDatatypeFieldIssue,
+    VariableIssueBase,
     VariableTargetIssue,
     variable_issue_metadata,
 )
@@ -273,37 +276,23 @@ def locate_findings(
     return tuple(located)
 
 
-def _kind_value(item: object) -> str:
-    kind = getattr(item, "kind", None)
-    if kind is not None:
-        value = getattr(kind, "value", kind)
-        text = str(value).strip()
-        if text:
-            return text
-    rule = getattr(item, "rule", None)
-    rule_id = getattr(rule, "id", None)
-    if rule_id is not None:
-        return str(rule_id).strip()
-    return ""
+def _issue_kind_text(item: ReportIssue) -> str:
+    """The lowercase kind text of a report issue."""
+    kind = item.issue_kind
+    value = kind.value if isinstance(kind, Enum) else kind
+    return str(value).strip()
 
 
-def _message_value(item: object) -> str:
-    message = getattr(item, "message", None)
-    if message is not None:
-        text = str(message).strip()
-        if text:
-            return text
-    return str(item).strip()
+def _issue_message_text(item: ReportIssue) -> str:
+    text = item.message.strip()
+    return text or str(item).strip()
 
 
-def _module_path_value(item: object) -> tuple[str, ...]:
-    raw_path = getattr(item, "module_path", None)
-    if not isinstance(raw_path, (list, tuple)):
-        return ()
-    return tuple(str(segment) for segment in cast(list[object] | tuple[object, ...], raw_path) if segment)
+def _issue_module_path(item: ReportIssue) -> tuple[str, ...]:
+    return tuple(str(segment) for segment in (item.module_path or ()) if segment)
 
 
-def _issue_metadata_value(item: object, attr_name: str) -> str | None:
+def _issue_metadata_value(item: ReportIssue, attr_name: str) -> str | None:
     value = getattr(item, attr_name, None)
     if value is None:
         return None
@@ -326,7 +315,7 @@ def _sanitize_data_value(value: object) -> FindingDataValue:
 _DECLARATION_ROLES = frozenset({DECLARATION_ROLE_LOCAL_VARIABLE, DECLARATION_ROLE_MODULE_PARAMETER})
 
 
-def _declaration_role_value(item: object) -> str | None:
+def _declaration_role_value(item: ReportIssue) -> str | None:
     """The declaration kind an issue is about, when the issue knows it.
 
     ``role`` is overloaded: it holds the declaration kind for the plain
@@ -335,21 +324,20 @@ def _declaration_role_value(item: object) -> str | None:
     the unambiguous field; fall back to ``role`` only when it already holds a
     declaration kind.
     """
-    explicit = getattr(item, "declaration_role", None)
+    if not isinstance(item, VariableIssueBase):
+        return None
+    explicit = item.declaration_role
     if explicit in _DECLARATION_ROLES:
         return str(explicit)
-    role = getattr(item, "role", None)
+    role = item.role
     return str(role) if role in _DECLARATION_ROLES else None
 
 
-def _raw_issue_data(item: object) -> Mapping[str, object] | None:
-    raw_data = getattr(item, "data", None)
-    if not isinstance(raw_data, Mapping):
-        return None
-    return cast(Mapping[str, object], raw_data)
+def _raw_issue_data(item: ReportIssue) -> Mapping[str, Any] | None:
+    return item.data
 
 
-def _issue_data_value(item: object) -> dict[str, FindingDataValue]:
+def _issue_data_value(item: ReportIssue) -> dict[str, FindingDataValue]:
     raw_data = _raw_issue_data(item)
     data: dict[str, FindingDataValue] = {}
     if raw_data is not None:
@@ -366,7 +354,7 @@ def _issue_data_value(item: object) -> dict[str, FindingDataValue]:
     return data
 
 
-def _merge_synthesized_context(item: object, data: dict[str, FindingDataValue]) -> None:
+def _merge_synthesized_context(item: ReportIssue, data: dict[str, FindingDataValue]) -> None:
     """Fill ``site``/``context`` for issue models that have no ``data`` dict.
 
     ``VariableIssue`` and friends carry ``site`` / ``sequence_name`` /
@@ -388,35 +376,35 @@ def _merge_synthesized_context(item: object, data: dict[str, FindingDataValue]) 
             data["relation"] = relation
 
 
-def _synthesized_site(item: object) -> str | None:
-    sequence_name = getattr(item, "sequence_name", None)
+def _synthesized_site(item: ReportIssue) -> str | None:
+    sequence_name: object = getattr(item, "sequence_name", None)
     if isinstance(sequence_name, str) and sequence_name.strip():
         return f"SQ:{sequence_name.strip()}"
-    site = getattr(item, "site", None)
+    site: object = getattr(item, "site", None)
     if isinstance(site, str) and site.strip():
         return site.strip()
     return None
 
 
-def _synthesized_context(item: object) -> str | None:
+def _synthesized_context(item: ReportIssue) -> str | None:
     """The scope or location a finding belongs to."""
-    explicit_context = getattr(item, "context", None)
+    explicit_context: object = getattr(item, "context", None)
     if isinstance(explicit_context, str) and explicit_context.strip():
         return explicit_context.strip()
-    role = getattr(item, "role", None)
+    role = item.role if isinstance(item, VariableIssueBase) else None
     if isinstance(role, str) and role.strip() and " " in role.strip():
         return role.strip()
-    variable = getattr(item, "variable", None)
-    variable_name = getattr(variable, "name", None)
-    if isinstance(variable_name, str) and variable_name.strip():
-        return variable_name.strip()
+    if isinstance(item, VariableTargetIssue):
+        variable_name = item.variable.name
+        if variable_name.strip():
+            return variable_name.strip()
     return None
 
 
-def _synthesized_relation(item: object) -> str | None:
+def _synthesized_relation(item: ReportIssue) -> str | None:
     """The mapping relation a finding sits on, kept apart from its scope."""
-    target = getattr(item, "target_display_name", None)
-    source = getattr(item, "source_display_name", None)
+    target: object = getattr(item, "target_display_name", None)
+    source: object = getattr(item, "source_display_name", None)
     if isinstance(target, str) and target.strip() and isinstance(source, str) and source.strip():
         return f"{target.strip()} => {source.strip()}"
     return None
@@ -444,14 +432,16 @@ def _data_int(data: Mapping[str, object], *keys: str) -> int | None:
     return None
 
 
-def _literal_span_int(item: object, name: str) -> int | None:
-    span = getattr(item, "literal_span", None)
+def _literal_span_int(item: ReportIssue, name: str) -> int | None:
+    if not isinstance(item, MagicNumberIssue):
+        return None
+    span = item.literal_span
     if span is None:
         return None
     return _positive_int(getattr(span, name, None))
 
 
-def _declaration_site(item: object) -> _IssueLocation | None:
+def _declaration_site(item: ReportIssue) -> _IssueLocation | None:
     """The declaration site recorded on the variable an issue is about.
 
     A variable issue carries the parsed ``Variable`` node it reports on, and the
@@ -459,17 +449,18 @@ def _declaration_site(item: object) -> _IssueLocation | None:
     analyzer actually read, so it needs no second lookup: an issue with no
     variable, or a variable the parser gave no span, reports nothing.
     """
-    variable = getattr(item, "variable", None)
-    span = getattr(variable, "declaration_span", None)
+    if not isinstance(item, VariableTargetIssue):
+        return None
+    span = item.variable.declaration_span
     if span is None:
         return None
-    line = _positive_int(getattr(span, "line", None))
+    line = _positive_int(span.line)
     if line is None:
         return None
-    return _IssueLocation(line=line, column=_positive_int(getattr(span, "column", None)))
+    return _IssueLocation(line=line, column=_positive_int(span.column))
 
 
-def _issue_location(item: object) -> _IssueLocation:
+def _issue_location(item: ReportIssue) -> _IssueLocation:
     """Read the source location an issue carries, without inventing positions.
 
     Sources are the issue's ``data`` mapping (``file``/``path``,
@@ -602,14 +593,20 @@ def finding_severity(kind: str) -> Severity | None:
     return _FINDING_SEVERITY.get(kind)
 
 
+def _report_issues(report: object) -> Sequence[ReportIssue]:
+    """The typed issue sequence a report exposes, or empty when it has none."""
+    issues = getattr(report, "issues", None)
+    if not isinstance(issues, list):
+        return ()
+    return cast(list[ReportIssue], issues)
+
+
 def extract_report_findings(report: object, *, default_name: str) -> tuple[AnalysisFinding, ...]:
     """Normalize a report's ``issues`` into structured findings.
 
     Reports without a list-like ``issues`` attribute yield no findings.
     """
-    issues = getattr(report, "issues", None)
-    if not isinstance(issues, list):
-        return ()
+    issues = _report_issues(report)
     if not issues:
         return ()
 
@@ -619,22 +616,22 @@ def extract_report_findings(report: object, *, default_name: str) -> tuple[Analy
         if isinstance(report, VariablesReport) and report.visible_kinds is not None
         else None
     )
-    for item in cast(list[object], issues):
-        kind = _kind_value(item)
+    for item in issues:
+        kind = _issue_kind_text(item)
         if visible_kinds is not None and kind not in visible_kinds:
             continue
-        module_path = _module_path_value(item)
-        metadata = variable_issue_metadata(_kind_object(item))
+        module_path = _issue_module_path(item)
+        metadata = variable_issue_metadata(kind)
         explanation = _issue_metadata_value(item, "explanation") or metadata.explanation
         suggestion = _issue_metadata_value(item, "suggestion") or metadata.suggestion
         location = _issue_location(item)
         findings.append(
             AnalysisFinding(
                 kind=kind,
-                message=_message_value(item),
+                message=_issue_message_text(item),
                 module_path=module_path or (default_name,),
                 rule_id=_issue_metadata_value(item, "rule_id"),
-                severity=finding_severity(kind),
+                severity=item.severity or finding_severity(kind),
                 explanation=explanation,
                 suggestion=suggestion,
                 file=location.file,
@@ -645,14 +642,6 @@ def extract_report_findings(report: object, *, default_name: str) -> tuple[Analy
             )
         )
     return tuple(findings)
-
-
-def _kind_object(item: object) -> IssueKind | str | None:
-    """The raw issue kind of a heterogeneous report model, if it carries one."""
-    kind = getattr(item, "kind", None)
-    if isinstance(kind, IssueKind | str):
-        return kind
-    return None
 
 
 _KIND_HUMAN_LABELS: dict[str, str] = {

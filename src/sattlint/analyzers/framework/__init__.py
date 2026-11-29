@@ -18,7 +18,7 @@ from ...config.types import ConfigDict
 from ...core.timings import PhaseTiming
 from ...models.project_graph import ProjectGraph
 from ._shared_analysis import AnalysisSharedArtifacts, CollectedViews, VariableAnalysisArtifacts
-from .issue import Findings, Issue, format_report_header
+from .issue import Findings, Issue, ReportIssue, format_report_header
 
 type AnalyzerScope = Literal["per-target", "per-run"]
 
@@ -37,6 +37,7 @@ __all__ = [
     "ProgramAstBatchLoader",
     "ProgramAstLoader",
     "Report",
+    "ReportIssue",
     "SimpleReport",
     "VariableAnalysisArtifacts",
     "build_analysis_context",
@@ -45,7 +46,7 @@ __all__ = [
 ]
 
 
-def empty_issues() -> list[Any]:
+def empty_issues() -> list[Issue]:
     return []
 
 
@@ -117,7 +118,8 @@ class AnalyzerLifecycleMixin:
 
 
 class Report(Protocol):
-    issues: Findings[Any]
+    @property
+    def issues(self) -> Sequence[ReportIssue]: ...
 
     def summary(self) -> str: ...
 
@@ -192,7 +194,7 @@ class SimpleReport:
 @dataclass(frozen=True)
 class AnalysisContext:
     base_picture: BasePicture
-    graph: Any | None = None
+    graph: ProjectGraph | None = None
     debug: bool = False
     target_is_library: bool = False
     config: dict[str, Any] | None = None
@@ -204,13 +206,13 @@ class AnalysisContext:
 
     @property
     def unavailable_libraries(self) -> set[str]:
-        return getattr(self.graph, "unavailable_libraries", set())
+        return set() if self.graph is None else self.graph.unavailable_libraries
 
 
 def build_analysis_context(
     base_picture: BasePicture,
     *,
-    graph: Any | None = None,
+    graph: ProjectGraph | None = None,
     debug: bool = False,
     target_is_library: bool = False,
     config: Mapping[str, Any] | None = None,
@@ -226,15 +228,12 @@ def build_analysis_context(
         resolved_shared_artifacts.counters.shared_artifact_holders_created += 1
 
     resolved_base_picture = base_picture
-    root_origin_for_basepicture = getattr(graph, "root_origin_for_basepicture", None)
-    if callable(root_origin_for_basepicture):
-        root_origin = root_origin_for_basepicture(base_picture)
+    if graph is not None:
+        root_origin = graph.root_origin_for_basepicture(base_picture)
         if root_origin is not None:
-            origin_file = getattr(base_picture, "origin_file", None) or getattr(root_origin, "origin_file", None)
-            origin_lib = getattr(base_picture, "origin_lib", None) or getattr(root_origin, "library_name", None)
-            if origin_file != getattr(base_picture, "origin_file", None) or origin_lib != getattr(
-                base_picture, "origin_lib", None
-            ):
+            origin_file = base_picture.origin_file or root_origin.origin_file
+            origin_lib = base_picture.origin_lib or root_origin.library_name
+            if origin_file != base_picture.origin_file or origin_lib != base_picture.origin_lib:
                 resolved_base_picture = replace(base_picture, origin_file=origin_file, origin_lib=origin_lib)
 
     return AnalysisContext(

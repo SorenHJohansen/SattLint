@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
-from typing import ClassVar, Literal
+from typing import Any, ClassVar, Literal
 
 from sattlint.parser_api import ScalarDatatype, SourceSpan, Variable
 
 from ..types import VariableId
+from .severity import Severity
 
 type DeclarationRole = Literal["localvariable", "moduleparameter"]
 
@@ -254,6 +256,26 @@ class VariableIssueBase:
     role: str | None = None
     declaration_role: DeclarationRole | None = None
     kind: ClassVar[IssueKind]
+
+    @property
+    def issue_kind(self) -> IssueKind:
+        """The issue kind, read through the common finding contract."""
+        return self.kind
+
+    @property
+    def message(self) -> str:
+        """The human-readable text, rendered by the concrete record."""
+        return str(self)
+
+    @property
+    def severity(self) -> Severity | None:
+        """A per-issue severity; variable issues take the kind table's."""
+        return None
+
+    @property
+    def data(self) -> Mapping[str, Any] | None:
+        """Variable issues carry typed fields instead of a generic mapping."""
+        return None
 
     def __str__(self) -> str:
         return f"[{'.'.join(self.module_path)}]"

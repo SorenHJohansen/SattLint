@@ -317,13 +317,6 @@ def test_module_type_usage_still_rejects_missing_consumer_source() -> None:
         analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
 
 
-def test_module_type_usage_requires_project_graph_contract() -> None:
-    library = _picture()
-
-    with pytest.raises(TypeError, match="loaded project graph"):
-        analyze_moduletype_usage(library, AnalysisContext(library, object()))
-
-
 def test_module_type_usage_resolves_unknown_types_strictly() -> None:
     library = _picture(instances=[replace(_instance("Missing"), moduletype_name="MissingType")])
 

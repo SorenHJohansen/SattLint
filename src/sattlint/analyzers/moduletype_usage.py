@@ -113,8 +113,6 @@ def analyze_moduletype_usage(
 ) -> ModuleTypeUsageReport:
     """Report target module types that no consumer can reach."""
     graph = None if analysis_context is None else analysis_context.graph
-    if graph is not None and not isinstance(graph, ProjectGraph):
-        raise TypeError("Module-type usage requires a loaded project graph.")
     if analysis_context is not None:
         base_picture = analysis_context.base_picture
         analyzed_target_is_library = analyzed_target_is_library or analysis_context.target_is_library
