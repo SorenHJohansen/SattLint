@@ -101,7 +101,9 @@ def test_malloc_trim_resolution_failure_returns_none(monkeypatch: pytest.MonkeyP
 
 
 def test_page_size_falls_back_without_sysconf(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(memory_module.os, "sysconf", None)
+    # ``os.sysconf`` is absent from the Windows typeshed and module, so the
+    # attribute is created for the test where the platform does not have it.
+    monkeypatch.setattr(memory_module.os, "sysconf", None, raising=False)
 
     assert memory_module._page_size() == 4096
 
@@ -110,7 +112,7 @@ def test_page_size_falls_back_when_sysconf_fails(monkeypatch: pytest.MonkeyPatch
     def failing(_name: str) -> int:
         raise OSError("unsupported name")
 
-    monkeypatch.setattr(memory_module.os, "sysconf", failing)
+    monkeypatch.setattr(memory_module.os, "sysconf", failing, raising=False)
 
     assert memory_module._page_size() == 4096
 
