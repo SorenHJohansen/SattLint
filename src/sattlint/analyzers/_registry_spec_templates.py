@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from ..models.severity import Severity
+
 type AnalyzerCategory = Literal["correctness", "heuristic", "style"]
 type AnalyzerScope = Literal["per-target", "per-run"]
 
@@ -20,6 +22,10 @@ class AnalyzerSpecTemplate:
     context_kwargs: tuple[str, ...] = ()
     enabled: bool = True
     direct_context: bool = False
+    #: Delivery fallback for kinds the per-kind table does not name.
+    default_severity: Severity = "warning"
+    #: The kind keys this analyzer can emit.
+    kinds: tuple[str, ...] = ()
 
 
 def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
@@ -120,6 +126,32 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "Datatype-field findings move to the dedicated opt-in 'datatype-fields' analyzer."
             ),
             analyzer_attr="analyze_variables",
+            kinds=(
+                "unused",
+                "unused_datatype",
+                "unused_datatype_field",
+                "field_read_only",
+                "read_only_non_const",
+                "procedure_status",
+                "field_never_read",
+                "never_read",
+                "record_component_order_dependence",
+                "write_without_effect",
+                "global_scope_minimization",
+                "hidden_global_coupling",
+                "high_fan_in_out",
+                "unknown_parameter_target",
+                "string_mapping_mismatch",
+                "datatype_duplication",
+                "min_max_mapping_mismatch",
+                "magic_number",
+                "shadowing",
+                "unsafe_boolean_default",
+                "read_before_write",
+                "reset_contamination",
+                "implicit_latch",
+                "secure_candidate",
+            ),
             context_kwargs=(
                 "analysis_context",
                 "debug",
@@ -156,6 +188,10 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "is opt-in."
             ),
             analyzer_attr="analyze_datatype_fields",
+            kinds=(
+                "unused_datatype",
+                "unused_datatype_field",
+            ),
             context_kwargs=(
                 "analysis_context",
                 "debug",
@@ -183,6 +219,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "This workspace-wide check is opt-in, like datatype-field usage."
             ),
             analyzer_attr="analyze_moduletype_usage",
+            kinds=("module.unused_type",),
             context_kwargs=("analysis_context", "analyzed_target_is_library"),
         ),
         AnalyzerSpecTemplate(
@@ -219,6 +256,13 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "because its written numbers are not the drawn values."
             ),
             analyzer_attr="analyze_module_layout",
+            kinds=(
+                "module_layout.invalid_clipping",
+                "module_layout.origo_not_centered_or_corner",
+                "module_layout.size_off_grid",
+                "module_layout.position_off_grid",
+                "module_layout.object_outside_clipping",
+            ),
             category="heuristic",
             context_kwargs=("config", "analyzed_target_is_library"),
         ),
@@ -240,6 +284,10 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "cannot be inspected, so they are never reported as unresolved."
             ),
             analyzer_attr="analyze_picture_display_paths",
+            kinds=(
+                "picture_display_paths.unresolved",
+                "picture_display_paths.above_base",
+            ),
             context_kwargs=("graph", "analyzed_target_is_library", "string_capacities"),
         ),
         AnalyzerSpecTemplate(
@@ -270,6 +318,11 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "input is never guessed."
             ),
             analyzer_attr="analyze_string_capacity",
+            kinds=(
+                "string_capacity.literal_overflow",
+                "string_capacity.assignment_overflow",
+                "string_capacity.procedure_overflow",
+            ),
             context_kwargs=("graph", "string_capacities"),
         ),
         AnalyzerSpecTemplate(
@@ -298,6 +351,11 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "capacity checks."
             ),
             analyzer_attr="analyze_string_style",
+            default_severity="info",
+            kinds=(
+                "string_style.narrower_datatype",
+                "string_style.generic_copy",
+            ),
             category="heuristic",
             context_kwargs=("graph", "string_capacities"),
         ),
@@ -352,6 +410,20 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "read."
             ),
             analyzer_attr="analyze_icf_configuration",
+            kinds=(
+                "icf.program_mismatch",
+                "icf.unresolved_path",
+                "icf.invalid_field_path",
+                "icf.reference_case_mismatch",
+                "icf.unit_tag_mismatch",
+                "icf.group_tag_mismatch",
+                "icf.missing_journal_field",
+                "icf.unit_structure_drift",
+                "icf.value_prefix_inconsistency",
+                "icf.file_too_large",
+                "icf.program_load_failed",
+                "icf.issue",
+            ),
             category="correctness",
             scope="per-run",
             context_kwargs=("config", "debug", "program_ast_loader", "program_ast_batch_loader"),
@@ -392,6 +464,14 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "sequence 'Running'."
             ),
             analyzer_attr="analyze_sfc",
+            kinds=(
+                "sfc_missing_initial_step",
+                "sfc_unreachable_sequence_node",
+                "sfc_unreachable_transition",
+                "sfc_duplicate_transition_guard",
+                "sfc_self_fork",
+                "sfc_cross_sequence_fork",
+            ),
             context_kwargs=("analysis_context",),
         ),
         AnalyzerSpecTemplate(
@@ -407,6 +487,8 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "  Example: '(* IF Running THEN Running = False; ENDIF; *)'."
             ),
             analyzer_attr="analyze_comment_code",
+            default_severity="info",
+            kinds=("comment_code",),
             category="correctness",
             direct_context=True,
         ),
@@ -439,6 +521,13 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "False;'."
             ),
             analyzer_attr="analyze_alarm_integrity",
+            kinds=(
+                "alarm.duplicate_tag",
+                "alarm.duplicate_message_tag",
+                "alarm.duplicate_event_tag",
+                "alarm.duplicate_condition",
+                "alarm.never_cleared",
+            ),
             context_kwargs=("debug", "unavailable_libraries", "analyzed_target_is_library"),
         ),
         AnalyzerSpecTemplate(
@@ -464,6 +553,10 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "literals are checked."
             ),
             analyzer_attr="analyze_library_contracts",
+            kinds=(
+                "library.io_name_mismatch",
+                "library.usage_value_invalid",
+            ),
             context_kwargs=("graph", "unavailable_libraries", "analyzed_target_is_library"),
         ),
         AnalyzerSpecTemplate(
@@ -488,6 +581,12 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "  Example: an equation block with 12 paths when the limit is 10."
             ),
             analyzer_attr="analyze_cyclomatic_complexity",
+            default_severity="info",
+            kinds=(
+                "module.cyclomatic_complexity",
+                "step.cyclomatic_complexity",
+                "equation.cyclomatic_complexity",
+            ),
             category="style",
             context_kwargs=("analyzed_target_is_library", "config"),
         ),
@@ -511,6 +610,10 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "  Example: two PARALLELSEQ branches both write 'SharedOutput'."
             ),
             analyzer_attr="analyze_same_cycle",
+            kinds=(
+                "same_cycle_parallel_read_write_hazard",
+                "sfc_parallel_write_race",
+            ),
             context_kwargs=("analysis_context", "debug", "unavailable_libraries", "analyzed_target_is_library"),
         ),
         AnalyzerSpecTemplate(
@@ -557,6 +660,17 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "active step; reads alone are not reported."
             ),
             analyzer_attr="analyze_dataflow",
+            kinds=(
+                "dataflow.dead_overwrite",
+                "dataflow.conflicting_constants",
+                "dataflow.condition_always_true",
+                "dataflow.condition_always_false",
+                "dataflow.unreachable_branch",
+                "dataflow.self_compare_condition",
+                "dataflow.scan_cycle_stale_read",
+                "dataflow.scan_cycle_implicit_new",
+                "dataflow.non_state_multi_site",
+            ),
             context_kwargs=("unavailable_libraries", "analyzed_target_is_library", "shared_artifacts"),
         ),
     )

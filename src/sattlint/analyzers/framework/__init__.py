@@ -17,12 +17,15 @@ from ...config.string_capacities import (
 from ...config.types import ConfigDict
 from ...core.timings import PhaseTiming
 from ...models.project_graph import ProjectGraph
+from ...models.severity import Severity
 from ._shared_analysis import AnalysisSharedArtifacts, CollectedViews, VariableAnalysisArtifacts
+from .finding_kinds import FINDING_KINDS, FindingKindMetadata
 from .issue import Findings, Issue, ReportIssue, format_report_header
 
 type AnalyzerScope = Literal["per-target", "per-run"]
 
 __all__ = [
+    "FINDING_KINDS",
     "AnalysisContext",
     "AnalysisResult",
     "AnalysisSharedArtifacts",
@@ -32,6 +35,7 @@ __all__ = [
     "AnalyzerSpec",
     "BasePictureAnalyzer",
     "CollectedViews",
+    "FindingKindMetadata",
     "Findings",
     "Issue",
     "ProgramAstBatchLoader",
@@ -264,6 +268,11 @@ class AnalyzerSpec:
     # Phase G: optional discoverability label for the shared artifact this analyzer writes
     # (e.g. "my-analyzer-artifacts"), set via the public `register_analyzer` API.
     contributes: str | None = None
+    #: The severity a finding of an unlisted kind falls back to. Per-kind
+    #: severities live in :data:`FINDING_KINDS`.
+    default_severity: Severity = "warning"
+    #: The kind keys this analyzer can emit; used to check its metadata.
+    kinds: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

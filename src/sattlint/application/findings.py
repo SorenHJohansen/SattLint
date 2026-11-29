@@ -16,6 +16,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, cast
 
+from ..analyzers.framework.finding_kinds import FINDING_KINDS
 from ..analyzers.framework.issue import ReportIssue
 from ..models._variable_issues import (
     DECLARATION_ROLE_LOCAL_VARIABLE,
@@ -491,106 +492,10 @@ def _issue_location(item: ReportIssue) -> _IssueLocation:
     return _IssueLocation(file=file, line=line, column=column, end_line=end_line)
 
 
-#: Severity policy: this answers one CI question, whether a finding is certain
-#: enough to fail a build. It is keyed by finding kind, never by analyzer
-#: category, because one analyzer can report both defects and advice. ``error``
-#: is reserved for defects the tool can prove from the parsed structure.
-#: Uncertain heuristics and risky patterns are ``warning``. Naming, comment,
-#: complexity, and design advice is ``info``. A kind that is not listed here
-#: stays unknown at extraction time so the analyzer's delivery default applies.
-_FINDING_SEVERITY: dict[str, Severity] = {
-    # Proven defects.
-    "dataflow.dead_overwrite": "error",
-    "dataflow.conflicting_constants": "error",
-    "sfc_parallel_write_race": "error",
-    "sfc_unreachable_transition": "error",
-    "sfc_duplicate_transition_guard": "error",
-    "sfc_missing_initial_step": "error",
-    "sfc_self_fork": "error",
-    "sfc_cross_sequence_fork": "error",
-    "string_capacity.literal_overflow": "error",
-    "string_capacity.assignment_overflow": "error",
-    "string_capacity.procedure_overflow": "error",
-    "reset_contamination": "error",
-    "icf.unresolved_path": "error",
-    "icf.invalid_field_path": "error",
-    # Risky patterns and uncertain heuristics.
-    "unused": "warning",
-    "field_read_only": "warning",
-    "read_only_non_const": "warning",
-    "procedure_status": "warning",
-    "field_never_read": "warning",
-    "never_read": "warning",
-    "record_component_order_dependence": "warning",
-    "write_without_effect": "warning",
-    "unknown_parameter_target": "warning",
-    "string_mapping_mismatch": "warning",
-    "min_max_mapping_mismatch": "warning",
-    "shadowing": "warning",
-    "unsafe_boolean_default": "warning",
-    "read_before_write": "warning",
-    "implicit_latch": "warning",
-    "secure_candidate": "warning",
-    "alarm.duplicate_tag": "warning",
-    "alarm.duplicate_message_tag": "warning",
-    "alarm.duplicate_event_tag": "warning",
-    "alarm.duplicate_condition": "warning",
-    "alarm.never_cleared": "warning",
-    "library.io_name_mismatch": "warning",
-    "library.usage_value_invalid": "warning",
-    "module_layout.invalid_clipping": "warning",
-    "module_layout.origo_not_centered_or_corner": "warning",
-    "module_layout.size_off_grid": "warning",
-    "module_layout.position_off_grid": "warning",
-    "module_layout.object_outside_clipping": "warning",
-    "picture_display_paths.unresolved": "warning",
-    "picture_display_paths.above_base": "warning",
-    "module.version_drift": "warning",
-    "module.unused_type": "warning",
-    "same_cycle_parallel_read_write_hazard": "warning",
-    "dataflow.condition_always_true": "warning",
-    "dataflow.condition_always_false": "warning",
-    "dataflow.unreachable_branch": "warning",
-    "dataflow.self_compare_condition": "warning",
-    "dataflow.scan_cycle_stale_read": "warning",
-    "dataflow.scan_cycle_implicit_new": "warning",
-    "dataflow.non_state_multi_site": "warning",
-    "sfc_unreachable_sequence_node": "warning",
-    "icf.program_mismatch": "warning",
-    "icf.reference_case_mismatch": "warning",
-    "icf.unit_tag_mismatch": "warning",
-    "icf.group_tag_mismatch": "warning",
-    "icf.missing_journal_field": "warning",
-    "icf.unit_structure_drift": "warning",
-    "icf.value_prefix_inconsistency": "warning",
-    "icf.file_too_large": "warning",
-    "icf.program_load_failed": "warning",
-    "icf.issue": "warning",
-    # Naming, comment, complexity, and design advice.
-    "magic_number": "info",
-    "comment_code": "info",
-    "module.cyclomatic_complexity": "info",
-    "step.cyclomatic_complexity": "info",
-    "equation.cyclomatic_complexity": "info",
-    "spec.sequence_step_prefix": "info",
-    "spec.transition_name_missing": "info",
-    "spec.transition_prefix": "info",
-    "spec.sequence_name_prefix": "info",
-    "spec.equation_block_prefix": "info",
-    "string_style.narrower_datatype": "info",
-    "string_style.generic_copy": "info",
-    "unused_datatype": "info",
-    "unused_datatype_field": "info",
-    "datatype_duplication": "info",
-    "global_scope_minimization": "info",
-    "hidden_global_coupling": "info",
-    "high_fan_in_out": "info",
-}
-
-
 def finding_severity(kind: str) -> Severity | None:
     """The curated severity for a finding kind, or ``None`` when it is unknown."""
-    return _FINDING_SEVERITY.get(kind)
+    metadata = FINDING_KINDS.get(kind)
+    return None if metadata is None else metadata.severity
 
 
 def _report_issues(report: object) -> Sequence[ReportIssue]:
@@ -644,94 +549,9 @@ def extract_report_findings(report: object, *, default_name: str) -> tuple[Analy
     return tuple(findings)
 
 
-_KIND_HUMAN_LABELS: dict[str, str] = {
-    "magic_number": "Magic number",
-    "unused": "Unused variable",
-    "unused_datatype": "Unused datatype",
-    "unused_datatype_field": "Unused datatype field",
-    "field_read_only": "Field read only",
-    "read_only_non_const": "Read-only non-const",
-    "never_read": "Never read",
-    "write_without_effect": "Write without effect",
-    "implicit_latch": "Implicit latch",
-    "reset_contamination": "Reset contamination",
-    "secure_candidate": "Secure candidate",
-    "global_scope_minimization": "Global scope minimization",
-    "hidden_global_coupling": "Hidden global coupling",
-    "high_fan_in_out": "High fan-in/out",
-    "datatype_duplication": "Extractable nested record",
-    "min_max_mapping_mismatch": "Min/Max mapping mismatch",
-    "unknown_parameter_target": "Unknown parameter target",
-    "string_mapping_mismatch": "String mapping mismatch",
-    "string_capacity.literal_overflow": "String literal overflow",
-    "string_capacity.assignment_overflow": "String assignment overflow",
-    "string_capacity.procedure_overflow": "String procedure overflow",
-    "string_style.narrower_datatype": "String datatype wider than needed",
-    "string_style.generic_copy": "Generic variable copy on strings",
-    "procedure_status": "Procedure status",
-    "shadowing": "Variable shadowing",
-    "record_component_order_dependence": "Record component order dependence",
-    "sfc_parallel_write_race": "Parallel write race",
-    "sfc_unreachable_transition": "Unreachable transition",
-    "sfc_duplicate_transition_guard": "Duplicate transition guard",
-    "dataflow.dead_overwrite": "Dead overwrite",
-    "dataflow.conflicting_constants": "Conflicting constants",
-    "dataflow.condition_always_true": "Condition always true",
-    "dataflow.condition_always_false": "Condition always false",
-    "dataflow.unreachable_branch": "Unreachable branch",
-    "dataflow.self_compare_condition": "Self-compare condition",
-    "dataflow.scan_cycle_stale_read": "Stale :OLD read",
-    "dataflow.scan_cycle_implicit_new": "Implicit :NEW read",
-    "read_before_write": "Read before write",
-    "module.version_drift": "Version drift",
-    "module.unused_type": "Unused module type",
-    "module.cyclomatic_complexity": "High cyclomatic complexity",
-    "module_layout.invalid_clipping": "Invalid clipping bounds",
-    "module_layout.origo_not_centered_or_corner": "Module origin not centered or at the bottom-left",
-    "module_layout.size_off_grid": "Module size off grid",
-    "module_layout.position_off_grid": "Module placement off grid",
-    "module_layout.object_outside_clipping": "Object outside clipping bounds",
-    "step.cyclomatic_complexity": "High step complexity",
-    "equation.cyclomatic_complexity": "High equation block complexity",
-    "alarm.duplicate_tag": "Duplicate alarm tag",
-    "alarm.duplicate_message_tag": "Duplicate message tag",
-    "alarm.duplicate_event_tag": "Duplicate event tag",
-    "alarm.duplicate_condition": "Duplicate alarm condition",
-    "alarm.never_cleared": "Alarm never cleared",
-    "library.io_name_mismatch": "I/O module name mismatch",
-    "library.usage_value_invalid": "Invalid DispHeader usage",
-    "comment_code": "Commented-out code",
-    "spec.sequence_step_prefix": "Sequence step prefix",
-    "spec.transition_name_missing": "Transition name missing",
-    "spec.transition_prefix": "Transition prefix",
-    "spec.sequence_name_prefix": "Sequence name prefix",
-    "spec.equation_block_prefix": "Equation block name prefix",
-    "unsafe_boolean_default": "Unsafe boolean default",
-    "sfc_missing_initial_step": "Missing initial step at sequence start",
-    "sfc_unreachable_sequence_node": "Unreachable sequence node",
-    "sfc_self_fork": "Self fork",
-    "sfc_cross_sequence_fork": "Cross-sequence fork",
-    "same_cycle_parallel_read_write_hazard": "Parallel read/write hazard",
-    "dataflow.non_state_multi_site": "Non-State multi-site write",
-    "picture_display_paths.unresolved": "Unresolved PictureDisplay path",
-    "picture_display_paths.above_base": "PictureDisplay path above base picture",
-    "icf.program_mismatch": "ICF program mismatch",
-    "icf.unresolved_path": "ICF unresolved path",
-    "icf.invalid_field_path": "ICF invalid field path",
-    "icf.reference_case_mismatch": "ICF reference case mismatch",
-    "icf.unit_tag_mismatch": "ICF unit tag mismatch",
-    "icf.group_tag_mismatch": "ICF group tag mismatch",
-    "icf.missing_journal_field": "ICF missing journal field",
-    "icf.unit_structure_drift": "ICF unit structure drift",
-    "icf.value_prefix_inconsistency": "ICF value prefix inconsistency",
-    "icf.file_too_large": "ICF file too large",
-    "icf.program_load_failed": "ICF program load failed",
-}
-
-
 def known_finding_kinds() -> frozenset[str]:
-    """Every finding kind the curated severity or label tables name."""
-    return frozenset((*_FINDING_SEVERITY, *_KIND_HUMAN_LABELS))
+    """Every finding kind the curated metadata names."""
+    return frozenset(FINDING_KINDS)
 
 
 def finding_kind_for_label(label: str) -> str | None:
@@ -745,11 +565,11 @@ def finding_kind_for_label(label: str) -> str | None:
     if not text:
         return None
     folded = text.casefold()
-    for kind in known_finding_kinds():
+    for kind in FINDING_KINDS:
         if kind.casefold() == folded:
             return kind
-    for kind, human in _KIND_HUMAN_LABELS.items():
-        if human.casefold() == folded:
+    for kind, metadata in FINDING_KINDS.items():
+        if metadata.label is not None and metadata.label.casefold() == folded:
             return kind
     return None
 
@@ -760,9 +580,9 @@ def kind_human_label(kind: str) -> str:
     Uses a curated map for the known kinds; anything else is humanized by
     dropping the ``analyzer.`` prefix, splitting underscores, and title-casing.
     """
-    label = _KIND_HUMAN_LABELS.get(kind)
-    if label:
-        return label
+    metadata = FINDING_KINDS.get(kind)
+    if metadata is not None and metadata.label is not None:
+        return metadata.label
     text = kind.split(".", 1)[-1]
     words = [word for word in re.split(r"[_\s]+", text) if word]
     if not words:

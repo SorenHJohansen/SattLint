@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from ..models.severity import Severity
 from ._registry_spec_templates import default_spec_templates
 from .framework import Analyzer, AnalyzerSpec
 
@@ -44,6 +45,8 @@ def register_analyzer(
     name: str | None = None,
     description: str = "",
     enabled: bool = True,
+    default_severity: Severity = "warning",
+    kinds: tuple[str, ...] = (),
 ) -> Callable[[Analyzer], Analyzer]:
     """Register a ``run(context) -> Report`` function as a new analyzer.
 
@@ -54,6 +57,8 @@ def register_analyzer(
         name: Display name (defaults to ``key``).
         description: One-line description for registry/tooling output.
         enabled: Whether the analyzer is active by default.
+        default_severity: Severity a finding falls back to when its kind has no metadata.
+        kinds: The finding kind keys this analyzer can emit.
 
     Returns:
         The decorator that registers the given runnable and returns it unchanged.
@@ -74,6 +79,8 @@ def register_analyzer(
             enabled=enabled,
             direct_context=True,
             contributes=contributes,
+            default_severity=default_severity,
+            kinds=kinds,
         )
         _plugin_analyzers[canonical_key] = spec
         _bump_plugin_registry_generation()

@@ -83,6 +83,8 @@ def build_default_analyzers(
             scope=template.scope,
             context_kwargs=template.context_kwargs,
             direct_context=template.direct_context,
+            default_severity=template.default_severity,
+            kinds=template.kinds,
         )
         for template in default_spec_templates()
     ]
