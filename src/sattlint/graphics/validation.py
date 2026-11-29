@@ -34,6 +34,7 @@ __all__ = [
     "PictureDisplayRecord",
     "is_unimplemented_picture_display_asset_path",
     "picture_display_asset_candidate_paths",
+    "picture_display_asset_probe_paths",
     "validate_graphics_file",
     "validate_graphics_model",
     "validate_graphics_text",
@@ -142,6 +143,24 @@ def is_unimplemented_picture_display_asset_path(path_text: str) -> bool:
     return lowered.endswith(".wmf") or lowered.endswith(".emf")
 
 
+def picture_display_asset_probe_paths(file_path: Path, path_text: str) -> tuple[Path, ...]:
+    """The workspace asset paths one literal PictureDisplay path is checked against.
+
+    Only a ``scr:`` path names a workspace asset, and only a format the
+    workspace check implements is probed. Returning the exact probe set keeps
+    the validator and the cache manifest in agreement: a file that appears in
+    or leaves one of these locations changes the warning the validator would
+    produce.
+    """
+    stripped = path_text.strip()
+    if not stripped.casefold().startswith("scr:"):
+        return ()
+    asset_name = stripped[4:].strip()
+    if not asset_name or is_unimplemented_picture_display_asset_path(stripped):
+        return ()
+    return picture_display_asset_candidate_paths(file_path, asset_name)
+
+
 def _validate_literal_path(
     file_path: Path,
     path_text: str,
@@ -158,29 +177,27 @@ def _validate_literal_path(
             column=column,
         )
 
-    if stripped.casefold().startswith("scr:"):
-        asset_name = stripped[4:].strip()
-        if not asset_name:
-            return GraphicsMessage(
-                severity="error",
-                message="PictureDisplay asset path must include a file name after 'scr:'",
-                line=line,
-                column=column,
-                length=len(stripped),
-            )
-        if is_unimplemented_picture_display_asset_path(stripped):
-            return None
-        if any(candidate.exists() for candidate in picture_display_asset_candidate_paths(file_path, asset_name)):
-            return None
+    if stripped.casefold().startswith("scr:") and not stripped[4:].strip():
         return GraphicsMessage(
-            severity="warning",
-            message=f"PictureDisplay asset {stripped!r} could not be verified from this workspace",
+            severity="error",
+            message="PictureDisplay asset path must include a file name after 'scr:'",
             line=line,
             column=column,
             length=len(stripped),
         )
 
-    return None
+    probe_paths = picture_display_asset_probe_paths(file_path, stripped)
+    if not probe_paths:
+        return None
+    if any(candidate.exists() for candidate in probe_paths):
+        return None
+    return GraphicsMessage(
+        severity="warning",
+        message=f"PictureDisplay asset {stripped!r} could not be verified from this workspace",
+        line=line,
+        column=column,
+        length=len(stripped),
+    )
 
 
 def _picture_display_path_row(row: GraphicsPathRow) -> PictureDisplayPathRow:

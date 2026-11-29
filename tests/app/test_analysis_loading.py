@@ -9,6 +9,7 @@ from typing import (
 import pytest
 from sattline_parser.project import ProjectLoadError
 
+from sattlint import cache as cache_module
 from sattlint.analyzers import registry as analyzer_registry_module
 from sattlint.application import (
     checks_execution,
@@ -18,8 +19,9 @@ from sattlint.application import (
 )
 from sattlint.config.types import ConfigDict
 from sattlint.core.syntax import CodeMode
+from sattlint.graphics.validation import PictureDisplayPathRow, PictureDisplayRecord
 from sattlint.models.project_graph import ProjectGraph
-from sattlint.parser_api import BasePicture
+from sattlint.parser_api import BasePicture, SourceSpan
 from sattlint.project import (
     loading as analysis_loading_module,
 )
@@ -30,6 +32,7 @@ from sattlint.project import (
 from sattlint.project.parser_adapter import ParserProjectBinding
 from tests.helpers import AnalysisGraphStub, named_object
 from tests.helpers.app_projects import MINI_PROJECT_SOURCE
+from tests.helpers.graphics_attachments_support import graphics_attachments
 
 
 def test_app_analysis_wrappers_delegate_to_underlying_helpers(monkeypatch: pytest.MonkeyPatch):
@@ -486,3 +489,106 @@ def test_a_readable_sidecar_still_loads_its_consumer(tmp_path: Path):
 
     assert set(graph.ast_by_name) == {"Dep", "Consumer"}
     assert graph.warnings == []
+
+
+def test_cache_manifest_tracks_a_sidecar_of_a_unit_that_does_not_consume_the_target(tmp_path: Path):
+    program_dir = tmp_path / "programs"
+    program_dir.mkdir()
+    target = program_dir / "Target.s"
+    target.write_text("", encoding="utf-8")
+    unrelated = program_dir / "Unrelated.z"
+    unrelated.write_text("Other\n", encoding="utf-8")
+    cfg = cast(
+        ConfigDict,
+        {"program_dir": str(program_dir), "other_lib_dirs": [], "ABB_lib_dir": None, "mode": "official"},
+    )
+
+    files = analysis_loading_module.cache_manifest_files(
+        cfg,
+        ProjectGraph(source_files={target}),
+        find_dependency_path_fn=lambda _name: None,
+        resolve_graphics_companion_path_fn=lambda *_args, **_kwargs: None,
+    )
+
+    assert unrelated in files
+    snapshot = cache_module.snapshot_manifest(files)
+    assert snapshot is not None
+    assert cache_module._validate_manifest(snapshot)
+
+    # Negative control: a file outside the tracked roots leaves the entry valid.
+    (tmp_path / "notes.txt").write_text("x", encoding="utf-8")
+    assert cache_module._validate_manifest(snapshot)
+
+    # Editing the sidecar so it starts naming the target invalidates the entry.
+    unrelated.write_text("Other\nTarget\n", encoding="utf-8")
+    assert not cache_module._validate_manifest(snapshot)
+
+
+def _graph_with_scr_asset(source_path: Path, raw_text: str) -> ProjectGraph:
+    graph = ProjectGraph(source_files={source_path})
+    graph.record_root_origin("Target", source_path=source_path, library_name="programs")
+    graph.graphics_attachments["Target"] = graphics_attachments(
+        file_name=source_path.with_suffix(".g").name,
+        picture_display_records=[
+            PictureDisplayRecord(
+                record_index=1,
+                record_start_line=1,
+                record_end_line=1,
+                path_rows=(
+                    PictureDisplayPathRow(
+                        record_index=1,
+                        index_token="",
+                        index_value=0,
+                        kind="literal",
+                        raw_text=raw_text,
+                        span=SourceSpan(start=0, end=0, line=1, column=1),
+                    ),
+                ),
+            )
+        ],
+    )
+    return graph
+
+
+def test_cache_manifest_tracks_a_picture_display_asset_candidate(tmp_path: Path):
+    """The cached graph carries the asset warning, so a probe change must invalidate it."""
+    program_dir = tmp_path / "programs"
+    program_dir.mkdir()
+    body = program_dir / "Target.s"
+    body.write_text("", encoding="utf-8")
+    graph = _graph_with_scr_asset(body, "scr:pump.bmp")
+    cfg = cast(
+        ConfigDict,
+        {"program_dir": str(program_dir), "other_lib_dirs": [], "ABB_lib_dir": None, "mode": "draft"},
+    )
+
+    def manifest_files() -> set[Path]:
+        return analysis_loading_module.cache_manifest_files(
+            cfg,
+            graph,
+            find_dependency_path_fn=lambda _name: None,
+            resolve_graphics_companion_path_fn=lambda *_args, **_kwargs: None,
+        )
+
+    # The asset is absent, so the manifest covers the probed directory entry.
+    files = manifest_files()
+    assert program_dir in files
+    snapshot = cache_module.snapshot_manifest(files)
+    assert snapshot is not None
+    assert cache_module._validate_manifest(snapshot)
+
+    # Adding the asset changes the directory entry, so the warning is recomputed.
+    scr = program_dir / "scr"
+    scr.mkdir()
+    asset = scr / "pump.bmp"
+    asset.write_bytes(b"bmp")
+    assert not cache_module._validate_manifest(snapshot)
+
+    # With the asset present the file itself is tracked, so removing it invalidates.
+    files = manifest_files()
+    assert asset in files
+    snapshot = cache_module.snapshot_manifest(files)
+    assert snapshot is not None
+    assert cache_module._validate_manifest(snapshot)
+    asset.unlink()
+    assert not cache_module._validate_manifest(snapshot)

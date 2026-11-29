@@ -39,6 +39,7 @@ from ..core.memory import MemoryReleaseSampler
 from ..core.progress import AnalysisProgressEvent, ProgressCallback, ProgressPhase
 from ..core.syntax import CodeMode, normalize_code_mode
 from ..graphics.graphics_context_helpers import resolve_graphics_companion_path
+from ..graphics.validation import picture_display_asset_probe_paths
 from ..models.project_graph import ProjectGraph, merge_project_basepicture
 from ..utils.casefolding import unit_key
 from .loader_config import build_parser_binding, validate_loader_config
@@ -47,6 +48,7 @@ from .loading_support import (
     _collect_analysis_timings,
     _emit_debug_load_summary,
     _include_reverse_library_consumers,
+    _iter_workspace_reverse_library_consumer_dependency_files,
     _with_status_line,
     log,
     record_project_load_failure,
@@ -558,6 +560,35 @@ def _configured_search_roots(cfg: ConfigDict) -> set[Path]:
     return roots
 
 
+def _graphics_asset_manifest_paths(graph: ProjectGraph) -> set[Path]:
+    """The workspace locations a PictureDisplay asset check probed.
+
+    A missing asset leaves a warning on the graph, so the manifest must notice
+    that file appearing or disappearing. An existing probe is recorded as a
+    file; a missing one is recorded through its directory entry, whose digest
+    covers the names it holds. The validator probes the directory that holds
+    the program's companion, which is the program body's own directory.
+    """
+    probed: set[Path] = set()
+    for name, attachments in graph.graphics_attachments.items():
+        if not attachments.picture_display_records:
+            continue
+        origin = graph.root_origins.get(unit_key(name))
+        source_path = origin.source_path if origin is not None else None
+        if source_path is None:
+            continue
+        for record in attachments.picture_display_records:
+            for row in record.path_rows:
+                if row.kind != "literal":
+                    continue
+                for candidate in picture_display_asset_probe_paths(source_path, row.raw_text):
+                    if candidate.exists():
+                        probed.add(candidate)
+                    elif candidate.parent.is_dir():
+                        probed.add(candidate.parent)
+    return probed
+
+
 def cache_manifest_files(
     cfg: ConfigDict,
     graph: ProjectGraph,
@@ -591,6 +622,18 @@ def cache_manifest_files(
         deps_path = find_dependency_path_fn(target_name)
         if deps_path is not None:
             manifest_files.add(deps_path)
+
+    # Reverse-library discovery reads every sidecar under the configured roots,
+    # not only the ones the loaded programs own. A unit that imports the target
+    # can appear that way without changing the loaded source list or the
+    # target's own sidecar, so the sidecars the scan reads also key the entry.
+    for _candidate, deps_path in _iter_workspace_reverse_library_consumer_dependency_files(cfg):
+        manifest_files.add(deps_path)
+
+    # A PictureDisplay asset warning depends on files the scan probes beside the
+    # program. Recording what was probed makes that warning go stale when an
+    # asset is added or removed.
+    manifest_files.update(_graphics_asset_manifest_paths(graph))
 
     # The search roots are a snapshot too: a newly added consumer file changes
     # neither the loaded source list nor a dependency sidecar, but it does

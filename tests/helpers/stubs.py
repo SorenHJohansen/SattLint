@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from sattlint.models.load_timings import LoadTimings
+from sattlint.models.project_graph import GraphicsAttachments
 from sattlint.utils.casefolding import unit_key
 
 
@@ -70,6 +71,10 @@ def _root_origin_dict() -> dict[str, RootOriginStub]:
     return {}
 
 
+def _graphics_attachments_dict() -> dict[str, GraphicsAttachments]:
+    return {}
+
+
 @dataclass(slots=True)
 class AnalysisGraphStub:
     ast_by_name: dict[str, object] = field(default_factory=_object_dict)
@@ -79,6 +84,7 @@ class AnalysisGraphStub:
     warnings: list[str] = field(default_factory=_string_list)
     source_files: set[Path] = field(default_factory=_path_set)
     failures: dict[str, object] = field(default_factory=_object_dict)
+    graphics_attachments: dict[str, GraphicsAttachments] = field(default_factory=_graphics_attachments_dict)
     analysis_cache_key: str | None = None
     analysis_manifest_files: frozenset[Path] = field(default_factory=_path_frozenset)
     load_stage_timings: dict[str, float] = field(default_factory=_float_dict)
