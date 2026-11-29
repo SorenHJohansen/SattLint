@@ -234,6 +234,65 @@ def test_a_whole_record_read_does_not_group_disjoint_field_writes() -> None:
     assert _multi_site_issues(bp) == []
 
 
+def _global_worker() -> ModuleTypeDef:
+    return ModuleTypeDef(
+        name="Worker",
+        moduleparameters=[Variable(name="Target", datatype=ScalarDatatype.INTEGER)],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=ModuleCode(equationblocks=[_eq("Write", [_assign("Target", 1)])], sequences=[]),
+    )
+
+
+def _global_instance(name: str, source: str) -> ModuleTypeInstance:
+    return ModuleTypeInstance(
+        header=_hdr(name),
+        moduletype_name="Worker",
+        parametermappings=[
+            ParameterMapping(
+                target=_varref("Target"),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=True,
+                source=_varref(source),
+                source_literal=None,
+            )
+        ],
+    )
+
+
+def test_two_instances_writing_one_mapped_global_conflict() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        moduletype_defs=[_global_worker()],
+        localvariables=[Variable(name="Counter", datatype=ScalarDatatype.INTEGER)],
+        submodules=[_global_instance("First", "Counter"), _global_instance("Second", "Counter")],
+        modulecode=ModuleCode(equationblocks=[], sequences=[]),
+    )
+
+    issues = _multi_site_issues(bp)
+
+    assert len(issues) == 1
+    assert issues[0].data is not None
+    assert issues[0].data["symbol"] == "Root.Counter"
+
+
+def test_two_instances_writing_distinct_mapped_globals_do_not_conflict() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        moduletype_defs=[_global_worker()],
+        localvariables=[
+            Variable(name="Counter", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Other", datatype=ScalarDatatype.INTEGER),
+        ],
+        submodules=[_global_instance("First", "Counter"), _global_instance("Second", "Other")],
+        modulecode=ModuleCode(equationblocks=[], sequences=[]),
+    )
+
+    assert _multi_site_issues(bp) == []
+
+
 def _writing_typedef(name: str, shared: str, *, partner: str | None = None) -> ModuleTypeDef:
     submodules: list[SingleModule | FrameModule | ModuleTypeInstance] = (
         []

@@ -65,8 +65,8 @@ PINS: dict[str, tuple[str, str]] = {
         "d00e2e077f7ab847235f4fd8f80a324c23e13d5c274a6d4c9e631d38255d8b95",
     ),
     "dataflow": (
-        "2026-11-29-cross-module-record-write",
-        "c0ef7fd046452a43f7380e4a95d0b64b810bbd183f943505fac3af6e10685273",
+        "2026-11-29-global-parameter-mapping",
+        "274aa5e16be4c6963ffe094dccd520719d4411d14ef4cbfb30bb4ddaa97ffe80",
     ),
     "datatype-fields": (
         "2026-11-29-typedef-cycle-walk",

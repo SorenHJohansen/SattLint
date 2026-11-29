@@ -19,6 +19,21 @@ from ...utils.casefolding import identifier_key
 from ._dataflow_common import StateMap
 
 
+def _resolve_global_source(
+    context: ScopeContext,
+    full_source: str,
+) -> tuple[Variable | None, str, list[str], list[str]]:
+    """Resolve a GLOBAL-mapped source against the surrounding declarations.
+
+    A GLOBAL source names the declaration directly, so parameter mappings in
+    between are skipped. The field suffix after the declared name stays part of
+    the mapping so a field write resolves to that field.
+    """
+    base, _, field_prefix = full_source.partition(".")
+    variable, decl_path, decl_display_path = context.resolve_global_name(base)
+    return variable, field_prefix, decl_path, decl_display_path
+
+
 class DataflowScopeSupportMixin:
     def _build_scope_context(
         self: Any,
@@ -175,8 +190,6 @@ class DataflowScopeSupportMixin:
     ) -> dict[str, tuple[Variable, str, list[str], list[str]]]:
         resolved: dict[str, tuple[Variable, str, list[str], list[str]]] = {}
         for mapping in mappings:
-            if mapping.is_source_global:
-                continue
             target_name = varname_base(mapping.target)
             if not target_name:
                 continue
@@ -187,7 +200,15 @@ class DataflowScopeSupportMixin:
                 full_source = source
             else:
                 continue
-            source_var, field_prefix, decl_path, decl_display_path = parent_context.resolve_variable(str(full_source))
+            if mapping.is_source_global:
+                source_var, field_prefix, decl_path, decl_display_path = _resolve_global_source(
+                    parent_context,
+                    str(full_source),
+                )
+            else:
+                source_var, field_prefix, decl_path, decl_display_path = parent_context.resolve_variable(
+                    str(full_source)
+                )
             if source_var is None:
                 continue
             resolved[identifier_key(target_name)] = (
