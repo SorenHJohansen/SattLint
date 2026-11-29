@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, overload
 
 from ..parser_api import BasePicture, DataType, ModuleTypeDef
-from ..utils.casefolding import unit_key
+from ..utils.casefolding import identifier_equal, unit_key
 
 if TYPE_CHECKING:
     from ..graphics.picture_display_paths import PictureDisplayOccurrence, PictureDisplayPathDiagnostic
@@ -16,8 +16,55 @@ if TYPE_CHECKING:
     from ..parser_api import GraphicsBinding, GraphicsMessage
 
 
-def _ast_by_name_factory() -> dict[str, BasePicture]:
-    return {}
+class ProgramIndex(dict[str, BasePicture]):
+    """Programs indexed by the spelling the loader used.
+
+    Writing keeps the exact spelling, so iteration and reporting still show the
+    unit's own name. Reading falls back to the parser's language identity, so a
+    caller that carries ``library`` finds the program indexed as ``Library``.
+    The identity keys stay distinct, so ``Straße`` and ``STRASSE`` remain two
+    programs and neither spelling resolves to the other.
+    """
+
+    def _identity_match(self, name: str) -> str | None:
+        wanted = unit_key(name)
+        for indexed_name in self:
+            if unit_key(indexed_name) == wanted:
+                return indexed_name
+        return None
+
+    def __getitem__(self, name: str) -> BasePicture:
+        try:
+            return super().__getitem__(name)
+        except KeyError:
+            match = self._identity_match(name)
+            if match is None:
+                raise
+            return super().__getitem__(match)
+
+    def __contains__(self, name: object) -> bool:
+        if super().__contains__(name):
+            return True
+        return isinstance(name, str) and self._identity_match(name) is not None
+
+    @overload
+    def get(self, name: str, default: None = None, /) -> BasePicture | None: ...
+
+    @overload
+    def get(self, name: str, default: BasePicture, /) -> BasePicture: ...
+
+    @overload
+    def get[T](self, name: str, default: T, /) -> BasePicture | T: ...
+
+    def get(self, name: str, default: object = None, /) -> BasePicture | object | None:
+        try:
+            return self[name]
+        except KeyError:
+            return default
+
+
+def _ast_by_name_factory() -> ProgramIndex:
+    return ProgramIndex()
 
 
 def _moduletype_defs_factory() -> dict[tuple[str, str, str], ModuleTypeDef]:
@@ -167,7 +214,7 @@ def program_identity(bp: BasePicture) -> str:
     if bp.program_name:
         return bp.program_name
     header_name = bp.header.name
-    if header_name and header_name.casefold() != _BASEPICTURE_KEYWORD:
+    if header_name and not identifier_equal(header_name, _BASEPICTURE_KEYWORD):
         return header_name
     return bp.name or header_name
 
@@ -175,6 +222,9 @@ def program_identity(bp: BasePicture) -> str:
 @dataclass
 class ProjectGraph:
     ast_by_name: dict[str, BasePicture] = field(default_factory=_ast_by_name_factory)
+    # Reading ``ast_by_name`` matches the parser's language identity, so a
+    # target spelled differently from the indexed program still resolves.
+    # ``program_for`` names that lookup for callers that want it explicit.
     root_origins: dict[str, RootOrigin] = field(default_factory=_root_origins_factory)
     # Keyed by language identity: (origin_lib, moduletype_name, origin_file),
     # so same-name types from the same library but different files are preserved.
@@ -210,6 +260,18 @@ class ProjectGraph:
     # (see project/loading.py); all timing/count fields above are then stale/historical,
     # not measurements of the current call.
     loaded_from_cache: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.ast_by_name, ProgramIndex):
+            self.ast_by_name = ProgramIndex(self.ast_by_name)
+
+    def program_for(self, name: str) -> BasePicture | None:
+        """The parsed program addressed by ``name``, or ``None`` when absent.
+
+        The match uses the parser's language identity, so the target spelling
+        need not equal the spelling recorded at load time.
+        """
+        return self.ast_by_name.get(name)
 
     def add_library_dependencies(self, library_name: str | None, dep_libs: list[str]) -> None:
         if not library_name:
