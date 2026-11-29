@@ -101,12 +101,12 @@ PINS: dict[str, tuple[str, str]] = {
         "c2ad2537fd2e8bb734cf43a0a58e20238a8e6824c9b4b089bd0ab448ba40c1a5",
     ),
     "string-capacity": (
-        "2026-11-29-typedef-cycle-walk",
-        "b1f116cf8fea8d9db20b5c591c4ce2d4ecb7e4709c36512654d277ef5bd13c39",
+        "2026-11-29-insertstring-length",
+        "b339ebbe3bef04a21d7ac6cb0ede23ecd7de7325c32f955368ef85526966227c",
     ),
     "string-style": (
-        "2026-11-29-typedef-cycle-walk",
-        "b1f116cf8fea8d9db20b5c591c4ce2d4ecb7e4709c36512654d277ef5bd13c39",
+        "2026-11-29-insertstring-length",
+        "b339ebbe3bef04a21d7ac6cb0ede23ecd7de7325c32f955368ef85526966227c",
     ),
     "variables": (
         "2026-11-29-typedef-cycle-walk",

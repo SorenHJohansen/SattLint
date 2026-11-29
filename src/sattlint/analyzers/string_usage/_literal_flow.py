@@ -21,6 +21,7 @@ from ...models.finding_span import FindingSpan, span_from_parser
 from ...resolution.common import varname_full
 from ...utils.casefolding import identifier_key
 from .._string_models import StringSlot, StringSlotKey
+from ..shared._string_builtins import insert_string_copied_length
 from ..shared._string_capacity import is_string_datatype
 from ..shared.statement_sites import iter_statement_sites
 from ..string_contexts import (
@@ -296,10 +297,13 @@ def _insert_string(args: Sequence[object], run: _ModuleRun, site: _Site) -> set[
     if target is None:
         return set()
     source_length = _known_length(args[1], run) if len(args) > 1 else None
-    position = _literal_int(args[2]) if len(args) > 2 else None
-    if source_length is None or position is None:
+    requested_length = _literal_int(args[2]) if len(args) > 2 else None
+    if source_length is None or requested_length is None:
         return _forget(run, target)
-    length = max(run.known.get(target.key, 0), position + source_length)
+    # This pass does not track the target cursor. Insertion never removes
+    # characters, so the current length plus the copied count is a lower bound
+    # on the result, and an overflow claim from it is sound.
+    length = run.known.get(target.key, 0) + insert_string_copied_length(requested_length, source_length)
     _record(run, target, site=site, operation="InsertString", length=length)
     run.known[target.key] = length
     _observe(run, target.key, length)

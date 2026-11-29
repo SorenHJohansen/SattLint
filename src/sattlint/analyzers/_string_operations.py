@@ -26,6 +26,7 @@ from ._string_models import (
     _AbstractState,
     _IntResult,
 )
+from .shared._string_builtins import insert_string_copied_length
 from .shared._string_capacity import capacity_for_datatype
 
 
@@ -274,7 +275,8 @@ def _insert_string_result(
             insert_at = safe_position - 1
             for source_candidate in source.candidates:
                 for requested_length in length_result.values:
-                    insert_text = source_candidate.text[: max(requested_length, 0)]
+                    copied_length = insert_string_copied_length(requested_length, len(source_candidate.text))
+                    insert_text = source_candidate.text[:copied_length]
                     if target_capacity is not None and insert_at > target_capacity:
                         overflowed = True
                         continue

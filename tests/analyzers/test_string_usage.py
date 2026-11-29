@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import pytest
 from sattline_parser import parse_source_text
 from sattline_parser.ast import MappingSource, SourceSpan
 from sattline_parser.models.ast_model import (
@@ -27,7 +28,7 @@ from sattline_parser.models.expressions import BinOp, FuncCall, FuncCallStmt, Va
 
 from sattlint.analyzers._string_models import StringCandidate, StringInferenceResult, StringSlotKey, _AbstractState
 from sattlint.analyzers.framework import SimpleReport
-from sattlint.analyzers.string_inference import _precise_state, _stabilize_unknown_flags
+from sattlint.analyzers.string_inference import ExactStringInferenceEngine, _precise_state, _stabilize_unknown_flags
 from sattlint.analyzers.string_usage import analyze_string_capacity, analyze_string_style
 from sattlint.config.string_capacities import STANDARD_STRING_CAPACITIES
 from sattlint.models import FindingSpan
@@ -192,6 +193,40 @@ def test_insertstring_overflow_is_reported_with_its_site() -> None:
     assert "InsertString" in issue.message
     assert issue.data is not None
     assert issue.data["site"] == "equation block 'Main'"
+
+
+@pytest.mark.parametrize(
+    ("target_datatype", "expected_overflow"),
+    [
+        (ScalarDatatype.IDENTSTRING, True),
+        (ScalarDatatype.STRING, False),
+    ],
+)
+def test_insertstring_length_argument_gives_the_same_verdict_in_both_engines(
+    target_datatype: ScalarDatatype,
+    expected_overflow: bool,
+) -> None:
+    """The third argument is a character count, shared by both length models."""
+    bp = _base_picture(
+        variables=[
+            Variable(name="Result", datatype=target_datatype, init_value="Test"),
+            Variable(name="Source", datatype=ScalarDatatype.IDENTSTRING, init_value="AnotherIdent"),
+            Variable(name="Status", datatype=ScalarDatatype.INTEGER),
+        ],
+        code=[
+            Assignment(target=_varref("Result"), value="Test"),
+            _call("SetStringPos", _varref("Result"), 1, _varref("Status")),
+            _call("InsertString", _varref("Result"), _varref("Source"), 12, _varref("Status")),
+        ],
+    )
+
+    report = analyze_string_capacity(bp, string_capacities=STANDARD_STRING_CAPACITIES)
+    inferred = ExactStringInferenceEngine(bp, capacities=STANDARD_STRING_CAPACITIES).infer(
+        "Result", module_path=("Root",)
+    )
+
+    assert bool(report.issues) is expected_overflow
+    assert inferred.overflowed is expected_overflow
 
 
 def test_a_value_written_in_another_module_is_not_followed() -> None:

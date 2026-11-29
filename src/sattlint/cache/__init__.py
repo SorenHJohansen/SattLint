@@ -806,8 +806,8 @@ _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "same-cycle": "2026-11-29-typedef-cycle-walk",
     "alarm-integrity": "2026-11-29-typedef-cycle-walk",
     "library-contracts": "2026-11-29-finding-spans",
-    "string-capacity": "2026-11-29-typedef-cycle-walk",
-    "string-style": "2026-11-29-typedef-cycle-walk",
+    "string-capacity": "2026-11-29-insertstring-length",
+    "string-style": "2026-11-29-insertstring-length",
 }
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol
