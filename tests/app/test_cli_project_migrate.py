@@ -10,6 +10,7 @@ import pytest
 
 from sattlint.cli._output import CliError
 from sattlint.cli.commands import command_project_migrate
+from sattlint.cli.entry import run_cli
 from sattlint.project.io import SLPROJ_FILENAME, SLPROJ_VERSION, init_project, load_project
 
 VERSION_ONE = "\n".join(
@@ -38,6 +39,22 @@ def _args(project: Path, *, output_format: str = "json") -> argparse.Namespace:
 
 def _write_version_one(path: Path) -> None:
     path.write_text(VERSION_ONE, encoding="utf-8")
+
+
+def test_migrate_runs_through_the_cli_and_writes_the_backup(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    project = tmp_path / SLPROJ_FILENAME
+    _write_version_one(project)
+
+    code = run_cli(["project", "migrate", "--project", str(project), "--format", "json"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["command"] == "project migrate"
+    assert payload["changed"] is True
+    assert payload["from_version"] == 1
+    assert payload["to_version"] == SLPROJ_VERSION
+    assert Path(payload["backup"]).is_file()
+    assert load_project(project).data["slproj_version"] == SLPROJ_VERSION
 
 
 def test_migrate_upgrades_a_version_one_file_and_reports_the_backup(

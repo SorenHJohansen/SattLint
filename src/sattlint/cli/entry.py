@@ -117,6 +117,12 @@ def _build_project_parser(subparsers: _SubParserAction) -> None:
         help="Directory or .slproj path; default is the current directory.",
     )
     _add_output_args(init)
+    migrate = project_sub.add_parser(
+        "migrate",
+        help="Upgrade a version 1 project file to the current version in place.",
+    )
+    _add_project_arg(migrate)
+    _add_output_args(migrate)
 
 
 def _build_analyzers_parser(subparsers: _SubParserAction) -> None:
@@ -384,6 +390,8 @@ def _dispatch_project(args: argparse.Namespace) -> int:
         return commands.command_project_check(args)
     if args.project_command == "init":
         return commands.command_project_init(args)
+    if args.project_command == "migrate":
+        return commands.command_project_migrate(args)
     return commands.command_project_show(args)
 
 
