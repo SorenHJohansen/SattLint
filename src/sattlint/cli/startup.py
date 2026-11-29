@@ -17,11 +17,16 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ._interaction import (
+from .interaction import MenuInteraction
+from .interaction import (
     clear_textual_menu_interaction as _ui_clear_textual_menu_interaction,
 )
-from ._interaction import set_textual_menu_interaction as _ui_set_textual_menu_interaction
-from ._interaction import textual_menu_interaction as _ui_textual_menu_interaction
+from .interaction import (
+    set_textual_menu_interaction as _ui_set_textual_menu_interaction,
+)
+from .interaction import (
+    textual_menu_interaction as _ui_textual_menu_interaction,
+)
 
 if TYPE_CHECKING:
     from ..application.cancellation import AnalysisCancellation
@@ -29,7 +34,7 @@ if TYPE_CHECKING:
     from ..core.progress import ProgressCallback
 
 
-def set_textual_menu_interaction(interaction: Any) -> None:
+def set_textual_menu_interaction(interaction: MenuInteraction | None) -> None:
     _ui_set_textual_menu_interaction(interaction)
 
 

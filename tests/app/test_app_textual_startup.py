@@ -13,7 +13,9 @@ from typing import Any, cast
 import pytest
 
 from sattlint import ui as app_textual
+from sattlint.cli import interaction as cli_interaction
 from sattlint.cli import startup as app
+from sattlint.cli.interaction import MenuInteraction
 from sattlint.ui import _app_textual_app as app_textual_module
 from sattlint.ui import _app_textual_shared as app_textual_shared_module
 from tests.helpers.app_textual_support import (
@@ -79,10 +81,24 @@ def test_textual_interaction_bridge_async_returns_responses() -> None:
     assert seen_kinds == ["menu", "prompt", "confirm"]
 
 
+def _menu_interaction(
+    *,
+    pause: Callable[[], None] | None = None,
+    prompt: Callable[..., str] | None = None,
+    confirm: Callable[[str], bool] | None = None,
+) -> MenuInteraction:
+    return MenuInteraction(
+        choose_menu_option=lambda *_args, **_kwargs: "",
+        prompt=prompt if prompt is not None else (lambda *_args, **_kwargs: ""),
+        confirm=confirm if confirm is not None else (lambda _message: False),
+        pause=pause if pause is not None else (lambda: None),
+    )
+
+
 def test_app_input_wrappers_use_textual_interaction_bridge() -> None:
     calls: list[tuple[str, object, object]] = []
 
-    interaction = SimpleNamespace(
+    interaction = _menu_interaction(
         pause=lambda: calls.append(("pause", None, None)),
         prompt=lambda message, default=None: calls.append(("prompt", message, default)) or "value",
         confirm=lambda message: calls.append(("confirm", message, None)) or True,
@@ -103,12 +119,49 @@ def test_app_input_wrappers_use_textual_interaction_bridge() -> None:
     ]
 
 
+def test_menu_interaction_bridge_round_trips_the_typed_interaction() -> None:
+    interaction = _menu_interaction()
+
+    app.set_textual_menu_interaction(interaction)
+    try:
+        assert cli_interaction.textual_menu_interaction() is interaction
+    finally:
+        app.clear_textual_menu_interaction()
+
+    assert cli_interaction.textual_menu_interaction() is None
+
+
+def test_main_clears_the_menu_interaction_bridge_after_the_shell_exits() -> None:
+    interaction = _menu_interaction()
+    during_run: list[MenuInteraction | None] = []
+
+    def _run_shell(_cfg: dict[str, Any], **_kwargs: Any) -> None:
+        app.set_textual_menu_interaction(interaction)
+        during_run.append(cli_interaction.textual_menu_interaction())
+
+    exit_code = app.main(
+        [],
+        is_interactive_fn=lambda: True,
+        load_config_fn=lambda _path: (typed_cfg({"debug": False}), False),
+        config_path=Path("config.toml"),
+        apply_debug_fn=lambda _cfg: None,
+        resolve_interactive_ui_mode_fn=lambda _cfg, _override: "textual",
+        emit_output_fn=lambda *_args: None,
+        pause_fn=lambda: None,
+        run_main_loop_fn=_run_shell,
+    )
+
+    assert exit_code == 0
+    assert during_run == [interaction]
+    assert cli_interaction.textual_menu_interaction() is None
+
+
 def test_app_clear_screen_is_noop_with_textual_interaction(monkeypatch: pytest.MonkeyPatch) -> None:
     clear_calls: list[str] = []
 
     monkeypatch.setattr("sattlint.core.terminal.clear_screen", lambda **_kwargs: clear_calls.append("clear"))
 
-    app.set_textual_menu_interaction(SimpleNamespace())
+    app.set_textual_menu_interaction(_menu_interaction())
     try:
         app.clear_screen()
     finally:
