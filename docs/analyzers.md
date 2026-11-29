@@ -301,7 +301,8 @@ Key: `sfc`
 
 Checks SFC sequences (step diagrams). It reports:
 
-- a missing initial step at sequence start;
+- a missing initial step at sequence start, in program sequences and library
+  module-type sequences alike;
 - an unreachable sequence node;
 - an unreachable transition;
 - a duplicate transition guard;
@@ -309,6 +310,11 @@ Checks SFC sequences (step diagrams). It reports:
 - a fork that targets an element in a different sequence.
 
 The analyzer works from the parsed SFC structure, not from formatted text.
+
+The initial-step rule applies to every sequence the analyzed target owns,
+including a library module type. A module-type sequence that begins with a
+transition is reported for the same reason as a program sequence: the
+transition can fire before the sequence has an entry step.
 
 A transition that forks back to the step it belongs to is reported even when
 that fork is the canonical way to loop the step. The fork re-enters a step that

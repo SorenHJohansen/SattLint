@@ -125,6 +125,32 @@ def test_each_sequence_must_begin_with_an_initial_step(opening: str) -> None:
         assert issues[0].data is not None and issues[0].data["site"] == "SQ:SeqMain"
 
 
+def test_library_module_type_sequence_that_begins_with_a_transition_is_reported() -> None:
+    # A library module type is an analysis target in its own right, so its own
+    # sequence gets the same initial-step rule as a program sequence.
+    library = ModuleTypeDef(
+        name="LibrarySequenceType",
+        modulecode=ModuleCode(
+            sequences=[
+                _named_sequence(
+                    "LibrarySeq",
+                    [
+                        SFCTransition(name="TooEarly", condition=True),
+                        SFCStep(kind="init", name="Start", code=SFCCodeBlocks()),
+                    ],
+                )
+            ]
+        ),
+    )
+    bp = BasePicture(header=_hdr("LibRoot"), moduletype_defs=[library])
+
+    report = analyze_sfc(bp, selected_issue_kinds={"sfc_missing_initial_step"})
+
+    assert [issue.kind for issue in report.issues] == ["sfc_missing_initial_step"]
+    assert report.issues[0].module_path == ["LibRoot", "TypeDef:LibrarySequenceType"]
+    assert report.issues[0].message == "Sequence 'LibrarySeq' must begin with an initial step (SEQINITSTEP)."
+
+
 def test_sequence_start_check_reaches_nested_library_modules_and_respects_selection() -> None:
     invalid = _sequence([_step("NotInitial", [])])
     library = ModuleTypeDef(
