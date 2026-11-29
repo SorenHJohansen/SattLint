@@ -45,7 +45,7 @@ For public support boundaries, see [SUPPORT.md](SUPPORT.md). All contributors ar
 6. A maintainer will review your changes. Expect questions or requests for narrower scope.
 
 For the full documentation set, start at [docs/README.md](docs/README.md).
-For a compact headless command reference, see
+For a one-page headless command map, see
 [FEATURE_GUIDE.md](FEATURE_GUIDE.md).
 
 ### Getting Help
@@ -230,6 +230,8 @@ Run every item and confirm before tagging:
       `python -m pytest -q --tb=short`.
 - [ ] `CHANGELOG.md` has a dated `## [YYYY.M.number]` entry for the release and
       the `[Unreleased]` block is empty.
+- [ ] The tag build enforces the dated changelog section, so a tag missing
+      `## [YYYY.M.number] - <date>` fails before any build.
 - [ ] `sattlint --version` reports the intended version.
 - [ ] `python -m build` and `python -m twine check dist/*` pass with no
       warnings (including no license deprecation warning).
@@ -268,12 +270,12 @@ git push origin vYYYY.M.number
 
 The workflow then:
 
-1. Runs the CI gate on the tagged commit.
-2. Checks that the package version matches the tag.
-3. Builds sdist + wheel and runs `twine check`.
-4. Installs the wheel into a clean venv and runs the import smoke
-   (`sattlint`, `sattlint.ui`, `sattlint.cli.startup`) plus `sattlint --version`.
-5. Publishes to PyPI via trusted publishing.
+1. Checks that the package version matches the tag and that the version has a
+   dated changelog section.
+2. Builds with the fixed epoch, checks the exact archive contents, and
+   validates both artifacts by installing and analyzing them.
+3. Verifies the recorded checksums and publishes those exact files to PyPI
+   through trusted publishing.
 
 `publish.yml` also accepts a manual dispatch with an optional expected version.
 A manual run builds and validates but never publishes.

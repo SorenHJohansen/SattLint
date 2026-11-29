@@ -10,7 +10,7 @@ desktop platforms are Linux and Windows.
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
 | `ci.yml` | Pull request, push to `main`, manual, reusable call, nightly schedule | Lint, type-check, test, benchmark ratios, fuzz, dependency audit, docs checks, packaging on 3.13 and 3.14. |
-| `publish.yml` | `v*` tag or manual dispatch | Run the release gate, check tag ancestry, build, verify metadata and reproducibility, smoke both artifacts, publish to PyPI. |
+| `publish.yml` | `v*` tag or manual dispatch | Run the release gate, build with a fixed `SOURCE_DATE_EPOCH`, verify the exact archive contents, install and analyze both the wheel and the sdist in clean environments, checksum the validated files, and publish those files to PyPI. |
 | `scorecard.yml` | Weekly schedule and push to `main` | OpenSSF supply-chain analysis. |
 
 ## CI jobs
@@ -48,15 +48,20 @@ Runs on Python 3.13 and 3.14. Each job:
    stamps its archive metadata with the build instant, so the two sdists are
    compared by member names and member bytes instead.
 3. Runs `twine check` over both artifacts.
-4. Installs the wheel and the sdist into separate clean virtual environments,
-   then runs `sattlint --version` and `sattlint analyzers list` from each.
-5. Asserts the sdist carries the changelog, the license, the readme, and the
-   packaged stylesheet, and carries no tests, docs, scripts, workflow files, or
-   generated `egg-info` files beyond the `SOURCES.txt` setuptools appends.
-6. Asserts the wheel carries `sattlint/ui/app_textual.tcss` and the packaged
-   `sattlint/assets` files. This is the check that catches a wheel built
-   without its package data, because the UI import falls back instead of
-   failing.
+4. Installs the wheel and the sdist into separate clean virtual environments.
+   Each install must run `python -m sattlint --version`, `sattlint --help`,
+   load the packaged assets byte for byte, and analyze a generated draft
+   project (`project init`, one small `.s` unit, `analyze --format json`)
+   exiting 0 or 1 with exactly one target.
+5. Requires both archives to carry exactly `sattlint/assets/__init__.py`,
+   `sattlint/assets/sqhj`, and `sattlint/ui/app_textual.tcss`, and no tests,
+   docs, scripts, workflow files, benchmarks, or generated egg-info beyond the
+   `SOURCES.txt` member setuptools appends to the sdist. The sdist carries the
+   same assets under `src/`, plus `PKG-INFO`, `pyproject.toml`, `README.md`,
+   `LICENSE`, and `CHANGELOG.md`.
+6. Checks the archive contents from `scripts/check_release_artifacts.py`, so
+   the wheel and the sdist are validated by the same rules the publish
+   workflow later applies.
 
 ### Benchmark
 
@@ -129,7 +134,7 @@ same markdownlint configuration used by CI.
 
 - included: `CHANGELOG.md`, `LICENSE`, `README.md`, the package sources under
   `src/sattlint`, and the packaged assets including `app_textual.tcss`;
-- excluded: `tests/`, `docs/`, `scripts/`, `.github/`, and generated
+- excluded: `tests/`, `docs/`, `scripts/`, `bench/`, `.github/`, and generated
   `egg-info` files. Setuptools appends `src/sattlint.egg-info/SOURCES.txt`
   after the manifest runs; that file is the only `egg-info` member in the
   archive.
@@ -153,6 +158,13 @@ vYYYY.M.number
 that month. The package version is single-sourced from
 `src/sattlint/__version__.py` and read dynamically by `pyproject.toml`.
 
+### Release state
+
+On a `v*` tag the gate fails unless `CHANGELOG.md` has
+`## [<version>] - <date>` for the package version. `[Unreleased]` may be empty
+once the version is dated. A skipped release number is recorded in the preamble
+of the next dated section.
+
 ## Release checklist
 
 1. Confirm `main` is clean and fully merged.
@@ -175,19 +187,30 @@ that month. The package version is single-sourced from
 
 ## Publish workflow
 
-The publish workflow:
+The release gate runs `ci.yml`, and the build job checks the tag ancestry and
+that a tag version has a dated changelog section. The build uses the same fixed
+epoch as packaging. A separate validate job downloads the built archives,
+rechecks their contents, installs and analyzes both archives, and records
+`SHA256SUMS`. The publish job verifies those checksums before uploading the
+exact validated files.
 
 1. Runs `ci.yml` as the release gate.
 2. Checks that the package version matches the tag, or the expected version
    supplied to a manual dispatch.
 3. For a tag, checks that the tagged commit is an ancestor of `main`, so a tag
    on a side branch cannot publish code that never passed the main gate.
-4. Builds the source distribution and wheel.
-5. Runs `twine check`.
-6. Installs the wheel into a clean environment and smokes the package version,
-   the UI import, the CLI entry point, and `sattlint --version`.
-7. Uploads the distributions.
-8. Publishes to PyPI through trusted publishing when the trigger is a `v*` tag.
+4. For a tag, or a dispatch with an expected version, requires a dated
+   `CHANGELOG.md` section for that version.
+5. Builds the source distribution and wheel with the fixed
+   `SOURCE_DATE_EPOCH`, runs `twine check`, and verifies the exact archive
+   contents.
+6. Uploads the unvalidated distributions, then a separate validate job
+   downloads them, rechecks the contents, installs each archive into a clean
+   environment, analyzes a generated draft project, and records
+   `checksums/SHA256SUMS`.
+7. The publish job downloads the validated artifact, verifies `SHA256SUMS`,
+   and publishes those exact files to PyPI through trusted publishing when the
+   trigger is a `v*` tag.
 
 A workflow-level concurrency group serializes every publish run and never
 cancels an in-progress publish. A manual dispatch builds and validates without
