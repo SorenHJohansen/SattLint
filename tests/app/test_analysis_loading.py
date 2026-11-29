@@ -29,6 +29,7 @@ from sattlint.project import (
 )
 from sattlint.project.parser_adapter import ParserProjectBinding
 from tests.helpers import AnalysisGraphStub, named_object
+from tests.helpers.app_projects import MINI_PROJECT_SOURCE
 
 
 def test_app_analysis_wrappers_delegate_to_underlying_helpers(monkeypatch: pytest.MonkeyPatch):
@@ -433,3 +434,55 @@ def test_reverse_consumer_scan_ignores_a_missing_program_dir():
         list(loading_support_module._iter_workspace_reverse_library_consumer_dependency_files(cast(ConfigDict, {})))
         == []
     )
+
+
+def _draft_project_cfg(program_dir: Path, target_name: str) -> ConfigDict:
+    return cast(
+        ConfigDict,
+        {
+            "program_dir": str(program_dir),
+            "other_lib_dirs": [],
+            "ABB_lib_dir": None,
+            "mode": "draft",
+            "debug": False,
+            "analyzed_programs_and_libraries": [target_name],
+        },
+    )
+
+
+def _load_draft_target(program_dir: Path, target_name: str) -> ProjectGraph:
+    _root_bp, graph = project_application.load_project(
+        _draft_project_cfg(program_dir, target_name),
+        target_name,
+        refresh_ast=True,
+        status_update_fn=lambda _line: None,
+        get_cache_dir_fn=lambda: None,
+    )
+    return graph
+
+
+def test_an_unreadable_unrelated_sidecar_warns_and_keeps_the_target(tmp_path: Path):
+    program_dir = tmp_path / "programs"
+    program_dir.mkdir()
+    (program_dir / "Main.s").write_text(MINI_PROJECT_SOURCE, encoding="utf-8")
+    # 0x81 is undefined in CP1252, so reading this sidecar raises a decode error.
+    (program_dir / "Broken.l").write_bytes(b"\x81\n")
+
+    graph = _load_draft_target(program_dir, "Main")
+
+    assert set(graph.ast_by_name) == {"Main"}
+    assert any("Broken.l" in warning for warning in graph.warnings)
+    assert graph.failures == {}
+
+
+def test_a_readable_sidecar_still_loads_its_consumer(tmp_path: Path):
+    program_dir = tmp_path / "programs"
+    program_dir.mkdir()
+    (program_dir / "Dep.s").write_text(MINI_PROJECT_SOURCE, encoding="utf-8")
+    (program_dir / "Consumer.s").write_text(MINI_PROJECT_SOURCE, encoding="utf-8")
+    (program_dir / "Consumer.l").write_text("Dep\n", encoding="utf-8")
+
+    graph = _load_draft_target(program_dir, "Dep")
+
+    assert set(graph.ast_by_name) == {"Dep", "Consumer"}
+    assert graph.warnings == []

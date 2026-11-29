@@ -184,12 +184,38 @@ def _include_reverse_library_consumers(
             candidates[key] = entry
         entry[2].update(unit_key(dependency) for dependency in dependencies if dependency)
 
+    def _read_candidate_dependencies(candidate: str, deps_path: Path) -> list[str] | None:
+        """The dependency names a consumer's sidecar lists, or ``None`` when unreadable.
+
+        A sidecar that cannot be decoded belongs to one candidate. Its
+        dependency list is unknown, so that candidate is skipped instead of
+        failing the target, and the warning names the file so the cause is
+        visible in the run.
+        """
+        try:
+            return read_dependency_names_fn(deps_path)
+        except (OSError, UnicodeError) as exc:
+            record_project_warning(
+                graph,
+                candidate,
+                f"dependency sidecar {deps_path} could not be read: {exc}",
+            )
+            return None
+
     for candidate in require_analyzed_targets_fn(cfg):
         deps_path = find_dependency_path_fn(candidate)
-        _remember(candidate, deps_path, read_dependency_names_fn(deps_path))
+        if deps_path is None:
+            continue
+        dependencies = _read_candidate_dependencies(candidate, deps_path)
+        if dependencies is None:
+            continue
+        _remember(candidate, deps_path, dependencies)
 
     for candidate, deps_path in _iter_workspace_reverse_library_consumer_dependency_files(cfg):
-        _remember(candidate, deps_path, read_dependency_names_fn(deps_path))
+        dependencies = _read_candidate_dependencies(candidate, deps_path)
+        if dependencies is None:
+            continue
+        _remember(candidate, deps_path, dependencies)
 
     consumers_of: dict[str, set[str]] = defaultdict(set)
     for entry_key, (_directory, _name, dependencies) in candidates.items():
