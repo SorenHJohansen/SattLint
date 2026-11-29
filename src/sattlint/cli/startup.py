@@ -114,7 +114,7 @@ def resolve_interactive_ui_mode(cfg: ConfigDict, override_ui_mode: str | None = 
     del cfg
     requested_ui = override_ui_mode or os.environ.get("SATTLINT_UI")
     if requested_ui is not None and requested_ui.strip().casefold() not in {"", "textual"}:
-        raise ValueError("SattLint interactive mode is Textual-only; --ui must be 'textual'.")
+        raise ValueError("SattLint interactive mode is Textual-only; SATTLINT_UI must be 'textual'.")
 
     from ..ui import has_textual  # noqa: PLC0415
 

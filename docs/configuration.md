@@ -316,6 +316,7 @@ fails.
 | `APPDATA` | Relocates the Windows configuration and cache roots. |
 | `SATTLINT_PROFILE` | Enables the profiler-gated diagnostics log. |
 | `SATTLINT_PROFILE_ANALYZERS` | Enables analyzer reuse diagnostics and timings. |
+| `SATTLINT_UI` | Selects the interactive UI. `textual` is the only supported value. |
 
 Profiling writes a JSONL log under the cache directory. It never changes
 analysis results.
