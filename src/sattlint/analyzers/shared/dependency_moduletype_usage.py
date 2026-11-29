@@ -9,14 +9,23 @@ the instance's parameter mappings.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from sattlint.parser_api import BasePicture, ModuleTypeDef, ModuleTypeInstance
+from sattlint.parser_api import BasePicture, ModuleTypeDef, ModuleTypeInstance, ParameterMapping
 
 from ...resolution.common import varname_full
+from ...resolution.scope import ScopeContext
 from ...utils.casefolding import identifier_key
+from .dependency_write_sites import (
+    UNCONDITIONAL_SITE,
+    DependencyWriteSite,
+    dependency_write_sites,
+    instance_guard_facts,
+    unconditional_write_site,
+)
+from .guard_constraints import GuardConstraint
 from .variable_utils import mapping_target_name
 
 if TYPE_CHECKING:
@@ -29,10 +38,16 @@ type DependencyUsageKey = tuple[str, str]
 
 @dataclass(frozen=True, slots=True)
 class DependencyParameterUsage:
-    """Identifier keys of the parameters a dependency module type reads and writes."""
+    """Identifier keys of the parameters a dependency module type reads and writes.
+
+    ``write_sites`` is additive: callers that only need the flat names keep
+    using ``reads`` and ``writes``, and callers that compare write sites use the
+    site facts.
+    """
 
     reads: frozenset[str]
     writes: frozenset[str]
+    write_sites: frozenset[DependencyWriteSite] = frozenset()
 
     def is_empty(self) -> bool:
         return not self.reads and not self.writes
@@ -44,6 +59,9 @@ class DependencyMappingAccess:
 
     source_ref: str
     is_write: bool
+    continuous_site: str | None = None
+    sequence_key: tuple[str, ...] | None = None
+    guard_facts: frozenset[GuardConstraint] = frozenset()
 
 
 def dependency_parameter_usage(
@@ -77,6 +95,7 @@ def dependency_parameter_usage(
             shared_artifacts=shared_artifacts,
             debug=debug,
         )
+    usage = _with_write_sites(moduletype, usage)
 
     if cache is not None:
         cache[_cache_key(moduletype)] = usage
@@ -106,6 +125,86 @@ def dependency_mapping_accesses(
                 continue
             seen.add(dedupe_key)
             yield DependencyMappingAccess(source_ref=source_ref, is_write=is_write)
+
+
+def dependency_write_site_accesses(
+    instance: ModuleTypeInstance,
+    usage: DependencyParameterUsage,
+    parent_context: ScopeContext,
+    instance_path: Sequence[str],
+) -> Iterator[DependencyMappingAccess]:
+    """Yield one write access per recorded site of every mapped parameter.
+
+    The flat ``writes`` set says a parameter is written somewhere. This walks
+    the recorded sites so the caller can place the write in its real site and
+    compare it with another write. A usage fact without site detail falls back
+    to an unconditional site, which keeps the previous behavior.
+    """
+    sites_by_parameter: dict[str, list[DependencyWriteSite]] = {}
+    sites = usage.write_sites or frozenset(unconditional_write_site(key) for key in usage.writes)
+    for site in sorted(sites, key=_write_site_order):
+        sites_by_parameter.setdefault(site.parameter, []).append(site)
+
+    mappings_by_target: dict[str, ParameterMapping] = {}
+    for mapping in instance.parametermappings or []:
+        target_name = mapping_target_name(mapping)
+        if target_name:
+            mappings_by_target.setdefault(identifier_key(target_name), mapping)
+
+    seen: set[tuple[str, DependencyWriteSite]] = set()
+    for mapping in instance.parametermappings or []:
+        source_ref = varname_full(mapping.source)
+        target_name = mapping_target_name(mapping)
+        if not source_ref or not target_name:
+            continue
+        for site in sites_by_parameter.get(identifier_key(target_name), ()):
+            dedupe_key = (identifier_key(source_ref), site)
+            if dedupe_key in seen:
+                continue
+            seen.add(dedupe_key)
+            guard_facts: frozenset[GuardConstraint]
+            if site.conditional:
+                continuous_site = site.continuous_site
+                sequence_key = None if site.sequence_key is None else (*instance_path, *site.sequence_key)
+                guard_facts = instance_guard_facts(
+                    site.guard_facts,
+                    mappings_by_target,
+                    parent_context,
+                    instance_path,
+                )
+            else:
+                continuous_site = UNCONDITIONAL_SITE
+                sequence_key = None
+                guard_facts = frozenset()
+            yield DependencyMappingAccess(
+                source_ref=source_ref,
+                is_write=True,
+                continuous_site=continuous_site,
+                sequence_key=sequence_key,
+                guard_facts=guard_facts,
+            )
+
+
+def _with_write_sites(moduletype: ModuleTypeDef, usage: DependencyParameterUsage) -> DependencyParameterUsage:
+    """Attach the recorded write sites, filling gaps with unconditional sites."""
+    if not usage.writes:
+        return usage
+    sites = {site for site in dependency_write_sites(moduletype) if site.parameter in usage.writes}
+    covered = {site.parameter for site in sites}
+    sites.update(unconditional_write_site(parameter) for parameter in usage.writes - covered)
+    return replace(usage, write_sites=frozenset(sites))
+
+
+type _WriteSiteOrder = tuple[str, str, tuple[str, ...], tuple[tuple[tuple[str, ...], str, str], ...]]
+
+
+def _write_site_order(site: DependencyWriteSite) -> _WriteSiteOrder:
+    return (
+        site.parameter,
+        site.continuous_site or "",
+        site.sequence_key or (),
+        tuple(sorted((fact.symbol, fact.operator, repr(fact.value)) for fact in site.guard_facts)),
+    )
 
 
 def _cache_key(moduletype: ModuleTypeDef) -> DependencyUsageKey:
@@ -172,6 +271,8 @@ __all__ = [
     "DependencyMappingAccess",
     "DependencyParameterUsage",
     "DependencyUsageKey",
+    "DependencyWriteSite",
     "dependency_mapping_accesses",
     "dependency_parameter_usage",
+    "dependency_write_site_accesses",
 ]

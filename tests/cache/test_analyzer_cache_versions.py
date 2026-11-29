@@ -65,8 +65,8 @@ PINS: dict[str, tuple[str, str]] = {
         "b1db89f539beb7715c14ea54674a6127ca578de3f8e92ae4c75219e80ba547d4",
     ),
     "dataflow": (
-        "2026-11-29-wave5",
-        "c51aace3ef99f90ce9daa2cdd0e1322aa7727d6cd8f18bdde74bfdc0e87690b9",
+        "2026-11-29-guard-sites",
+        "1ace5e1e8618ccce3b4e6028ca5d6230fc8e03c643a87f786802961d1a9f31bd",
     ),
     "datatype-fields": (
         "2026-11-29-wave4b",
@@ -93,8 +93,8 @@ PINS: dict[str, tuple[str, str]] = {
         "9b4d396a8c9da6b718f13ca1f643ec75f1f336a1ce0d252e0c2971ec0b97ba1c",
     ),
     "same-cycle": (
-        "2026-11-29-wave5",
-        "eacd3728616039f769a00bcfb1b8643ff3d01d74f93a02124ff57aecb0880b7c",
+        "2026-11-29-guard-sites",
+        "fea298d4d6a51890ad0b6246b0b169b780feec4a93fc9a22456ee71a8472777d",
     ),
     "sfc": (
         "2026-11-29-wave4b",

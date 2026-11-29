@@ -56,7 +56,11 @@ from ...resolution.common import resolve_moduletype_def_strict
 from ...resolution.scope import ScopeContext
 from ...utils.casefolding import identifier_key
 from ..shared.ast_node_helpers import sequence_as_list as _sequence_as_list
-from ..shared.dependency_moduletype_usage import dependency_mapping_accesses, dependency_parameter_usage
+from ..shared.dependency_moduletype_usage import (
+    dependency_mapping_accesses,
+    dependency_parameter_usage,
+    dependency_write_site_accesses,
+)
 from ..shared.guard_constraints import GuardConstraint, extract_guard_constraints, guard_sets_are_exclusive
 from ..shared.instance_paths import collect_instance_paths
 
@@ -375,8 +379,10 @@ def _record_dependency_mapping_accesses(
     """Record the mapped sources a dependency instance reads and writes.
 
     The dependency's own code is not walked, because its findings belong to the
-    library it comes from. What it does through its parameters is still visible
-    at the instance, every scan, so the mapped source is a continuous site.
+    library it comes from. Its reads are visible at the instance on every scan.
+    Its writes are recorded at the site the module type recorded, so a write
+    inside one branch is not treated as if it ran every scan. A write whose
+    site could not be bounded stays an unconditional ``INSTANCE`` site.
     """
     usage = dependency_parameter_usage(
         _typed_bp(self),
@@ -387,16 +393,30 @@ def _record_dependency_mapping_accesses(
         analyzed_target_is_library=bool(self._analyzed_target_is_library),
     )
     for access in dependency_mapping_accesses(instance, usage):
+        if access.is_write:
+            continue
         _record_ref(
             self,
             VarRef(name=access.source_ref),
-            _WRITE if access.is_write else _READ,
+            _READ,
             parent_context,
             child_path,
             "INSTANCE",
             None,
             accesses,
             frozenset(),
+        )
+    for access in dependency_write_site_accesses(instance, usage, parent_context, child_path):
+        _record_ref(
+            self,
+            VarRef(name=access.source_ref),
+            _WRITE,
+            parent_context,
+            child_path,
+            access.continuous_site,
+            access.sequence_key,
+            accesses,
+            access.guard_facts,
         )
 
 

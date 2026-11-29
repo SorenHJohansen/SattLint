@@ -22,8 +22,10 @@ from sattlint.analyzers.shared.dependency_moduletype_usage import (
     DependencyParameterUsage,
     dependency_mapping_accesses,
     dependency_parameter_usage,
+    dependency_write_site_accesses,
 )
 from sattlint.analyzers.variables import analyze_variables
+from sattlint.resolution.scope import ScopeContext
 from sattlint.utils.casefolding import identifier_key
 
 
@@ -174,3 +176,57 @@ def test_published_analyzer_without_the_typedef_falls_back_to_analysis() -> None
     usage = dependency_parameter_usage(bp, bp.moduletype_defs[0], shared_artifacts=shared)
 
     assert usage.writes == frozenset({identifier_key("Out")})
+
+
+def test_write_site_accesses_dedupe_repeated_mappings() -> None:
+    bp = _base_picture()
+    dependency = bp.moduletype_defs[0]
+    instance = ModuleTypeInstance(
+        header=_hdr("DepInst"),
+        moduletype_name="DepWriter",
+        parametermappings=[
+            ParameterMapping(
+                target=_varref("Out"),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=False,
+                source=_varref("GlobalTarget"),
+            ),
+            ParameterMapping(
+                target=_varref("Out"),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=False,
+                source=_varref("GlobalTarget"),
+            ),
+        ],
+    )
+    parent_context = ScopeContext(
+        env={"globaltarget": Variable(name="GlobalTarget", datatype=ScalarDatatype.INTEGER)},
+        param_mappings={},
+        module_path=["Root"],
+        display_module_path=["Root"],
+    )
+
+    accesses = list(
+        dependency_write_site_accesses(
+            instance,
+            dependency_parameter_usage(bp, dependency),
+            parent_context,
+            ["Root", "DepInst"],
+        )
+    )
+
+    assert [(access.source_ref, access.continuous_site) for access in accesses] == [("GlobalTarget", "INSTANCE")]
+
+
+def test_write_site_detail_matches_with_and_without_a_published_analyzer() -> None:
+    bp = _base_picture()
+    context = build_analysis_context(bp, create_shared_artifacts=True)
+    analyze_variables(bp, analysis_context=context)
+
+    published = dependency_parameter_usage(bp, bp.moduletype_defs[0], shared_artifacts=context.shared_artifacts)
+    isolated = dependency_parameter_usage(bp, bp.moduletype_defs[0])
+
+    assert published.write_sites
+    assert published.write_sites == isolated.write_sites
