@@ -585,7 +585,7 @@ sattlint analyze --project app.slproj --baseline .sattlint-baseline.json --fail-
 - Moved: same identity with a different file or line, or an identity that
   disappeared while exactly one unmatched baseline entry shares its analyzer,
   kind, module path, and message. The secondary match ignores a leading source
-  position such as `Program.icf:12: ` or `Demo.s:12-14 `, so a line shift is
+  position such as `Program.icf:12:` or `Demo.s:12-14`, so a line shift is
   still recognized as the same site. A moved entry is reported, never fatal.
 - Changed: same identity with a higher severity. This is the only change that
   can fail a run.
