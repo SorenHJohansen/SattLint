@@ -1,15 +1,20 @@
+# pyright: reportPrivateUsage=false
 """Target discovery and identity checks used by the project commands."""
 
 from __future__ import annotations
 
+import os
 from copy import deepcopy
 from pathlib import Path
 from typing import cast
+
+import pytest
 
 from sattlint.config.defaults import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
 from sattlint.project.targets import (
     CANDIDATE_CODE_SUFFIXES,
+    _same_suffix_warnings,
     infer_project_mode,
     scan_project_targets,
 )
@@ -104,6 +109,10 @@ def test_scan_treats_a_version_pair_as_one_target_without_a_warning(tmp_path: Pa
     assert not [warning for warning in scan.warnings if "Duplicate target" in warning]
 
 
+@pytest.mark.skipif(
+    os.name != "posix",
+    reason="a case-insensitive filesystem cannot hold both spellings in one directory",
+)
 def test_scan_warns_when_two_files_share_one_extension(tmp_path: Path) -> None:
     programs = tmp_path / "programs"
     _write(programs, "Demo", ".x")
@@ -116,6 +125,13 @@ def test_scan_warns_when_two_files_share_one_extension(tmp_path: Path) -> None:
     assert len(duplicate_warnings) == 1
     assert "Demo.x, demo.x" in duplicate_warnings[0]
     assert "Both files use the .x extension" in duplicate_warnings[0]
+
+
+def test_same_suffix_warning_is_reported_for_two_distinct_paths() -> None:
+    warnings = _same_suffix_warnings("Demo", [Path("Demo.x"), Path("demo.x")], Path("programs"))
+
+    assert len(warnings) == 1
+    assert "Both files use the .x extension" in warnings[0]
 
 
 def test_scan_reports_files_the_official_mode_ignores(tmp_path: Path) -> None:
