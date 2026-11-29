@@ -24,9 +24,6 @@ from ..parser_api import LoadMode, UnitIdentity, code_ext_candidates
 from ..utils.casefolding import unit_key
 from .root_order import ordered_root_entries
 
-#: Rows above this count are summarized rather than listed one by one.
-TARGET_LIST_LIMIT = 200
-
 
 @dataclass(frozen=True, slots=True)
 class ProjectTarget:

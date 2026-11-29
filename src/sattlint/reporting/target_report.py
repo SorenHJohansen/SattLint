@@ -8,11 +8,8 @@ labelling, and last-changed date.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
-
-from .variables_report import VariablesReport
 
 
 @runtime_checkable
@@ -118,28 +115,3 @@ def source_version_label(
     if suffix in official_source_suffixes:
         return "official"
     return None
-
-
-def source_last_changed(source_path: Path | None) -> str | None:
-    if source_path is None:
-        return None
-
-    try:
-        return datetime.fromtimestamp(source_path.stat().st_mtime).strftime("%Y-%m-%d")
-    except OSError:
-        return None
-
-
-def attach_variable_report_metadata(
-    report: VariablesReport,
-    project_bp: Any,
-    graph: Any,
-    *,
-    select_report_source_path_fn: Callable[[Any, Any], Path | None],
-    source_version_label_fn: Callable[[Any, Any, Path | None], str | None],
-    source_last_changed_fn: Callable[[Path | None], str | None],
-) -> VariablesReport:
-    source_path = select_report_source_path_fn(project_bp, graph)
-    report.analyzed_version = source_version_label_fn(project_bp, graph, source_path)
-    report.last_changed = source_last_changed_fn(source_path)
-    return report

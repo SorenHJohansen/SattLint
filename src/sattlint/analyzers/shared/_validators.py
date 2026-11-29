@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, ClassVar, Protocol, cast
+from typing import Any, ClassVar, cast
 
 from sattlint.parser_api import (
     ParameterMapping,
@@ -26,21 +26,12 @@ from ...config.string_capacities import StringCapacities
 from ...reporting.variables_report import (
     MinMaxMappingMismatchIssue,
     StringMappingMismatchIssue,
-    VariableIssue,
 )
 from ...resolution import AmbiguousRecordError, TypeGraph
 from ...resolution.common import varname_full
 from ._string_capacity import capacity_for_datatype, is_string_datatype
 
 log = logging.getLogger("SattLint")
-
-
-class Validator(Protocol):
-    """Protocol for validators."""
-
-    def validate(self, **_kwargs: Any) -> list[VariableIssue]:
-        """Run validation and return a list of issues."""
-        ...
 
 
 class StringMappingValidator:

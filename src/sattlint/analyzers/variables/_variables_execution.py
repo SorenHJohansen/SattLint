@@ -71,14 +71,6 @@ if TYPE_CHECKING:
     from . import VariablesAnalyzer
 
 
-_process_root_traversal_count: int = 0
-
-
-def count_process_root_traversals() -> int:
-    """Return the process-wide number of variables root traversals started."""
-    return _process_root_traversal_count
-
-
 log = logging.getLogger("SattLint")
 
 _UnresolvedLookupCounts = dict[str, int]
@@ -781,8 +773,6 @@ def run(  # noqa: PLR0915
     limit_to_module_path: list[str] | None = None,
 ) -> list[VariableIssue]:
     _reset_analysis_state(self)
-    global _process_root_traversal_count
-    _process_root_traversal_count += 1
     shared_artifacts = getattr(self, "_shared_artifacts", None)
     if shared_artifacts is not None:
         shared_artifacts.counters.variable_root_traversals += 1

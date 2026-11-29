@@ -258,13 +258,3 @@ def record_project_load_failure(graph: ProjectGraph, name: str, error: ProjectLo
     """
     message = f"{name}{LOAD_FAILURE_MARKER}{error}"
     graph.diagnostics.record_failure(ProjectFailure(name=name, message=message, detail=str(error)))
-
-
-def format_debug_list(title: str, entries: Iterable[str]) -> str:
-    items = [str(entry) for entry in entries]
-    if not items:
-        return f"{title}: none"
-
-    lines = [f"{title} ({len(items)}):"]
-    lines.extend(f"  - {item}" for item in items)
-    return "\n".join(lines)

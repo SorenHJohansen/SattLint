@@ -4,7 +4,6 @@ import contextlib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import Enum
-from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +16,6 @@ from sattlint.parser_api import (
     describe_parse_error,
     source_text_for_parse,
 )
-from sattlint.parser_api import create_parser as parser_core_create_parser
 from sattlint.parser_api import parse_source_file as parser_core_parse_source_file
 from sattlint.parser_api import parse_source_text as parser_core_parse_source_text
 
@@ -116,14 +114,6 @@ def graphics_validation_to_syntax_result(
         warnings=tuple(combined_warnings),
         warning_notices=tuple(notice_warnings),
     )
-
-
-@lru_cache(maxsize=1)
-def create_sl_parser() -> Lark:
-    # Lark parser instances are reusable across parses; building one costs ~100ms+ even with
-    # sattline_parser's own on-disk grammar cache, and every load_project_graph() call built a
-    # fresh one. Cache it for the lifetime of the process instead.
-    return parser_core_create_parser()
 
 
 def parse_source_text(
@@ -309,18 +299,4 @@ def validate_single_file_syntax(
         file_path=target_path,
         ok=True,
         stage="ok",
-    )
-
-
-def raise_syntax_validation_failure(
-    result: SyntaxValidationResult,
-    *,
-    structural_validation_error_cls: type[StructuralValidationError] = StructuralValidationError,
-) -> None:
-    if result.ok:
-        return
-    raise structural_validation_error_cls(
-        result.message or "Syntax validation failed",
-        line=result.line,
-        column=result.column,
     )

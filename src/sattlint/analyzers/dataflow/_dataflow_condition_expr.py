@@ -1,4 +1,3 @@
-# pyright: reportUnusedFunction=false
 from __future__ import annotations
 
 from typing import Any
@@ -13,12 +12,6 @@ type BinaryOpPart = tuple[str, ExprNode]
 
 def is_var_ref(node: object) -> bool:
     return isinstance(node, VarRef)
-
-
-def var_ref_name(node: object) -> str | None:
-    if isinstance(node, VarRef):
-        return node.name
-    return None
 
 
 def is_bool_op(node: object) -> bool:
@@ -67,10 +60,6 @@ def compare_left(node: object) -> object | None:
     return None
 
 
-def is_bin_op(node: object) -> bool:
-    return isinstance(node, BinOp)
-
-
 def bin_op_parts(node: object) -> list[BinaryOpPart] | None:
     """Return [(operator, right_expr), ...] for a (possibly chained) BinOp."""
     parts: list[BinaryOpPart] = []
@@ -79,12 +68,6 @@ def bin_op_parts(node: object) -> list[BinaryOpPart] | None:
         parts.append((current.op, current.right))
         current = current.left
     return parts or None
-
-
-def bin_op_left(node: object) -> object | None:
-    if isinstance(node, BinOp):
-        return node.left
-    return None
 
 
 def is_unary_op(node: object) -> bool:

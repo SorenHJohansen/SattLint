@@ -327,11 +327,6 @@ def print_validation_warnings(warnings: list[str], *, print_fn: Callable[..., No
         print_fn(f"  - ... (+{len(warnings) - limit} more)")
 
 
-def is_picture_display_warning(item: str) -> bool:
-    display_item = item.split(": ", 1)[1] if ": " in item else item
-    return _PICTURE_DISPLAY_WARNING_RE.match(display_item) is not None
-
-
 def _format_validation_warning_items(warnings: Sequence[str]) -> tuple[str, ...]:
     shared_target = _shared_warning_target(warnings)
     lines: list[str] = []
@@ -416,21 +411,6 @@ def has_analyzed_targets(
     get_analyzed_targets_fn: Callable[[ConfigDict], list[str]] = get_analyzed_targets,
 ) -> bool:
     return bool(get_analyzed_targets_fn(cfg))
-
-
-def require_targets_for_menu_action(
-    cfg: ConfigDict,
-    action: str,
-    *,
-    has_analyzed_targets_fn: Callable[[ConfigDict], bool],
-    print_fn: Callable[..., None],
-    pause_fn: Callable[[], None],
-) -> bool:
-    if has_analyzed_targets_fn(cfg):
-        return True
-    print_fn(f"\nNo analyzed programs/libraries configured. Add entries in Setup before {action}.")
-    pause_fn()
-    return False
 
 
 def cache_key_for_target(
