@@ -40,7 +40,7 @@ ASSET_MEMBERS = ("__init__.py", "sqhj")
 STYLESHEET_MEMBERS = ("app_textual.tcss",)
 
 #: Trees that belong to development and must never ship in either archive.
-FORBIDDEN_ROOTS = ("tests", "docs", "scripts", "bench", ".github")
+FORBIDDEN_PARTS = frozenset({"tests", "docs", "scripts", "bench", ".github"})
 
 _VERSION_OUTPUT = re.compile(r"sattlint [0-9]{4}\.[0-9]+\.[0-9]+")
 
@@ -82,7 +82,7 @@ def _single(directory: Path, pattern: str) -> Path:
 
 
 def _forbidden_members(names: Sequence[str]) -> list[str]:
-    offenders = [name for name in names if any(name == root or name.startswith(f"{root}/") for root in FORBIDDEN_ROOTS)]
+    offenders = [name for name in names if FORBIDDEN_PARTS.intersection(name.split("/"))]
     offenders.extend(name for name in names if ".egg-info/" in name)
     return sorted(offenders)
 
