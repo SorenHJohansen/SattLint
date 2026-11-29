@@ -256,7 +256,14 @@ The registry is the single rule catalog.
 6. Update [Analyzers](analyzers.md) and any project examples that list keys.
 7. Run the analyzer architecture tests.
 
-A plugin analyzer uses the public registration API instead:
+### In-process analyzer registration
+
+`register_analyzer` is a developer API for tests and embedding, not an
+installation mechanism. SattLint does not scan installed distributions for
+analyzers, read an entry-point group, or accept a configuration key that loads
+one. Installing a package that calls `register_analyzer` therefore does not
+activate anything: the import that calls it must run in the same process before
+the analyzer catalog is first built.
 
 ```python
 from sattlint.analyzers.plugin import register_analyzer
@@ -268,8 +275,17 @@ def my_check(context):
     return report
 ```
 
-The key must not collide with a built-in analyzer, and registration must happen
-before the catalog is first built.
+Rules:
+
+- the runnable receives the full analysis context;
+- the key must not collide with a built-in analyzer or an existing
+  registration;
+- registration must happen before the catalog is first built;
+- the catalog is updated when the registration changes;
+- registered analyzers are sorted by canonical key so the analyzer order never
+  depends on import order;
+- a registered report uses the same issue and finding model as a built-in
+  analyzer.
 
 ## Dependency policy
 

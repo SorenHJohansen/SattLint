@@ -18,7 +18,7 @@ same pull request.
 | [Configuration](configuration.md) | Understand the user configuration, defaults, merging, and validation. |
 | [CLI reference](cli.md) | Automate SattLint with the headless commands and stable output contracts. |
 | [Adopting SattLint in CI](consumer-ci.md) | Add SattLint to a team pipeline with SARIF, a baseline, and review artifacts. |
-| [Analyzers](analyzers.md) | Choose analyzers, understand what each one reports, and add your own. |
+| [Analyzers](analyzers.md) | Choose analyzers and understand what each one reports. |
 
 ## How SattLint works
 

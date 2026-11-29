@@ -1,9 +1,14 @@
-"""Public ``register_analyzer`` developer API.
+"""In-process ``register_analyzer`` developer API.
 
 New analyzers are written as a plain ``run(context: AnalysisContext) -> Report``
 function and declared with :func:`register_analyzer`. The framework owns
-shared-artifact memoization and telemetry, so a plugin is one module plus its
+shared-artifact memoization and telemetry, so one analyzer is one module plus its
 registration spec entry.
+
+This is a developer API for tests and embedding. SattLint does not discover
+installed distributions, so installing a package does not activate an analyzer:
+the importing process has to call :func:`register_analyzer` before the analyzer
+catalog is first built.
 
 A registered runnable always receives the full
 :class:`~.framework.AnalysisContext`, so there is no way for a spec to

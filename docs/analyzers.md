@@ -441,39 +441,12 @@ Follow the surrounding package conventions:
 - update this page and the project analyzer list examples when the public
   surface changes.
 
-## Adding a plugin analyzer
-
-Third-party code can register an analyzer through the public developer API:
-
-```python
-from sattlint.analyzers.plugin import register_analyzer
-
-
-@register_analyzer(
-    key="my-check",
-    name="My check",
-    description="Reports a project-specific condition.",
-)
-def my_check(context):
-    ...
-    return report
-```
-
-Rules:
-
-- the runnable receives the full analysis context;
-- the key must not collide with a built-in analyzer or an existing plugin;
-- registration should happen at import or startup time;
-- the catalog is updated when the plugin registry changes;
-- plugin analyzers are sorted by canonical key so order never depends on import
-  order;
-- a plugin report uses the same issue and finding model as a built-in analyzer.
-
 ## Related pages
 
 - [Analysis pipeline](analysis-pipeline.md) for selection, execution, and
   finding normalization.
 - [Resolution and semantics](resolution-and-semantics.md) for the shared
   semantic layer.
-- [Development](development.md) for validation commands.
+- [Development](development.md) for validation commands and in-process
+  analyzer registration.
 - [Testing](testing.md) for analyzer test placement.

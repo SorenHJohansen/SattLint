@@ -68,7 +68,7 @@ context.
 | `src/sattlint/project/` | `.slproj` model and I/O, parser binding, parser adapter, loading orchestration, project support helpers, project cache bridge. |
 | `src/sattlint/core/` | Semantic snapshot, semantic index, syntax helpers, call signatures, origin matching, logging, profiling, timings, terminal utilities. |
 | `src/sattlint/resolution/` | Canonical paths and symbol table, record type graph, scope contexts, access graph, module-type resolution, alias helpers. |
-| `src/sattlint/analyzers/` | Analyzer implementations, registry, framework primitives, shared helpers, plugin API, string inference. |
+| `src/sattlint/analyzers/` | Analyzer implementations, registry, framework primitives, shared helpers, in-process analyzer registration, string inference. |
 | `src/sattlint/models/` | Project graph, variable issue models, validation notices, usage models. |
 | `src/sattlint/graphics/` | Graphics companion attachment, PictureDisplay path resolution, asset checks. |
 | `src/sattlint/validation/` | Policy over parser diagnostics and shared structural error types. |
