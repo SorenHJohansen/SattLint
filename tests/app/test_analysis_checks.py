@@ -66,8 +66,11 @@ def test_snapshot_module_tree_includes_empty_modules_and_instance_children() -> 
     )
 
     graph = ProjectGraph()
-    graph.moduletype_defs[("alphalib", "unitheader", "BetaProgram.x")] = ModuleTypeDef(
-        name="UnitHeader", origin_lib="AlphaLib", origin_file="BetaProgram.x"
+    graph.index_from_basepic(
+        BasePicture(
+            header=header("BetaProgram"),
+            moduletype_defs=[ModuleTypeDef(name="UnitHeader", origin_lib="AlphaLib", origin_file="BetaProgram.x")],
+        )
     )
     snapshot = checks_records.snapshot_module_tree(root, graph, "AlphaLib")
 
@@ -80,6 +83,20 @@ def test_snapshot_module_tree_includes_empty_modules_and_instance_children() -> 
     assert snapshot.children[0].children[0].name == "ChangeLog"
     assert [child.name for child in snapshot.children[1].children] == ["L1", "UnitHeader1"]
     assert snapshot.children[1].children[1].moduletype_name == "BetaProgram:UnitHeader"
+
+
+def test_snapshot_module_tree_keeps_distinct_name_identities_apart() -> None:
+    def header(name: str) -> ModuleHeader:
+        return ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0))
+
+    root = BasePicture(header=header("Straße"))
+    graph = ProjectGraph()
+
+    same_identity = checks_records.snapshot_module_tree(root, graph, "straße")
+    other_identity = checks_records.snapshot_module_tree(root, graph, "STRASSE")
+
+    assert same_identity.name == "Straße"
+    assert other_identity.name == "STRASSE:Straße"
 
 
 def test_select_report_source_path_propagates_callback_type_error() -> None:

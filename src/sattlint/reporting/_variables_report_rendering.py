@@ -24,6 +24,7 @@ from ..models._variable_issues import (
     VariableIssueBase,
     VariableTargetIssue,
 )
+from ..utils.casefolding import identifier_key
 
 if TYPE_CHECKING:
     from .variables_report import VariableIssue
@@ -48,6 +49,11 @@ def section_header(title: str, count: int) -> str:
 
 def format_location(module_path: list[str]) -> str:
     return ".".join(module_path) if module_path else "?"
+
+
+def _module_path_key(module_path: Sequence[str]) -> str:
+    """A sortable language identity key for a dotted module path."""
+    return ".".join(identifier_key(segment) for segment in module_path)
 
 
 def _display_path(module_path: list[str], preserve_typedef_path: bool) -> list[str]:
@@ -108,12 +114,12 @@ def _build_string_mapping_rows(issues: list[StringMappingMismatchIssue]) -> list
         )
     rows.sort(
         key=lambda row: (
-            ".".join(row.location_path).casefold(),
-            row.source_name.casefold(),
-            row.source_role.casefold(),
-            row.source_type.casefold(),
-            row.target_name.casefold(),
-            row.target_type.casefold(),
+            _module_path_key(row.location_path),
+            identifier_key(row.source_name),
+            identifier_key(row.source_role),
+            identifier_key(row.source_type),
+            identifier_key(row.target_name),
+            identifier_key(row.target_type),
         )
     )
     return rows
@@ -124,7 +130,7 @@ def count_string_mapping_mismatch_rows(issues: list[VariableIssue]) -> int:
 
 
 def _is_declaration_destination_mismatch(row: _StringMismatchRow) -> bool:
-    return row.target_type.casefold() != row.source_type.casefold()
+    return identifier_key(row.target_type) != identifier_key(row.source_type)
 
 
 def _render_string_mapping_group(
@@ -500,14 +506,14 @@ def _datatype_duplication_sort_key(
 ) -> tuple[str, str, str]:
     if isinstance(issue, NestedRecordCandidateIssue):
         return (
-            (issue.field_names[0].casefold() if issue.field_names else ""),
-            ".".join(issue.module_path).casefold(),
-            ",".join(issue.record_names).casefold(),
+            (identifier_key(issue.field_names[0]) if issue.field_names else ""),
+            _module_path_key(issue.module_path),
+            ",".join(identifier_key(name) for name in issue.record_names),
         )
     return (
-        issue.variable.datatype_text.casefold(),
-        ".".join(issue.module_path).casefold(),
-        issue.variable.name.casefold(),
+        identifier_key(issue.variable.datatype_text),
+        _module_path_key(issue.module_path),
+        identifier_key(issue.variable.name),
     )
 
 

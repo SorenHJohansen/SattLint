@@ -17,6 +17,7 @@ from ..application.findings import (
     known_finding_kinds,
 )
 from ..runs import RunRecord, SkippedRun, list_runs, load_run, scan_runs
+from ..utils.casefolding import identifier_key
 from ._output import CliError
 from ._payloads import FindingGroup, FindingPayload, FindingSummary, GroupBy, RunPayload
 
@@ -249,14 +250,23 @@ def normalize_finding_filters(
     return _normalized_filter_values(kinds, accepted=kind_index, label="finding kind")
 
 
+def _module_path_key(value: str) -> str:
+    """The language identity key for a dotted module path.
+
+    Every segment is a SattLine identifier. The dot separator survives the fold,
+    so prefix matching still compares whole segments.
+    """
+    return ".".join(identifier_key(segment) for segment in value.split("."))
+
+
 def _normalized_module_pattern(value: str) -> str:
-    return value.strip().replace("/", ".").removesuffix(".*").strip(".").casefold()
+    return _module_path_key(value.strip().replace("/", ".").removesuffix(".*").strip("."))
 
 
 def _matches_module(module: str, patterns: tuple[str, ...], *, exact: bool) -> bool:
     if not patterns:
         return True
-    normalized = module.casefold()
+    normalized = _module_path_key(module)
     for raw in patterns:
         pattern = _normalized_module_pattern(raw)
         if not pattern:
@@ -271,12 +281,12 @@ def _matches_module(module: str, patterns: tuple[str, ...], *, exact: bool) -> b
 def filter_findings(findings: Iterable[FlatFinding], filters: FindingFilters) -> list[FlatFinding]:
     from ..analyzers.catalog import canonicalize_analyzer_keys  # noqa: PLC0415
 
-    targets = {value.casefold() for value in filters.targets}
+    targets = {identifier_key(value) for value in filters.targets}
     analyzers = set(canonicalize_analyzer_keys(list(filters.analyzers)))
     kinds = {value.casefold() for value in filters.kinds}
     selected: list[FlatFinding] = []
     for finding in findings:
-        if targets and finding.target.casefold() not in targets:
+        if targets and identifier_key(finding.target) not in targets:
             continue
         if analyzers and finding.analyzer_key not in analyzers:
             continue

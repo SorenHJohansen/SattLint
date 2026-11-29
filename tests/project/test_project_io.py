@@ -153,6 +153,18 @@ def test_discover_project_matches_the_suffix_case_insensitively_and_ignores_dire
     assert discover_project(tmp_path) == named
 
 
+def test_discover_project_treats_the_literal_file_name_case_insensitively(tmp_path: Path) -> None:
+    named = tmp_path / "app.slproj"
+    named.write_text(f"slproj_version = {SLPROJ_VERSION}\n")
+    literal = tmp_path / ".SLPROJ"
+    literal.write_text(f"slproj_version = {SLPROJ_VERSION}\n")
+
+    result = discover_project_result(tmp_path)
+
+    assert result.selected == literal
+    assert discover_project(tmp_path) == literal
+
+
 def test_discover_project_result_reports_nothing_found(tmp_path: Path) -> None:
     result = discover_project_result(tmp_path)
 

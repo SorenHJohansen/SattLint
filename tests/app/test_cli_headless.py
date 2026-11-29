@@ -981,6 +981,24 @@ def test_finding_filters_and_all_groupings() -> None:
     assert {group["key"] for group in group_findings(findings, "kind")} == {"unused", "shadowing"}
 
 
+def test_finding_filters_match_names_by_language_identity() -> None:
+    record = _run_record(
+        _finding(module_path=("Straße", "A")),
+        _finding(module_path=("STRASSE", "A")),
+    )
+    findings = flat_findings(record)
+
+    def filtered(modules: tuple[str, ...]) -> list[str]:
+        return [finding.module_path[0] for finding in filter_findings(findings, FindingFilters(modules=modules))]
+
+    assert filtered(("straße",)) == ["Straße"]
+    assert filtered(("strasse",)) == ["STRASSE"]
+    assert [finding.target for finding in filter_findings(findings, FindingFilters(targets=("demo",)))] == [
+        "Demo",
+        "Demo",
+    ]
+
+
 def test_resolve_run_supports_prefix_and_rejects_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

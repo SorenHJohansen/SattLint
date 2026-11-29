@@ -16,6 +16,7 @@ import tomli_w
 
 from ..config.string_capacities import validate_string_capacities
 from ..config.types import ConfigObjectMap
+from ..utils.casefolding import identifier_key
 from .models import (
     OTHER_LIB_DIRS_KEY,
     PROJECT_ROOT_KEYS,
@@ -27,6 +28,10 @@ from .types import DEFAULT_PROJECT_DICT, SLPROJ_VERSION, ProjectDict
 
 SLPROJ_SUFFIX = ".slproj"
 SLPROJ_FILENAME = SLPROJ_SUFFIX
+# The only text compared literally here is the ASCII ``.slproj`` suffix, where
+# the language identity fold and plain case folding agree. Keeping one fold in
+# the module makes the case-insensitive suffix match explicit.
+_SLPROJ_FILENAME_KEY = identifier_key(SLPROJ_FILENAME)
 
 
 class ProjectAmbiguousError(ValueError):
@@ -92,8 +97,12 @@ def _project_candidates(directory: Path) -> tuple[Path, ...]:
         return ()
     return tuple(
         sorted(
-            (entry for entry in entries if entry.is_file() and entry.name.casefold().endswith(SLPROJ_SUFFIX)),
-            key=lambda entry: entry.name.casefold(),
+            (
+                entry
+                for entry in entries
+                if entry.is_file() and identifier_key(entry.name).endswith(_SLPROJ_FILENAME_KEY)
+            ),
+            key=lambda entry: identifier_key(entry.name),
         )
     )
 
@@ -101,7 +110,7 @@ def _project_candidates(directory: Path) -> tuple[Path, ...]:
 def _choose_candidate(candidates: tuple[Path, ...]) -> Path | None:
     """Pick the literal .slproj, else a unique named file, else nothing."""
     for candidate in candidates:
-        if candidate.name.casefold() == SLPROJ_FILENAME:
+        if identifier_key(candidate.name) == _SLPROJ_FILENAME_KEY:
             return candidate
     if len(candidates) == 1:
         return candidates[0]

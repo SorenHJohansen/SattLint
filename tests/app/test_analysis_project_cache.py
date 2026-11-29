@@ -551,8 +551,8 @@ def test_load_project_raises_target_load_error_when_root_program_missing(monkeyp
         lib_names: dict[str, str],
         validate: LoadValidation,
         index_program_view: bool,
-    ) -> SimpleNamespace:
-        return SimpleNamespace(
+    ) -> AnalysisGraphStub:
+        return AnalysisGraphStub(
             ast_by_name={"Dependency": "bp-dependency"},
             missing=["dep parse error"],
             warnings=["dep warning"],
@@ -606,7 +606,7 @@ def test_load_program_ast_raises_when_program_was_not_parsed(monkeypatch: pytest
     monkeypatch.setattr(
         analysis_loading_module,
         "_load_parser_graph",
-        lambda _binding, _program_name, **_kwargs: SimpleNamespace(ast_by_name={"Other": "bp-other"}),
+        lambda _binding, _program_name, **_kwargs: AnalysisGraphStub(ast_by_name={"Other": "bp-other"}),
     )
 
     with pytest.raises(RuntimeError, match="Program 'TargetA' not parsed"):
@@ -1339,10 +1339,8 @@ def test_load_project_library_target_resolves_origin_and_finds_unused(tmp_path: 
 def test_load_program_asts_parses_the_batch_once_and_reuses_the_cache(monkeypatch: pytest.MonkeyPatch):
     program_a = named_object("ProgramA")
     program_b = named_object("ProgramB")
-    graph = SimpleNamespace(
+    graph = AnalysisGraphStub(
         ast_by_name={"ProgramA": program_a, "ProgramB": program_b},
-        unavailable_libraries=set(),
-        failures={},
         source_files={Path("ProgramA.x")},
     )
     parse_calls: list[tuple[str, object]] = []

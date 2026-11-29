@@ -16,7 +16,7 @@ from ..core.debug import debug_enabled
 from ..core.syntax import CodeMode, deps_ext_candidates, normalize_code_mode
 from ..models.project_graph import ProjectFailure, ProjectGraph
 from ..models.project_graph_warnings import record_project_warning as record_project_warning
-from ..utils.casefolding import unit_key
+from ..utils.casefolding import identifier_key, unit_key
 from .support import LOAD_FAILURE_MARKER, PARSE_FAILURE_MARKER
 
 _STAGE_ORDER = ("load_or_parse", "validate", "attach_graphics", "index")
@@ -133,7 +133,7 @@ def _iter_workspace_reverse_library_consumer_dependency_files(
             continue
         try:
             files = sorted(
-                (path for path in base_dir.iterdir() if path.is_file()), key=lambda path: path.name.casefold()
+                (path for path in base_dir.iterdir() if path.is_file()), key=lambda path: identifier_key(path.name)
             )
         except OSError:
             continue

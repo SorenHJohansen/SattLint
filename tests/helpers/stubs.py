@@ -77,12 +77,25 @@ class AnalysisGraphStub:
     unavailable_libraries: set[str] = field(default_factory=_string_set)
     warnings: list[str] = field(default_factory=_string_list)
     source_files: set[Path] = field(default_factory=_path_set)
+    failures: dict[str, object] = field(default_factory=_object_dict)
     analysis_cache_key: str | None = None
     analysis_manifest_files: frozenset[Path] = field(default_factory=_path_frozenset)
     load_stage_timings: dict[str, float] = field(default_factory=_float_dict)
     load_stage_timings_by_program: dict[str, dict[str, float]] = field(default_factory=_nested_float_dict)
     graphics_load_timings: dict[str, float] = field(default_factory=_float_dict)
     graphics_load_timings_by_program: dict[str, dict[str, float]] = field(default_factory=_nested_float_dict)
+
+    def program_for(self, name: str) -> object | None:
+        """The indexed program, matched the way the real graph matches it."""
+        try:
+            return self.ast_by_name[name]
+        except KeyError:
+            pass
+        wanted = unit_key(name)
+        for indexed_name, picture in self.ast_by_name.items():
+            if unit_key(indexed_name) == wanted:
+                return picture
+        return None
 
     def record_root_origin(
         self,

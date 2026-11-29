@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +23,7 @@ from ..runs import (
     prune_runs,
     save_run,
 )
+from ..utils.casefolding import identifier_key
 from .checks_results import ChecksAnalyzerResult, ChecksRunResult, ChecksTargetResult
 
 __all__ = ["build_run_record", "persist_run_result", "snapshot_module_tree", "utc_now_iso"]
@@ -83,23 +85,42 @@ def _run_target_record(result: ChecksTargetResult) -> RunTargetRecord:
     )
 
 
+def _source_path_key(source_file: str | None) -> str:
+    """Key a source file path for cache and recursion checks.
+
+    A source file is a file-system path, not a SattLine identifier, so it uses
+    the platform path rule rather than the language identity rule.
+    """
+    return os.path.normcase(source_file or "")
+
+
+def _unit_stem_key(origin_file: str) -> str:
+    """The unit identity key of the unit a source file declares.
+
+    A unit lives in a file named after it, so the stem is a parser-owned name
+    even though the extension is file-system text.
+    """
+    return identifier_key(os.path.splitext(os.path.basename(origin_file))[0])
+
+
 def snapshot_module_tree(base_picture: BasePicture, graph: ProjectGraph, target_name: str) -> RunModuleRecord:
     definitions: dict[str, list[ModuleTypeDef]] = {}
     for definition in (*(base_picture.moduletype_defs or []), *graph.moduletype_defs.values()):
-        bucket = definitions.setdefault(definition.name.casefold(), [])
+        bucket = definitions.setdefault(identifier_key(definition.name), [])
         if all(definition is not existing for existing in bucket):
             bucket.append(definition)
 
     # A module type is resolved once per (name, library, file) instead of once per
     # instance: the same instance type recurs throughout a project's tree, and the
-    # strict resolution is O(defined types) per call.
+    # strict resolution is O(defined types) per call. The name and library are
+    # SattLine identifiers; the source file is a path, keyed by its own rule.
     resolved_types: dict[tuple[str, str, str], ModuleTypeDef | None] = {}
 
     def resolve_type(module: ModuleTypeInstance, library: str | None, source_file: str | None) -> ModuleTypeDef | None:
         cache_key = (
-            module.moduletype_name.casefold(),
-            (library or "").casefold(),
-            (source_file or "").casefold(),
+            identifier_key(module.moduletype_name),
+            identifier_key(library or ""),
+            _source_path_key(source_file),
         )
         if cache_key in resolved_types:
             return resolved_types[cache_key]
@@ -128,16 +149,14 @@ def snapshot_module_tree(base_picture: BasePicture, graph: ProjectGraph, target_
                 nested: tuple[RunModuleRecord, ...] = ()
                 type_label = module.moduletype_name
                 if definition is not None:
-                    if (
-                        definition.origin_file
-                        and Path(definition.origin_file).stem.casefold()
-                        != Path(base_picture.origin_file or "").stem.casefold()
+                    if definition.origin_file and _unit_stem_key(definition.origin_file) != _unit_stem_key(
+                        base_picture.origin_file or ""
                     ):
                         type_label = f"{Path(definition.origin_file).stem}:{type_label}"
                     key = (
-                        (definition.origin_lib or "").casefold(),
-                        definition.name.casefold(),
-                        (definition.origin_file or "").casefold(),
+                        identifier_key(definition.origin_lib or ""),
+                        identifier_key(definition.name),
+                        _source_path_key(definition.origin_file),
                     )
                     if key not in active_types:
                         nested = children_of(
@@ -158,7 +177,7 @@ def snapshot_module_tree(base_picture: BasePicture, graph: ProjectGraph, target_
         return tuple(children)
 
     root_name = base_picture.header.name
-    if target_name.casefold() != root_name.casefold():
+    if identifier_key(target_name) != identifier_key(root_name):
         root_name = f"{target_name}:{root_name}"
     return RunModuleRecord(
         name=root_name,

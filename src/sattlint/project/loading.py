@@ -771,7 +771,7 @@ def load_project(  # noqa: PLR0915
         validate=LoadValidation.NONE if ast_only else LoadValidation.INVOKED,
         index_program_view=not ast_only,
     )
-    root_bp = graph.ast_by_name.get(selected_target)
+    root_bp = graph.program_for(selected_target)
     deps_path = find_dependency_path(binding, selected_target)
     direct_dependencies = list(read_dependency_names(deps_path)) if deps_path is not None else []
 
@@ -899,7 +899,7 @@ def load_program_ast(
         lib_names=lib_names,
         validate=LoadValidation.NONE,
     )
-    root_bp = graph.ast_by_name.get(program_name)
+    root_bp = graph.program_for(program_name)
     if not root_bp:
         raise RuntimeError(f"Program '{program_name}' not parsed. Resolved: {list(graph.ast_by_name.keys())}")
 
@@ -993,13 +993,9 @@ def load_program_asts(
     )
 
     asts: dict[str, BasePicture] = {}
-    by_identity: dict[str, str] = {}
-    for indexed_name in graph.ast_by_name:
-        by_identity.setdefault(unit_key(indexed_name), indexed_name)
     missing: list[str] = []
     for name in names:
-        resolved_name = name if name in graph.ast_by_name else by_identity.get(unit_key(name), name)
-        program_bp = graph.ast_by_name.get(resolved_name)
+        program_bp = graph.program_for(name)
         if program_bp is None:
             missing.append(name)
             continue

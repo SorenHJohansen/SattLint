@@ -222,7 +222,7 @@ def test_load_project_raises_default_error_when_target_missing(monkeypatch: pyte
     monkeypatch.setattr(
         analysis_loading_module,
         "_load_parser_graph",
-        lambda *_args, **_kwargs: SimpleNamespace(
+        lambda *_args, **_kwargs: AnalysisGraphStub(
             ast_by_name={}, missing=[], warnings=[], failures={}, source_files=set()
         ),
     )
@@ -272,7 +272,7 @@ def test_load_program_ast_returns_loaded_program(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(
         analysis_loading_module,
         "_load_parser_graph",
-        lambda _binding, program_name, **_kwargs: SimpleNamespace(ast_by_name={program_name: "bp-main"}),
+        lambda _binding, program_name, **_kwargs: AnalysisGraphStub(ast_by_name={program_name: "bp-main"}),
     )
 
     result = project_application.load_program_ast(
@@ -289,7 +289,8 @@ def test_load_program_ast_returns_loaded_program(monkeypatch: pytest.MonkeyPatch
         "TargetA",
     )
 
-    assert result == ("bp-main", SimpleNamespace(ast_by_name={"TargetA": "bp-main"}))
+    assert result[0] == "bp-main"
+    assert result[1].ast_by_name == {"TargetA": "bp-main"}
 
 
 def test_ensure_ast_cache_returns_true_without_targets():
@@ -463,7 +464,7 @@ def test_load_project_uses_custom_target_load_error_factory(monkeypatch: pytest.
     monkeypatch.setattr(
         analysis_loading_module,
         "_load_parser_graph",
-        lambda *_args, **_kwargs: SimpleNamespace(
+        lambda *_args, **_kwargs: AnalysisGraphStub(
             ast_by_name={}, missing=["missing-lib"], warnings=["warn-lib"], failures={}, source_files=set()
         ),
     )
@@ -507,7 +508,7 @@ def test_load_program_ast_raises_when_program_missing(monkeypatch: pytest.Monkey
     monkeypatch.setattr(
         analysis_loading_module,
         "_load_parser_graph",
-        lambda *_args, **_kwargs: SimpleNamespace(ast_by_name={"Other": "bp-other"}),
+        lambda *_args, **_kwargs: AnalysisGraphStub(ast_by_name={"Other": "bp-other"}, source_files=set()),
     )
 
     with pytest.raises(RuntimeError, match="Program 'TargetA' not parsed"):
