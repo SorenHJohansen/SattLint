@@ -184,6 +184,75 @@ def test_source_base_picture_prefers_unmerged_target_ast() -> None:
     assert comment_code_module._source_base_picture(context) is target
 
 
+def test_source_base_picture_resolves_a_unit_whose_header_name_differs() -> None:
+    target = BasePicture(
+        header=_header("BasePicture"),
+        program_name="LegacyName",
+        origin_file="Alpha.s",
+        origin_lib="ProjectLib",
+        modulecode=None,
+        moduletype_defs=[],
+        submodules=[],
+    )
+    merged = BasePicture(
+        header=_header("BasePicture"),
+        program_name="LegacyName",
+        origin_file="Alpha.s",
+        origin_lib="ProjectLib",
+        modulecode=None,
+        moduletype_defs=[ModuleTypeDef(name="Dependency")],
+        submodules=[],
+    )
+    context = cast(
+        AnalysisContext,
+        SimpleNamespace(
+            base_picture=merged,
+            graph=ProjectGraph(ast_by_name={"Alpha": target}),
+        ),
+    )
+
+    assert comment_code_module._source_base_picture(context) is target
+
+
+def test_source_base_picture_does_not_follow_a_header_name_to_another_unit() -> None:
+    alpha = BasePicture(
+        header=_header("BasePicture"),
+        program_name="Beta",
+        origin_file="Alpha.s",
+        origin_lib="ProjectLib",
+        modulecode=None,
+        moduletype_defs=[],
+        submodules=[],
+    )
+    beta = BasePicture(
+        header=_header("BasePicture"),
+        program_name="Beta",
+        origin_file="Beta.s",
+        origin_lib="ProjectLib",
+        modulecode=None,
+        moduletype_defs=[],
+        submodules=[],
+    )
+    merged = BasePicture(
+        header=_header("BasePicture"),
+        program_name="Beta",
+        origin_file="Alpha.s",
+        origin_lib="ProjectLib",
+        modulecode=None,
+        moduletype_defs=[ModuleTypeDef(name="Dependency")],
+        submodules=[],
+    )
+    context = cast(
+        AnalysisContext,
+        SimpleNamespace(
+            base_picture=merged,
+            graph=ProjectGraph(ast_by_name={"Alpha": alpha, "Beta": beta}),
+        ),
+    )
+
+    assert comment_code_module._source_base_picture(context) is alpha
+
+
 def test_comment_code_analysis_prefers_supplied_ast_module_paths(tmp_path: Path):
     source = """
 "SyntaxVersion"

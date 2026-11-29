@@ -746,7 +746,11 @@ class _ModuleTreeWalker:
 
     def build(self) -> CodeModel:
         root = self._snapshot.base_picture
-        root_path = (program_identity(root),)
+        # The review diffs two versions of one configured unit, so the root
+        # module path is the loader unit name. A source header may carry a
+        # different spelling, and following it would make identical code look
+        # like one module removed and another added.
+        root_path = (self._snapshot.project_graph.program_name_for(root),)
         root_file = root.origin_file or self._snapshot.entry_file.name
         self._add_module(
             root,

@@ -180,6 +180,33 @@ def test_no_changes_does_not_report_noise(tmp_path: Path):
     assert _diff(official, draft) == []
 
 
+def test_identical_code_with_different_header_names_reports_no_module_pair(tmp_path: Path):
+    drifted_header = OFFICIAL_PROGRAM.replace("name: Demo", "name: LegacyName")
+    official, draft, _cfg = load_pair(tmp_path, OFFICIAL_PROGRAM, drifted_header)
+
+    changes = _diff(official, draft)
+
+    assert [change for change in changes if change.detail in {"Module added", "Module removed"}] == []
+
+
+def test_an_added_submodule_is_still_reported_as_a_module_added(tmp_path: Path):
+    draft_text = FUNCTION_BLOCK_OFFICIAL.replace(
+        "      Speed => SpeedRef);",
+        "      Speed => SpeedRef);\n"
+        "   Pump2 Invocation\n"
+        "      ( 0.5 , 0.0 , 0.0 , 0.5 , 0.5\n"
+        "       ) : PumpType (\n"
+        "      Speed => SpeedRef);",
+    )
+    official, draft, _cfg = load_pair(tmp_path, FUNCTION_BLOCK_OFFICIAL, draft_text)
+
+    changes = _diff(official, draft)
+
+    added = [change for change in changes if change.detail == "Module added"]
+    assert [change.module_path for change in added] == [("Demo", "Pump2")]
+    assert not [change for change in changes if change.detail == "Module removed"]
+
+
 def test_formatting_only_differences_do_not_produce_changes(tmp_path: Path):
     official, draft, _cfg = load_pair(tmp_path, OFFICIAL_PROGRAM, FORMATTED_PROGRAM)
     assert _diff(official, draft) == []

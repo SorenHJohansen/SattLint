@@ -467,6 +467,17 @@ class ProjectGraph:
         """
         return self.ast_by_name.get(name)
 
+    def program_name_for(self, bp: BasePicture) -> str:
+        """The loader unit name that owns ``bp``.
+
+        The graph indexes every program under the name the loader resolved, so
+        that key is the unit's identity. A picture the graph cannot place falls
+        back to the name fields it carries, where a header name may be the only
+        available spelling.
+        """
+        identity = self._identity_for_basepicture(bp)
+        return program_identity(bp) if identity is None else identity
+
     def retract_partial_program(
         self,
         name: str,

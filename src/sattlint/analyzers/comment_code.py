@@ -21,7 +21,7 @@ from sattlint.parser_api import (
 )
 
 from ..analyzers.framework import AnalysisContext, Issue
-from ..models.project_graph import ProjectGraph, program_identity
+from ..models.project_graph import ProjectGraph
 from ..reporting.comment_code_report import CommentCodeHit, CommentCodeReport
 from ..utils.casefolding import identifier_key
 from ..utils.text_processing import find_comments_with_code
@@ -391,7 +391,7 @@ def _source_base_picture(context: AnalysisContext) -> BasePicture:
     graph = context.graph
     if not isinstance(graph, ProjectGraph):
         return context.base_picture
-    root = graph.program_for(program_identity(context.base_picture))
+    root = graph.program_for(graph.program_name_for(context.base_picture))
     if isinstance(root, BasePicture):
         return root
     return context.base_picture
