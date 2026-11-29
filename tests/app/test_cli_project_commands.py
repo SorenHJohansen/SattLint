@@ -22,6 +22,13 @@ def _write_program(root: Path, name: str) -> Path:
     return path
 
 
+def _write_draft_program(root: Path, name: str) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / f"{name}.s"
+    path.write_text("(* module *)\n", encoding="utf-8")
+    return path
+
+
 def _write_project(
     root: Path,
     targets: list[str],
@@ -97,6 +104,143 @@ def test_project_init_refuses_an_existing_file(
 
     assert code == 2
     assert json.loads(capsys.readouterr().err)["error"]["code"] == "project_exists"
+
+
+def test_project_init_infers_draft_mode_for_only_s_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_draft_program(tmp_path, "Mixer")
+
+    code = run_cli(["project", "init", "--format", "json"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["mode"] == "draft"
+    assert "official mode reads only .x" in payload["mode_reason"]
+    assert 'mode = "draft"' in (tmp_path / ".slproj").read_text(encoding="utf-8")
+    assert run_cli(["project", "targets", "--format", "json"]) == 0
+    assert [target["name"] for target in json.loads(capsys.readouterr().out)["targets"]] == ["Mixer"]
+
+
+def test_project_init_keeps_official_mode_for_only_x_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_program(tmp_path, "Demo")
+
+    code = run_cli(["project", "init"])
+
+    assert code == 0
+    output = capsys.readouterr().out
+    assert "Created project" in output
+    assert "Mode: official (Only .x source files were found" in output
+    assert 'mode = "official"' in (tmp_path / ".slproj").read_text(encoding="utf-8")
+
+
+def test_project_init_uses_draft_mode_for_a_mixed_tree(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_program(tmp_path, "Mixer")
+    _write_draft_program(tmp_path, "Mixer")
+    _write_draft_program(tmp_path, "DraftOnly")
+
+    code = run_cli(["project", "init", "--format", "json"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["mode"] == "draft"
+    assert "draft mode reads both" in payload["mode_reason"]
+
+
+def test_project_init_keeps_official_mode_for_an_empty_tree(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    code = run_cli(["project", "init", "--format", "json"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["mode"] == "official"
+    assert "No .s or .x source files were found" in payload["mode_reason"]
+
+
+def test_project_init_creates_a_named_directory_for_a_bare_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    code = run_cli(["project", "init", "NewProject"])
+
+    assert code == 0
+    project = tmp_path / "NewProject" / ".slproj"
+    assert project.is_file()
+    assert not (tmp_path / "NewProject.slproj").exists()
+    assert str(project) in capsys.readouterr().out
+
+
+def test_project_init_writes_an_explicit_slproj_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    code = run_cli(["project", "init", "nested/Proj.slproj"])
+
+    assert code == 0
+    project = tmp_path / "nested" / "Proj.slproj"
+    assert project.is_file()
+    assert str(project) in capsys.readouterr().out
+
+
+def test_project_init_refuses_a_bare_path_that_is_an_existing_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    existing = tmp_path / "notes.txt"
+    existing.write_text("notes\n", encoding="utf-8")
+
+    code = run_cli(["project", "init", "notes.txt", "--format", "json"])
+
+    assert code == 2
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert error["code"] == "project_path_invalid"
+    assert "exists and is not a directory" in error["message"]
+
+
+def test_project_targets_reports_the_mode_and_ignored_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    programs = tmp_path / "programs"
+    _write_draft_program(programs, "One")
+    _write_draft_program(programs, "Two")
+    _write_project(tmp_path, ["One"])
+
+    code = run_cli(["project", "targets", "--format", "json"])
+
+    assert code == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["mode"] == "official"
+    assert [Path(path).name for path in payload["ignored_files"]] == ["One.s", "Two.s"]
+    assert "2 .s file(s) ignored because mode is official; use mode = draft." in payload["warnings"]
 
 
 def test_project_targets_reports_kind_and_path(

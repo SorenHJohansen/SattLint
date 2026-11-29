@@ -445,7 +445,9 @@ class ProjectTargetsPayload(TypedDict):
     schema_version: int
     command: str
     project: str
+    mode: str
     targets: list[_ProjectTargetPayload]
+    ignored_files: list[str]
     warnings: list[str]
     errors: list[str]
 
@@ -454,10 +456,12 @@ class ProjectCheckPayload(TypedDict):
     schema_version: int
     command: str
     project: str
+    mode: str
     ok: bool
     errors: list[str]
     warnings: list[str]
     target_count: int
+    ignored_files: list[str]
 
 
 class ProjectInitPayload(TypedDict):
@@ -465,6 +469,8 @@ class ProjectInitPayload(TypedDict):
     command: str
     path: str
     created: bool
+    mode: str
+    mode_reason: str
 
 
 def _project_target_payload(target: ProjectTarget) -> _ProjectTargetPayload:
@@ -487,7 +493,9 @@ def command_project_targets(args: argparse.Namespace) -> int:
         "schema_version": SCHEMA_VERSION,
         "command": "project targets",
         "project": str(project.path),
+        "mode": scan.mode,
         "targets": [_project_target_payload(target) for target in scan.targets],
+        "ignored_files": [str(path) for path in scan.ignored_files],
         "warnings": list(scan.warnings),
         "errors": list(scan.errors),
     }
@@ -496,7 +504,11 @@ def command_project_targets(args: argparse.Namespace) -> int:
 
 
 def _project_targets_text(payload: ProjectTargetsPayload) -> list[str]:
-    lines = [f"Project: {_label(payload['project'])}", f"Targets: {len(payload['targets'])}"]
+    lines = [
+        f"Project: {_label(payload['project'])}",
+        f"Mode:    {_label(payload['mode'])}",
+        f"Targets: {len(payload['targets'])}",
+    ]
     for target in payload["targets"]:
         lines.append(f"  {_label(target['name'])}  {_label(target['kind'])}  {_label(target['path'])}")
     if payload["warnings"]:
@@ -525,10 +537,12 @@ def command_project_check(args: argparse.Namespace) -> int:
         "schema_version": SCHEMA_VERSION,
         "command": "project check",
         "project": str(project.path),
+        "mode": scan.mode,
         "ok": not errors,
         "errors": errors,
         "warnings": warnings,
         "target_count": len(scan.targets),
+        "ignored_files": [str(path) for path in scan.ignored_files],
     }
     _emit_document(options, payload=payload, text_lines=_project_check_text(payload))
     return 0 if not errors else 1
@@ -537,6 +551,7 @@ def command_project_check(args: argparse.Namespace) -> int:
 def _project_check_text(payload: ProjectCheckPayload) -> list[str]:
     lines = [
         f"Project: {_label(payload['project'])}",
+        f"Mode:    {_label(payload['mode'])}",
         f"Targets: {payload['target_count']}",
         "Result:  " + ("ok" if payload["ok"] else "failed"),
     ]
@@ -550,28 +565,57 @@ def _project_check_text(payload: ProjectCheckPayload) -> list[str]:
 
 
 def command_project_init(args: argparse.Namespace) -> int:
-    """Scaffold a minimal version 2 project file at the requested path."""
+    """Scaffold a minimal version 2 project file at the requested path.
+
+    A bare path names a directory: the directory is created when it is missing
+    and the project file is written inside it. Only a path that already ends in
+    ``.slproj`` names the file itself. The mode follows the source files that
+    are already present, so initialization never hides every file.
+    """
+    from ..project.targets import infer_project_mode  # noqa: PLC0415
+
     options = _output_options(args)
     raw = str(args.path or ".").strip() or "."
     target = Path(raw).expanduser()
-    if target.is_dir() or raw.endswith(("/", "\\")):
-        target = target / SLPROJ_FILENAME
-    elif target.suffix.lower() != SLPROJ_FILENAME:
-        target = target.with_suffix(SLPROJ_FILENAME)
-    target = target.resolve()
+    if target.suffix.lower() == SLPROJ_FILENAME:
+        project_path = target
+    else:
+        if target.exists() and not target.is_dir():
+            raise CliError(
+                f"{target} exists and is not a directory. Pass a directory or a {SLPROJ_FILENAME} file path.",
+                code="project_path_invalid",
+                exit_code=2,
+            )
+        project_path = target / SLPROJ_FILENAME
+    project_path = project_path.resolve()
+    if project_path.exists() and project_path.is_dir():
+        raise CliError(
+            f"Project path is a directory, not a {SLPROJ_FILENAME} file: {project_path}",
+            code="project_path_invalid",
+            exit_code=2,
+        )
+    inference = infer_project_mode(project_path.parent)
     try:
-        project = init_project(target, program_dir=".")
+        project = init_project(project_path, program_dir=".", mode=inference.mode)
     except FileExistsError as exc:
         raise CliError(str(exc), code="project_exists", exit_code=2) from exc
     except (OSError, ValueError) as exc:
-        raise CliError(f"Could not create project {target}: {exc}", code="project_write_failed", exit_code=2) from exc
+        raise CliError(
+            f"Could not create project {project_path}: {exc}", code="project_write_failed", exit_code=2
+        ) from exc
     payload: ProjectInitPayload = {
         "schema_version": SCHEMA_VERSION,
         "command": "project init",
         "path": str(project.path),
         "created": True,
+        "mode": inference.mode,
+        "mode_reason": inference.reason,
     }
-    _emit_document(options, payload=payload, text_lines=[f"Created project: {project.path}"])
+    _emit_document(
+        options,
+        payload=payload,
+        text_lines=[f"Created project: {project.path}", f"Mode: {inference.mode} ({inference.reason})"],
+    )
     return 0
 
 

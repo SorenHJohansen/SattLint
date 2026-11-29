@@ -8,7 +8,11 @@ from typing import cast
 
 from sattlint.config.defaults import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
-from sattlint.project.targets import scan_project_targets
+from sattlint.project.targets import (
+    CANDIDATE_CODE_SUFFIXES,
+    infer_project_mode,
+    scan_project_targets,
+)
 
 
 def _config(program_dir: Path, **overrides: object) -> ConfigDict:
@@ -89,14 +93,114 @@ def test_scan_errors_when_a_configured_target_is_missing(tmp_path: Path) -> None
     assert any("was not found" in error for error in scan.errors)
 
 
-def test_scan_warns_about_a_duplicate_name_in_one_root(tmp_path: Path) -> None:
+def test_scan_treats_a_version_pair_as_one_target_without_a_warning(tmp_path: Path) -> None:
     programs = tmp_path / "programs"
     _write(programs, "Demo", ".s")
     _write(programs, "Demo", ".x")
 
     scan = scan_project_targets(_config(programs, mode="draft"))
 
-    assert any("Duplicate target" in warning for warning in scan.warnings)
+    assert [target.name for target in scan.targets] == ["Demo"]
+    assert not [warning for warning in scan.warnings if "Duplicate target" in warning]
+
+
+def test_scan_warns_when_two_files_share_one_extension(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    _write(programs, "Demo", ".x")
+    _write(programs, "demo", ".x")
+
+    scan = scan_project_targets(_config(programs, mode="official"))
+
+    assert [target.name for target in scan.targets] == ["Demo"]
+    duplicate_warnings = [warning for warning in scan.warnings if "Duplicate target" in warning]
+    assert len(duplicate_warnings) == 1
+    assert "Demo.x, demo.x" in duplicate_warnings[0]
+    assert "Both files use the .x extension" in duplicate_warnings[0]
+
+
+def test_scan_reports_files_the_official_mode_ignores(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    _write(programs, "One", ".s")
+    _write(programs, "Two", ".s")
+    _write(programs, "Three", ".s")
+
+    scan = scan_project_targets(_config(programs, mode="official"))
+
+    assert scan.mode == "official"
+    assert scan.targets == []
+    assert sorted(path.name for path in scan.ignored_files) == ["One.s", "Three.s", "Two.s"]
+    assert "3 .s file(s) ignored because mode is official; use mode = draft." in scan.warnings
+
+
+def test_scan_reports_an_ignored_draft_version_beside_its_official_file(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    _write(programs, "Demo", ".s")
+    _write(programs, "Demo", ".x")
+
+    scan = scan_project_targets(_config(programs, mode="official"))
+
+    assert [target.name for target in scan.targets] == ["Demo"]
+    assert [path.name for path in scan.ignored_files] == ["Demo.s"]
+    assert "1 .s file(s) ignored because mode is official; use mode = draft." in scan.warnings
+
+
+def test_scan_reports_no_ignored_files_in_draft_mode(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    _write(programs, "Demo", ".s")
+    _write(programs, "Demo", ".x")
+
+    scan = scan_project_targets(_config(programs, mode="draft"))
+
+    assert scan.mode == "draft"
+    assert scan.ignored_files == []
+
+
+def test_candidate_suffixes_cover_both_modes_without_repetition() -> None:
+    assert CANDIDATE_CODE_SUFFIXES == (".x", ".s")
+
+
+def test_infer_project_mode_uses_draft_for_only_s_files(tmp_path: Path) -> None:
+    (tmp_path / "Demo.s").write_text("(* module *)\n", encoding="utf-8")
+
+    inference = infer_project_mode(tmp_path)
+
+    assert inference.mode == "draft"
+    assert "official mode reads only .x" in inference.reason
+
+
+def test_infer_project_mode_uses_official_for_only_x_files(tmp_path: Path) -> None:
+    (tmp_path / "Demo.x").write_text("(* module *)\n", encoding="utf-8")
+
+    inference = infer_project_mode(tmp_path)
+
+    assert inference.mode == "official"
+    assert "official mode reads them" in inference.reason
+
+
+def test_infer_project_mode_uses_draft_for_a_mixed_tree(tmp_path: Path) -> None:
+    (tmp_path / "Demo.s").write_text("(* module *)\n", encoding="utf-8")
+    (tmp_path / "Demo.x").write_text("(* module *)\n", encoding="utf-8")
+
+    inference = infer_project_mode(tmp_path)
+
+    assert inference.mode == "draft"
+    assert "draft mode reads both" in inference.reason
+
+
+def test_infer_project_mode_keeps_official_for_an_empty_tree(tmp_path: Path) -> None:
+    inference = infer_project_mode(tmp_path)
+
+    assert inference.mode == "official"
+    assert "No .s or .x source files were found" in inference.reason
+
+
+def test_infer_project_mode_ignores_unrelated_files(tmp_path: Path) -> None:
+    (tmp_path / "Notes.txt").write_text("notes\n", encoding="utf-8")
+
+    inference = infer_project_mode(tmp_path)
+
+    assert inference.mode == "official"
+    assert "No .s or .x source files were found" in inference.reason
 
 
 def test_shadowed_library_root_is_not_searched(tmp_path: Path) -> None:

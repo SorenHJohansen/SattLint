@@ -15,7 +15,7 @@ from typing import Any, cast
 import tomli_w
 
 from ..config.string_capacities import validate_string_capacities
-from ..config.types import ConfigObjectMap
+from ..config.types import ConfigMode, ConfigObjectMap
 from ..utils.casefolding import identifier_key
 from .models import (
     OTHER_LIB_DIRS_KEY,
@@ -336,13 +336,20 @@ def init_project(
     ABB_lib_dir: str = "",  # noqa: N803
     icf_dir: str = "",
     other_lib_dirs: list[str] | None = None,
+    mode: ConfigMode | None = None,
 ) -> SattLintProjectFile:
-    """Scaffold a new .slproj file with defaults."""
+    """Scaffold a new .slproj file with defaults.
+
+    ``mode`` overrides the documented ``official`` default; ``project init``
+    passes the mode that reads the files already in the target directory.
+    """
     path = path.resolve()
     if path.exists():
         raise FileExistsError(f"Project file already exists: {path}")
 
     data = deepcopy(dict(DEFAULT_PROJECT_DICT))
+    if mode is not None:
+        data["mode"] = mode
 
     if program_dir:
         data["program_dir"] = program_dir
