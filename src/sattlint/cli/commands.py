@@ -1012,8 +1012,20 @@ def _admit_run_result(
                     result=result,
                 )
             raise _target_load_error(result.failures)
-        # A partial run stays out of history: it is reported now, and it must
-        # never be mistaken for a complete stored result later.
+        # A partial run is reported now with exit 2, and it is also recorded as
+        # a failed attempt so `latest` cannot resolve to an older complete run.
+        if options.persist_run:
+            shown = ", ".join(failure.target_name for failure in result.failures[:3])
+            omitted = len(result.failures) - min(len(result.failures), 3)
+            subject = shown + (f", and {omitted} more" if omitted else "")
+            _save_failure_record(
+                cfg,
+                project_path=project_path,
+                status=RUN_STATUS_FAILED,
+                failures=failures,
+                message=f"Analysis finished with {len(result.failures)} target(s) that could not be loaded: {subject}.",
+                result=result,
+            )
         return result.failures
     if not result.targets:
         _discard_output_file(options.output)

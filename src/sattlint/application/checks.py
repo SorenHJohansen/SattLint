@@ -21,6 +21,7 @@ from ..analyzers import dispatch as analysis_dispatch_module
 from ..analyzers.framework import AnalyzerSpec
 from ..cache import AnalysisReportCache, compute_analysis_report_cache_key, get_cache_dir_or_none
 from ..config.types import ConfigDict
+from ..config.validation import target_exists
 from ..core import profiling as profiling_module
 from ..core.debug import debug_enabled
 from ..core.progress import AnalysisProgressEvent, ProgressCallback, ProgressPhase
@@ -82,6 +83,35 @@ def _iter_loaded_projects(
 
 def _target_is_library(cfg: ConfigDict, project_bp: BasePicture, graph: ProjectGraph) -> bool:
     return project_application.target_is_library(cfg, project_bp, graph)
+
+
+def _missing_configured_targets(cfg: ConfigDict) -> tuple[str, ...]:
+    """Configured targets whose source the loader cannot find."""
+    return tuple(
+        target_name
+        for target_name in project_application.get_analyzed_targets(cfg)
+        if not target_exists(target_name, cfg)
+    )
+
+
+def _self_check_config(cfg: ConfigDict, missing: tuple[str, ...]) -> ConfigDict:
+    """The configuration the preflight should judge.
+
+    A missing target is a per-target load failure, reported beside the targets
+    that did load. The preflight must not abort the whole run for it, so it
+    judges the configuration for the targets that can be loaded. The full
+    configuration still reaches the loader, which records the missing target as
+    a failure and finishes the others.
+    """
+    if not missing:
+        return cfg
+    missing_keys = {unit_key(name) for name in missing}
+    remaining = [
+        target_name
+        for target_name in project_application.get_analyzed_targets(cfg)
+        if unit_key(target_name) not in missing_keys
+    ]
+    return cast(ConfigDict, {**cfg, "analyzed_programs_and_libraries": remaining})
 
 
 def _run_self_check_preflight(
@@ -352,8 +382,11 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
 
     per_target_analyzers, per_run_analyzers = partition_analyzers(analyzers)
 
+    missing_targets = _missing_configured_targets(cfg) if per_target_analyzers else ()
     self_check_ok, self_check_lines = _run_self_check_preflight(
-        cfg, self_check_fn=resolved_self_check, selected_analyzers=selected_analyzer_keys
+        _self_check_config(cfg, missing_targets),
+        self_check_fn=resolved_self_check,
+        selected_analyzers=selected_analyzer_keys,
     )
     if not self_check_ok:
         _emit_self_check_failure(self_check_lines, emit_line)

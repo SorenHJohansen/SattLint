@@ -8,7 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from sattlint.application.checks import ChecksRunResult, ChecksTargetResult, TargetLoadFailure
+from sattlint.application.checks import (
+    ChecksAnalyzerResult,
+    ChecksRunResult,
+    ChecksTargetResult,
+    TargetLoadFailure,
+)
 from sattlint.application.findings import AnalysisFinding
 from sattlint.cli.entry import run_cli
 from sattlint.project.io import load_project
@@ -346,20 +351,28 @@ def test_a_failed_analysis_is_recorded_and_becomes_latest(
     assert newest.run_id in payload["error"]["message"]
 
 
-def test_a_partial_analysis_stays_out_of_run_history(
+def test_a_partial_analysis_is_recorded_as_failed_and_latest_refuses_it(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
     project = _write_project(tmp_path / "project", targets=["Demo", "Other"])
     previous = save_run(_record(run_id="20200101T000000000000Z-ok", project=_project_scope(project)))
+    finding = AnalysisFinding(kind="unused", message="declared but never read", module_path=("Demo",))
     result = ChecksRunResult(
         output_lines=("Demo analyzed", "Other: root failed"),
         targets=(
             ChecksTargetResult(
                 target_name="Demo",
                 is_library=False,
-                analyzers=(),
+                analyzers=(
+                    ChecksAnalyzerResult(
+                        key="variables",
+                        name="Variable issues",
+                        status="completed",
+                        findings=(finding,),
+                    ),
+                ),
             ),
         ),
         selected_analyzers=("variables",),
@@ -372,10 +385,30 @@ def test_a_partial_analysis_stays_out_of_run_history(
     assert code == 2
     payload = json.loads(capsys.readouterr().out)
     assert payload["failed_targets"] == 1
+    assert [entry["target"] for entry in payload["failures"]] == ["Other"]
+    assert [entry["module"] for entry in payload["findings"]] == ["Demo"]
 
-    # A partial run is reported now and kept out of history, so `latest` still
-    # resolves to the previous complete run rather than an incomplete result.
-    assert [summary.run_id for summary in list_runs()] == [previous.run_id]
+    # The partial attempt is stored as failed, so `latest` names the attempt
+    # that just ran instead of serving the older complete run.
+    newest = list_runs()[0]
+    assert newest.run_id != previous.run_id
+    assert newest.status == "failed"
+    assert newest.failure_count == 1
+
+    code = run_cli(["findings", "--project", str(project), "--run", "latest", "--format", "json"])
+
+    assert code == 2
+    error = json.loads(capsys.readouterr().err)
+    assert error["error"]["code"] == "run_failed"
+    assert newest.run_id in error["error"]["message"]
+    assert "Other" in error["error"]["message"]
+
+    # A later successful run resolves normally again.
+    success = save_run(_record(run_id="20990101T000000000000Z-after", project=_project_scope(project)))
+    code = run_cli(["findings", "--project", str(project), "--run", "latest", "--format", "json"])
+
+    assert code == 0
+    assert json.loads(capsys.readouterr().out)["run"]["run_id"] == success.run_id
 
 
 def test_runs_list_reports_a_record_with_an_unknown_schema(

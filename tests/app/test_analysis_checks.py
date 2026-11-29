@@ -180,6 +180,47 @@ def test_run_checks_reports_no_matching_checks_and_pauses(monkeypatch: pytest.Mo
     assert pauses == ["pause"]
 
 
+def test_a_missing_configured_target_fails_only_that_target(tmp_path: Path) -> None:
+    (tmp_path / "Good.s").write_text("", encoding="utf-8")
+    cfg = cast(
+        ConfigDict,
+        {
+            **DEFAULT_CONFIG,
+            "program_dir": str(tmp_path),
+            "analyzed_programs_and_libraries": ["Good", "Missing"],
+            "mode": "official",
+        },
+    )
+
+    def _projects(
+        *_args: object,
+        failure_sink: Callable[[str, LoadFailureDetail], None] | None = None,
+        **_kwargs: object,
+    ) -> Iterator[tuple[str, object, object]]:
+        assert failure_sink is not None
+        failure_sink("Missing", LoadFailureDetail(message="Missing (not found)"))
+        yield ("Good", named_object("Good"), AnalysisGraphStub(unavailable_libraries=set()))
+
+    result = checks_application.collect_run_checks_result(
+        cfg,
+        ["state-inference"],
+        iter_loaded_projects_fn=cast(Callable[..., Iterator[LoadedProject]], _projects),
+        get_enabled_analyzers_fn=lambda: [
+            SimpleNamespace(
+                key="state-inference",
+                name="State inference",
+                run=lambda _context: SimpleNamespace(issues=[], summary=lambda: "summary"),
+            )
+        ],
+        target_is_library_fn=lambda *_args, **_kwargs: False,
+    )
+
+    assert [target.target_name for target in result.targets] == ["Good"]
+    assert [failure.target_name for failure in result.failures] == ["Missing"]
+    assert not any("Self-check failed. Analysis aborted" in line for line in result.output_lines)
+    assert any("--- Running checks ---" in line for line in result.output_lines)
+
+
 def test_collect_run_checks_result_aborts_when_self_check_fails():
     run_calls: list[str] = []
 
