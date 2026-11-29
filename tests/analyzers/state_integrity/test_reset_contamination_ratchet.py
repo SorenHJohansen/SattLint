@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, cast
+from typing import cast
 
 import pytest
 from sattline_parser.models.ast_model import (
@@ -106,8 +106,8 @@ def _reset_modulecode(run_target: str = "Counter", reset_target: str = "Other") 
     )
 
 
-def test_reset_contamination_helper_guard_paths_and_write_filters(monkeypatch: Any) -> None:  # noqa: PLR0915
-    env = ResetContaminationAnalyzer._build_local_env(
+def _guard_env() -> dict[str, Variable]:
+    return ResetContaminationAnalyzer._build_local_env(
         object(),
         [Variable(name="Param", datatype=ScalarDatatype.INTEGER)],
         [
@@ -117,6 +117,11 @@ def test_reset_contamination_helper_guard_paths_and_write_filters(monkeypatch: A
             Variable(name="SeqResetOld", datatype=ScalarDatatype.BOOLEAN),
         ],
     )
+
+
+def test_reset_contamination_local_env_and_origin_guards() -> None:
+    env = _guard_env()
+
     assert sorted(env) == [identifier_key(name) for name in ("counter", "flag", "param", "resetvalue", "seqresetold")]
     assert ResetContaminationAnalyzer._should_analyze_path(["Root", "Unit"], ["Other"]) is False
     assert is_from_root_origin(None, "root.s") is True
@@ -131,6 +136,8 @@ def test_reset_contamination_helper_guard_paths_and_write_filters(monkeypatch: A
 
     assert is_from_root_origin(cast(str, BrokenPath("root.s")), "root.s") is True
 
+
+def test_reset_contamination_module_traversal_skips_code_free_modules() -> None:
     calls: list[str] = []
     ResetContaminationAnalyzer._check_for_single(
         SingleModule(
@@ -198,6 +205,7 @@ def test_reset_contamination_helper_guard_paths_and_write_filters(monkeypatch: A
     )
     assert traversed_paths == [["Root", "Parent", "Child"]]
 
+    env = _guard_env()
     no_sequence_issues: list[VariableIssue] = []
     ResetContaminationAnalyzer._check_for_modulecode(
         ModuleCode(equationblocks=[], sequences=[]), env, ["Root"], no_sequence_issues
@@ -251,6 +259,10 @@ def test_reset_contamination_helper_guard_paths_and_write_filters(monkeypatch: A
         no_sequence_issues,
     )
     assert no_sequence_issues == []
+
+
+def test_reset_contamination_write_recording_filters() -> None:
+    env = _guard_env()
 
     out: WriteMap = {}
     record_write(None, env, out)

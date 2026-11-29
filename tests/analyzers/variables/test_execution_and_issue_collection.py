@@ -154,7 +154,7 @@ def test_walk_tail_not_expression_marks_operand_variable_reads() -> None:
     assert analyzer._get_usage(parameter).ui_read is True
 
 
-def test_variables_execution_run_typedef_and_context_helpers_cover_remaining_paths(
+def test_variables_execution_run_logs_start_and_completion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     log_messages: list[tuple[object, ...]] = []
@@ -213,15 +213,8 @@ def test_variables_execution_run_typedef_and_context_helpers_cover_remaining_pat
     )
     assert any(args[0] == "Variables analysis complete. Issues=%d" for args in log_messages)
 
-    assert variables_execution_module._is_external_typename(
-        cast(Any, SimpleNamespace(typedef_index={identifier_key("KnownType"): object()})),
-        "UnknownType",
-    )
-    assert not variables_execution_module._is_external_typename(
-        cast(Any, SimpleNamespace(typedef_index={identifier_key("KnownType"): object()})),
-        "KnownType",
-    )
 
+def test_variables_execution_typedef_analysis_skips_recursive_typedefs() -> None:
     colliding_param = Variable(name="Shared", datatype=ScalarDatatype.INTEGER)
     input_param = Variable(name="Input", datatype=ScalarDatatype.INTEGER)
     colliding_local = Variable(name="Shared", datatype=ScalarDatatype.INTEGER)
@@ -267,10 +260,37 @@ def test_variables_execution_run_typedef_and_context_helpers_cover_remaining_pat
     # parameter mapping is checked on the typedef itself.
     assert checked_targets == []
 
+
+def test_variables_execution_external_typenames_and_single_module_contexts() -> None:
+    assert variables_execution_module._is_external_typename(
+        cast(Any, SimpleNamespace(typedef_index={identifier_key("KnownType"): object()})),
+        "UnknownType",
+    )
+    assert not variables_execution_module._is_external_typename(
+        cast(Any, SimpleNamespace(typedef_index={identifier_key("KnownType"): object()})),
+        "KnownType",
+    )
+
+    colliding_param = Variable(name="Shared", datatype=ScalarDatatype.INTEGER)
+    input_param = Variable(name="Input", datatype=ScalarDatatype.INTEGER)
+    colliding_local = Variable(name="Shared", datatype=ScalarDatatype.INTEGER)
     read_param = Variable(name="ReadParam", datatype=ScalarDatatype.INTEGER)
     write_param = Variable(name="WriteParam", datatype=ScalarDatatype.INTEGER)
-    usage_by_id[id(read_param)] = _UsageStub(read=True)
-    usage_by_id[id(write_param)] = _UsageStub(written=True)
+    usage_by_id = {
+        id(colliding_param): _UsageStub(),
+        id(input_param): _UsageStub(read=True),
+        id(colliding_local): _UsageStub(),
+        id(read_param): _UsageStub(read=True),
+        id(write_param): _UsageStub(written=True),
+    }
+    moduletype = ModuleTypeDef(
+        name="ChildType",
+        moduleparameters=[colliding_param, input_param],
+        localvariables=[colliding_local],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+    )
     module = SingleModule(
         header=_hdr("Worker"),
         moduledef=None,
@@ -951,14 +971,11 @@ def test_variable_issue_collection_collect_module_issue_helper_covers_remaining_
     ) in issues
 
 
-def test_variable_issue_collection_nested_scope_and_magic_helpers_cover_remaining_branches(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _nested_scope_state() -> Any:
     nested_param = Variable(name="NestedParam", datatype="OuterPayload")
     nested_local = Variable(name="NestedLocal", datatype=ScalarDatatype.INTEGER)
     child_local = Variable(name="ChildLocal", datatype=ScalarDatatype.INTEGER)
     whole_access_var = Variable(name="WholeAccess", datatype="WholePayload")
-    primitive_var = Variable(name="Primitive", datatype=ScalarDatatype.INTEGER)
     missing_field_var = Variable(name="MissingField", datatype="MissingFieldPayload")
     detached_var = Variable(name="Detached", datatype="DetachedPayload")
 
@@ -1055,24 +1072,57 @@ def test_variable_issue_collection_nested_scope_and_magic_helpers_cover_remainin
         trace=_ignore_call,
         site_str=lambda: "Root > Worker",
     )
+    return SimpleNamespace(
+        helper=helper,
+        nested_state=nested_state,
+        issues=issues,
+        nested_param=nested_param,
+        missing_field_var=missing_field_var,
+        detached_var=detached_var,
+        whole_access_var=whole_access_var,
+    )
 
-    collected = variable_issue_collection_module.iter_variables_for_datatype_field_analysis(helper)
+
+def test_variable_issue_collection_walks_nested_scope_variables() -> None:
+    state = _nested_scope_state()
+
+    collected = variable_issue_collection_module.iter_variables_for_datatype_field_analysis(state.helper)
     collected_names = [entry.variable.name for entry in collected]
     assert collected_names == ["NestedParam", "NestedLocal", "ChildLocal"]
 
-    variable_issue_collection_module._record_nested_datatype_access(helper, nested_state, nested_param, "")
-    variable_issue_collection_module._record_nested_datatype_access(helper, nested_state, primitive_var, "Inner")
-    variable_issue_collection_module._record_nested_datatype_access(helper, nested_state, missing_field_var, "Inner")
-    variable_issue_collection_module._record_nested_datatype_access(helper, nested_state, detached_var, "Inner")
-    variable_issue_collection_module._record_nested_datatype_access(helper, nested_state, nested_param, "Inner")
-    assert nested_state[("", identifier_key("InnerPayload"))].accessed_prefixes == set()
-    assert nested_state[("", identifier_key("InnerPayload"))].has_whole_access is True
 
-    helper.bp.localvariables = [whole_access_var]
-    helper.bp.submodules = []
-    variable_issue_collection_module._add_unused_datatype_field_issues(helper)
-    assert issues == []
+def test_variable_issue_collection_records_nested_datatype_access() -> None:
+    state = _nested_scope_state()
+    primitive_var = Variable(name="Primitive", datatype=ScalarDatatype.INTEGER)
 
+    variable_issue_collection_module._record_nested_datatype_access(
+        state.helper, state.nested_state, state.nested_param, ""
+    )
+    variable_issue_collection_module._record_nested_datatype_access(
+        state.helper, state.nested_state, primitive_var, "Inner"
+    )
+    variable_issue_collection_module._record_nested_datatype_access(
+        state.helper, state.nested_state, state.missing_field_var, "Inner"
+    )
+    variable_issue_collection_module._record_nested_datatype_access(
+        state.helper, state.nested_state, state.detached_var, "Inner"
+    )
+    variable_issue_collection_module._record_nested_datatype_access(
+        state.helper, state.nested_state, state.nested_param, "Inner"
+    )
+    assert state.nested_state[("", identifier_key("InnerPayload"))].accessed_prefixes == set()
+    assert state.nested_state[("", identifier_key("InnerPayload"))].has_whole_access is True
+
+    state.helper.bp.localvariables = [state.whole_access_var]
+    state.helper.bp.submodules = []
+    variable_issue_collection_module._add_unused_datatype_field_issues(state.helper)
+    assert state.issues == []
+
+
+def test_variable_issue_collection_global_scope_and_magic_number_gates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _nested_scope_state()
     summary_without_modules = variable_issue_collection_module._RootVariableAccessSummary()
     divergent_summary = variable_issue_collection_module._RootVariableAccessSummary(
         access_module_keys={("left", "branch"), ("right", "branch")},
@@ -1082,7 +1132,7 @@ def test_variable_issue_collection_nested_scope_and_magic_helpers_cover_remainin
         },
     )
     shared = Variable(name="Shared", datatype=ScalarDatatype.INTEGER)
-    helper.bp.localvariables = [shared]
+    state.helper.bp.localvariables = [shared]
 
     def _summaries(_self: object) -> dict[str, object]:
         return {"shared": summary_without_modules}
@@ -1092,8 +1142,8 @@ def test_variable_issue_collection_nested_scope_and_magic_helpers_cover_remainin
         "_build_root_variable_access_summaries",
         _summaries,
     )
-    variable_issue_collection_module._add_global_scope_minimization_issues(helper)
-    assert issues == []
+    variable_issue_collection_module._add_global_scope_minimization_issues(state.helper)
+    assert state.issues == []
 
     def _divergent_summaries(_self: object) -> dict[str, object]:
         return {"shared": divergent_summary}
@@ -1103,13 +1153,13 @@ def test_variable_issue_collection_nested_scope_and_magic_helpers_cover_remainin
         "_build_root_variable_access_summaries",
         _divergent_summaries,
     )
-    variable_issue_collection_module._add_global_scope_minimization_issues(helper)
-    assert issues == []
+    variable_issue_collection_module._add_global_scope_minimization_issues(state.helper)
+    assert state.issues == []
 
-    variable_issue_collection_module._add_magic_number_issue(helper, ["Root", "Worker"], 0, None)
-    variable_issue_collection_module._add_magic_number_issue(helper, ["Root", "Worker"], 7, None)
+    variable_issue_collection_module._add_magic_number_issue(state.helper, ["Root", "Worker"], 0, None)
+    variable_issue_collection_module._add_magic_number_issue(state.helper, ["Root", "Worker"], 7, None)
 
-    assert len(issues) == 1
-    assert issues[0].kind is IssueKind.MAGIC_NUMBER
-    assert issues[0].literal_value == 7
-    assert issues[0].site == "Root > Worker"
+    assert len(state.issues) == 1
+    assert state.issues[0].kind is IssueKind.MAGIC_NUMBER
+    assert state.issues[0].literal_value == 7
+    assert state.issues[0].site == "Root > Worker"

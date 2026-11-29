@@ -400,30 +400,18 @@ def test_alarm_integrity_report_summary_covers_empty_and_populated_reports() -> 
     assert "[Root] later" in summary
 
 
-def test_alarm_integrity_helper_methods_cover_origins_mappings_and_value_formatting(  # noqa: PLR0915
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    bp = BasePicture(
-        header=_hdr("Root"),
-        origin_file="Root.s",
-        localvariables=[Variable(name="AlarmFlag", datatype=ScalarDatatype.BOOLEAN, init_value=True)],
+def _root_alarm_analyzer() -> alarm_integrity_module.AlarmIntegrityAnalyzer:
+    return alarm_integrity_module.AlarmIntegrityAnalyzer(
+        BasePicture(
+            header=_hdr("Root"),
+            origin_file="Root.s",
+            localvariables=[Variable(name="AlarmFlag", datatype=ScalarDatatype.BOOLEAN, init_value=True)],
+        )
     )
-    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(bp)
 
-    assert analyzer._is_from_root_origin(None) is True
-    assert analyzer._is_from_root_origin("Root.x") is True
-    assert analyzer._is_from_root_origin("Other.s") is False
-    bp.origin_file = None
-    assert analyzer._is_from_root_origin("Root.s") is False
-    bp.origin_file = "Root.s"
 
-    merged_env = analyzer._merge_env(
-        {"existing": Variable(name="Existing", datatype=ScalarDatatype.INTEGER)}, bp.localvariables
-    )
-    assert set(merged_env) == {"existing", identifier_key("AlarmFlag")}
-
-    typedef = _event_detector_typedef(with_default_priority=True)
-    instance = ModuleTypeInstance(
+def _mapped_detector_instance() -> ModuleTypeInstance:
+    return ModuleTypeInstance(
         header=_hdr("AlarmA"),
         moduletype_name="EventDetector1",
         parametermappings=[
@@ -444,6 +432,30 @@ def test_alarm_integrity_helper_methods_cover_origins_mappings_and_value_formatt
             ),
         ],
     )
+
+
+def test_alarm_integrity_identifies_root_origin_and_merges_scope_variables() -> None:
+    analyzer = _root_alarm_analyzer()
+
+    assert analyzer._is_from_root_origin(None) is True
+    assert analyzer._is_from_root_origin("Root.x") is True
+    assert analyzer._is_from_root_origin("Other.s") is False
+    analyzer.bp.origin_file = None
+    assert analyzer._is_from_root_origin("Root.s") is False
+    analyzer.bp.origin_file = "Root.s"
+
+    merged_env = analyzer._merge_env(
+        {"existing": Variable(name="Existing", datatype=ScalarDatatype.INTEGER)},
+        analyzer.bp.localvariables,
+    )
+    assert set(merged_env) == {"existing", identifier_key("AlarmFlag")}
+
+
+def test_alarm_integrity_resolves_parameter_mappings_and_defaults() -> None:
+    analyzer = _root_alarm_analyzer()
+    merged_env = analyzer._merge_env({}, analyzer.bp.localvariables)
+    typedef = _event_detector_typedef(with_default_priority=True)
+    instance = _mapped_detector_instance()
 
     assert analyzer._parameter_names(instance, typedef) == {
         identifier_key("tag"),
@@ -555,6 +567,10 @@ def test_alarm_integrity_helper_methods_cover_origins_mappings_and_value_formatt
         == "not_configured"
     )
 
+
+def test_alarm_integrity_formats_tag_priority_and_condition_labels() -> None:
+    analyzer = _root_alarm_analyzer()
+
     assert (
         analyzer._tag_key(alarm_integrity_module._ParameterValue(status="resolved", value="  Alarm.Tag  "))
         == "tag:alarm.tag"
@@ -597,6 +613,13 @@ def test_alarm_integrity_helper_methods_cover_origins_mappings_and_value_formatt
     assert analyzer._literal_signature("  Alarm.Tag  ") == "literal:alarm.tag"
     assert analyzer._literal_signature(None) == "literal:None"
 
+
+def test_alarm_integrity_treats_unresolvable_moduletypes_as_not_an_alarm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    analyzer = _root_alarm_analyzer()
+    instance = _mapped_detector_instance()
+
     def _missing_moduletype(*_args: object, **_kwargs: object) -> ModuleTypeDef:
         raise ValueError("missing")
 
@@ -604,13 +627,9 @@ def test_alarm_integrity_helper_methods_cover_origins_mappings_and_value_formatt
     assert analyzer._resolve_moduletype(instance, None) is None
 
 
-def test_alarm_integrity_candidate_and_issue_emitters_cover_suppression_and_deduping(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    bp = BasePicture(header=_hdr("Root"), origin_file="Root.s")
-    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(bp)
+def test_alarm_integrity_skips_candidates_without_a_tag_or_condition_signal() -> None:
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(BasePicture(header=_hdr("Root"), origin_file="Root.s"))
     env = {identifier_key("CondA"): Variable(name="CondA", datatype=ScalarDatatype.BOOLEAN, init_value=True)}
-    typedef = _event_detector_typedef(with_default_priority=True)
 
     no_tag_instance = ModuleTypeInstance(
         header=_hdr("NoTag"),
@@ -643,6 +662,13 @@ def test_alarm_integrity_candidate_and_issue_emitters_cover_suppression_and_dedu
     )
     assert analyzer._collect_alarm_candidate(no_signal_instance, ["Root", "NoSignal"], env, None) is None
 
+
+def test_alarm_integrity_candidate_labels_and_unknown_moduletypes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(BasePicture(header=_hdr("Root"), origin_file="Root.s"))
+    env = {identifier_key("CondA"): Variable(name="CondA", datatype=ScalarDatatype.BOOLEAN, init_value=True)}
+    typedef = _event_detector_typedef(with_default_priority=True)
     instance = ModuleTypeInstance(
         header=_hdr("AlarmA"),
         moduletype_name="EventDetector1",
@@ -738,7 +764,9 @@ def test_alarm_integrity_candidate_and_issue_emitters_cover_suppression_and_dedu
         is None
     )
 
-    analyzer._candidates = [
+
+def _duplicate_candidates() -> list[alarm_integrity_module._AlarmCandidate]:
+    return [
         alarm_integrity_module._AlarmCandidate(
             module_path=["Root", "Ignored"],
             instance_name="Ignored",
@@ -817,8 +845,32 @@ def test_alarm_integrity_candidate_and_issue_emitters_cover_suppression_and_dedu
             condition_display=None,
         ),
     ]
+
+
+def test_alarm_integrity_duplicate_emitters_report_locations_and_messages() -> None:
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(BasePicture(header=_hdr("Root"), origin_file="Root.s"))
+    analyzer._candidates = _duplicate_candidates()
+
     analyzer._emit_duplicate_tag_issues()
     analyzer._emit_duplicate_condition_issues()
+
+    tag_issues = [issue for issue in analyzer.issues if issue.kind == "alarm.duplicate_tag"]
+    condition_issues = [issue for issue in analyzer.issues if issue.kind == "alarm.duplicate_condition"]
+    assert len(tag_issues) == 4
+    assert len(condition_issues) == 4
+    assert {issue.data["tag"] for issue in tag_issues if issue.data} == {"Alarm.Tag", "Alarm.Alt"}
+    assert {issue.data["condition"] for issue in condition_issues if issue.data} == {"CondA", "<unresolved condition>"}
+    assert all(
+        issue.data is not None and issue.data["locations"] == ["Root.AlarmA", "Root.AlarmB"] for issue in tag_issues
+    )
+    assert [issue.data["locations"] for issue in condition_issues if issue.data] == [
+        ["Root.AlarmA", "Root.AlarmB"],
+        ["Root.AlarmA", "Root.AlarmB"],
+        ["Root.AlarmC", "Root.AlarmD"],
+        ["Root.AlarmC", "Root.AlarmD"],
+    ]
+    assert all("is configured more than once" in issue.message for issue in tag_issues)
+    assert all("is reused by multiple alarm sources" in issue.message for issue in condition_issues)
     assert analyzer._location_list(analyzer._candidates) == [
         "Root.AlarmA",
         "Root.AlarmB",

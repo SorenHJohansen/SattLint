@@ -590,7 +590,7 @@ def test_variables_access_record_wide_access_and_origin_helpers() -> None:
     )
 
 
-def test_dataflow_facade_and_scalar_helpers_cover_remaining_branches(monkeypatch: Any) -> None:  # noqa: PLR0915
+def test_dataflow_facade_delegates_to_its_implementation() -> None:
     delegate_probe: Any = DataflowAnalyzer.__new__(DataflowAnalyzer)
     delegate_probe._issues = ["issue"]
     delegate_probe._unavailable_libraries = {"Lib"}
@@ -666,15 +666,18 @@ def test_dataflow_facade_and_scalar_helpers_cover_remaining_branches(monkeypatch
     assert delegate_probe.analyze_block([1, 2], _ns(), ["Root"], {}) == {("block",): 2}
     assert delegate_probe.evaluate_condition(True, _ns(), ["Root"], {}) is True
 
+
+def test_dataflow_call_side_effects_apply_writes(monkeypatch: Any) -> None:
+    probe: Any = DataflowAnalyzer.__new__(DataflowAnalyzer)
     state = {("seed",): 1}
     context = _ns(module_path=["Root"])
-    assert delegate_probe._apply_call_side_effects(None, [], context, state) is state
+    assert probe._apply_call_side_effects(None, [], context, state) is state
 
     def _resolve_no_signature(_name: object) -> None:
         return None
 
     monkeypatch.setattr(call_signatures_module, "get_function_signature", _resolve_no_signature)
-    assert delegate_probe._apply_call_side_effects("Fn", [], context, state) is state
+    assert probe._apply_call_side_effects("Fn", [], context, state) is state
 
     applied_writes: list[tuple[str | None, object, tuple[str, ...], bool]] = []
     resolved_map = {
@@ -702,16 +705,20 @@ def test_dataflow_facade_and_scalar_helpers_cover_remaining_branches(monkeypatch
     def _resolve_signature(_name: object) -> Any:
         return _ns(parameters=[_ns(direction="out"), _ns(direction="inout"), _ns(direction="out")])
 
-    delegate_probe._resolve_ref = _resolve_ref
-    delegate_probe._apply_write_target = _apply_write_target
+    probe._resolve_ref = _resolve_ref
+    probe._apply_write_target = _apply_write_target
     monkeypatch.setattr(call_signatures_module, "get_function_signature", _resolve_signature)
 
-    next_state = delegate_probe._apply_call_side_effects("Fn", ["skip", "old", "new"], context, state)
+    next_state = probe._apply_call_side_effects("Fn", ["skip", "old", "new"], context, state)
 
     assert applied_writes == [(None, dataflow_module.UNKNOWN, ("Root",), False)]
     assert next_state[("written",)] is dataflow_module.UNKNOWN
 
+
+def test_dataflow_scalar_helpers_compare_arith_and_labels() -> None:
     write_probe: Any = DataflowAnalyzer.__new__(DataflowAnalyzer)
+    context = _ns(module_path=["Root"])
+    state = {("seed",): 1}
 
     def _resolve_missing_ref(_expr: object, _context: object) -> None:
         return None
