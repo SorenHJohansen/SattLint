@@ -8,6 +8,7 @@ from ..__version__ import __version__ as _sattlint_version
 from ..assets import sqhj_banner
 from ..core.syntax import CodeMode, code_ext_candidates, deps_ext_candidates, normalize_code_mode
 from ..utils.casefolding import identifier_key
+from ._app_textual_results import results_filter_help_lines
 from ._app_textual_setup_display import (
     _configured_target_names,
     _setup_filter_value,
@@ -417,6 +418,8 @@ def _open_help_popup(self: Any) -> None:
     help_text = (
         f"{help_text}\n\n"
         + "\n".join(shortcut_lines)
+        + "\n\n"
+        + "\n".join(results_filter_help_lines())
         + "\n\n"
         + "\n".join(about_lines)
         + "\n\n"

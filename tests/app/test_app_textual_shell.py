@@ -181,6 +181,8 @@ def test_textual_help_menu_opens_help_dialog() -> None:
             help_body = str(query_any_screen(app_instance, "#help-dialog-body-text").renderable)
             assert "Keyboard Shortcuts" in help_body
             assert "Copy Output" in help_body
+            assert "Results Filters" in help_body
+            assert "Filter by severity (error, warning, info)" in help_body
             assert "About SattLint" in help_body
             assert "█████████" in help_body
             assert help_dialog.region.x > 0
