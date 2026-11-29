@@ -17,6 +17,7 @@ from sattlint import cache as cache_module
 from sattlint.cache import AnalysisReportCache
 from sattlint.cache import classes as cache_classes
 from sattlint.cache.classes import ASTCache
+from sattlint.models.cache_provenance import CacheProvenance
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.project.cache import run_with_analysis_report_cache
 
@@ -46,8 +47,10 @@ def _source(tmp_path: Path) -> Path:
 def test_a_warm_run_validates_one_manifest_for_every_analyzer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = _source(tmp_path)
     graph = ProjectGraph(
-        analysis_cache_key="project-key",
-        analysis_manifest_files=frozenset({source}),
+        cache_provenance=CacheProvenance(
+            analysis_cache_key="project-key",
+            analysis_manifest_files=frozenset({source}),
+        )
     )
     cache = AnalysisReportCache(tmp_path / "caches")
     for index, analyzer in enumerate(_ANALYZERS):

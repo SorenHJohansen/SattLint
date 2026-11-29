@@ -15,6 +15,7 @@ from typing import cast
 from sattlint import cache as cache_module
 from sattlint.cache import AnalysisReportCache
 from sattlint.cache.classes import ASTCache
+from sattlint.models.cache_provenance import CacheProvenance
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.project.cache import run_with_analysis_report_cache
 
@@ -86,8 +87,10 @@ def test_the_report_run_refuses_a_report_built_before_the_edit(tmp_path: Path) -
     """The loader-level path: an edit during the analyzer is not blessed."""
     source = _source(tmp_path, "x := 1;")
     graph = ProjectGraph(
-        analysis_cache_key="project-key",
-        analysis_manifest_files=frozenset({source}),
+        cache_provenance=CacheProvenance(
+            analysis_cache_key="project-key",
+            analysis_manifest_files=frozenset({source}),
+        )
     )
     cache = AnalysisReportCache(tmp_path / "caches")
     key = cache_module.compute_analysis_report_cache_key("project-key", "variables")

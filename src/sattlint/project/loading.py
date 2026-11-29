@@ -749,7 +749,7 @@ def load_project(  # noqa: PLR0915
             # Test doubles may use slotted stubs without some of these diagnostic
             # fields, so each one is guarded on its own.
             with contextlib.suppress(AttributeError):
-                graph.loaded_from_cache = True
+                graph.cache_provenance.loaded_from_cache = True
             with contextlib.suppress(AttributeError):
                 graph.load_stage_timings = {}
             with contextlib.suppress(AttributeError):
@@ -999,7 +999,7 @@ def load_program_asts(
         if cached_project_tuple is not None and len(cached_project_tuple) == 2:
             cached_asts, cached_graph = cast(tuple[dict[str, BasePicture], ProjectGraph], cached_project_tuple)
             with contextlib.suppress(AttributeError):
-                cached_graph.loaded_from_cache = True
+                cached_graph.cache_provenance.loaded_from_cache = True
             for attr in (
                 "load_stage_timings",
                 "load_stage_timings_by_program",

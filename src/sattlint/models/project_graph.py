@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, cast, overload
 
 from ..parser_api import BasePicture, DataType, ModuleTypeDef
 from ..utils.casefolding import identifier_equal, unit_key
+from .cache_provenance import CacheProvenance
 from .load_diagnostics import LoadDiagnostics
 from .load_timings import LoadTimings
 
@@ -91,10 +92,6 @@ def _source_files_factory() -> set[Path]:
 
 def _source_file_libraries_factory() -> dict[Path, str]:
     return {}
-
-
-def _analysis_manifest_files_factory() -> frozenset[Path]:
-    return frozenset()
 
 
 @dataclass(frozen=True)
@@ -268,6 +265,25 @@ def _as_count_map(value: object) -> dict[str, int]:
     return {name: count for name, count in entries.items() if isinstance(name, str) and isinstance(count, int)}
 
 
+#: The flat field names a graph pickled before the provenance was grouped carries.
+_CACHE_PROVENANCE_FIELDS = ("analysis_cache_key", "analysis_manifest_files", "loaded_from_cache")
+
+
+def _as_optional_str(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _as_path_frozenset(value: object) -> frozenset[Path]:
+    if not isinstance(value, (set, frozenset)):
+        return frozenset()
+    entries = cast(set[object] | frozenset[object], value)
+    return frozenset(entry for entry in entries if isinstance(entry, Path))
+
+
+def _as_bool(value: object) -> bool:
+    return value if isinstance(value, bool) else False
+
+
 @dataclass
 class ProjectGraph:
     ast_by_name: dict[str, BasePicture] = field(default_factory=_ast_by_name_factory)
@@ -290,16 +306,12 @@ class ProjectGraph:
     source_files: set[Path] = field(default_factory=_source_files_factory)
     #: Source path -> library that owns it, recorded when the program is indexed.
     source_file_libraries: dict[Path, str] = field(default_factory=_source_file_libraries_factory)
-    analysis_cache_key: str | None = None
-    analysis_manifest_files: frozenset[Path] = field(default_factory=_analysis_manifest_files_factory)
+    #: Which cache produced this graph, and the files that key it.
+    cache_provenance: CacheProvenance = field(default_factory=CacheProvenance)
     #: How long this load took, per stage and per program.
     timings: LoadTimings = field(default_factory=LoadTimings)
     # Program name -> SattLint's graphics view of that program.
     graphics_attachments: dict[str, GraphicsAttachments] = field(default_factory=_graphics_attachments_factory)
-    # True only when this whole graph was replayed from the project-level analysis-result cache
-    # (see project/loading.py); all timing/count fields above are then stale/historical,
-    # not measurements of the current call.
-    loaded_from_cache: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.ast_by_name, ProgramIndex):
@@ -308,14 +320,15 @@ class ProjectGraph:
     def __setstate__(self, state: dict[str, object]) -> None:
         """Restore a graph, including one pickled before the load state was grouped.
 
-        An AST cache entry written by an earlier release stores the timing and
-        diagnostic fields directly on the graph, and its cache version still
-        matches. The flat values move into :attr:`timings` and
-        :attr:`diagnostics` instead of making an entry the loader can still
-        prove current unreadable.
+        An AST cache entry written by an earlier release stores the timing,
+        diagnostic, and provenance fields directly on the graph, and its cache
+        version still matches. The flat values move into the owned values
+        instead of making an entry the loader can still prove current
+        unreadable.
         """
         timings_state = {name: state.pop(name) for name in _LOAD_TIMING_FIELDS if name in state}
         diagnostics_state = {name: state.pop(name) for name in _LOAD_DIAGNOSTIC_FIELDS if name in state}
+        provenance_state = {name: state.pop(name) for name in _CACHE_PROVENANCE_FIELDS if name in state}
         self.__dict__.update(state)
         if "timings" not in self.__dict__:
             self.__dict__["timings"] = LoadTimings(
@@ -334,6 +347,12 @@ class ProjectGraph:
                 unavailable_libraries=_as_string_set(diagnostics_state.get("unavailable_libraries")),
                 suppressed_diagnostics=_as_count_map(diagnostics_state.get("suppressed_diagnostics")),
                 root_diagnostics=_as_count_map(diagnostics_state.get("root_diagnostics")),
+            )
+        if "cache_provenance" not in self.__dict__:
+            self.__dict__["cache_provenance"] = CacheProvenance(
+                analysis_cache_key=_as_optional_str(provenance_state.get("analysis_cache_key")),
+                analysis_manifest_files=_as_path_frozenset(provenance_state.get("analysis_manifest_files")),
+                loaded_from_cache=_as_bool(provenance_state.get("loaded_from_cache")),
             )
 
     # Deprecated read/write views of :attr:`timings`. They keep callers that
@@ -407,6 +426,36 @@ class ProjectGraph:
     def root_diagnostics(self) -> dict[str, int]:
         """Deprecated: use ``graph.diagnostics.root_diagnostics``."""
         return self.diagnostics.root_diagnostics
+
+    # Deprecated read/write views of :attr:`cache_provenance`. The cache-metadata
+    # seam still assigns these names, so the setters stay for one release; new
+    # code should use ``graph.cache_provenance``.
+    @property
+    def analysis_cache_key(self) -> str | None:
+        """Deprecated: use ``graph.cache_provenance.analysis_cache_key``."""
+        return self.cache_provenance.analysis_cache_key
+
+    @analysis_cache_key.setter
+    def analysis_cache_key(self, value: str | None) -> None:
+        self.cache_provenance.analysis_cache_key = value
+
+    @property
+    def analysis_manifest_files(self) -> frozenset[Path]:
+        """Deprecated: use ``graph.cache_provenance.analysis_manifest_files``."""
+        return self.cache_provenance.analysis_manifest_files
+
+    @analysis_manifest_files.setter
+    def analysis_manifest_files(self, value: frozenset[Path]) -> None:
+        self.cache_provenance.analysis_manifest_files = value
+
+    @property
+    def loaded_from_cache(self) -> bool:
+        """Deprecated: use ``graph.cache_provenance.loaded_from_cache``."""
+        return self.cache_provenance.loaded_from_cache
+
+    @loaded_from_cache.setter
+    def loaded_from_cache(self, value: bool) -> None:
+        self.cache_provenance.loaded_from_cache = value
 
     def program_for(self, name: str) -> BasePicture | None:
         """The parsed program addressed by ``name``, or ``None`` when absent.

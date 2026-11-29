@@ -15,6 +15,7 @@ from sattline_parser.models.ast_model import BasePicture, ModuleHeader
 from sattlint import cache as cache_module
 from sattlint.cache.classes import AnalysisReportCache, ASTCache
 from sattlint.models import _variable_issues as variable_issues_module
+from sattlint.models.cache_provenance import CacheProvenance
 from sattlint.models.project_graph import ProjectGraph
 
 
@@ -92,7 +93,7 @@ def test_a_real_cached_graph_round_trips_through_the_restricted_unpickler(tmp_pa
     graph = ProjectGraph(
         ast_by_name={"Demo": picture},
         source_files={source},
-        analysis_manifest_files=frozenset({source}),
+        cache_provenance=CacheProvenance(analysis_manifest_files=frozenset({source})),
     )
     cache = ASTCache(tmp_path / "caches")
 
