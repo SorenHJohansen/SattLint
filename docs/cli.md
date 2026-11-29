@@ -221,7 +221,7 @@ Runs the selected analyzers against the project targets.
 | `--project PATH` | Project file or directory. |
 | `--analyzer KEY` | Analyzer to run; repeatable. Overrides the project's `analyzers` list. |
 | `--target NAME` | Analyze only this target; repeatable. Names must be configured. |
-| `--module PREFIX` | Report only findings at or below this module path; repeatable. |
+| `--module PREFIX` | Report only findings in this target, or at or below this module path; repeatable. |
 | `--fail-on {error,warning,any,none}` | Exit `1` at or above this severity, or always exit `0`; default `any`. With `--baseline`, only added or changed findings are considered. |
 | `--baseline PATH` | Compare the filtered findings with a checked-in baseline and fail only on new or more severe ones. |
 | `--no-cache` | Ignore stored analyzer reports for this run. The parsed project graph is still reused. |
@@ -240,8 +240,13 @@ Selection rules:
 - Analyzer keys are case-insensitive.
 - Selection is exact. Nothing is added, removed, reordered, or replaced.
 - Targets are matched case-insensitively against configured target names.
-- A `--module` prefix that matches none of the module paths the run reported is
-  a usage error with exit code `2`, instead of an empty report that exits `0`.
+- A `--module` filter may name a configured target. `--module Demo` selects
+  every finding the target reported, and `--module Demo.Pump` selects the
+  findings at or below `Pump` in that target. A module path on its own, such as
+  `--module BasePicture.Pump`, keeps matching the raw reported path.
+- A `--module` prefix that matches none of the target names or module paths the
+  run reported is a usage error with exit code `2`, instead of an empty report
+  that exits `0`.
 - An empty filter value is a usage error.
 
 Analyzers run in the parent process, one at a time, in the run's declared order.
@@ -290,7 +295,7 @@ suppresses them together with the rest of the stderr output.
 ```bash
 sattlint analyze --project app.slproj
 sattlint analyze --project app.slproj --analyzer variables --format ndjson
-sattlint analyze --project app.slproj --module Root.A --fail-on none --format json
+sattlint analyze --project app.slproj --module Demo.Pump --fail-on none --format json
 sattlint analyze --project app.slproj --fail-on warning
 sattlint analyze --project app.slproj --no-cache --no-save
 sattlint analyze --project app.slproj --baseline .sattlint-baseline.json --fail-on warning
@@ -433,7 +438,7 @@ Reads findings from a stored run without analyzing again.
 | `--run ID` | Run ID, unique prefix, or `latest`; default `latest`. |
 | `--analyzer KEY` | Filter by analyzer key; repeatable. |
 | `--target NAME` | Filter by target name; repeatable. |
-| `--module PREFIX` | Filter by module path prefix; repeatable. |
+| `--module PREFIX` | Filter by target or module path prefix; repeatable. |
 | `--exact-module` | Require an exact module path match. |
 | `--kind KIND` | Filter by finding kind or its documented label; repeatable. |
 | `--group-by {none,module,analyzer,target,kind}` | Also return grouped counts; default `none`. |
@@ -445,6 +450,10 @@ Reads findings from a stored run without analyzing again.
 Rules:
 
 - Module filters match a path prefix by default and compare case-insensitively.
+- A module filter may name a target. `--module Demo` selects every finding the
+  target reported, and `--module Demo.Pump` selects the findings at or below
+  `Pump` in that target. A raw path such as `--module BasePicture.Pump` keeps
+  matching the reported module path.
 - `/` in a module filter is treated like `.`.
 - A `.*` suffix is accepted and removed.
 - `--exact-module` requires at least one `--module`.
@@ -482,7 +491,7 @@ Rules:
 sattlint findings --run latest
 sattlint findings --project app.slproj --run latest
 sattlint findings --run 2026-11-26T10-00-00 --format json
-sattlint findings --module Root.A --group-by module --format json
+sattlint findings --module Demo.Pump --group-by module --format json
 sattlint findings --group-by target --format text
 sattlint findings --kind "Unused variable" --format json
 ```
@@ -841,7 +850,7 @@ sattlint project show --project app.slproj --format json
 sattlint analyze --project app.slproj --format json --output findings.json
 
 # 3. Keep the run for later queries, then inspect one module.
-sattlint findings --run latest --module Root.A --group-by module --format json
+sattlint findings --run latest --module Demo.Pump --group-by module --format json
 
 # 4. Open one finding with its full context.
 sattlint show <finding-id> --format markdown

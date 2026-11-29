@@ -132,7 +132,7 @@ The Results view filters the loaded run with the same semantics as the CLI:
 | --- | --- | --- |
 | `f` | Analyzer | An analyzer key or display name. |
 | `s` | Severity | `error`, `warning`, `info`, or `all`/blank to clear. |
-| `m` | Module | A module path prefix such as `Root.A`. |
+| `m` | Module | A module path prefix such as `BasePicture.Pump`. |
 | `r` | Clear | Removes every active filter. |
 
 A filter that matches nothing says `No findings match the current filters.` in

@@ -888,6 +888,57 @@ def test_analyze_module_filter_rejects_a_prefix_that_matches_nothing(
     assert error["error"]["code"] == "usage_error"
 
 
+def test_analyze_module_filter_accepts_the_target_name_as_its_root(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "programs").mkdir()
+    project = _write_project(tmp_path)
+    result = _checks_result(
+        _finding(module_path=("BasePicture", "Pump"), site="FP:One"),
+        _finding(module_path=("BasePicture", "Valve"), message="a different finding", site="FP:Two"),
+    )
+    monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fake_collect(result))
+
+    def analyzed(module: str) -> tuple[int, list[str]]:
+        code = run_cli(
+            ["analyze", "--project", str(project), "--module", module, "--format", "json", "--fail-on", "none"]
+        )
+        if code != 0:
+            return code, []
+        payload = json.loads(capsys.readouterr().out)
+        return code, [finding["module"] for finding in payload["findings"]]
+
+    # A configured target name selects every finding that target reported.
+    assert analyzed("Demo") == (0, ["BasePicture.Pump", "BasePicture.Valve"])
+    # A target name plus a module path selects below that path in the target.
+    assert analyzed("Demo.Pump") == (0, ["BasePicture.Pump"])
+    # The raw picture-rooted path keeps working.
+    assert analyzed("BasePicture.Valve") == (0, ["BasePicture.Valve"])
+
+    code = run_cli(["analyze", "--project", str(project), "--module", "Other", "--format", "json", "--fail-on", "none"])
+
+    assert code == 2
+    error = json.loads(capsys.readouterr().err)
+    assert error["error"]["code"] == "unknown_module"
+
+
+def test_finding_filters_scope_a_module_path_to_its_target() -> None:
+    record = _run_record(_finding(module_path=("BasePicture", "Pump", "Sub")))
+    findings = flat_findings(record)
+
+    def modules(filters: FindingFilters) -> list[str]:
+        return [finding.module for finding in filter_findings(findings, filters)]
+
+    assert modules(FindingFilters(modules=("demo.pump",))) == ["BasePicture.Pump.Sub"]
+    assert modules(FindingFilters(modules=("Demo.Pump",), exact_module=True)) == []
+    assert modules(FindingFilters(modules=("Demo.BasePicture.Pump.Sub",), exact_module=True)) == [
+        "BasePicture.Pump.Sub"
+    ]
+    assert modules(FindingFilters(modules=("Other.Pump",))) == []
+
+
 def test_analyze_target_load_failure_is_not_reported_as_success(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -994,9 +1045,9 @@ def test_findings_differing_only_in_data_payload_stay_separate() -> None:
 
 def test_finding_filters_and_all_groupings() -> None:
     record = _run_record(
-        _finding(module_path=("Demo", "A"), kind="unused"),
-        _finding(module_path=("Demo", "B"), kind="shadowing"),
-        _finding(module_path=("Other", "A"), kind="unused"),
+        _finding(module_path=("BasePicture", "Demo", "A"), kind="unused"),
+        _finding(module_path=("BasePicture", "Demo", "B"), kind="shadowing"),
+        _finding(module_path=("BasePicture", "Other", "A"), kind="unused"),
     )
     findings = flat_findings(record)
 
@@ -1005,16 +1056,20 @@ def test_finding_filters_and_all_groupings() -> None:
         FindingFilters(
             targets=("Demo",),
             analyzers=("variables",),
-            modules=("Demo",),
+            modules=("BasePicture.Demo",),
             kinds=("unused",),
         ),
     )
-    assert [finding.module for finding in selected] == ["Demo.A"]
+    assert [finding.module for finding in selected] == ["BasePicture.Demo.A"]
 
     by_kind = filter_findings(findings, FindingFilters(kinds=("unused",)))
-    assert [finding.module for finding in by_kind] == ["Demo.A", "Other.A"]
+    assert [finding.module for finding in by_kind] == ["BasePicture.Demo.A", "BasePicture.Other.A"]
     by_mixed_kinds = filter_findings(findings, FindingFilters(kinds=("unused", "shadowing")))
-    assert [finding.module for finding in by_mixed_kinds] == ["Demo.A", "Demo.B", "Other.A"]
+    assert [finding.module for finding in by_mixed_kinds] == [
+        "BasePicture.Demo.A",
+        "BasePicture.Demo.B",
+        "BasePicture.Other.A",
+    ]
 
     assert group_findings(findings, "none") == []
     assert {group["key"] for group in group_findings(findings, "analyzer")} == {"variables"}

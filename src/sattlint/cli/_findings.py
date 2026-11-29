@@ -231,11 +231,47 @@ def _module_path_key(value: str) -> str:
     return ".".join(identifier_key(segment) for segment in value.split("."))
 
 
+def _module_filter_segments(value: str) -> tuple[str, ...]:
+    """Split a module filter into its identifier segments, keeping spelling."""
+    normalized = value.strip().replace("/", ".").removesuffix(".*").strip(".")
+    return tuple(segment for segment in normalized.split(".") if segment)
+
+
 def _normalized_module_pattern(value: str) -> str:
-    return _module_path_key(value.strip().replace("/", ".").removesuffix(".*").strip("."))
+    return ".".join(identifier_key(segment) for segment in _module_filter_segments(value))
 
 
-def _matches_module(module: str, patterns: tuple[str, ...], *, exact: bool) -> bool:
+def _matches_target_scoped_module(target: str, module: str, raw: str, *, exact: bool) -> bool:
+    """Match a filter whose first segment names the finding's target.
+
+    Analyzer module paths start at the picture root, for example
+    ``BasePicture.Pump``, while a user filters by the target they configured.
+    ``--module Demo`` selects every finding the target reported, and
+    ``--module Demo.Pump`` selects the findings at or below ``Pump`` in that
+    target. The remainder is matched against the module path with and without
+    its root segment, so both the target-scoped and the raw spelling work.
+    """
+    segments = _module_filter_segments(raw)
+    if not segments or identifier_key(segments[0]) != identifier_key(target):
+        return False
+    remainder = segments[1:]
+    if not remainder:
+        return True
+    remainder_key = ".".join(identifier_key(segment) for segment in remainder)
+    module_segments = module.split(".") if module else []
+    candidates = (module_segments, module_segments[1:]) if len(module_segments) > 1 else (module_segments,)
+    for candidate in candidates:
+        path = ".".join(identifier_key(segment) for segment in candidate)
+        if not path:
+            continue
+        if path == remainder_key:
+            return True
+        if not exact and path.startswith(f"{remainder_key}."):
+            return True
+    return False
+
+
+def _matches_module(target: str, module: str, patterns: tuple[str, ...], *, exact: bool) -> bool:
     if not patterns:
         return True
     normalized = _module_path_key(module)
@@ -247,6 +283,8 @@ def _matches_module(module: str, patterns: tuple[str, ...], *, exact: bool) -> b
             return True
         if not exact and normalized.startswith(f"{pattern}."):
             return True
+        if _matches_target_scoped_module(target, module, raw, exact=exact):
+            return True
     return False
 
 
@@ -254,16 +292,20 @@ def validate_module_filters(modules: Iterable[str], findings: Iterable[FlatFindi
     """Reject a ``--module`` prefix that matches none of the run's findings.
 
     ``--target`` and ``--kind`` reject a value that selects nothing, because a
-    typo would otherwise print an empty report and exit zero. A module prefix is
-    validated against the module paths the analyzed targets actually reported,
-    so a misspelled prefix fails the same way.
+    typo would otherwise print an empty report and exit zero. A module filter
+    is validated against the target names and module paths the analyzed
+    targets actually reported, so a misspelled target or prefix fails the same
+    way.
     """
     requested = [value.strip() for value in modules if value.strip()]
     if not requested:
         return
-    analyzed = sorted({finding.module for finding in findings if finding.module})
+    candidates = list(findings)
+    analyzed = sorted({finding.module for finding in candidates if finding.module})
     unknown = [
-        value for value in requested if not any(_matches_module(module, (value,), exact=False) for module in analyzed)
+        value
+        for value in requested
+        if not any(_matches_module(finding.target, finding.module, (value,), exact=False) for finding in candidates)
     ]
     if not unknown:
         return
@@ -293,7 +335,7 @@ def filter_findings(findings: Iterable[FlatFinding], filters: FindingFilters) ->
             continue
         if kinds and finding.finding.kind.casefold() not in kinds:
             continue
-        if not _matches_module(finding.module, filters.modules, exact=filters.exact_module):
+        if not _matches_module(finding.target, finding.module, filters.modules, exact=filters.exact_module):
             continue
         selected.append(finding)
     return selected

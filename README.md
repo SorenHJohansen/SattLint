@@ -149,7 +149,7 @@ sattlint project init ./demo
 sattlint project check --project demo/.slproj
 sattlint analyzers list --format json
 sattlint analyze --project demo/.slproj --analyzer variables --format json
-sattlint findings --run latest --module Root.A --group-by module --format json
+sattlint findings --run latest --module Demo.Pump --group-by module --format json
 sattlint show <finding-id> --format json
 sattlint baseline update --project demo/.slproj
 sattlint analyze --project demo/.slproj --baseline .sattlint-baseline.json --fail-on warning

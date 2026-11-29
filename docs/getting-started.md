@@ -196,7 +196,7 @@ loading SattLine again:
 
 ```bash
 sattlint findings --run latest
-sattlint findings --run latest --module Root.A --group-by module --format json
+sattlint findings --run latest --module Demo.Pump --group-by module --format json
 sattlint show <finding-id> --format markdown
 ```
 
