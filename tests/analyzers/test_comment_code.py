@@ -584,6 +584,30 @@ ENDDEF (*BasePicture*);
     assert hits[0].module_path == ("BasePicture", "TypeDef:WorkerType")
 
 
+def test_find_comments_with_code_keeps_module_code_after_a_record_typedef():
+    text = """
+"SyntaxVersion"
+"OriginalFileDate"
+"ProgramDate"
+BasePicture Invocation (0,0,0,1,1) : MODULEDEFINITION DateCode_ 123
+TYPEDEFINITIONS
+    ReadingType = RECORD DateCode_ 456
+        Value: integer;
+    ENDDEF
+     (*ReadingType*);
+ModuleCode
+    EQUATIONBLOCK Main :
+        (* OldCode = Value + 1; *)
+ENDDEF (*BasePicture*);
+"""
+
+    hits = find_comments_with_code(text)
+
+    assert len(hits) == 1
+    assert hits[0].module_path == ("BasePicture",)
+    assert hits[0].equation_name == "Main"
+
+
 def test_invalid_code_not_detected():
     """Invalid SattLine syntax should not be flagged even if it looks like code."""
     text = """

@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from sattlint.parser_api import (
     BasePicture,
@@ -11,6 +11,11 @@ from sattlint.parser_api import (
     FrameModule,
     ModuleTypeDef,
     ModuleTypeInstance,
+    SFCAlternative,
+    SFCBodyItem,
+    SFCParallel,
+    SFCStep,
+    SFCSubsequence,
     SingleModule,
     load_source_text,
 )
@@ -23,6 +28,61 @@ from ..utils.text_processing import find_comments_with_code
 
 _SOURCE_SUFFIXES = {".s", ".x"}
 _COMMENT_PREVIEW_MAX_LEN = 120
+
+type _StructureKind = Literal["equation", "sequence", "step"]
+
+
+@dataclass(frozen=True, slots=True)
+class _StructureSpan:
+    """One code section that can own a comment, in source character offsets."""
+
+    start: int
+    end: int
+    kind: _StructureKind
+    name: str | None
+    module_path: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class CommentStructure:
+    """The code section the AST attributes to one comment."""
+
+    equation_name: str | None
+    sequence_name: str | None
+    step_name: str | None
+    module_path: tuple[str, ...]
+
+
+class CommentStructureIndex:
+    """Source spans of a program's equations, sequences and steps.
+
+    Spans are sorted by width so the innermost containing node wins per kind.
+    An equation or sequence declaration span covers its whole block; a step's
+    own span covers the declaration only, so a step's extent is widened over its
+    code blocks. ``source_name`` ties the offsets to one source file, because
+    offsets from a different file would otherwise match by coincidence.
+    """
+
+    def __init__(self, source_name: str | None, spans: Sequence[_StructureSpan]) -> None:
+        self.source_name = source_name
+        self._spans = tuple(sorted(spans, key=lambda span: span.end - span.start))
+
+    def for_comment(self, start: int, end: int) -> CommentStructure | None:
+        """Return the innermost code section per kind, or ``None`` if none holds the comment."""
+        found: dict[_StructureKind, _StructureSpan] = {}
+        for span in self._spans:
+            if span.kind in found or not (span.start <= start and end <= span.end):
+                continue
+            found[span.kind] = span
+        if not found:
+            return None
+        owner = min(found.values(), key=lambda span: span.end - span.start)
+        return CommentStructure(
+            equation_name=found["equation"].name if "equation" in found else None,
+            sequence_name=found["sequence"].name if "sequence" in found else None,
+            step_name=found["step"].name if "step" in found else None,
+            module_path=owner.module_path,
+        )
 
 
 def _read_source_text(path: Path) -> str:
@@ -107,10 +167,106 @@ def _comment_module_paths(base_picture: BasePicture) -> dict[tuple[str, int], tu
     return paths
 
 
-def _comment_code_site(hit: object, path: Path) -> str:
-    equation_name = getattr(hit, "equation_name", None)
-    sequence_name = getattr(hit, "sequence_name", None)
-    step_name = getattr(hit, "step_name", None)
+def _comment_structure_index(base_picture: BasePicture) -> CommentStructureIndex:
+    """Index the equation, sequence and step spans that can own a comment.
+
+    Attribution comes from the AST, so it cannot drift on record typedefs,
+    commented headers, or ``Name = value`` clauses in invocation headers the way
+    the text-level section stack can.
+    """
+    root_name = base_picture.header.name
+    origin_file = base_picture.origin_file
+    if not root_name or not origin_file:
+        return CommentStructureIndex(None, ())
+    spans: list[_StructureSpan] = []
+    for moduletype in base_picture.moduletype_defs or ():
+        _collect_structure_spans(moduletype, (root_name, f"TypeDef:{moduletype.name}"), spans)
+    _collect_structure_spans(base_picture, (root_name,), spans)
+    return CommentStructureIndex(identifier_key(Path(origin_file).name), spans)
+
+
+def _collect_structure_spans(
+    node: BasePicture | SingleModule | FrameModule | ModuleTypeDef,
+    module_path: tuple[str, ...],
+    spans: list[_StructureSpan],
+) -> None:
+    modulecode = node.modulecode
+    if modulecode is not None:
+        for equation in modulecode.equationblocks or ():
+            span = equation.declaration_span
+            if span is not None:
+                _add_structure_span(spans, "equation", equation.name, span.start, span.end, module_path)
+        for sequence in modulecode.sequences or ():
+            span = sequence.declaration_span
+            if span is not None:
+                _add_structure_span(spans, "sequence", sequence.name, span.start, span.end, module_path)
+            _collect_step_spans(sequence.code, module_path, spans)
+    for child in node.submodules or ():
+        if isinstance(child, ModuleTypeInstance):
+            continue
+        _collect_structure_spans(child, (*module_path, child.header.name), spans)
+
+
+def _add_structure_span(
+    spans: list[_StructureSpan],
+    kind: _StructureKind,
+    name: str | None,
+    start: int,
+    end: int,
+    module_path: tuple[str, ...],
+) -> None:
+    # An unnamed section still owns its comments. Recording it keeps the
+    # attribution honest: the AST says "no name", and the text scan's remembered
+    # name from an earlier section is not used instead.
+    spans.append(_StructureSpan(start, end, kind, name, module_path))
+
+
+def _collect_step_spans(
+    items: Iterable[SFCBodyItem],
+    module_path: tuple[str, ...],
+    spans: list[_StructureSpan],
+) -> None:
+    for item in items:
+        if isinstance(item, SFCStep):
+            extent = _step_extent(item)
+            if extent is not None:
+                _add_structure_span(spans, "step", item.name, extent[0], extent[1], module_path)
+        elif isinstance(item, (SFCAlternative, SFCParallel)):
+            for branch in item.branches:
+                _collect_step_spans(branch, module_path, spans)
+        elif isinstance(item, SFCSubsequence):
+            _collect_step_spans(item.body, module_path, spans)
+
+
+def _step_extent(step: SFCStep) -> tuple[int, int] | None:
+    """Return a step's character extent, including its code blocks.
+
+    ``SFCStep.span`` covers the ``SEQSTEP Name`` declaration only, so a comment
+    inside ENTERCODE, ACTIVECODE or EXITCODE would fall outside the step. The
+    code items carry their own spans, and their union with the declaration is the
+    step's real extent.
+    """
+    starts: list[int] = []
+    ends: list[int] = []
+    if step.span is not None:
+        starts.append(step.span.start)
+        ends.append(step.span.end)
+    for item in (*step.code.enter, *step.code.active, *step.code.exit):
+        span = item.span
+        if span is not None:
+            starts.append(span.start)
+            ends.append(span.end)
+    if not starts:
+        return None
+    return min(starts), max(ends)
+
+
+def _comment_code_site(
+    equation_name: str | None,
+    sequence_name: str | None,
+    step_name: str | None,
+    path: Path,
+) -> str:
     if equation_name:
         return f"EQ:{equation_name}"
     if sequence_name:
@@ -126,6 +282,7 @@ def analyze_comment_code_files(
     basepicture_name: str,
     *,
     module_paths_by_line: Mapping[tuple[str, int], tuple[str, ...]] | None = None,
+    structure_index: CommentStructureIndex | None = None,
 ) -> CommentCodeReport:
     hits: list[CommentCodeHit] = []
     issues: list[Issue] = []
@@ -142,12 +299,25 @@ def analyze_comment_code_files(
         except (OSError, UnicodeError, ValueError):
             continue
 
+        source_name = identifier_key(path.name)
+        index = structure_index if structure_index is not None and structure_index.source_name == source_name else None
+
         for hit in find_comments_with_code(text):
-            module_path = (
-                module_paths_by_line.get((identifier_key(path.name), hit.start_line), hit.module_path)
-                if module_paths_by_line is not None
-                else hit.module_path
-            )
+            structure = index.for_comment(hit.start_offset, hit.end_offset) if index is not None else None
+            if structure is not None:
+                equation_name = structure.equation_name
+                sequence_name = structure.sequence_name
+                step_name = structure.step_name
+                module_path = structure.module_path
+            else:
+                equation_name = hit.equation_name
+                sequence_name = hit.sequence_name
+                step_name = hit.step_name
+                module_path = (
+                    module_paths_by_line.get((source_name, hit.start_line), hit.module_path)
+                    if module_paths_by_line is not None
+                    else hit.module_path
+                )
             hits.append(
                 CommentCodeHit(
                     file_path=path,
@@ -157,9 +327,9 @@ def analyze_comment_code_files(
                     end_col=hit.end_col,
                     indicators=hit.indicators,
                     module_path=module_path,
-                    equation_name=hit.equation_name,
-                    sequence_name=hit.sequence_name,
-                    step_name=hit.step_name,
+                    equation_name=equation_name,
+                    sequence_name=sequence_name,
+                    step_name=step_name,
                     preview=_comment_preview(hit.text),
                 )
             )
@@ -176,10 +346,10 @@ def analyze_comment_code_files(
                         "start_col": hit.start_col,
                         "end_col": hit.end_col,
                         "indicators": hit.indicators,
-                        "equation_name": hit.equation_name,
-                        "sequence_name": hit.sequence_name,
-                        "step_name": hit.step_name,
-                        "site": _comment_code_site(hit, path),
+                        "equation_name": equation_name,
+                        "sequence_name": sequence_name,
+                        "step_name": step_name,
+                        "site": _comment_code_site(equation_name, sequence_name, step_name, path),
                         "context": _comment_preview(hit.text),
                     },
                 )
@@ -235,8 +405,10 @@ def analyze_comment_code(context: AnalysisContext) -> CommentCodeReport:
             hits=[],
             skipped_reason="Source files were not available, so comment-code analysis did not run.",
         )
+    source = _source_base_picture(context)
     return analyze_comment_code_files(
         paths,
         context.base_picture.header.name,
-        module_paths_by_line=_comment_module_paths(_source_base_picture(context)),
+        module_paths_by_line=_comment_module_paths(source),
+        structure_index=_comment_structure_index(source),
     )
