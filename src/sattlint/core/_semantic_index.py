@@ -27,6 +27,7 @@ from ..resolution import (
     decorate_segment,
     resolve_record,
 )
+from ..resolution.moduletype_index import build_moduletype_index
 from ..resolution.scope import ScopeContext
 from ..utils.casefolding import identifier_key
 from ._semantic_helpers import (
@@ -87,10 +88,15 @@ class _SemanticIndexBuilder(SemanticIndexReferenceSupportMixin):
         self._references_by_source: dict[SourceFileKey, list[ReferenceOccurrence]] = {}
         self._references_by_definition_key: dict[tuple[str, ...], list[SymbolReference]] = {}
         self._call_signatures: list[CallSignatureOccurrence] = []
-        self._moduletype_index: dict[str, list[ModuleTypeDef]] = {}
         self._datatype_field_definitions = self._build_datatype_field_definitions()
-        for moduletype in base_picture.moduletype_defs or []:
-            self._moduletype_index.setdefault(identifier_key(moduletype.name), []).append(moduletype)
+        # The snapshot is built from one analyzed picture, and the loader has
+        # already merged every dependency definition into it.
+        self._moduletype_index = build_moduletype_index(
+            base_picture,
+            None,
+            include_graph=False,
+            dedupe_artifacts=False,
+        )
         self._known_typedef_ids = {
             id(moduletype) for moduletypes in self._moduletype_index.values() for moduletype in moduletypes
         }
