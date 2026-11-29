@@ -26,6 +26,7 @@ flowchart TB
         Analyzers["Analyzers"]
         Core["Semantic snapshot and resolution"]
         Project["Project loading and cache"]
+        Models["Project graph and issue models"]
         ChangeReview["Change Review"]
     end
 
@@ -41,11 +42,14 @@ flowchart TB
     Workflows --> Runs
     Registry --> Analyzers
     Analyzers --> Core
+    Analyzers --> Models
     Analyzers --> Reporting
     Core --> Parser
     Project --> Parser
+    Project --> Models
     ChangeReview --> Core
-    Project --> ChangeReview
+    ChangeReview --> Models
+    Runs --> Models
 ```
 
 Dependency direction is downward. The parser does not import SattLint. The UI
@@ -125,6 +129,75 @@ The application layer is the seam shared by both surfaces:
   `PYTHONSAFEPATH=1`), so a module in the analyzed project directory cannot
   shadow the installed package.
 
+## Analyzer contract
+
+An analyzer is a `run(context) -> Report` callable described by `AnalyzerSpec`:
+key, name, description, category, scope, enabled, contributes, default
+severity, and the kind keys it can emit. The registry in
+`src/sattlint/analyzers/registry/` builds the catalog once from static spec
+templates; CLI, UI, reporting, and run history read that catalog rather than
+keeping their own list.
+
+Selection is exact: the analyzers that run are the ones selected. Execution
+order is the declared order, except that the `variables` and `datatype-fields`
+pair is kept adjacent so the second pass can reuse the first one's work. That
+grouping is a performance detail; every analyzer can run standalone, no
+analyzer reads another analyzer's report, and there is no `requires` contract.
+
+`Report` exposes an `issues` sequence and a `summary()` string. Issues satisfy
+the typed `ReportIssue` protocol:
+
+- `issue_kind` (the kind text or enum value);
+- `message`;
+- `severity`, which may be `None` to take the kind's curated severity;
+- `module_path`;
+- `data`.
+
+Framework structure issues and the variable issue records both implement the
+protocol, so the findings layer consumes either without probing private fields.
+
+Severity and human labels have one source: `FINDING_KINDS` in
+`src/sattlint/analyzers/framework/finding_kinds.py`. A kind without an entry
+falls back to `AnalyzerSpec.default_severity`, and a kind without a curated
+label is humanized from its key. Severity is keyed by kind, not by analyzer
+category, because one analyzer can report both proven defects and advice.
+
+## Findings boundary
+
+`application/findings.py` is the single normalization point. It turns each
+report issue into an immutable `AnalysisFinding` with kind, message, module
+path, optional rule identifier, severity, explanation, suggestion, source file,
+line, column, end line, and a structured `data` mapping. It also attributes a
+finding to a source file: a file the analyzer already reported is kept,
+otherwise the loader's source index supplies the analyzed unit's file or the
+declaration's origin file. A name shared by several libraries is never guessed.
+
+The same normalized finding feeds CLI JSON, NDJSON, text, SARIF, the Results
+pane, and run history. Finding identity is computed from target, analyzer, kind,
+rule identifier, module path, site, context, message, and the structured
+payload; source position is presentation metadata and is not part of identity.
+Repeated identical findings collapse into one reported entry with an occurrence
+count.
+
+## Project, cache, runs, and review boundaries
+
+- `project/` owns `.slproj` I/O, target scanning, parser binding, loading
+  orchestration, and conversion of the parser project into `ProjectGraph`. It
+  never runs analyzers.
+- `models/` owns `ProjectGraph` and the grouped load state:
+  `LoadTimings` (stage and graphics durations), `LoadDiagnostics` (missing
+  names, warnings, typed failures, unavailable libraries, suppressed and root
+  diagnostics), and `CacheProvenance` (cache key, manifest files, whether the
+  graph came from cache).
+- `cache/` owns the AST cache and analysis report cache, their keys, manifests,
+  signatures, and pruning. It reads and writes bytes, never text.
+- `runs/` owns run records, sidecars, schema handling, pruning, and the
+  checked-in baseline. It imports the finding model for serialization but does
+  not import the analysis pipeline.
+- `change_review/` owns the semantic diff, impact selection, review model, and
+  JSON/Markdown artifacts. It reuses `SemanticSnapshot` and the code model, runs
+  no analyzers, and never depends on analyzer results.
+
 ## Parser boundary
 
 `sattline-parser` is a pinned external dependency. It owns:
@@ -158,10 +231,12 @@ Two related structures represent a loaded project:
 - root origins and source files;
 - module-type and datatype definitions keyed by library, name, and file;
 - library and source dependencies;
-- missing programs, warnings, and typed failures;
-- unavailable libraries;
-- cache metadata;
-- load and graphics timings;
+- `diagnostics`, a `LoadDiagnostics` value with missing names, warnings, typed
+  failures, unavailable libraries, and suppressed and root parser diagnostics;
+- `cache_provenance`, a `CacheProvenance` value with the cache key, manifest
+  files, and whether the graph was restored from cache;
+- `timings`, a `LoadTimings` value with per-stage, per-program, and graphics
+  durations;
 - graphics attachments.
 
 **`SemanticSnapshot`** is the query facade built from a loaded project. It
@@ -185,7 +260,9 @@ SattLint distinguishes policy from language rules:
   unless the command considers analyzer failure fatal.
 - A target load failure is recorded, and an unmatched target makes the headless
   analyze command exit `2`. When other targets loaded, their findings are still
-  reported and the failed targets are marked, but the partial run is not saved.
+  reported and the failed targets are marked, but the partial findings are not
+  stored as a completed run; a failed-attempt record is stored so `latest`
+  cannot fall back to an older success.
 
 Failures are explicit. There are no silent fallbacks that turn a broken project
 into a partial analysis result.

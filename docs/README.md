@@ -46,7 +46,7 @@ same pull request.
 ## Related root documents
 
 - [README](../README.md) is the short product introduction.
-- [Feature Guide](../FEATURE_GUIDE.md) is the compact headless command reference.
+- [Feature Guide](../FEATURE_GUIDE.md) is the one-page headless command map.
 - [Architecture summary](../ARCHITECTURE.md) is the short architectural overview.
 - [Contributing](../CONTRIBUTING.md) covers contribution and release workflow.
 - [Support](../SUPPORT.md) defines the stable and preview surfaces.
@@ -69,8 +69,8 @@ The documentation set is part of the product, not an afterthought.
   prefixes, fenced code blocks with a language, and a blank line around
   headings, lists, and fences.
 - **Historical records stay historical.** A plan that intentionally names
-  removed paths lives under `docs/` and is listed in the historical section
-  below, but it is not a live description of the current product.
+  removed paths lives under `docs/history/` and is listed in the historical
+  section below, but it is not a live description of the current product.
 
 Run the checks locally before pushing:
 
@@ -87,5 +87,5 @@ runs against every Markdown file listed in `.markdownlint-cli2.jsonc`.
 These documents record past parser-upgrade planning. They are kept for context
 and may reference paths or designs that no longer exist.
 
-- [Parser upgrade plan](parser-upgrade-plan.md)
-- [Parser upgrade plan for the 2026.11.5 release](parser-upgrade-plan-2026.11.5.md)
+- [Parser upgrade plan](history/parser-upgrade-plan.md)
+- [Parser upgrade plan for the 2026.11.5 release](history/parser-upgrade-plan-2026.11.5.md)

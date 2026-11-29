@@ -135,35 +135,35 @@ surface module and import changes.
 These fail at import or at first use, so fix them before the silent losses.
 
 1. Remove `DiagnosticSeverity`:
-   - [project/parser_adapter.py](src/sattlint/project/parser_adapter.py)
-   - [validation/policy.py](src/sattlint/validation/policy.py)
+   - project/parser_adapter.py (`src/sattlint/project/parser_adapter.py`)
+   - validation/policy.py (`src/sattlint/validation/policy.py`)
 
    Every parser validation diagnostic is an error. Keep the root-versus-
    dependency policy. Use `Diagnostic.tentative` where the parser marks a finding
    as dependent on an unloaded closure.
 2. Move graphics imports off `sattline_parser.api`:
-   - [graphics/validation.py](src/sattlint/graphics/validation.py)
+   - graphics/validation.py (`src/sattlint/graphics/validation.py`)
 3. Rename `ModuleCode.equations` to `equationblocks` in every production path,
    including:
-   - [analyzers/dataflow/_dataflow_traversal.py](src/sattlint/analyzers/dataflow/_dataflow_traversal.py)
-   - [analyzers/shared/_dependency_usage_facts.py](src/sattlint/analyzers/shared/_dependency_usage_facts.py)
-   - [analyzers/variables/_variable_traversal_walk.py](src/sattlint/analyzers/variables/_variable_traversal_walk.py)
-   - [analyzers/reset_contamination](src/sattlint/analyzers/reset_contamination)
-   - [analyzers/_modules_fingerprints.py](src/sattlint/analyzers/_modules_fingerprints.py)
-   - [analyzers/_alarm_path_traversal.py](src/sattlint/analyzers/_alarm_path_traversal.py)
+   - analyzers/dataflow/_dataflow_traversal.py (`src/sattlint/analyzers/dataflow/_dataflow_traversal.py`)
+   - analyzers/shared/_dependency_usage_facts.py (`src/sattlint/analyzers/shared/_dependency_usage_facts.py`)
+   - analyzers/variables/_variable_traversal_walk.py (`src/sattlint/analyzers/variables/_variable_traversal_walk.py`)
+   - analyzers/reset_contamination (`src/sattlint/analyzers/reset_contamination`)
+   - analyzers/_modules_fingerprints.py (`src/sattlint/analyzers/_modules_fingerprints.py`)
+   - analyzers/_alarm_path_traversal.py (`src/sattlint/analyzers/_alarm_path_traversal.py`)
 4. Move graphics attachments off `BasePicture`:
    - Add a SattLint-owned attachments value to
-     [models/project_graph.py](src/sattlint/models/project_graph.py), keyed by
+     models/project_graph.py (`src/sattlint/models/project_graph.py`), keyed by
      program name or program identity.
-   - Have [graphics/graphics_helpers.py](src/sattlint/graphics/graphics_helpers.py)
+   - Have graphics/graphics_helpers.py (`src/sattlint/graphics/graphics_helpers.py`)
      return that value instead of setting attributes on the AST.
    - Pass the current program attachments into
-     [core/_semantic_index.py](src/sattlint/core/_semantic_index.py) and
-     [analyzers/variables/_variables_picture_display_support.py](src/sattlint/analyzers/variables/_variables_picture_display_support.py).
+     core/_semantic_index.py (`src/sattlint/core/_semantic_index.py`) and
+     analyzers/variables/_variables_picture_display_support.py (`src/sattlint/analyzers/variables/_variables_picture_display_support.py`).
 5. Read library dependencies from `ProjectGraph`, not from the AST:
-   - [resolution/_moduletype_resolution.py](src/sattlint/resolution/_moduletype_resolution.py)
+   - resolution/_moduletype_resolution.py (`src/sattlint/resolution/_moduletype_resolution.py`)
 6. Bump cache identity:
-   - `CACHE_VERSION` in [`cache/__init__.py`](src/sattlint/cache/__init__.py)
+   - `CACHE_VERSION` in `cache/__init__.py` (`src/sattlint/cache/__init__.py`)
    - `CACHE_KEY_SCHEMA_VERSION`
 
    A cached project graph pickles ASTs, so reusing 2026.11.3 entries under the
@@ -189,7 +189,7 @@ These are the dangerous changes. They do not raise, but they make references
 invisible and produce false findings.
 
 1. `GraphProperties["text_vars"]` is `list[VarRef]`.
-   - Update [analyzers/variables/_variable_traversal_objects.py](src/sattlint/analyzers/variables/_variable_traversal_objects.py).
+   - Update analyzers/variables/_variable_traversal_objects.py (`src/sattlint/analyzers/variables/_variable_traversal_objects.py`).
    - Test with a text object that names a local variable.
 2. `ModuleDef.properties` is gone. Clipping tails live on
    `ModuleDef.clipping.tails`.
@@ -201,13 +201,13 @@ invisible and produce false findings.
    - Update the header traversal.
    - Test an `Enable_` tail, a `Module_In_View` tail, and `Param1 = 5`.
 4. `ParameterMapping.source_type` is a `MappingSource` value.
-   - [analyzers/alarm_integrity.py](src/sattlint/analyzers/alarm_integrity.py)
+   - analyzers/alarm_integrity.py (`src/sattlint/analyzers/alarm_integrity.py`)
      compares it with a string today. Compare with `MappingSource.VALUE`.
-   - [resolution/context_builder.py](src/sattlint/resolution/context_builder.py)
+   - resolution/context_builder.py (`src/sattlint/resolution/context_builder.py`)
      calls string methods on it. Use `str(...)` or the enum value.
    - Test a literal mapping and a variable mapping.
 5. `InteractProperties["procedure"]` is a `ProcedureCall`.
-   - Update [analyzers/variables/_variable_traversal_objects.py](src/sattlint/analyzers/variables/_variable_traversal_objects.py).
+   - Update analyzers/variables/_variable_traversal_objects.py (`src/sattlint/analyzers/variables/_variable_traversal_objects.py`).
    - Record the call and walk its arguments, including expression arguments.
    - Test a `ComButProc_` that calls `ToggleWindow` with a variable argument.
 6. Interact-body entries are typed clauses, not Lark trees.
@@ -231,21 +231,21 @@ the silent-loss fixes.
 
 ## Phase 4: delete the reflective layer
 
-1. Rewrite [core/ast_tools.py](src/sattlint/core/ast_tools.py):
+1. Rewrite core/ast_tools.py (`src/sattlint/core/ast_tools.py`):
    - `iter_variable_refs` becomes a `walk` filter over `VarRef` plus the bound
      `VarTail` cases.
    - `iter_call_sites` handles `FuncCall`, `FuncCallStmt`, and `ProcedureCall`.
    - Delete the mapping, sequence, `children`, dataclass, and `__dict__`
      guessing helper.
-   - Delete `VariableRef = dict` from [types.py](src/sattlint/types.py) when no
+   - Delete `VariableRef = dict` from types.py (`src/sattlint/types.py`) when no
      caller remains.
 2. Delete legacy shape branches in:
-   - [analyzers/variables/_variable_traversal_walk.py](src/sattlint/analyzers/variables/_variable_traversal_walk.py)
-   - [analyzers/variables/_variable_traversal_support.py](src/sattlint/analyzers/variables/_variable_traversal_support.py)
-   - [analyzers/_wave2_node_traversal.py](src/sattlint/analyzers/_wave2_node_traversal.py)
-   - [analyzers/dataflow/_dataflow_traversal.py](src/sattlint/analyzers/dataflow/_dataflow_traversal.py)
-   - [analyzers/shared/_dependency_usage_facts.py](src/sattlint/analyzers/shared/_dependency_usage_facts.py)
-   - [analyzers/shared/ast_node_helpers.py](src/sattlint/analyzers/shared/ast_node_helpers.py)
+   - analyzers/variables/_variable_traversal_walk.py (`src/sattlint/analyzers/variables/_variable_traversal_walk.py`)
+   - analyzers/variables/_variable_traversal_support.py (`src/sattlint/analyzers/variables/_variable_traversal_support.py`)
+   - analyzers/_wave2_node_traversal.py (`src/sattlint/analyzers/_wave2_node_traversal.py`)
+   - analyzers/dataflow/_dataflow_traversal.py (`src/sattlint/analyzers/dataflow/_dataflow_traversal.py`)
+   - analyzers/shared/_dependency_usage_facts.py (`src/sattlint/analyzers/shared/_dependency_usage_facts.py`)
+   - analyzers/shared/ast_node_helpers.py (`src/sattlint/analyzers/shared/ast_node_helpers.py`)
 3. Remove tuple tags, `KEY_VAR_NAME` dictionaries, Lark `Tree` checks, and
    `SimpleNamespace(children=...)` paths.
 4. Delete the tests that feed those shapes. They keep dead branches green.
@@ -262,16 +262,16 @@ deletion.
 
 ## Phase 5: change review and normalization
 
-1. [change_review/_ast_normalize.py](src/sattlint/change_review/_ast_normalize.py):
+1. change_review/_ast_normalize.py (`src/sattlint/change_review/_ast_normalize.py`):
    - Remove `enable_tail` and `invoke_coord_tails` from the ignored fields. They
      are semantic, not layout.
    - Drive layout ignoring from the parser field metadata, not a global name
      list.
    - Keep a small SattLint policy override for comments if the product wants
      comment-only changes ignored.
-2. [change_review/_code_model.py](src/sattlint/change_review/_code_model.py):
+2. change_review/_code_model.py (`src/sattlint/change_review/_code_model.py`):
    - Replace the dataclass recursion for assignment targets with `walk`.
-3. [analyzers/shared/_walk_utils.py](src/sattlint/analyzers/shared/_walk_utils.py):
+3. analyzers/shared/_walk_utils.py (`src/sattlint/analyzers/shared/_walk_utils.py`):
    - Keep the stateful module walk, since analyzer scope is domain state.
    - Add a test that every parser container type that can nest modules is
      covered.

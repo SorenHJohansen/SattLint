@@ -13,8 +13,11 @@ Changes to it are recorded in `CHANGELOG.md`.
 - Installation from PyPI on Windows and Linux with Python 3.13 or newer.
 - The interactive shell started by running `sattlint` with no arguments,
   including the views and keyboard shortcuts documented in `README.md`.
-- The headless commands documented in `FEATURE_GUIDE.md`:
-  `project show`, `analyzers list`, `analyze`, `findings`, and `show`.
+- The headless commands documented in `FEATURE_GUIDE.md` and
+  [docs/cli.md](docs/cli.md): `project show`, `project targets`,
+  `project check`, `project init`, `project migrate`, `analyzers list`,
+  `analyze`, `findings`, `show`, `review`, `runs list`, `runs show`,
+  `runs prune`, `baseline update`, and `baseline diff`.
 - Their documented flags, the JSON `schema_version` envelope, NDJSON records,
   and the documented exit codes.
 - `.slproj` project files and the configuration keys documented in `README.md`.
@@ -29,7 +32,8 @@ pinned dependency.
 The preview surface may change between releases without a deprecation cycle.
 If it breaks for you, open an issue, but pin a version if you depend on it.
 
-- Anything not documented in `README.md` or `FEATURE_GUIDE.md`.
+- Anything not documented in `README.md`, `FEATURE_GUIDE.md`, or the
+  documentation set indexed at `docs/README.md`.
 - Run history, cache files, and report artifacts under the configured cache and
   output directories.
 - Interactive shell layout, wording, and key bindings beyond what `README.md`
