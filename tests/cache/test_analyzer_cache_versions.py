@@ -54,8 +54,8 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-11-29-wave4b",
-        "ef0d898000fc50c3f68d3cc06a29aac208a4020862552c01fc258dd95f665d7e",
+        "2026-11-29-wave5",
+        "8c75d56ec12798ae23989e78f055543f900a9bee75eba2bc88ebf54db2d4923c",
     ),
     "comment-code": (
         "2026-11-29-wave4b",
@@ -66,8 +66,8 @@ PINS: dict[str, tuple[str, str]] = {
         "76254db741f6cf278af06ef5e4e509a1ee2471809b0ab52bc4360bed80f2992f",
     ),
     "dataflow": (
-        "2026-11-29-wave4b",
-        "c88d0ea2291c05bd591d22f33db83278749029c08f643ce1d6ec46c10c0246fe",
+        "2026-11-29-wave5",
+        "aad7ff26134a630145b185491a05ddd6aabcd7c3e851e9a327acae086ff56429",
     ),
     "datatype-fields": (
         "2026-11-29-wave4b",
@@ -94,8 +94,8 @@ PINS: dict[str, tuple[str, str]] = {
         "098f64db66b810fce9dede5e7205a2f8c14837ea5cef1c8ec6810c8b381e21bc",
     ),
     "same-cycle": (
-        "2026-11-29-wave4b",
-        "4f0fcf7ad8c38424352e740059ffbff15605657dc98d720d9bd0a052cb2d9b7e",
+        "2026-11-29-wave5",
+        "cd6cc0b32a93d77a43d54444425620a60c717584bf4efde6492d65d83b63328e",
     ),
     "sfc": (
         "2026-11-29-wave4b",

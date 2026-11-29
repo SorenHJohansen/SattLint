@@ -63,7 +63,7 @@ def test_variable_issue_layout_change_invalidates_cached_variable_reports() -> N
     assert _variable_issue_layout_fingerprint() == "5a9a47422408ce18"
     assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["variables"] == "2026-11-29-latch-frontier"
     assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["datatype-fields"] == "2026-11-29-wave4b"
-    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["same-cycle"] == "2026-11-29-wave4b"
+    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["same-cycle"] == "2026-11-29-wave5"
     # The string checks changed twice (literal-only analysis, analyzed-origin
     # scope). A stale report would replay the old, out-of-scope findings.
     assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["string-capacity"] == "2026-11-29-wave4b"
