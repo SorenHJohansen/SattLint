@@ -28,6 +28,13 @@ _MANIFEST_VERDICT_LIMIT = 64
 #: and every read must hash the files again.
 _MANIFEST_VERDICT_MEMO_IS_SOUND = os.name == "posix"
 
+#: How long a report generation directory from another install is left alone.
+#: A second process can be writing its own generation (an older build running
+#: beside this one) and removing its entries would unlink a payload it is about
+#: to read or replace. The directory is only pruned once nothing has written to
+#: it for this long, which covers a run that started before this process.
+_FOREIGN_GENERATION_GRACE_SECONDS = 60 * 60
+
 type ManifestIdentity = tuple[tuple[str, int, int, str], ...]
 
 
@@ -100,6 +107,20 @@ def _manifest_stats(identity: ManifestIdentity) -> tuple[tuple[str, int, int, in
             return None
         stats.append((path_str, mtime_ns, size, info.st_ctime_ns))
     return tuple(stats)
+
+
+def _newest_generation_write(path: Path) -> float | None:
+    """The newest write instant in a generation directory, or ``None`` if unreadable."""
+    try:
+        newest = path.stat().st_mtime
+        for entry in path.iterdir():
+            try:
+                newest = max(newest, entry.stat().st_mtime)
+            except OSError:
+                continue
+    except OSError:
+        return None
+    return newest
 
 
 class ASTCache:
@@ -330,6 +351,14 @@ class AnalysisReportCache:
         self._startup_pruned_entries = self._prune_other_generations()
 
     def _prune_other_generations(self) -> int:
+        """Remove entries from another generation once it has gone quiet.
+
+        A generation directory is written by whichever process selected that
+        schema and parser version, so a recent write means a live writer may
+        still own the entries. Directories written within the grace period are
+        left for a later run; older ones are removed.
+        """
+        cutoff = time.time() - _FOREIGN_GENERATION_GRACE_SECONDS
         removed = 0
         for path in self._root_dir.iterdir():
             if not path.is_dir():
@@ -339,6 +368,9 @@ class AnalysisReportCache:
                     removed += 1
                 continue
             if path == self.cache_dir:
+                continue
+            newest_write = _newest_generation_write(path)
+            if newest_write is None or newest_write >= cutoff:
                 continue
             for entry in path.iterdir():
                 if entry.is_file() and cache_module._remove_file(entry):

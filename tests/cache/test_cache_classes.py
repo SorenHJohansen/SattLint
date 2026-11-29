@@ -6,6 +6,8 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import inspect
+import os
+import time
 from pathlib import Path
 from typing import cast
 
@@ -231,14 +233,38 @@ def test_analysis_report_cache_key_tracks_analyzer_settings() -> None:
     )
 
 
+def _age_paths(*paths: Path) -> None:
+    """Backdate paths beyond the foreign-generation grace period."""
+    old = time.time() - 2 * 60 * 60
+    for path in paths:
+        os.utime(path, (old, old))
+
+
 def test_report_cache_removes_entries_from_another_generation(tmp_path: Path) -> None:
     root = tmp_path / "caches" / "analysis_reports"
     stale = root / "v0-p0.0.1"
     stale.mkdir(parents=True)
-    (stale / "entry.pickle").write_bytes(b"stale")
+    entry = stale / "entry.pickle"
+    entry.write_bytes(b"stale")
+    _age_paths(stale, entry)
 
     cache = AnalysisReportCache(tmp_path / "caches")
 
     assert cache.cache_dir.is_dir()
     assert not stale.exists()
     assert cache.drain_startup_pruned_entries() == 1
+
+
+def test_report_cache_keeps_a_foreign_generation_that_is_still_being_written(tmp_path: Path) -> None:
+    """A second process may own another generation; its fresh entries survive."""
+    root = tmp_path / "caches" / "analysis_reports"
+    foreign = root / "v0-p0.0.1"
+    foreign.mkdir(parents=True)
+    _age_paths(foreign)
+    entry = foreign / "entry.pickle"
+    entry.write_bytes(b"live")
+
+    cache = AnalysisReportCache(tmp_path / "caches")
+
+    assert entry.exists()
+    assert cache.drain_startup_pruned_entries() == 0

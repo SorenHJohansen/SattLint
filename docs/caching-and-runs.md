@@ -156,7 +156,9 @@ The cache manager can:
 
 A startup prune removes entries that are structurally invalid or belong to
 another generation. It does not delete a valid entry just because it is old;
-freshness is decided by the manifest.
+freshness is decided by the manifest. A report generation directory written
+within the last hour is left alone, because a second process may still be
+writing it, and an older one is removed.
 
 The AST cache also enforces a payload budget after every save. Once the payload
 family exceeds 4 GiB, the least recently used entries are removed, and entries
