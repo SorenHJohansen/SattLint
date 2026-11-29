@@ -28,6 +28,7 @@ from ._reset_latching_paths import (
     collect_boolean_seq_node_paths,
     collect_boolean_stmt_block_paths,
     collect_boolean_stmt_paths,
+    compact_boolean_path_states,
     literal_boolean,
     merge_boolean_parallel_branch_results,
     record_boolean_assignment,
@@ -111,16 +112,18 @@ def _scan_stmt_block_stateful(
     block_clears |= _collect_top_level_false_keys(statements, env)
     states = incoming or [BooleanPathState()]
     for statement in statements:
-        states = _scan_stmt_for_latching_stateful(
-            statement,
-            env,
-            path,
-            issues,
-            seen,
-            site=site,
-            sequence_name=sequence_name,
-            incoming=states,
-            cleared_keys=block_clears,
+        states = compact_boolean_path_states(
+            _scan_stmt_for_latching_stateful(
+                statement,
+                env,
+                path,
+                issues,
+                seen,
+                site=site,
+                sequence_name=sequence_name,
+                incoming=states,
+                cleared_keys=block_clears,
+            )
         )
     return states
 
@@ -216,20 +219,24 @@ def _scan_stmt_for_latching_stateful(
                 sequence_name=sequence_name,
                 cleared_keys=cleared_keys,
             )
-        return [*[state for _label, states in branch_states for state in states], *else_states]
+        return compact_boolean_path_states(
+            [*[state for _label, states in branch_states for state in states], *else_states]
+        )
     if isinstance(obj, (list, tuple)):
         states = incoming
         for item in cast(list[Any] | tuple[Any, ...], obj):
-            states = _scan_stmt_for_latching_stateful(
-                item,
-                env,
-                path,
-                issues,
-                seen,
-                site=site,
-                sequence_name=sequence_name,
-                incoming=states,
-                cleared_keys=cleared_keys,
+            states = compact_boolean_path_states(
+                _scan_stmt_for_latching_stateful(
+                    item,
+                    env,
+                    path,
+                    issues,
+                    seen,
+                    site=site,
+                    sequence_name=sequence_name,
+                    incoming=states,
+                    cleared_keys=cleared_keys,
+                )
             )
         return states
     return collect_boolean_stmt_paths(obj, env, incoming)
@@ -465,6 +472,7 @@ __all__ = [
     "collect_boolean_seq_node_paths",
     "collect_boolean_stmt_block_paths",
     "collect_boolean_stmt_paths",
+    "compact_boolean_path_states",
     "emit_branch_latch_issues",
     "literal_boolean",
     "merge_boolean_parallel_branch_results",

@@ -798,7 +798,7 @@ _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "comment-code": "2026-11-29-identity",
     "cyclomatic-complexity": "2026-11-29-identity",
     "sfc": "2026-11-29-identity",
-    "variables": "2026-11-29-identity",
+    "variables": "2026-11-29-latch-frontier",
     "datatype-fields": "2026-11-29-identity",
     "moduletype-usage": "2026-11-29-identity",
     "module-layout": "2026-11-29-identity",

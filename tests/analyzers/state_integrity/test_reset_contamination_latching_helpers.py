@@ -29,7 +29,9 @@ from sattlint.analyzers.reset_contamination import (
 from sattlint.analyzers.reset_contamination._reset_latching import (
     BooleanPathState,
     collect_boolean_seq_block_paths,
+    collect_boolean_stmt_block_paths,
     collect_boolean_stmt_paths,
+    compact_boolean_path_states,
     merge_boolean_parallel_branch_results,
     scan_seq_nodes_for_latching,
     scan_stmt_for_latching,
@@ -236,3 +238,110 @@ def test_boolean_parallel_merge_caps_the_frontier() -> None:
 
     assert len(merged) == 1
     assert len(merged[0].true_writes) == 20
+
+
+def test_sequential_boolean_branches_keep_the_frontier_bounded() -> None:
+    """A long chain of IF/ELSE statements must not double the frontier per branch."""
+    env = {
+        identifier_key("Enable"): Variable(name="Enable", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("Flag"): Variable(name="Flag", datatype=ScalarDatatype.BOOLEAN),
+    }
+    statements: list[CodeItem] = [
+        IfStmt(
+            branches=((_varref("Enable"), (Assignment(target=_varref("Flag"), value=True),)),),
+            else_block=(Assignment(target=_varref("Flag"), value=False),),
+        )
+        for _ in range(200)
+    ]
+
+    states = collect_boolean_stmt_block_paths(statements, env, [BooleanPathState()])
+    issues: list[VariableIssue] = []
+    scan_stmt_for_latching(statements, env, ["Root"], issues, set(), site="EQ:Many")
+
+    assert 0 < len(states) <= 64
+    assert issues == []
+
+
+def test_boolean_overflow_keeps_only_false_writes_common_to_every_path() -> None:
+    """Merging a frontier may keep true writes, but only must-false writes survive."""
+    shared = Variable(name="Shared", datatype=ScalarDatatype.BOOLEAN)
+    states: list[BooleanPathState] = []
+    universal_states: list[BooleanPathState] = []
+    for index in range(100):
+        variable = Variable(name=f"Flag{index}", datatype=ScalarDatatype.BOOLEAN)
+        true_writes = {(f"FLAG{index}", ""): (variable, "")}
+        states.append(
+            BooleanPathState(
+                true_writes=true_writes,
+                false_writes={("SHARED", ""): (shared, "")} if index % 2 == 0 else {},
+            )
+        )
+        universal_states.append(
+            BooleanPathState(
+                true_writes=true_writes,
+                false_writes={("SHARED", ""): (shared, "")},
+            )
+        )
+
+    merged = compact_boolean_path_states(states)
+    universal = compact_boolean_path_states(universal_states)
+
+    assert len(merged) == 1
+    assert len(merged[0].true_writes) == 100
+    assert merged[0].false_writes == {}
+    assert universal[0].false_writes == {("SHARED", ""): (shared, "")}
+
+
+def test_sequential_branch_overflow_keeps_a_genuine_latch() -> None:
+    """A merged frontier must not hide a latch that one path really keeps."""
+    env = {identifier_key("Enable"): Variable(name="Enable", datatype=ScalarDatatype.BOOLEAN)}
+    statements: list[CodeItem] = []
+    for index in range(65):
+        name = f"Flag{index}"
+        env[identifier_key(name)] = Variable(name=name, datatype=ScalarDatatype.BOOLEAN)
+        statements.append(
+            IfStmt(
+                branches=((_varref("Enable"), (Assignment(target=_varref(name), value=True),)),),
+                else_block=(Assignment(target=_varref(name), value=False),),
+            )
+        )
+    statements.append(
+        IfStmt(
+            branches=((_varref("Enable"), (Assignment(target=_varref("Flag0"), value=True),)),),
+            else_block=None,
+        )
+    )
+
+    issues: list[VariableIssue] = []
+    scan_stmt_for_latching(statements, env, ["Root"], issues, set(), site="EQ:Overflow")
+
+    assert any(isinstance(issue, ImplicitLatchIssue) and issue.variable.name == "Flag0" for issue in issues)
+
+
+def test_sequential_sfc_parallel_nodes_keep_the_frontier_bounded() -> None:
+    """Parallel nodes in one sequence must not multiply the frontier per node."""
+    env = {identifier_key("Enable"): Variable(name="Enable", datatype=ScalarDatatype.BOOLEAN)}
+    nodes: list[SFCParallel] = []
+    for node_index in range(5):
+        branches: list[list[SFCBodyItem]] = []
+        for branch_index in range(2):
+            name = f"Flag{node_index}{branch_index}"
+            env[identifier_key(name)] = Variable(name=name, datatype=ScalarDatatype.BOOLEAN)
+            branches.append(
+                [
+                    _bool_step(
+                        name,
+                        [
+                            IfStmt(
+                                branches=((_varref("Enable"), (Assignment(target=_varref(name), value=True),)),),
+                                else_block=(Assignment(target=_varref(name), value=False),),
+                            )
+                        ],
+                    )
+                ]
+            )
+        nodes.append(SFCParallel(branches=branches))
+
+    states = collect_boolean_seq_block_paths(nodes, env, [BooleanPathState()])
+
+    assert 0 < len(states) <= 64

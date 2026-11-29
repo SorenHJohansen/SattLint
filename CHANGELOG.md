@@ -499,6 +499,11 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Fixed
 
+- Implicit-latch path collection no longer grows exponentially on long
+  sequences of IF/ELSE statements. The existing 64-state frontier cap now
+  applies after every statement and at sequential branch returns, so a unit
+  with many branches completes with bounded memory instead of stalling the
+  `variables` analyzer.
 - ICF reference parsing still drops one value prefix and recovers the reference
   in text such as `note F::Program:Path`, but a value that would lose its colon
   after the prefix is removed, such as `Program:Module.Note::x`, keeps its full

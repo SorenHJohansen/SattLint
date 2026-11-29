@@ -58,7 +58,7 @@ def collect_boolean_stmt_block_paths(
 ) -> list[BooleanPathState]:
     next_states = states
     for statement in statements:
-        next_states = collect_boolean_stmt_paths(statement, env, next_states)
+        next_states = compact_boolean_path_states(collect_boolean_stmt_paths(statement, env, next_states))
     return next_states
 
 
@@ -91,7 +91,7 @@ def collect_boolean_stmt_paths(
                 )
             else:
                 branch_states.append(state.clone())
-        return branch_states or states
+        return compact_boolean_path_states(branch_states) or states
 
     if isinstance(obj, Assignment):
         assigned_states: list[BooleanPathState] = []
@@ -125,7 +125,7 @@ def collect_boolean_seq_block_paths(
 ) -> list[BooleanPathState]:
     next_states = states
     for node in nodes:
-        next_states = collect_boolean_seq_node_paths(node, env, next_states)
+        next_states = compact_boolean_path_states(collect_boolean_seq_node_paths(node, env, next_states))
     return next_states
 
 
@@ -155,7 +155,7 @@ def collect_boolean_seq_node_paths(
                         [state.clone()],
                     )
                 )
-        return alternative_states or states
+        return compact_boolean_path_states(alternative_states) or states
 
     if isinstance(node, SFCParallel):
         if not node.branches:
@@ -197,13 +197,13 @@ def _boolean_state_fingerprint(
     )
 
 
-def _compact_boolean_path_states(
+def compact_boolean_path_states(
     states: list[BooleanPathState],
     *,
     limit: int = _LATCH_FRONTIER_LIMIT,
 ) -> list[BooleanPathState]:
-    if not states:
-        return []
+    if len(states) <= 1:
+        return states
 
     distinct: dict[
         tuple[tuple[tuple[WriteKey, str, str], ...], tuple[tuple[WriteKey, str, str], ...]],
@@ -216,13 +216,14 @@ def _compact_boolean_path_states(
     if len(exact_states) <= limit:
         return exact_states
 
-    # A parallel fan-out of this size is unusual. Collapsing the frontier keeps
-    # the analysis bounded; the merged writes stay a conservative superset of
-    # every path, matching the non-boolean frontier behaviour.
-    merged = BooleanPathState()
+    # A fan-out of this size is unusual. Collapsing the frontier keeps the
+    # analysis bounded. A true write is a may fact: it survives if any path
+    # writes it. A false write is a must fact: it survives only if every path
+    # writes it, otherwise a genuine latch on another path would be hidden.
+    merged = BooleanPathState(true_writes={}, false_writes=dict(exact_states[0].false_writes))
     for state in exact_states:
         merged.true_writes.update(state.true_writes)
-        merged.false_writes.update(state.false_writes)
+        merged.false_writes = {key: entry for key, entry in merged.false_writes.items() if key in state.false_writes}
     return [merged]
 
 
@@ -234,9 +235,9 @@ def merge_boolean_parallel_branch_results(
     if not branch_results:
         return []
 
-    frontier = _compact_boolean_path_states(branch_results[0], limit=limit)
+    frontier = compact_boolean_path_states(branch_results[0], limit=limit)
     for branch in branch_results[1:]:
-        branch_frontier = _compact_boolean_path_states(branch, limit=limit)
+        branch_frontier = compact_boolean_path_states(branch, limit=limit)
         next_frontier: list[BooleanPathState] = []
         for left in frontier:
             for right in branch_frontier:
@@ -244,7 +245,7 @@ def merge_boolean_parallel_branch_results(
                 merged.true_writes.update(right.true_writes)
                 merged.false_writes.update(right.false_writes)
                 next_frontier.append(merged)
-        frontier = _compact_boolean_path_states(next_frontier, limit=limit)
+        frontier = compact_boolean_path_states(next_frontier, limit=limit)
         if not frontier:
             break
     return frontier
@@ -358,6 +359,7 @@ __all__ = [
     "collect_boolean_seq_node_paths",
     "collect_boolean_stmt_block_paths",
     "collect_boolean_stmt_paths",
+    "compact_boolean_path_states",
     "literal_boolean",
     "merge_boolean_parallel_branch_results",
     "record_boolean_assignment",

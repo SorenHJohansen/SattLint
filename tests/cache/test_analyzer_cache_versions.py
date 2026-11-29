@@ -110,8 +110,8 @@ PINS: dict[str, tuple[str, str]] = {
         "ab9b14329cb7d1940e32ed66361cbcba81d6096b33df145479ad4c14616cce3f",
     ),
     "variables": (
-        "2026-11-29-identity",
-        "fc6b77d22fd2a398e7b9e9a38fb4842fb710449f31c19fbd33d82efb3ba38db8",
+        "2026-11-29-latch-frontier",
+        "105f1b37d8a1928a258d2f6e66b4f3fe1f6c2925576800e198e32d70b13e91a9",
     ),
 }
 
