@@ -140,6 +140,19 @@ class ASTCache:
     def has_cache_artifact(self, key: str) -> bool:
         return self.has_payload(key) and self.has_manifest(key)
 
+    def has_current_entry(self, key: str) -> bool:
+        """Whether a payload exists with a manifest that still matches the files.
+
+        ``has_cache_artifact`` only proves that a payload and a signed manifest
+        are present. A warm-up that reports the entry as usable must also know
+        the recorded snapshot still describes the bytes on disk, or a source
+        edit would report the stale entry as current.
+        """
+        if not self.has_payload(key):
+            return False
+        manifest = self.load_manifest(key)
+        return manifest is not None and cache_module._validate_manifest(manifest)
+
     def manifest_paths(self, key: str) -> frozenset[Path]:
         manifest = self.load_manifest(key)
         if manifest is None:

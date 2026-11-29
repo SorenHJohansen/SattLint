@@ -150,6 +150,23 @@ def test_ast_cache_save_with_missing_file_writes_nothing(tmp_path: Path) -> None
     assert cache.has_cache_artifact("key") is False
 
 
+def test_ast_cache_current_entry_follows_the_recorded_bytes(tmp_path: Path) -> None:
+    """Presence is not currentness: a changed source makes the entry stale."""
+    source = tmp_path / "mod.sl"
+    source.write_text("x := 1;", encoding="utf-8")
+    cache = ASTCache(tmp_path / "caches")
+    cache.save("key", project={"proj": True}, files=[source])
+
+    assert cache.has_cache_artifact("key") is True
+    assert cache.has_current_entry("key") is True
+    assert cache.has_current_entry("absent") is False
+
+    source.write_text("y := 2;", encoding="utf-8")
+
+    assert cache.has_cache_artifact("key") is True
+    assert cache.has_current_entry("key") is False
+
+
 def test_ast_cache_prune_orphan_artifacts(tmp_path: Path) -> None:
     cache = ASTCache(tmp_path / "caches")
     (cache.cache_dir / "orphan.pickle").write_text("junk")

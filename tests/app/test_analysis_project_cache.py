@@ -1069,7 +1069,7 @@ def test_ensure_ast_cache_handles_valid_fast_path_rebuilds_and_failures(monkeypa
         def has_manifest(self, key: str) -> bool:
             return key in {"key:Fresh", "key:Stale"}
 
-        def has_cache_artifact(self, key: str) -> bool:
+        def has_current_entry(self, key: str) -> bool:
             return key == "key:Fresh"
 
     def fake_load_project(
@@ -1156,9 +1156,9 @@ def test_ensure_ast_cache_logs_debug_traceback_on_rebuild_failure(
     assert "Traceback (most recent call last)" in caplog.text
 
 
-def test_ensure_ast_cache_uses_has_cache_artifact_for_warm_cache_checks(monkeypatch: pytest.MonkeyPatch):
-    """ensure_ast_cache uses the cheap artifact check during warm-cache preflight."""
-    artifact_check_calls: list[str] = []
+def test_ensure_ast_cache_uses_the_validated_entry_for_warm_cache_checks(monkeypatch: pytest.MonkeyPatch):
+    """A current entry is reported from the validated check, not from presence alone."""
+    current_entry_calls: list[str] = []
 
     class FakeCache:
         def __init__(self, cache_dir: Path) -> None:
@@ -1170,9 +1170,9 @@ def test_ensure_ast_cache_uses_has_cache_artifact_for_warm_cache_checks(monkeypa
         def has_manifest(self, key: str) -> bool:
             return key == "key:Ok"
 
-        def has_cache_artifact(self, key: str) -> bool:
+        def has_current_entry(self, key: str) -> bool:
             assert key == "key:Ok"
-            artifact_check_calls.append(key)
+            current_entry_calls.append(key)
             return True
 
     lines: list[str] = []
@@ -1190,13 +1190,13 @@ def test_ensure_ast_cache_uses_has_cache_artifact_for_warm_cache_checks(monkeypa
     )
 
     assert ok is True
-    assert artifact_check_calls == ["key:Ok"]
+    assert current_entry_calls == ["key:Ok"]
     assert any("AST cache OK" in line for line in lines)
 
 
-def test_ensure_ast_cache_rebuilds_when_has_cache_artifact_fails(monkeypatch: pytest.MonkeyPatch):
-    """Warm-cache checks rebuild when the cheap artifact check fails."""
-    artifact_check_calls: list[str] = []
+def test_ensure_ast_cache_rebuilds_when_the_validated_entry_changed(monkeypatch: pytest.MonkeyPatch):
+    """Warm-cache checks rebuild when the manifest no longer matches the files."""
+    current_entry_calls: list[str] = []
     rebuild_calls: list[str] = []
 
     class FakeCache:
@@ -1209,9 +1209,9 @@ def test_ensure_ast_cache_rebuilds_when_has_cache_artifact_fails(monkeypatch: py
         def has_manifest(self, key: str) -> bool:
             return key == "key:Ok"
 
-        def has_cache_artifact(self, key: str) -> bool:
+        def has_current_entry(self, key: str) -> bool:
             assert key == "key:Ok"
-            artifact_check_calls.append(key)
+            current_entry_calls.append(key)
             return False
 
     lines: list[str] = []
@@ -1231,8 +1231,49 @@ def test_ensure_ast_cache_rebuilds_when_has_cache_artifact_fails(monkeypatch: py
     )
 
     assert ok is True
-    assert artifact_check_calls == ["key:Ok"]
+    assert current_entry_calls == ["key:Ok"]
     assert rebuild_calls == ["Ok"]
+    assert any("AST cache stale; rebuilding" in line for line in lines)
+
+
+def test_ensure_ast_cache_reports_a_current_entry_and_rebuilds_a_changed_source(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A warm-up validates the manifest instead of trusting its presence."""
+    source = tmp_path / "Demo.sl"
+    source.write_text("x := 1;", encoding="utf-8")
+    cache_root = tmp_path / "caches"
+    ASTCache(cache_root).save("key", project={"proj": True}, files=[source])
+
+    lines: list[str] = []
+    rebuilds: list[str] = []
+    monkeypatch.setattr(project_application, "emit_output", lambda message: lines.append(str(message)))
+
+    def load_project(
+        _cfg: ConfigDict, *, target_name: str, refresh_ast: bool, **_kwargs: object
+    ) -> tuple[BasePicture, ProjectGraph]:
+        del refresh_ast
+        rebuilds.append(target_name)
+        return cast(tuple[BasePicture, ProjectGraph], (SimpleNamespace(), SimpleNamespace()))
+
+    def run_warm_up() -> bool:
+        return project_application.ensure_ast_cache(
+            cast(ConfigDict, {"analyzed_programs_and_libraries": ["Demo"]}),
+            cache_key_for_target_fn=lambda _cfg, _target_name: "key",
+            load_project_fn=load_project,
+            ast_cache_cls=ASTCache,
+            get_cache_dir_fn=lambda: cache_root,
+        )
+
+    assert run_warm_up() is True
+    assert rebuilds == []
+    assert any("AST cache OK" in line for line in lines)
+
+    lines.clear()
+    source.write_text("x := 2;", encoding="utf-8")
+
+    assert run_warm_up() is True
+    assert rebuilds == ["Demo"]
     assert any("AST cache stale; rebuilding" in line for line in lines)
 
 

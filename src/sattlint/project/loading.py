@@ -1137,7 +1137,9 @@ def ensure_ast_cache(
             has_payload = cache.has_payload(key)
             has_manifest = cache.has_manifest(key)
             if has_payload:
-                is_valid = has_manifest and cache.has_cache_artifact(key)
+                # Presence is not currentness: a warm-up reports the entry only
+                # after the manifest still matches the bytes on disk.
+                is_valid = cache.has_current_entry(key)
                 if is_valid:
                     emit_output_fn("✔ AST cache OK")
                     continue

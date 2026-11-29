@@ -46,6 +46,9 @@ The AST cache stores a validated loaded project graph for one target.
   when the payload beside it is genuine.
 - A cached entry is reused only when its manifest still matches the files on
   disk.
+- The cache refresh validates that snapshot before it reports an entry as
+  current, so a changed source rebuilds instead of a stale entry being reported
+  as OK.
 
 A manifest that includes a directory records the directory itself, so adding a
 new ICF file invalidates the entry even though the old file list has not

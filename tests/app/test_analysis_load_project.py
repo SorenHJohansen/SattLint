@@ -611,7 +611,7 @@ def test_ensure_ast_cache_covers_cache_hit_stale_missing_and_failure(monkeypatch
         def has_manifest(self, key: str) -> bool:
             return cache_state[key][1]
 
-        def has_cache_artifact(self, key: str) -> bool:
+        def has_current_entry(self, key: str) -> bool:
             return cache_state[key][2]
 
     def fake_load_project(
