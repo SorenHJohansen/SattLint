@@ -10,7 +10,8 @@ analysis, and an interactive terminal UI.
 
 ## What SattLint Does
 
-- Check whether a SattLine file parses correctly
+- Load SattLine programs and libraries through the external parser
+- Validate a project's schema, roots, and target identity
 - Analyze a full program or library together with its dependencies
 - Find issues such as unused variables, written-but-never-read variables, and shadowing
 - Validate ICF configuration files and graphics companion files
@@ -139,17 +140,27 @@ the top bar), then use the **Analyze** view to pick analyzers and run checks.
 
 ### Headless automation
 
-The same capabilities are available without the TUI for scripts and AI agents:
+The headless CLI covers project setup and validation, analysis, finding queries,
+baselines, Change Review, and run-history maintenance, so scripts and agents do
+not need the interactive shell:
 
 ```bash
-sattlint project show --project app.slproj --format json
+sattlint project init ./demo
+sattlint project check --project demo/.slproj
 sattlint analyzers list --format json
-sattlint analyze --project app.slproj --analyzer variables --format json
+sattlint analyze --project demo/.slproj --analyzer variables --format json
 sattlint findings --run latest --module Root.A --group-by module --format json
 sattlint show <finding-id> --format json
-sattlint baseline update --project app.slproj
-sattlint analyze --project app.slproj --baseline .sattlint-baseline.json --fail-on warning
+sattlint baseline update --project demo/.slproj
+sattlint analyze --project demo/.slproj --baseline .sattlint-baseline.json --fail-on warning
+sattlint review --project demo/.slproj --output-dir change-review
+sattlint runs prune --keep 20
 ```
+
+The interactive shell is still the only surface for browsing and editing a
+project's settings, creating a project through a form, and deleting one stored
+run from a list. Headless `runs prune` applies a retention policy instead of
+deleting a chosen run.
 
 Commands write data to stdout and diagnostics to stderr. JSON output carries a
 `schema_version`; finding IDs are stable across runs. Text and Markdown output
@@ -187,11 +198,11 @@ top bar to load or create a project.
 
 Views (switch with `Ctrl+1`…`Ctrl+5` or the tabs at the top):
 
-- **Analyze** — select analyzers to run and start checks
-- **Results** — browse and inspect previous analysis runs
-- **Configuration Settings** — set directories, targets, and mode
-- **App Settings** — run history, logging, and Change Review output
-- **Change Review** — generate Change Review artifacts
+- **Analyze**: select analyzers to run and start checks
+- **Results**: browse and inspect previous analysis runs
+- **Configuration Settings**: set directories, targets, and mode
+- **App Settings**: run history, logging, and Change Review output
+- **Change Review**: generate Change Review artifacts
 
 The top bar also offers **Help** (first-run guidance and keyboard shortcuts) and
 **Quit**.
@@ -200,10 +211,11 @@ The top bar also offers **Help** (first-run guidance and keyboard shortcuts) and
 
 ## Project Files (.slproj)
 
-A `.slproj` project file captures all analysis settings in a single
-checked-in file: targets, directories, mode, and output/cache paths. Paths
-inside a `.slproj` are relative to the file itself, so projects are portable
-across machines.
+A `.slproj` project file captures the analysis settings in a single checked-in
+file: targets, source roots, load mode, string capacities, analyzer selection,
+and analyzer-specific settings. Paths inside a `.slproj` are relative to the
+file itself, so projects are portable across machines. Output and cache
+locations belong to the user configuration, not the project file.
 
 - Use **New Configuration** in the UI to scaffold a new `.slproj` at the path
   you enter, which defaults to the current directory.
@@ -239,18 +251,19 @@ scaffolded with.
 
 A project file that omits the table, omits one of its keys, adds an unknown
 key, or uses a non-positive value fails to load with an error that names the
-problem. A version 1 project is rejected with a message naming the required
-table and the standard values.
+problem. A version 1 project is still read: it gets the standard values with a
+warning that names the missing table, and `sattlint project migrate` writes the
+table into the file. The migration keeps a `.v1.bak` copy and is safe to rerun.
 
 The values are not cosmetic. They drive:
 
-- **String inference** — the configured capacity of each string datatype is
+- **String inference**: the configured capacity of each string datatype is
   used when literal, copy, and concatenation results are sized.
-- **String validation** — the variables analyzer checks assignments and
+- **String validation**: the variables analyzer checks assignments and
   variable-to-parameter mappings against the destination capacity.
-- **PictureDisplay path resolution** — display-path literals are sized from
+- **PictureDisplay path resolution**: display-path literals are sized from
   the configured capacities, so a resolved path and its destination agree.
-- **The project cache key** — the table is part of the key, so changing a
+- **The project cache key**: the table is part of the key, so changing a
   capacity invalidates cached analysis results.
 
 ### Analyzer selection
@@ -296,11 +309,11 @@ these config defaults (see [Project Files](#project-files-slproj)).
 2. Use **Open Configuration** or **New Configuration** in the top bar to load a project
 3. Select **Configuration Settings** (or press `Ctrl+3`) and configure:
 
-   - `program_dir` — your SattLine program folder
-   - `ABB_lib_dir` — shared or ABB libraries
-   - `other_lib_dirs` — any additional libraries
-   - `analyzed_programs_and_libraries` — what to analyze
-   - `icf_dir` — directory containing ICF files used for ICF validation
+   - `program_dir`: your SattLine program folder
+   - `ABB_lib_dir`: shared or ABB libraries
+   - `other_lib_dirs`: any additional libraries
+   - `analyzed_programs_and_libraries`: what to analyze
+   - `icf_dir`: directory containing ICF files used for ICF validation
 
    Changes are saved automatically to the configuration file.
 
@@ -318,17 +331,18 @@ Update the released package from PyPI:
 pipx upgrade sattlint
 ```
 
-In a virtual environment, run `.venv/bin/python -m pip install --upgrade
-sattlint` (on Windows, `.venv\Scripts\python`). For a source checkout, pull the
-changes and reinstall with `.venv/bin/python -m pip install -e .`.
+In a virtual environment, run
+`.venv/bin/python -m pip install --upgrade sattlint` (on Windows,
+`.venv\Scripts\python`). For a source checkout, pull the changes and reinstall
+with `.venv/bin/python -m pip install -e .`.
 
 ---
 
 ## Graphics Validation
 
 SattLint validates graphics companion files (`.g`) automatically whenever it
-loads a program or library. Graphics issues — invalid bindings,
-composite-record mismatches, and unresolved picture display paths — are
+loads a program or library. Graphics issues (invalid bindings,
+composite-record mismatches, and unresolved picture display paths) are
 reported alongside the validation output for the affected target.
 
 To dig deeper from the UI:

@@ -58,10 +58,10 @@ The analysis report cache stores one analyzer report per target and analyzer.
 - The key combines the project cache key, the analyzer key, the analyzer's
   version marker, and the effective analyzer settings.
 - The whole `[analysis]` mapping is fingerprinted as analyzer settings. The
-  three byte limits (`source_byte_limit`, `icf_byte_limit`, and
-  `project_byte_limit`) are therefore part of the analysis-report key even
-  though they are not part of the project cache key: they bound input size,
-  not the parsed project graph.
+  byte limits and the ICF file limit (`source_byte_limit`, `icf_byte_limit`,
+  `project_byte_limit`, `icf_project_byte_limit`, and `icf_file_limit`) are
+  therefore part of the analysis-report key even though they are not part of
+  the project cache key: they bound input size, not the parsed project graph.
 - The analyzer version marker changes when that analyzer's behavior changes, so
   an upgrade does not replay an old report. A test pins a digest of each
   analyzer's implementation, so editing one without bumping its marker fails
@@ -91,6 +91,15 @@ re-resolves and re-indexes the project without re-parsing unchanged files.
 - Payloads are written through a temporary file and an atomic replace.
 - Payloads are owner-only.
 - Pickle payloads carry a magic header and an HMAC-SHA256 signature.
+- Cache entries are opened and read as binary on every platform. On Windows,
+  `O_BINARY` stops the C runtime from translating newlines or treating a `0x1a`
+  byte inside a pickle as end of file, which would truncate a payload and turn a
+  genuine entry into a silent miss.
+- A manifest verdict is memoized only where `st_ctime_ns` is a status-change
+  instant (POSIX), because a write moves it and `utime` cannot put it back. On
+  Windows that field is the creation instant, so nothing a write does is visible
+  in the stats; the memo is disabled there and every read hashes the files
+  again.
 - The signing key lives one level above the cache root, so copying or clearing
   the cache tree does not copy the key along with the data.
 - A missing key means a payload cannot be verified and is treated as a miss.
@@ -196,15 +205,19 @@ A run record contains:
 - cancellation state.
 
 The record has its own schema version, independent of the analysis pipeline.
-The current run schema version is 2. A record from another schema version is
-never misread: the store reports it as skipped instead of returning it as
+The current run schema version is 2. A schema 1 record is still read: the fields
+added later (`project_analyzers`, the truncation bounds, and the failure status)
+are additive with defaults, and the record is rewritten with the current schema
+only when a later save writes it again. A record from any other schema version
+is never misread: the store reports it as skipped instead of returning it as
 missing or as an empty run. Reading one record directly returns nothing for a
 version this build cannot read.
 
 A skipped record carries the run ID, a reason (`unknown_schema` or
 `unreadable`), and a detail message. For an unknown schema the detail names the
 version the record declares and the version this build reads. `runs list`
-reports every skipped record, and `runs prune` can remove it.
+reports every skipped record, and `runs prune` removes corrupt ones. A record
+from another schema version stays in place unless `--force` is passed.
 
 A summary sidecar is used only when it declares this build's schema version. A
 missing or foreign version is ignored and the full record decides what happens,
@@ -232,8 +245,9 @@ the failed status marks the set as incomplete. The record stores the message the
 user saw and one entry per failed target or analyzer, with the target name, the
 failure kind, and the file, line, and column when the parser reported them.
 
-A partial run is reported when it happens and is not stored, so it is never
-mistaken for a complete result.
+A partial run is reported when it happens with exit code `2` and its findings
+are not stored as a completed run. A failed-attempt record is stored instead, so
+`latest` resolves to the failure rather than to an older success.
 
 `findings --run latest` resolves `latest` to the newest record for the project,
 including a failed one. When that record is failed, the command exits 2 with a
@@ -267,16 +281,20 @@ schema version is unchanged.
 
 ### Retention
 
-`run_history.enabled` controls whether runs are saved, including failed runs.
-`run_history.limit` controls how many recent readable runs remain. Pruning
-removes the oldest readable runs and their summary sidecars, and leaves records
-this build cannot load in place so a downgrade cannot delete newer history. A
-negative limit disables pruning; zero keeps no readable runs.
+`run_history.enabled` controls whether runs are saved, including failed
+attempts. `run_history.limit` controls how many recent readable runs remain for
+one project. Saving in one project never deletes another project's history.
+Pruning removes the oldest readable runs in that project and their summary
+sidecars, and leaves records this build cannot load in place so a downgrade
+cannot delete newer history. The configured limit must be a positive integer.
 
 `sattlint runs prune` is a separate maintenance command. Without options it
-removes only records this build cannot load, together with their sidecars.
-`--keep N` also deletes readable records older than the newest N, and only then:
-a plain prune never deletes a record it can read.
+removes corrupt records that this build cannot load, together with their
+sidecars. A record from another schema version is counted and protected instead
+of removed. `--keep N` also deletes readable records older than the newest N in
+one project, and only then: a plain prune never deletes a record it can read.
+The `--keep` cut needs a project scope; pass `--project` or `--all-projects`.
+`--force` is the only way to delete a record from another schema version.
 
 ### Accepted findings
 
@@ -293,11 +311,11 @@ exit code `2` instead of silently resolving to an older record. Listing runs
 never writes to the run store. A failed save leaves the previous record intact
 because writes are atomic.
 
-`sattlint runs prune` removes unreadable records and their sidecars and reports
-how many it removed. Records skipped because of an unknown schema version are
-included: they stay on disk until the user prunes them, so a newer SattLint's
-history can be inspected with that build instead of being deleted by an
-accident.
+`sattlint runs prune` removes corrupt and unreadable records and their sidecars
+and reports how many it removed. Records skipped because of an unknown schema
+version are protected: they stay on disk until the user passes `--force`, so a
+newer SattLint's history can be inspected with that build instead of being
+deleted by an accident.
 
 ## Baseline
 
@@ -316,9 +334,10 @@ Matching uses the stable finding identity first. An entry with the same identity
 keeps its place unless the severity increased (changed) or the file or line
 moved (moved). An identity that disappears is recognized as moved only when
 exactly one unmatched current finding and exactly one unmatched baseline entry
-share its analyzer, kind, module path, and message after any leading source
-position is removed. Otherwise the current findings are reported as added and
-the baseline entries as stale instead of guessed.
+share its analyzer, kind, and module path, and any rule identifier, symbol, or
+context the baseline recorded. The message is not part of that secondary match,
+so a reworded finding still matches. Otherwise the current findings are reported
+as added and the baseline entries as stale instead of guessed.
 
 Stale entries describe findings that no longer occur. They are advisory: they
 never fail a run, and `baseline update` prunes them. A missing baseline is an

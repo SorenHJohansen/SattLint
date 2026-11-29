@@ -18,6 +18,7 @@ semantic loading layer but runs no analyzers.
 ## What SattLint does
 
 - Parses and validates SattLine source through the parser package.
+- Checks a project's schema, roots, and target identity before analysis.
 - Resolves programs, libraries, dependency closures, graphics companions, and
   ICF configuration files.
 - Runs explicit, independently selected analyzers over a loaded target.
@@ -29,8 +30,9 @@ semantic loading layer but runs no analyzers.
 
 - It does not own the SattLine grammar, AST models, or parser-owned language
   validation. Those belong to the external `sattline-parser` package.
-- It does not provide a project validation command that replaces the parser's
-  own validation surface.
+- Its `project check` command validates the project file, configured roots, and
+  target identity. It is not a replacement for parser-owned source syntax
+  validation, and it does not parse source files.
 - It does not edit SattLine source files.
 - It does not contact a network service during analysis.
 
@@ -45,7 +47,7 @@ semantic loading layer but runs no analyzers.
 | Surface | Entry point | Purpose |
 | --- | --- | --- |
 | Interactive shell | `sattlint` | Configure a project, run analyzers, browse results, generate a Change Review. |
-| Headless CLI | `sattlint project show`, `analyzers list`, `analyze`, `findings`, `show`, `review`, `runs` | Automation with JSON, NDJSON, SARIF, or text output. |
+| Headless CLI | `sattlint project`, `analyzers list`, `analyze`, `findings`, `show`, `review`, `runs`, `baseline`, `--version` | Automation with JSON, NDJSON, SARIF, or text output. |
 | Change Review | Interactive Change Review view or `sattlint review` | Semantic diff plus surrounding behavior context for official versus draft code. |
 | Analyzer registry | `sattlint analyzers list` | The single catalog of selectable analyzers. |
 
@@ -66,8 +68,9 @@ list. This keeps a checked-in project reproducible.
 
 **Analyzers are isolated.** Each analyzer receives one `AnalysisContext` and
 returns one report. Selection is exact: nothing is added, dropped, reordered,
-or merged into another analyzer. Shared semantic artifacts are an optimization,
-not a dependency contract.
+or merged into another analyzer. A run may reuse parsed or memoized project
+data, but no analyzer reads another analyzer's report and none requires another
+to have run.
 
 **Findings are one model.** Every report is normalized into a typed finding
 with a kind, message, module path, optional rule identifier, explanation,

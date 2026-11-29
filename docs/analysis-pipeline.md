@@ -73,10 +73,14 @@ For every configured target, the project application loads a target:
 A target that cannot be loaded is recorded as a load failure. The run continues
 to other targets so the user sees every failure. When at least one target loads,
 the headless analyze command writes the successful targets' findings, marks the
-failed targets, and exits `2`; a run with any target failure is not saved to
-history. When no target loads, the command reports the failure instead of a
-partial document. The failure report is capped at 12 entries per list, and an
-unreadable file is reported as a read failure rather than a parse failure.
+failed targets, and exits `2`. Those partial findings are not stored as a
+completed run; a failed-attempt record is stored so `latest` cannot resolve to
+an older success. When no target loads, the command reports the failure instead
+of a partial document. The failure report is capped at 12 entries per list, and
+an unreadable file is reported as a read failure rather than a parse failure.
+Every run result also carries per-target completeness: which targets were
+analyzed, which targets were reported from cache, which failed, which parser
+diagnostics were suppressed, and which libraries were unavailable.
 
 The loop releases each target graph before loading the next one so two complete
 projects are not held at the same time.
@@ -168,9 +172,10 @@ worker paid for setup the parent had already done. There is no pooled path.
 - an analyzer that raises becomes a failure record and the run continues;
 - cancelling interrupts the current analyzer and the next one does not start.
 
-Analyzers may reuse another analyzer's shared artifacts as an optimization (the
-`variables` collector publishes views for derived analyzers). That costs time,
-never correctness: every analyzer can run standalone.
+Analyzers are independent. A run may reuse the parsed project graph and any
+memoized data the framework built from it, but no analyzer reads another
+analyzer's report and no analyzer requires another to have run. Reuse costs
+time, never correctness: every analyzer can run standalone.
 
 ## 7. Failure isolation
 
@@ -208,28 +213,42 @@ The run result contains:
 - the selected analyzer keys;
 - cancellation state;
 - load failure records;
+- per-target completeness records for what the load accepted or could not
+  analyze;
 - the run ID when the run was stored.
 
 ## 10. Finding normalization
 
-Reports expose different issue shapes. The findings layer normalizes them into
-one immutable `AnalysisFinding`:
+Every report exposes `issues` as a typed `ReportIssue` sequence. Reports from
+structure analyzers and the variable analyzers share that protocol:
+`issue_kind`, `message`, `severity`, `module_path`, and `data`. The findings
+layer normalizes them into one immutable `AnalysisFinding`:
 
 - kind;
 - message;
 - module path;
 - optional rule identifier;
+- severity;
 - optional explanation and suggestion;
+- optional source file, line, column, and end line;
 - structured data.
 
-It also fills common display fields such as site, context, and relation from
-issue models that carry them. The same normalized finding feeds the CLI, the
-results tree, and run history.
+Severity and the human label come from one source: the per-kind metadata table
+in the analyzer framework. A kind without a severity falls back to the
+analyzer's declared default; a kind without a curated label is humanized from
+its key.
+
+The layer also fills common display fields such as site, context, and relation
+from issue models that carry them, and attributes each finding to the source
+file the loader recorded. The same normalized finding feeds the CLI, the results
+tree, and run history.
 
 ## 11. Run persistence
 
-Runs are stored unless `--no-save` is passed or run history is disabled. The
-record captures:
+Runs are stored unless `--no-save` is passed or run history is disabled. A run
+that failed still stores a record, with a failed status and its failure detail,
+so the newest record explains the failure instead of hiding it. The record
+captures:
 
 - run identity and timestamps;
 - project tag and project path;

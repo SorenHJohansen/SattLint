@@ -126,8 +126,9 @@ about:
 - whether an access is a read, a write, or both;
 - the order of accesses within a scope.
 
-The access graph is one of the collected views produced by the variable
-analyzer and reused by derived analyzers.
+The access graph is built from a loaded project's semantic model. An analyzer
+that needs it builds one for its target; it is not a required artifact another
+analyzer must have produced.
 
 ## Call signatures
 
@@ -184,22 +185,19 @@ Leaf expansion uses an explicit policy:
 
 ## Shared analysis artifacts
 
-Per-target analyzers share an `AnalysisSharedArtifacts` holder. It contains:
-
-- the variable-analysis foundation: type graph, indices, root environment,
-  any-variable index;
-- collected views: access graph, usage tracker, alias links, effect-flow
-  edges, module contexts, typedef index;
-- a local-variable environment cache;
-- performance counters;
-- the completed variable analyzer for the target.
+Per-target analyzers may receive an `AnalysisSharedArtifacts` holder for their
+target. It memoizes work derived from the parsed project, such as the
+variable-analysis foundation (type graph, indices, root environment, and
+any-variable index) and local-variable environments, with performance counters
+for diagnostics.
 
 The holder is opportunistic:
 
-- only the variable analyzer builds the foundation;
-- later analyzers may reuse it;
+- an analyzer that needs the foundation ensures it is built, and the first
+  caller pays for it;
 - an analyzer that runs alone builds what it needs;
-- no analyzer reads another analyzer's report;
+- no analyzer reads another analyzer's report and none requires another to have
+  run first;
 - shared state is never mutated after construction;
 - it is scoped to one target, one run, and one parse, and is never persisted.
 

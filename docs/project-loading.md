@@ -114,21 +114,23 @@ for the selected library, not the subject of the run.
 
 ## What the graph contains
 
-`ProjectGraph` is the analysis index:
+`ProjectGraph` is the analysis index. The load state is grouped into three
+values, so a reader can take the measurements or the diagnostics without also
+reaching into the parsed index:
 
 - `ast_by_name`: every parsed base picture by name;
 - `root_origins`: the source path and library that identify a root program;
 - `moduletype_defs` and `datatype_defs`: definitions keyed by library, name,
   and file so same-named types from different libraries coexist;
 - `library_dependencies` and `source_dependencies`;
-- `missing`: names that were not resolved;
-- `warnings`: non-fatal load notices;
-- `failures`: typed failure records with message and location;
-- `unavailable_libraries`: libraries that could not be read;
 - `source_files` and `source_file_libraries`;
-- cache metadata;
-- load and graphics timings;
-- graphics attachments for each program.
+- `diagnostics` (`LoadDiagnostics`): `missing`, `warnings`, typed `failures`,
+  `unavailable_libraries`, `suppressed_diagnostics`, and `root_diagnostics`;
+- `timings` (`LoadTimings`): per-stage and per-program load durations, and the
+  graphics phase durations;
+- `cache_provenance` (`CacheProvenance`): the analysis cache key, the files the
+  key was computed from, and whether the graph came back from the cache;
+- `graphics_attachments` for each program.
 
 The root view returned to analyzers is the root base picture with the merged
 module-type and datatype definitions.
@@ -160,12 +162,14 @@ Loading intentionally distinguishes conditions:
 An unmatched target does not produce a partial analysis. The loader records the
 failure and the application layer decides whether to continue with other
 targets or fail the command. The headless `analyze` command treats an unloaded
-selected target as a target-loading error.
+selected target as a target-loading error, and a run that still analyzed other
+targets exits `2` with a failed-attempt record rather than stored findings.
 
 Parser diagnostics that belong to the parser's own validation surface are not
 copied into the analysis result. They are translated into SattLint policy only
-where SattLint has a decision to make. Structural findings that SattLint can
-prove are left to the owning analyzer.
+where SattLint has a decision to make, and the diagnostics the load accepted
+anyway are counted as `suppressed_diagnostics` so completeness can report them.
+Structural findings that SattLint can prove are left to the owning analyzer.
 
 ## Program batches for ICF
 

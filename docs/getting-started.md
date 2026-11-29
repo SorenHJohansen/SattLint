@@ -98,9 +98,15 @@ sattlint project targets
 ```
 
 `project init` writes a minimal version 2 `.slproj` in the current directory and
-refuses to overwrite an existing file. `project targets` lists each unit it can
-find, with its inferred kind and resolved path, so you can copy valid names into
-the project.
+refuses to overwrite an existing file. It chooses the mode that reads the source
+files already present, so a directory of draft files is not scaffolded as
+official. `project targets` lists each unit it can find, with its inferred kind
+and resolved path, and reports the mode and any source files that mode ignores,
+so you can copy valid names into the project.
+
+An existing version 1 project is read with the standard string capacities and a
+warning. `sattlint project migrate` upgrades it to version 2 and keeps a
+`.v1.bak` copy.
 
 A minimal version 2 project looks like this:
 
@@ -236,6 +242,6 @@ See [Change Review](change-review.md) for the artifact contract.
 | `No .slproj found` | The current directory has no project file in its ancestry. | Pass `--project PATH` or create `.slproj`. |
 | Target not found | Wrong name, wrong directory, or wrong mode. | Use a bare unit name and check `program_dir` and `mode`. |
 | Configuration value error | A key has the wrong type or an unknown key. | See [Configuration](configuration.md). |
-| `Missing required [string_capacities]` | The project file is version 1 or incomplete. | Add all five capacities. |
+| `Missing required [string_capacities]` | The version 2 project file is incomplete. | Add all five capacities, or migrate a version 1 file. |
 
 More answers are in [Troubleshooting](troubleshooting.md).

@@ -380,43 +380,55 @@ Follows variable values through the code step by step. It reports:
 - a non-State variable written from several sites that can run in the same
   scan.
 
-## Shared semantic artifacts
+## Analyzer independence
 
-The `variables` analyzer builds a per-target foundation and collected views:
-the type graph, symbol and datatype indices, root environment, access graph,
-usage tracker, alias links, and effect-flow edges.
+Every analyzer receives the same `AnalysisContext` and returns its own report.
+Execution order never changes correctness:
 
-Other per-target analyzers such as `sfc` may reuse these memoized artifacts when
-they run in the same batch. This is an optimization, not a contract:
-
-- there is no declared `requires` relationship;
+- there is no declared `requires` relationship between analyzers;
 - no analyzer reads another analyzer's report;
 - an analyzer that runs alone builds what it needs itself;
+- the framework may memoize data it derived from the parsed project for one
+  target, but that is an internal optimization, not a dependency another
+  analyzer can rely on;
 - shared state is read-only after construction.
 
 ## Reporting contract
 
-Every analyzer returns a report with a summary and a list of issues. Reports are
-normalized into one finding model with:
+An analyzer is a `run(context) -> Report` callable. `Report` exposes an `issues`
+sequence and a `summary()` string. Every issue satisfies the typed `ReportIssue`
+protocol: `issue_kind`, `message`, `severity`, `module_path`, and `data`. The
+structure analyzers and the variable analyzers use different issue records, but
+both meet that protocol, so the findings layer consumes either without probing
+private attributes.
+
+Reports are normalized into one finding model with:
 
 - a kind and human-readable label;
 - a message;
 - a module path;
 - an optional rule identifier;
+- a severity;
 - an optional explanation and suggestion;
+- an optional source file, line, column, and end line;
 - structured data used by the results tree and JSON output.
 
-Text and Markdown output use the human label. JSON and NDJSON keep the machine
-fields needed by consumers.
+Severity and labels have one source: the per-kind metadata table in the
+analyzer framework (`FINDING_KINDS`). An unlisted kind falls back to the
+analyzer spec's `default_severity`; a kind without a curated label is humanized
+from its key. Text and Markdown output use the human label. JSON and NDJSON keep
+the machine fields needed by consumers.
 
 ## Adding a built-in analyzer
 
 A built-in analyzer has three parts:
 
-1. An analyzer module exposing a thin `analyze_*` entry point.
-2. A declarative spec in the analyzer catalog with key, name, description,
-   category, scope, and context inputs.
-3. A default finding severity used when a kind has no curated entry.
+1. An analyzer module exposing a thin `analyze_*` entry point that returns a
+   `Report`.
+2. A declarative `AnalyzerSpec` in the analyzer catalog with key, name,
+   description, category, scope, and the kind keys it can emit.
+3. A curated severity and optional label for each kind it emits, plus a
+   `default_severity` for any kind without an entry.
 
 Follow the surrounding package conventions:
 

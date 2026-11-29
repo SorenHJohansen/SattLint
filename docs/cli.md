@@ -6,15 +6,18 @@ stdout are terminals, and exits 2 with the usage otherwise. Running
 write data to stdout, write diagnostics to stderr, and return a documented exit
 code.
 
-The compact command table also appears in [FEATURE_GUIDE.md](../FEATURE_GUIDE.md).
-This page is the full reference, including selection rules and output
-contracts.
+[FEATURE_GUIDE.md](../FEATURE_GUIDE.md) is the one-page command map. This page
+is the full reference, including selection rules and output contracts.
 
 ## Commands at a glance
 
 | Command | Purpose |
 | --- | --- |
 | `sattlint project show` | Show the resolved project settings. |
+| `sattlint project targets` | List the targets the configured roots provide. |
+| `sattlint project check` | Validate the project schema, roots, and targets. |
+| `sattlint project init` | Create a minimal version 2 project file. |
+| `sattlint project migrate` | Upgrade a version 1 project file to version 2. |
 | `sattlint analyzers list` | List selectable analyzers with keys, categories, and metadata. |
 | `sattlint analyze` | Run analyzers and report findings. |
 | `sattlint review` | Generate Change Review JSON and Markdown artifacts. |
@@ -83,17 +86,26 @@ sattlint project show --project ./projects --format json
 ## `sattlint project targets`
 
 Lists every target the configured roots provide, with the inferred kind
-(`program` or `library`), the resolved file path, and any identity problem.
+(`program` or `library`), the resolved file path, and any identity problem. The
+text summary names the project, the active mode, and the target count; warnings
+and errors follow as bullet lists.
 
 Options: `--project`, `--format {json,text}`, `--output`, `--quiet`.
 
 - A target under `program_dir` is a program; a target under `ABB_lib_dir` or an
   `other_lib_dirs` entry is a library. The kind is inferred from the root, not
   parsed from the source.
-- A duplicate name in one root is a warning.
+- A unit's `.s` and `.x` files are one target: they are the draft and official
+  versions of the same unit, not a duplicate.
+- Two files for one unit with the same extension shadow each other and produce
+  a warning.
 - The same name in two roots is an error that names both files.
 - A configured target that keeps a file suffix, or that is not found in any
   configured root, is an error that suggests the correction.
+- Source files the active mode does not read are reported as a warning with
+  their extension counts and the mode that would read them. The JSON payload
+  also carries the full `ignored_files` list, so an empty target list is not
+  mistaken for an empty directory.
 - The command exits `1` when it reports an error and `0` otherwise. A missing
   project is exit `2`.
 
@@ -111,9 +123,14 @@ Options: `--project`, `--format {json,text}`, `--output`, `--quiet`.
 
 The check combines the conditional filesystem validation with the target scan,
 so an unused optional directory does not fail it while a missing required root
-or an ambiguous target does. The JSON payload carries `ok`, `errors`,
-`warnings`, and `target_count`. The command exits `0` when the project is valid,
-`1` when it reports an error, and `2` for a missing or unreadable project.
+or an ambiguous target does. It reports the active mode and the ignored source
+files the same way `project targets` does. The JSON payload carries `ok`,
+`errors`, `warnings`, `target_count`, `mode`, and `ignored_files`. The command
+exits `0` when the project is valid, `1` when it reports an error, and `2` for a
+missing or unreadable project.
+
+This is project validation, not source validation: SattLine syntax and
+language rules stay with the parser package.
 
 ```bash
 sattlint project check --project app.slproj
@@ -121,8 +138,16 @@ sattlint project check --project app.slproj
 
 ## `sattlint project init`
 
-Writes a minimal valid version 2 project file. It creates parent directories and
-refuses to overwrite an existing file.
+Writes a minimal valid version 2 project file. A bare path names a directory:
+the directory is created when it is missing and the project file is written
+inside it as `.slproj`. Only a path that already ends in `.slproj` names the
+file itself. Parent directories are created, and an existing file is never
+overwritten.
+
+The mode follows the source files already in the target directory: a directory
+with only official files gets `official`, a directory with any draft file gets
+`draft` so no file is hidden, and an empty directory keeps the documented
+`official` default. The command prints the chosen mode and the reason.
 
 Options: `PATH` (a directory or a `.slproj` path, default the current
 directory), `--format {json,text}`, `--output`, `--quiet`.
@@ -140,6 +165,27 @@ commands:
 sattlint project init
 sattlint project targets
 sattlint project check
+```
+
+## `sattlint project migrate`
+
+Upgrades a version 1 project file to version 2 in place. Version 1 predates the
+required `[string_capacities]` table; loading one works but reports a warning
+that names the missing table and the standard values, so the migration is the
+durable fix.
+
+- The original bytes are copied to `<project>.v1.bak` before the file is
+  replaced atomically.
+- Unknown top-level keys are preserved.
+- A version 1 file whose explicit capacities conflict with the required shape
+  is refused instead of rewritten.
+- A file that is already version 2 is not rewritten, so the command is
+  idempotent and safe to run in a pipeline.
+
+Options: `--project`, `--format {json,text}`, `--output`, `--quiet`.
+
+```bash
+sattlint project migrate --project app.slproj
 ```
 
 ## `sattlint analyzers list`
@@ -186,6 +232,8 @@ Selection rules:
 - Analyzer keys are case-insensitive.
 - Selection is exact. Nothing is added, removed, reordered, or replaced.
 - Targets are matched case-insensitively against configured target names.
+- A `--module` prefix that matches none of the module paths the run reported is
+  a usage error with exit code `2`, instead of an empty report that exits `0`.
 - An empty filter value is a usage error.
 
 Analyzers run in the parent process, one at a time, in the run's declared order.
@@ -240,8 +288,9 @@ sattlint analyze --project app.slproj --no-cache --no-save
 sattlint analyze --project app.slproj --baseline .sattlint-baseline.json --fail-on warning
 ```
 
-The analyze summary carries `fail_on` with the chosen threshold and
-`by_severity` with the finding count in each bucket.
+The analyze summary carries `findings` (distinct findings after repeats
+collapse) and `occurrences` (every reported issue), `by_severity`, `fail_on`,
+and the completeness block described below.
 
 ### Module attribution
 
@@ -261,25 +310,46 @@ that stay unused instead.
 If one or more targets cannot be loaded but at least one target succeeds, the
 command still writes the successful targets' findings, adds a `failures` array
 and a `failed_targets` count to the document, marks the failed targets in the
-text summary, and returns exit code `2`. A partial run is never written to run
-history, so `findings --run latest` cannot present it as a complete result.
+text summary, and returns exit code `2`. The partial result is not stored as a
+completed run. A failed-attempt record is stored instead, so `findings --run
+latest` refuses it rather than presenting an older success as current.
 
 Each failure entry names the target, its `kind` (`load`, `read`, or `parse`),
 a message, and the file, line, and column when the parser reported them; absent
 positions are `null`. An unreadable file is reported as a `read` failure with
-its path, not as a parse failure. Failure lists are capped at 12 entries and the
-remainder is summarized as a count.
+its path, not as a parse failure. A parse failure appends the parser's own
+explanation, including the unexpected token and the expected alternatives.
+Failure lists are capped at 12 entries and the remainder is summarized as a
+count.
 
 If every target fails, an analyzer raises, or the self-check fails, the command
 writes diagnostics to stderr, removes any previous `--output` file, and returns
 exit code `2`. The run is stored with a `failed` status and its failure detail,
-so it becomes `latest` instead of an older successful run. `findings --run
-latest` then exits `2` and names the failed run. A cancelled run returns `130`
-and removes the stale output file; it is not stored. This prevents a pipeline
-from archiving an old result as if it were fresh.
+so it becomes `latest` instead of an older successful run.
+`findings --run latest` then exits `2` and names the failed run. A cancelled run
+returns `130` and removes the stale output file; it is not stored. This prevents
+a pipeline from archiving an old result as if it were fresh.
 
 `--quiet` suppresses the unknown-project-key warning and the human summary, but
 never the final error line.
+
+### Completeness
+
+Every analyze document carries `summary.completeness`, which states how much of
+the configured target set the run actually covered:
+
+- `analyzed`: targets that produced analyzer results;
+- `analyzed_from_cache`: analyzed targets reported from the warmed report cache,
+  so this run did not recount their parser diagnostics;
+- `failed`: targets that did not load, each with its failure kind and the first
+  line of the reason;
+- `suppressed_parser_diagnostics`: parser diagnostics accepted without failing
+  the load, counted by name;
+- `unavailable_libraries`: dependencies the graph could not resolve.
+
+A failed target produced no findings, and the text summary says so. An empty
+finding list is not a clean result when a target failed or a diagnostic was
+suppressed.
 
 ## `sattlint review`
 
@@ -377,12 +447,13 @@ Rules:
   Repeated identical findings collapse into one entry with an occurrence count.
 - `--limit` applies after filtering and before grouping.
 - Each finding line starts with its severity tag, for example `[warning]`, then
-  the target name, then the source location the analyzer recorded when it knows
-  one, for example `[warning] Demo  /work/app/programs/Demo.s:12:4`. The CLI does
-  not rewrite that path to a repository-relative form; it shows what the
-  analyzer recorded. The baseline file stores a project-relative file instead.
-  A finding with only a line, or no location, stays readable without
-  placeholders.
+  the target name, then the source location the loader recorded for the finding,
+  for example `[warning] Demo  /work/app/programs/Demo.s:12:4`. The file is the
+  resolved source path, so it is absolute when the configured root resolves to
+  an absolute path; the CLI does not rewrite it to a repository-relative form.
+  A span renders as `Demo.s:12-14:4`. The baseline file stores a project-relative
+  file instead. A finding with only a line, or no location, stays readable
+  without placeholders.
 - `latest` resolves within the project: discovery from the current directory,
   or an explicit `--project`. A run recorded for another project is never
   returned.
@@ -466,9 +537,12 @@ smaller than the analyzer reported.
 - The JSON document carries `project`, `runs`, `skipped`, and `skipped_count`.
   Each run carries `run_id`, `started_at`, `finished_at`, `project_tag`,
   `project_path`, `target_count`, `analyzer_count`, `finding_count`,
-  `failure_count`, `status`, and `truncated`. A truncated run shows
-  `[truncated]` in the text status column, because the stored finding count can
-  be smaller than the analyzer reported.
+  `occurrences`, `issue_count`, `failure_count`, `status`, and `truncated`.
+  `occurrences` counts every issue before repeated findings collapse;
+  `issue_count` is the same value under its old name and is kept as a
+  one-release alias. A truncated run shows `[truncated]` in the text status
+  column, because the stored finding count can be smaller than the analyzer
+  reported.
 
 ```bash
 sattlint runs list --project app.slproj
@@ -507,23 +581,35 @@ does not exist.
 
 ### `sattlint runs prune`
 
-Removes run records this build cannot load, such as a record from another
-schema version or a corrupt file, together with their sidecars.
+Removes run records this build cannot load, such as a corrupt file, together
+with their sidecars. A record from another schema version is left in place
+unless `--force` asks for it, because it may be history a newer build still
+needs to read.
 
 | Option | Effect |
 | --- | --- |
-| `--keep N` | Also delete readable records older than the newest N. |
+| `--keep N` | Also delete readable records older than the newest N for the project. |
+| `--project PATH` | Project file or directory that scopes the `--keep` cut. |
+| `--all-projects` | Apply the `--keep` cut to the combined readable set instead of one project. |
+| `--force` | Also delete records from another schema version. |
 | `--format {json,text}` | Output format; default `text`. |
 | `--output PATH` | Write output to a file instead of stdout. |
 | `--quiet` | Suppress progress and diagnostics on stderr. |
 
-A plain prune deletes only records it cannot read. A readable record is deleted
-only when `--keep N` asks for a bounded history. The JSON document carries
-`removed`, `unreadable`, `over_limit`, `kept`, and `removed_run_ids`.
+A plain prune deletes only records it cannot read. A record from another schema
+version is counted and protected, not deleted. A readable record is deleted
+only when `--keep N` asks for a bounded history, and that cut is scoped to one
+project so pruning one project never deletes another project's runs. Without a
+project scope, `--keep` is refused; pass `--project` or `--all-projects`.
+
+The JSON document carries `removed`, `unreadable`, `over_limit`, `kept`,
+`removed_run_ids`, `protected`, and `protected_run_ids`.
 
 ```bash
 sattlint runs prune
 sattlint runs prune --keep 20
+sattlint runs prune --keep 20 --all-projects
+sattlint runs prune --force
 ```
 
 ## `sattlint baseline`
@@ -533,8 +619,9 @@ accepted. By default it is `.sattlint-baseline.json` next to the project file.
 The document carries a schema version, the generator and creation time, and an
 `entries` array sorted by stable finding identity. Each entry stores the
 identity, analyzer, kind, severity, module path, project-relative file, line,
-and message. It never stores an absolute path, a source snippet, or an
-occurrence count.
+message, optional rule identifier, and the symbol and context the finding is
+about. It never stores an absolute path, a source snippet, or an occurrence
+count.
 
 A reader rejects an unknown schema version instead of treating the document as
 empty.
@@ -584,9 +671,10 @@ sattlint analyze --project app.slproj --baseline .sattlint-baseline.json --fail-
 - Unchanged: same identity, same severity, same file, and same line.
 - Moved: same identity with a different file or line, or an identity that
   disappeared while exactly one unmatched baseline entry shares its analyzer,
-  kind, module path, and message. The secondary match ignores a leading source
-  position such as `Program.icf:12:` or `Demo.s:12-14`, so a line shift is
-  still recognized as the same site. A moved entry is reported, never fatal.
+  kind, and module path, and any rule identifier, symbol, or context the
+  baseline recorded. The secondary match ignores the message, so an analyzer
+  that reworded a finding between releases still matches the accepted entry.
+  A moved entry is reported, never fatal.
 - Changed: same identity with a higher severity. This is the only change that
   can fail a run.
 - Added: a current finding with no identity match and no unique secondary
@@ -623,6 +711,8 @@ one.
   containing a stable code, a message, and details.
 - A partial analyze document adds a `failures` array and a `failed_targets`
   count. Successful runs keep the same shape without those fields.
+- Every analyze summary carries `findings`, `occurrences`, `by_severity`,
+  `total_findings`, `targets`, `analyzers`, `fail_on`, and `completeness`.
 - An `analyze --baseline` document adds a `baseline` object with `path`, the
   `added`, `moved`, `changed`, `stale`, and `unchanged` counts, and an `entries`
   array for every non-unchanged entry. A moved record adds `previous_file` and
@@ -635,7 +725,7 @@ one.
   `skipped_count`. A `runs show` document carries the run summary plus
   `selected_analyzers`, `analyzers`, `failures`, and the failure reason. A
   `runs prune` document carries `removed`, `unreadable`, `over_limit`, `kept`,
-  and `removed_run_ids`.
+  `removed_run_ids`, `protected`, and `protected_run_ids`.
 - A `review` document carries `project`, `output_dir`, `targets`, `failures`,
   `generated_targets`, and `failed_targets`. Each target entry carries its
   target, JSON artifact path, and Markdown artifact path. Each failure entry

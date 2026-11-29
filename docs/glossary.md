@@ -93,8 +93,8 @@ definitions.
 
 **Finding**
 One normalized issue from an analyzer. It has a kind, message, module path,
-optional rule identifier, optional explanation and suggestion, and structured
-data.
+optional rule identifier, severity, optional explanation and suggestion,
+optional source location, and structured data.
 
 **Finding ID**
 A stable hash that identifies one finding across runs.
@@ -111,23 +111,24 @@ A `.slproj` TOML file that describes one analysis project.
 
 **Project graph**
 The analysis index built from a loaded project. It holds parsed pictures, type
-definitions, source files, failures, warnings, graphics attachments, and cache
-metadata.
+definitions, source files, graphics attachments, and grouped load state:
+diagnostics, timings, and cache provenance.
 
 **Report cache**
 See analysis report cache.
 
 **Run history**
-Stored records of completed analyses, used by `findings`, `show`, and the
-Results view.
+Stored records of completed analyses and failed attempts, used by `findings`,
+`show`, and the Results view.
 
 **Semantic snapshot**
 The immutable query facade over a loaded project: symbols, references, type
 graph, and call signatures.
 
 **Shared artifacts**
-Per-target semantic state built once and reused read-only by analyzers in the
-same batch. It is an optimization, not a dependency contract.
+Per-target state the framework may memoize for the current analysis. It is an
+optimization: an analyzer that runs alone builds what it needs, and no analyzer
+reads another analyzer's report.
 
 **String inference**
 The exact-string engine that sizes literals, copies, concatenations, and

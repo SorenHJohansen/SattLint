@@ -66,13 +66,18 @@ Unit names never include a file extension. Write `LineController`, not
 ### Target identity
 
 `sattlint project targets` scans the configured roots and reports each target
-with its inferred kind and resolved path.
+with its inferred kind and resolved path. The text summary also names the active
+mode; source files that mode does not read are reported as a warning with their
+extension counts and the mode that would read them, and the JSON payload lists
+them as `ignored_files`.
 
 - A target under `program_dir` is a program; a target under `ABB_lib_dir` or an
   `other_lib_dirs` entry is a library. The project file does not declare the
   kind.
-- Two files with the same unit name in one root produce a warning. The loader
-  uses one of them.
+- A unit's `.s` and `.x` files are one target: they are the draft and official
+  versions of the same unit.
+- Two files for one unit with the same extension shadow each other and produce
+  a warning.
 - The same unit name in two different roots is an error, because the choice
   would depend on search order. Remove one file or correct the directory.
 - A configured name that keeps its file suffix is an error that suggests the
@@ -81,7 +86,7 @@ with its inferred kind and resolved path.
   and asks for the directory or name correction.
 
 `sattlint project check` runs the same scan together with schema and filesystem
-validation.
+validation, and reports the same mode and ignored-file information.
 
 ## Path rules
 
@@ -161,10 +166,11 @@ maxstring = 140
 ```
 
 All five keys are required, every value must be a positive integer, and no
-other key is accepted. A missing table, a missing key, an unknown key, or a
-non-positive value is a load error that names the problem. A version 1 project
-is rejected with a message that names the required table and the standard
-values.
+other key is accepted for a version 2 file. A missing table, a missing key, an
+unknown key, or a non-positive value is a load error that names the problem. A
+version 1 file without the table is read with the standard values and a warning
+that names the missing table and those values. `sattlint project migrate`
+upgrades it to version 2, copies the original to `.v1.bak`, and is idempotent.
 
 The values are behavioral, not cosmetic. They drive:
 
@@ -215,8 +221,10 @@ one threshold and inherit the rest.
 
 Loading a `.slproj`:
 
-- rejects an unsupported version;
-- rejects a missing or malformed `[string_capacities]` table;
+- rejects a version other than 1 or 2;
+- reads a version 1 file with the standard capacities and a warning;
+- rejects a missing or malformed `[string_capacities]` table in a version 2
+  file;
 - rejects a wrong type for a known key;
 - rejects an invalid `mode`;
 - rejects a configured root that resolves outside the project directory unless
@@ -232,9 +240,11 @@ so a project can be opened while a share is temporarily unavailable.
 
 ## Version history
 
-- Version 1 predates the required string capacity table.
-- Version 2 requires `[string_capacities]` and is the only version current
-  SattLint loads.
+- Version 1 predates the required string capacity table. It is read with the
+  standard capacities and a warning, and `sattlint project migrate` upgrades it
+  in place.
+- Version 2 requires `[string_capacities]` and is what SattLint writes. A version
+  other than 1 or 2 is refused.
 
 ## Related pages
 

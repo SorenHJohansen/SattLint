@@ -245,11 +245,13 @@ relying on the nightly budget.
 
 The registry is the single rule catalog.
 
-1. Write the analyzer with a thin public `analyze_*` entry point.
+1. Write the analyzer as a `run(context) -> Report` callable with a thin public
+   `analyze_*` entry point.
 2. Put implementation on a class or focused helper modules.
-3. Add a declarative spec with key, name, description, category, scope, and
-   context inputs.
-4. Add a delivery severity default for its findings.
+3. Add an `AnalyzerSpec` with key, name, description, category, scope, and the
+   kind keys it can emit.
+4. Add a curated severity and optional label for each emitted kind, plus a
+   `default_severity` for a kind without an entry.
 5. Add a focused owner test and a minimal fixture.
 6. Update [Analyzers](analyzers.md) and any project examples that list keys.
 7. Run the analyzer architecture tests.

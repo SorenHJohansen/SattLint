@@ -115,8 +115,10 @@ sattlint runs list --format json
 sattlint findings --run latest --group-by target --format json
 ```
 
-Use `sattlint runs prune` to remove records this build cannot read. A plain
-prune never deletes a readable run; `--keep N` adds a bounded retention cut.
+Use `sattlint runs prune` to remove corrupt records this build cannot read. A
+plain prune never deletes a readable run or a record from another schema
+version; `--keep N` adds a bounded retention cut, and `--force` removes
+foreign-schema records.
 
 ## Related pages
 

@@ -121,6 +121,9 @@ enabled = true
 limit = 50
 ```
 
+The limit applies per project: saving a run in one project never deletes
+another project's history.
+
 `output.retention_lines` controls how many lines the interactive session output
 pane keeps.
 
@@ -146,6 +149,24 @@ configuration and in a project file. Project values win.
 | `source_byte_limit` | `8388608` | Largest single source file, in bytes, that the loader parses. |
 | `icf_byte_limit` | `16777216` | Largest single ICF file, in bytes, that the ICF analyzer reads. |
 | `project_byte_limit` | `536870912` | Largest total source size, in bytes, over every configured root. |
+| `icf_project_byte_limit` | `268435456` | Largest total ICF size, in bytes, that one ICF analyzer run reads. |
+| `icf_file_limit` | `64` | Most ICF files one ICF analyzer run reads. |
+
+Five user-level ceiling keys bound those limits. A project file can lower a
+limit but cannot raise it past the ceiling, so an untrusted project cannot ask
+for a load the user configuration does not allow:
+
+| Key | Default | Bounds |
+| --- | --- | --- |
+| `source_byte_limit_ceiling` | `67108864` | `source_byte_limit` |
+| `project_byte_limit_ceiling` | `4294967296` | `project_byte_limit` |
+| `icf_byte_limit_ceiling` | `134217728` | `icf_byte_limit` |
+| `icf_project_byte_limit_ceiling` | `1073741824` | `icf_project_byte_limit` |
+| `icf_file_limit_ceiling` | `512` | `icf_file_limit` |
+
+The ceilings live in the user configuration. A project value above its ceiling
+is clamped for the run, and `project check` reports the requested and effective
+values so the clamp is visible instead of silent.
 
 Rules:
 
@@ -160,8 +181,9 @@ Rules:
 - The analyzer settings are part of the analysis report cache key. Changing one
   invalidates cached analyzer reports even though the parsed project is
   unchanged.
-- The three byte limits are not part of the project cache key. They decide
-  whether a load is refused, not what a parsed graph contains.
+- The byte limits and the ICF file limit are not part of the project cache key.
+  They decide whether a load or an ICF read is refused, not what a parsed graph
+  contains.
 
 ### Input size limits
 
@@ -185,6 +207,12 @@ The ICF analyzer reads each configured file through the same kind of bounded
 read. A file above `icf_byte_limit` is reported as one "ICF file too large"
 finding that names the file and the limit, and the analyzer keeps validating
 the remaining ICF files.
+
+The ICF analyzer also has aggregate budgets. `icf_file_limit` caps how many ICF
+files one run reads, and `icf_project_byte_limit` caps their combined size.
+When a run would exceed either budget, the analyzer reports one finding that
+names the budget and the limit, then stops reading further ICF files instead of
+growing without bound.
 
 A refused target is one target's load failure. The run continues instead of
 aborting, other targets still load, and the summary marks the failed target.
@@ -228,7 +256,8 @@ Configuration validation has two levels.
 - `review.output_dir` must be a path string;
 - every string capacity must be a positive integer;
 - every analyzer threshold must be a positive integer;
-- every input byte limit must be a positive integer;
+- every input byte limit, ICF file limit, and limit ceiling must be a positive
+  integer;
 - a module-layout distance must be a finite positive number.
 
 **Filesystem validation** checks configured paths and targets:
@@ -285,7 +314,6 @@ fails.
 | `XDG_CONFIG_HOME` | Relocates the Linux configuration directory. |
 | `XDG_CACHE_HOME` | Relocates the Linux cache directory. |
 | `APPDATA` | Relocates the Windows configuration and cache roots. |
-| `SATTLINT_UI` | Selects the interactive UI. Only `textual` is accepted. |
 | `SATTLINT_PROFILE` | Enables the profiler-gated diagnostics log. |
 | `SATTLINT_PROFILE_ANALYZERS` | Enables analyzer reuse diagnostics and timings. |
 

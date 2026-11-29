@@ -68,7 +68,7 @@ A directory argument must contain exactly one file ending in `.slproj`.
 
 ### `Missing required [string_capacities]`
 
-The project is version 1 or incomplete. Add the required table:
+The project is version 2 but incomplete. Add the required table:
 
 ```toml
 [string_capacities]
@@ -79,7 +79,9 @@ linestring = 80
 maxstring = 140
 ```
 
-All five keys are required, and every value must be a positive integer.
+All five keys are required, and every value must be a positive integer. A
+version 1 file without the table is read with these standard values and a
+warning; run `sattlint project migrate` to write them into the file.
 
 ### Unknown configuration key
 
@@ -123,15 +125,19 @@ Order matters: earlier roots are searched first.
 ### A target fails to load
 
 A load is all or nothing. The error names the target and usually the missing
-dependency or the parser diagnostic that stopped it. Enable debug logging for
-more detail, then rerun the focused load. If the failure is in the grammar or
-parser-owned syntax, report it to the `sattline-parser` project.
+dependency. When the failure is a parse failure, the message also carries the
+parser's own explanation: the unexpected token and what it expected, with the
+line and column the parser reported. Enable debug logging for more detail, then
+rerun the focused load. If the failure is in the grammar or parser-owned syntax,
+report it to the `sattline-parser` project.
 
 When other targets loaded, the command still reports their findings and marks
-the failed target, then exits `2` without saving the partial run. A failure
-reported as a read error names the file and its path, and the fix is usually a
-missing file, a directory in its place, or a permission problem. A parse
-failure carries the parser's line and column when it reported one.
+the failed target, then exits `2`. The partial findings are not stored as a
+completed run; a failed-attempt record is stored so `findings --run latest`
+refuses it. A failure reported as a read error names the file and its path, and
+the fix is usually a missing file, a directory in its place, or a permission
+problem. A parse failure carries the parser's line and column when it reported
+one.
 
 Failure lists are capped at 12 entries per section and the remainder is shown
 as a count, so a broken dependency graph does not turn one error into pages of
@@ -181,10 +187,12 @@ into shared output.
 
 ### `findings` cannot find the run
 
-- A run is stored only when run history is enabled, `--no-save` was not passed,
-  and every selected target loaded.
+- A run is stored when run history is enabled and `--no-save` was not passed.
+  A run that failed to load every target, or failed in the self-check or an
+  analyzer, is stored as a failed attempt rather than as findings.
 - `--run latest` uses the newest stored run for the project discovered from the
-  current directory, or named with `--project`.
+  current directory, or named with `--project`. A failed newest record is
+  refused with exit `2`; it never falls back to an older success.
 - Without a discoverable project, `latest` is refused; pass `--project` or an
   explicit run ID.
 - A run ID prefix must be unique.
