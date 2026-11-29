@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 from pathlib import Path
 
@@ -58,6 +59,11 @@ from tests.helpers.change_review_support import (
 )
 
 pytestmark = pytest.mark.unit
+
+_posix_only = pytest.mark.skipif(
+    os.name != "posix",
+    reason="Windows chmod only toggles the read-only bit, so permission bits cannot be asserted",
+)
 
 
 def test_generate_change_review_writes_json_and_markdown(tmp_path: Path):
@@ -552,6 +558,7 @@ def test_artifact_names_use_the_review_utc_timestamp(tmp_path: Path):
     assert later_json.name != json_path.name
 
 
+@_posix_only
 def test_review_artifacts_are_owner_only(tmp_path: Path):
     review = _review_with_timestamp("2026-11-19T10:20:30Z")
     output_dir = tmp_path / "change-review"
@@ -563,6 +570,7 @@ def test_review_artifacts_are_owner_only(tmp_path: Path):
     assert stat.S_IMODE(markdown_path.stat().st_mode) == 0o600
 
 
+@_posix_only
 def test_review_directory_is_narrowed_when_it_exists_broader(tmp_path: Path):
     review = _review_with_timestamp("2026-11-19T10:20:30Z")
     output_dir = tmp_path / "change-review"

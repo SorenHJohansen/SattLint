@@ -12,6 +12,11 @@ import pytest
 from sattlint.core import profiling
 from sattlint.core.timings import PhaseTiming
 
+_posix_only = pytest.mark.skipif(
+    os.name != "posix",
+    reason="Windows chmod only toggles the read-only bit, so permission bits cannot be asserted",
+)
+
 
 def test_phase_bottleneck_reports_the_recorded_duration() -> None:
     bottleneck = profiling.bottleneck_from_phase_timings(
@@ -46,6 +51,7 @@ def _emit_events(recorder: profiling.ProfileRecorder, count: int, *, padding: in
         )
 
 
+@_posix_only
 def test_profile_log_and_directory_are_owner_only(tmp_path: Path) -> None:
     log_path = tmp_path / "profile" / "profile.jsonl"
     recorder = profiling.ProfileRecorder(log_path)
@@ -56,6 +62,7 @@ def test_profile_log_and_directory_are_owner_only(tmp_path: Path) -> None:
     assert stat.S_IMODE(log_path.stat().st_mode) == 0o600
 
 
+@_posix_only
 def test_profile_directory_is_narrowed_when_it_exists_broader(tmp_path: Path) -> None:
     profile_dir = tmp_path / "profile"
     profile_dir.mkdir()
