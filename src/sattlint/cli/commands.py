@@ -740,6 +740,19 @@ def _resolve_analyzer_keys(requested: tuple[str, ...]) -> list[str]:
     return canonical
 
 
+def _selection_requires_targets(keys: Iterable[str]) -> bool:
+    """Whether at least one selected analyzer needs the configured targets.
+
+    A run whose selection holds only per-run analyzers, such as ICF
+    configuration checks, loads no target, so a project without configured
+    targets can still run it.
+    """
+    from ..analyzers.registry import get_selectable_analyzers  # noqa: PLC0415
+
+    scopes = {spec.key: spec.scope for spec in get_selectable_analyzers()}
+    return any(scopes.get(key, "per-target") == "per-target" for key in keys)
+
+
 def _apply_target_filter(cfg: ConfigDict, requested: tuple[str, ...]) -> ConfigDict:
     if not requested:
         return cfg
@@ -1261,7 +1274,8 @@ def command_analyze(args: argparse.Namespace) -> int:
     baseline_path, baseline = _load_analyze_baseline(options.baseline, project.root)
     cfg = _apply_target_filter(effective_project_config(project, quiet=options.output.quiet), options.targets)
     keys = _resolve_analyzer_keys(options.analyzers or project.analyzers)
-    _require_configured_targets(cfg)
+    if _selection_requires_targets(keys):
+        _require_configured_targets(cfg)
     project_path = str(project.path)
     result = _capture_run(
         cfg,

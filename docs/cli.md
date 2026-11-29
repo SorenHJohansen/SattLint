@@ -240,6 +240,9 @@ Selection rules:
 - Analyzer keys are case-insensitive.
 - Selection is exact. Nothing is added, removed, reordered, or replaced.
 - Targets are matched case-insensitively against configured target names.
+- A run whose selected analyzers are all per-run does not load targets, so it
+  can run in a project with no configured targets. A selection that includes a
+  per-target analyzer requires at least one configured target.
 - A `--module` filter may name a configured target. `--module Demo` selects
   every finding the target reported, and `--module Demo.Pump` selects the
   findings at or below `Pump` in that target. A module path on its own, such as

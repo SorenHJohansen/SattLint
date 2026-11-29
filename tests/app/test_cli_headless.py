@@ -1237,6 +1237,69 @@ def test_analyze_without_configured_targets_fails_preflight_without_running(
     assert payload["error"]["message"] == "No analysis targets are configured."
 
 
+def test_analyze_runs_a_per_run_only_selection_without_targets(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "programs").mkdir()
+    project = _write_project(tmp_path, targets=[], analyzers=["icf"])
+    calls: list[object] = []
+    result = ChecksRunResult(
+        output_lines=(),
+        targets=(
+            ChecksTargetResult(
+                target_name="ICF configuration",
+                is_library=False,
+                analyzers=(
+                    ChecksAnalyzerResult(
+                        key="icf",
+                        name="ICF configuration",
+                        status="completed",
+                        summary="ICF configuration: ok",
+                    ),
+                ),
+                is_pseudo=True,
+            ),
+        ),
+        selected_analyzers=("icf",),
+        run_id="run-analyze",
+    )
+
+    def _collect(*args: object, **_kwargs: object) -> ChecksRunResult:
+        calls.append(args)
+        return result
+
+    monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _collect)
+
+    code = run_cli(["analyze", "--project", str(project), "--analyzer", "icf", "--format", "json", "--fail-on", "none"])
+
+    assert code == 0
+    assert calls
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["selected_analyzers"] == ["icf"]
+
+
+def test_analyze_a_per_target_selection_still_requires_targets(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "programs").mkdir()
+    project = _write_project(tmp_path, targets=[], analyzers=["icf"])
+
+    def _fail_start(*_args: object, **_kwargs: object) -> ChecksRunResult:
+        pytest.fail("a per-target selection must not start without targets")
+
+    monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fail_start)
+
+    code = run_cli(["analyze", "--project", str(project), "--analyzer", "variables", "--format", "json"])
+
+    assert code == 2
+    payload = json.loads(capsys.readouterr().err)
+    assert payload["error"]["code"] == "no_targets"
+
+
 def test_analyze_self_check_failure_names_the_preflight(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
