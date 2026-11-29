@@ -318,6 +318,10 @@ fails.
 | `SATTLINT_PROFILE_ANALYZERS` | Enables analyzer reuse diagnostics and timings. |
 | `SATTLINT_UI` | Selects the interactive UI. `textual` is the only supported value. |
 
+A base-directory variable is honored only when it holds an absolute path. An
+empty or relative value is treated as unset, so the cache and configuration
+directories stay under the home directory instead of the working directory.
+
 Profiling writes a JSONL log under the cache directory. It never changes
 analysis results.
 

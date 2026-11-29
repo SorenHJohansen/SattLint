@@ -10,13 +10,26 @@ def get_config_path() -> Path:
     return get_config_dir() / "config.toml"
 
 
+def absolute_env_dir(variable: str) -> Path | None:
+    """The absolute directory named by *variable*, or ``None`` when unusable.
+
+    An empty value, whitespace, or a relative path cannot name a base directory
+    (``Path("")`` is the current directory), so each yields ``None`` and the
+    caller applies the platform default. A caller that has a valid value never
+    evaluates its default.
+    """
+    value = os.environ.get(variable, "").strip()
+    if not value:
+        return None
+    candidate = Path(value)
+    return candidate if candidate.is_absolute() else None
+
+
 def _config_base_dir() -> Path:
     if os.name == "nt":
-        appdata = os.environ.get("APPDATA")
-        base = Path(appdata) if appdata is not None else Path.home() / "AppData" / "Roaming"
+        base = absolute_env_dir("APPDATA") or Path.home() / "AppData" / "Roaming"
     else:
-        xdg_config_home = os.environ.get("XDG_CONFIG_HOME")
-        base = Path(xdg_config_home) if xdg_config_home is not None else Path.home() / ".config"
+        base = absolute_env_dir("XDG_CONFIG_HOME") or Path.home() / ".config"
     return base / "sattlint"
 
 
@@ -66,6 +79,7 @@ def get_change_review_dir_location() -> Path:
 
 
 __all__ = [
+    "absolute_env_dir",
     "config_dir_location",
     "config_path_location",
     "get_change_review_dir",

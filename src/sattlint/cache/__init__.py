@@ -19,6 +19,7 @@ from typing import Protocol, cast, runtime_checkable
 
 from .. import parser_api
 from ..config.defaults import PROJECT_CACHE_CONFIG_KEYS
+from ..config.paths import absolute_env_dir
 from ..utils.casefolding import unit_key
 from .classes import AnalysisReportCache, ASTCache
 from .manager import (
@@ -739,11 +740,9 @@ def _save_manifest_payload(path: Path, manifest: CacheManifest, *, cache_key: st
 def cache_dir_location() -> Path:
     """The cache directory path without creating it."""
     if os.name == "nt":
-        appdata = os.environ.get("APPDATA")
-        base = Path(appdata) if appdata is not None else Path.home() / "AppData" / "Roaming"
+        base = absolute_env_dir("APPDATA") or Path.home() / "AppData" / "Roaming"
         return base / "sattlint" / "cache"
-    xdg_cache_home = os.environ.get("XDG_CACHE_HOME")
-    base = Path(xdg_cache_home) if xdg_cache_home is not None else Path.home() / ".cache"
+    base = absolute_env_dir("XDG_CACHE_HOME") or Path.home() / ".cache"
     return base / "sattlint"
 
 
