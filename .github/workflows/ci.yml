@@ -57,18 +57,26 @@ jobs:
         run: uv run --frozen python -m pytest tests/test_release_state.py -q
 
       # Only a tagged build compares against a tag, so ordinary branch and pull
-      # request runs need no git metadata. The tag is the version with its
-      # leading "v" removed.
-      - name: Check tag matches package version
+      # request runs keep the candidate [Unreleased] semantics. A tag must name
+      # the package version, and that version must already have a dated
+      # changelog section.
+      - name: Check the tag has a dated changelog section
         if: github.ref_type == 'tag'
         run: |
-          expected="${GITHUB_REF_NAME#v}"
-          actual="$(uv run --frozen python -c 'from sattlint import __version__; print(__version__)')"
-          if [[ "$expected" != "$actual" ]]; then
-            echo "::error::Tag '${GITHUB_REF_NAME}' does not match package version '${actual}'"
-            exit 1
-          fi
-          echo "Tag ${GITHUB_REF_NAME} matches package version ${actual}"
+          uv run --frozen python - <<'PY'
+          import os
+          import sys
+
+          from tests.test_release_state import changelog_sections, release_problems
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          problems = release_problems(tag, changelog_sections())
+          for problem in problems:
+              print(f"::error::{problem}")
+          if problems:
+              sys.exit(1)
+          print(f"Tag {tag} matches the package version and has a dated changelog section")
+          PY
 
       # Ruff, Pyright, and the docs check run above or in their own job; the
       # remaining hooks keep whitespace, end-of-file, YAML/TOML,

@@ -7,7 +7,9 @@ every normal gate. The tag comparison needs a tag, so CI performs it.
 
 A working tree may carry the next candidate version ahead of the newest dated
 section. In that state ``[Unreleased]`` must describe the candidate, and the
-version becomes a release only when its changelog section is dated.
+version becomes a release only when its changelog section is dated. A tag is
+not a working tree: it must name the package version and that version must
+already have a dated section.
 """
 
 from __future__ import annotations
@@ -74,6 +76,30 @@ def _version_key(label: str) -> tuple[int, ...]:
     return tuple(int(part) for part in label.split("."))
 
 
+def release_problems(tag_name: str | None, sections: list[Section]) -> list[str]:
+    """Return why a tag build must stop, or an empty list for a branch build.
+
+    ``tag_name`` is the tag being built, or ``None`` on a branch or pull
+    request build. A tag must name the package version and that version must
+    have a dated section, so a tag cannot publish a release that the changelog
+    never described.
+    """
+    if tag_name is None:
+        return []
+
+    version = package_version()
+    tag_version = tag_name[1:] if tag_name.startswith("v") else tag_name
+    problems: list[str] = []
+    if tag_version != version:
+        problems.append(f"tag {tag_name!r} does not match the package version {version}")
+    if not any(section.label == version and section.release_date is not None for section in sections):
+        problems.append(
+            f"CHANGELOG.md has no dated section for the package version {version}; "
+            f"add '## [{version}] - <date>' before tagging"
+        )
+    return problems
+
+
 def test_package_version_is_the_newest_release_or_the_next_candidate() -> None:
     version = package_version()
     dated = dated_sections()
@@ -110,3 +136,24 @@ def test_each_version_is_described_by_one_section() -> None:
     duplicates = sorted({label for label in labels if labels.count(label) > 1})
 
     assert duplicates == [], f"CHANGELOG.md repeats a section for {duplicates}"
+
+
+def test_a_branch_build_needs_no_dated_section() -> None:
+    assert release_problems(None, []) == []
+
+
+def test_a_tag_needs_a_dated_section_for_the_package_version() -> None:
+    version = package_version()
+
+    undated = [Section(label=version, release_date=None, body="work in progress")]
+    assert release_problems(f"v{version}", undated) != []
+
+    dated = [Section(label=version, release_date="2026-11-29", body="")]
+    assert release_problems(f"v{version}", dated) == []
+
+
+def test_a_tag_must_name_the_package_version() -> None:
+    version = package_version()
+    sections = [Section(label=version, release_date="2026-11-29", body="")]
+
+    assert release_problems("v2000.1.1", sections) != []

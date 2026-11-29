@@ -8,6 +8,11 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ## [Unreleased]
 
+## [2026.11.6] - 2026-11-29
+
+SattLint 2026.11.6 pairs with `sattline-parser==2026.11.9`. Version 2026.11.5
+was never released, so this section covers every change since 2026.11.4.
+
 ### Security
 
 - Human-facing output treats project text as untrusted. Terminal and Results

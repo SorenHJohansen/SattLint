@@ -74,6 +74,33 @@ jobs:
           fi
           echo "Version consistency OK: ${package_version}"
 
+      # A tag push also runs this inside the reusable CI gate. A manual dispatch
+      # has no tag ref, so the release build checks its requested version here;
+      # without a supplied version there is nothing to check.
+      - name: Check the release has a dated changelog section
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            version="${GITHUB_REF#refs/tags/v}"
+          else
+            version="${{ inputs.version }}"
+          fi
+          if [[ -z "${version}" ]]; then
+            echo "No dispatch version supplied; skipping the changelog check"
+            exit 0
+          fi
+          uv run --frozen python - "${version}" <<'PY'
+          import sys
+
+          from tests.test_release_state import changelog_sections, release_problems
+
+          version = sys.argv[1]
+          problems = release_problems(f"v{version}", changelog_sections())
+          for problem in problems:
+              print(f"::error::{problem}")
+          sys.exit(1 if problems else 0)
+          PY
+
       # A release tag must point at a commit that is already on main. A tag on
       # a side branch would publish code that never passed the main gate.
       - name: Check the tag is on main
