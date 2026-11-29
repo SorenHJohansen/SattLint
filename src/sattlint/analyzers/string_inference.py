@@ -36,6 +36,7 @@ from sattlint.parser_api import (
 
 from ..config.string_capacities import StringCapacities
 from ..resolution.common import select_moduletype_def_strict, varname_base, varname_full
+from ..resolution.moduletype_index import build_moduletype_index
 from ..resolution.scope import ScopeContext
 from ..utils.casefolding import identifier_key
 from ._string_models import (
@@ -894,21 +895,7 @@ def _candidate_moduletype_index(
     base_picture: BasePicture,
     graph: ProjectGraph | None,
 ) -> dict[str, tuple[ModuleTypeDef, ...]]:
-    index: dict[str, list[ModuleTypeDef]] = {}
-    seen: set[tuple[str, str, str]] = set()
-    candidates = [*(base_picture.moduletype_defs or [])]
-    if graph is not None:
-        candidates.extend(graph.moduletype_defs.values())
-    for moduletype in candidates:
-        identity = (
-            identifier_key(moduletype.name),
-            identifier_key(moduletype.origin_lib or ""),
-            identifier_key(moduletype.origin_file or ""),
-        )
-        if identity in seen:
-            continue
-        seen.add(identity)
-        index.setdefault(identifier_key(moduletype.name), []).append(moduletype)
+    index = build_moduletype_index(base_picture, graph)
     return {key: tuple(value) for key, value in index.items()}
 
 
