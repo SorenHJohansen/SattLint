@@ -19,6 +19,7 @@ from sattline_parser.models.ast_model import (
     Variable,
 )
 
+from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.variables import VariableIssue
 from sattlint.analyzers.variables import _variables_submodules as variables_submodules_module
 
@@ -253,7 +254,7 @@ def test_submodule_lookup_and_duplication_helpers() -> None:
         variables_submodules_module._lookup_env_var_from_varname_dict(
             _ns(),
             _ns(var_name="Signal.Field"),
-            {"signal": env_var},
+            {identifier_key("Signal"): env_var},
         )
         is None
     )
@@ -261,11 +262,14 @@ def test_submodule_lookup_and_duplication_helpers() -> None:
         variables_submodules_module._lookup_env_var_from_varname_dict(
             _ns(),
             VarRef(name="Signal.Field"),
-            {"signal": env_var},
+            {identifier_key("Signal"): env_var},
         )
         is env_var
     )
-    assert variables_submodules_module._lookup_env_var_from_varname_dict(_ns(), {}, {"signal": env_var}) is None
+    assert (
+        variables_submodules_module._lookup_env_var_from_varname_dict(_ns(), {}, {identifier_key("Signal"): env_var})
+        is None
+    )
 
     declared_type = DataType(
         name="DeclaredPayload",
@@ -466,7 +470,7 @@ def test_internal_typedef_and_frame_duplication_branch_gaps(monkeypatch: pytest.
         return False
 
     def _internal_env(*args: object, **kwargs: object) -> Any:
-        return _ns(env={"signal": Variable(name="signal", datatype=ScalarDatatype.INTEGER)})
+        return _ns(env={identifier_key("signal"): Variable(name="signal", datatype=ScalarDatatype.INTEGER)})
 
     def _resolve_internal(*args: object, **kwargs: object) -> ModuleTypeDef:
         return internal_typedef

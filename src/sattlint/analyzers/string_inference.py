@@ -37,6 +37,7 @@ from sattlint.parser_api import (
 from ..config.string_capacities import StringCapacities
 from ..resolution.common import select_moduletype_def_strict, varname_base, varname_full
 from ..resolution.scope import ScopeContext
+from ..utils.casefolding import identifier_key
 from ._string_models import (
     _MAX_CONTEXT_BUILD_DEPTH,
     _MAX_FIXED_POINT_PASSES,
@@ -87,6 +88,27 @@ __all__ = ["ExactStringInferenceEngine", "StringCandidate", "StringInferenceResu
 
 
 log = logging.getLogger("SattLint")
+
+_CLEAR_STRING = identifier_key("clearstring")
+_SET_STRING_POS = identifier_key("setstringpos")
+_CUT_STRING = identifier_key("cutstring")
+_COPY_STRING = identifier_key("copystring")
+_COPY_STRING_NO_SORT = identifier_key("copystringnosort")
+_CONCATENATE = identifier_key("concatenate")
+_INSERT_STRING = identifier_key("insertstring")
+_PUT_BLANKS = identifier_key("putblanks")
+_EXTRACT_STRING = identifier_key("extractstring")
+_NATIONAL_UPPER_CASE = identifier_key("nationaluppercase")
+_NATIONAL_LOWER_CASE = identifier_key("nationallowercase")
+_STRING_LENGTH = identifier_key("stringlength")
+_GET_STRING_POS = identifier_key("getstringpos")
+_MAX_STRING_LENGTH = identifier_key("maxstringlength")
+
+_CURSOR_OR_TRIM_BUILTINS = frozenset({_CLEAR_STRING, _SET_STRING_POS, _CUT_STRING})
+_COPY_OR_CONCATENATE_BUILTINS = frozenset({_COPY_STRING, _COPY_STRING_NO_SORT, _CONCATENATE})
+_LENGTH_TRANSFORM_BUILTINS = frozenset({_INSERT_STRING, _PUT_BLANKS, _EXTRACT_STRING})
+_NATIONAL_CASE_BUILTINS = frozenset({_NATIONAL_UPPER_CASE, _NATIONAL_LOWER_CASE})
+_COPY_BUILTINS = frozenset({_COPY_STRING, _COPY_STRING_NO_SORT})
 
 
 class ExactStringInferenceEngine:
@@ -161,7 +183,7 @@ class ExactStringInferenceEngine:
 
     def infer(self, reference: str, *, module_path: tuple[str, ...] | list[str]) -> StringInferenceResult:
         self._ensure_solved()
-        context = self._contexts_by_path.get(tuple(segment.casefold() for segment in module_path))
+        context = self._contexts_by_path.get(tuple(identifier_key(segment) for segment in module_path))
         if context is None:
             return StringInferenceResult()
         resolved = resolve_string_slot(context.scope, reference)
@@ -220,7 +242,7 @@ class ExactStringInferenceEngine:
 
     def _build_basepicture_context(self) -> StringModuleContext:
         root_scope = ScopeContext(
-            env={variable.name.casefold(): variable for variable in self.base_picture.localvariables or []},
+            env={identifier_key(variable.name): variable for variable in self.base_picture.localvariables or []},
             param_mappings={},
             module_path=[self.base_picture.header.name],
             display_module_path=[self.base_picture.header.name],
@@ -241,10 +263,10 @@ class ExactStringInferenceEngine:
     def _build_typedef_root_context(self, moduletype: ModuleTypeDef) -> StringModuleContext:
         typedef_path = (self.base_picture.header.name, f"TypeDef:{moduletype.name}")
         env = {
-            variable.name.casefold(): variable
+            identifier_key(variable.name): variable
             for variable in [*(moduletype.moduleparameters or []), *(moduletype.localvariables or [])]
         }
-        param_keys = {variable.name.casefold() for variable in moduletype.moduleparameters or []}
+        param_keys = {identifier_key(variable.name) for variable in moduletype.moduleparameters or []}
         scope = ScopeContext(
             env=env,
             param_mappings={},
@@ -288,10 +310,10 @@ class ExactStringInferenceEngine:
 
         if isinstance(child, FrameModule):
             frame_env = {
-                variable.name.casefold(): variable
+                identifier_key(variable.name): variable
                 for variable in [*(child.moduleparameters or []), *(child.localvariables or [])]
             }
-            frame_param_keys = {variable.name.casefold() for variable in child.moduleparameters or []}
+            frame_param_keys = {identifier_key(variable.name) for variable in child.moduleparameters or []}
             scope = ScopeContext(
                 env=frame_env,
                 param_mappings={},
@@ -401,7 +423,7 @@ class ExactStringInferenceEngine:
         return context
 
     def _collect_contexts(self, context: StringModuleContext) -> None:
-        self._contexts_by_path[tuple(segment.casefold() for segment in context.path)] = context
+        self._contexts_by_path[tuple(identifier_key(segment) for segment in context.path)] = context
         if module_code(context.node) is not None:
             self._execution_contexts.append(context)
         for child in context.nested:
@@ -412,7 +434,7 @@ class ExactStringInferenceEngine:
         for context in self._contexts_by_path.values():
             alias_keys = frozenset(context.scope.param_mappings.keys())
             for variable in declared_variables(context.node):
-                if variable.name.casefold() in alias_keys:
+                if identifier_key(variable.name) in alias_keys:
                     continue
                 slot_key = _declaration_slot(context.path, variable.name)
                 init_value = getattr(variable, "init_value", None)
@@ -548,16 +570,16 @@ class ExactStringInferenceEngine:
         state: _AbstractState,
         scope: ScopeContext,
     ) -> _AbstractState:
-        name = raw_name.casefold()
+        name = identifier_key(raw_name)
         next_state = state.clone()
 
-        if name in {"clearstring", "setstringpos", "cutstring"}:
+        if name in _CURSOR_OR_TRIM_BUILTINS:
             return self._execute_cursor_or_trim_builtin(name, args, state, scope, next_state)
-        if name in {"copystring", "copystringnosort", "concatenate"}:
+        if name in _COPY_OR_CONCATENATE_BUILTINS:
             return self._execute_copy_or_concatenate_builtin(name, args, state, scope, next_state)
-        if name in {"insertstring", "putblanks", "extractstring"}:
+        if name in _LENGTH_TRANSFORM_BUILTINS:
             return self._execute_length_transform_builtin(name, args, state, scope, next_state)
-        if name in {"nationaluppercase", "nationallowercase"}:
+        if name in _NATIONAL_CASE_BUILTINS:
             return self._execute_national_case_builtin(name, args, state, scope, next_state)
 
         return next_state
@@ -571,7 +593,7 @@ class ExactStringInferenceEngine:
         next_state: _AbstractState,
     ) -> _AbstractState:
 
-        if name == "clearstring" and len(args) >= 1:
+        if name == _CLEAR_STRING and len(args) >= 1:
             target_slot = resolve_string_target(scope, args[0])
             if target_slot is not None:
                 target_result = _read_string_result(state, target_slot, capacities=self._capacities)
@@ -584,7 +606,7 @@ class ExactStringInferenceEngine:
                 )
             return next_state
 
-        if name == "setstringpos" and len(args) >= 2:
+        if name == _SET_STRING_POS and len(args) >= 2:
             target_slot = resolve_string_target(scope, args[0])
             if target_slot is not None:
                 target_result = _read_string_result(state, target_slot, capacities=self._capacities)
@@ -592,7 +614,7 @@ class ExactStringInferenceEngine:
                 next_state.string_values[target_slot.key] = _set_cursor_positions(target_result, positions)
             return next_state
 
-        if name == "cutstring" and len(args) >= 2:
+        if name == _CUT_STRING and len(args) >= 2:
             target_slot = resolve_string_target(scope, args[0])
             if target_slot is not None:
                 target_result = _read_string_result(state, target_slot, capacities=self._capacities)
@@ -611,7 +633,7 @@ class ExactStringInferenceEngine:
         next_state: _AbstractState,
     ) -> _AbstractState:
 
-        if name in {"copystring", "copystringnosort"} and len(args) >= 2:
+        if name in _COPY_BUILTINS and len(args) >= 2:
             target_slot = resolve_string_target(scope, args[1])
             if target_slot is not None:
                 source_result = self._eval_string_expr(args[0], state, scope)
@@ -619,12 +641,12 @@ class ExactStringInferenceEngine:
                     source_result,
                     target_slot.variable.datatype,
                     capacities=self._capacities,
-                    operation_name="CopyString" if name == "copystring" else "CopyStringNoSort",
+                    operation_name="CopyString" if name == _COPY_STRING else "CopyStringNoSort",
                     target_result=_read_string_result(state, target_slot, capacities=self._capacities),
                 )
             return next_state
 
-        if name == "concatenate" and len(args) >= 3:
+        if name == _CONCATENATE and len(args) >= 3:
             target_slot = resolve_string_target(scope, args[2])
             if target_slot is not None:
                 left = self._eval_string_expr(args[0], state, scope)
@@ -649,7 +671,7 @@ class ExactStringInferenceEngine:
         scope: ScopeContext,
         next_state: _AbstractState,
     ) -> _AbstractState:
-        if name == "insertstring" and len(args) >= 3:
+        if name == _INSERT_STRING and len(args) >= 3:
             target_slot = resolve_string_target(scope, args[0])
             if target_slot is not None:
                 target_result = _read_string_result(state, target_slot, capacities=self._capacities)
@@ -665,7 +687,7 @@ class ExactStringInferenceEngine:
                 )
             return next_state
 
-        if name == "putblanks" and len(args) >= 2:
+        if name == _PUT_BLANKS and len(args) >= 2:
             target_slot = resolve_string_target(scope, args[0])
             if target_slot is not None:
                 target_result = _read_string_result(state, target_slot, capacities=self._capacities)
@@ -678,7 +700,7 @@ class ExactStringInferenceEngine:
                 )
             return next_state
 
-        if name == "extractstring" and len(args) >= 3:
+        if name == _EXTRACT_STRING and len(args) >= 3:
             target_slot = resolve_string_target(scope, args[0])
             if target_slot is not None:
                 target_result = _read_string_result(state, target_slot, capacities=self._capacities)
@@ -709,7 +731,7 @@ class ExactStringInferenceEngine:
             if target_slot is not None:
                 source_result = self._eval_string_expr(args[0], state, scope)
                 target_capacity = capacity_for_datatype(self._capacities, target_slot.variable.datatype)
-                if name == "nationaluppercase":
+                if name == _NATIONAL_UPPER_CASE:
                     next_state.string_values[target_slot.key] = _transform_string_result(
                         source_result,
                         str.upper,
@@ -774,16 +796,16 @@ class ExactStringInferenceEngine:
             return state.int_values.get(resolved.key, _IntResult(unknown=True))
 
         if isinstance(expr, FuncCall):
-            name = expr.name.casefold()
+            name = identifier_key(expr.name)
             args = list(expr.args)
-            if name == "stringlength" and args:
+            if name == _STRING_LENGTH and args:
                 source = self._eval_string_expr(args[0], state, scope)
                 values = tuple(len(candidate.text) for candidate in source.candidates)
                 return _normalize_int_result(_IntResult(values, source.unknown_text))
-            if name == "getstringpos" and args:
+            if name == _GET_STRING_POS and args:
                 source = self._eval_string_expr(args[0], state, scope)
                 return _normalize_int_result(_IntResult(source.cursor_positions, source.unknown_cursor))
-            if name == "maxstringlength" and args:
+            if name == _MAX_STRING_LENGTH and args:
                 source = self._eval_string_expr(args[0], state, scope)
                 if source.max_length is None:
                     return _IntResult(unknown=source.unknown_max_length)
@@ -879,22 +901,22 @@ def _candidate_moduletype_index(
         candidates.extend(graph.moduletype_defs.values())
     for moduletype in candidates:
         identity = (
-            moduletype.name.casefold(),
-            (moduletype.origin_lib or "").casefold(),
-            (moduletype.origin_file or "").casefold(),
+            identifier_key(moduletype.name),
+            identifier_key(moduletype.origin_lib or ""),
+            identifier_key(moduletype.origin_file or ""),
         )
         if identity in seen:
             continue
         seen.add(identity)
-        index.setdefault(moduletype.name.casefold(), []).append(moduletype)
+        index.setdefault(identifier_key(moduletype.name), []).append(moduletype)
     return {key: tuple(value) for key, value in index.items()}
 
 
 def _typedef_identity(moduletype: ModuleTypeDef) -> tuple[str, str, str]:
     return (
-        moduletype.name.casefold(),
-        (moduletype.origin_lib or "").casefold(),
-        (moduletype.origin_file or "").casefold(),
+        identifier_key(moduletype.name),
+        identifier_key(moduletype.origin_lib or ""),
+        identifier_key(moduletype.origin_file or ""),
     )
 
 
@@ -904,7 +926,7 @@ def _resolve_typedef_for_instance(
     current_library: str | None,
     moduletype_index: dict[str, tuple[ModuleTypeDef, ...]],
 ) -> ModuleTypeDef | None:
-    matches = list(moduletype_index.get(instance.moduletype_name.casefold(), ()))
+    matches = list(moduletype_index.get(identifier_key(instance.moduletype_name), ()))
     if not matches:
         return None
     try:
@@ -921,9 +943,10 @@ def _resolve_typedef_for_instance(
 
 def _build_single_scope(mod: SingleModule, parent_scope: ScopeContext, module_path: tuple[str, ...]) -> ScopeContext:
     env = {
-        variable.name.casefold(): variable for variable in [*(mod.moduleparameters or []), *(mod.localvariables or [])]
+        identifier_key(variable.name): variable
+        for variable in [*(mod.moduleparameters or []), *(mod.localvariables or [])]
     }
-    param_keys = {variable.name.casefold() for variable in mod.moduleparameters or []}
+    param_keys = {identifier_key(variable.name) for variable in mod.moduleparameters or []}
     param_mappings = _field_aware_param_mappings(mod.parametermappings, parent_scope, param_keys)
     return ScopeContext(
         env=env,
@@ -943,10 +966,10 @@ def _build_typedef_scope(
     module_path: tuple[str, ...],
 ) -> ScopeContext:
     env = {
-        variable.name.casefold(): variable
+        identifier_key(variable.name): variable
         for variable in [*(moduletype.moduleparameters or []), *(moduletype.localvariables or [])]
     }
-    param_keys = {variable.name.casefold() for variable in moduletype.moduleparameters or []}
+    param_keys = {identifier_key(variable.name) for variable in moduletype.moduleparameters or []}
     param_mappings = _field_aware_param_mappings(instance.parametermappings, parent_scope, param_keys)
     return ScopeContext(
         env=env,
@@ -969,7 +992,7 @@ def _field_aware_param_mappings(
         target_name = varname_base(parameter_mapping.target)
         if not target_name or parameter_mapping.is_source_global:
             continue
-        target_key = target_name.casefold()
+        target_key = identifier_key(target_name)
         if target_key not in param_keys:
             continue
         full_source = varname_full(parameter_mapping.source)
@@ -1005,8 +1028,8 @@ def _literal_bindings_for_mappings(
 
 def _declaration_slot(module_path: tuple[str, ...], variable_name: str) -> StringSlotKey:
     return StringSlotKey(
-        module_path=tuple(segment.casefold() for segment in module_path),
-        variable_name=variable_name.casefold(),
+        module_path=tuple(identifier_key(segment) for segment in module_path),
+        variable_name=identifier_key(variable_name),
         field_path="",
     )
 
@@ -1016,7 +1039,7 @@ def _local_slot_key(module_path: tuple[str, ...], ref_name: str) -> StringSlotKe
         return None
     base_name, _, field_path = ref_name.partition(".")
     return StringSlotKey(
-        module_path=tuple(segment.casefold() for segment in module_path),
-        variable_name=base_name.casefold(),
-        field_path=field_path.casefold(),
+        module_path=tuple(identifier_key(segment) for segment in module_path),
+        variable_name=identifier_key(base_name),
+        field_path=identifier_key(field_path),
     )

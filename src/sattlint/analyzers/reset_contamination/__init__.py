@@ -29,6 +29,7 @@ from ...reporting.variables_report import ResetContaminationIssue, VariableIssue
 from ...resolution.common import resolve_moduletype_def_strict
 from ...resolution.paths import path_startswith_casefold
 from ...types import VariableId
+from ...utils.casefolding import identifier_key
 from ..framework import AnalysisSharedArtifacts, BasePictureAnalyzer
 from ..shared.variable_utils import matches_root_origin, same_origin_file_stem
 from ._reset_latching import check_for_modulecode_latching
@@ -42,6 +43,9 @@ __all__ = [
     "detect_reset_contamination",
     "is_from_root_origin",
 ]
+
+
+_RESET_NAME_KEY = identifier_key("reset")
 
 
 class ResetContaminationAnalyzer(BasePictureAnalyzer):
@@ -74,9 +78,9 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
 
         env: dict[str, Variable] = {}
         for var in moduleparameters or []:
-            env[var.name.casefold()] = var
+            env[identifier_key(var.name)] = var
         for var in localvariables or []:
-            env[var.name.casefold()] = var
+            env[identifier_key(var.name)] = var
 
         if shared_artifacts is not None:
             shared_artifacts.local_variable_envs[id(owner)] = env
@@ -114,7 +118,7 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
         current_library: str | None = None,
         current_file: str | None = None,
     ) -> None:
-        key = (mt.name.casefold(), (mt.origin_file or "").casefold(), (mt.origin_lib or "").casefold())
+        key = (identifier_key(mt.name), identifier_key(mt.origin_file or ""), identifier_key(mt.origin_lib or ""))
         visited = cast("set[tuple[str, str, str]] | None", getattr(self, "_visited_typedef_keys", None))
         if visited is not None and key in visited:
             return
@@ -282,7 +286,7 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
             if not seq_name:
                 continue
             reset_ref = f"{seq_name}.Reset"
-            reset_ref_cf = reset_ref.casefold()
+            reset_ref_cf = identifier_key(reset_ref)
             if reset_ref_cf not in var_refs:
                 continue
 
@@ -293,7 +297,7 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
                 path,
                 issues,
                 reset_ref_cf=reset_ref_cf,
-                reset_old_cf={name.casefold() for name in reset_old_vars},
+                reset_old_cf={identifier_key(name) for name in reset_old_vars},
                 sequence_name=seq_name,
                 path_debug=path_debug,
             )
@@ -311,12 +315,12 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
         block; the companion assignment is what proves the block is edge
         guarded.
         """
-        if env.get("reset") is None:
+        if env.get(_RESET_NAME_KEY) is None:
             return None
         reset_old_vars = ResetContaminationAnalyzer._collect_reset_old_vars(modulecode, "reset")
         if not reset_old_vars:
             return None
-        return "reset", {name.casefold() for name in reset_old_vars}
+        return "reset", {identifier_key(name) for name in reset_old_vars}
 
     @staticmethod
     def _check_reset_paths(
@@ -413,20 +417,21 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
     @staticmethod
     def _collect_var_refs(modulecode: ModuleCode) -> set[str]:
         return {
-            event.node.name.casefold()
+            identifier_key(event.node.name)
             for event in walk(modulecode)
             if isinstance(event.node, VarRef) and event.node.name
         }
 
     @staticmethod
-    def _collect_reset_old_vars(modulecode: ModuleCode, reset_ref_cf: str) -> set[str]:
+    def _collect_reset_old_vars(modulecode: ModuleCode, reset_ref_key: str) -> set[str]:
+        wanted = identifier_key(reset_ref_key)
         reset_old_vars: set[str] = set()
         for event in walk(modulecode):
             obj = event.node
             if not isinstance(obj, Assignment):
                 continue
             value = obj.value
-            if isinstance(value, VarRef) and value.name and value.name.casefold() == reset_ref_cf:
+            if isinstance(value, VarRef) and value.name and identifier_key(value.name) == wanted:
                 reset_old_vars.add(obj.target.name)
         return reset_old_vars
 

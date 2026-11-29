@@ -25,6 +25,7 @@ from ..resolution import AccessKind, decorate_segment
 from ..resolution.common import resolve_moduletype_def_strict
 from ..resolution.paths import CanonicalPath
 from ..resolution.scope import ScopeContext
+from ..utils.casefolding import identifier_key
 from .framework import AnalysisContext, Issue, empty_issues, format_report_header
 from .sfc._sfc_guard_logic import conflict_rep, paths_conflict
 from .shared.instance_paths import collect_instance_paths
@@ -133,7 +134,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
                 getattr(moduletype, "origin_lib", None),
             ):
                 continue
-            if moduletype.name.casefold() in invoked_typedefs:
+            if identifier_key(moduletype.name) in invoked_typedefs:
                 continue
             path = [self.bp.header.name, f"TypeDef:{moduletype.name}"]
             context = build_typedef_root_context(self, moduletype, path)
@@ -266,7 +267,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         context: ScopeContext,
         module_path: list[str],
     ) -> None:
-        typedef_key = moduletype.name.casefold()
+        typedef_key = identifier_key(moduletype.name)
         if typedef_key in self._active_typedefs:
             return
         self._active_typedefs.add(typedef_key)
@@ -300,7 +301,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
             self._record_dependency_mapping_accesses(instance, moduletype, parent_context, child_path)
             return
 
-        typedef_key = moduletype.name.casefold()
+        typedef_key = identifier_key(moduletype.name)
         if typedef_key in self._active_typedefs:
             return
 
@@ -336,7 +337,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
             if source_ref is None or target_name is None:
                 continue
 
-            target_key = target_name.casefold()
+            target_key = identifier_key(target_name)
             if target_key in reads:
                 self._mark_ref_access(source_ref, parent_context, child_path, AccessKind.READ)
             if target_key in writes:
@@ -347,9 +348,9 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         moduletype: ModuleTypeDef,
     ) -> tuple[frozenset[str], frozenset[str]]:
         cache_key = (
-            moduletype.name.casefold(),
-            (getattr(moduletype, "origin_lib", None) or "").casefold(),
-            (getattr(moduletype, "origin_file", None) or "").casefold(),
+            identifier_key(moduletype.name),
+            identifier_key(getattr(moduletype, "origin_lib", None) or ""),
+            identifier_key(getattr(moduletype, "origin_file", None) or ""),
         )
         cached = self._dependency_param_usage_cache.get(cache_key)
         if cached is not None:
@@ -371,8 +372,8 @@ class SameCycleAnalyzer(VariablesAnalyzer):
 
         mt_key = typedef_usage_key(moduletype)
         usage = (
-            frozenset(name.casefold() for name in temp_analyzer.param_reads_by_typedef.get(mt_key, set())),
-            frozenset(name.casefold() for name in temp_analyzer.param_writes_by_typedef.get(mt_key, set())),
+            frozenset(identifier_key(name) for name in temp_analyzer.param_reads_by_typedef.get(mt_key, set())),
+            frozenset(identifier_key(name) for name in temp_analyzer.param_writes_by_typedef.get(mt_key, set())),
         )
         self._dependency_param_usage_cache[cache_key] = usage
         return usage

@@ -33,7 +33,7 @@ from ...reporting.variables_report import (
     WriteWithoutEffectIssue,
 )
 from ...resolution.scope import ScopeContext
-from ...utils.casefolding import casefold_key
+from ...utils.casefolding import identifier_key
 from ..reset_contamination import detect_implicit_latching, detect_reset_contamination
 from ..shared.variable_utils import mapping_target_name
 from ._usage_tracker import UsageTracker
@@ -202,7 +202,7 @@ def _log_debug_analysis_summary(self: IssueKindSelection, issue_counts: dict[str
     filtered_counts = {
         variable_name: count
         for variable_name, count in unresolved_counts.items()
-        if variable_name.casefold() not in _IGNORED_GRAPHICS_TAIL_BASENAMES
+        if identifier_key(variable_name) not in _IGNORED_GRAPHICS_TAIL_BASENAMES
     }
     filtered_total = sum(filtered_counts.values())
     suppressed_total = max(unresolved_total - filtered_total, 0)
@@ -222,7 +222,7 @@ def _log_debug_analysis_summary(self: IssueKindSelection, issue_counts: dict[str
     )
     for variable_name, count in sorted(
         filtered_counts.items(),
-        key=lambda item: (-item[1], item[0].casefold()),
+        key=lambda item: (-item[1], identifier_key(item[0])),
     )[:10]:
         env_size, path = unresolved_examples.get(variable_name, (0, ""))
         log.debug(
@@ -406,13 +406,13 @@ def _declared_datatype_names(node: object) -> set[str]:
     ]:
         datatype = variable.datatype
         if isinstance(datatype, str) and datatype:
-            names.add(datatype.casefold())
+            names.add(identifier_key(datatype))
     return names
 
 
 def _instantiated_moduletype_names(node: object) -> set[str]:
     return {
-        child.moduletype_name.casefold()
+        identifier_key(child.moduletype_name)
         for child in cast(list[object], getattr(node, "submodules", None) or [])
         if isinstance(child, ModuleTypeInstance)
     }
@@ -427,7 +427,7 @@ def _has_sequences(self: VariablesAnalyzer, node: object, seen: set[str] | None 
     index = cast(dict[str, tuple[ModuleTypeDef, ...]], getattr(self, "typedef_index", None) or {})
     for child in cast(list[object], getattr(node, "submodules", None) or []):
         if isinstance(child, ModuleTypeInstance):
-            key = child.moduletype_name.casefold()
+            key = identifier_key(child.moduletype_name)
             if key in visited:
                 continue
             visited.add(key)
@@ -454,7 +454,7 @@ def _consumer_moduletype_names(self: VariablesAnalyzer) -> set[str] | None:
     datatype_defs = cast(list[object], getattr(self.bp, "datatype_defs", None) or [])
     moduletype_defs = self.bp.moduletype_defs or []
     root_datatypes = {
-        str(getattr(datatype, "name", "")).casefold()
+        identifier_key(str(getattr(datatype, "name", "")))
         for datatype in datatype_defs
         if self._is_from_root_origin(
             getattr(datatype, "origin_file", None),
@@ -462,7 +462,7 @@ def _consumer_moduletype_names(self: VariablesAnalyzer) -> set[str] | None:
         )
     }
     root_moduletypes = {
-        moduletype.name.casefold()
+        identifier_key(moduletype.name)
         for moduletype in moduletype_defs
         if self._is_from_root_origin(
             getattr(moduletype, "origin_file", None),
@@ -485,7 +485,7 @@ def _consumer_moduletype_names(self: VariablesAnalyzer) -> set[str] | None:
     while changed:
         changed = False
         for datatype in dependency_datatypes:
-            name = str(getattr(datatype, "name", "")).casefold()
+            name = identifier_key(str(getattr(datatype, "name", "")))
             if name in reaching_datatypes:
                 continue
             if _declared_datatype_names(datatype) & reaching_datatypes:
@@ -503,7 +503,7 @@ def _consumer_moduletype_names(self: VariablesAnalyzer) -> set[str] | None:
     instantiated: dict[str, set[str]] = {}
     consumers: set[str] = set()
     for moduletype in dependency_types:
-        name = moduletype.name.casefold()
+        name = identifier_key(moduletype.name)
         children = _instantiated_moduletype_names(moduletype)
         instantiated[name] = children
         if (_declared_datatype_names(moduletype) & reaching_datatypes) or (children & root_moduletypes):
@@ -547,7 +547,7 @@ def _analyze_library_dependency_typedef_usage(self: VariablesAnalyzer) -> None:
             # so an SFC type is walked even when nothing reaches it.
             if (
                 consumers is not None
-                and moduletype.name.casefold() not in consumers
+                and identifier_key(moduletype.name) not in consumers
                 and not (collect_secure_candidates and _has_sequences(self, moduletype))
             ):
                 continue
@@ -925,7 +925,7 @@ reset_analysis_state = _reset_analysis_state
 
 
 def _is_external_typename(self: VariablesAnalyzer, typename: str) -> bool:
-    return typename.casefold() not in self.typedef_index
+    return identifier_key(typename) not in self.typedef_index
 
 
 def _analyze_typedef(self: VariablesAnalyzer, mt: ModuleTypeDef, path: list[str]) -> None:
@@ -939,8 +939,8 @@ def _analyze_typedef(self: VariablesAnalyzer, mt: ModuleTypeDef, path: list[str]
         params = list(mt.moduleparameters or [])
         locals_ = list(mt.localvariables or [])
 
-        env = {casefold_key(variable.name): variable for variable in params}
-        env.update({casefold_key(variable.name): variable for variable in locals_})
+        env = {identifier_key(variable.name): variable for variable in params}
+        env.update({identifier_key(variable.name): variable for variable in locals_})
 
         context = build_typedef_root_context(self, mt, path)
 
@@ -950,18 +950,22 @@ def _analyze_typedef(self: VariablesAnalyzer, mt: ModuleTypeDef, path: list[str]
         self._walk_typedef_groupconn(mt, context, path)
 
         used_reads = {
-            casefold_key(variable.name) for variable in (mt.moduleparameters or []) if self._get_usage(variable).read
+            identifier_key(variable.name) for variable in (mt.moduleparameters or []) if self._get_usage(variable).read
         }
         used_ui_reads = {
-            casefold_key(variable.name) for variable in (mt.moduleparameters or []) if self._get_usage(variable).ui_read
+            identifier_key(variable.name)
+            for variable in (mt.moduleparameters or [])
+            if self._get_usage(variable).ui_read
         }
         used_non_ui_reads = {
-            casefold_key(variable.name)
+            identifier_key(variable.name)
             for variable in (mt.moduleparameters or [])
             if self._get_usage(variable).non_ui_read
         }
         used_writes = {
-            casefold_key(variable.name) for variable in (mt.moduleparameters or []) if self._get_usage(variable).written
+            identifier_key(variable.name)
+            for variable in (mt.moduleparameters or [])
+            if self._get_usage(variable).written
         }
 
         used_params = used_reads | used_writes
@@ -1035,18 +1039,18 @@ def _analyze_single_module_with_context(
     self._walk_submodules(mod.submodules or [], parent_context=context, parent_path=path)
 
     used_reads = {
-        casefold_key(variable.name) for variable in (mod.moduleparameters or []) if self._get_usage(variable).read
+        identifier_key(variable.name) for variable in (mod.moduleparameters or []) if self._get_usage(variable).read
     }
     used_ui_reads = {
-        casefold_key(variable.name) for variable in (mod.moduleparameters or []) if self._get_usage(variable).ui_read
+        identifier_key(variable.name) for variable in (mod.moduleparameters or []) if self._get_usage(variable).ui_read
     }
     used_non_ui_reads = {
-        casefold_key(variable.name)
+        identifier_key(variable.name)
         for variable in (mod.moduleparameters or [])
         if self._get_usage(variable).non_ui_read
     }
     used_writes = {
-        casefold_key(variable.name) for variable in (mod.moduleparameters or []) if self._get_usage(variable).written
+        identifier_key(variable.name) for variable in (mod.moduleparameters or []) if self._get_usage(variable).written
     }
     return used_reads, used_ui_reads, used_non_ui_reads, used_writes
 
@@ -1070,18 +1074,22 @@ def _analyze_typedef_with_context(
         self._walk_typedef_groupconn(mt, context, path)
 
         used_reads = {
-            casefold_key(variable.name) for variable in (mt.moduleparameters or []) if self._get_usage(variable).read
+            identifier_key(variable.name) for variable in (mt.moduleparameters or []) if self._get_usage(variable).read
         }
         used_ui_reads = {
-            casefold_key(variable.name) for variable in (mt.moduleparameters or []) if self._get_usage(variable).ui_read
+            identifier_key(variable.name)
+            for variable in (mt.moduleparameters or [])
+            if self._get_usage(variable).ui_read
         }
         used_non_ui_reads = {
-            casefold_key(variable.name)
+            identifier_key(variable.name)
             for variable in (mt.moduleparameters or [])
             if self._get_usage(variable).non_ui_read
         }
         used_writes = {
-            casefold_key(variable.name) for variable in (mt.moduleparameters or []) if self._get_usage(variable).written
+            identifier_key(variable.name)
+            for variable in (mt.moduleparameters or [])
+            if self._get_usage(variable).written
         }
 
         self.used_params_by_typedef[mt_key] = used_reads | used_writes

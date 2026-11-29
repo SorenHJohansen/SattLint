@@ -16,13 +16,14 @@ from sattlint.parser_api import (
 from ..models.project_graph import ProjectGraph
 from ..resolution import TypeGraph, resolve_record
 from ..resolution.common import resolve_moduletype_def_strict
+from ..utils.casefolding import identifier_equal, identifier_key
 from .syntax import CodeMode
 
 _DEFAULT_LIST_DISPLAY_LIMIT = 12
 
 
 def _cf(value: str) -> str:
-    return value.casefold()
+    return identifier_key(value)
 
 
 def _format_datatype(datatype: ScalarDatatype | str | None) -> str | None:
@@ -44,9 +45,9 @@ def _dedupe_moduletype_defs(matches: list[ModuleTypeDef]) -> list[ModuleTypeDef]
     unique: dict[tuple[str, str, str], ModuleTypeDef] = {}
     for moduletype in matches:
         key = (
-            moduletype.name.casefold(),
-            (moduletype.origin_lib or "").casefold(),
-            (moduletype.origin_file or "").casefold(),
+            identifier_key(moduletype.name),
+            identifier_key(moduletype.origin_lib or ""),
+            identifier_key(moduletype.origin_file or ""),
         )
         if key not in unique:
             unique[key] = moduletype
@@ -70,7 +71,7 @@ def _format_workspace_snapshot_failure(
     dependency_issues = [
         message
         for message in graph.missing
-        if (failure := failures_by_message.get(message)) is None or failure.name.casefold() != entry_name.casefold()
+        if (failure := failures_by_message.get(message)) is None or not identifier_equal(failure.name, entry_name)
     ]
     resolved = sorted(graph.ast_by_name.keys(), key=str.casefold)
     unavailable = sorted(graph.unavailable_libraries, key=str.casefold)
@@ -159,7 +160,7 @@ def _source_file_key(value: Path | str | None) -> str | None:
     """
     if value is None:
         return None
-    return Path(str(value)).name.casefold()
+    return identifier_key(Path(str(value)).name)
 
 
 def _reference_file_key(value: Path | str | None, library: str | None) -> SourceFileKey | None:
@@ -172,7 +173,7 @@ def _reference_file_key(value: Path | str | None, library: str | None) -> Source
     name = _source_file_key(value)
     if name is None:
         return None
-    return (library.casefold() if library else None, name)
+    return (identifier_key(library) if library else None, name)
 
 
 def _identifier_contains_column(start_column: int, text: str, column: int) -> bool:
@@ -216,7 +217,7 @@ def _resolve_instance_typedef(
     unavailable_libraries: set[str],
     current_library: str | None = None,
 ) -> ModuleTypeDef:
-    matches = moduletype_index.get(instance.moduletype_name.casefold(), [])
+    matches = moduletype_index.get(identifier_key(instance.moduletype_name), [])
     if len(matches) == 1:
         return matches[0]
     return resolve_moduletype_def_strict(

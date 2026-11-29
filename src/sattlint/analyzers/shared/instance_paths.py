@@ -20,6 +20,7 @@ from typing import Any, cast
 from sattlint.parser_api import BasePicture, ModuleTypeInstance
 
 from ...models.project_graph import ProjectGraph
+from ...utils.casefolding import identifier_key
 
 _TYPEDEF_PREFIX = "TypeDef:"
 _TYPEDEF_TOKEN_RE = re.compile(r"TypeDef:([A-Za-z_][A-Za-z0-9_]*)")
@@ -35,7 +36,7 @@ def _walk_modules(
         if isinstance(mod, ModuleTypeInstance):
             moduletype_name = getattr(mod, "moduletype_name", "") or ""
             if moduletype_name:
-                out.setdefault(moduletype_name.casefold(), []).append(child_path)
+                out.setdefault(identifier_key(moduletype_name), []).append(child_path)
         _walk_modules(getattr(mod, "submodules", None) or (), child_path, out)
         _walk_moduletype_defs(getattr(mod, "moduletype_defs", None) or (), child_path, out)
 
@@ -55,7 +56,7 @@ def collect_instance_paths(
     base_picture: BasePicture,
     graph: ProjectGraph | None = None,
 ) -> dict[str, list[list[str]]]:
-    """Map each moduletype name (casefolded) to every instance path found.
+    """Map each moduletype name to every instance path found, keyed by language identity.
 
     Instances are collected from the whole module tree, including moduletype
     bodies (a typedef can only be invoked from within another typedef or a
@@ -157,7 +158,7 @@ def _rewrite_typedef_path(
         changed = False
         for segment in current:
             if segment.startswith(_TYPEDEF_PREFIX):
-                paths = index.get(segment.removeprefix(_TYPEDEF_PREFIX).casefold())
+                paths = index.get(identifier_key(segment.removeprefix(_TYPEDEF_PREFIX)))
                 if paths:
                     rewritten.extend(paths[0][1:])
                     changed = True
@@ -196,7 +197,7 @@ def _replace_typedef_tokens(value: Any, index: Mapping[str, list[list[str]]]) ->
 
 
 def _typedef_replacement(moduletype_name: str, index: Mapping[str, list[list[str]]]) -> str:
-    paths = index.get(moduletype_name.casefold())
+    paths = index.get(identifier_key(moduletype_name))
     if not paths:
         return f"TypeDef:{moduletype_name}"
     instance_tail = paths[0][1:]

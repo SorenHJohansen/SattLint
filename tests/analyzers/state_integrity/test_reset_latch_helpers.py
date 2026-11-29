@@ -11,6 +11,7 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import Assignment, FuncCall, FuncCallStmt, NotOp
 
+from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.reset_contamination._reset_latching import (
     BooleanPathState,
     collect_boolean_seq_node_paths,
@@ -35,8 +36,8 @@ def test_reset_contamination_helpers_collect_if_and_nested_sequence_paths():
     counter = Variable(name="Counter", datatype=ScalarDatatype.INTEGER)
     source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
     env = {
-        "counter": counter,
-        "source": source,
+        identifier_key("Counter"): counter,
+        identifier_key("Source"): source,
     }
 
     if_states = collect_if_stmt_paths(
@@ -52,16 +53,16 @@ def test_reset_contamination_helpers_collect_if_and_nested_sequence_paths():
         ],
         None,
         env,
-        "opseq.reset",
-        {"opseqresetold"},
+        identifier_key("opseq.reset"),
+        {identifier_key("OpSeqResetOld")},
         [PathState()],
     )
 
     assert {state.reset_state for state in if_states} == {"run", "reset"}
     run_state = next(state for state in if_states if state.reset_state == "run")
     reset_state = next(state for state in if_states if state.reset_state == "reset")
-    assert ("counter", "member") in run_state.run_writes
-    assert ("counter", "") in reset_state.reset_writes
+    assert ("COUNTER", "MEMBER") in run_state.run_writes
+    assert ("COUNTER", "") in reset_state.reset_writes
 
     subsequence_states = collect_seq_node_paths(
         SFCSubsequence(
@@ -75,8 +76,8 @@ def test_reset_contamination_helpers_collect_if_and_nested_sequence_paths():
             ],
         ),
         env,
-        "opseq.reset",
-        {"opseqresetold"},
+        identifier_key("opseq.reset"),
+        {identifier_key("OpSeqResetOld")},
         [PathState(reset_state="run")],
         collect_stmt_block_paths=collect_stmt_block_paths,
     )
@@ -92,28 +93,28 @@ def test_reset_contamination_helpers_collect_if_and_nested_sequence_paths():
             ],
         ),
         env,
-        "opseq.reset",
-        {"opseqresetold"},
+        identifier_key("opseq.reset"),
+        {identifier_key("OpSeqResetOld")},
         [PathState(reset_state="run")],
         collect_stmt_block_paths=collect_stmt_block_paths,
     )
 
-    assert ("counter", "nested") in subsequence_states[0].run_writes
-    assert ("counter", "other") in transition_sub_states[0].run_writes
+    assert ("COUNTER", "NESTED") in subsequence_states[0].run_writes
+    assert ("COUNTER", "OTHER") in transition_sub_states[0].run_writes
 
 
 def test_implicit_latch_helpers_collect_boolean_statement_and_sequence_paths():
     env = {
-        "flag": Variable(name="Flag", datatype=ScalarDatatype.BOOLEAN),
-        "wrappedflag": Variable(name="WrappedFlag", datatype=ScalarDatatype.BOOLEAN),
-        "stepflag": Variable(name="StepFlag", datatype=ScalarDatatype.BOOLEAN),
-        "alarmlatched": Variable(name="AlarmLatched", datatype=ScalarDatatype.BOOLEAN),
-        "otherflag": Variable(name="OtherFlag", datatype=ScalarDatatype.BOOLEAN),
-        "branchflag": Variable(name="BranchFlag", datatype=ScalarDatatype.BOOLEAN),
-        "parallela": Variable(name="ParallelA", datatype=ScalarDatatype.BOOLEAN),
-        "parallelb": Variable(name="ParallelB", datatype=ScalarDatatype.BOOLEAN),
-        "nestedflag": Variable(name="NestedFlag", datatype=ScalarDatatype.BOOLEAN),
-        "gateflag": Variable(name="GateFlag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("Flag"): Variable(name="Flag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("WrappedFlag"): Variable(name="WrappedFlag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("StepFlag"): Variable(name="StepFlag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("AlarmLatched"): Variable(name="AlarmLatched", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("OtherFlag"): Variable(name="OtherFlag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("BranchFlag"): Variable(name="BranchFlag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("ParallelA"): Variable(name="ParallelA", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("ParallelB"): Variable(name="ParallelB", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("NestedFlag"): Variable(name="NestedFlag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("GateFlag"): Variable(name="GateFlag", datatype=ScalarDatatype.BOOLEAN),
     }
 
     step_states = collect_boolean_seq_node_paths(
@@ -131,8 +132,8 @@ def test_implicit_latch_helpers_collect_boolean_statement_and_sequence_paths():
     )
 
     assert len(step_states) == 1
-    assert set(step_states[0].true_writes) == {("stepflag", ""), ("otherflag", "")}
-    assert set(step_states[0].false_writes) == {("alarmlatched", "")}
+    assert set(step_states[0].true_writes) == {("STEPFLAG", ""), ("OTHERFLAG", "")}
+    assert set(step_states[0].false_writes) == {("ALARMLATCHED", "")}
 
     transition_states = collect_boolean_seq_node_paths(
         SFCTransition(name="Gate", condition=True),
@@ -169,8 +170,8 @@ def test_implicit_latch_helpers_collect_boolean_statement_and_sequence_paths():
     )
 
     assert len(alternative_states) == 2
-    assert any(("branchflag", "") in state.true_writes for state in alternative_states)
-    assert any(("branchflag", "") in state.false_writes for state in alternative_states)
+    assert any(("BRANCHFLAG", "") in state.true_writes for state in alternative_states)
+    assert any(("BRANCHFLAG", "") in state.false_writes for state in alternative_states)
 
     parallel_states = collect_boolean_seq_node_paths(
         SFCParallel(
@@ -200,8 +201,8 @@ def test_implicit_latch_helpers_collect_boolean_statement_and_sequence_paths():
     )
 
     assert len(parallel_states) == 1
-    assert set(parallel_states[0].true_writes) == {("parallela", "")}
-    assert set(parallel_states[0].false_writes) == {("parallelb", "")}
+    assert set(parallel_states[0].true_writes) == {("PARALLELA", "")}
+    assert set(parallel_states[0].false_writes) == {("PARALLELB", "")}
     assert merge_boolean_parallel_branch_results([]) == []
 
     subsequence_states = collect_boolean_seq_node_paths(
@@ -235,16 +236,16 @@ def test_implicit_latch_helpers_collect_boolean_statement_and_sequence_paths():
         [BooleanPathState()],
     )
 
-    assert set(subsequence_states[0].true_writes) == {("nestedflag", "")}
-    assert set(transition_sub_states[0].false_writes) == {("gateflag", "")}
+    assert set(subsequence_states[0].true_writes) == {("NESTEDFLAG", "")}
+    assert set(transition_sub_states[0].false_writes) == {("GATEFLAG", "")}
 
 
 def test_implicit_latch_helpers_scan_nested_sfc_nodes_and_dedupe_issues():
     env = {
-        "alarmlatched": Variable(name="AlarmLatched", datatype=ScalarDatatype.BOOLEAN),
-        "stepflag": Variable(name="StepFlag", datatype=ScalarDatatype.BOOLEAN),
-        "nestedflag": Variable(name="NestedFlag", datatype=ScalarDatatype.BOOLEAN),
-        "transitionflag": Variable(name="TransitionFlag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("AlarmLatched"): Variable(name="AlarmLatched", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("StepFlag"): Variable(name="StepFlag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("NestedFlag"): Variable(name="NestedFlag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("TransitionFlag"): Variable(name="TransitionFlag", datatype=ScalarDatatype.BOOLEAN),
     }
     issues: list[VariableIssue] = []
     seen: set[tuple[tuple[str, ...], str, str]] = set()

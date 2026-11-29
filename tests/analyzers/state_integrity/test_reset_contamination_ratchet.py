@@ -27,6 +27,7 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import Assignment, IfStmt, NotOp, VarRef
 
+from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.reset_contamination import (
     ResetContaminationAnalyzer,
     WriteMap,
@@ -263,7 +264,7 @@ def test_reset_contamination_helper_guard_paths_and_write_filters(monkeypatch: A
             Variable(name="SeqResetOld", datatype=ScalarDatatype.BOOLEAN),
         ],
     )
-    assert sorted(env) == ["counter", "flag", "param", "resetvalue", "seqresetold"]
+    assert sorted(env) == [identifier_key(name) for name in ("counter", "flag", "param", "resetvalue", "seqresetold")]
     assert ResetContaminationAnalyzer._should_analyze_path(["Root", "Unit"], ["Other"]) is False
     assert is_from_root_origin(None, "root.s") is True
     assert is_from_root_origin("root.s", None) is False
@@ -413,7 +414,7 @@ def test_reset_contamination_helper_guard_paths_and_write_filters(monkeypatch: A
     record_boolean_write(_varref("Counter"), env, bool_out)
     record_boolean_write(_varref("Flag.Member"), env, bool_out)
     record_boolean_write(_varref("Flag"), env, bool_out)
-    assert set(bool_out) == {("flag", ""), ("flag", "member")}
+    assert set(bool_out) == {("FLAG", ""), ("FLAG", "MEMBER")}
 
     call_out: WriteMap = {}
     record_function_call_writes("NoSuchBuiltin", [_varref("Counter")], env, call_out)
@@ -423,7 +424,7 @@ def test_reset_contamination_helper_guard_paths_and_write_filters(monkeypatch: A
         env,
         call_out,
     )
-    assert set(call_out) == {("counter", ""), ("flag", "")}
+    assert set(call_out) == {("COUNTER", ""), ("FLAG", "")}
 
     bool_state = BooleanPathState()
     record_boolean_assignment(_varref("Flag"), "True", env, bool_state)
@@ -431,7 +432,7 @@ def test_reset_contamination_helper_guard_paths_and_write_filters(monkeypatch: A
     record_boolean_function_call("SetBooleanValue", [_varref("Flag")], env, bool_state)
     record_boolean_function_call("SetBooleanValue", [_varref("Flag"), "True"], env, bool_state)
     record_boolean_function_call("SetBooleanValue", [_varref("Flag"), True], env, bool_state)
-    assert set(bool_state.true_writes) == {("flag", "")}
+    assert set(bool_state.true_writes) == {("FLAG", "")}
     assert bool_state.false_writes == {}
 
     assert literal_boolean("True") is None
@@ -446,10 +447,10 @@ def test_reset_contamination_helpers_bound_duplicate_paths_and_emit_debug(caplog
     destination = Variable(name="Destination", datatype=ScalarDatatype.INTEGER)
     status = Variable(name="Status", datatype=ScalarDatatype.INTEGER)
     env = {
-        "counter": counter,
-        "source": source,
-        "destination": destination,
-        "status": status,
+        identifier_key("Counter"): counter,
+        identifier_key("Source"): source,
+        identifier_key("DESTINATION"): destination,
+        identifier_key("STATUS"): status,
     }
     path_debug = PathCollectionDebug(enabled=True)
 
@@ -467,8 +468,8 @@ def test_reset_contamination_helpers_bound_duplicate_paths_and_emit_debug(caplog
             ],
             None,
             env,
-            "opseq.reset",
-            {"opseqresetold"},
+            identifier_key("opseq.reset"),
+            {identifier_key("OpSeqResetOld")},
             [PathState()],
             path_debug=path_debug,
         )
@@ -476,8 +477,8 @@ def test_reset_contamination_helpers_bound_duplicate_paths_and_emit_debug(caplog
             "CopyVariable",
             [_varref("Source"), _varref("Destination"), _varref("Status")],
             env,
-            "opseq.reset",
-            {"opseqresetold"},
+            identifier_key("opseq.reset"),
+            {identifier_key("OpSeqResetOld")},
             [
                 PathState(reset_state="run"),
                 PathState(reset_state="run"),
@@ -542,8 +543,8 @@ def test_reset_contamination_helpers_bound_duplicate_paths_and_emit_debug(caplog
                 ]
             ),
             env,
-            "opseq.reset",
-            {"opseqresetold"},
+            identifier_key("opseq.reset"),
+            {identifier_key("OpSeqResetOld")},
             [PathState(reset_state="run")],
             collect_stmt_block_paths=collect_stmt_block_paths,
             path_debug=path_debug,
@@ -554,7 +555,7 @@ def test_reset_contamination_helpers_bound_duplicate_paths_and_emit_debug(caplog
     assert sum(1 for state in if_states if state.reset_state == "reset") == 1
     assert len(call_states) == 1
     assert len(parallel_states) == 1
-    assert set(parallel_states[0].run_writes) == {("counter", "left"), ("counter", "right")}
+    assert set(parallel_states[0].run_writes) == {("COUNTER", "LEFT"), ("COUNTER", "RIGHT")}
 
     debug_output = "\n".join(caplog.messages)
     assert "collect-if-stmt-paths" in debug_output
@@ -570,7 +571,7 @@ def test_reset_contamination_helpers_conservatively_merge_overflowed_path_fronti
     overflow_states: list[PathState] = []
     for index in range(70):
         state = PathState(reset_state="run")
-        state.run_writes[("counter", f"field{index}")] = (counter, f"field{index}")
+        state.run_writes[("COUNTER", f"field{index}")] = (counter, f"field{index}")
         overflow_states.append(state)
 
     with caplog.at_level(logging.DEBUG, logger="SattLint"):

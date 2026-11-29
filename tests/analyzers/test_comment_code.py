@@ -7,6 +7,7 @@ from typing import cast
 
 import pytest
 
+from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers import comment_code as comment_code_module
 from sattlint.analyzers.comment_code import _comment_module_paths, analyze_comment_code_files
 from sattlint.analyzers.framework import AnalysisContext
@@ -152,7 +153,7 @@ def test_comment_module_paths_anchor_typedef_owned_code() -> None:
 
     paths = _comment_module_paths(base_picture)
 
-    assert paths[("program.s", 42)] == ("Program", "TypeDef:Worker", "Inner")
+    assert paths[(identifier_key("Program.s"), 42)] == ("Program", "TypeDef:Worker", "Inner")
 
 
 def test_source_base_picture_prefers_unmerged_target_ast() -> None:
@@ -199,7 +200,7 @@ ENDDEF (*BasePicture*);
     report = analyze_comment_code_files(
         [path],
         basepicture_name="Program",
-        module_paths_by_line={("program.s", 7): ("Program", "TypeDef:Worker", "Inner")},
+        module_paths_by_line={(identifier_key("Program.s"), 7): ("Program", "TypeDef:Worker", "Inner")},
     )
 
     assert len(report.hits) == 1

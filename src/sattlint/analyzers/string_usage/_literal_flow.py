@@ -18,6 +18,7 @@ from dataclasses import dataclass, field, replace
 from sattlint.parser_api import Assignment, FuncCall, FuncCallStmt, IfStmt, ModuleCode
 
 from ...resolution.common import varname_full
+from ...utils.casefolding import identifier_key
 from .._string_models import StringSlot, StringSlotKey
 from ..shared._string_capacity import is_string_datatype
 from ..shared.statement_sites import iter_statement_sites
@@ -199,9 +200,9 @@ def _argument_slot(args: Sequence[object], index: int, run: _ModuleRun) -> Strin
 
 
 def _execute_call(call: FuncCall, run: _ModuleRun, site: str) -> set[StringSlotKey]:
-    name = call.name.casefold()
+    name = identifier_key(call.name)
     args = list(call.args)
-    handler = _CALL_HANDLERS.get(name)
+    handler = _CALL_HANDLERS_BY_KEY.get(name)
     if handler is not None:
         return handler(args, run, site)
     # A procedure this pass does not model may write anything into its string
@@ -343,3 +344,5 @@ _CALL_HANDLERS = {
     "copyvarnosort": _copy_string,
     "concatenate": _concatenate,
 }
+
+_CALL_HANDLERS_BY_KEY = {identifier_key(name): handler for name, handler in _CALL_HANDLERS.items()}

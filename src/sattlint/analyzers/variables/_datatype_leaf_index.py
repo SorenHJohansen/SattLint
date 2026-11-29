@@ -12,6 +12,8 @@ from bisect import bisect_left
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
+from ...utils.casefolding import identifier_key
+
 
 def normalize_field_path(field_path: str) -> str:
     """Drop empty segments so ``A..B`` and ``A.B`` compare the same."""
@@ -44,7 +46,7 @@ class LeafPathIndex:
         by_key: dict[str, str] = {}
         for path in paths:
             if path:
-                by_key.setdefault(path.casefold(), path)
+                by_key.setdefault(identifier_key(path), path)
 
         ordered = sorted(by_key.items())
         leaf_keys = tuple(key for key, _ in ordered)
@@ -60,7 +62,7 @@ class LeafPathIndex:
             if not normalized:
                 has_whole = True
                 continue
-            mask |= self.mask_for_key(normalized.casefold())
+            mask |= self.mask_for_key(identifier_key(normalized))
         return mask, has_whole
 
     def mask_for_prefixes(self, prefixes: Iterable[str]) -> int:
@@ -68,7 +70,7 @@ class LeafPathIndex:
         for prefix in prefixes:
             normalized = normalize_field_path(prefix)
             if normalized:
-                mask |= self.mask_for_key(normalized.casefold())
+                mask |= self.mask_for_key(identifier_key(normalized))
         return mask
 
     def mask_for_key(self, key: str) -> int:

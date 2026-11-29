@@ -19,7 +19,11 @@ from sattlint.parser_api import (
 from ...models._variable_issues import DECLARATION_ROLE_LOCAL_VARIABLE
 from ...reporting.variables_report import ShadowingIssue
 from ...resolution.common import resolve_moduletype_def_strict
-from ...utils.casefolding import casefold_key
+from ...utils.casefolding import identifier_key
+
+_INTEGER_TYPE_KEY = identifier_key("integer")
+#: Integer status-indicator declarations are named ``si`` or ``si<n>``.
+_SI_PREFIX = identifier_key("si")
 
 
 @dataclass(frozen=True)
@@ -64,7 +68,7 @@ def collect_shadowing_issues(self: Any) -> None:
     bp = _typed_base_picture(self)
     root_path = [bp.header.name]
     parent_locals = {
-        casefold_key(variable.name): _ShadowedVar(variable, root_path)
+        identifier_key(variable.name): _ShadowedVar(variable, root_path)
         for variable in _declared_variables(bp.moduleparameters, bp.localvariables)
     }
     _walk_shadowing_submodules(
@@ -169,7 +173,7 @@ def _check_shadowing(
 ) -> None:
     append_issue = getattr(self, "_append_issue", None)
     for var in locals_:
-        key = casefold_key(var.name)
+        key = identifier_key(var.name)
         parent = parent_locals.get(key)
         if not parent:
             continue
@@ -191,12 +195,14 @@ def _check_shadowing(
 
 def _is_integer_status_indicator(self: Any, variable: Variable) -> bool:
     datatype = variable.datatype
-    is_integer = datatype == ScalarDatatype.INTEGER or (isinstance(datatype, str) and datatype.casefold() == "integer")
+    is_integer = datatype == ScalarDatatype.INTEGER or (
+        isinstance(datatype, str) and identifier_key(datatype) == _INTEGER_TYPE_KEY
+    )
     if not is_integer:
         return False
 
-    name = variable.name.casefold()
-    if name == "si" or (name.startswith("si") and name[2:].isdigit()):
+    name = identifier_key(variable.name)
+    if name == _SI_PREFIX or (name.startswith(_SI_PREFIX) and name[len(_SI_PREFIX) :].isdigit()):
         return True
 
     return any(binding.channel_kind == "status" for binding in self.procedure_status_bindings.get(id(variable), []))
@@ -209,7 +215,7 @@ def _extend_locals(
 ) -> dict[str, _ShadowedVar]:
     merged = dict(parent_locals)
     for var in locals_:
-        merged[casefold_key(var.name)] = _ShadowedVar(var, module_path)
+        merged[identifier_key(var.name)] = _ShadowedVar(var, module_path)
     return merged
 
 

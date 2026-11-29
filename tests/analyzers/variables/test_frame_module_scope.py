@@ -8,6 +8,7 @@ from dataclasses import replace
 from sattline_parser import parse_source_text as parser_core_parse_source_text
 
 from sattlint.analyzers.variables import VariablesAnalyzer
+from sattlint.utils.casefolding import identifier_key
 from sattlint.core._semantic_index import SemanticIndexBuilder
 from sattlint.models.project_graph import program_identity
 from sattlint.parser_api import BasePicture, FrameModule, Variable
@@ -67,7 +68,7 @@ def test_frame_code_reads_the_frame_declaration_not_the_parent_one() -> None:
 
     root_path = (base_picture.header.name,)
     frame_context = analyzer.contexts_by_module_path[(*root_path, "Panel")]
-    assert frame_context.env["scoped"] is frame_variable
+    assert frame_context.env[identifier_key("Scoped")] is frame_variable
     assert frame_context.param_mappings == {}
     assert frame_context.parent_context is analyzer.contexts_by_module_path[root_path]
 
@@ -76,9 +77,9 @@ def test_semantic_snapshot_attributes_frame_references_to_the_frame_declaration(
     base_picture = _parse_frame_scope()
     index = SemanticIndexBuilder(base_picture).build()
 
-    program = program_identity(base_picture).casefold()
-    frame_key = (program, "panel", "scoped")
-    parent_key = (program, "scoped")
+    program = identifier_key(program_identity(base_picture))
+    frame_key = (program, identifier_key("Panel"), identifier_key("Scoped"))
+    parent_key = (program, identifier_key("Scoped"))
 
     assert frame_key in index.references_by_definition_key
     assert parent_key not in index.references_by_definition_key
@@ -99,8 +100,8 @@ def test_frame_scope_builder_keeps_the_frame_declarations_and_parent_chain() -> 
 
     context = build_frame_scope(frame, parent_context, [base_picture.header.name, "Panel"], ["Panel"])
 
-    assert context.env == {"scoped": frame_variable}
-    assert context.env["scoped"] is not parent_variable
+    assert context.env == {identifier_key("Scoped"): frame_variable}
+    assert context.env[identifier_key("Scoped")] is not parent_variable
     assert context.param_mappings == {}
     assert context.moduleparameter_keys == frozenset()
     assert context.current_library is parent_context.current_library

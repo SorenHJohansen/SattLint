@@ -19,6 +19,7 @@ from typing import Protocol, cast, runtime_checkable
 
 from .. import parser_api
 from ..config.defaults import PROJECT_CACHE_CONFIG_KEYS
+from ..utils.casefolding import unit_key
 from .classes import AnalysisReportCache, ASTCache
 from .manager import (
     CacheManager,
@@ -672,21 +673,21 @@ CACHE_KEY_SCHEMA_VERSION = 3
 #: cached model class gains, loses, or reorders a field.
 CACHE_MODEL_VERSION = 1
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
-    "comment-code": "2026-11-25-file-line-ownership",
-    "cyclomatic-complexity": "2026-11-28-final-cleanup",
-    "sfc": "2026-11-28-final-cleanup",
-    "variables": "2026-11-28-final-cleanup",
-    "datatype-fields": "2026-11-28-final-cleanup",
-    "moduletype-usage": "2026-11-28-final-cleanup",
-    "module-layout": "2026-11-28-final-cleanup",
+    "comment-code": "2026-11-29-identity",
+    "cyclomatic-complexity": "2026-11-29-identity",
+    "sfc": "2026-11-29-identity",
+    "variables": "2026-11-29-identity",
+    "datatype-fields": "2026-11-29-identity",
+    "moduletype-usage": "2026-11-29-identity",
+    "module-layout": "2026-11-29-identity",
     "picture-display-paths": "2026-11-25-stable-string-pass",
-    "icf": "2026-11-28-review-fixes",
-    "dataflow": "2026-11-28-final-cleanup",
-    "same-cycle": "2026-11-28-final-cleanup",
-    "alarm-integrity": "2026-11-29-composite-tags-v2",
+    "icf": "2026-11-29-identity",
+    "dataflow": "2026-11-29-identity",
+    "same-cycle": "2026-11-29-identity",
+    "alarm-integrity": "2026-11-29-identity",
     "library-contracts": "2026-11-29-identity",
-    "string-capacity": "2026-11-28-final-cleanup",
-    "string-style": "2026-11-28-final-cleanup",
+    "string-capacity": "2026-11-29-identity",
+    "string-style": "2026-11-29-identity",
 }
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol
@@ -759,7 +760,10 @@ def compute_cache_key(cfg: Mapping[str, object], *, analysis_target: str | None 
         "schema": CACHE_KEY_SCHEMA_VERSION,
         "model": CACHE_MODEL_VERSION,
         "parser": parser_api.PARSER_VERSION,
-        "target": str(analysis_target).strip() if analysis_target is not None else None,
+        # A target is a parser-owned name, so differently spelled requests for
+        # one unit must produce one entry; the parser decides which spellings
+        # are the same name.
+        "target": unit_key(str(analysis_target).strip()) if analysis_target is not None else None,
     }
     for key in PROJECT_CACHE_CONFIG_KEYS:
         raw_value = cfg.get(key)

@@ -7,6 +7,7 @@ import logging
 from sattlint.analyzers.shared._walk_utils import iter_nested_modules
 from sattlint.analyzers.variables import VariablesAnalyzer
 from sattlint.core._semantic_helpers import format_moduletype_label
+from sattlint.utils.casefolding import identifier_key
 from sattlint.parser_api import (
     BasePicture,
     FrameModule,
@@ -27,7 +28,7 @@ def _find_module_instances(
     base_picture: BasePicture,
     moduletype_name: str,
 ) -> list[tuple[ModuleTypeInstance, list[str]]]:
-    target_name = moduletype_name.casefold()
+    target_name = identifier_key(moduletype_name)
     matches: list[tuple[ModuleTypeInstance, list[str]]] = []
 
     def _resolve_instance_submodules(
@@ -40,7 +41,7 @@ def _find_module_instances(
         parent_path=[base_picture.header.name],
         resolve_instance_submodules=_resolve_instance_submodules,
     ):
-        if isinstance(module, ModuleTypeInstance) and module.moduletype_name.casefold() == target_name:
+        if isinstance(module, ModuleTypeInstance) and identifier_key(module.moduletype_name) == target_name:
             matches.append((module, module_path))
 
     return matches
@@ -67,7 +68,7 @@ def debug_variable_usage(
     )
     _ = analyzer.run()
 
-    matches = analyzer.any_var_index.get(var_name.casefold(), [])
+    matches = analyzer.any_var_index.get(identifier_key(var_name), [])
     if not matches:
         return f"No variables named {var_name!r} found."
 
@@ -150,7 +151,7 @@ def report_datatype_usage(
     )
     _ = analyzer.run()
 
-    matches = analyzer.any_var_index.get(var_name.casefold(), [])
+    matches = analyzer.any_var_index.get(identifier_key(var_name), [])
     if not matches:
         return f"Variable {var_name!r} not found."
 
@@ -226,19 +227,19 @@ def report_module_localvar_fields(  # noqa: PLR0915
     # Find the specific local variable instance:
     # - SingleModule: variable is declared on the module node.
     # - ModuleTypeInstance: variable is declared on the referenced ModuleTypeDef.
-    var_name_key = var_name.casefold()
+    var_name_key = identifier_key(var_name)
     module_type_info: str | None = None
 
     if isinstance(module_def, SingleModule):
         local_var = next(
-            (v for v in (module_def.localvariables or []) if v.name.casefold() == var_name_key),
+            (v for v in (module_def.localvariables or []) if identifier_key(v.name) == var_name_key),
             None,
         )
     elif isinstance(module_def, ModuleTypeInstance):
         mt = resolve_moduletype_def_strict(base_picture, module_def.moduletype_name)
         module_type_info = format_moduletype_label(mt)
         local_var = next(
-            (v for v in (mt.localvariables or []) if v.name.casefold() == var_name_key),
+            (v for v in (mt.localvariables or []) if identifier_key(v.name) == var_name_key),
             None,
         )
     else:

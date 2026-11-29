@@ -123,7 +123,7 @@ def test_resolves_submodule_parameter_access_to_canonical_parent_path():
     assert "Root.Dv.I.WT001.comp_signal.value" in canonical_strs
 
 
-def test_access_graph_indexes_events_by_casefolded_canonical_path():
+def test_access_graph_indexes_events_by_identity_canonical_path():
     graph = AccessGraph()
     read_event = AccessEvent(
         kind=AccessKind.READ,
@@ -144,13 +144,13 @@ def test_access_graph_indexes_events_by_casefolded_canonical_path():
     graph.add(write_event)
 
     assert graph.events == [read_event, write_event]
-    assert graph.by_path_key[("root", "signal")] == [read_event, write_event]
+    assert graph.by_path_key[("ROOT", "SIGNAL")] == [read_event, write_event]
 
 
 def test_resolution_path_helpers_cover_display_join_and_decorators():
     path = CanonicalPath(("Root", "Signal"))
 
-    assert path.key() == ("root", "signal")
+    assert path.key() == ("ROOT", "SIGNAL")
     assert path.join() is path
     assert path.join("Field").segments == ("Root", "Signal", "Field")
     assert str(path) == "Root.Signal"

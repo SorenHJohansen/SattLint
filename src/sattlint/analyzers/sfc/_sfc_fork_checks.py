@@ -25,6 +25,7 @@ from sattlint.parser_api import (
     SFCTransitionSub,
 )
 
+from ...utils.casefolding import identifier_key
 from ..shared.module_code_walk import iter_modulecodes
 from ..shared.target_origin import TargetOriginFilter
 
@@ -102,7 +103,7 @@ def _name_registry(modulecode: ModuleCode) -> SfcNameRegistry:
 def _record_name(counts: dict[str, int], name: str | None) -> None:
     if not name:
         return
-    key = name.casefold()
+    key = identifier_key(name)
     counts[key] = counts.get(key, 0) + 1
 
 
@@ -115,7 +116,7 @@ def _add_element(
 ) -> None:
     if not name:
         return
-    elements.setdefault(name.casefold(), []).append(
+    elements.setdefault(identifier_key(name), []).append(
         SfcNamedElement(
             name=name,
             kind=kind,
@@ -262,7 +263,7 @@ def _check_fork(
     host_name = host.name
     host_label = _host_label(host, host_type)
     for target in fork.targets:
-        target_key = target.casefold()
+        target_key = identifier_key(target)
         if registry.counts.get(target_key, 0) != 1:
             continue
         matches = registry.elements.get(target_key, ())
@@ -283,7 +284,7 @@ def _check_fork(
                 )
             )
             continue
-        if host_name and match.kind == host_type and target_key == host_name.casefold():
+        if host_name and match.kind == host_type and target_key == identifier_key(host_name):
             findings.append(
                 _finding(
                     SFC_SELF_FORK_KIND,
@@ -302,7 +303,7 @@ def _check_fork(
             and owning_step is not None
             and owning_step.name
             and match.kind == "step"
-            and target_key == owning_step.name.casefold()
+            and target_key == identifier_key(owning_step.name)
         ):
             findings.append(
                 _finding(

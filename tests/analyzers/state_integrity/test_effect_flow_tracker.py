@@ -39,6 +39,7 @@ from sattlint.reporting.variables_report import (
     WriteWithoutEffectIssue,
 )
 from sattlint.resolution.scope import ScopeContext
+from sattlint.utils.casefolding import identifier_key
 from sattlint.types import VariableId
 from tests.helpers.variable_test_support import varref as _varref
 
@@ -511,8 +512,8 @@ def test_variables_report_summary_includes_metadata_and_init_values():
 
 def test_effect_flow_tracker_computes_effective_outputs_via_reverse_edges():
     edges = {
-        ("root", "source"): {("root", "mid")},
-        ("root", "mid"): {("root", "sink")},
+        ("ROOT", "SOURCE"): {("ROOT", "MID")},
+        ("ROOT", "MID"): {("ROOT", "SINK")},
     }
     tracker = EffectFlowTracker(
         effect_flow_edges=edges,
@@ -525,12 +526,12 @@ def test_effect_flow_tracker_computes_effective_outputs_via_reverse_edges():
         record_access_fn=lambda _kind, _path, _ctx, _ref: None,
     )
 
-    effective = tracker.compute_effective_output_keys({("root", "sink")})
+    effective = tracker.compute_effective_output_keys({("ROOT", "SINK")})
 
     assert effective == {
-        ("root", "source"),
-        ("root", "mid"),
-        ("root", "sink"),
+        ("ROOT", "SOURCE"),
+        ("ROOT", "MID"),
+        ("ROOT", "SINK"),
     }
 
 
@@ -538,7 +539,7 @@ def test_effect_flow_tracker_copyvariable_inputs_only_include_source():
     source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
     target = Variable(name="Target", datatype=ScalarDatatype.INTEGER)
     context = ScopeContext(
-        env={"source": source, "target": target},
+        env={identifier_key("Source"): source, identifier_key("Target"): target},
         param_mappings={},
         module_path=["Root"],
         display_module_path=["Root"],
@@ -560,8 +561,8 @@ def test_effect_flow_tracker_copyvariable_inputs_only_include_source():
     target_source_args = [_varref("Target"), _varref("Source")]
     sources = collect_input_effect_keys("CopyVariable", source_target_args, context)
     init_sources = collect_input_effect_keys("InitVariable", target_source_args, context)
-    assert sources == {("root", "source")}
-    assert init_sources == {("root", "source")}
+    assert sources == {("ROOT", "SOURCE")}
+    assert init_sources == {("ROOT", "SOURCE")}
 
 
 def test_effect_flow_tracker_global_mapping_uses_lookup_fallback():
@@ -590,7 +591,7 @@ def test_effect_flow_tracker_global_mapping_uses_lookup_fallback():
         parent_context=None,
     )
 
-    assert key == ("globalsource", "resolvedglobal")
+    assert key == ("GLOBALSOURCE", "RESOLVEDGLOBAL")
 
 
 def test_effect_flow_tracker_records_copyvariable_output_edge():
@@ -600,7 +601,7 @@ def test_effect_flow_tracker_records_copyvariable_output_edge():
     source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
     target = Variable(name="Target", datatype=ScalarDatatype.INTEGER)
     context = ScopeContext(
-        env={"source": source, "target": target},
+        env={identifier_key("Source"): source, identifier_key("Target"): target},
         param_mappings={},
         module_path=["Root"],
         display_module_path=["Root"],
@@ -623,4 +624,4 @@ def test_effect_flow_tracker_records_copyvariable_output_edge():
         context,
     )
 
-    assert edges == {("root", "source"): {("root", "target")}}
+    assert edges == {("ROOT", "SOURCE"): {("ROOT", "TARGET")}}

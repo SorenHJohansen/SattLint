@@ -45,6 +45,7 @@ from sattline_parser.models.ast_model import (
     Variable,
 )
 
+from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.variables import (
     IssueKind,
     VariablesAnalyzer,
@@ -728,11 +729,11 @@ ENDDEF (*BasePicture*);
     analyzer._analyze_typedef(reader_type, ["Root", "TypeDef:SharedType"])
     analyzer._analyze_typedef(writer_type, ["Root", "TypeDef:SharedType"])
 
-    reader_key = TypedefUsageKey("readerlib", "sharedtype")
-    writer_key = TypedefUsageKey("writerlib", "sharedtype")
-    assert analyzer.param_reads_by_typedef[reader_key] == {"value"}
+    reader_key = TypedefUsageKey(identifier_key("ReaderLib"), identifier_key("SharedType"))
+    writer_key = TypedefUsageKey(identifier_key("WriterLib"), identifier_key("SharedType"))
+    assert analyzer.param_reads_by_typedef[reader_key] == {identifier_key("Value")}
     assert analyzer.param_writes_by_typedef[reader_key] == set()
-    assert analyzer.param_writes_by_typedef[writer_key] == {"value"}
+    assert analyzer.param_writes_by_typedef[writer_key] == {identifier_key("Value")}
     assert analyzer.param_reads_by_typedef[writer_key] == set()
 
 

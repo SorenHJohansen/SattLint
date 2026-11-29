@@ -20,7 +20,7 @@ from ...models._variable_issues import (
     DeclarationRole,
 )
 from ...reporting.variables_report import UnsafeBooleanDefaultIssue
-from ...utils.casefolding import casefold_equal, casefold_key
+from ...utils.casefolding import casefold_key, identifier_equal
 from ..shared._walk_utils import iter_nested_modules
 
 _IDENTIFIER_TOKEN_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z]|\d|$)|[A-Z]?[a-z]+|\d+")
@@ -128,7 +128,7 @@ def _check_unsafe_defaults(
 def _unsafe_default_reason(variable: Variable, tokens: tuple[str, ...]) -> str | None:
     if variable.init_value is not True:
         return None
-    if not casefold_equal(variable.datatype_text, "boolean"):
+    if not identifier_equal(variable.datatype_text, "boolean"):
         return None
 
     variable_tokens = _identifier_tokens(variable.name)
@@ -143,14 +143,14 @@ def _unsafe_default_reason(variable: Variable, tokens: tuple[str, ...]) -> str |
 
 
 def _identifier_tokens(name: str) -> tuple[str, ...]:
-    parts = [part for part in re.split(r"[^A-Za-z0-9]+", name) if part]
+    parts = [fragment for fragment in re.split(r"[^A-Za-z0-9]+", name) if fragment]
     tokens: list[str] = []
-    for part in parts:
-        matches = _IDENTIFIER_TOKEN_RE.findall(part)
+    for fragment in parts:
+        matches = _IDENTIFIER_TOKEN_RE.findall(fragment)
         if matches:
             tokens.extend(casefold_key(match) for match in matches)
         else:
-            tokens.append(casefold_key(part))
+            tokens.append(casefold_key(fragment))
     return tuple(tokens)
 
 

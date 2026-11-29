@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from sattlint.parser_api import Assignment, FuncCallStmt, ScalarDatatype
 
 from ...config.string_capacities import StringCapacities
+from ...utils.casefolding import identifier_key
 from .._string_models import StringSlot, StringSlotKey
 from ..shared._string_capacity import capacity_for_datatype, is_string_datatype
 from ..shared.statement_sites import iter_nested_statement_sites
@@ -20,6 +21,9 @@ from ..string_contexts import (
 )
 from ._literal_flow import LiteralFlowResult
 from ._model import SlotTypes, StringUsageFinding, dedupe_findings, display_path, statement_path
+
+_GENERIC_COPY_BUILTINS = frozenset({identifier_key("copyvariable"), identifier_key("copyvarnosort")})
+_COPY_VAR_NO_SORT = identifier_key("copyvarnosort")
 
 _DATATYPE_LABELS: tuple[tuple[ScalarDatatype, str], ...] = (
     (ScalarDatatype.IDENTSTRING, "identstring"),
@@ -52,18 +56,20 @@ def collect_declarations(
     for context in sorted(contexts, key=lambda item: item.path):
         aliases = frozenset(context.scope.param_mappings)
         for variable in declared_variables(context.node):
-            if variable.name.casefold() in aliases:
+            if identifier_key(variable.name) in aliases:
                 continue
             slot = resolve_string_slot(context.scope, variable.name)
             if slot is None or not types.is_string(slot):
                 continue
             key = slot.key
-            if key.module_path != tuple(segment.casefold() for segment in context.path):
+            if key.module_path != tuple(identifier_key(segment) for segment in context.path):
                 continue
             if key.field_path:
                 continue
             role = (
-                "moduleparameter" if variable.name.casefold() in context.scope.moduleparameter_keys else "localvariable"
+                "moduleparameter"
+                if identifier_key(variable.name) in context.scope.moduleparameter_keys
+                else "localvariable"
             )
             declarations.setdefault(key, Declaration(slot=slot, role=role, const=bool(variable.const)))
     return declarations
@@ -90,7 +96,7 @@ def collect_literal_findings(
             if not is_string_datatype(variable.datatype) or id(variable) in seen_declarations:
                 continue
             seen_declarations.add(id(variable))
-            if variable.name.casefold() in context.scope.param_mappings:
+            if identifier_key(variable.name) in context.scope.param_mappings:
                 continue
             init_value = variable.init_value
             capacity = capacity_for_datatype(types.capacities, variable.datatype)
@@ -172,14 +178,14 @@ def collect_copy_findings(
         for statement, site in iter_statement_sites(context):
             if not isinstance(statement, FuncCallStmt):
                 continue
-            name = statement.call.name.casefold()
-            if name not in {"copyvariable", "copyvarnosort"} or len(statement.call.args) < 2:
+            name = identifier_key(statement.call.name)
+            if name not in _GENERIC_COPY_BUILTINS or len(statement.call.args) < 2:
                 continue
             source = resolve_string_target(context.scope, statement.call.args[0])
             target = resolve_string_target(context.scope, statement.call.args[1])
             if source is None or target is None or not types.is_string(source) or not types.is_string(target):
                 continue
-            if name == "copyvarnosort":
+            if name == _COPY_VAR_NO_SORT:
                 replacement = "CopyStringNoSort"
                 message = (
                     f"{statement.call.name} copies between string variables; "

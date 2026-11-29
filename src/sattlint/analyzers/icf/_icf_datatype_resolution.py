@@ -3,6 +3,7 @@ from __future__ import annotations
 from sattlint.parser_api import ScalarDatatype, Variable
 
 from ...resolution.type_graph import FieldDef, TypeGraph, resolve_record
+from ...utils.casefolding import identifier_key
 
 
 def _field_def(
@@ -21,7 +22,7 @@ def _field_def(
     record = resolve_record(type_graph, record_type, library=library)
     if record is None:
         return None
-    field_def = record.fields_by_key.get(field_name.casefold())
+    field_def = record.fields_by_key.get(identifier_key(field_name))
     if field_def is None:
         return None
     return field_def, record.library

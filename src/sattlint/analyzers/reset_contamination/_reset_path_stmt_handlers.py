@@ -201,7 +201,7 @@ def _collect_function_call_paths(
     result = _compact_path_states(
         call_states,
         debug=path_debug,
-        site=f"function-call:{fn_name.casefold()}",
+        site=f"function-call:{fn_name}",
     )
     if path_debug is not None:
         path_debug.emit(

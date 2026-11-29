@@ -18,6 +18,7 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import FuncCall, FuncCallStmt, VarRef
 
+from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers import variables as variables_module
 from sattlint.analyzers.framework import AnalysisContext
 from sattlint.analyzers.variables import VariablesAnalyzer, analyze_variables
@@ -407,8 +408,8 @@ def test_module_lookup_and_scope_helpers_cover_typedef_and_regular_paths():
 
 def test_varname_and_alias_helpers_cover_valid_and_invalid_inputs():
     const_ref = VarRef(name="Root.Signal.Value")
-    assert varname_base(const_ref) == "root"
-    assert varname_base("Root.Signal") == "root"
+    assert varname_base(const_ref) == identifier_key("Root")
+    assert varname_base("Root.Signal") == identifier_key("Root")
     assert varname_base(42) is None
 
     assert varname_full(const_ref) == "Root.Signal.Value"
@@ -459,8 +460,8 @@ def test_analyzer_resolves_dependency_moduletype_from_graph_dependencies():
     analyzer.run()
 
     context = analyzer.contexts_by_module_path[("Root", "CIPInst")]
-    assert "other" in context.env
-    assert "active" not in context.env
+    assert identifier_key("Other") in context.env
+    assert identifier_key("Active") not in context.env
 
 
 def test_analyze_variables_derives_library_dependencies_from_graph(monkeypatch: pytest.MonkeyPatch):

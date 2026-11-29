@@ -41,7 +41,7 @@ from ...reporting.variables_report import (
 from ...resolution import AmbiguousRecordError, CanonicalSymbolTable, TypeGraph
 from ...resolution.context_builder import ContextBuilder
 from ...resolution.scope import ScopeContext
-from ...utils.casefolding import casefold_key
+from ...utils.casefolding import identifier_key
 from ..framework import (
     AnalysisContext,
     AnalysisSharedArtifacts,
@@ -80,9 +80,9 @@ __all__ = ["ScopeContext", "TraceRecorder", "VariablesAnalyzer", "analyze_variab
 def _collect_module_vars_for_artifacts(module: object, any_var_index: dict[str, list[Variable]]) -> None:
     if isinstance(module, SingleModule):
         for variable in module.moduleparameters or []:
-            any_var_index.setdefault(casefold_key(variable.name), []).append(variable)
+            any_var_index.setdefault(identifier_key(variable.name), []).append(variable)
         for variable in module.localvariables or []:
-            any_var_index.setdefault(casefold_key(variable.name), []).append(variable)
+            any_var_index.setdefault(identifier_key(variable.name), []).append(variable)
         for child in module.submodules or []:
             _collect_module_vars_for_artifacts(child, any_var_index)
         return
@@ -100,31 +100,31 @@ def _build_variable_analysis_artifacts(base_picture: BasePicture) -> VariableAna
 
     root_origin_lib = getattr(base_picture, "origin_lib", None)
     if root_origin_lib:
-        dependency_library_display_names[root_origin_lib.casefold()] = root_origin_lib
+        dependency_library_display_names[identifier_key(root_origin_lib)] = root_origin_lib
 
     for moduletype in base_picture.moduletype_defs or []:
-        typedef_index.setdefault(casefold_key(moduletype.name), []).append(moduletype)
+        typedef_index.setdefault(identifier_key(moduletype.name), []).append(moduletype)
         if moduletype.origin_lib:
-            dependency_library_display_names.setdefault(moduletype.origin_lib.casefold(), moduletype.origin_lib)
+            dependency_library_display_names.setdefault(identifier_key(moduletype.origin_lib), moduletype.origin_lib)
 
     for datatype in base_picture.datatype_defs or []:
         origin_lib = getattr(datatype, "origin_lib", None)
         if origin_lib:
-            dependency_library_display_names.setdefault(origin_lib.casefold(), origin_lib)
+            dependency_library_display_names.setdefault(identifier_key(origin_lib), origin_lib)
 
     root_parameters = base_picture.moduleparameters or []
     root_locals = base_picture.localvariables or []
-    root_env = {casefold_key(variable.name): variable for variable in (*root_parameters, *root_locals)}
+    root_env = {identifier_key(variable.name): variable for variable in (*root_parameters, *root_locals)}
     any_var_index: dict[str, list[Variable]] = {}
     for variable in (*root_parameters, *root_locals):
-        any_var_index.setdefault(casefold_key(variable.name), []).append(variable)
+        any_var_index.setdefault(identifier_key(variable.name), []).append(variable)
     for module in base_picture.submodules or []:
         _collect_module_vars_for_artifacts(module, any_var_index)
     for moduletype in base_picture.moduletype_defs or []:
         for variable in moduletype.moduleparameters or []:
-            any_var_index.setdefault(casefold_key(variable.name), []).append(variable)
+            any_var_index.setdefault(identifier_key(variable.name), []).append(variable)
         for variable in moduletype.localvariables or []:
-            any_var_index.setdefault(casefold_key(variable.name), []).append(variable)
+            any_var_index.setdefault(identifier_key(variable.name), []).append(variable)
 
     return VariableAnalysisArtifacts(
         type_graph=TypeGraph.from_basepicture(base_picture),
@@ -326,8 +326,8 @@ class VariablesAnalyzer(
     """Walk the AST, record variable usage, and emit issue reports."""
 
     _OPAQUE_BUILTIN_TYPES: ClassVar[set[str]] = {
-        "eventsortrectype",
-        "sortedeventtype",
+        identifier_key("eventsortrectype"),
+        identifier_key("sortedeventtype"),
     }
 
     def _resolve_variable_artifacts(
@@ -482,7 +482,7 @@ class VariablesAnalyzer(
         so the reference is treated as a leaf. Deduplicating by type keeps one
         shared name from producing a warning per variable that uses it.
         """
-        key = error.type_name.casefold()
+        key = identifier_key(error.type_name)
         if key in self._warned_ambiguous_types:
             return
         self._warned_ambiguous_types.add(key)

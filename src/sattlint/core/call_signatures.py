@@ -5,7 +5,11 @@ from typing import Literal
 
 from sattlint.parser_api import BuiltinFunction, BuiltinParameter, get_function_signature
 
-_STATUS_PARAMETER_NAMES = {"status", "debugstatus"}
+from ..utils.casefolding import identifier_key
+
+_STATUS_PARAMETER_NAMES = frozenset(identifier_key(name) for name in ("status", "debugstatus"))
+_STATUS_SUFFIX = identifier_key("status")
+_ASYNC_OPERATION = identifier_key("asyncoperation")
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,11 +42,11 @@ class CallParameter:
 
     @property
     def channel_kind(self) -> str | None:
-        name_key = self.name.casefold()
-        datatype_key = self.datatype.casefold()
-        if name_key in _STATUS_PARAMETER_NAMES or name_key.endswith("status"):
+        name_key = identifier_key(self.name)
+        datatype_key = identifier_key(self.datatype)
+        if name_key in _STATUS_PARAMETER_NAMES or name_key.endswith(_STATUS_SUFFIX):
             return "status"
-        if name_key == "asyncoperation" or datatype_key == "asyncoperation":
+        if name_key == _ASYNC_OPERATION or datatype_key == _ASYNC_OPERATION:
             return "async-operation"
         return None
 

@@ -8,10 +8,18 @@ from typing import TYPE_CHECKING, Any
 from sattlint.parser_api import ParameterMapping, ScalarDatatype, Variable
 
 from ...resolution.common import varname_base
-from ...utils.casefolding import casefold_key, unit_equal, unit_key
+from ...utils.casefolding import identifier_key, unit_equal, unit_key
 
 if TYPE_CHECKING:
     from ..variables import VariablesAnalyzer
+
+_MMS_READ_WRITE = identifier_key("mmsreadwrite")
+_INPUT_VARIABLE = identifier_key("inputvariable")
+_OUTPUT_VARIABLE = identifier_key("outputvariable")
+_MMS_READ_TARGETS = frozenset(
+    identifier_key(name) for name in {"localvariable", "outputvariable", "error", "mmsreaderror"}
+)
+_MMS_WRITE_TARGETS = frozenset(identifier_key(name) for name in {"localvariable", "writedata", "inputvariable"})
 
 
 def is_const_candidate(self: VariablesAnalyzer, variable: Variable) -> bool:
@@ -25,19 +33,19 @@ def is_const_candidate(self: VariablesAnalyzer, variable: Variable) -> bool:
 
 
 def external_mapping_usage(moduletype_name: str, target_name: str | None) -> tuple[bool, bool] | None:
-    mt_key = moduletype_name.casefold()
-    target_key = target_name.casefold() if target_name is not None else ""
+    mt_key = identifier_key(moduletype_name)
+    target_key = identifier_key(target_name) if target_name is not None else ""
 
-    if mt_key == "mmsreadwrite":
-        if target_key == "inputvariable":
+    if mt_key == _MMS_READ_WRITE:
+        if target_key == _INPUT_VARIABLE:
             return (True, False)
-        if target_key == "outputvariable":
+        if target_key == _OUTPUT_VARIABLE:
             return (False, True)
 
-    if mt_key.startswith("mmsread") and target_key in {"localvariable", "outputvariable", "error", "mmsreaderror"}:
+    if mt_key.startswith("MMSREAD") and target_key in _MMS_READ_TARGETS:
         return (False, True)
 
-    if mt_key.startswith("mmswrite") and target_key in {"localvariable", "writedata", "inputvariable"}:
+    if mt_key.startswith("MMSWRITE") and target_key in _MMS_WRITE_TARGETS:
         return (True, False)
 
     return None
@@ -88,7 +96,7 @@ def merge_variable_env(
 ) -> dict[str, Variable]:
     merged = dict(env)
     for variable in variables or []:
-        merged[casefold_key(variable.name)] = variable
+        merged[identifier_key(variable.name)] = variable
     return merged
 
 

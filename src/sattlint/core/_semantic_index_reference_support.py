@@ -19,6 +19,7 @@ from sattlint.parser_api import (
 
 from ..resolution import CanonicalPath, ContextBuilder, decorate_segment
 from ..resolution.scope import ScopeContext
+from ..utils.casefolding import identifier_key
 from ._semantic_helpers import SourceFileKey, reference_file_key, try_resolve_instance_typedef
 from ._semantic_snapshot import ReferenceOccurrence, SymbolReference
 from .ast_tools import iter_call_sites, iter_variable_refs
@@ -97,7 +98,7 @@ class SemanticIndexHost(Protocol):
 
 
 def _is_frame_variable(env: dict[str, Variable], variable: Variable) -> bool:
-    return variable.name.casefold() in env
+    return identifier_key(variable.name) in env
 
 
 class SemanticIndexReferenceSupportMixin:

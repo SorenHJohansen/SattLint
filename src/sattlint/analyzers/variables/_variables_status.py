@@ -10,6 +10,7 @@ from sattlint.parser_api import Variable, VarRef
 from ...core.call_signatures import CallParameter, resolve_call_signature
 from ...models.usage import VariableUsage
 from ...resolution.scope import ScopeContext
+from ...utils.casefolding import identifier_key
 from ._variables_mapping_refs import ordered_alias_links
 
 if TYPE_CHECKING:
@@ -20,7 +21,7 @@ _IGNORABLE_OUTPUT_PARAMETERS: dict[str, frozenset[str]] = {
     # SearchRecComponent returns the boolean success signal directly.
     # The FoundRec out slot is required by the builtin signature, but callers
     # commonly use it as a scratch sink when they only care whether a match exists.
-    "searchreccomponent": frozenset({"foundrec"}),
+    identifier_key("searchreccomponent"): frozenset({identifier_key("foundrec")}),
 }
 
 
@@ -104,7 +105,7 @@ def _record_ignorable_output_bindings(
     if signature is None:
         return
 
-    ignorable_parameters = _IGNORABLE_OUTPUT_PARAMETERS.get(fn_name.casefold())
+    ignorable_parameters = _IGNORABLE_OUTPUT_PARAMETERS.get(identifier_key(fn_name))
     if not ignorable_parameters:
         return
 
@@ -113,7 +114,7 @@ def _record_ignorable_output_bindings(
             continue
         if not parameter.is_output:
             continue
-        if parameter.name.casefold() not in ignorable_parameters:
+        if identifier_key(parameter.name) not in ignorable_parameters:
             continue
 
         argument = args[index]

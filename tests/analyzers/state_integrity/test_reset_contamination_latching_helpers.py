@@ -23,6 +23,7 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import Assignment, FuncCall, FuncCallStmt, IfStmt, NotOp, VarRef
 
+from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.reset_contamination import (
     ResetContaminationAnalyzer,
 )
@@ -55,9 +56,9 @@ def _bool_step(name: str, statements: Seq[CodeItem]) -> SFCStep:
 
 def test_reset_helpers_collect_nested_refs_and_skip_fully_reset_paths() -> None:
     env = {
-        "counter": Variable(name="Counter", datatype=ScalarDatatype.INTEGER),
+        identifier_key("Counter"): Variable(name="Counter", datatype=ScalarDatatype.INTEGER),
         "resetvalue": Variable(name="ResetValue", datatype=ScalarDatatype.INTEGER),
-        "seqresetold": Variable(name="SeqResetOld", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("SeqResetOld"): Variable(name="SeqResetOld", datatype=ScalarDatatype.BOOLEAN),
     }
     modulecode = ModuleCode(
         equationblocks=[
@@ -109,14 +110,14 @@ def test_reset_helpers_collect_nested_refs_and_skip_fully_reset_paths() -> None:
     ResetContaminationAnalyzer._check_for_modulecode(modulecode, env, ["Root"], issues)
 
     assert issues == []
-    assert "opseq.reset" in ResetContaminationAnalyzer._collect_var_refs(modulecode)
+    assert identifier_key("opseq.reset") in ResetContaminationAnalyzer._collect_var_refs(modulecode)
     assert ResetContaminationAnalyzer._collect_reset_old_vars(modulecode, "opseq.reset") == {"SeqResetOld"}
 
 
 def test_latching_helpers_cover_boolean_paths_and_sequence_recursion() -> None:
     env = {
-        "flag": Variable(name="Flag", datatype=ScalarDatatype.BOOLEAN),
-        "otherflag": Variable(name="OtherFlag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("Flag"): Variable(name="Flag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("OtherFlag"): Variable(name="OtherFlag", datatype=ScalarDatatype.BOOLEAN),
     }
     states = collect_boolean_stmt_paths(
         IfStmt(
@@ -169,8 +170,8 @@ def test_latching_helpers_cover_boolean_paths_and_sequence_recursion() -> None:
     )
     merged_states = merge_boolean_parallel_branch_results(
         [
-            [BooleanPathState(true_writes={("flag", ""): (env["flag"], "")})],
-            [BooleanPathState(false_writes={("otherflag", ""): (env["otherflag"], "")})],
+            [BooleanPathState(true_writes={("FLAG", ""): (env[identifier_key("FLAG")], "")})],
+            [BooleanPathState(false_writes={("OTHERFLAG", ""): (env[identifier_key("OTHERFLAG")], "")})],
         ]
     )
     assert merge_boolean_parallel_branch_results([]) == []
@@ -217,8 +218,8 @@ def test_latching_helpers_cover_boolean_paths_and_sequence_recursion() -> None:
     assert any(state.true_writes for state in states)
     assert any(state.false_writes for state in states)
     assert seq_states
-    assert merged_states[0].true_writes == {("flag", ""): (env["flag"], "")}
-    assert merged_states[0].false_writes == {("otherflag", ""): (env["otherflag"], "")}
+    assert merged_states[0].true_writes == {("FLAG", ""): (env[identifier_key("FLAG")], "")}
+    assert merged_states[0].false_writes == {("OTHERFLAG", ""): (env[identifier_key("OTHERFLAG")], "")}
     assert any(issue.kind is IssueKind.IMPLICIT_LATCH for issue in issues)
     assert any(isinstance(issue, ImplicitLatchIssue) and issue.sequence_name == "Main" for issue in issues)
 

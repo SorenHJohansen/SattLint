@@ -27,7 +27,7 @@ from ...core.call_signatures import resolve_call_signature
 from ...reporting.variables_report import IssueKind, RecordComponentOrderIssue
 from ...resolution import AccessKind, resolve_record
 from ...resolution.scope import ScopeContext
-from ...utils.casefolding import is_anytype_name
+from ...utils.casefolding import identifier_key, is_anytype_name
 from ..shared._array_builtins import get_dynamic_array_builtin_spec
 from ._variable_traversal_objects import (
     _walk_graph_object,
@@ -62,28 +62,34 @@ _IGNORED_INTERACT_TAIL_BASENAMES = {
     "windowcontent",
 }
 
-_IGNORED_GRAPHICS_TAIL_BASENAMES = {
-    "abs_",
-    "bool_value",
-    "centeraligned",
-    "decimal_",
-    "digits_",
-    "duration_value",
-    "int_value",
-    "leftaligned",
-    "real_value",
-    "relative_",
-    "rightaligned",
-    "setapp_",
-    *_IGNORED_BOOLEAN_CONSTANT_BASENAMES,
-    *_IGNORED_INTERACT_TAIL_BASENAMES,
-}
+_IGNORED_GRAPHICS_TAIL_BASENAMES = frozenset(
+    identifier_key(name)
+    for name in {
+        "abs_",
+        "bool_value",
+        "centeraligned",
+        "decimal_",
+        "digits_",
+        "duration_value",
+        "int_value",
+        "leftaligned",
+        "real_value",
+        "relative_",
+        "rightaligned",
+        "setapp_",
+        *_IGNORED_BOOLEAN_CONSTANT_BASENAMES,
+        *_IGNORED_INTERACT_TAIL_BASENAMES,
+    }
+)
+
+_VARIABLE_COPY_BUILTINS = frozenset({identifier_key("copyvariable"), identifier_key("copyvarnosort")})
+_INIT_VARIABLE_BUILTIN = identifier_key("initvariable")
 
 _POSITIONAL_RECORD_COMPONENT_BUILTINS: dict[str, str] = {
-    "getrecordcomponent": "reads",
-    "getrecordcompnosort": "reads",
-    "putrecordcomponent": "writes",
-    "putrecordcompnosort": "writes",
+    identifier_key("getrecordcomponent"): "reads",
+    identifier_key("getrecordcompnosort"): "reads",
+    identifier_key("putrecordcomponent"): "writes",
+    identifier_key("putrecordcompnosort"): "writes",
 }
 
 
@@ -220,7 +226,7 @@ def _append_record_component_order_issue(
     if variable is None:
         return
 
-    fn_key = fn_name.casefold()
+    fn_key = identifier_key(fn_name)
     action = _POSITIONAL_RECORD_COMPONENT_BUILTINS.get(fn_key)
     if action is None:
         return
@@ -232,7 +238,7 @@ def _append_record_component_order_issue(
     if datatype_name is None:
         return
 
-    datatype_key = datatype_name.casefold()
+    datatype_key = identifier_key(datatype_name)
     if datatype_key in self._record_component_order_datatypes_seen:
         return
 
@@ -283,11 +289,11 @@ def _handle_function_call(  # noqa: PLR0915
 
     self._record_procedure_status_bindings(fn_name, args or [], context)
     self._record_ignorable_output_bindings(fn_name, args or [], context)
-    fn_key = fn_name.casefold()
+    fn_key = identifier_key(fn_name)
     if fn_key in _POSITIONAL_RECORD_COMPONENT_BUILTINS:
         _append_record_component_order_issue(self, fn_name, args or [], context, path)
 
-    if fn_key in ("copyvariable", "copyvarnosort"):
+    if fn_key in _VARIABLE_COPY_BUILTINS:
         if len(args or []) < 2:
             raise ValueError(f"{fn_name}: expected at least 2 arguments (Source, Destination)")
 
@@ -325,7 +331,7 @@ def _handle_function_call(  # noqa: PLR0915
         self._record_function_call_effect_flow(fn_name, args or [], context)
         return
 
-    if fn_key == "initvariable":
+    if fn_key == _INIT_VARIABLE_BUILTIN:
         if len(args or []) < 1:
             raise ValueError(f"{fn_name}: expected at least 1 argument (Rec)")
 
@@ -551,7 +557,7 @@ def _mark_var_by_basename(
 ) -> None:
     if not base_name:
         return
-    normalized = base_name.casefold()
+    normalized = identifier_key(base_name)
     if normalized in _IGNORED_GRAPHICS_TAIL_BASENAMES:
         return
     variable = env.get(normalized)

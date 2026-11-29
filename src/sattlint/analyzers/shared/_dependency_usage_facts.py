@@ -16,6 +16,7 @@ from sattlint.parser_api import (
 
 from ...core.call_signatures import resolve_call_signature
 from ...resolution.scope import ScopeContext
+from ...utils.casefolding import identifier_key
 from .._dependency_usage_scope_support import DependencyUsageScopeSupportMixin
 from .statement_sites import BlockKind, iter_statement_sites
 
@@ -98,7 +99,7 @@ class DependencyUsageFactCollector(DependencyUsageScopeSupportMixin):
         context: ScopeContext,
         module_path: list[str],
     ) -> None:
-        typedef_key = moduletype.name.casefold()
+        typedef_key = identifier_key(moduletype.name)
         if typedef_key in self._active_typedefs:
             return
         self._active_typedefs.add(typedef_key)
@@ -311,7 +312,7 @@ class DependencyUsageFactCollector(DependencyUsageScopeSupportMixin):
             state_access=state_access,
             decl_module_path=tuple(decl_path),
             has_initializer=variable.init_value is not None,
-            is_moduleparameter=variable.name.casefold()
+            is_moduleparameter=identifier_key(variable.name)
             in self._moduleparameter_keys_by_context.get(id(declaring_context), set()),
         )
 
@@ -334,12 +335,12 @@ class DependencyUsageFactCollector(DependencyUsageScopeSupportMixin):
         field_path: str,
         state_access: str | None,
     ) -> tuple[str, ...]:
-        segments = [segment.casefold() for segment in module_path]
-        segments.append(variable_name.casefold())
+        segments = [identifier_key(segment) for segment in module_path]
+        segments.append(identifier_key(variable_name))
         if field_path:
-            segments.extend(segment.casefold() for segment in field_path.split(".") if segment)
+            segments.extend(identifier_key(segment) for segment in field_path.split(".") if segment)
         if state_access:
-            segments.append(f"__state__:{state_access.casefold()}")
+            segments.append(f"__state__:{identifier_key(state_access)}")
         return tuple(segments)
 
 

@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 from ...models._variable_issues import DECLARATION_ROLE_LOCAL_VARIABLE
 from ...reporting.variables_report import ReadBeforeWriteIssue
 from ...resolution import AccessKind
+from ...utils.casefolding import identifier_equal, identifier_key
 from ..shared._dependency_usage_facts import FactRef, StatementFact, collect_statement_facts
 from ..shared.instance_paths import collect_instance_paths
 from ..shared.statement_sites import BlockKind
@@ -53,7 +54,7 @@ def collect_read_before_write_issues(self: VariablesAnalyzer) -> None:
     for module_path, module_facts in facts_by_module.items():
         context_path = module_path
         if len(module_path) > 1 and module_path[1].startswith("TypeDef:"):
-            name = module_path[1].removeprefix("TypeDef:").casefold()
+            name = identifier_key(module_path[1].removeprefix("TypeDef:"))
             for instance_path in instance_paths.get(name, []):
                 candidate = (*instance_path, *module_path[2:])
                 if candidate in self.contexts_by_module_path:
@@ -90,8 +91,8 @@ def _analyze_module(
                         if any(kind == "write" for _, kind in usage.usage_locations):
                             continue
                         if any(
-                            read.field_path.casefold() == field.casefold()
-                            or read.field_path.casefold().startswith(f"{field.casefold()}.")
+                            identifier_equal(read.field_path, field)
+                            or identifier_key(read.field_path).startswith(f"{identifier_key(field)}.")
                             for field in usage.field_writes
                         ):
                             continue

@@ -35,6 +35,7 @@ from ...resolution.common import (
     resolve_moduletype_def_strict,
 )
 from ...resolution.type_graph import AmbiguousRecordError, TypeGraph, resolve_record
+from ...utils.casefolding import identifier_equal, identifier_key
 from ._icf_datatype_resolution import resolve_leaf_datatype, resolve_record_datatype
 from ._icf_file_io import (
     decode_icf_text as _decode_icf_text_impl,
@@ -126,14 +127,13 @@ def _normalize_group_name(group: str | None) -> str | None:
 
 
 def _path_has_token(path_segments: list[str], token: str) -> bool:
-    wanted = _cf(token)
-    return any(_cf(segment) == wanted for segment in path_segments)
+    return any(identifier_equal(segment, token) for segment in path_segments)
 
 
 def _segment_matches_suffix(actual: str, expected: str) -> bool:
-    actual_cf = _cf(actual)
-    expected_cf = _cf(expected)
-    return actual_cf == expected_cf or actual_cf.endswith(f"_{expected_cf}")
+    actual_key = identifier_key(actual)
+    expected_key = identifier_key(expected)
+    return actual_key == expected_key or actual_key.endswith(f"_{expected_key}")
 
 
 def _path_endswith(path_segments: list[str], suffix: tuple[str, ...]) -> bool:
@@ -155,7 +155,7 @@ def _resolve_unit_type_label(
     moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
 ) -> tuple[str, str]:
     family = _unit_family(unit_name)
-    fallback = (f"family:{_cf(family)}", f"family {family}")
+    fallback = (f"family:{identifier_key(family)}", f"family {family}")
 
     for entry in entries:
         _program, path = _extract_icf_sattline_ref(entry.value)
@@ -163,7 +163,7 @@ def _resolve_unit_type_label(
             continue
         path_segments = _split_path(path)
         for index, segment in enumerate(path_segments):
-            if _cf(segment) != _cf(unit_name):
+            if not identifier_equal(segment, unit_name):
                 continue
             try:
                 resolved = resolve_module_by_strict_path(
@@ -176,9 +176,9 @@ def _resolve_unit_type_label(
 
             if isinstance(resolved.node, ModuleTypeInstance):
                 label = resolved.node.moduletype_name
-                return (f"moduletype:{_cf(label)}", label)
+                return (f"moduletype:{identifier_key(label)}", label)
             if isinstance(resolved.node, SingleModule | FrameModule):
-                return (f"family:{_cf(family)}", f"family {family}")
+                return (f"family:{identifier_key(family)}", f"family {family}")
 
     return fallback
 
@@ -267,21 +267,21 @@ def _find_variable_in_module_scope(
     current_library: str | None = None,
     current_file: str | None = None,
 ) -> Variable | None:
-    var_key = var_name.casefold()
+    var_key = identifier_key(var_name)
 
     if isinstance(module_def, SingleModule):
         for v in module_def.localvariables or []:
-            if v.name.casefold() == var_key:
+            if identifier_key(v.name) == var_key:
                 return v
         for v in module_def.moduleparameters or []:
-            if v.name.casefold() == var_key:
+            if identifier_key(v.name) == var_key:
                 return v
         return None
 
     if isinstance(module_def, ModuleTypeInstance):
         mt: ModuleTypeDef | None = None
         if moduletype_index is not None:
-            matches = moduletype_index.get(module_def.moduletype_name.casefold(), [])
+            matches = moduletype_index.get(identifier_key(module_def.moduletype_name), [])
             if len(matches) == 1:
                 mt = matches[0]
         if mt is None:
@@ -295,19 +295,19 @@ def _find_variable_in_module_scope(
             except ValueError:
                 return None
         for v in mt.localvariables or []:
-            if v.name.casefold() == var_key:
+            if identifier_key(v.name) == var_key:
                 return v
         for v in mt.moduleparameters or []:
-            if v.name.casefold() == var_key:
+            if identifier_key(v.name) == var_key:
                 return v
         return None
 
     if isinstance(module_def, ModuleTypeDef):
         for v in module_def.localvariables or []:
-            if v.name.casefold() == var_key:
+            if identifier_key(v.name) == var_key:
                 return v
         for v in module_def.moduleparameters or []:
-            if v.name.casefold() == var_key:
+            if identifier_key(v.name) == var_key:
                 return v
         return None
 
@@ -469,7 +469,7 @@ def _validate_field_path(
         )
         if ambiguity:
             return False, str(ambiguity[0])
-        field_def = record.fields_by_key.get(field.casefold()) if record is not None else None
+        field_def = record.fields_by_key.get(identifier_key(field)) if record is not None else None
         if record is None or field_def is None:
             return False, f"field {field!r} not found in datatype {current_type}"
 
@@ -502,7 +502,7 @@ def _resolve_canonical_leaf_name(
             return None
 
         record = resolve_record(type_graph, str(current_type), library=field_library)
-        field_def = record.fields_by_key.get(field.casefold()) if record is not None else None
+        field_def = record.fields_by_key.get(identifier_key(field)) if record is not None else None
         if record is None or field_def is None:
             return None
 
@@ -524,7 +524,7 @@ def _validate_entry_reference_case(
 ) -> ICFValidationIssue | None:
     reference_name = field_segments[-1] if field_segments else variable_name
     resolved_name = _resolve_canonical_leaf_name(type_graph, root_var, field_segments, library=library)
-    if resolved_name is None or reference_name == resolved_name or _cf(reference_name) != _cf(resolved_name):
+    if resolved_name is None or reference_name == resolved_name or not identifier_equal(reference_name, resolved_name):
         return None
     return ICFValidationIssue(
         entry=entry,
@@ -656,7 +656,7 @@ def _validate_unit_structure(
                     normalized_value = entry.value
                 else:
                     normalized_segments = [
-                        "<UNIT>" if entry.unit and _cf(segment) == _cf(entry.unit) else segment
+                        "<UNIT>" if entry.unit and identifier_equal(segment, entry.unit) else segment
                         for segment in _split_path(path)
                     ]
                     normalized_path = ".".join(normalized_segments)
@@ -744,7 +744,7 @@ def validate_icf_entries_against_program(  # noqa: PLR0915
             skipped += 1
             continue
 
-        if program.casefold() != expected_program.casefold():
+        if not identifier_equal(program, expected_program):
             issues.append(
                 ICFValidationIssue(
                     entry=entry,

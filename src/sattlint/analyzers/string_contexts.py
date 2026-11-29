@@ -21,6 +21,7 @@ from sattlint.parser_api import (
 
 from ..resolution.common import varname_full
 from ..resolution.scope import ScopeContext
+from ..utils.casefolding import identifier_key
 from ._string_models import StringSlot, StringSlotKey
 from .shared.variable_utils import matches_root_origin
 
@@ -108,9 +109,9 @@ def resolve_string_slot(scope: ScopeContext, ref_name: str) -> StringSlot | None
     if variable is None:
         return None
     slot_key = StringSlotKey(
-        module_path=tuple(segment.casefold() for segment in decl_path),
-        variable_name=variable.name.casefold(),
-        field_path=field_path.casefold(),
+        module_path=tuple(identifier_key(segment) for segment in decl_path),
+        variable_name=identifier_key(variable.name),
+        field_path=identifier_key(field_path),
     )
     display_name = variable.name if not field_path else f"{variable.name}.{field_path}"
     return StringSlot(key=slot_key, display_name=display_name, decl_module_path=tuple(decl_path), variable=variable)

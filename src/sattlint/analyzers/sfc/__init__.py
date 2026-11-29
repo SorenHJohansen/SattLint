@@ -19,6 +19,7 @@ from sattlint.parser_api import (
     SFCTransitionSub,
 )
 
+from ...utils.casefolding import identifier_key
 from ..framework import AnalysisContext, Issue, SimpleReport
 from ..shared.module_code_walk import iter_modulecodes
 from ..shared.target_origin import TargetOriginFilter, build_target_origin_filter_for_basepicture
@@ -80,8 +81,8 @@ def _is_forward_fork_target(node: object, terminator: SfcTerminator) -> bool:
     name = getattr(node, "name", None)
     if not name:
         return False
-    folded = name.casefold()
-    return any(target.casefold() == folded for target in terminator.targets)
+    folded = identifier_key(name)
+    return any(identifier_key(target) == folded for target in terminator.targets)
 
 
 def _is_empty_step(node: object) -> bool:
@@ -222,7 +223,7 @@ def _collect_fork_issues(
                 "so its initial step and state may never run."
             )
             suggestion = "Fork within the same sequence, or start the other sequence through its own initial step."
-        elif finding.host_name and finding.target.casefold() == finding.host_name.casefold():
+        elif finding.host_name and identifier_key(finding.target) == identifier_key(finding.host_name):
             message = f"{host_type} {host!r} in sequence {sequence!r} forks back to itself."
             explanation = (
                 "A fork back to the same step re-enters a step that is already active, "

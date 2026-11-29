@@ -43,6 +43,7 @@ from sattlint.parser_api import (
 from ...core.call_signatures import resolve_call_signature
 from ...resolution.common import resolve_moduletype_def_strict
 from ...resolution.scope import ScopeContext
+from ...utils.casefolding import identifier_key
 from ..shared.ast_node_helpers import sequence_as_list as _sequence_as_list
 from ..shared.instance_paths import collect_instance_paths
 
@@ -169,7 +170,7 @@ def _sites_can_share_a_scan(
 def _ordered_site_keys(site_keys: Iterable[_SiteKey]) -> list[_SiteKey]:
     return sorted(
         site_keys,
-        key=lambda key: (len(key[0]), tuple(segment.casefold() for segment in key[0]), key[1] or (), key[2]),
+        key=lambda key: (len(key[0]), tuple(identifier_key(segment) for segment in key[0]), key[1] or (), key[2]),
     )
 
 
@@ -198,7 +199,7 @@ def collect_non_state_multi_site_issues(self: Any) -> None:
     # collapses both spellings onto the first invocation.
     invoked_typedefs = set(collect_instance_paths(_typed_bp(self)))
     for moduletype in self._iter_root_typedefs():
-        if moduletype.name.casefold() in invoked_typedefs:
+        if identifier_key(moduletype.name) in invoked_typedefs:
             continue
         _walk_typedef(self, moduletype, accesses)
 
@@ -318,7 +319,7 @@ def _walk_moduletype_instance(
         getattr(moduletype, "origin_lib", None),
     ):
         return
-    typedef_key = moduletype.name.casefold()
+    typedef_key = identifier_key(moduletype.name)
     if typedef_key in self._active_typedefs:
         return
     self._active_typedefs.add(typedef_key)
@@ -425,8 +426,8 @@ def _step_has_direct_self_loop(nodes: SequenceABC[object], index: int) -> bool:
     node = nodes[index]
     if not isinstance(node, SFCStep):
         return False
-    step_key = (node.name or "").casefold()
-    if isinstance(node.fork, SFCFork) and any(target.casefold() == step_key for target in node.fork.targets):
+    step_key = identifier_key(node.name or "")
+    if isinstance(node.fork, SFCFork) and any(identifier_key(target) == step_key for target in node.fork.targets):
         return True
     if index + 1 >= len(nodes):
         return False
@@ -436,7 +437,7 @@ def _step_has_direct_self_loop(nodes: SequenceABC[object], index: int) -> bool:
     if next_node.condition is False:
         return False
     if isinstance(next_node.fork, SFCFork):
-        return any(target.casefold() == step_key for target in next_node.fork.targets)
+        return any(identifier_key(target) == step_key for target in next_node.fork.targets)
     return False
 
 
@@ -524,10 +525,10 @@ def _active_sequence_from_condition(
     """
     if isinstance(condition, NotOp):
         operand = condition.operand
-        if isinstance(operand, VarRef) and operand.name and operand.name.casefold().endswith(".reset"):
+        if isinstance(operand, VarRef) and operand.name and identifier_key(operand.name).endswith(".RESET"):
             owner = operand.name.rsplit(".", 1)[0]
             if owner:
-                return (*module_path, owner.casefold())
+                return (*module_path, identifier_key(owner))
     if isinstance(condition, BoolOp) and str(condition.op).upper() == "AND":
         for operand in condition.operands:
             marker = _active_sequence_from_condition(operand, module_path)

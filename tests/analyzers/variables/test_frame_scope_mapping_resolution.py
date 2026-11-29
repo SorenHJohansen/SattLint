@@ -28,6 +28,7 @@ from sattline_parser.models.ast_model import (
     Variable,
 )
 
+from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.variables import IssueKind, VariablesAnalyzer
 from sattlint.models.usage import AccessKind
 from tests.analyzers.variables.test_variables_effect_flow import build_tracker, scope_context
@@ -82,9 +83,9 @@ def test_propagate_mapping_resolves_an_ancestor_actual_with_its_declaration_path
 
     tracker.propagate_mapping_to_parent(
         pm=_mapping("Input", "Signal"),
-        child_used_reads={"input"},
+        child_used_reads={identifier_key("INPUT")},
         child_ui_reads=set(),
-        child_non_ui_reads={"input"},
+        child_non_ui_reads={identifier_key("INPUT")},
         child_used_writes=set(),
         # A frame's own environment holds only its own declarations.
         parent_env={},
@@ -96,7 +97,7 @@ def test_propagate_mapping_resolves_an_ancestor_actual_with_its_declaration_path
 
     assert usage_by_name["Signal"].read_paths == [("Root", "Vessel")]
     assert edges == {
-        ("root", "vessel", "signal"): {("root", "vessel", "panel", "gauge", "input")},
+        ("ROOT", "VESSEL", "SIGNAL"): {("ROOT", "VESSEL", "PANEL", "GAUGE", "INPUT")},
     }
     assert access_calls == []
 
@@ -109,10 +110,10 @@ def test_external_mapping_records_the_ancestor_declaration_path() -> None:
 
     tracker.propagate_mapping_to_parent(
         pm=_mapping("Input", "Signal"),
-        child_used_reads={"input"},
+        child_used_reads={identifier_key("INPUT")},
         child_ui_reads=set(),
-        child_non_ui_reads={"input"},
-        child_used_writes={"input"},
+        child_non_ui_reads={identifier_key("INPUT")},
+        child_used_writes={identifier_key("INPUT")},
         parent_env={},
         parent_path=["Root", "Vessel", "Panel"],
         external_typename="OpaqueType",

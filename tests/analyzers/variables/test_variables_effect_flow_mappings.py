@@ -16,6 +16,7 @@ from sattline_parser.models.ast_model import (
 )
 
 from sattlint.resolution import AccessKind
+from sattlint.utils.casefolding import identifier_key
 from tests.analyzers.variables.test_variables_effect_flow import build_tracker, scope_context, string_source
 from tests.helpers.variable_test_support import hdr as _hdr
 from tests.helpers.variable_test_support import varref as _varref
@@ -23,7 +24,7 @@ from tests.helpers.variable_test_support import varref as _varref
 
 def test_effect_flow_tracker_collects_program_and_library_sink_keys() -> None:
     tracker, _edges, external_sinks, _usage, _access = build_tracker()
-    external_sinks.add(("external", "sink"))
+    external_sinks.add(("EXTERNAL", "SINK"))
     program_var = Variable(name="ProgramVar", datatype=ScalarDatatype.INTEGER)
     included_param = Variable(name="IncludedParam", datatype=ScalarDatatype.INTEGER)
     skipped_param = Variable(name="SkippedParam", datatype=ScalarDatatype.INTEGER)
@@ -63,8 +64,8 @@ def test_effect_flow_tracker_collects_program_and_library_sink_keys() -> None:
     )
 
     assert tracker.compute_effective_output_keys(set()) == set()
-    assert program_sinks == {("external", "sink"), ("root", "programvar")}
-    assert library_sinks == {("external", "sink"), ("root", "typedef:included", "includedparam")}
+    assert program_sinks == {("EXTERNAL", "SINK"), ("ROOT", "PROGRAMVAR")}
+    assert library_sinks == {("EXTERNAL", "SINK"), ("ROOT", "TYPEDEF:INCLUDED", "INCLUDEDPARAM")}
 
 
 def test_frame_inherited_variable_keeps_declaration_effect_key() -> None:
@@ -73,8 +74,8 @@ def test_frame_inherited_variable_keeps_declaration_effect_key() -> None:
     frame = scope_context(env=parent.env, module_path=["Root", "Parent", "Frame"], parent_context=parent)
     tracker, _, _, _, _ = build_tracker()
 
-    assert tracker.resolve_effect_key("Source", frame) == ("root", "parent", "source")
-    assert tracker.resolve_local_effect_key("Source", frame) == ("root", "parent", "source")
+    assert tracker.resolve_effect_key("Source", frame) == ("ROOT", "PARENT", "SOURCE")
+    assert tracker.resolve_local_effect_key("Source", frame) == ("ROOT", "PARENT", "SOURCE")
 
 
 def test_conditional_effect_scope_is_cleared_after_error() -> None:
@@ -99,7 +100,7 @@ def test_effect_flow_tracker_propagates_internal_mapping_reads_writes_and_edges(
     tracker, edges, _external, usage_by_name, _access = build_tracker()
     child_context = scope_context(env={"input": input_var}, module_path=["Root", "Child"])
     mapping = ParameterMapping(
-        target=_varref("input"),
+        target=_varref("INPUT"),
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=False,
@@ -109,19 +110,19 @@ def test_effect_flow_tracker_propagates_internal_mapping_reads_writes_and_edges(
 
     tracker.propagate_mapping_to_parent(
         pm=mapping,
-        child_used_reads={"input"},
+        child_used_reads={identifier_key("INPUT")},
         child_ui_reads=set(),
-        child_non_ui_reads={"input"},
-        child_used_writes={"input"},
-        parent_env={"source": source},
+        child_non_ui_reads={identifier_key("INPUT")},
+        child_used_writes={identifier_key("INPUT")},
+        parent_env={identifier_key("Source"): source},
         parent_path=["Root", "Parent"],
         external_typename=None,
         child_context=child_context,
     )
 
     assert edges == {
-        ("source", "source"): {("root", "child", "input")},
-        ("root", "child", "input"): {("source", "source")},
+        ("SOURCE", "SOURCE"): {("ROOT", "CHILD", "INPUT")},
+        ("ROOT", "CHILD", "INPUT"): {("SOURCE", "SOURCE")},
     }
     usage = usage_by_name["Source"]
     assert usage.field_reads == [("Field", ("Root", "Parent"))]
@@ -134,7 +135,7 @@ def test_effect_flow_tracker_propagates_global_internal_field_mapping_and_ignore
     tracker, _edges, _external, usage_by_name, access_calls = build_tracker()
     parent_context = scope_context(env={"globalsource": global_source}, module_path=["Root", "Parent"])
     global_internal_mapping = ParameterMapping(
-        target=_varref("input"),
+        target=_varref("INPUT"),
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=True,
@@ -142,7 +143,7 @@ def test_effect_flow_tracker_propagates_global_internal_field_mapping_and_ignore
         source_literal=None,
     )
     invalid_local_mapping = ParameterMapping(
-        target=_varref("input"),
+        target=_varref("INPUT"),
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=False,
@@ -153,10 +154,10 @@ def test_effect_flow_tracker_propagates_global_internal_field_mapping_and_ignore
 
     tracker.propagate_mapping_to_parent(
         pm=global_internal_mapping,
-        child_used_reads={"input"},
+        child_used_reads={identifier_key("INPUT")},
         child_ui_reads=set(),
-        child_non_ui_reads={"input"},
-        child_used_writes={"input"},
+        child_non_ui_reads={identifier_key("INPUT")},
+        child_used_writes={identifier_key("INPUT")},
         parent_env={},
         parent_path=["Root", "Parent"],
         external_typename=None,
@@ -164,10 +165,10 @@ def test_effect_flow_tracker_propagates_global_internal_field_mapping_and_ignore
     )
     tracker.propagate_mapping_to_parent(
         pm=invalid_local_mapping,
-        child_used_reads={"input"},
+        child_used_reads={identifier_key("INPUT")},
         child_ui_reads=set(),
-        child_non_ui_reads={"input"},
-        child_used_writes={"input"},
+        child_non_ui_reads={identifier_key("INPUT")},
+        child_used_writes={identifier_key("INPUT")},
         parent_env={},
         parent_path=["Root", "Parent"],
         external_typename=None,
@@ -190,7 +191,7 @@ def test_effect_flow_tracker_propagates_lookup_global_fallbacks_and_field_extern
     )
 
     local_field_mapping = ParameterMapping(
-        target=_varref("input"),
+        target=_varref("INPUT"),
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=False,
@@ -198,7 +199,7 @@ def test_effect_flow_tracker_propagates_lookup_global_fallbacks_and_field_extern
         source_literal=None,
     )
     global_field_mapping = ParameterMapping(
-        target=_varref("input"),
+        target=_varref("INPUT"),
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=True,
@@ -206,7 +207,7 @@ def test_effect_flow_tracker_propagates_lookup_global_fallbacks_and_field_extern
         source_literal=None,
     )
     missing_local_mapping = ParameterMapping(
-        target=_varref("input"),
+        target=_varref("INPUT"),
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=False,
@@ -216,30 +217,30 @@ def test_effect_flow_tracker_propagates_lookup_global_fallbacks_and_field_extern
 
     tracker.propagate_mapping_to_parent(
         pm=local_field_mapping,
-        child_used_reads={"input"},
+        child_used_reads={identifier_key("INPUT")},
         child_ui_reads=set(),
-        child_non_ui_reads={"input"},
-        child_used_writes={"input"},
+        child_non_ui_reads={identifier_key("INPUT")},
+        child_used_writes={identifier_key("INPUT")},
         parent_env={},
         parent_path=["Root", "Parent"],
         external_typename="ExternalType",
     )
     tracker.propagate_mapping_to_parent(
         pm=global_field_mapping,
-        child_used_reads={"input"},
+        child_used_reads={identifier_key("INPUT")},
         child_ui_reads=set(),
-        child_non_ui_reads={"input"},
-        child_used_writes={"input"},
+        child_non_ui_reads={identifier_key("INPUT")},
+        child_used_writes={identifier_key("INPUT")},
         parent_env={},
         parent_path=["Root", "Parent"],
         external_typename="ExternalType",
     )
     tracker.propagate_mapping_to_parent(
         pm=missing_local_mapping,
-        child_used_reads={"input"},
+        child_used_reads={identifier_key("INPUT")},
         child_ui_reads=set(),
-        child_non_ui_reads={"input"},
-        child_used_writes={"input"},
+        child_non_ui_reads={identifier_key("INPUT")},
+        child_used_writes={identifier_key("INPUT")},
         parent_env={},
         parent_path=["Root", "Parent"],
         external_typename=None,
@@ -258,7 +259,7 @@ def test_effect_flow_tracker_external_global_mapping_records_external_sink() -> 
     parent_context = scope_context(env={"globalsource": global_source}, module_path=["Root", "Parent"])
 
     external_global_mapping = ParameterMapping(
-        target=_varref("input"),
+        target=_varref("INPUT"),
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=True,
@@ -268,17 +269,17 @@ def test_effect_flow_tracker_external_global_mapping_records_external_sink() -> 
 
     tracker.propagate_mapping_to_parent(
         pm=external_global_mapping,
-        child_used_reads={"input"},
+        child_used_reads={identifier_key("INPUT")},
         child_ui_reads=set(),
-        child_non_ui_reads={"input"},
-        child_used_writes={"input"},
-        parent_env={"globalsource": global_source},
+        child_non_ui_reads={identifier_key("INPUT")},
+        child_used_writes={identifier_key("INPUT")},
+        parent_env={identifier_key("GlobalSource"): global_source},
         parent_path=["Root", "Parent"],
         external_typename="ExternalType",
         parent_context=parent_context,
     )
 
-    assert ("root", "parent", "globalsource") in external_sinks
+    assert ("ROOT", "PARENT", "GLOBALSOURCE") in external_sinks
 
 
 def test_effect_flow_tracker_external_local_mapping_records_external_sink() -> None:
@@ -287,7 +288,7 @@ def test_effect_flow_tracker_external_local_mapping_records_external_sink() -> N
     parent_context = scope_context(env={"localsource": local_source}, module_path=["Root", "Parent"])
 
     external_local_mapping = ParameterMapping(
-        target=_varref("input"),
+        target=_varref("INPUT"),
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=False,
@@ -297,17 +298,17 @@ def test_effect_flow_tracker_external_local_mapping_records_external_sink() -> N
 
     tracker.propagate_mapping_to_parent(
         pm=external_local_mapping,
-        child_used_reads={"input"},
+        child_used_reads={identifier_key("INPUT")},
         child_ui_reads=set(),
-        child_non_ui_reads={"input"},
-        child_used_writes={"input"},
-        parent_env={"localsource": local_source},
+        child_non_ui_reads={identifier_key("INPUT")},
+        child_used_writes={identifier_key("INPUT")},
+        parent_env={identifier_key("LocalSource"): local_source},
         parent_path=["Root", "Parent"],
         external_typename="ExternalType",
         parent_context=parent_context,
     )
 
-    assert ("root", "parent", "localsource") in external_sinks
+    assert ("ROOT", "PARENT", "LOCALSOURCE") in external_sinks
 
 
 def test_effect_flow_tracker_propagates_global_and_external_mappings() -> None:
@@ -317,7 +318,7 @@ def test_effect_flow_tracker_propagates_global_and_external_mappings() -> None:
     parent_context = scope_context(env={"globalsource": global_source}, module_path=["Root", "Parent"])
 
     global_mapping = ParameterMapping(
-        target=_varref("input"),
+        target=_varref("INPUT"),
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=True,
@@ -325,7 +326,7 @@ def test_effect_flow_tracker_propagates_global_and_external_mappings() -> None:
         source_literal=None,
     )
     global_plain_mapping = ParameterMapping(
-        target=_varref("input"),
+        target=_varref("INPUT"),
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=True,
@@ -333,7 +334,7 @@ def test_effect_flow_tracker_propagates_global_and_external_mappings() -> None:
         source_literal=None,
     )
     missing_external_global_mapping = ParameterMapping(
-        target=_varref("input"),
+        target=_varref("INPUT"),
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=True,
@@ -341,7 +342,7 @@ def test_effect_flow_tracker_propagates_global_and_external_mappings() -> None:
         source_literal=None,
     )
     local_external_mapping = ParameterMapping(
-        target=_varref("input"),
+        target=_varref("INPUT"),
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=False,
@@ -349,7 +350,7 @@ def test_effect_flow_tracker_propagates_global_and_external_mappings() -> None:
         source_literal=None,
     )
     missing_global_mapping = ParameterMapping(
-        target=_varref("input"),
+        target=_varref("INPUT"),
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=True,
@@ -359,10 +360,10 @@ def test_effect_flow_tracker_propagates_global_and_external_mappings() -> None:
 
     tracker.propagate_mapping_to_parent(
         pm=global_mapping,
-        child_used_reads={"input"},
+        child_used_reads={identifier_key("INPUT")},
         child_ui_reads=set(),
-        child_non_ui_reads={"input"},
-        child_used_writes={"input"},
+        child_non_ui_reads={identifier_key("INPUT")},
+        child_used_writes={identifier_key("INPUT")},
         parent_env={},
         parent_path=["Root", "Parent"],
         external_typename="ExternalType",
@@ -370,10 +371,10 @@ def test_effect_flow_tracker_propagates_global_and_external_mappings() -> None:
     )
     tracker.propagate_mapping_to_parent(
         pm=global_mapping,
-        child_used_reads={"input"},
+        child_used_reads={identifier_key("INPUT")},
         child_ui_reads=set(),
-        child_non_ui_reads={"input"},
-        child_used_writes={"input"},
+        child_non_ui_reads={identifier_key("INPUT")},
+        child_used_writes={identifier_key("INPUT")},
         parent_env={},
         parent_path=["Root", "Parent"],
         external_typename=None,
@@ -381,10 +382,10 @@ def test_effect_flow_tracker_propagates_global_and_external_mappings() -> None:
     )
     tracker.propagate_mapping_to_parent(
         pm=global_plain_mapping,
-        child_used_reads={"input"},
+        child_used_reads={identifier_key("INPUT")},
         child_ui_reads=set(),
-        child_non_ui_reads={"input"},
-        child_used_writes={"input"},
+        child_non_ui_reads={identifier_key("INPUT")},
+        child_used_writes={identifier_key("INPUT")},
         parent_env={},
         parent_path=["Root", "Parent"],
         external_typename="ExternalType",
@@ -392,10 +393,10 @@ def test_effect_flow_tracker_propagates_global_and_external_mappings() -> None:
     )
     tracker.propagate_mapping_to_parent(
         pm=global_plain_mapping,
-        child_used_reads={"input"},
+        child_used_reads={identifier_key("INPUT")},
         child_ui_reads=set(),
-        child_non_ui_reads={"input"},
-        child_used_writes={"input"},
+        child_non_ui_reads={identifier_key("INPUT")},
+        child_used_writes={identifier_key("INPUT")},
         parent_env={},
         parent_path=["Root", "Parent"],
         external_typename=None,
@@ -403,10 +404,10 @@ def test_effect_flow_tracker_propagates_global_and_external_mappings() -> None:
     )
     tracker.propagate_mapping_to_parent(
         pm=missing_external_global_mapping,
-        child_used_reads={"input"},
+        child_used_reads={identifier_key("INPUT")},
         child_ui_reads=set(),
-        child_non_ui_reads={"input"},
-        child_used_writes={"input"},
+        child_non_ui_reads={identifier_key("INPUT")},
+        child_used_writes={identifier_key("INPUT")},
         parent_env={},
         parent_path=["Root", "Parent"],
         external_typename="ExternalType",
@@ -414,20 +415,20 @@ def test_effect_flow_tracker_propagates_global_and_external_mappings() -> None:
     )
     tracker.propagate_mapping_to_parent(
         pm=local_external_mapping,
-        child_used_reads={"input"},
+        child_used_reads={identifier_key("INPUT")},
         child_ui_reads=set(),
-        child_non_ui_reads={"input"},
-        child_used_writes={"input"},
-        parent_env={"localsource": local_source},
+        child_non_ui_reads={identifier_key("INPUT")},
+        child_used_writes={identifier_key("INPUT")},
+        parent_env={identifier_key("LocalSource"): local_source},
         parent_path=["Root", "Parent"],
         external_typename="ExternalType",
     )
     tracker.propagate_mapping_to_parent(
         pm=missing_global_mapping,
-        child_used_reads={"input"},
+        child_used_reads={identifier_key("INPUT")},
         child_ui_reads=set(),
-        child_non_ui_reads={"input"},
-        child_used_writes={"input"},
+        child_non_ui_reads={identifier_key("INPUT")},
+        child_used_writes={identifier_key("INPUT")},
         parent_env={},
         parent_path=["Root", "Parent"],
         external_typename=None,
@@ -437,7 +438,7 @@ def test_effect_flow_tracker_propagates_global_and_external_mappings() -> None:
     global_usage = usage_by_name["GlobalSource"]
     local_usage = usage_by_name["LocalSource"]
 
-    assert ("root", "parent", "globalsource") in external_sinks
+    assert ("ROOT", "PARENT", "GLOBALSOURCE") in external_sinks
     assert global_usage.field_reads == [
         ("Member", ("Root", "Parent")),
         ("Member", ("Root", "Parent")),

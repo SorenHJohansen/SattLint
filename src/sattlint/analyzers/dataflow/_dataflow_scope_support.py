@@ -15,7 +15,7 @@ from sattlint.parser_api import (
 
 from ...resolution.common import varname_base
 from ...resolution.scope import ScopeContext
-from ...utils.casefolding import casefold_key
+from ...utils.casefolding import identifier_key
 from ._dataflow_common import StateMap
 
 
@@ -32,7 +32,7 @@ class DataflowScopeSupportMixin:
         children: Iterable[SingleModule | FrameModule | ModuleTypeInstance] = (),
     ) -> ScopeContext:
         context = ScopeContext(
-            env={casefold_key(variable.name): variable for variable in variables},
+            env={identifier_key(variable.name): variable for variable in variables},
             param_mappings=param_mappings,
             module_path=module_path.copy(),
             display_module_path=module_path.copy(),
@@ -46,8 +46,8 @@ class DataflowScopeSupportMixin:
             self._unmapped_interface_parameter_ids.update(
                 id(variable)
                 for variable in variables
-                if casefold_key(variable.name) in moduleparameter_keys
-                and casefold_key(variable.name) not in mapped_names
+                if identifier_key(variable.name) in moduleparameter_keys
+                and identifier_key(variable.name) not in mapped_names
             )
         return context
 
@@ -100,7 +100,7 @@ class DataflowScopeSupportMixin:
             current_library=moduletype.origin_lib or getattr(self.bp, "origin_lib", None),
             parent_context=None,
             moduleparameter_keys=frozenset(
-                casefold_key(variable.name) for variable in moduletype.moduleparameters or []
+                identifier_key(variable.name) for variable in moduletype.moduleparameters or []
             ),
             children=moduletype.submodules or [],
         )
@@ -121,7 +121,7 @@ class DataflowScopeSupportMixin:
             module_path=module_path,
             current_library=parent_context.current_library,
             parent_context=parent_context,
-            moduleparameter_keys=frozenset(casefold_key(variable.name) for variable in mod.moduleparameters or []),
+            moduleparameter_keys=frozenset(identifier_key(variable.name) for variable in mod.moduleparameters or []),
             children=mod.submodules or [],
         )
 
@@ -142,7 +142,7 @@ class DataflowScopeSupportMixin:
             current_library=moduletype.origin_lib or parent_context.current_library,
             parent_context=parent_context,
             moduleparameter_keys=frozenset(
-                casefold_key(variable.name) for variable in moduletype.moduleparameters or []
+                identifier_key(variable.name) for variable in moduletype.moduleparameters or []
             ),
             children=moduletype.submodules or [],
         )
@@ -169,7 +169,7 @@ class DataflowScopeSupportMixin:
             source_var, field_prefix, decl_path, decl_display_path = parent_context.resolve_variable(str(full_source))
             if source_var is None:
                 continue
-            resolved[target_name.casefold()] = (
+            resolved[identifier_key(target_name)] = (
                 source_var,
                 field_prefix,
                 decl_path,

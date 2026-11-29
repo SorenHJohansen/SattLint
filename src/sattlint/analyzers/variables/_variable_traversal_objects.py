@@ -21,6 +21,7 @@ from sattlint.parser_api import (
 
 from ...resolution import AccessKind
 from ...resolution.scope import ScopeContext
+from ...utils.casefolding import identifier_key
 
 if TYPE_CHECKING:
     from . import VariablesAnalyzer
@@ -29,10 +30,12 @@ if TYPE_CHECKING:
 #: Interactors that display the state they write. Each one reads its bound value
 #: back to render the widget, so the binding is a read as well as a write.
 #: A momentary button without a toggle action still shows its state.
-_STATE_BINDING_INTERACT_TYPES = frozenset({"textbox_", "checkbox_", "optbut_", "combut_"})
+_STATE_BINDING_INTERACT_TYPES = frozenset(
+    identifier_key(name) for name in {"textbox_", "checkbox_", "optbut_", "combut_"}
+)
 
 #: The interactor property that binds a widget's state variable.
-_STATE_BINDING_PROPERTY = "variable"
+_STATE_BINDING_PROPERTY = identifier_key("variable")
 
 
 def _walk_header_enable(self: VariablesAnalyzer, header: ModuleHeader, context: ScopeContext, path: list[str]) -> None:
@@ -62,7 +65,7 @@ def _walk_header_groupconn(
     base = groupconn.name
     if not base:
         return
-    local_var = context.env.get(base.casefold())
+    local_var = context.env.get(identifier_key(base))
     if local_var is not None:
         self._get_usage(local_var).mark_read(path)
         return
@@ -82,7 +85,7 @@ def _walk_typedef_groupconn(self: VariablesAnalyzer, mt: ModuleTypeDef, context:
     base = groupconn.name
     if not base:
         return
-    local_var = context.env.get(base.casefold())
+    local_var = context.env.get(identifier_key(base))
     if local_var is not None:
         self._get_usage(local_var).mark_read(path)
         return
@@ -142,7 +145,7 @@ def _state_binding_tail(interact_object: InteractObject) -> VarTail | None:
     event flags such as ``Value_Changed`` and procedure arguments stay
     write-only. Widgets that do not display their state are left alone.
     """
-    if interact_object.type.casefold() not in _STATE_BINDING_INTERACT_TYPES:
+    if identifier_key(interact_object.type) not in _STATE_BINDING_INTERACT_TYPES:
         return None
     properties = interact_object.properties
     body = properties.get("body") or ()
@@ -150,7 +153,7 @@ def _state_binding_tail(interact_object: InteractObject) -> VarTail | None:
     for clause in (*body, *assigns):
         if not isinstance(clause, AssignClause):
             continue
-        if clause.name.casefold() != _STATE_BINDING_PROPERTY:
+        if identifier_key(clause.name) != _STATE_BINDING_PROPERTY:
             continue
         tail = clause.tail
         if isinstance(tail, VarTail) and tail.direction == "out":

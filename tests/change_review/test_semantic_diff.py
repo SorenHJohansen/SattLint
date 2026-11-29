@@ -688,7 +688,7 @@ def test_instance_dependency_does_not_leak_other_instance_keys(tmp_path: Path):
     dependencies = [change for change in changes if change.kind is ChangeKind.DEPENDENCY_CHANGED]
 
     assert dependencies
-    assert all("calctype.factor" in change.detail for change in dependencies)
+    assert all("calctype.factor" in change.detail.casefold() for change in dependencies)
     assert not any(
         "A.Factor".casefold() in change.detail or "B.Factor".casefold() in change.detail for change in dependencies
     )

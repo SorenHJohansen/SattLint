@@ -28,9 +28,9 @@ from ..resolution import (
     resolve_record,
 )
 from ..resolution.scope import ScopeContext
+from ..utils.casefolding import identifier_key
 from ._semantic_helpers import (
     SourceFileKey,
-    cf,
     format_datatype,
     resolve_field_datatype,
 )
@@ -80,7 +80,8 @@ class _SemanticIndexBuilder(SemanticIndexReferenceSupportMixin):
         self.unavailable_libraries = unavailable_libraries or set()
         self._issues: list[VariableIssue] = []
         self._root_env = {
-            v.name.casefold(): v for v in (*(base_picture.moduleparameters or []), *(base_picture.localvariables or []))
+            identifier_key(v.name): v
+            for v in (*(base_picture.moduleparameters or []), *(base_picture.localvariables or []))
         }
         self._definitions_by_key: dict[tuple[str, ...], SymbolDefinition] = {}
         self._references_by_source: dict[SourceFileKey, list[ReferenceOccurrence]] = {}
@@ -89,7 +90,7 @@ class _SemanticIndexBuilder(SemanticIndexReferenceSupportMixin):
         self._moduletype_index: dict[str, list[ModuleTypeDef]] = {}
         self._datatype_field_definitions = self._build_datatype_field_definitions()
         for moduletype in base_picture.moduletype_defs or []:
-            self._moduletype_index.setdefault(moduletype.name.casefold(), []).append(moduletype)
+            self._moduletype_index.setdefault(identifier_key(moduletype.name), []).append(moduletype)
         self._known_typedef_ids = {
             id(moduletype) for moduletypes in self._moduletype_index.values() for moduletype in moduletypes
         }
@@ -208,7 +209,7 @@ class _SemanticIndexBuilder(SemanticIndexReferenceSupportMixin):
         """
         datatypes_by_key: dict[tuple[str, str], DataType] = {}
         for datatype in self.base_picture.datatype_defs or []:
-            key = (cf(datatype.origin_lib or ""), datatype.name.casefold())
+            key = (identifier_key(datatype.origin_lib or ""), identifier_key(datatype.name))
             datatypes_by_key[key] = datatype
 
         def resolve_datatype(type_name: str, library: str | None) -> DataType | None:
@@ -216,7 +217,7 @@ class _SemanticIndexBuilder(SemanticIndexReferenceSupportMixin):
             record = resolve_record(self.type_graph, type_name, library=library)
             if record is None:
                 return None
-            return datatypes_by_key.get(((record.library or "").casefold(), type_name.casefold()))
+            return datatypes_by_key.get((identifier_key(record.library or ""), identifier_key(type_name)))
 
         results: dict[tuple[str, str, tuple[str, ...]], tuple[Variable, str | None, str | None]] = {}
 
@@ -231,7 +232,7 @@ class _SemanticIndexBuilder(SemanticIndexReferenceSupportMixin):
             datatype = resolve_datatype(current_type_name, current_library)
             if datatype is None:
                 return
-            type_key = ((datatype.origin_lib or "").casefold(), current_type_name.casefold())
+            type_key = (identifier_key(datatype.origin_lib or ""), identifier_key(current_type_name))
             if type_key in active_types:
                 return
 
@@ -239,7 +240,11 @@ class _SemanticIndexBuilder(SemanticIndexReferenceSupportMixin):
             for variable_field in datatype.var_list or []:
                 path = (*prefix, variable_field.name)
                 results[
-                    ((root_library or "").casefold(), root_type_name.casefold(), tuple(cf(segment) for segment in path))
+                    (
+                        identifier_key(root_library or ""),
+                        identifier_key(root_type_name),
+                        tuple(identifier_key(segment) for segment in path),
+                    )
                 ] = (
                     variable_field,
                     datatype.origin_file,
@@ -281,14 +286,16 @@ class _SemanticIndexBuilder(SemanticIndexReferenceSupportMixin):
         """
         if isinstance(root_type, ScalarDatatype):
             return None
-        path_key = tuple(cf(segment) for segment in field_path)
+        path_key = tuple(identifier_key(segment) for segment in field_path)
         record = resolve_record(self.type_graph, root_type, library=library)
         if record is not None:
-            key = ((record.library or "").casefold(), root_type.casefold(), path_key)
+            key = (identifier_key(record.library or ""), identifier_key(root_type), path_key)
             definition = self._datatype_field_definitions.get(key)
             if definition is not None:
                 return definition
-        return self._datatype_field_definitions.get(((library or "").casefold(), root_type.casefold(), path_key))
+        return self._datatype_field_definitions.get(
+            (identifier_key(library or ""), identifier_key(root_type), path_key)
+        )
 
     def _record_graphics_attachments(self, context: ScopeContext) -> None:
         """Index references and calls inside graphics bindings.
@@ -320,7 +327,7 @@ class _SemanticIndexBuilder(SemanticIndexReferenceSupportMixin):
     def _lookup_global_variable(self, name: str | None) -> Variable | None:
         if not name:
             return None
-        return self._root_env.get(name.casefold())
+        return self._root_env.get(identifier_key(name))
 
     @staticmethod
     def _symbol_kind_local() -> str:

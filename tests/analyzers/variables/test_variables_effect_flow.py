@@ -19,6 +19,7 @@ from sattline_parser.models.ast_model import (
 
 from sattlint.analyzers.variables import _variables_effect_flow as effect_flow_module
 from sattlint.analyzers.variables import _variables_effect_sources as effect_sources_module
+from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.variables._variables_effect_flow import EffectFlowTracker
 from sattlint.core import call_signatures as call_signatures_module
 from sattlint.resolution import AccessKind
@@ -154,8 +155,8 @@ def scope_context(
 ) -> ScopeContext:
     path = module_path or ["Root"]
     return ScopeContext(
-        env=env,
-        param_mappings=param_mappings or {},
+        env={identifier_key(name): variable for name, variable in env.items()},
+        param_mappings={identifier_key(name): value for name, value in (param_mappings or {}).items()},
         module_path=path,
         display_module_path=path.copy(),
         parent_context=parent_context,
@@ -183,7 +184,7 @@ def test_effect_source_helpers_cover_fallback_and_signature_paths(monkeypatch: p
     mapped = Variable(name="Mapped", datatype=ScalarDatatype.INTEGER)
     tracker, _edges, _external, _usage, _access = build_tracker()
     context = scope_context(
-        env={"source": source, "target": target},
+        env={identifier_key("Source"): source, identifier_key("Target"): target},
         param_mappings={"mapped": (mapped, "inner", ["Decl"], ["Decl"])},
     )
 
@@ -224,7 +225,7 @@ def test_effect_source_helpers_cover_fallback_and_signature_paths(monkeypatch: p
         resolve_effect_key=tracker.resolve_effect_key,
     )
 
-    expected = {("root", "source"), ("decl", "mapped")}
+    expected = {("ROOT", "SOURCE"), ("DECL", "MAPPED")}
     assert no_name_sources == expected
     assert unknown_sources == expected
     assert signed_sources == expected
@@ -300,8 +301,8 @@ def test_effect_flow_tracker_initvariable_inputs_include_source_only() -> None:
         context,
     )
 
-    assert sources == {("root", "source")}
-    assert init_sources == {("root", "source")}
+    assert sources == {("ROOT", "SOURCE")}
+    assert init_sources == {("ROOT", "SOURCE")}
 
 
 def test_effect_flow_tracker_resolve_and_assignment_helpers_cover_local_mapped_and_missing() -> None:
@@ -319,12 +320,12 @@ def test_effect_flow_tracker_resolve_and_assignment_helpers_cover_local_mapped_a
     resolved_context = _ResolveContext((resolved, "deep", ["Decl"], ["Decl"]))
     missing_context = _ResolveContext((None, "", ["Root"], ["Root"]))
 
-    assert tracker.resolve_effect_key("Local.Member", context) == ("root", "local")
-    assert tracker.resolve_effect_key("Resolved.Member", resolved_context) == ("decl", "resolved")
+    assert tracker.resolve_effect_key("Local.Member", context) == ("ROOT", "LOCAL")
+    assert tracker.resolve_effect_key("Resolved.Member", resolved_context) == ("DECL", "RESOLVED")
     assert tracker.resolve_effect_key("Missing", missing_context) is None
-    assert tracker.resolve_local_effect_key("Local.Member", context) == ("root", "local")
+    assert tracker.resolve_local_effect_key("Local.Member", context) == ("ROOT", "LOCAL")
     assert tracker.resolve_local_effect_key("Unknown.Member", context) is None
-    assert tracker.resolve_mapped_effect_source_key("Mapped.Value", context) == ("decl", "mapped")
+    assert tracker.resolve_mapped_effect_source_key("Mapped.Value", context) == ("DECL", "MAPPED")
     assert tracker.resolve_mapped_effect_source_key("Unknown.Value", context) is None
 
     non_global_mapping = ParameterMapping(
@@ -344,14 +345,13 @@ def test_effect_flow_tracker_resolve_and_assignment_helpers_cover_local_mapped_a
         source_literal=None,
     )
 
-    assert tracker.mapping_source_effect_key(non_global_mapping, parent_env={"local": local}, parent_context=None) == (
-        "local",
-        "local",
-    )
+    assert tracker.mapping_source_effect_key(
+        non_global_mapping, parent_env={identifier_key("Local"): local}, parent_context=None
+    ) == ("LOCAL", "LOCAL")
     assert tracker.mapping_source_effect_key(invalid_mapping, parent_env={}, parent_context=None) is None
 
-    tracker.record_effect_flow(None, ("root", "target"))
-    tracker.record_effect_flow(("root", "source"), None)
+    tracker.record_effect_flow(None, ("ROOT", "TARGET"))
+    tracker.record_effect_flow(("ROOT", "SOURCE"), None)
     assert dict(edges) == {}
 
     tracker.record_assignment_effect_flow(
@@ -361,8 +361,8 @@ def test_effect_flow_tracker_resolve_and_assignment_helpers_cover_local_mapped_a
     )
 
     assert edges == {
-        ("root", "local"): {("root", "target")},
-        ("decl", "mapped"): {("root", "target")},
+        ("ROOT", "LOCAL"): {("ROOT", "TARGET")},
+        ("DECL", "MAPPED"): {("ROOT", "TARGET")},
     }
 
 
@@ -428,16 +428,16 @@ def test_effect_flow_tracker_mapping_source_effect_key_covers_string_parent_and_
     assert local_string.source == _varref("ParentLocal.Member")
 
     assert tracker.mapping_source_effect_key(global_string, parent_env={}, parent_context=parent_context) == (
-        "root",
-        "parent",
-        "parentglobal",
+        "ROOT",
+        "PARENT",
+        "PARENTGLOBAL",
     )
     assert tracker.mapping_source_effect_key(missing_global, parent_env={}, parent_context=parent_context) is None
     assert tracker.mapping_source_effect_key(unknown_global, parent_env={}, parent_context=parent_context) is None
     assert tracker.mapping_source_effect_key(local_string, parent_env={}, parent_context=parent_context) == (
-        "root",
-        "parent",
-        "parentlocal",
+        "ROOT",
+        "PARENT",
+        "PARENTLOCAL",
     )
     assert tracker.mapping_source_effect_key(missing_local, parent_env={}, parent_context=None) is None
     assert tracker.mapping_source_effect_key(unknown_local, parent_env={}, parent_context=None) is None
@@ -451,7 +451,7 @@ def test_effect_flow_tracker_record_function_call_effect_flow_covers_special_and
     mapped = Variable(name="Mapped", datatype=ScalarDatatype.INTEGER)
     tracker, edges, _external, _usage, _access = build_tracker()
     context = scope_context(
-        env={"source": source, "target": target},
+        env={identifier_key("Source"): source, identifier_key("Target"): target},
         param_mappings={"mapped": (mapped, "inner", ["Decl"], ["Decl"])},
     )
 
@@ -474,7 +474,7 @@ def test_effect_flow_tracker_record_function_call_effect_flow_covers_special_and
     assert dict(edges) == {}
 
     tracker.record_function_call_effect_flow("InitVariable", [_varref("Target"), _varref("Source")], context)
-    assert edges == {("root", "source"): {("root", "target")}}
+    assert edges == {("ROOT", "SOURCE"): {("ROOT", "TARGET")}}
 
     edges.clear()
     tracker.record_function_call_effect_flow(
@@ -484,9 +484,9 @@ def test_effect_flow_tracker_record_function_call_effect_flow_covers_special_and
     )
     tracker.record_function_call_effect_flow("UnknownFn", [_varref("Source")], context)
 
-    assert ("root", "target") in edges[("root", "source")]
-    assert ("decl", "mapped") in edges[("root", "source")]
-    assert ("decl", "mapped") in edges[("decl", "mapped")]
+    assert ("ROOT", "TARGET") in edges[("ROOT", "SOURCE")]
+    assert ("DECL", "MAPPED") in edges[("ROOT", "SOURCE")]
+    assert ("DECL", "MAPPED") in edges[("DECL", "MAPPED")]
 
 
 def test_effect_flow_tracker_record_function_call_effect_flow_ignores_unresolved_outputs(
@@ -555,5 +555,5 @@ def test_effect_flow_tracker_records_dynamic_array_edges() -> None:
         context,
     )
 
-    assert ("root", "arr") in edges[("root", "source")]
-    assert ("root", "target") in edges[("root", "arr")]
+    assert ("ROOT", "ARR") in edges[("ROOT", "SOURCE")]
+    assert ("ROOT", "TARGET") in edges[("ROOT", "ARR")]

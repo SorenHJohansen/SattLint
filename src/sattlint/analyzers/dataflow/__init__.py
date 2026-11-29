@@ -19,6 +19,7 @@ from ...core.call_signatures import resolve_call_signature
 from ...resolution import resolve_record
 from ...resolution.scope import ScopeContext
 from ...resolution.type_graph import TypeGraph
+from ...utils.casefolding import identifier_key
 from ..framework import AnalysisSharedArtifacts, AnalyzerLifecycleMixin, Issue, SimpleReport
 from ..shared._array_builtins import get_dynamic_array_builtin_spec
 from ..shared.variable_utils import matches_root_origin
@@ -312,7 +313,7 @@ class DataflowAnalyzer(
             if current_datatype is None or not isinstance(current_datatype, str):
                 return None
             record = resolve_record(self._type_graph, current_datatype, library=library)
-            field = record.fields_by_key.get(field_name.casefold()) if record is not None else None
+            field = record.fields_by_key.get(identifier_key(field_name)) if record is not None else None
             if record is None or field is None:
                 return None
             current_datatype = field.datatype
@@ -381,10 +382,10 @@ class DataflowAnalyzer(
         variable_name: str,
         field_path: str,
     ) -> tuple[str, ...]:
-        segments = [segment.casefold() for segment in module_path]
-        segments.append(variable_name.casefold())
+        segments = [identifier_key(segment) for segment in module_path]
+        segments.append(identifier_key(variable_name))
         if field_path:
-            segments.extend(segment.casefold() for segment in field_path.split(".") if segment)
+            segments.extend(identifier_key(segment) for segment in field_path.split(".") if segment)
         return tuple(segments)
 
     def _old_state_key(self, key: tuple[str, ...]) -> tuple[str, ...]:

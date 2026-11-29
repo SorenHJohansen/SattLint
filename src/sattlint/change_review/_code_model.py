@@ -46,6 +46,7 @@ from ..core._semantic_snapshot import ReferenceOccurrence, SemanticSnapshot
 from ..core.ast_tools import iter_variable_refs
 from ..core.origin import is_root_origin
 from ..models.project_graph import program_identity
+from ..utils.casefolding import identifier_key
 from ._ast_normalize import normalize_ast_value
 
 _StatementKey = tuple[str | int, ...]
@@ -184,7 +185,7 @@ def _iter_sfc_items(path: _StatementKey, items: list[Any] | None) -> Any:
                 yield (
                     (*path, "fork", "step", item.name or ""),
                     _SequenceFork(
-                        targets=tuple(target.casefold() for target in item.fork.targets),
+                        targets=tuple(identifier_key(target) for target in item.fork.targets),
                         has_break=item.fork.has_break,
                         span=item.span,
                     ),
@@ -206,7 +207,7 @@ def _iter_sfc_items(path: _StatementKey, items: list[Any] | None) -> Any:
                 yield (
                     (*path, "fork", "transition", index),
                     _SequenceFork(
-                        targets=tuple(target.casefold() for target in item.fork.targets),
+                        targets=tuple(identifier_key(target) for target in item.fork.targets),
                         has_break=item.fork.has_break,
                         span=item.span,
                     ),
@@ -337,14 +338,14 @@ def _node_scope_keys(
     direct read of the changed expression.
     """
     if isinstance(node, ModuleTypeDef):
-        scope_base = (node.name.casefold(),)
+        scope_base = (identifier_key(node.name),)
     else:
-        scope_base = tuple(segment.casefold() for segment in module_path)
+        scope_base = tuple(identifier_key(segment) for segment in module_path)
     scope_keys: dict[str, _DefinitionKey] = {}
     for variable in _node_declared_variables(node):
         name = getattr(variable, "name", None)
         if isinstance(name, str) and name:
-            scope_keys[name.casefold()] = (*scope_base, name.casefold())
+            scope_keys[identifier_key(name)] = (*scope_base, identifier_key(name))
     return scope_keys
 
 
@@ -366,7 +367,7 @@ def _resolve_var_ref(
         return frozenset()
     name = getattr(ref, "name", None)
     if isinstance(name, str):
-        segments = [segment.casefold() for segment in name.split(".") if segment]
+        segments = [identifier_key(segment) for segment in name.split(".") if segment]
         if segments and segments[0] in scope_keys:
             base = scope_keys[segments[0]]
             return frozenset({(*base, *segments[1:])})
@@ -521,7 +522,7 @@ def _group_blocks(
                 source_library=source_library,
             )
         )
-    blocks.sort(key=lambda block: (block.kind, block.name.casefold()))
+    blocks.sort(key=lambda block: (block.kind, identifier_key(block.name)))
     return tuple(blocks)
 
 
@@ -533,7 +534,7 @@ class _ModuleTreeWalker:
         self._root_origin_library = snapshot.base_picture.origin_lib
         self._typedef_index: dict[str, list[ModuleTypeDef]] = {}
         for moduletype in snapshot.base_picture.moduletype_defs or []:
-            self._typedef_index.setdefault(moduletype.name.casefold(), []).append(moduletype)
+            self._typedef_index.setdefault(identifier_key(moduletype.name), []).append(moduletype)
         self._ref_line_index = _build_ref_line_index(snapshot._references_by_file)
         self._modules: list[ModuleModel] = []
         self._produced_keys_by_module: dict[tuple[str, ...], set[_DefinitionKey]] = {}
@@ -717,7 +718,7 @@ class _ModuleTreeWalker:
                 )
 
     def _resolve_typedef(self, instance: ModuleTypeInstance) -> ModuleTypeDef | None:
-        matches = self._typedef_index.get(instance.moduletype_name.casefold(), [])
+        matches = self._typedef_index.get(identifier_key(instance.moduletype_name), [])
         if len(matches) == 1:
             return matches[0]
         if not matches:

@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from ..core._semantic_snapshot import SymbolDefinition
+from ..utils.casefolding import identifier_equal, identifier_key
 from ._code_model import BlockModel
 from .facts import BlockContext, RelevanceResult, SymbolFact
 from .loader import VersionSnapshot
@@ -124,7 +125,7 @@ def _expand_block_start(
         if line is None:
             break
         match = _HEADER_PATTERN.search(line)
-        if match is not None and match.group(2).casefold() == block.name.casefold():
+        if match is not None and identifier_equal(match.group(2), block.name):
             return candidate
     return start_line
 
@@ -168,7 +169,7 @@ def _version_block(version: VersionSnapshot, identity: tuple[tuple[str, ...], st
 def _definition_map(version: VersionSnapshot) -> dict[tuple[str, ...], SymbolDefinition]:
     definitions: dict[tuple[str, ...], SymbolDefinition] = {}
     for definition in version.snapshot.definitions:
-        key = tuple(segment.casefold() for segment in definition.canonical_path.split("."))
+        key = tuple(identifier_key(segment) for segment in definition.canonical_path.split("."))
         definitions.setdefault(key, definition)
     return definitions
 
@@ -208,7 +209,7 @@ def _variable_declaration_source(
     The declaration is the line that declares the variable (``Level: integer;``),
     distinct from the statements that assign its value.
     """
-    key = tuple(segment.casefold() for segment in fact.symbol.split("."))
+    key = tuple(identifier_key(segment) for segment in fact.symbol.split("."))
     for definitions in (draft_definitions, official_definitions):
         definition = definitions.get(key)
         if definition is None or definition.declaration_span is None:
@@ -265,11 +266,11 @@ def _attach_variable_sources(
             if source is not None:
                 fact = replace(fact, declaration_source=source)
         if fact.official_definition_source is None:
-            source = official_sources.get(tuple(segment.casefold() for segment in fact.symbol.split(".")))
+            source = official_sources.get(tuple(identifier_key(segment) for segment in fact.symbol.split(".")))
             if source is not None:
                 fact = replace(fact, official_definition_source=source)
         if fact.draft_definition_source is None:
-            source = draft_sources.get(tuple(segment.casefold() for segment in fact.symbol.split(".")))
+            source = draft_sources.get(tuple(identifier_key(segment) for segment in fact.symbol.split(".")))
             if source is not None:
                 fact = replace(fact, draft_definition_source=source)
         enriched.append(fact)

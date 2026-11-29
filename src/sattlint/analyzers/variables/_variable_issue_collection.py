@@ -35,6 +35,7 @@ from ...reporting.variables_report import (
 from ...resolution import AccessEvent, AccessKind, AmbiguousRecordError, resolve_record
 from ...resolution.common import resolve_moduletype_def_strict
 from ...resolution.type_graph import LeafExpansionIssue, LeafExpansionPolicy
+from ...utils.casefolding import identifier_key
 from ._datatype_leaf_index import LeafPathIndex
 from ._variable_module_issue_scan import collect_issues_from_module
 from ._variables_contracts import should_collect_issue_kind as _should_collect_issue_kind
@@ -105,8 +106,8 @@ def _build_root_variable_access_summaries(
     if cached_token == cache_token:
         return cached_summaries
 
-    root_key = self.bp.header.name.casefold()
-    root_variables = {variable.name.casefold() for variable in self.bp.localvariables or []}
+    root_key = identifier_key(self.bp.header.name)
+    root_variables = {identifier_key(variable.name) for variable in self.bp.localvariables or []}
     summaries: dict[str, _RootVariableAccessSummary] = {}
 
     for path_key, events in _iter_access_graph_by_path_items(self):
@@ -119,7 +120,7 @@ def _build_root_variable_access_summaries(
 
         summary = summaries.setdefault(variable_key, _RootVariableAccessSummary())
         for event in events:
-            module_key = tuple(str(segment).casefold() for segment in event.use_module_path)
+            module_key = tuple(identifier_key(str(segment)) for segment in event.use_module_path)
             if len(module_key) <= 1:
                 summary.has_root_level_access = True
                 continue
@@ -169,7 +170,7 @@ class _DatatypeDefinitionState:
 
 
 def _datatype_state_key(name: str, library: str | None) -> _DatatypeStateKey:
-    return ((library or "").casefold(), name.casefold())
+    return (identifier_key(library or ""), identifier_key(name))
 
 
 def _find_datatype_state(
@@ -188,7 +189,7 @@ def _find_datatype_state(
     exact = states.get(_datatype_state_key(name, library))
     if exact is not None:
         return exact
-    name_key = name.casefold()
+    name_key = identifier_key(name)
     candidates = [state for (_library, key), state in states.items() if key == name_key]
     if len(candidates) == 1:
         return candidates[0]
@@ -227,7 +228,7 @@ def _record_nested_datatype_access(
         if record_type is None:
             return
 
-        field_def = record_type.fields_by_key.get(segment.casefold())
+        field_def = record_type.fields_by_key.get(identifier_key(segment))
         if field_def is None:
             return
 
@@ -247,7 +248,7 @@ def _record_nested_datatype_access(
 
         remaining_path = ".".join(segments[index + 1 :])
         if remaining_path:
-            state.accessed_prefixes.add(remaining_path.casefold())
+            state.accessed_prefixes.add(identifier_key(remaining_path))
         else:
             state.has_whole_access = True
 
@@ -291,7 +292,7 @@ def _leaf_index(
         cache = {}
         self.datatype_leaf_index_cache = cache
 
-    key = ((library or "").casefold(), datatype_text.casefold())
+    key = (identifier_key(library or ""), identifier_key(datatype_text))
     type_graph = self.type_graph
     cached = cache.get(key)
     if cached is not None and cached[0] is type_graph:
@@ -441,7 +442,7 @@ def _is_const_field(
             library=library,
             on_ambiguity=self._warn_ambiguous_record,
         )
-        definition = record.fields_by_key.get(segment.casefold()) if record is not None else None
+        definition = record.fields_by_key.get(identifier_key(segment)) if record is not None else None
         if record is None or definition is None:
             return False
         if definition.const:
@@ -460,7 +461,7 @@ def _typedef_root_ownership(self: VariablesAnalyzer) -> dict[str, bool]:
     """
     ownership: dict[str, bool] = {}
     for mt in self.bp.moduletype_defs or []:
-        key = mt.name.casefold()
+        key = identifier_key(mt.name)
         owned = self.is_from_root_origin(getattr(mt, "origin_file", None), getattr(mt, "origin_lib", None))
         ownership[key] = ownership.get(key, False) or owned
     return ownership
@@ -473,7 +474,7 @@ def _typedef_path_is_root_owned(path: list[str], ownership: dict[str, bool]) -> 
     the enclosing ``TypeDef:`` segment is the only evidence available.
     """
     for segment in path:
-        if segment.startswith("TypeDef:") and not ownership.get(segment.removeprefix("TypeDef:").casefold(), True):
+        if segment.startswith("TypeDef:") and not ownership.get(identifier_key(segment.removeprefix("TypeDef:")), True):
             return False
     return True
 
@@ -633,7 +634,7 @@ def _add_unused_datatype_field_issues(
         for field_path in list((usage.field_reads or {}).keys()) + list((usage.field_writes or {}).keys()):
             normalized = ".".join(segment for segment in field_path.split(".") if segment)
             if normalized:
-                state.accessed_prefixes.add(normalized.casefold())
+                state.accessed_prefixes.add(identifier_key(normalized))
                 _record_nested_datatype_access(self, datatype_state, variable, normalized, entry.library)
 
     collect_unused_datatype = _should_collect_issue_kind(self, IssueKind.UNUSED_DATATYPE)
@@ -682,7 +683,7 @@ def _add_hidden_global_coupling_issues(self: VariablesAnalyzer) -> None:
     summaries = _build_root_variable_access_summaries(self)
 
     for variable in self.bp.localvariables or []:
-        summary = summaries.get(variable.name.casefold())
+        summary = summaries.get(identifier_key(variable.name))
         if summary is None:
             continue
 
@@ -721,7 +722,7 @@ def _add_high_fan_in_out_issues(self: VariablesAnalyzer) -> None:
     summaries = _build_root_variable_access_summaries(self)
 
     for variable in self.bp.localvariables or []:
-        summary = summaries.get(variable.name.casefold())
+        summary = summaries.get(identifier_key(variable.name))
         if summary is None:
             continue
 
@@ -763,7 +764,7 @@ def _add_global_scope_minimization_issues(self: VariablesAnalyzer) -> None:
     summaries = _build_root_variable_access_summaries(self)
 
     for variable in self.bp.localvariables or []:
-        summary = summaries.get(variable.name.casefold())
+        summary = summaries.get(identifier_key(variable.name))
         if summary is None or summary.has_root_level_access:
             continue
 

@@ -11,6 +11,7 @@ from sattline_parser.ast import (
     IfStmt,
     MappingSource,
     ModuleHeader,
+    ModuleTypeDef,
     ModuleTypeInstance,
     ParameterMapping,
     VarRef,
@@ -85,3 +86,49 @@ def test_connection_only_instance_is_kept_when_typedef_is_unavailable(tmp_path: 
     assert [(connection.target, connection.source_name) for connection in instance_model.connections] == [
         ("Open", "StartCmd")
     ]
+
+
+def test_casefold_colliding_moduletype_pair_is_not_cross_attributed(tmp_path: Path) -> None:
+    lower = ModuleTypeDef(
+        name="Straße",
+        moduleparameters=[],
+        localvariables=[],
+        origin_file="LibA.s",
+        origin_lib="LibA",
+    )
+    upper = ModuleTypeDef(
+        name="STRASSE",
+        moduleparameters=[],
+        localvariables=[],
+        origin_file="LibB.s",
+        origin_lib="LibB",
+    )
+    base_picture = BasePicture(
+        header=ModuleHeader(name="Root", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
+        moduletype_defs=[lower, upper],
+        submodules=[
+            ModuleTypeInstance(
+                header=ModuleHeader(name="AInst", invoke_coord=(0.0, 0.0, 0.0, 0.5, 0.5)),
+                moduletype_name="Straße",
+                parametermappings=[],
+            ),
+            ModuleTypeInstance(
+                header=ModuleHeader(name="BInst", invoke_coord=(0.0, 0.0, 0.0, 0.5, 0.5)),
+                moduletype_name="STRASSE",
+                parametermappings=[],
+            ),
+        ],
+        modulecode=None,
+        moduledef=None,
+    )
+    snapshot = build_source_snapshot_from_basepicture(
+        base_picture,
+        tmp_path / "Root.s",
+        workspace_root=tmp_path,
+    )
+
+    model = build_code_model(snapshot)
+    by_path = {module.module_path: module for module in model.modules}
+
+    assert (by_path[("Root", "AInst")].name, by_path[("Root", "AInst")].origin_library) == ("Straße", "LibA")
+    assert (by_path[("Root", "BInst")].name, by_path[("Root", "BInst")].origin_library) == ("STRASSE", "LibB")

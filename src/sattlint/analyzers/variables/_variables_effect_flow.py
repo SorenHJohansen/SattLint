@@ -13,6 +13,7 @@ from sattlint.resolution.common import varname_base
 from sattlint.resolution.scope import ScopeContext, find_nearest_declaration
 
 from ...core.call_signatures import resolve_call_signature
+from ...utils.casefolding import identifier_key
 from ..shared._array_builtins import get_dynamic_array_builtin_spec
 from ._variables_effect_sources import (
     collect_expression_effect_sources as _collect_expression_effect_sources,
@@ -27,6 +28,9 @@ from ._variables_mapping_refs import (
     mapping_target_ref as _mapping_target_ref,
 )
 from ._variables_mapping_refs import var_ref_text as _var_ref_text
+
+_COPY_BUILTINS = frozenset({identifier_key("copyvariable"), identifier_key("copyvarnosort")})
+_INIT_VARIABLE = identifier_key("initvariable")
 
 type EffectKey = tuple[str, ...]
 type LookupGlobalVariableFn = Callable[[str], Variable | None]
@@ -84,7 +88,7 @@ class EffectFlowTracker:
     ) -> tuple[str, ...]:
         """Get the canonical effect key for a variable declaration."""
         display_segments = (*decl_module_path, variable.name)
-        key = tuple(segment.casefold() for segment in display_segments)
+        key = tuple(identifier_key(segment) for segment in display_segments)
         if self.enabled:
             self._effect_flow_display_names.setdefault(key, ".".join(display_segments))
         return key
@@ -97,7 +101,7 @@ class EffectFlowTracker:
         """Resolve an effect key from a variable reference and context."""
         base_name = varname_base(full_ref)
         if base_name:
-            local_var = context.env.get(base_name.casefold())
+            local_var = context.env.get(identifier_key(base_name))
             if local_var is not None:
                 return self._declaration_effect_key(local_var, context)
         variable, _field_path, decl_module_path, _decl_display = context.resolve_variable(full_ref)
@@ -107,7 +111,7 @@ class EffectFlowTracker:
 
     def _declaration_effect_key(self, variable: Variable, context: ScopeContext) -> EffectKey:
         owner = context
-        name = variable.name.casefold()
+        name = identifier_key(variable.name)
         while owner.parent_context is not None and owner.parent_context.env.get(name) is variable:
             owner = owner.parent_context
         return self.effect_key_for_variable(variable, owner.module_path)
@@ -129,7 +133,7 @@ class EffectFlowTracker:
             if parent_context is not None:
                 source_var, decl_path, _decl_display = parent_context.resolve_global_name(source_base)
             else:
-                source_var = parent_env.get(source_base.casefold())
+                source_var = parent_env.get(identifier_key(source_base))
                 decl_path: list[str] = []
                 if source_var is None:
                     source_var = self._lookup_global_variable(source_base)
@@ -144,7 +148,7 @@ class EffectFlowTracker:
         source_base = varname_base(full_source)
         if not source_base:
             return None
-        source_var = parent_env.get(source_base.casefold()) or self._lookup_global_variable(source_base)
+        source_var = parent_env.get(identifier_key(source_base)) or self._lookup_global_variable(source_base)
         if source_var is None:
             return None
         return self.effect_key_for_variable(source_var, [source_base])
@@ -155,7 +159,7 @@ class EffectFlowTracker:
         context: ScopeContext,
     ) -> tuple[str, ...] | None:
         """Resolve an effect key for a local variable reference."""
-        base = full_ref.split(".", 1)[0].casefold()
+        base = identifier_key(full_ref.split(".", 1)[0])
         variable = context.env.get(base)
         if variable is None:
             return None
@@ -179,7 +183,7 @@ class EffectFlowTracker:
         context: ScopeContext,
     ) -> tuple[str, ...] | None:
         """Resolve effect key for a mapped parameter's source."""
-        base = full_ref.split(".", 1)[0].casefold()
+        base = identifier_key(full_ref.split(".", 1)[0])
         mapping = context.param_mappings.get(base)
         if mapping is None:
             return None
@@ -268,7 +272,7 @@ class EffectFlowTracker:
         if not self.enabled or not fn_name:
             return
 
-        fn_key = fn_name.casefold()
+        fn_key = identifier_key(fn_name)
         array_spec = get_dynamic_array_builtin_spec(fn_name)
         if array_spec is not None:
             if len(args) <= max(array_spec.array_index, array_spec.element_index):
@@ -286,7 +290,7 @@ class EffectFlowTracker:
             self.record_effect_flow(source_key, target_key)
             return
 
-        if fn_key in {"copyvariable", "copyvarnosort"}:
+        if fn_key in _COPY_BUILTINS:
             if len(args) < 2:
                 return
             source_ref = _var_ref_text(cast(object, args[0]))
@@ -298,7 +302,7 @@ class EffectFlowTracker:
             self.record_effect_flow(source_key, target_key)
             return
 
-        if fn_key == "initvariable":
+        if fn_key == _INIT_VARIABLE:
             if len(args) < 2:
                 return
             source_ref = _var_ref_text(cast(object, args[1]))
@@ -489,7 +493,7 @@ class EffectFlowTracker:
         target_name = varname_base(target_ref) if target_ref is not None else None
 
         if child_context is not None and target_name is not None:
-            target_var = child_context.env.get(target_name.casefold())
+            target_var = child_context.env.get(identifier_key(target_name))
             source_key = self.mapping_source_effect_key(
                 pm,
                 parent_env=parent_env,
@@ -515,7 +519,7 @@ class EffectFlowTracker:
             if parent_context is not None:
                 src_var, _decl_path, _decl_display = parent_context.resolve_global_name(source_base)
             else:
-                src_var = parent_env.get(source_base.casefold())
+                src_var = parent_env.get(identifier_key(source_base))
                 if src_var is None:
                     src_var = self._lookup_global_variable(source_base)
 
@@ -561,7 +565,7 @@ class EffectFlowTracker:
 
         # Parse the source to get base and field path
         source_parts = full_source.split(".", 1)
-        source_base = source_parts[0].casefold()
+        source_base = identifier_key(source_parts[0])
         source_field_path = source_parts[1] if len(source_parts) > 1 else ""
 
         # Resolve the actual. The immediate parent environment holds the scope's

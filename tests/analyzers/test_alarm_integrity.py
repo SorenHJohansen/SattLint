@@ -23,6 +23,7 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import VarRef
 
+from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers import alarm_integrity as alarm_integrity_module
 from sattlint.analyzers.alarm_integrity import analyze_alarm_integrity
 from sattlint.analyzers.framework import Issue
@@ -354,7 +355,7 @@ def test_alarm_integrity_helper_methods_cover_origins_mappings_and_value_formatt
     merged_env = analyzer._merge_env(
         {"existing": Variable(name="Existing", datatype=ScalarDatatype.INTEGER)}, bp.localvariables
     )
-    assert set(merged_env) == {"existing", "alarmflag"}
+    assert set(merged_env) == {"existing", identifier_key("AlarmFlag")}
 
     typedef = _event_detector_typedef(with_default_priority=True)
     instance = ModuleTypeInstance(
@@ -379,7 +380,11 @@ def test_alarm_integrity_helper_methods_cover_origins_mappings_and_value_formatt
         ],
     )
 
-    assert analyzer._parameter_names(instance, typedef) == {"tag", "severity", "condition"}
+    assert analyzer._parameter_names(instance, typedef) == {
+        identifier_key("tag"),
+        identifier_key("severity"),
+        identifier_key("condition"),
+    }
     assert analyzer._pick_parameter_name({"tag", "condition"}, ("priority", "condition")) == "condition"
     assert analyzer._pick_parameter_name({"tag"}, ("priority",)) is None
 
@@ -394,7 +399,7 @@ def test_alarm_integrity_helper_methods_cover_origins_mappings_and_value_formatt
     assert reference_value == alarm_integrity_module._ParameterValue(
         status="reference",
         source="GLOBAL GlobalCondition",
-        signature="globalcondition",
+        signature=identifier_key("GlobalCondition"),
         reference_kind="global",
     )
     init_mapping = ParameterMapping(
@@ -409,7 +414,7 @@ def test_alarm_integrity_helper_methods_cover_origins_mappings_and_value_formatt
         status="resolved",
         value=True,
         source="init value of variable AlarmFlag",
-        signature="alarmflag",
+        signature=identifier_key("AlarmFlag"),
         reference_kind="local",
     )
     dotted_mapping = ParameterMapping(
@@ -423,7 +428,7 @@ def test_alarm_integrity_helper_methods_cover_origins_mappings_and_value_formatt
     assert analyzer._resolve_mapping_value(dotted_mapping, merged_env) == alarm_integrity_module._ParameterValue(
         status="reference",
         source="mapped variable reference Alarm.Flag",
-        signature="alarm.flag",
+        signature=identifier_key("Alarm.Flag"),
         reference_kind="local",
     )
     assert (
@@ -539,7 +544,7 @@ def test_alarm_integrity_candidate_and_issue_emitters_cover_suppression_and_dedu
 ) -> None:
     bp = BasePicture(header=_hdr("Root"), origin_file="Root.s")
     analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(bp)
-    env = {"conda": Variable(name="CondA", datatype=ScalarDatatype.BOOLEAN, init_value=True)}
+    env = {identifier_key("CondA"): Variable(name="CondA", datatype=ScalarDatatype.BOOLEAN, init_value=True)}
     typedef = _event_detector_typedef(with_default_priority=True)
 
     no_tag_instance = ModuleTypeInstance(
@@ -761,7 +766,7 @@ def test_alarm_integrity_candidate_and_issue_emitters_cover_suppression_and_dedu
 def test_alarm_integrity_only_accepts_known_eventlib_detector_moduletypes(monkeypatch: pytest.MonkeyPatch) -> None:
     bp = BasePicture(header=_hdr("Root"), origin_file="Root.s")
     analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(bp)
-    env = {"conda": Variable(name="CondA", datatype=ScalarDatatype.BOOLEAN, init_value=True)}
+    env = {identifier_key("CondA"): Variable(name="CondA", datatype=ScalarDatatype.BOOLEAN, init_value=True)}
     instance = ModuleTypeInstance(
         header=_hdr("Detector"),
         moduletype_name="Whatever",

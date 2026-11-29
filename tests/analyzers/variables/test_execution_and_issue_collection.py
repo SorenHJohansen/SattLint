@@ -23,6 +23,7 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import NotOp
 
+from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.variables import (
     IssueKind,
     VariablesAnalyzer,
@@ -96,7 +97,7 @@ def _typedef_analysis_helper(
         checked_targets.append((target_var, tuple(sorted(env)), tuple(path)))
 
     return SimpleNamespace(
-        _analyzing_typedefs={TypedefUsageKey("", "childtype")},
+        _analyzing_typedefs={TypedefUsageKey("", identifier_key("ChildType"))},
         _contexts_by_module_path={},
         _append_issue=_record_collision,
         _get_usage=_usage_for,
@@ -124,7 +125,7 @@ def _single_module_helper(usage_by_id: dict[int, _UsageStub]) -> Any:
         _walk_module_code=_ignore_call,
         _walk_submodules=_ignore_call,
         _get_usage=_usage_for,
-        _analyzing_typedefs={TypedefUsageKey("", "childtype")},
+        _analyzing_typedefs={TypedefUsageKey("", identifier_key("ChildType"))},
     )
 
 
@@ -141,7 +142,7 @@ def test_walk_tail_not_expression_marks_operand_variable_reads() -> None:
     )
     analyzer = VariablesAnalyzer(bp)
     context = ScopeContext(
-        env={"enablevar": parameter},
+        env={identifier_key("EnableVar"): parameter},
         param_mappings={},
         module_path=["BasePicture", "Graph"],
         display_module_path=["BasePicture<BP>", "Graph<GO>"],
@@ -213,11 +214,11 @@ def test_variables_execution_run_typedef_and_context_helpers_cover_remaining_pat
     assert any(args[0] == "Variables analysis complete. Issues=%d" for args in log_messages)
 
     assert variables_execution_module._is_external_typename(
-        cast(Any, SimpleNamespace(typedef_index={"knowntype": object()})),
+        cast(Any, SimpleNamespace(typedef_index={identifier_key("KnownType"): object()})),
         "UnknownType",
     )
     assert not variables_execution_module._is_external_typename(
-        cast(Any, SimpleNamespace(typedef_index={"knowntype": object()})),
+        cast(Any, SimpleNamespace(typedef_index={identifier_key("KnownType"): object()})),
         "KnownType",
     )
 
@@ -255,11 +256,13 @@ def test_variables_execution_run_typedef_and_context_helpers_cover_remaining_pat
     variables_execution_module._analyze_typedef(helper, moduletype, ["Root", "TypeDef:ChildType", "Nested"])
     assert collision_issues == []
     assert captured_display_paths[0] == ["Root<BP>", "TypeDef:ChildType<TD>"]
-    assert helper.used_params_by_typedef[TypedefUsageKey("", "childtype")] == {"input"}
-    assert helper.param_reads_by_typedef[TypedefUsageKey("", "childtype")] == {"input"}
-    assert helper.param_ui_reads_by_typedef[TypedefUsageKey("", "childtype")] == set()
-    assert helper.param_non_ui_reads_by_typedef[TypedefUsageKey("", "childtype")] == {"input"}
-    assert helper.param_writes_by_typedef[TypedefUsageKey("", "childtype")] == set()
+    assert helper.used_params_by_typedef[TypedefUsageKey("", identifier_key("ChildType"))] == {identifier_key("Input")}
+    assert helper.param_reads_by_typedef[TypedefUsageKey("", identifier_key("ChildType"))] == {identifier_key("Input")}
+    assert helper.param_ui_reads_by_typedef[TypedefUsageKey("", identifier_key("ChildType"))] == set()
+    assert helper.param_non_ui_reads_by_typedef[TypedefUsageKey("", identifier_key("ChildType"))] == {
+        identifier_key("Input")
+    }
+    assert helper.param_writes_by_typedef[TypedefUsageKey("", identifier_key("ChildType"))] == set()
     # A module type definition has no mapping list in the grammar, so no
     # parameter mapping is checked on the typedef itself.
     assert checked_targets == []
@@ -294,10 +297,10 @@ def test_variables_execution_run_typedef_and_context_helpers_cover_remaining_pat
             ["Root", "Worker"],
         )
     )
-    assert used_reads == {"readparam"}
+    assert used_reads == {identifier_key("ReadParam")}
     assert used_ui_reads == set()
-    assert used_non_ui_reads == {"readparam"}
-    assert used_writes == {"writeparam"}
+    assert used_non_ui_reads == {identifier_key("ReadParam")}
+    assert used_writes == {identifier_key("WriteParam")}
 
     variables_execution_module._analyze_typedef_with_context(
         simple_helper,
@@ -700,10 +703,10 @@ def test_variable_issue_collection_direct_global_helpers_cover_remaining_branche
     )
     helper.access_graph = SimpleNamespace(
         events=[
-            _access_event(("root",), ["Root", "Short"], variable_issue_collection_module.AccessKind.READ),
-            _access_event(("root", "other"), ["Root", "Other"], variable_issue_collection_module.AccessKind.READ),
-            _access_event(("root", "shared"), ["Root", "Writer"], variable_issue_collection_module.AccessKind.WRITE),
-            _access_event(("root", "shared"), ["Root", "Reader"], variable_issue_collection_module.AccessKind.READ),
+            _access_event(("ROOT",), ["Root", "Short"], variable_issue_collection_module.AccessKind.READ),
+            _access_event(("ROOT", "OTHER"), ["Root", "Other"], variable_issue_collection_module.AccessKind.READ),
+            _access_event(("ROOT", "SHARED"), ["Root", "Writer"], variable_issue_collection_module.AccessKind.WRITE),
+            _access_event(("ROOT", "SHARED"), ["Root", "Reader"], variable_issue_collection_module.AccessKind.READ),
         ]
     )
 
@@ -717,10 +720,10 @@ def test_variable_issue_collection_direct_global_helpers_cover_remaining_branche
     helper.access_graph = SimpleNamespace(
         events=[
             _access_event(
-                ("root", "shared", "field"), ["Root", "Writer"], variable_issue_collection_module.AccessKind.WRITE
+                ("ROOT", "SHARED", "field"), ["Root", "Writer"], variable_issue_collection_module.AccessKind.WRITE
             ),
             _access_event(
-                ("root", "shared", "otherfield"),
+                ("ROOT", "SHARED", "otherfield"),
                 ["Root", "Reader"],
                 variable_issue_collection_module.AccessKind.READ,
             ),
@@ -735,8 +738,8 @@ def test_variable_issue_collection_direct_global_helpers_cover_remaining_branche
     issues.clear()
     helper.access_graph = SimpleNamespace(
         events=[
-            _access_event(("root", "shared"), ["Root", "ReaderA"], variable_issue_collection_module.AccessKind.READ),
-            _access_event(("root", "shared"), ["Root", "ReaderB"], variable_issue_collection_module.AccessKind.READ),
+            _access_event(("ROOT", "SHARED"), ["Root", "ReaderA"], variable_issue_collection_module.AccessKind.READ),
+            _access_event(("ROOT", "SHARED"), ["Root", "ReaderB"], variable_issue_collection_module.AccessKind.READ),
         ]
     )
     variable_issue_collection_module._add_hidden_global_coupling_issues(helper)
@@ -744,14 +747,14 @@ def test_variable_issue_collection_direct_global_helpers_cover_remaining_branche
 
     helper.access_graph = SimpleNamespace(
         events=[
-            _access_event(("root",), ["Root", "Short"], variable_issue_collection_module.AccessKind.READ),
-            _access_event(("root", "other"), ["Root", "Other"], variable_issue_collection_module.AccessKind.READ),
-            _access_event(("root", "shared"), ["Root", "ReaderA"], variable_issue_collection_module.AccessKind.READ),
-            _access_event(("root", "shared"), ["Root", "ReaderB"], variable_issue_collection_module.AccessKind.READ),
-            _access_event(("root", "shared"), ["Root", "ReaderC"], variable_issue_collection_module.AccessKind.READ),
-            _access_event(("root", "shared"), ["Root", "WriterA"], variable_issue_collection_module.AccessKind.WRITE),
-            _access_event(("root", "shared"), ["Root", "WriterB"], variable_issue_collection_module.AccessKind.WRITE),
-            _access_event(("root", "shared"), ["Root", "WriterC"], variable_issue_collection_module.AccessKind.WRITE),
+            _access_event(("ROOT",), ["Root", "Short"], variable_issue_collection_module.AccessKind.READ),
+            _access_event(("ROOT", "OTHER"), ["Root", "Other"], variable_issue_collection_module.AccessKind.READ),
+            _access_event(("ROOT", "SHARED"), ["Root", "ReaderA"], variable_issue_collection_module.AccessKind.READ),
+            _access_event(("ROOT", "SHARED"), ["Root", "ReaderB"], variable_issue_collection_module.AccessKind.READ),
+            _access_event(("ROOT", "SHARED"), ["Root", "ReaderC"], variable_issue_collection_module.AccessKind.READ),
+            _access_event(("ROOT", "SHARED"), ["Root", "WriterA"], variable_issue_collection_module.AccessKind.WRITE),
+            _access_event(("ROOT", "SHARED"), ["Root", "WriterB"], variable_issue_collection_module.AccessKind.WRITE),
+            _access_event(("ROOT", "SHARED"), ["Root", "WriterC"], variable_issue_collection_module.AccessKind.WRITE),
         ]
     )
     variable_issue_collection_module._add_high_fan_in_out_issues(helper)
@@ -763,10 +766,10 @@ def test_variable_issue_collection_direct_global_helpers_cover_remaining_branche
     issues.clear()
     helper.access_graph = SimpleNamespace(
         events=[
-            _access_event(("root",), ["Root", "Short"], variable_issue_collection_module.AccessKind.READ),
-            _access_event(("root", "shared"), ["Root", "Worker"], variable_issue_collection_module.AccessKind.READ),
+            _access_event(("ROOT",), ["Root", "Short"], variable_issue_collection_module.AccessKind.READ),
+            _access_event(("ROOT", "SHARED"), ["Root", "Worker"], variable_issue_collection_module.AccessKind.READ),
             _access_event(
-                ("root", "shared"), ["Root", "Worker", "Nested"], variable_issue_collection_module.AccessKind.WRITE
+                ("ROOT", "SHARED"), ["Root", "Worker", "Nested"], variable_issue_collection_module.AccessKind.WRITE
             ),
         ]
     )
@@ -960,7 +963,7 @@ def test_variable_issue_collection_nested_scope_and_magic_helpers_cover_remainin
     detached_var = Variable(name="Detached", datatype="DetachedPayload")
 
     nested_state = {
-        ("", "innerpayload"): variable_issue_collection_module._DatatypeDefinitionState(
+        ("", identifier_key("InnerPayload")): variable_issue_collection_module._DatatypeDefinitionState(
             datatype_name="InnerPayload",
             module_path=("Root", "DataType:InnerPayload"),
             index=variable_issue_collection_module.LeafPathIndex.empty(),
@@ -969,14 +972,14 @@ def test_variable_issue_collection_nested_scope_and_magic_helpers_cover_remainin
     }
     type_records = {
         "OuterPayload": SimpleNamespace(
-            fields_by_key={"inner": SimpleNamespace(datatype="InnerPayload")}, library=None
+            fields_by_key={identifier_key("Inner"): SimpleNamespace(datatype="InnerPayload")}, library=None
         ),
         "MissingFieldPayload": SimpleNamespace(fields_by_key={}, library=None),
         "DetachedPayload": SimpleNamespace(
-            fields_by_key={"inner": SimpleNamespace(datatype="DetachedInner")}, library=None
+            fields_by_key={identifier_key("Inner"): SimpleNamespace(datatype="DetachedInner")}, library=None
         ),
         "WholePayload": SimpleNamespace(
-            fields_by_key={"inner": SimpleNamespace(datatype="InnerPayload")}, library=None
+            fields_by_key={identifier_key("Inner"): SimpleNamespace(datatype="InnerPayload")}, library=None
         ),
     }
     issues: list[VariableIssue] = []
@@ -1062,8 +1065,8 @@ def test_variable_issue_collection_nested_scope_and_magic_helpers_cover_remainin
     variable_issue_collection_module._record_nested_datatype_access(helper, nested_state, missing_field_var, "Inner")
     variable_issue_collection_module._record_nested_datatype_access(helper, nested_state, detached_var, "Inner")
     variable_issue_collection_module._record_nested_datatype_access(helper, nested_state, nested_param, "Inner")
-    assert nested_state[("", "innerpayload")].accessed_prefixes == set()
-    assert nested_state[("", "innerpayload")].has_whole_access is True
+    assert nested_state[("", identifier_key("InnerPayload"))].accessed_prefixes == set()
+    assert nested_state[("", identifier_key("InnerPayload"))].has_whole_access is True
 
     helper.bp.localvariables = [whole_access_var]
     helper.bp.submodules = []

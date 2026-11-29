@@ -16,6 +16,7 @@ from sattlint.parser_api import BasePicture, ModuleTypeDef, SourceSpan
 
 from ..models.project_graph import ProjectGraph
 from ..resolution import CanonicalPathKey, CanonicalSymbolTable, TypeGraph
+from ..utils.casefolding import identifier_key
 from ._semantic_helpers import (
     SourceFileKey,
     cf,
@@ -173,12 +174,12 @@ class SemanticSnapshot:
     def list_symbols(
         self, query: str = "", *, roots_only: bool = False, limit: int | None = None
     ) -> list[SymbolDefinition]:
-        needle = query.strip().casefold()
+        needle = identifier_key(query.strip()) if query.strip() else ""
         matches: list[SymbolDefinition] = []
         for definition in self.definitions:
             if roots_only and definition.field_path is not None:
                 continue
-            if needle and needle not in definition.canonical_path.casefold():
+            if needle and needle not in identifier_key(definition.canonical_path):
                 continue
             matches.append(definition)
         if limit is not None:
@@ -220,7 +221,7 @@ class SemanticSnapshot:
         source_library: str | None = None,
     ) -> list[SymbolDefinition]:
         library_key = (
-            source_library.casefold() if source_library is not None else self._library_key_for_source(source_file)
+            identifier_key(source_library) if source_library is not None else self._library_key_for_source(source_file)
         )
         file_key = reference_file_key(source_file, library_key)
         if file_key is None:
@@ -288,9 +289,9 @@ class SemanticSnapshot:
         for definition in definitions:
             for reference in self.find_references_to(definition):
                 key = (
-                    reference.canonical_path.casefold(),
-                    reference.source_file.casefold() if reference.source_file is not None else None,
-                    reference.source_library.casefold() if reference.source_library is not None else None,
+                    identifier_key(reference.canonical_path),
+                    identifier_key(reference.source_file) if reference.source_file is not None else None,
+                    identifier_key(reference.source_library) if reference.source_library is not None else None,
                     reference.line,
                     reference.column,
                     reference.length,
@@ -344,8 +345,8 @@ class SemanticSnapshot:
         resolved = source.resolve()
         for known_path, library in self.project_graph.source_file_libraries.items():
             if known_path.resolve() == resolved:
-                return library.casefold()
-        return source.parent.name.casefold()
+                return identifier_key(library)
+        return identifier_key(source.parent.name)
 
     def find_call_signatures(
         self,
@@ -354,13 +355,13 @@ class SemanticSnapshot:
         source_path: Path | str | None = None,
         limit: int | None = None,
     ) -> list[CallSignatureOccurrence]:
-        needle = query.strip().casefold()
+        needle = identifier_key(query.strip()) if query.strip() else ""
         library_key = None if source_path is None else self._library_key_for_source(source_path)
         file_key = reference_file_key(source_path, library_key) if source_path is not None else None
 
         matches: list[CallSignatureOccurrence] = []
         for occurrence in self.call_signatures:
-            if needle and occurrence.name.casefold() != needle:
+            if needle and identifier_key(occurrence.name) != needle:
                 continue
             if file_key is not None:
                 occurrence_key = reference_file_key(occurrence.source_file, occurrence.source_library)

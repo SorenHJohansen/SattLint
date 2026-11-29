@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from ..utils.casefolding import casefold_key
+from ..utils.casefolding import casefold_key, identifier_key
 from .framework import Issue
 
 type CompositeTagKind = Literal["message", "event"]
@@ -110,12 +110,14 @@ _COMPOSITE_TAG_RULES: dict[str, CompositeTagRule] = {
     ),
 }
 
+_COMPOSITE_TAG_RULES_BY_KEY = {identifier_key(name): rule for name, rule in _COMPOSITE_TAG_RULES.items()}
+
 type _CandidateKey = tuple[str, tuple[tuple[str, str], ...], tuple[str, ...], str]
 
 
 def composite_tag_rule(moduletype_name: str) -> CompositeTagRule | None:
     """The composite tag rule for a module type name, or None when unmapped."""
-    return _COMPOSITE_TAG_RULES.get(casefold_key(moduletype_name))
+    return _COMPOSITE_TAG_RULES_BY_KEY.get(identifier_key(moduletype_name))
 
 
 def composite_tag_issue_labels() -> dict[str, str]:

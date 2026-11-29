@@ -19,6 +19,11 @@ from sattlint.parser_api import (
 )
 
 from ..resolution.common import varname_full
+from ..utils.casefolding import identifier_key
+
+_SET_BOOLEAN_VALUE = identifier_key("setbooleanvalue")
+_BOOLEAN_TYPE_KEY = identifier_key("boolean")
+_ALARM_TOKEN = identifier_key("alarm")
 
 
 def _empty_bool_values() -> set[bool]:
@@ -102,7 +107,7 @@ def collect_boolean_writes(
 
     if isinstance(obj, FuncCallStmt):
         call = obj.call
-        if call.name.casefold() == "setbooleanvalue" and len(call.args) >= 2:
+        if identifier_key(call.name) == _SET_BOOLEAN_VALUE and len(call.args) >= 2:
             record_boolean_write(call.args[0], call.args[1], env, writes, alarm_only=alarm_only)
         for argument in call.args:
             collect_boolean_writes(argument, env, writes, alarm_only=alarm_only)
@@ -135,7 +140,7 @@ def record_boolean_write(
         return
 
     entry = writes.setdefault(
-        target_ref.casefold(),
+        identifier_key(target_ref),
         AlarmBooleanWriteSummary(display=target_ref),
     )
     entry.values.add(bool_value)
@@ -146,13 +151,13 @@ def looks_like_alarm_reference(
     env: dict[str, Variable],
 ) -> bool:
     base_name = target_ref.split(".", 1)[0]
-    variable = env.get(base_name.casefold())
+    variable = env.get(identifier_key(base_name))
     if variable is None:
         return False
-    datatype_text = variable.datatype_text.casefold()
-    if datatype_text != "boolean":
+    datatype_text = identifier_key(variable.datatype_text)
+    if datatype_text != _BOOLEAN_TYPE_KEY:
         return False
-    return "alarm" in target_ref.casefold()
+    return _ALARM_TOKEN in identifier_key(target_ref)
 
 
 def as_bool_literal(expr: object) -> bool | None:

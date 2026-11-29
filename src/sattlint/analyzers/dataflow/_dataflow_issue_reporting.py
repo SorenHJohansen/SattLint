@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from ...resolution.scope import ScopeContext
+from ...utils.casefolding import identifier_key
 from ..shared._dedupe import remember_once
 from ._dataflow_common import PendingWrite, ResolvedRef, ScalarValue, StateMap
 
@@ -16,7 +17,7 @@ class DataflowIssueReportingMixin:
         module_path: list[str],
     ) -> None:
         site = self._site_str()
-        dedupe_key = (tuple(module_path), site, resolved.display_name.casefold())
+        dedupe_key = (tuple(module_path), site, identifier_key(resolved.display_name))
         if not remember_once(self._reported_conflicting_constants, dedupe_key):
             return
         self._add_issue(
@@ -45,7 +46,7 @@ class DataflowIssueReportingMixin:
         site = self._site_str()
         if pending.is_enter_reset and pending.sites == (site,):
             return
-        dedupe_key = (tuple(module_path), site, pending.display_name.casefold())
+        dedupe_key = (tuple(module_path), site, identifier_key(pending.display_name))
         if not remember_once(self._reported_dead_overwrite, dedupe_key):
             return
         self._add_issue(
@@ -66,7 +67,7 @@ class DataflowIssueReportingMixin:
         module_path: list[str],
     ) -> None:
         site = self._site_str()
-        dedupe_key = (tuple(module_path), site, resolved.display_name.casefold())
+        dedupe_key = (tuple(module_path), site, identifier_key(resolved.display_name))
         if not remember_once(self._reported_scan_cycle_stale_read, dedupe_key):
             return
         self._add_issue(
@@ -89,7 +90,7 @@ class DataflowIssueReportingMixin:
         module_path: list[str],
     ) -> None:
         site = self._site_str()
-        dedupe_key = (tuple(module_path), site, resolved.display_name.casefold())
+        dedupe_key = (tuple(module_path), site, identifier_key(resolved.display_name))
         if not remember_once(self._reported_scan_cycle_implicit_new, dedupe_key):
             return
         self._add_issue(

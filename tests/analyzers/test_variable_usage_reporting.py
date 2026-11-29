@@ -20,6 +20,7 @@ from sattline_parser.models.ast_model import (
 from sattlint.models.usage import AccessKind, VariableUsage
 from sattlint.reporting.variables_report import IssueKind
 from sattlint.resolution.common import ResolvedModulePath
+from sattlint.utils.casefolding import identifier_key
 from tests.helpers import variable_usage_reporting as reporting
 
 type AliasLink = tuple[Variable, Variable, str]
@@ -154,7 +155,9 @@ def test_report_datatype_usage_reports_read_write_and_no_field_level_accesses(mo
     idle_usage = VariableUsage()
     usage_by_id = {id(used_var): used_usage, id(idle_var): idle_usage}
 
-    analyzer = _FakeVariableAnalyzer(any_var_index={"dv": [used_var, idle_var]}, usage_by_id=usage_by_id)
+    analyzer = _FakeVariableAnalyzer(
+        any_var_index={identifier_key("Dv"): [used_var, idle_var]}, usage_by_id=usage_by_id
+    )
     _patch_analyzer(monkeypatch, analyzer)
 
     result = reporting.report_datatype_usage(_base_picture(), "Dv")
@@ -290,7 +293,7 @@ def test_debug_variable_usage_reports_field_and_whole_variable_details(monkeypat
     usage.field_reads["state"] = [["Root", "Unit"], ["Root", "Unit"], ["Root", "Area"]]
     usage.field_writes["state"] = [["Root", "Unit"], ["Root", "Unit"]]
 
-    analyzer = _FakeVariableAnalyzer(any_var_index={"dv": [variable]}, usage=usage)
+    analyzer = _FakeVariableAnalyzer(any_var_index={identifier_key("Dv"): [variable]}, usage=usage)
     _patch_analyzer(monkeypatch, analyzer)
 
     result = reporting.debug_variable_usage(_base_picture(), "Dv")
@@ -320,7 +323,9 @@ def test_report_datatype_usage_reports_missing_and_single_direction_accesses(
     write_usage.field_writes["write_leaf"] = [["Root", "Unit"], ["Root", "Unit"]]
     usage_by_id = {id(read_var): read_usage, id(write_var): write_usage}
 
-    populated_analyzer = _FakeVariableAnalyzer(any_var_index={"dv": [read_var, write_var]}, usage_by_id=usage_by_id)
+    populated_analyzer = _FakeVariableAnalyzer(
+        any_var_index={identifier_key("Dv"): [read_var, write_var]}, usage_by_id=usage_by_id
+    )
     _patch_analyzer(monkeypatch, populated_analyzer)
 
     result = reporting.report_datatype_usage(_base_picture(), "Dv")

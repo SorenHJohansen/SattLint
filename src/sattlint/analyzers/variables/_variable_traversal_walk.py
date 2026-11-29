@@ -237,9 +237,9 @@ def _walk_stmt_or_expr(  # noqa: PLR0915
                 context.parent_context is not None
                 and bool(context.moduleparameter_keys)
                 and target_base is not None
-                and target_base.casefold() in context.moduleparameter_keys
+                and target_base in context.moduleparameter_keys
                 and value_base is not None
-                and value_base.casefold() == target_base.casefold()
+                and value_base == target_base
             )
             if not is_param_self_assignment:
                 self._mark_ref_access(full_name, context, path, AccessKind.WRITE, is_ui_read=is_ui_read)

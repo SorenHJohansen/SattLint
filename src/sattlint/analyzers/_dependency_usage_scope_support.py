@@ -18,7 +18,7 @@ from sattlint.parser_api import (
 from ..resolution.common import resolve_moduletype_def_strict, varname_base
 from ..resolution.context_builder import build_frame_scope
 from ..resolution.scope import ScopeContext
-from ..utils.casefolding import casefold_key
+from ..utils.casefolding import identifier_key
 from .shared.variable_utils import matches_root_origin
 
 
@@ -104,7 +104,7 @@ class DependencyUsageScopeSupportMixin:
         current_file: str | None = None,
     ) -> ScopeContext:
         context = ScopeContext(
-            env={casefold_key(variable.name): variable for variable in variables},
+            env={identifier_key(variable.name): variable for variable in variables},
             param_mappings=param_mappings,
             module_path=module_path.copy(),
             display_module_path=module_path.copy(),
@@ -113,7 +113,7 @@ class DependencyUsageScopeSupportMixin:
             parent_context=parent_context,
         )
         self._moduleparameter_keys_by_context[id(context)] = {
-            casefold_key(variable.name) for variable in (moduleparameters or [])
+            identifier_key(variable.name) for variable in (moduleparameters or [])
         }
         return context
 
@@ -136,7 +136,7 @@ class DependencyUsageScopeSupportMixin:
             source_var, field_prefix, decl_path, decl_display_path = parent_context.resolve_variable(full_source)
             if source_var is None:
                 continue
-            resolved[target_name.casefold()] = (
+            resolved[identifier_key(target_name)] = (
                 source_var,
                 field_prefix,
                 decl_path,

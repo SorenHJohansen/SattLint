@@ -19,6 +19,7 @@ from sattlint.parser_api import (
 )
 
 from ...resolution.paths import CanonicalPath
+from ...utils.casefolding import identifier_key
 from ..framework import Issue
 from ..shared.module_code_walk import iter_modulecodes
 from ..shared.target_origin import TargetOriginFilter
@@ -226,8 +227,8 @@ def _normalize_guard_signature(expr: object) -> object:
         state_access = getattr(expr, "state", None)
         if full_name:
             if isinstance(state_access, str) and state_access:
-                return ("var", full_name.casefold(), state_access.casefold())
-            return ("var", full_name.casefold())
+                return ("var", identifier_key(full_name), state_access.casefold())
+            return ("var", identifier_key(full_name))
         return ("text", _expr_text(cast(object, expr)).casefold())
 
     if isinstance(expr, NotOp):

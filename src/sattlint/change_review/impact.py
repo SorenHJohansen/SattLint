@@ -19,6 +19,7 @@ come from the existing semantic code model — no text searches.
 from __future__ import annotations
 
 from ..core._semantic_snapshot import SymbolDefinition
+from ..utils.casefolding import identifier_key
 from ._code_model import BlockModel
 from .facts import (
     PRIORITY_CALLEE,
@@ -45,7 +46,7 @@ def _block_symbol(block: BlockModel) -> str:
 
 def _key_to_definition(snapshot: VersionSnapshot) -> dict[tuple[str, ...], SymbolDefinition]:
     return {
-        tuple(segment.casefold() for segment in definition.canonical_path.split(".")): definition
+        tuple(identifier_key(segment) for segment in definition.canonical_path.split(".")): definition
         for definition in snapshot.snapshot.definitions
     }
 
@@ -79,7 +80,7 @@ def _dedupe_facts(facts: list[SymbolFact]) -> tuple[SymbolFact, ...]:
     seen: set[str] = set()
     unique: list[SymbolFact] = []
     for fact in facts:
-        key = fact.symbol.casefold()
+        key = identifier_key(fact.symbol)
         if key in seen:
             continue
         seen.add(key)
@@ -91,7 +92,7 @@ def _dedupe_blocks(blocks: list[BlockContext]) -> tuple[BlockContext, ...]:
     seen: set[tuple[tuple[str, ...], str, str]] = set()
     unique: list[BlockContext] = []
     for block in blocks:
-        key = (tuple(segment.casefold() for segment in block.module_path), block.kind, block.name.casefold())
+        key = (tuple(identifier_key(segment) for segment in block.module_path), block.kind, identifier_key(block.name))
         if key in seen:
             continue
         seen.add(key)
@@ -130,7 +131,7 @@ class _RelevanceBuilder:
         return definition.canonical_path if definition is not None else ".".join(key)
 
     def _register_variable(self, fact: SymbolFact) -> None:
-        key = fact.symbol.casefold()
+        key = identifier_key(fact.symbol)
         existing = self._variable_registry.get(key)
         if existing is None:
             self._variable_registry[key] = fact
@@ -298,7 +299,7 @@ class _RelevanceBuilder:
                 continue
             for key in (*block_model.reads_keys, *block_model.writes_keys):
                 symbol = self._symbol_for_key(key)
-                if symbol.casefold() in self._variable_registry:
+                if identifier_key(symbol) in self._variable_registry:
                     continue
                 self._register_variable(
                     self._fact_for_key(
@@ -334,14 +335,14 @@ class _RelevanceBuilder:
             self._block_registry.values(),
             key=lambda block: (
                 0 if block.role == "changed" else 1,
-                ".".join(block.module_path).casefold(),
+                identifier_key(".".join(block.module_path)),
                 block.kind,
-                block.name.casefold(),
+                identifier_key(block.name),
             ),
         )
         relevant_variables = sorted(
             self._variable_registry.values(),
-            key=lambda fact: (-fact.priority, fact.symbol.casefold()),
+            key=lambda fact: (-fact.priority, identifier_key(fact.symbol)),
         )
         return RelevanceResult(
             change_contexts=tuple(change_contexts),

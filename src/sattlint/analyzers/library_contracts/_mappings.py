@@ -16,7 +16,7 @@ from sattlint.parser_api import (
 
 from ...models.project_graph import ProjectGraph
 from ...resolution.common import resolve_moduletype_def_strict, varname_base, varname_full
-from ...utils.casefolding import casefold_key
+from ...utils.casefolding import identifier_key
 
 type ParameterValueKind = Literal["literal", "reference", "default", "unknown"]
 
@@ -26,8 +26,8 @@ class ParameterValue:
     """One resolved module parameter value.
 
     ``value`` is normalized for comparison: a stripped, casefolded string for a
-    literal or a default, the casefolded dotted reference for a variable, and
-    ``None`` when nothing is configured. ``display`` keeps the spelling a
+    literal or a default, the language identity key for a variable reference,
+    and ``None`` when nothing is configured. ``display`` keeps the spelling a
     finding should show.
     """
 
@@ -58,10 +58,10 @@ class ContractResolver:
         self._unavailable_libraries = set(unavailable_libraries or ())
         self._moduletype_index: dict[str, list[ModuleTypeDef]] = {}
         for moduletype in base_picture.moduletype_defs or ():
-            self._moduletype_index.setdefault(casefold_key(moduletype.name), []).append(moduletype)
+            self._moduletype_index.setdefault(identifier_key(moduletype.name), []).append(moduletype)
         if graph is not None:
             for moduletype in graph.moduletype_defs.values():
-                self._moduletype_index.setdefault(casefold_key(moduletype.name), []).append(moduletype)
+                self._moduletype_index.setdefault(identifier_key(moduletype.name), []).append(moduletype)
         self._library_dependencies = graph.library_dependencies if graph is not None else None
         self._source_dependencies = graph.source_dependencies if graph is not None else None
 
@@ -107,7 +107,7 @@ def _find_mapping(
     mappings: list[ParameterMapping] | None,
     parameter_name: str,
 ) -> ParameterMapping | None:
-    wanted = casefold_key(parameter_name)
+    wanted = identifier_key(parameter_name)
     for mapping in mappings or ():
         target_name = varname_base(mapping.target)
         if target_name is not None and target_name == wanted:
@@ -128,16 +128,16 @@ def _mapping_value(mapping: ParameterMapping) -> ParameterValue:
     full_reference = varname_full(mapping.source)
     if not full_reference:
         return ParameterValue(kind="unknown", display="unmapped variable reference")
-    normalized = casefold_key(full_reference.strip())
+    normalized = identifier_key(full_reference.strip())
     if mapping.is_source_global:
         return ParameterValue(kind="reference", value=normalized, display=f"GLOBAL {full_reference}")
     return ParameterValue(kind="reference", value=normalized, display=full_reference)
 
 
 def _find_variable(variables: list[Variable] | None, wanted_name: str) -> Variable | None:
-    wanted = casefold_key(wanted_name)
+    wanted = identifier_key(wanted_name)
     for variable in variables or ():
-        if casefold_key(variable.name) == wanted:
+        if identifier_key(variable.name) == wanted:
             return variable
     return None
 

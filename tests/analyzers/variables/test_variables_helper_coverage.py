@@ -12,6 +12,7 @@ from sattline_parser.models.ast_model import (
     Variable,
 )
 
+from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers import variables as variables_module
 from sattlint.analyzers.shared import variable_utils as variable_utils_module
 from sattlint.analyzers.variables import IssueKind, VariablesAnalyzer
@@ -604,8 +605,10 @@ def test_variable_issue_collection_and_variables_cover_remaining_branches(monkey
         visible_kinds=frozenset({IssueKind.UNUSED}),
         include_empty_sections=True,
     )
-    assert variables_execution_impl._mapping_target_name(_ns(target="Demo.Field")) == "demo"
-    assert variables_execution_impl._mapping_target_name(_ns(target=VarRef(name="Demo.Field"))) == "demo"
+    assert variables_execution_impl._mapping_target_name(_ns(target="Demo.Field")) == identifier_key("Demo")
+    assert variables_execution_impl._mapping_target_name(_ns(target=VarRef(name="Demo.Field"))) == identifier_key(
+        "Demo"
+    )
     assert variables_execution_impl._mapping_target_name(_ns(target={})) is None
     assert variables_access_impl._site_str(_ns(site_stack=[])) == ""
     assert variables_access_impl._site_str(_ns(site_stack=["A", "B"])) == "A > B"

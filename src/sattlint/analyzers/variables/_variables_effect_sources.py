@@ -8,9 +8,13 @@ from sattlint.parser_api import FuncCall, VarRef, walk
 from sattlint.resolution.scope import ScopeContext
 
 from ...core.call_signatures import resolve_call_signature
+from ...utils.casefolding import identifier_key
 
 EffectKey = tuple[str, ...]
 ResolveEffectKey = Callable[[str, ScopeContext], EffectKey | None]
+
+_VARIABLE_COPY_BUILTINS = frozenset({identifier_key("copyvariable"), identifier_key("copyvarnosort")})
+_INIT_VARIABLE_BUILTIN = identifier_key("initvariable")
 
 
 def _var_name_from_mapping(node: object) -> str | None:
@@ -39,15 +43,15 @@ def collect_function_input_effect_keys(
             )
         return input_sources
 
-    fn_key = fn_name.casefold()
-    if fn_key in {"copyvariable", "copyvarnosort"}:
+    fn_key = identifier_key(fn_name)
+    if fn_key in _VARIABLE_COPY_BUILTINS:
         full_ref = _var_name_from_mapping(args[0]) if args else None
         if full_ref is not None:
             key = resolve_effect_key(full_ref, context)
             return {key} if key is not None else set()
         return set()
 
-    if fn_key == "initvariable":
+    if fn_key == _INIT_VARIABLE_BUILTIN:
         full_ref = _var_name_from_mapping(args[1]) if len(args) >= 2 else None
         if full_ref is not None:
             key = resolve_effect_key(full_ref, context)

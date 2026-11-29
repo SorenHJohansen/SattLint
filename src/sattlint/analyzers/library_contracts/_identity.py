@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 from sattlint.parser_api import BasePicture, FrameModule, ModuleTypeDef, ModuleTypeInstance, SingleModule
 
-from ...utils.casefolding import casefold_key
+from ...utils.casefolding import identifier_key
 from ..framework import Issue
 from ..shared._walk_utils import walk_nested_modules_with_state
 from ._mappings import ContractResolver
@@ -14,7 +14,8 @@ from ._mappings import ContractResolver
 #: PBIOLib hardware modules that document their ``Name`` parameter as the
 #: module instance name. The rack lookup uses that name.
 _PBIOLIB_IO_MODULE_TYPES: frozenset[str] = frozenset(
-    {
+    identifier_key(name)
+    for name in {
         "dim16",
         "dom08",
         "dom08_blind",
@@ -24,7 +25,7 @@ _PBIOLIB_IO_MODULE_TYPES: frozenset[str] = frozenset(
         "aim16",
     }
 )
-_DISPHEADER_MODULETYPE = "dispheader"
+_DISPHEADER_MODULETYPE = identifier_key("dispheader")
 #: Only recipe headers carry a usage; an empty value is valid for the rest.
 _DISPHEADER_USAGE_VALUES: frozenset[str] = frozenset({"", "control", "master"})
 
@@ -80,7 +81,7 @@ class LibraryContractIdentityChecker:
         module_path: list[str],
         current_library: str | None,
     ) -> None:
-        type_key = casefold_key(instance.moduletype_name)
+        type_key = identifier_key(instance.moduletype_name)
         checks_io_name = type_key in _PBIOLIB_IO_MODULE_TYPES
         checks_dispheader = type_key == _DISPHEADER_MODULETYPE
         if not checks_io_name and not checks_dispheader:
@@ -105,7 +106,7 @@ class LibraryContractIdentityChecker:
         if not value.is_literal:
             return
         instance_name = instance.header.name
-        if value.value == casefold_key(instance_name):
+        if value.value is not None and identifier_key(value.value) == identifier_key(instance_name):
             return
         self._issues.append(
             Issue(

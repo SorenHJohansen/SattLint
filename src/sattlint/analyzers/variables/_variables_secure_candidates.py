@@ -14,6 +14,7 @@ from sattlint.parser_api import ScalarDatatype, Variable
 
 from ...models._variable_issues import DECLARATION_ROLE_LOCAL_VARIABLE, SecureCandidateIssue
 from ...resolution.scope import ScopeContext
+from ...utils.casefolding import identifier_equal, identifier_key
 
 _SECURE_CANDIDATE_DATATYPES: frozenset[ScalarDatatype] = frozenset(
     {ScalarDatatype.REAL, ScalarDatatype.INTEGER, ScalarDatatype.BOOLEAN}
@@ -93,7 +94,7 @@ class SecureCandidateFacts:
             issues,
             key=lambda issue: (
                 issue.module_path,
-                issue.variable.name.casefold(),
+                identifier_key(issue.variable.name),
                 issue.site,
             ),
         )
@@ -135,10 +136,10 @@ def _is_candidate_declaration(
     declaring_context = contexts_by_module_path.get(decl_key)
     if declaring_context is None:
         return False
-    if variable.name.casefold() in declaring_context.moduleparameter_keys:
+    if identifier_key(variable.name) in declaring_context.moduleparameter_keys:
         return False
     library = declaring_context.current_library
-    return not (root_library and library and library.casefold() != root_library.casefold())
+    return not (root_library and library and not identifier_equal(library, root_library))
 
 
 __all__ = ["SecureCandidateFacts"]

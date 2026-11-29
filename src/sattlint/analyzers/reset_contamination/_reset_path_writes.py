@@ -7,6 +7,7 @@ from typing import Any
 from sattlint.parser_api import Variable, VarRef
 
 from ...core.call_signatures import resolve_call_signature
+from ...utils.casefolding import identifier_key
 from ._reset_path_state import WriteKey, WriteMap
 
 
@@ -56,11 +57,11 @@ def _record_write(target: Any, env: dict[str, Variable], out: WriteMap) -> None:
     base, field_path = _split_var_ref(full_ref)
     if not base:
         return
-    var = env.get(base.casefold())
+    var = env.get(identifier_key(base))
     if var is None:
         return
     field_path = field_path or ""
-    out[(var.name.casefold(), field_path.casefold())] = (var, field_path)
+    out[(identifier_key(var.name), identifier_key(field_path))] = (var, field_path)
 
 
 def _record_function_call_writes(

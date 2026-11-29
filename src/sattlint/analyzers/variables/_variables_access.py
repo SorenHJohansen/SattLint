@@ -13,7 +13,7 @@ from ...resolution import AccessKind, AmbiguousRecordError, CanonicalPath, resol
 from ...resolution.common import varname_full
 from ...resolution.scope import ScopeContext, find_nearest_declaration
 from ...resolution.type_graph import LeafExpansionIssue, LeafExpansionPolicy
-from ...utils.casefolding import is_anytype_name
+from ...utils.casefolding import identifier_key, is_anytype_name
 from ..shared.variable_utils import matches_root_origin
 
 if TYPE_CHECKING:
@@ -82,7 +82,7 @@ def _mark_ref_access(
     *,
     is_ui_read: bool = False,
 ) -> None:
-    base = full_ref.split(".", 1)[0].casefold()
+    base = identifier_key(full_ref.split(".", 1)[0])
     local_field_path = full_ref.split(".", 1)[1] if "." in full_ref else ""
     declaration = find_nearest_declaration(context, base)
     variable, field_path, decl_module_path, decl_display = context.resolve_variable(full_ref)
@@ -296,7 +296,7 @@ def _strict_datatype_at_field_prefix(
             )
             return current
 
-        if current.casefold() in self.opaque_builtin_types:
+        if identifier_key(str(current)) in self.opaque_builtin_types:
             return current
 
         ambiguity: list[AmbiguousRecordError] = []
@@ -334,7 +334,7 @@ def _strict_datatype_at_field_prefix(
                 f"uses unknown record datatype {str(current)!r}."
             )
 
-        field_def = record_type.fields_by_key.get(segment.casefold())
+        field_def = record_type.fields_by_key.get(identifier_key(segment))
         if field_def is None:
             available = sorted({field.name for field in record_type.fields_by_key.values()})
             close = difflib.get_close_matches(segment, available, n=5, cutoff=0.6)
@@ -407,7 +407,7 @@ def _iter_leaf_field_paths_strict(
         )
 
     def _is_opaque(type_name: str) -> bool:
-        return type_name.casefold() in self.opaque_builtin_types or is_anytype_name(type_name)
+        return identifier_key(type_name) in self.opaque_builtin_types or is_anytype_name(type_name)
 
     return list(
         self.type_graph.expand_leaf_paths(
@@ -480,7 +480,7 @@ def _mark_record_wide_builtin_access(
 def _lookup_global_variable(self: VariablesAnalyzer, base_name: str | None) -> Variable | None:
     if not base_name:
         return None
-    normalized = base_name.casefold()
+    normalized = identifier_key(base_name)
     variable = self.root_env.get(normalized)
     if variable:
         return variable
@@ -511,10 +511,10 @@ def _extract_field_path(self: VariablesAnalyzer, var_ref: object) -> tuple[str |
     if not full_name:
         return None, None
     if "." not in full_name:
-        return full_name.casefold(), None
+        return identifier_key(full_name), None
 
     base, field_path = full_name.split(".", 1)
-    return base.casefold(), field_path
+    return identifier_key(base), field_path
 
 
 class VariablesAccessMixin:

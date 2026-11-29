@@ -19,6 +19,7 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import Assignment, BoolOp, IfStmt, NotOp
 
+from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.reset_contamination import ResetContaminationAnalyzer
 from sattlint.analyzers.reset_contamination._reset_latching import (
     BooleanPathState,
@@ -238,7 +239,7 @@ def test_reset_contamination_helpers_collect_refs_and_reset_old_vars_from_nested
     refs = ResetContaminationAnalyzer._collect_var_refs(modulecode)
     reset_old_vars = ResetContaminationAnalyzer._collect_reset_old_vars(modulecode, "opseq.reset")
 
-    assert "opseq.reset" in refs
+    assert identifier_key("opseq.reset") in refs
     assert reset_old_vars == {
         "AltResetOld",
         "EqResetOld",
@@ -250,8 +251,8 @@ def test_reset_contamination_helpers_collect_refs_and_reset_old_vars_from_nested
 
 
 def test_reset_contamination_helpers_classify_conditions_and_infer_alternatives():
-    reset_ref_cf = "opseq.reset"
-    reset_old_vars_cf = {"opseqresetold"}
+    reset_ref_cf = identifier_key("opseq.reset")
+    reset_old_vars_cf = {identifier_key("opseqresetold")}
 
     run_flags = classify_reset_condition(
         NotOp(operand=_varref("OpSeq.Reset")),
@@ -334,7 +335,7 @@ def test_reset_contamination_helpers_classify_conditions_and_infer_alternatives(
 
 
 def test_reset_contamination_helpers_classify_compound_guards_conservatively():
-    reset_ref_cf = "opseq.reset"
+    reset_ref_cf = identifier_key("opseq.reset")
     reset_old_vars_cf: set[str] = set()
 
     and_flags = classify_reset_condition(
@@ -367,11 +368,11 @@ def test_reset_contamination_helpers_merge_parallel_paths_and_record_writes():
     status = Variable(name="Status", datatype=ScalarDatatype.INTEGER)
     flag = Variable(name="Flag", datatype=ScalarDatatype.BOOLEAN)
     env = {
-        "counter": counter,
-        "source": source,
-        "destination": destination,
-        "status": status,
-        "flag": flag,
+        identifier_key("COUNTER"): counter,
+        identifier_key("SOURCE"): source,
+        identifier_key("DESTINATION"): destination,
+        identifier_key("STATUS"): status,
+        identifier_key("FLAG"): flag,
     }
 
     run_state = PathState(reset_state="run")
@@ -391,12 +392,12 @@ def test_reset_contamination_helpers_merge_parallel_paths_and_record_writes():
     assert len(merged) == 1
     assert merged[0].reset_state == "run"
     assert set(merged[0].run_writes) == {
-        ("counter", "member"),
-        ("destination", ""),
-        ("status", ""),
+        ("COUNTER", "MEMBER"),
+        ("DESTINATION", ""),
+        ("STATUS", ""),
     }
     assert merge_parallel_branch_results([[run_state], [reset_state]]) == []
-    assert path_covers_write(reset_state.reset_writes, ("counter", "member")) is True
+    assert path_covers_write(reset_state.reset_writes, ("COUNTER", "MEMBER")) is True
 
     boolean_state = BooleanPathState()
     record_boolean_assignment(_varref("Flag"), True, env, boolean_state)
@@ -413,5 +414,5 @@ def test_reset_contamination_helpers_merge_parallel_paths_and_record_writes():
         boolean_state,
     )
 
-    assert set(boolean_state.true_writes) == {("flag", "member")}
-    assert set(boolean_state.false_writes) == {("flag", "")}
+    assert set(boolean_state.true_writes) == {("FLAG", "MEMBER")}
+    assert set(boolean_state.false_writes) == {("FLAG", "")}

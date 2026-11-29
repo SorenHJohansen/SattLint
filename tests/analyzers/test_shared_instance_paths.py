@@ -2,6 +2,7 @@ from pathlib import Path
 
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader, ModuleTypeDef, ModuleTypeInstance
 
+from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.framework import Issue
 from sattlint.analyzers.shared.instance_paths import (
     collect_instance_paths,
@@ -21,13 +22,13 @@ def _instance(name: str, moduletype_name: str) -> ModuleTypeInstance:
 def test_instance_paths_find_root_origin_invocation() -> None:
     bp = BasePicture(header=_header("Root"), submodules=[_instance("InstA", "MyType")])
 
-    assert collect_instance_paths(bp) == {"mytype": [["Root", "InstA"]]}
+    assert collect_instance_paths(bp) == {identifier_key("MyType"): [["Root", "InstA"]]}
 
 
 def test_instance_paths_are_case_insensitive() -> None:
     bp = BasePicture(header=_header("Root"), submodules=[_instance("InstA", "mYtYpE")])
 
-    assert collect_instance_paths(bp) == {"mytype": [["Root", "InstA"]]}
+    assert collect_instance_paths(bp) == {identifier_key("MyType"): [["Root", "InstA"]]}
 
 
 def test_rewrite_typedef_path_uses_first_invocation() -> None:

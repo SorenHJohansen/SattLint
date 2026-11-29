@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from sattlint.parser_api import BoolOp, NotOp, VarRef
 
+from ...utils.casefolding import identifier_key
 from ._reset_path_state import PathState as _PathState
 
 
@@ -27,7 +28,7 @@ class ResetConditionFlags:
 
 def _varref_casefold(node: object) -> str | None:
     if isinstance(node, VarRef) and node.name:
-        return node.name.casefold()
+        return identifier_key(node.name)
     return None
 
 

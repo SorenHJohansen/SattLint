@@ -22,6 +22,7 @@ from sattline_parser.models.ast_model import (
 )
 
 from sattlint.analyzers import icf as icf_module
+from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.icf import _icf_datatype_resolution as icf_datatype_module
 from sattlint.analyzers.icf._icf_file_io import IcfFileTooLargeError
 from sattlint.config.analysis import DEFAULT_ICF_BYTE_LIMIT
@@ -196,11 +197,11 @@ def test_icf_helper_resolve_unit_type_and_signature_diff(monkeypatch: pytest.Mon
     monkeypatch.setattr(icf_module, "resolve_module_by_strict_path", _resolve_module)
 
     assert icf_module._resolve_unit_type_label(base_picture, "Unit221A", [_entry("K", "Program:Unit221A.T.K")]) == (
-        "moduletype:tanktype",
+        f"moduletype:{identifier_key('TankType')}",
         "TankType",
     )
     assert icf_module._resolve_unit_type_label(base_picture, "Unit221B", [_entry("K", "Program:Unit221B.T.K")]) == (
-        "family:unit221",
+        f"family:{identifier_key('Unit221')}",
         "family Unit221",
     )
 
@@ -505,7 +506,7 @@ def test_icf_helper_additional_summary_and_parse_branches(tmp_path: Path, monkey
         "Unit221A",
         [_entry("K", "Program:Unit221A.T.K")],
     )
-    assert fallback == ("family:unit221", "family Unit221")
+    assert fallback == (f"family:{identifier_key('Unit221')}", "family Unit221")
 
 
 def test_icf_helper_field_path_ambiguity_and_canonical_leaf_edges():

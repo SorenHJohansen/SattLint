@@ -22,7 +22,7 @@ from ...reporting.variables_report import IssueKind
 from ...resolution import AmbiguousRecordError
 from ...resolution.common import resolve_moduletype_def_strict, varname_base, varname_full
 from ...resolution.scope import ScopeContext
-from ...utils.casefolding import casefold_key
+from ...utils.casefolding import identifier_key
 from ..shared._walk_utils import iter_nested_modules
 from ..shared.variable_utils import mapping_target_name
 
@@ -53,8 +53,8 @@ class TypedefUsageKey:
 
 def typedef_usage_key(moduletype: ModuleTypeDef) -> TypedefUsageKey:
     return TypedefUsageKey(
-        library=(moduletype.origin_lib or "").casefold(),
-        name=moduletype.name.casefold(),
+        library=identifier_key(moduletype.origin_lib or ""),
+        name=identifier_key(moduletype.name),
     )
 
 
@@ -97,9 +97,9 @@ def _collect_module_vars(
         if not isinstance(module, SingleModule):
             continue
         for variable in module.moduleparameters or []:
-            index.setdefault(casefold_key(variable.name), []).append(variable)
+            index.setdefault(identifier_key(variable.name), []).append(variable)
         for variable in module.localvariables or []:
-            index.setdefault(casefold_key(variable.name), []).append(variable)
+            index.setdefault(identifier_key(variable.name), []).append(variable)
 
 
 def _mapping_source_ref(mapping: ParameterMapping) -> object:
@@ -123,7 +123,7 @@ def _check_param_mappings_for_single(
     if not _should_collect_any_issue_kinds(self, _PARAM_MAPPING_CHECK_ISSUE_KINDS):
         return
 
-    params_by_name = {casefold_key(v.name): v for v in (mod.moduleparameters or [])}
+    params_by_name = {identifier_key(v.name): v for v in (mod.moduleparameters or [])}
     for pm in mod.parametermappings or []:
         tgt_name = mapping_target_name(pm)
         tgt_var = params_by_name.get(tgt_name) if tgt_name else None
@@ -157,7 +157,7 @@ def _check_param_mappings_for_type_instance(
         )
     except ValueError:
         return
-    params_by_name = {casefold_key(v.name): v for v in (mt.moduleparameters or [])}
+    params_by_name = {identifier_key(v.name): v for v in (mt.moduleparameters or [])}
     for pm in inst.parametermappings or []:
         tgt_name = mapping_target_name(pm)
         tgt_var = params_by_name.get(tgt_name) if tgt_name else None
@@ -246,7 +246,7 @@ def _source_issue_metadata(
 
     source_role: str | None = None
     if declaring_context is not None:
-        source_key = casefold_key(effective_var.name)
+        source_key = identifier_key(effective_var.name)
         source_role = "moduleparameter" if source_key in declaring_context.moduleparameter_keys else "localvariable"
 
     issue_var = _issue_variable(effective_var, field_prefix)
@@ -274,7 +274,7 @@ def _validation_source_metadata(
         return ValidationSourceMetadata(source_var, root_module_path)
 
     base_name = varname_base(full_source_name)
-    if base_name and base_name.casefold() in source_context.env:
+    if base_name and identifier_key(base_name) in source_context.env:
         return ValidationSourceMetadata(source_var, list(source_context.module_path))
 
     root_var = self.root_env.get(base_name) if base_name is not None else None
@@ -409,15 +409,15 @@ def _index_all_variables(self: VariablesAnalyzer) -> None:
     index = self.any_var_index
 
     for variable in self.bp.localvariables or []:
-        index.setdefault(casefold_key(variable.name), []).append(variable)
+        index.setdefault(identifier_key(variable.name), []).append(variable)
 
     _collect_module_vars(self.bp.submodules or [], index)
 
     for moduletype in self.bp.moduletype_defs or []:
         for variable in moduletype.moduleparameters or []:
-            index.setdefault(casefold_key(variable.name), []).append(variable)
+            index.setdefault(identifier_key(variable.name), []).append(variable)
         for variable in moduletype.localvariables or []:
-            index.setdefault(casefold_key(variable.name), []).append(variable)
+            index.setdefault(identifier_key(variable.name), []).append(variable)
 
 
 class VariablesContractsMixin:

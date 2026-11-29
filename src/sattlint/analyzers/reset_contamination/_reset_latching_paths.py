@@ -19,7 +19,11 @@ from sattlint.parser_api import (
     VarRef,
 )
 
+from ...utils.casefolding import identifier_key
 from ._reset_path_state import WriteKey, WriteMap
+
+_SET_BOOLEAN_VALUE = identifier_key("setbooleanvalue")
+_BOOLEAN_TYPE_KEY = identifier_key("boolean")
 
 
 def _new_boolean_write_map() -> dict[WriteKey, tuple[Variable, str]]:
@@ -181,7 +185,7 @@ _LATCH_FRONTIER_LIMIT = 64
 def _boolean_write_fingerprint(
     bucket: dict[WriteKey, tuple[Variable, str]],
 ) -> tuple[tuple[WriteKey, str, str], ...]:
-    return tuple(sorted((key, entry[0].name.casefold(), entry[1]) for key, entry in bucket.items()))
+    return tuple(sorted((key, identifier_key(entry[0].name), entry[1]) for key, entry in bucket.items()))
 
 
 def _boolean_state_fingerprint(
@@ -288,7 +292,7 @@ def record_boolean_function_call(
     env: dict[str, Variable],
     state: BooleanPathState,
 ) -> None:
-    if function_name.casefold() != "setbooleanvalue" or len(args) < 2:
+    if identifier_key(function_name) != _SET_BOOLEAN_VALUE or len(args) < 2:
         return
     bool_value = literal_boolean(args[1])
     if bool_value is None:
@@ -315,12 +319,12 @@ def boolean_write_key(target: Any, env: dict[str, Variable]) -> WriteKey | None:
     base, field_path = split_var_ref(full_ref)
     if not base:
         return None
-    variable = env.get(base.casefold())
+    variable = env.get(identifier_key(base))
     if variable is None:
         return None
-    if not field_path and variable.datatype_text.casefold() != "boolean":
+    if not field_path and identifier_key(variable.datatype_text) != _BOOLEAN_TYPE_KEY:
         return None
-    return (variable.name.casefold(), field_path.casefold())
+    return (identifier_key(variable.name), identifier_key(field_path))
 
 
 def record_boolean_write(target: Any, env: dict[str, Variable], out: WriteMap) -> WriteKey | None:
@@ -329,7 +333,7 @@ def record_boolean_write(target: Any, env: dict[str, Variable], out: WriteMap) -
         return None
     full_ref = cast(VarRef, target).name
     base, field_path = split_var_ref(full_ref)
-    variable = env.get(base.casefold())
+    variable = env.get(identifier_key(base))
     if variable is None:
         return None
     out[key] = (variable, field_path)

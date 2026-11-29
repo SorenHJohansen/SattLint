@@ -9,6 +9,8 @@ from typing import Any
 
 from sattlint.parser_api import Variable
 
+from ...utils.casefolding import identifier_key
+
 WriteKey = tuple[str, str]
 WriteEntry = tuple[Variable, str]
 WriteMap = dict[WriteKey, WriteEntry]
@@ -81,7 +83,7 @@ def _write_map_fingerprint(bucket: WriteMap) -> tuple[tuple[WriteKey, str, str],
         sorted(
             (
                 key,
-                entry[0].name.casefold(),
+                identifier_key(entry[0].name),
                 entry[1],
             )
             for key, entry in bucket.items()

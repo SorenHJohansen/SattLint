@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.shared._dependency_usage_facts import collect_statement_facts
 from sattlint.analyzers.shared.statement_sites import BlockKind
 from sattlint.parser_api import (
@@ -57,13 +58,13 @@ def test_output_argument_inside_expression_is_a_write_not_a_read() -> None:
 
     facts = collect_statement_facts(bp)
 
-    assignment = next(fact for fact in facts if any(write.key[-1] == "value" for write in fact.writes))
+    assignment = next(fact for fact in facts if any(write.key[-1] == identifier_key("value") for write in fact.writes))
     read_names = {read.key[-1] for read in assignment.reads}
     write_names = {write.key[-1] for write in assignment.writes}
 
-    assert "status" in write_names
-    assert "status" not in read_names
-    assert "text" in read_names
+    assert identifier_key("status") in write_names
+    assert identifier_key("status") not in read_names
+    assert identifier_key("text") in read_names
 
 
 def _header(name: str) -> ModuleHeader:

@@ -17,6 +17,7 @@ from enum import StrEnum
 from typing import cast
 
 from ..core._semantic_snapshot import SymbolDefinition
+from ..utils.casefolding import identifier_key
 from ._ast_normalize import normalize_ast_value, statement_shape
 from ._code_model import ConnectionModel, ModuleModel, StatementModel
 from .facts import ChangeSemanticContext
@@ -74,17 +75,17 @@ class ChangeChange:
 
 
 def _canonical_key(path: str) -> tuple[str, ...]:
-    return tuple(segment.casefold() for segment in path.split("."))
+    return tuple(identifier_key(segment) for segment in path.split("."))
 
 
 def _canonical_module_path(path: tuple[str, ...]) -> tuple[str, ...]:
     """Module paths compare case-insensitively, like every SattLine identifier."""
-    return tuple(segment.casefold() for segment in path)
+    return tuple(identifier_key(segment) for segment in path)
 
 
 def _canonical_statement_key(key: tuple[str | int, ...]) -> tuple[str | int, ...]:
     """Statement keys embed names (sequence, equation, step); fold those too."""
-    return tuple(segment.casefold() if isinstance(segment, str) else segment for segment in key)
+    return tuple(identifier_key(segment) if isinstance(segment, str) else segment for segment in key)
 
 
 def _module_symbol(module_path: tuple[str, ...]) -> str:
@@ -175,11 +176,11 @@ def _declaration_signature(definition: SymbolDefinition) -> tuple[object, ...]:
     The initializer is kept verbatim: string literals are case-sensitive data.
     """
     return (
-        definition.kind.casefold(),
-        definition.datatype.casefold() if definition.datatype is not None else None,
-        definition.field_path.casefold() if definition.field_path is not None else None,
+        identifier_key(definition.kind),
+        identifier_key(definition.datatype) if definition.datatype is not None else None,
+        identifier_key(definition.field_path) if definition.field_path is not None else None,
         definition.initializer,
-        tuple(modifier.casefold() for modifier in definition.modifiers),
+        tuple(identifier_key(modifier) for modifier in definition.modifiers),
     )
 
 
@@ -296,7 +297,7 @@ def _step_names(module: ModuleModel) -> dict[tuple[str, str], tuple[str, str]]:
     """
     steps: dict[tuple[str, str], tuple[str, str]] = {}
     for sequence_name, step_name in module.sequence_steps:
-        steps[(sequence_name.casefold(), step_name.casefold())] = (sequence_name, step_name)
+        steps[(identifier_key(sequence_name), identifier_key(step_name))] = (sequence_name, step_name)
     return steps
 
 
@@ -342,12 +343,12 @@ def _statement_identity(statement: StatementModel) -> tuple[str, object]:
     if kind == "assignment" and len(shape) >= 2:
         target = _as_tuple(shape[1])
         if target is not None and len(target) >= 2 and target[0] == "varref":
-            return ("assignment", str(target[1]).casefold())
+            return ("assignment", identifier_key(str(target[1])))
         return ("assignment-shape", shape[1])
     if kind == "callstmt" and len(shape) >= 2:
         call = _as_tuple(shape[1])
         if call is not None and len(call) >= 2 and call[0] == "call":
-            return ("call", str(call[1]).casefold())
+            return ("call", identifier_key(str(call[1])))
     if kind == "if":
         return ("if", "if")
     if kind == "dc" and len(shape) >= 3:
@@ -636,9 +637,9 @@ def _connection_text(connection: ConnectionModel) -> str:
 
 def _connection_signature(connection: ConnectionModel) -> tuple[object, ...]:
     return (
-        connection.target.casefold(),
+        identifier_key(connection.target),
         connection.source_type,
-        connection.source_name.casefold() if connection.source_name is not None else None,
+        identifier_key(connection.source_name) if connection.source_name is not None else None,
         normalize_ast_value(connection.source_literal),
         connection.is_global,
         connection.is_duration,
@@ -657,8 +658,10 @@ def _diff_connections(
         draft_module = draft_modules.get(module_key)
         if official_module is None or draft_module is None:
             continue
-        official_connections = {connection.target.casefold(): connection for connection in official_module.connections}
-        draft_connections = {connection.target.casefold(): connection for connection in draft_module.connections}
+        official_connections = {
+            identifier_key(connection.target): connection for connection in official_module.connections
+        }
+        draft_connections = {identifier_key(connection.target): connection for connection in draft_module.connections}
         module_path = official_module.module_path
         symbol = _module_symbol(module_path)
         for target in sorted(set(official_connections) | set(draft_connections)):
@@ -723,12 +726,12 @@ def _diff_calls(
     official_by_module: dict[tuple[str, ...], set[str]] = {}
     for occurrence in official.snapshot.call_signatures:
         official_by_module.setdefault(_canonical_module_path(tuple(occurrence.module_path)), set()).add(
-            occurrence.name.casefold()
+            identifier_key(occurrence.name)
         )
     draft_by_module: dict[tuple[str, ...], set[str]] = {}
     for occurrence in draft.snapshot.call_signatures:
         draft_by_module.setdefault(_canonical_module_path(tuple(occurrence.module_path)), set()).add(
-            occurrence.name.casefold()
+            identifier_key(occurrence.name)
         )
     display_paths = _module_display_paths(official) | _module_display_paths(draft)
 
@@ -769,6 +772,18 @@ def _diff_calls(
     return changes
 
 
+def _dependency_display_name(
+    dependency_key: tuple[str, ...],
+    *versions: VersionSnapshot,
+) -> str:
+    """The declaration's own spelling for a dependency, keyed by language identity."""
+    for version in versions:
+        for definition in version.snapshot.definitions:
+            if _canonical_key(definition.canonical_path) == dependency_key:
+                return definition.canonical_path
+    return ".".join(dependency_key)
+
+
 def _diff_dependencies(
     official: VersionSnapshot,
     draft: VersionSnapshot,
@@ -795,23 +810,25 @@ def _diff_dependencies(
         module_path = display_paths.get(module_key, module_key)
         symbol = _module_symbol(module_path)
         for dep_key in sorted(draft_deps - official_deps, key=".".join):
+            display_name = _dependency_display_name(dep_key, draft, official)
             changes.append(
                 ChangeChange(
                     symbol=symbol,
                     module_path=module_path,
                     kind=ChangeKind.DEPENDENCY_CHANGED,
-                    detail=f"Now depends on {'.'.join(dep_key)}",
-                    draft=".".join(dep_key),
+                    detail=f"Now depends on {display_name}",
+                    draft=display_name,
                 )
             )
         for dep_key in sorted(official_deps - draft_deps, key=".".join):
+            display_name = _dependency_display_name(dep_key, official, draft)
             changes.append(
                 ChangeChange(
                     symbol=symbol,
                     module_path=module_path,
                     kind=ChangeKind.DEPENDENCY_CHANGED,
-                    detail=f"No longer depends on {'.'.join(dep_key)}",
-                    official=".".join(dep_key),
+                    detail=f"No longer depends on {display_name}",
+                    official=display_name,
                 )
             )
     return changes

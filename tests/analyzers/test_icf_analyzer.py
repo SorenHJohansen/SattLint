@@ -21,6 +21,7 @@ from sattlint.analyzers.registry import (
 from sattlint.config.types import ConfigDict
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.reporting.icf_report import ICFEntry, ICFValidationIssue, ICFValidationReport
+from sattlint.utils.casefolding import identifier_key
 
 
 def _config(**overrides: object) -> ConfigDict:
@@ -555,7 +556,7 @@ def test_loaded_graph_moduletypes_reach_validation(monkeypatch: pytest.MonkeyPat
         program_ast_loader=_graph_loader,
     )
 
-    assert seen_indexes == [{"tanktype": [moduletype]}]
+    assert seen_indexes == [{identifier_key("TankType"): [moduletype]}]
 
 
 def test_icf_is_registered_and_selectable() -> None:

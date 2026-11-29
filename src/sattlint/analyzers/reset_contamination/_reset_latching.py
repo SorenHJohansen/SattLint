@@ -18,6 +18,7 @@ from sattlint.parser_api import (
 )
 
 from ...reporting.variables_report import ImplicitLatchIssue, VariableIssue
+from ...utils.casefolding import identifier_key
 from ._reset_latching_paths import (
     BooleanPathState,
     all_boolean_paths_cover_false,
@@ -34,6 +35,8 @@ from ._reset_latching_paths import (
     record_boolean_write,
 )
 from ._reset_path_state import WriteKey, WriteMap
+
+_SET_BOOLEAN_VALUE = identifier_key("setbooleanvalue")
 
 
 def check_for_modulecode_latching(
@@ -252,7 +255,7 @@ def _collect_top_level_false_keys(
         elif isinstance(statement, FuncCallStmt):
             call = statement.call
             if (
-                call.name.casefold() == "setbooleanvalue"
+                identifier_key(call.name) == _SET_BOOLEAN_VALUE
                 and len(call.args) >= 2
                 and literal_boolean(call.args[1]) is False
             ):

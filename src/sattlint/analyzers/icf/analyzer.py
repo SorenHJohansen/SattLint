@@ -32,6 +32,7 @@ from ...config.types import ConfigDict
 from ...models.project_graph import ProjectGraph, merge_project_basepicture, program_identity
 from ...project.support import configured_icf_files
 from ...reporting.icf_report import ICFEntry, ICFValidationIssue
+from ...utils.casefolding import identifier_equal, identifier_key
 from ..framework import Issue, ProgramAstBatchLoader, ProgramAstLoader, SimpleReport
 from . import parse_icf_file, validate_icf_entries_against_program
 from ._icf_file_io import IcfFileTooLargeError, extract_icf_sattline_ref, is_placeholder_icf_value
@@ -85,7 +86,7 @@ def _moduletype_index_for(graph: ProjectGraph) -> dict[str, list[ModuleTypeDef]]
     index: dict[str, list[ModuleTypeDef]] = {}
     for bp in graph.ast_by_name.values():
         for mt in cast(list[ModuleTypeDef] | None, getattr(bp, "moduletype_defs", None)) or []:
-            key = mt.name.casefold()
+            key = identifier_key(mt.name)
             index.setdefault(key, []).append(mt)
     return index
 
@@ -114,7 +115,7 @@ def _entries_by_program(entries: list[ICFEntry]) -> dict[str, list[ICFEntry]]:
         program, path = extract_icf_sattline_ref(entry.value)
         if program is None or path is None:
             continue
-        key = program.casefold()
+        key = identifier_key(program)
         display_names.setdefault(key, program)
         grouped.setdefault(key, []).append(entry)
     return {display_names[key]: program_entries for key, program_entries in grouped.items()}
@@ -128,14 +129,14 @@ def _load_referenced_program(
     program_ast_loader: ProgramAstLoader | None,
     program_cache: dict[str, _LoadedProgram],
 ) -> tuple[_LoadedProgram | None, Exception | None]:
-    key = program_name.casefold()
+    key = identifier_key(program_name)
     cached = program_cache.get(key)
     if cached is not None:
         return cached, None
 
     # ``header.name`` is the literal ``BasePicture`` keyword, so the loaded
     # program's own name is the only usable identity here.
-    if base_picture is not None and program_identity(base_picture).casefold() == key:
+    if base_picture is not None and identifier_equal(program_identity(base_picture), key):
         loaded = _LoadedProgram(base_picture=base_picture, moduletype_index=None)
     elif program_ast_loader is None:
         return None, RuntimeError(
@@ -216,7 +217,7 @@ def _referenced_program_names(file_entries: list[tuple[Path, list[ICFEntry]]]) -
     names: list[str] = []
     for _icf_file, entries in file_entries:
         for program_name in _entries_by_program(entries):
-            key = program_name.casefold()
+            key = identifier_key(program_name)
             if key in seen:
                 continue
             seen.add(key)
@@ -243,8 +244,8 @@ def _preload_referenced_programs(
     pending = [
         name
         for name in program_names
-        if name.casefold() not in program_cache
-        and (base_picture is None or program_identity(base_picture).casefold() != name.casefold())
+        if identifier_key(name) not in program_cache
+        and (base_picture is None or not identifier_equal(program_identity(base_picture), name))
     ]
     if not pending:
         return
@@ -256,7 +257,7 @@ def _preload_referenced_programs(
         return
     moduletype_index = _moduletype_index_for(graph)
     for program_name, program_bp in program_pictures.items():
-        program_cache[program_name.casefold()] = _LoadedProgram(
+        program_cache[identifier_key(program_name)] = _LoadedProgram(
             base_picture=merge_project_basepicture(program_bp, graph),
             moduletype_index=moduletype_index,
             unavailable_libraries=frozenset(graph.unavailable_libraries),

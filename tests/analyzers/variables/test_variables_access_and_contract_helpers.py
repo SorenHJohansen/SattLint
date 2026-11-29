@@ -17,6 +17,7 @@ from sattline_parser.models.ast_model import (
 from sattlint.analyzers import dataflow as dataflow_module
 from sattlint.analyzers.dataflow import DataflowAnalyzer
 from sattlint.analyzers.shared import _dedupe as dedupe_module
+from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.variables import VariablesAnalyzer
 from sattlint.analyzers.variables import _variables_access as variables_access_module
 from sattlint.analyzers.variables import _variables_contracts as variables_contracts_module
@@ -118,7 +119,7 @@ def test_variables_access_wrapper_helpers_delegate_and_parse_fields() -> None:
         usage_tracker=usage_tracker,
         effect_flow_tracker=effect_tracker,
         root_env={},
-        any_var_index={"fallback": [Variable(name="Fallback", datatype=ScalarDatatype.INTEGER)]},
+        any_var_index={identifier_key("Fallback"): [Variable(name="Fallback", datatype=ScalarDatatype.INTEGER)]},
     )
     variable = Variable(name="Demo", datatype=ScalarDatatype.INTEGER)
 
@@ -128,8 +129,8 @@ def test_variables_access_wrapper_helpers_delegate_and_parse_fields() -> None:
         return (variable, "field", ["Decl"], None)
 
     context: Any = _ns(
-        env={"local": variable},
-        param_mappings={"local": object()},
+        env={identifier_key("Local"): variable},
+        param_mappings={identifier_key("Local"): object()},
         module_path=["Root"],
         resolve_variable=_resolve_variable,
     )
@@ -161,12 +162,15 @@ def test_variables_access_wrapper_helpers_delegate_and_parse_fields() -> None:
 
     assert len([call for call in tracker_calls if call[0] == "mark"]) == 2
     assert variables_access_impl._lookup_global_variable(helper, None) is None
-    helper.root_env["direct"] = variable
+    helper.root_env[identifier_key("Direct")] = variable
     assert variables_access_impl._lookup_global_variable(helper, "direct") is variable
     assert variables_access_impl._lookup_global_variable(helper, "fallback") is not None
     assert variables_access_impl._extract_field_path(helper, None) == (None, None)
-    assert variables_access_impl._extract_field_path(helper, VarRef(name="Demo")) == ("demo", None)
-    assert variables_access_impl._extract_field_path(helper, VarRef(name="Demo.Field")) == ("demo", "Field")
+    assert variables_access_impl._extract_field_path(helper, VarRef(name="Demo")) == (identifier_key("Demo"), None)
+    assert variables_access_impl._extract_field_path(helper, VarRef(name="Demo.Field")) == (
+        identifier_key("Demo"),
+        "Field",
+    )
 
 
 def test_variables_access_effect_and_site_helpers_cover_remaining_branches() -> None:
@@ -724,7 +728,7 @@ def test_dataflow_facade_and_scalar_helpers_cover_remaining_branches(monkeypatch
 
     def _record(_datatype: object, *, library: object = None) -> object | None:
         if _datatype == "RecordType":
-            return _ns(fields_by_key={"leaf": _field(_datatype, "leaf")}, library=library)
+            return _ns(fields_by_key={identifier_key("leaf"): _field(_datatype, "leaf")}, library=library)
         return None
 
     def _resolve_context_variable(full_name: str) -> tuple[Variable | None, str, list[str], None]:
@@ -1015,11 +1019,11 @@ def test_leaf_path_expansion_is_shared_between_graph_and_strict_helper() -> None
 def test_ambiguous_global_name_is_not_resolved_to_an_arbitrary_declaration() -> None:
     first = Variable(name="Shared", datatype=ScalarDatatype.INTEGER)
     second = Variable(name="Shared", datatype=ScalarDatatype.INTEGER)
-    helper = _ns(root_env={}, any_var_index={"shared": [first, second]})
+    helper = _ns(root_env={}, any_var_index={identifier_key("Shared"): [first, second]})
 
     assert variables_access_impl._lookup_global_variable(helper, "shared") is None
 
-    helper.any_var_index["shared"] = [first, first]
+    helper.any_var_index[identifier_key("Shared")] = [first, first]
     assert variables_access_impl._lookup_global_variable(helper, "shared") is first
 
 
@@ -1051,7 +1055,7 @@ def test_leaf_expansion_treats_nested_opaque_and_anytype_names_as_leaves() -> No
         type_graph=graph,
         fail_loudly=True,
         unavailable_libraries=set(),
-        opaque_builtin_types={"opaque"},
+        opaque_builtin_types={identifier_key("opaque")},
     )
 
     assert variables_access_impl._iter_leaf_field_paths_strict(

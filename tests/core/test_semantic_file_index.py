@@ -8,6 +8,7 @@ from pathlib import Path
 from sattline_parser import parse_source_text as parser_core_parse_source_text
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader
 
+from sattlint.utils.casefolding import identifier_key
 from sattlint.core._semantic_snapshot import ReferenceOccurrence, SymbolDefinition
 from sattlint.core.semantic import build_source_snapshot_from_basepicture
 
@@ -35,9 +36,9 @@ def test_same_named_files_in_different_libraries_do_not_cross_resolve(tmp_path: 
     )
     first = _definition("First")
     second = _definition("Second")
-    snapshot._definitions_by_key[("first", "value")] = first
-    snapshot._definitions_by_key[("second", "value")] = second
-    snapshot._references_by_source[("librarya", "main.s")] = (
+    snapshot._definitions_by_key[(identifier_key("First"), identifier_key("Value"))] = first
+    snapshot._definitions_by_key[(identifier_key("Second"), identifier_key("Value"))] = second
+    snapshot._references_by_source[(identifier_key("LibraryA"), identifier_key("Main.s"))] = (
         ReferenceOccurrence(
             line=1,
             column=1,
@@ -45,10 +46,10 @@ def test_same_named_files_in_different_libraries_do_not_cross_resolve(tmp_path: 
             source_file="Main.s",
             source_library="LibraryA",
             segment_texts=("Value",),
-            definition_keys=(("first", "value"),),
+            definition_keys=((identifier_key("First"), identifier_key("Value")),),
         ),
     )
-    snapshot._references_by_source[("libraryb", "main.s")] = (
+    snapshot._references_by_source[(identifier_key("LibraryB"), identifier_key("Main.s"))] = (
         ReferenceOccurrence(
             line=1,
             column=1,
@@ -56,7 +57,7 @@ def test_same_named_files_in_different_libraries_do_not_cross_resolve(tmp_path: 
             source_file="Main.s",
             source_library="LibraryB",
             segment_texts=("Value",),
-            definition_keys=(("second", "value"),),
+            definition_keys=((identifier_key("Second"), identifier_key("Value")),),
         ),
     )
 
@@ -90,5 +91,7 @@ ENDDEF (*BasePicture*);
         workspace_root=tmp_path,
     )
 
-    assert set(snapshot._references_by_source) == {("librarya", "main.s")}
-    assert snapshot._references_by_file == {"main.s": snapshot._references_by_source[("librarya", "main.s")]}
+    assert set(snapshot._references_by_source) == {(identifier_key("LibraryA"), identifier_key("Main.s"))}
+    assert snapshot._references_by_file == {
+        identifier_key("Main.s"): snapshot._references_by_source[(identifier_key("LibraryA"), identifier_key("Main.s"))]
+    }

@@ -30,6 +30,7 @@ from sattlint.parser_api import (
 from ...core.call_signatures import resolve_call_signature
 from ...resolution.common import resolve_moduletype_def_strict
 from ...resolution.scope import ScopeContext
+from ...utils.casefolding import identifier_key
 from ._dataflow_common import PendingWrite, StateMap
 from ._dataflow_scope_support import DataflowScopeSupportMixin
 
@@ -90,7 +91,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin):
         module_path: list[str],
         state: StateMap,
     ) -> StateMap:
-        typedef_key = moduletype.name.casefold()
+        typedef_key = identifier_key(moduletype.name)
         if typedef_key in self._active_typedefs:
             return state
         self._active_typedefs.add(typedef_key)

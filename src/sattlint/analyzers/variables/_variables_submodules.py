@@ -22,7 +22,7 @@ from ...resolution import decorate_segment
 from ...resolution.common import resolve_moduletype_def_strict, varname_base, varname_full
 from ...resolution.paths import path_startswith_casefold
 from ...resolution.scope import ScopeContext
-from ...utils.casefolding import casefold_key
+from ...utils.casefolding import identifier_key
 from ..shared.variable_utils import external_mapping_usage, mapping_target_name
 from ._variables_contracts import typedef_usage_key
 
@@ -107,18 +107,18 @@ def _walk_singlemodule_subtree(
     _walk_submodules(self, child.submodules or [], child_context, child_path)
 
     used_reads = {
-        casefold_key(variable.name) for variable in (child.moduleparameters or []) if self.get_usage(variable).read
+        identifier_key(variable.name) for variable in (child.moduleparameters or []) if self.get_usage(variable).read
     }
     used_ui_reads = {
-        casefold_key(variable.name) for variable in (child.moduleparameters or []) if self.get_usage(variable).ui_read
+        identifier_key(variable.name) for variable in (child.moduleparameters or []) if self.get_usage(variable).ui_read
     }
     used_non_ui_reads = {
-        casefold_key(variable.name)
+        identifier_key(variable.name)
         for variable in (child.moduleparameters or [])
         if self.get_usage(variable).non_ui_read
     }
     used_writes = {
-        casefold_key(variable.name) for variable in (child.moduleparameters or []) if self.get_usage(variable).written
+        identifier_key(variable.name) for variable in (child.moduleparameters or []) if self.get_usage(variable).written
     }
 
     for mapping in child.parametermappings or []:
@@ -131,7 +131,7 @@ def _walk_singlemodule_subtree(
             continue
         if source_name and target_name and not mapping.is_source_global and callable(resolve_variable):
             source_var, source_field_prefix, _decl_path, _decl_disp = parent_context.resolve_variable(full_source_name)
-            target_var = child_context.env.get(target_name.casefold())
+            target_var = child_context.env.get(identifier_key(target_name))
 
             if source_var and target_var:
                 mapping_name = source_field_prefix or ""
@@ -274,7 +274,7 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
                 source_var, source_field_prefix, _decl_path, _decl_disp = parent_context.resolve_variable(
                     full_source_name
                 )
-                target_var = typedef_context.env.get(target_name.casefold())
+                target_var = typedef_context.env.get(identifier_key(target_name))
 
                 if source_var and target_var:
                     mapping_name = source_field_prefix or ""
@@ -480,8 +480,8 @@ class _FieldWindow:
 
 def _field_signature(field: Variable) -> _FieldSignature:
     return (
-        casefold_key(field.name),
-        casefold_key(str(field.datatype_text)),
+        identifier_key(field.name),
+        identifier_key(str(field.datatype_text)),
         bool(field.state),
         bool(field.const),
     )
@@ -529,7 +529,7 @@ def _detect_datatype_duplications(self: VariablesAnalyzer) -> None:
 
     candidates = sorted(
         ((window, candidate) for window, candidate in shared.items() if len(candidate.records) >= 2),
-        key=lambda item: (-len(item[0]), tuple(name.casefold() for name in sorted(item[1].records))),
+        key=lambda item: (-len(item[0]), tuple(identifier_key(name) for name in sorted(item[1].records))),
     )
 
     kept: list[tuple[tuple[_FieldSignature, ...], set[str]]] = []

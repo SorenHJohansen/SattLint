@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from sattlint.utils.casefolding import identifier_key
 from sattlint.core import semantic as semantic_core_module
 from sattlint.core._semantic_snapshot import SemanticSnapshot
 from tests.helpers.app_menus_support import VALID_SINGLE_FILE
@@ -52,7 +53,7 @@ def test_canonical_identities_are_unique(snapshot: SemanticSnapshot) -> None:
     assert len(canonical_paths) == len(set(canonical_paths))
 
     definition_keys = [
-        tuple(segment.casefold() for segment in definition.canonical_path.split("."))
+        tuple(identifier_key(segment) for segment in definition.canonical_path.split("."))
         for definition in snapshot.definitions
     ]
     assert len(definition_keys) == len(set(definition_keys))
@@ -60,7 +61,7 @@ def test_canonical_identities_are_unique(snapshot: SemanticSnapshot) -> None:
 
 def test_definitions_are_indexed_by_canonical_key(snapshot: SemanticSnapshot) -> None:
     for definition in snapshot.definitions:
-        definition_key = tuple(segment.casefold() for segment in definition.canonical_path.split("."))
+        definition_key = tuple(identifier_key(segment) for segment in definition.canonical_path.split("."))
         assert definition_key in snapshot._definitions_by_key
         assert snapshot._definitions_by_key[definition_key].canonical_path == definition.canonical_path
 

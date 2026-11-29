@@ -19,6 +19,7 @@ from sattlint.parser_api import (
 from ..analyzers.framework import AnalysisContext, Issue
 from ..models.project_graph import ProjectGraph, program_identity
 from ..reporting.comment_code_report import CommentCodeHit, CommentCodeReport
+from ..utils.casefolding import identifier_key
 from ..utils.text_processing import find_comments_with_code
 
 _SOURCE_SUFFIXES = {".s", ".x"}
@@ -82,7 +83,7 @@ def _comment_module_paths(base_picture: BasePicture) -> dict[tuple[str, int], tu
     origin_file = getattr(base_picture, "origin_file", None)
     if not origin_file:
         return paths
-    source_name = Path(origin_file).name.casefold()
+    source_name = identifier_key(Path(origin_file).name)
 
     def walk(node: BasePicture | SingleModule | FrameModule | ModuleTypeDef, path: tuple[str, ...]) -> None:
         modulecode = node.modulecode
@@ -139,7 +140,7 @@ def analyze_comment_code_files(
 
         for hit in find_comments_with_code(text):
             module_path = (
-                module_paths_by_line.get((path.name.casefold(), hit.start_line), hit.module_path)
+                module_paths_by_line.get((identifier_key(path.name), hit.start_line), hit.module_path)
                 if module_paths_by_line is not None
                 else hit.module_path
             )
@@ -180,7 +181,7 @@ def analyze_comment_code_files(
                 )
             )
 
-    hits.sort(key=lambda h: (h.module_path, h.file_path.name.casefold(), h.start_line, h.start_col))
+    hits.sort(key=lambda h: (h.module_path, identifier_key(h.file_path.name), h.start_line, h.start_col))
 
     return CommentCodeReport(
         basepicture_name=basepicture_name,
@@ -216,7 +217,7 @@ def _source_base_picture(context: AnalysisContext) -> BasePicture:
     graph = context.graph
     if not isinstance(graph, ProjectGraph):
         return context.base_picture
-    root = graph.ast_by_name.get(program_identity(context.base_picture))
+    root = graph.program_for(program_identity(context.base_picture))
     if isinstance(root, BasePicture):
         return root
     return context.base_picture

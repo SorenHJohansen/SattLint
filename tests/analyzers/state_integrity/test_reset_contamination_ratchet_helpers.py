@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from sattline_parser.models.ast_model import ScalarDatatype, SFCAlternative, SFCParallel, Variable
 
+from sattlint.utils.casefolding import identifier_key
 from sattlint.analyzers.reset_contamination import _reset_path_state as reset_path_state_module
 from sattlint.analyzers.reset_contamination._reset_latching import (
     BooleanPathState,
@@ -49,12 +50,12 @@ def test_reset_contamination_helpers_cover_debug_and_parallel_edge_cases(caplog:
     assert reset_path_state_module._merge_reset_states("run", "unknown") == "run"
     assert merge_parallel_branch_results([], debug=debug) == []
     assert split_var_ref("Counter") == ("Counter", "")
-    assert path_covers_write({}, ("flag", "member")) is False
+    assert path_covers_write({}, ("FLAG", "member")) is False
 
 
 def test_implicit_latch_helper_guard_paths_and_issue_suppression() -> None:
     env = {
-        "flag": Variable(name="Flag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("FLAG"): Variable(name="Flag", datatype=ScalarDatatype.BOOLEAN),
         "other": Variable(name="Other", datatype=ScalarDatatype.INTEGER),
     }
     base_states = [BooleanPathState()]
@@ -82,8 +83,8 @@ def test_implicit_latch_helper_guard_paths_and_issue_suppression() -> None:
 
     issues: list[VariableIssue] = []
     seen: set[tuple[tuple[str, ...], str, str]] = set()
-    branch_state = BooleanPathState(true_writes={("flag", ""): (env["flag"], "")})
-    false_cover = BooleanPathState(false_writes={("flag", ""): (env["flag"], "")})
+    branch_state = BooleanPathState(true_writes={("FLAG", ""): (env[identifier_key("FLAG")], "")})
+    false_cover = BooleanPathState(false_writes={("FLAG", ""): (env[identifier_key("FLAG")], "")})
     emit_branch_latch_issues(
         [branch_state],
         [false_cover],
@@ -118,8 +119,8 @@ def test_implicit_latch_helper_guard_paths_and_issue_suppression() -> None:
     )
     assert len(issues) == 1
     assert issues[0].role == "branch latch at SITE"
-    assert all_boolean_paths_cover_false([], ("flag", "")) is False
-    assert boolean_path_covers_false({}, ("flag", "")) is False
+    assert all_boolean_paths_cover_false([], ("FLAG", "")) is False
+    assert boolean_path_covers_false({}, ("FLAG", "")) is False
 
 
 def test_reset_path_state_helper_covers_unknown_merge_branch() -> None:

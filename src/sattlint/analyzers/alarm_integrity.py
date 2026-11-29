@@ -21,7 +21,7 @@ from ..resolution.common import (
     varname_base,
     varname_full,
 )
-from ..utils.casefolding import casefold_equal, casefold_key
+from ..utils.casefolding import casefold_key, identifier_equal, identifier_key
 from . import _alarm_path_traversal as _alarm_path_traversal_module
 from ._alarm_composite_tags import (
     CompositeReferenceKind,
@@ -38,22 +38,12 @@ from .framework import Issue, format_report_header
 from .shared._walk_utils import walk_nested_modules_with_state
 from .shared.variable_utils import matches_root_origin, merge_variable_env
 
-_TAG_PARAMETER_NAMES: tuple[str, ...] = (
-    "tag",
-    "alarmtag",
-    "eventtag",
-)
-_PRIORITY_PARAMETER_NAMES: tuple[str, ...] = (
-    "priority",
-    "severity",
-)
-_CONDITION_PARAMETER_NAMES: tuple[str, ...] = (
-    "condition",
-    "alarmcondition",
-    "enablemodule",
-    "enable",
-    "active",
-    "trigger",
+_BOOLEAN_TYPE_KEY = identifier_key("boolean")
+
+_TAG_PARAMETER_NAMES: tuple[str, ...] = tuple(identifier_key(name) for name in ("tag", "alarmtag", "eventtag"))
+_PRIORITY_PARAMETER_NAMES: tuple[str, ...] = tuple(identifier_key(name) for name in ("priority", "severity"))
+_CONDITION_PARAMETER_NAMES: tuple[str, ...] = tuple(
+    identifier_key(name) for name in ("condition", "alarmcondition", "enablemodule", "enable", "active", "trigger")
 )
 _ISSUE_LABELS = {
     "alarm.duplicate_tag": "Duplicate alarm tags",
@@ -63,7 +53,8 @@ _ISSUE_LABELS = {
 }
 
 _ALARM_SOURCE_MODULETYPE_NAMES: frozenset[str] = frozenset(
-    {
+    identifier_key(name)
+    for name in {
         "event1",
         "event2",
         "event1advanced",
@@ -319,7 +310,7 @@ class AlarmIntegrityAnalyzer:
         current_library: str | None,
     ) -> _AlarmCandidate | None:
         mt_def = self._resolve_moduletype(inst, current_library)
-        if mt_def is None or casefold_key(mt_def.name) not in _ALARM_SOURCE_MODULETYPE_NAMES:
+        if mt_def is None or identifier_key(mt_def.name) not in _ALARM_SOURCE_MODULETYPE_NAMES:
             return None
         parameter_names = self._parameter_names(inst, mt_def)
         if not any(name in parameter_names for name in _TAG_PARAMETER_NAMES):
@@ -377,7 +368,7 @@ class AlarmIntegrityAnalyzer:
             return
         parameter_names = self._parameter_names(inst, mt_def)
         for group in rule.groups:
-            if not all(name in parameter_names for name in group):
+            if not all(identifier_key(name) in parameter_names for name in group):
                 continue
             values = [self._get_parameter_value(inst, mt_def, env, name) for name in group]
             parts = [
@@ -428,11 +419,11 @@ class AlarmIntegrityAnalyzer:
     ) -> set[str]:
         names: set[str] = set()
         if mt_def is not None:
-            names = {casefold_key(variable.name) for variable in (mt_def.moduleparameters or [])}
+            names = {identifier_key(variable.name) for variable in (mt_def.moduleparameters or [])}
         for mapping in inst.parametermappings or []:
             target_name = varname_base(mapping.target)
             if target_name:
-                names.add(casefold_key(target_name))
+                names.add(identifier_key(target_name))
         return names
 
     def _pick_parameter_name(
@@ -479,10 +470,10 @@ class AlarmIntegrityAnalyzer:
         mappings: list[ParameterMapping] | None,
         parameter_name: str,
     ) -> ParameterMapping | None:
-        wanted = casefold_key(parameter_name)
+        wanted = identifier_key(parameter_name)
         for mapping in mappings or []:
             target_name = varname_base(mapping.target)
-            if target_name is not None and casefold_key(target_name) == wanted:
+            if target_name is not None and target_name == wanted:
                 return mapping
         return None
 
@@ -503,7 +494,7 @@ class AlarmIntegrityAnalyzer:
         if not full_ref:
             return None
 
-        signature = casefold_key(full_ref)
+        signature = identifier_key(full_ref)
         if mapping.is_source_global:
             return _ParameterValue(
                 status="reference",
@@ -513,7 +504,7 @@ class AlarmIntegrityAnalyzer:
             )
 
         if "." not in full_ref and ":" not in full_ref:
-            variable = env.get(casefold_key(full_ref))
+            variable = env.get(identifier_key(full_ref))
             if variable is not None and variable.init_value is not None:
                 return _ParameterValue(
                     status="resolved",
@@ -536,7 +527,7 @@ class AlarmIntegrityAnalyzer:
         wanted_name: str,
     ) -> Variable | None:
         for variable in variables or []:
-            if casefold_equal(variable.name, wanted_name):
+            if identifier_equal(variable.name, wanted_name):
                 return variable
         return None
 
@@ -670,19 +661,19 @@ class AlarmIntegrityAnalyzer:
         condition_names: set[str] = set()
         for candidate in self._candidates:
             if candidate.condition_key:
-                condition_names.add(candidate.condition_key.casefold())
+                condition_names.add(identifier_key(candidate.condition_key))
             if candidate.condition_display:
-                condition_names.add(candidate.condition_display.casefold())
+                condition_names.add(identifier_key(candidate.condition_display))
         if not condition_names:
             return
 
-        root_variables = {variable.name.casefold(): variable for variable in self.bp.localvariables or []}
+        root_variables = {identifier_key(variable.name): variable for variable in self.bp.localvariables or []}
         root_values: dict[str, set[bool]] = {}
         root_first: dict[str, tuple[list[str], _AlarmBooleanWriteSummary]] = {}
         local_candidates: list[tuple[list[str], _AlarmBooleanWriteSummary]] = []
         for module_path, env, writes in self._module_writes:
             for entry in writes.values():
-                display_key = entry.display.casefold()
+                display_key = identifier_key(entry.display)
                 base_key = display_key.split(".", 1)[0]
                 # A child local can shadow a root global. Compare the variable
                 # object the write resolves through, not the name alone.
@@ -751,16 +742,16 @@ class AlarmIntegrityAnalyzer:
                 if not source_ref or not _looks_like_alarm_reference(source_ref, env):
                     continue
                 entry = writes.setdefault(
-                    source_ref.casefold(),
+                    identifier_key(source_ref),
                     _AlarmBooleanWriteSummary(display=source_ref),
                 )
                 entry.values.add(False)
 
     def _parameters_written_false(self, mt_def: ModuleTypeDef) -> set[str]:
         boolean_parameters = {
-            casefold_key(variable.name)
+            identifier_key(variable.name)
             for variable in mt_def.moduleparameters or []
-            if casefold_key(variable.datatype_text) == "boolean"
+            if identifier_key(variable.datatype_text) == _BOOLEAN_TYPE_KEY
         }
         if not boolean_parameters:
             return set()
