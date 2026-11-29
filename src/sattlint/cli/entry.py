@@ -144,7 +144,10 @@ def _build_analyze_parser(subparsers: _SubParserAction) -> None:
         action="append",
         default=[],
         metavar="PREFIX",
-        help="Only report findings at or below this module path; repeatable.",
+        help=(
+            "Only report findings at or below this module path; repeatable. Only the report is filtered: the "
+            "stored run keeps every analyzed finding, and a prefix that matches none exits 2."
+        ),
     )
     parser.add_argument("--no-cache", action="store_true", help="Ignore stored analyzer reports for this run.")
     parser.add_argument(

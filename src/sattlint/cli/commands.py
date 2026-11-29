@@ -68,6 +68,7 @@ from ._findings import (
     normalize_finding_filters,
     resolve_run,
     run_payload,
+    validate_module_filters,
 )
 from ._output import (
     SCHEMA_VERSION,
@@ -1266,6 +1267,7 @@ def command_analyze(args: argparse.Namespace) -> int:
     _write_diagnostics(result, options)
     record = _result_record(result, cfg, project_path=project_path)
     all_findings = flat_findings(record)
+    validate_module_filters(options.modules, all_findings)
     findings = filter_findings(all_findings, FindingFilters(modules=options.modules))
     baseline_diff = None if baseline is None else diff_baseline(baseline, _baseline_entries(findings, project.root))
     summary: AnalyzeSummary = {

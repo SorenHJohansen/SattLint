@@ -250,6 +250,35 @@ def _matches_module(module: str, patterns: tuple[str, ...], *, exact: bool) -> b
     return False
 
 
+def validate_module_filters(modules: Iterable[str], findings: Iterable[FlatFinding]) -> None:
+    """Reject a ``--module`` prefix that matches none of the run's findings.
+
+    ``--target`` and ``--kind`` reject a value that selects nothing, because a
+    typo would otherwise print an empty report and exit zero. A module prefix is
+    validated against the module paths the analyzed targets actually reported,
+    so a misspelled prefix fails the same way.
+    """
+    requested = [value.strip() for value in modules if value.strip()]
+    if not requested:
+        return
+    analyzed = sorted({finding.module for finding in findings if finding.module})
+    unknown = [
+        value for value in requested if not any(_matches_module(module, (value,), exact=False) for module in analyzed)
+    ]
+    if not unknown:
+        return
+    raise CliError(
+        f"Unknown module prefix(es): {', '.join(unknown)}. Use a prefix of a module path the run reported.",
+        code="unknown_module",
+        exit_code=2,
+        details={
+            "requested": unknown,
+            "analyzed_modules": analyzed[:20],
+            "analyzed_module_count": len(analyzed),
+        },
+    )
+
+
 def filter_findings(findings: Iterable[FlatFinding], filters: FindingFilters) -> list[FlatFinding]:
     from ..analyzers.catalog import canonicalize_analyzer_keys  # noqa: PLC0415
 
@@ -495,4 +524,5 @@ __all__ = [
     "group_findings",
     "resolve_run",
     "run_payload",
+    "validate_module_filters",
 ]

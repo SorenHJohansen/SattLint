@@ -391,17 +391,20 @@ def test_analyze_module_filter_can_hide_findings(
 ) -> None:
     (tmp_path / "programs").mkdir()
     project = _write_project(tmp_path)
-    result = _checks_result(_finding(module_path=("Demo", "B")))
+    result = _checks_result(
+        _finding(module_path=("Demo", "A")),
+        _finding(module_path=("Demo", "B"), message="a different finding"),
+    )
     monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fake_collect(result))
 
     code = run_cli(
-        ["analyze", "--project", str(project), "--module", "Demo.A", "--format", "json"],
+        ["analyze", "--project", str(project), "--module", "Demo.A", "--format", "json", "--fail-on", "none"],
     )
 
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["findings"] == []
-    assert payload["summary"]["total_findings"] == 1
+    assert [finding["module"] for finding in payload["findings"]] == ["Demo.A"]
+    assert payload["summary"]["total_findings"] == 2
 
 
 def test_analyze_unknown_analyzer_returns_json_error(
@@ -846,6 +849,43 @@ def test_analyze_preflight_and_no_analyzers_errors(
     assert code == 2
     payload = json.loads(capsys.readouterr().err)
     assert payload["error"]["code"] == "no_analyzers"
+
+
+def test_analyze_module_filter_rejects_a_prefix_that_matches_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "programs").mkdir()
+    project = _write_project(tmp_path)
+    result = _checks_result(
+        _finding(module_path=("Demo", "A")),
+        _finding(module_path=("Demo", "B"), message="a different finding"),
+    )
+    monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fake_collect(result))
+
+    code = run_cli(
+        ["analyze", "--project", str(project), "--module", "Demo.A", "--format", "json", "--fail-on", "none"]
+    )
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert [finding["module"] for finding in payload["findings"]] == ["Demo.A"]
+    # The module filter narrows the report, not the stored run.
+    assert payload["summary"]["total_findings"] == 2
+
+    code = run_cli(["analyze", "--project", str(project), "--module", "Nope", "--format", "json", "--fail-on", "none"])
+
+    assert code == 2
+    error = json.loads(capsys.readouterr().err)
+    assert error["error"]["code"] == "unknown_module"
+    assert "Nope" in error["error"]["message"]
+
+    code = run_cli(["analyze", "--project", str(project), "--module", " ", "--format", "json"])
+
+    assert code == 2
+    error = json.loads(capsys.readouterr().err)
+    assert error["error"]["code"] == "usage_error"
 
 
 def test_analyze_target_load_failure_is_not_reported_as_success(
