@@ -259,22 +259,16 @@ jobs:
       - name: Check distribution metadata
         run: python -m twine check dist-a/*
 
-      # Both artifacts must install and expose the same commands, on every
+      # Both artifacts must install and expose the same commands, carry the
+      # repository's own assets, and analyze a generated project on every
       # supported interpreter. Installing the sdist proves it carries the
       # package data, not just the wheel.
-      - name: Install the wheel and the sdist into clean environments
+      - name: Install and analyze the wheel and the sdist
         shell: bash
         run: |
           set -euo pipefail
-          index=0
           for artifact in dist-a/*.whl dist-a/*.tar.gz; do
-            index=$((index + 1))
-            venv="/tmp/artifact-venv-${index}"
-            python -m venv "${venv}"
-            "${venv}/bin/python" -m pip install --upgrade pip
-            "${venv}/bin/python" -m pip install "${artifact}"
-            "${venv}/bin/sattlint" --version
-            "${venv}/bin/sattlint" analyzers list >/dev/null
+            python scripts/check_release_artifacts.py install-smoke "${artifact}"
           done
 
       - name: Verify the wheel contents
