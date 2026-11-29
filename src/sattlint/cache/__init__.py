@@ -793,7 +793,7 @@ CACHE_MODEL_VERSION = 2
 #: pins their digest and fails until this is bumped. Version 1 introduced it.
 CACHE_FOUNDATION_VERSION = 1
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
-    "comment-code": "2026-11-29-finding-spans",
+    "comment-code": "2026-11-29-unit-ast-resolution",
     "cyclomatic-complexity": "2026-11-29-finding-spans",
     "sfc": "2026-11-29-finding-spans",
     "variables": "2026-11-29-finding-spans",
@@ -802,7 +802,7 @@ _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "module-layout": "2026-11-29-finding-spans",
     "picture-display-paths": "2026-11-29-finding-spans",
     "icf": "2026-11-29-finding-spans",
-    "dataflow": "2026-11-29-finding-spans",
+    "dataflow": "2026-11-29-dataflow-state-field-flag",
     "same-cycle": "2026-11-29-finding-spans",
     "alarm-integrity": "2026-11-29-finding-spans",
     "library-contracts": "2026-11-29-finding-spans",

@@ -4,6 +4,7 @@ import pytest
 from sattline_parser.models.ast_model import (
     BasePicture,
     CodeItem,
+    DataType,
     Equation,
     FrameModule,
     ModuleCode,
@@ -106,6 +107,44 @@ def _root(
         submodules=submodules,
         modulecode=ModuleCode(equationblocks=[], sequences=[]),
     )
+
+
+def _record_picture(*, state: bool, declare_record: bool = True) -> BasePicture:
+    payload = DataType(
+        name="Payload",
+        description=None,
+        datecode=None,
+        var_list=[
+            Variable(name="Left", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Right", datatype=ScalarDatatype.INTEGER),
+        ],
+    )
+    return BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[payload] if declare_record else [],
+        localvariables=[Variable(name="Shared", datatype="Payload", state=state)],
+        modulecode=ModuleCode(
+            equationblocks=[
+                _eq("One", [_assign("Shared.Left", 1)]),
+                _eq("Two", [_assign("Shared.Left", 2)]),
+            ],
+            sequences=[],
+        ),
+    )
+
+
+@pytest.mark.parametrize("declare_record", [True, False])
+def test_a_state_record_keeps_its_flag_through_a_field_write(declare_record: bool) -> None:
+    """The declaration's STATE flag covers a field, resolved layout or not."""
+    assert _multi_site_issues(_record_picture(state=True, declare_record=declare_record)) == []
+
+
+def test_a_non_state_record_with_field_writes_reports_one_conflict() -> None:
+    issues = _multi_site_issues(_record_picture(state=False))
+
+    assert len(issues) == 1
+    assert issues[0].data is not None
+    assert issues[0].data["symbol"] == "Root.Shared.Left"
 
 
 def test_frame_local_written_by_two_equations_reports_one_conflict() -> None:

@@ -751,8 +751,9 @@ def test_dataflow_scalar_helpers_compare_arith_and_labels() -> None:
     )
     assert helper_probe._resolve_ref({"var_name": 1}, missing_context) is None
     assert helper_probe._resolve_ref({"var_name": "Missing"}, missing_context) is None
-    assert helper_probe._resolve_state_flag(_ns(state=False, datatype=None), "leaf") is None
-    assert helper_probe._resolve_state_flag(_ns(state=False, datatype="RecordType"), "missing") is None
+    assert helper_probe._resolve_state_flag(_ns(state=False, datatype=None), "leaf") is False
+    assert helper_probe._resolve_state_flag(_ns(state=True, datatype=None), "leaf") is True
+    assert helper_probe._resolve_state_flag(_ns(state=False, datatype="RecordType"), "missing") is False
 
     assert helper_probe._compare_values(1, "==", 1) is True
     assert helper_probe._compare_values(1, "<>", 2) is True

@@ -308,23 +308,29 @@ class DataflowAnalyzer(
     ) -> bool | None:
         """Resolve a field's STATE flag.
 
+        A STATE declaration covers every field reached through it, so the
+        declaration's flag is combined with each field's flag instead of being
+        replaced by the last field. A field without its own flag therefore
+        keeps the declaration's answer.
+
         ``library`` is the library whose code references the variable; it keeps
         same-named records from different libraries on their own layouts. This
         analyzer has no warning channel, so an undecidable record name leaves
-        the flag unresolved instead of guessing a layout.
+        the flag unresolved instead of guessing a layout. The declaration's own
+        flag is still known in that case and is returned unchanged.
         """
         resolved_state = getattr(variable, "state", None)
         current_datatype = getattr(variable, "datatype", None)
         for field_name in (segment for segment in field_path.split(".") if segment):
             if current_datatype is None or not isinstance(current_datatype, str):
-                return None
+                return resolved_state
             record = resolve_record(self._type_graph, current_datatype, library=library)
             field = record.fields_by_key.get(identifier_key(field_name)) if record is not None else None
             if record is None or field is None:
-                return None
+                return resolved_state
             current_datatype = field.datatype
             library = record.library
-            resolved_state = field.state
+            resolved_state = bool(resolved_state) or bool(field.state)
         return resolved_state
 
     def _compare_values(self, left: ScalarValue, operator: str, right: ScalarValue) -> bool | None:

@@ -57,16 +57,16 @@ PINS: dict[str, tuple[str, str]] = {
         "e3e2c1ee9398336bc58d63a7528764b215fff4f9a7b011ca492ab02556cbd0c6",
     ),
     "comment-code": (
-        "2026-11-29-finding-spans",
-        "bf01abda941c375bdcd695e89d386898e5e1d45de4c43f8159e9c313ba3baaa2",
+        "2026-11-29-unit-ast-resolution",
+        "e1853ffbfe68df611e4f792a8f76808de6bd63dc0be095ecd3beb7745f94e50d",
     ),
     "cyclomatic-complexity": (
         "2026-11-29-finding-spans",
         "af74dfc5c0b5811c261f5182d5373eba6cfed637f3e2263a61b03e492f1df23f",
     ),
     "dataflow": (
-        "2026-11-29-finding-spans",
-        "3feff0375063c777013613350c91946407b4201860609525c3785a2e06d9f99e",
+        "2026-11-29-dataflow-state-field-flag",
+        "cd332175106a42a2d40595f93459b3044d26d4b8a0d8ac1e5f31de97694ada0c",
     ),
     "datatype-fields": (
         "2026-11-29-finding-spans",
