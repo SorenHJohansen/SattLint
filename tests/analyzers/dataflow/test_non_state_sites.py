@@ -17,7 +17,7 @@ from sattline_parser.models.ast_model import (
     SingleModule,
     Variable,
 )
-from sattline_parser.models.expressions import Assignment, BinOp, SLExpression, VarRef
+from sattline_parser.models.expressions import Assignment, BinOp, IfStmt, NotOp, SLExpression, VarRef
 
 from sattlint.analyzers.dataflow import analyze_dataflow
 from sattlint.analyzers.framework import Issue
@@ -202,3 +202,75 @@ def test_two_parallel_blocks_at_the_same_level_keep_separate_branches() -> None:
 
     assert len(issues) == 1
     assert issues[0].data is not None
+
+
+def _reset_guard(sequence: str) -> NotOp:
+    return NotOp(operand=_varref(f"{sequence}.Reset"))
+
+
+def _if(condition: object, statements: list[CodeItem]) -> IfStmt:
+    return IfStmt(branches=((condition, tuple(statements)),), else_block=None)
+
+
+def _guarded_module(name: str, statements: list[CodeItem]) -> SingleModule:
+    return SingleModule(
+        header=_hdr(name),
+        moduledef=None,
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        modulecode=ModuleCode(equationblocks=[_eq("Calculations", statements)], sequences=[]),
+        parametermappings=[],
+    )
+
+
+def test_two_nested_reset_guards_in_one_equation_do_not_hide_a_third_writer() -> None:
+    nested = _if(
+        _reset_guard("PhaseSequence"),
+        [_if(_reset_guard("OtherSequence"), [_assign("Shared", 1)])],
+    )
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[Variable(name="Shared", datatype=ScalarDatatype.INTEGER)],
+        submodules=[
+            _guarded_module("Fyld", [nested]),
+            _guarded_module("Toem", [_if(_reset_guard("ThirdSequence"), [_assign("Shared", 2)])]),
+        ],
+        modulecode=None,
+    )
+
+    issues = _multi_site_issues(bp)
+
+    assert len(issues) == 1
+    assert issues[0].data is not None
+    assert issues[0].data["symbol"] == "Root.Shared"
+
+
+def test_complementary_guards_in_separate_equations_are_still_reported() -> None:
+    """Known limitation: only sequence membership proves mutual exclusion.
+
+    ``IF Mode == 1`` and ``IF Mode == 2`` cannot both run, but the analyzer has
+    no model that proves two equation guards are exclusive, so both writers are
+    treated as continuous. This test pins the current false positive instead of
+    adding another guard heuristic.
+    """
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[
+            Variable(name="Shared", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Mode", datatype=ScalarDatatype.INTEGER),
+        ],
+        modulecode=ModuleCode(
+            equationblocks=[
+                _eq("One", [_if(BinOp(left=_varref("Mode"), op="==", right=1), [_assign("Shared", 1)])]),
+                _eq("Two", [_if(BinOp(left=_varref("Mode"), op="==", right=2), [_assign("Shared", 2)])]),
+            ],
+            sequences=[],
+        ),
+    )
+
+    issues = _multi_site_issues(bp)
+
+    assert len(issues) == 1
+    assert issues[0].data is not None
+    assert issues[0].data["symbol"] == "Root.Shared"

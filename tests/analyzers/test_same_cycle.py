@@ -336,7 +336,7 @@ def test_external_mapping_overlap_is_not_a_proven_hazard() -> None:
     assert report.issues == []
 
 
-def test_dataflow_non_state_multi_site_treats_sibling_operation_guards_as_exclusive() -> None:
+def test_dataflow_non_state_multi_site_does_not_assume_sibling_operations_are_exclusive() -> None:
     def module(name: str, value: int, *, guarded: bool) -> SingleModule:
         statements: list[CodeItem] = [_assign("Shared", value)]
         code: list[CodeItem] = [*statements]
@@ -371,7 +371,9 @@ def test_dataflow_non_state_multi_site_treats_sibling_operation_guards_as_exclus
         modulecode=None,
     )
 
-    assert _multi_site_issues(guarded_bp) == []
+    # Nothing in the language says only one operation can be out of reset, so
+    # two differently guarded writers are still compared.
+    assert len(_multi_site_issues(guarded_bp)) == 1
     assert len(_multi_site_issues(unguarded_bp)) == 1
 
 
