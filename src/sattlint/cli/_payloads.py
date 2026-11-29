@@ -52,6 +52,8 @@ class ProjectInfo(TypedDict):
     slproj_version: int
     mode: str
     targets: list[str]
+    # Problems with the configured target list, such as a name listed twice.
+    warnings: list[str]
     analyzers: list[str]
     string_capacities: StringCapacitiesDict
     analysis: dict[str, object]

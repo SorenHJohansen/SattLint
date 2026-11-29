@@ -17,6 +17,7 @@ from ..project import SLPROJ_FILENAME, SLPROJ_VERSION, discover_project, load_pr
 from ..project.io import ProjectAmbiguousError, select_project_in_directory
 from ..project.models import SattLintProjectFile
 from ..runs import runs_dir_location
+from ..utils.casefolding import dedupe_unit_names
 from ._output import CliError
 from ._payloads import ConfigInfo, ProjectInfo, ProjectPaths
 
@@ -111,8 +112,11 @@ def project_paths(cfg: ConfigDict) -> ProjectPaths:
 
 
 def project_payload(project: SattLintProjectFile, *, quiet: bool = False) -> ProjectInfo:
+    from ..project.targets import duplicate_target_warnings  # noqa: PLC0415
+
     cfg = effective_project_config(project, quiet=quiet)
     raw = project.data
+    configured_targets = list(raw.get("analyzed_programs_and_libraries", []))
     config_path = config_path_location()
     config: ConfigInfo = {"path": str(config_path), "exists": config_path.exists()}
     return {
@@ -120,7 +124,8 @@ def project_payload(project: SattLintProjectFile, *, quiet: bool = False) -> Pro
         "root": str(project.root),
         "slproj_version": int(raw.get("slproj_version", SLPROJ_VERSION)),
         "mode": str(raw.get("mode", "official")),
-        "targets": list(raw.get("analyzed_programs_and_libraries", [])),
+        "targets": dedupe_unit_names(configured_targets),
+        "warnings": duplicate_target_warnings(configured_targets),
         "analyzers": list(raw.get("analyzers", [])),
         "string_capacities": resolve_string_capacities(cfg).as_dict(),
         "analysis": effective_analysis_settings(cfg),

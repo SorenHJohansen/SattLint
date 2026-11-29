@@ -82,6 +82,9 @@ them as `ignored_files`.
   would depend on search order. Remove one file or correct the directory.
 - A configured name that keeps its file suffix is an error that suggests the
   bare name.
+- A configured target that repeats an earlier name, including a case-only
+  repeat, is a warning. The first spelling is kept, and the warning names both
+  entries; the project still loads and analyzes the unit once.
 - A configured target that no root provides is an error that names the target
   and asks for the directory or name correction.
 

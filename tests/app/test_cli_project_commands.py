@@ -315,6 +315,97 @@ def test_project_check_accepts_a_valid_project(
     assert "Result:  ok" in capsys.readouterr().out
 
 
+def test_project_check_warns_about_a_repeated_target_without_failing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_program(tmp_path / "programs", "Demo")
+    _write_project(tmp_path, ["Demo", "Demo"])
+
+    code = run_cli(["project", "check", "--format", "json"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["target_count"] == 1
+    duplicate_warnings = [warning for warning in payload["warnings"] if "Duplicate target" in warning]
+    assert duplicate_warnings == [
+        "Duplicate target in analyzed_programs_and_libraries: "
+        "'Demo' and 'Demo' name one unit; the spelling 'Demo' is kept."
+    ]
+
+
+def test_project_check_warns_about_a_case_only_repeated_target(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_program(tmp_path / "programs", "Demo")
+    _write_project(tmp_path, ["Demo", "demo"])
+
+    code = run_cli(["project", "check", "--format", "json"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    duplicate_warnings = [warning for warning in payload["warnings"] if "Duplicate target" in warning]
+    assert duplicate_warnings == [
+        "Duplicate target in analyzed_programs_and_libraries: "
+        "'Demo' and 'demo' name one unit; the spelling 'Demo' is kept."
+    ]
+
+
+def test_project_check_text_reports_ok_with_warnings_for_a_repeated_target(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_program(tmp_path / "programs", "Demo")
+    _write_project(tmp_path, ["Demo", "Demo"])
+
+    code = run_cli(["project", "check"])
+
+    assert code == 0
+    assert "Result:  ok (warnings)" in capsys.readouterr().out
+
+
+def test_project_check_does_not_warn_about_distinct_targets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_program(tmp_path / "programs", "Demo")
+    _write_program(tmp_path / "programs", "Other")
+    _write_project(tmp_path, ["Demo", "Other"])
+
+    code = run_cli(["project", "check", "--format", "json"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert not [warning for warning in payload["warnings"] if "Duplicate target" in warning]
+
+
+def test_project_show_and_targets_report_the_same_target_count(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_program(tmp_path / "programs", "Demo")
+    _write_project(tmp_path, ["Demo", "demo"])
+
+    assert run_cli(["project", "show", "--format", "json"]) == 0
+    shown = json.loads(capsys.readouterr().out)["project"]["targets"]
+    assert run_cli(["project", "targets", "--format", "json"]) == 0
+    discovered = json.loads(capsys.readouterr().out)["targets"]
+
+    assert len(shown) == len(discovered) == 1
+
+
 def test_project_check_reports_a_limit_above_the_user_ceiling(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

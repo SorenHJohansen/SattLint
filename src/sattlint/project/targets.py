@@ -21,7 +21,7 @@ from typing import cast
 
 from ..config.types import ConfigDict, ConfigMode
 from ..parser_api import LoadMode, UnitIdentity, code_ext_candidates
-from ..utils.casefolding import unit_key
+from ..utils.casefolding import dedupe_unit_names, unit_key
 from .root_order import ordered_root_entries
 
 
@@ -174,6 +174,33 @@ def _same_suffix_warnings(stem: str, paths: Sequence[Path], root: Path) -> list[
     return warnings
 
 
+def duplicate_target_warnings(names: Sequence[str]) -> list[str]:
+    """Warn about each configured target that repeats an earlier name.
+
+    Identity follows the language name rule, so a case-only repeat is a
+    duplicate too. The first spelling is the one the loader keeps, so every
+    warning names that spelling alongside the repeat it replaces.
+    """
+    non_blank = [name.strip() for name in names if name.strip()]
+    kept = dedupe_unit_names(non_blank)
+    if len(kept) == len(non_blank):
+        return []
+    kept_by_key = {unit_key(name): name for name in kept}
+    seen: dict[str, int] = {}
+    warnings: list[str] = []
+    for name in non_blank:
+        key = unit_key(name)
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] == 1:
+            continue
+        first = kept_by_key[key]
+        warnings.append(
+            "Duplicate target in analyzed_programs_and_libraries: "
+            f"{first!r} and {name!r} name one unit; the spelling {first!r} is kept."
+        )
+    return warnings
+
+
 def scan_project_targets(cfg: ConfigDict) -> TargetScan:
     """List targets under the configured roots and report identity problems.
 
@@ -186,6 +213,8 @@ def scan_project_targets(cfg: ConfigDict) -> TargetScan:
     candidate_suffixes = frozenset(CANDIDATE_CODE_SUFFIXES)
     scan = TargetScan(mode=mode)
     seen: dict[str, ProjectTarget] = {}
+    configured_targets = _configured_targets(cfg)
+    scan.warnings.extend(duplicate_target_warnings(configured_targets))
 
     for root, kind in _configured_roots(cfg):
         root_files = _scan_root(root, active_suffixes=active_suffixes, candidate_suffixes=candidate_suffixes)
@@ -206,7 +235,7 @@ def scan_project_targets(cfg: ConfigDict) -> TargetScan:
     if scan.ignored_files:
         scan.warnings.append(ignored_candidates_message(scan.ignored_files, mode))
 
-    for index, raw_target in enumerate(_configured_targets(cfg)):
+    for index, raw_target in enumerate(configured_targets):
         name = str(raw_target)
         identity = UnitIdentity.of(name)
         suffix = Path(name).suffix.lower()
@@ -288,6 +317,7 @@ __all__ = [
     "ModeInference",
     "ProjectTarget",
     "TargetScan",
+    "duplicate_target_warnings",
     "ignored_candidates_message",
     "infer_project_mode",
     "scan_project_targets",

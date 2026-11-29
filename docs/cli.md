@@ -65,7 +65,9 @@ The JSON payload contains:
 - the project path and root directory;
 - the project schema version;
 - the load mode;
-- configured targets and the project's analyzer selection;
+- configured targets, listed once even when a name is repeated in the project
+  file, with a warning naming each repeat and the spelling that is kept;
+- the project's analyzer selection;
 - the effective string capacities;
 - the effective `[analysis]` settings, with defaults resolved;
 - the resolved program, ABB, ICF, and additional library paths;
@@ -99,6 +101,9 @@ Options: `--project`, `--format {json,text}`, `--output`, `--quiet`.
   versions of the same unit, not a duplicate.
 - Two files for one unit with the same extension shadow each other and produce
   a warning.
+- A configured target that repeats an earlier name, including a case-only
+  repeat, produces a warning that names both entries and the spelling that is
+  kept.
 - The same name in two roots is an error that names both files.
 - A configured target that keeps a file suffix, or that is not found in any
   configured root, is an error that suggests the correction.
@@ -124,7 +129,10 @@ Options: `--project`, `--format {json,text}`, `--output`, `--quiet`.
 The check combines the conditional filesystem validation with the target scan,
 so an unused optional directory does not fail it while a missing required root
 or an ambiguous target does. It reports the active mode and the ignored source
-files the same way `project targets` does. The JSON payload carries `ok`,
+files the same way `project targets` does. A configured target that appears
+more than once, including a case-only repeat, is a warning rather than an
+error, because the loader analyzes the unit once; the text result then reads
+`ok (warnings)` and the exit code stays `0`. The JSON payload carries `ok`,
 `errors`, `warnings`, `target_count`, `mode`, and `ignored_files`. The command
 exits `0` when the project is valid, `1` when it reports an error, and `2` for a
 missing or unreadable project.

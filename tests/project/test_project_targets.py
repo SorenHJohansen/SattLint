@@ -15,6 +15,7 @@ from sattlint.config.types import ConfigDict
 from sattlint.project.targets import (
     CANDIDATE_CODE_SUFFIXES,
     _same_suffix_warnings,
+    duplicate_target_warnings,
     infer_project_mode,
     scan_project_targets,
 )
@@ -132,6 +133,51 @@ def test_same_suffix_warning_is_reported_for_two_distinct_paths() -> None:
 
     assert len(warnings) == 1
     assert "Both files use the .x extension" in warnings[0]
+
+
+def test_duplicate_target_warning_names_both_entries_and_the_kept_spelling() -> None:
+    assert duplicate_target_warnings(["Demo", "Demo"]) == [
+        "Duplicate target in analyzed_programs_and_libraries: "
+        "'Demo' and 'Demo' name one unit; the spelling 'Demo' is kept."
+    ]
+
+
+def test_case_only_duplicate_target_warning_names_the_kept_spelling() -> None:
+    assert duplicate_target_warnings(["Demo", "demo"]) == [
+        "Duplicate target in analyzed_programs_and_libraries: "
+        "'Demo' and 'demo' name one unit; the spelling 'Demo' is kept."
+    ]
+
+
+def test_distinct_and_blank_targets_produce_no_duplicate_warning() -> None:
+    assert duplicate_target_warnings(["Demo", "Other", " "]) == []
+
+
+def test_scan_warns_without_failing_for_a_repeated_configured_target(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    _write(programs, "Demo")
+
+    scan = scan_project_targets(_config(programs, analyzed_programs_and_libraries=["Demo", "Demo"]))
+
+    assert not scan.errors
+    assert [target.name for target in scan.targets] == ["Demo"]
+    duplicate_warnings = [warning for warning in scan.warnings if "Duplicate target" in warning]
+    assert len(duplicate_warnings) == 1
+    assert "'Demo' and 'Demo'" in duplicate_warnings[0]
+    assert "the spelling 'Demo' is kept" in duplicate_warnings[0]
+
+
+def test_scan_warns_without_failing_for_a_case_only_repeated_target(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    _write(programs, "Demo")
+
+    scan = scan_project_targets(_config(programs, analyzed_programs_and_libraries=["Demo", "demo"]))
+
+    assert not scan.errors
+    duplicate_warnings = [warning for warning in scan.warnings if "Duplicate target" in warning]
+    assert len(duplicate_warnings) == 1
+    assert "'Demo' and 'demo'" in duplicate_warnings[0]
+    assert "the spelling 'Demo' is kept" in duplicate_warnings[0]
 
 
 def test_scan_reports_files_the_official_mode_ignores(tmp_path: Path) -> None:

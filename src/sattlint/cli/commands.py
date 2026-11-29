@@ -405,10 +405,17 @@ def _project_text(project: ProjectInfo) -> list[str]:
         f"Version:   {_label(project['slproj_version'])}",
         f"Mode:      {_label(project['mode'])}",
         f"Targets:   {', '.join(_label(target) for target in project['targets']) or '(none)'}",
-        f"Analyzers: {', '.join(_label(analyzer) for analyzer in project['analyzers']) or '(none)'}",
-        "String capacities:",
-        *(f"  {key}: {project['string_capacities'][key]}" for key in STRING_CAPACITY_KEYS),
     ]
+    if project["warnings"]:
+        lines.append("Warnings:")
+        lines.extend(f"  - {_label(warning)}" for warning in project["warnings"])
+    lines.extend(
+        [
+            f"Analyzers: {', '.join(_label(analyzer) for analyzer in project['analyzers']) or '(none)'}",
+            "String capacities:",
+            *(f"  {key}: {project['string_capacities'][key]}" for key in STRING_CAPACITY_KEYS),
+        ]
+    )
     lines.extend(_analysis_text(project["analysis"]))
     lines.extend(
         [
@@ -566,11 +573,14 @@ def command_project_check(args: argparse.Namespace) -> int:
 
 
 def _project_check_text(payload: ProjectCheckPayload) -> list[str]:
+    result = "ok" if payload["ok"] else "failed"
+    if payload["ok"] and payload["warnings"]:
+        result += " (warnings)"
     lines = [
         f"Project: {_label(payload['project'])}",
         f"Mode:    {_label(payload['mode'])}",
         f"Targets: {payload['target_count']}",
-        "Result:  " + ("ok" if payload["ok"] else "failed"),
+        f"Result:  {result}",
     ]
     if payload["warnings"]:
         lines.append("Warnings:")
