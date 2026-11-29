@@ -165,6 +165,10 @@ know is not reported. For example, a value written in one module and read in
 another, or a length that depends on a procedure's cursor arithmetic, is left
 alone rather than guessed.
 
+Each finding carries the position of the statement that fails the check. A
+finding that describes the unit as a whole rather than one site keeps an empty
+line and column, because no single statement owns it.
+
 ## String style
 
 Key: `string-style`
