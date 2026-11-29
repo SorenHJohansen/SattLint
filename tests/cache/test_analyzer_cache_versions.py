@@ -54,7 +54,7 @@ def _is_wiring(path: Path) -> bool:
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
         "2026-11-29-wave5",
-        "941cc5ad4704a943521e464c72f892f9240d4276f26544bc8c9cf81da7ff7ce8",
+        "085440a84d7900e776368b797742527fb7898adda0d88e6194cb392c0bb42f45",
     ),
     "comment-code": (
         "2026-11-29-wave4b",
@@ -62,15 +62,15 @@ PINS: dict[str, tuple[str, str]] = {
     ),
     "cyclomatic-complexity": (
         "2026-11-29-wave4b",
-        "bd68e4c61e1b1a15864cfbe1309f72aec239cdd334fad324304a50fdad38b612",
+        "b1db89f539beb7715c14ea54674a6127ca578de3f8e92ae4c75219e80ba547d4",
     ),
     "dataflow": (
         "2026-11-29-wave5",
-        "c82eaa1bf090967fef608b143a7accf666b1d6ee232241445d6df4edf34d3f13",
+        "c51aace3ef99f90ce9daa2cdd0e1322aa7727d6cd8f18bdde74bfdc0e87690b9",
     ),
     "datatype-fields": (
         "2026-11-29-wave4b",
-        "a9061aee0c94a44955195682b4430b48a727db50881e456a1eb464060829173b",
+        "11aad12e277df6ac792b15c0e296c6f2f2704b76f2ec9fd1a9690e554643dbcc",
     ),
     "icf": (
         "2026-11-29-wave6-icf-budget",
@@ -82,11 +82,11 @@ PINS: dict[str, tuple[str, str]] = {
     ),
     "module-layout": (
         "2026-11-29-wave4b",
-        "5fa05766c61664b98d5493e006616600c40b2eaf54cba93850158911e65d99d3",
+        "2a4d4ed5d1e1b817dc4ece4b96d28398e42918f589e8d6002d8f5bacaec1d682",
     ),
     "moduletype-usage": (
         "2026-11-29-wave4b",
-        "4cf83a5535606e21e976af7d8bcbf72112561fcc4817c331681356bdd432b04e",
+        "daf6f04922c8a4e64ae1fc1398a338ef9389ff4b8fc9761213000d681e25ad24",
     ),
     "picture-display-paths": (
         "2026-11-25-stable-string-pass",
@@ -94,23 +94,23 @@ PINS: dict[str, tuple[str, str]] = {
     ),
     "same-cycle": (
         "2026-11-29-wave5",
-        "823403d752ad79baef82063147d372c32516c296ecf44db136c3f1a60d7d1a92",
+        "eacd3728616039f769a00bcfb1b8643ff3d01d74f93a02124ff57aecb0880b7c",
     ),
     "sfc": (
         "2026-11-29-wave4b",
-        "9bf4be9b6edc1edf8dd1ac728dabad33bde8d884fe66b4259b5ae29e4be8cc32",
+        "10dce14f350f33da504b4868b04ebec593c74e8cfebf6af2799146e28045b793",
     ),
     "string-capacity": (
         "2026-11-29-wave4b",
-        "17cbd71edb4319459a5fc71b002e04d7626a542b596019979a7a42ad7fe0238a",
+        "07ee729e38d4927831d3dc493c69b9ea65a34195b3cf321d097fa304ec1913d4",
     ),
     "string-style": (
         "2026-11-29-wave4b",
-        "17cbd71edb4319459a5fc71b002e04d7626a542b596019979a7a42ad7fe0238a",
+        "07ee729e38d4927831d3dc493c69b9ea65a34195b3cf321d097fa304ec1913d4",
     ),
     "variables": (
         "2026-11-29-latch-frontier",
-        "0b4dd2c2024b54bcad16d010634aabf2f885ddc751ede79d4dfcdd6b636a3345",
+        "449959e644066e876da74daeef80949c2686d6ff9d87826be46a29b7bb9f41e3",
     ),
 }
 
