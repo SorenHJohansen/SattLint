@@ -1337,16 +1337,14 @@ def _analyze_text(payload: AnalyzePayload) -> list[str]:
 def _finding_line(finding: FindingPayload) -> str:
     module = _label(finding["module"] or "(unknown)")
     target = _label(finding["target"] or "(project)")
-    location = _label(
-        format_source_location(
-            file=finding["file"],
-            line=finding["line"],
-            column=finding["column"],
-            end_line=finding["end_line"],
-        )
+    location = format_source_location(
+        file=finding["file"],
+        line=finding["line"],
+        column=finding["column"],
+        end_line=finding["end_line"],
     )
     tag = f"[{_label(finding['severity'])}] "
-    prefix = f"{tag}{target}  {location}  " if location else f"{tag}{target}  "
+    prefix = f"{tag}{target}  {_label(location)}  " if location else f"{tag}{target}  "
     return (
         f"{prefix}{module}: {kind_human_label(finding['kind'])} - "
         f"{_label(finding['message'])} ({_label(finding['analyzer'])})"
