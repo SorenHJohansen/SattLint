@@ -11,12 +11,13 @@ round-trip test, which writes real ``.s`` / ``.l`` fixtures into ``tmp_path``.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import ClassVar
 
 import pytest
 from sattline_parser import Diagnostic, DiagnosticCode, parse_source_text
-from sattline_parser.models.ast_model import BasePicture, DataType
+from sattline_parser.models.ast_model import BasePicture, DataType, ModuleTypeDef
 from sattline_parser.project import (
     CacheDisabledReason,
     DependencyCycleError,
@@ -303,6 +304,106 @@ def test_an_unrelated_broken_consumer_leaves_the_target_graph_unchanged() -> Non
     assert with_broken_consumer.source_dependencies == plain.source_dependencies
     assert with_broken_consumer.library_dependencies == plain.library_dependencies
     assert set(with_broken_consumer.failures) == {"A", "X"}
+
+
+def _definition_program(name: str, source_path: Path) -> SattLineProgram:
+    """A program whose indexing would populate every merged collection."""
+    code = replace(
+        _code(),
+        datatype_defs=[DataType(name="Rec", description=None, datecode=None)],
+        moduletype_defs=[ModuleTypeDef(name="Type")],
+    )
+    return SattLineProgram(name=name, code=code, source_path=source_path)
+
+
+def _assert_only_the_failure_is_recorded(graph: ProjectGraph) -> None:
+    assert graph.ast_by_name == {}
+    assert graph.root_origins == {}
+    assert graph.moduletype_defs == {}
+    assert graph.datatype_defs == {}
+    assert graph.source_files == set()
+    assert graph.source_file_libraries == {}
+    assert graph.source_dependencies == {}
+    assert graph.library_dependencies == {}
+    assert graph.graphics_attachments == {}
+    assert set(graph.failures) == {"A"}
+    assert graph.missing == [graph.failures["A"].message]
+
+
+def test_a_failing_stage_timing_sink_leaves_no_graph_trace() -> None:
+    """The timing callback runs before the merge, so its failure commits nothing."""
+    prg = Path("/tmp/base/prg")
+
+    def raising_sink(_name: str, _stage: str, _duration: float) -> None:
+        raise RuntimeError("timing exploded")
+
+    binding = ParserProjectBinding(
+        program_dir=prg,
+        other_lib_dirs=(),
+        abb_lib_dir=None,
+        mode=CodeMode.DRAFT,
+        stage_timing_sink=raising_sink,
+    )
+    graph = ProjectGraph()
+    convert_project_into_graph(
+        SattLineProject.from_programs({"A": _definition_program("A", prg / "A.s")}),
+        graph,
+        binding=binding,
+        root_name="A",
+    )
+
+    _assert_only_the_failure_is_recorded(graph)
+
+
+def test_a_failing_library_dependency_merge_leaves_no_graph_trace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The dependency edge is recorded before the merge, so a failure there leaks nothing."""
+    prg = Path("/tmp/base/prg")
+
+    def fail_add_dependencies(_self: ProjectGraph, _library_name: str | None, _dep_libs: list[str]) -> None:
+        raise RuntimeError("dependency merge exploded")
+
+    monkeypatch.setattr(ProjectGraph, "add_library_dependencies", fail_add_dependencies)
+    graph = ProjectGraph()
+    convert_project_into_graph(
+        SattLineProject.from_programs({"A": _definition_program("A", prg / "A.s")}),
+        graph,
+        binding=_binding(prg),
+        root_name="A",
+    )
+
+    _assert_only_the_failure_is_recorded(graph)
+
+
+def test_a_successful_index_commits_every_definition_collection() -> None:
+    """The non-raising control shows the merge still populates every collection."""
+    prg = Path("/tmp/base/prg")
+    recorded: list[tuple[str, str]] = []
+    binding = ParserProjectBinding(
+        program_dir=prg,
+        other_lib_dirs=(),
+        abb_lib_dir=None,
+        mode=CodeMode.DRAFT,
+        stage_timing_sink=lambda name, stage, _duration: recorded.append((name, stage)),
+    )
+    graph = ProjectGraph()
+    convert_project_into_graph(
+        SattLineProject.from_programs({"A": _definition_program("A", prg / "A.s")}),
+        graph,
+        binding=binding,
+        root_name="A",
+    )
+
+    assert set(graph.ast_by_name) == {"A"}
+    assert set(graph.root_origins) == {"A"}
+    assert set(graph.moduletype_defs) == {("PRG", "TYPE", "A.S")}
+    assert set(graph.datatype_defs) == {("PRG", "REC", "A.S")}
+    assert graph.source_files == {prg / "A.s"}
+    assert graph.source_file_libraries == {prg / "A.s": "prg"}
+    assert graph.library_dependencies == {"PRG": set()}
+    assert recorded == [("A", "index")]
+    assert graph.failures == {}
 
 
 def test_convert_ast_only_skips_graphics_and_indexing() -> None:

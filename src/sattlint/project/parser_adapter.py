@@ -473,15 +473,19 @@ def _index_program(
         # dependency edges behind for a program reported as failed.
         delta = ProjectGraph()
         delta.index_from_basepic(program.code, source_path=code_path, library_name=library_name, program_name=name)
+        # Every step that can fail runs before the merge, including the timing
+        # sink and the dependency edge. The merge itself is the commit point, so
+        # a failure anywhere above leaves the graph without any trace of this
+        # program's definitions.
+        if binding.stage_timing_sink is not None:
+            binding.stage_timing_sink(name, "index", perf_counter() - index_started_at)
+        graph.add_library_dependencies(library_name, dep_libs)
+        lib_names[unit_key(name)] = library_name
         graph.root_origins.update(delta.root_origins)
         graph.moduletype_defs.update(delta.moduletype_defs)
         graph.datatype_defs.update(delta.datatype_defs)
         graph.source_files.update(delta.source_files)
         graph.source_file_libraries.update(delta.source_file_libraries)
-        graph.add_library_dependencies(library_name, dep_libs)
-        lib_names[unit_key(name)] = library_name
-        if binding.stage_timing_sink is not None:
-            binding.stage_timing_sink(name, "index", perf_counter() - index_started_at)
     except Exception as ex:  # noqa: BLE001 - one failed program is recorded, never re-raised
         # Validation, graphics, and indexing run after the name is committed
         # to the graph, so a later failure must retract every trace of the
