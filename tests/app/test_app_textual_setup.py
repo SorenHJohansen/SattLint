@@ -507,9 +507,12 @@ def test_textual_new_project_creates_project_at_the_entered_path(
     assert any("already exists" in message for message in messages)
 
 
-def test_textual_setup_change_autosaves_to_slproj(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_textual_setup_change_autosaves_to_slproj(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = make_textual_app()
     project_path = app_instance._project.path
+    external = tmp_path / "external-programs"
+    external.mkdir()
+    external_root = external.as_posix()
 
     monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
@@ -518,12 +521,12 @@ def test_textual_setup_change_autosaves_to_slproj(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(app_instance, "_write_output", lambda text: None)
     app_instance._active_view = "setup"
 
-    app_instance._cfg["program_dir"] = "/some/program/dir"
+    app_instance._cfg["program_dir"] = external_root
     app_instance._mark_setup_changed("updated")
 
     assert app_instance._dirty is False
     saved = load_project(project_path)
-    assert saved.data["program_dir"] == "/some/program/dir"
+    assert saved.data["program_dir"] == external_root
     assert saved.data["allow_external_roots"] is True
     assert saved.data["slproj_version"] == 2
     assert saved.data["string_capacities"] == {

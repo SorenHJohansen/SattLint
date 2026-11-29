@@ -30,6 +30,7 @@ def _write_project(
     analyzers: list[str] | None = None,
     icf_dir: str = "",
 ) -> Path:
+    """Write a project file; path values are JSON-quoted so Windows backslashes stay literal."""
     programs = root / "programs"
     programs.mkdir(parents=True, exist_ok=True)
     project = root / ".slproj"
@@ -41,8 +42,8 @@ def _write_project(
                 f"analyzers = {json.dumps(analyzers or ['variables'])}",
                 'mode = "official"',
                 'program_dir = "programs"',
-                f'ABB_lib_dir = "{abb or ""}"',
-                f'icf_dir = "{icf_dir}"',
+                f"ABB_lib_dir = {json.dumps(str(abb or ''))}",
+                f"icf_dir = {json.dumps(str(icf_dir))}",
                 "other_lib_dirs = []",
                 "",
                 "[string_capacities]",

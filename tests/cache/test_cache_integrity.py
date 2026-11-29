@@ -94,8 +94,12 @@ def test_cache_artifacts_are_owner_only(tmp_path: Path) -> None:
 
     artifacts = sorted(path for path in (tmp_path / "caches").rglob("*") if path.is_file())
     assert artifacts
-    assert {_mode(path) for path in artifacts} == {0o600}
-    assert _mode(cache_module._pickle_hmac_key_path()) == 0o600
+    assert ast_cache.load("key") is not None
+    assert report_cache.load("key") is not None
+    # NTFS enforces access through ACLs, so a POSIX mode is not meaningful there.
+    if os.name == "posix":
+        assert {_mode(path) for path in artifacts} == {0o600}
+        assert _mode(cache_module._pickle_hmac_key_path()) == 0o600
 
 
 def test_run_records_are_owner_only(tmp_path: Path) -> None:
@@ -108,7 +112,11 @@ def test_run_records_are_owner_only(tmp_path: Path) -> None:
     artifacts = sorted(path for path in runs_dir.iterdir() if path.is_file())
     assert artifacts
     assert stored.run_id
-    assert {_mode(path) for path in artifacts} == {0o600}
+    run_file = runs_dir / f"{stored.run_id}.json"
+    assert json.loads(run_file.read_text(encoding="utf-8"))["run_id"] == stored.run_id
+    # NTFS enforces access through ACLs, so a POSIX mode is not meaningful there.
+    if os.name == "posix":
+        assert {_mode(path) for path in artifacts} == {0o600}
 
 
 def test_signing_key_lives_outside_the_cache_tree(tmp_path: Path) -> None:

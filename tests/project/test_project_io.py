@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 from typing import cast
 
 import pytest
+import tomli_w
 
 from sattlint.config.types import ConfigDict
 from sattlint.models.project_graph import ProjectGraph
@@ -35,6 +37,22 @@ STANDARD_STRING_CAPACITIES_TOML = (
 def _write_project(path: Path, body: str = "") -> None:
     """Write a valid version 2 project: top-level values, then the required table."""
     path.write_text(f"slproj_version = {SLPROJ_VERSION}\n{body}{STANDARD_STRING_CAPACITIES_TOML}", encoding="utf-8")
+
+
+def _write_project_values(path: Path, values: dict[str, object]) -> None:
+    """Write a version 2 project through the TOML writer, so paths keep their literal characters."""
+    payload: dict[str, object] = {
+        "slproj_version": SLPROJ_VERSION,
+        **values,
+        "string_capacities": {
+            "identstring": 15,
+            "tagstring": 30,
+            "string": 40,
+            "linestring": 80,
+            "maxstring": 140,
+        },
+    }
+    path.write_text(tomli_w.dumps(payload), encoding="utf-8")
 
 
 def _project_with_roots(tmp_path: Path, body: str) -> tuple[Path, Path, Path]:
@@ -284,6 +302,21 @@ def test_save_and_reload_preserves_values(tmp_path: Path) -> None:
     assert project.data["analysis"] == {"validate": True}
 
 
+def test_save_project_round_trips_a_windows_path(tmp_path: Path) -> None:
+    windows_root = r"C:\projects\demo\programs"
+    path = tmp_path / "proj.slproj"
+    project = init_project(path)
+    project.data["program_dir"] = windows_root
+    project.data["allow_external_roots"] = True
+
+    save_project(path, project.data)
+
+    with path.open("rb") as fh:
+        raw = tomllib.load(fh)
+    assert raw["program_dir"] == windows_root
+    assert load_project(path).data["program_dir"] == windows_root
+
+
 def test_project_analysis_survives_effective_config_merge(tmp_path: Path) -> None:
     path = tmp_path / "proj.slproj"
     data: dict[str, object] = {
@@ -406,7 +439,7 @@ def test_load_project_refuses_a_parent_relative_root_outside_the_project(tmp_pat
 
 def test_load_project_refuses_an_absolute_root_outside_the_project(tmp_path: Path) -> None:
     path, project_root, outside = _project_with_roots(tmp_path, "")
-    _write_project(path, f'program_dir = "{outside}"\n')
+    _write_project_values(path, {"program_dir": str(outside)})
 
     with pytest.raises(ValueError) as raised:
         load_project(path)
@@ -455,7 +488,7 @@ def test_load_project_warns_about_an_absolute_root_inside_the_project(tmp_path: 
     project_root.mkdir()
     inside = project_root / "programs"
     path = project_root / "proj.slproj"
-    _write_project(path, f'program_dir = "{inside}"\n')
+    _write_project_values(path, {"program_dir": str(inside)})
 
     project = load_project(path)
 
