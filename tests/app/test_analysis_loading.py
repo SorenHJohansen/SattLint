@@ -53,16 +53,16 @@ def test_app_analysis_wrappers_delegate_to_underlying_helpers(monkeypatch: pytes
     assert checks_execution.get_enabled_analyzers() == ["variables"]
 
 
-def test_target_validation_warnings_keeps_controllib_dependency_warning():
+def test_target_validation_warnings_keeps_only_the_targets_warnings():
     assert project_application._target_validation_warnings(
         "ColumnLib",
         [
-            "ColumnLib: dependency 'controllib' unavailable: expected proprietary dependency",
+            "ColumnLib: dependency 'MissingVendorLib' has no code file",
             "ColumnLib: warning one",
             "dep_b: warning two",
         ],
     ) == [
-        "ColumnLib: dependency 'controllib' unavailable: expected proprietary dependency",
+        "ColumnLib: dependency 'MissingVendorLib' has no code file",
         "ColumnLib: warning one",
     ]
 

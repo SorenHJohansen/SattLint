@@ -113,7 +113,7 @@ def test_record_missing_library_strict_raises_without_side_effects(graph: Projec
     assert "MISSINGLIB" not in graph.unavailable_libraries
 
 
-def test_record_missing_library_controllib_is_missing_like_any_other(graph: ProjectGraph) -> None:
+def test_record_missing_library_is_reported_like_any_other(graph: ProjectGraph) -> None:
     record_missing_library(graph, name="AlphaUnitL", mode="official", strict=False)
 
     assert "ALPHAUNITL" in graph.unavailable_libraries

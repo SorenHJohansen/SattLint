@@ -198,7 +198,7 @@ def test_iter_loaded_projects_emits_debug_load_summary_when_debug_enabled(monkey
         source_files={Path("programs/TargetA.s"), Path("libs/Dep.l")},
         warnings=["warn"],
         missing=["MissingLib"],
-        unavailable_libraries={"ControlLib"},
+        unavailable_libraries={"MissingVendorLib"},
         load_stage_timings={
             "load_or_parse": 1.25,
             "validate": 0.5,

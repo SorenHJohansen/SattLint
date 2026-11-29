@@ -264,7 +264,7 @@ def test_an_unavailable_library_is_reported_in_json_and_text(
             TargetCompleteness(
                 target_name="Partial",
                 suppressed_diagnostics={"UNKNOWN_DATATYPE_NAME": 3},
-                unavailable_libraries=("CONTROLLIB",),
+                unavailable_libraries=("MISSINGVENDORLIB",),
             ),
         ),
     )
@@ -280,10 +280,10 @@ def test_an_unavailable_library_is_reported_in_json_and_text(
     assert code == 0
     completeness = payload["summary"]["completeness"]
     assert completeness["analyzed"] == ["Partial"]
-    assert completeness["unavailable_libraries"] == ["CONTROLLIB"]
+    assert completeness["unavailable_libraries"] == ["MISSINGVENDORLIB"]
     assert completeness["suppressed_parser_diagnostics"] == {"UNKNOWN_DATATYPE_NAME": 3}
 
     code, out, _err = _analyze(capsys, project, output_format="text")
     assert code == 0
-    assert "Library could not be loaded: CONTROLLIB" in out
+    assert "Library could not be loaded: MISSINGVENDORLIB" in out
     assert "UNKNOWN_DATATYPE_NAME: 3" in out
