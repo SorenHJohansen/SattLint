@@ -18,6 +18,8 @@ class DocsChecker(Protocol):
 
     def check_root_entry(self, root: Path) -> list[str]: ...
 
+    def markdown_files(self, root: Path) -> list[Path]: ...
+
 
 def _load_checker() -> DocsChecker:
     spec = importlib.util.spec_from_file_location("sattlint_check_docs", ROOT / "scripts" / "check_docs.py")
@@ -117,3 +119,26 @@ def test_check_root_entry_requires_docs_index_link(tmp_path: Path) -> None:
 
     readme.write_text("# Project\n", encoding="utf-8")
     assert CHECKER.check_root_entry(tmp_path) == ["README.md: must link to docs/README.md"]
+
+
+def test_repository_markdown_files_include_the_entry_points() -> None:
+    files = {path.relative_to(ROOT).as_posix() for path in CHECKER.markdown_files(ROOT)}
+
+    assert "README.md" in files
+    assert "docs/README.md" in files
+
+
+def test_repository_links_and_anchors_resolve() -> None:
+    problems: list[str] = []
+    for path in CHECKER.markdown_files(ROOT):
+        problems.extend(CHECKER.check_file(path, ROOT))
+
+    assert problems == []
+
+
+def test_repository_docs_index_links_every_page() -> None:
+    assert CHECKER.check_docs_index(ROOT) == []
+
+
+def test_repository_root_entry_links_the_docs_index() -> None:
+    assert CHECKER.check_root_entry(ROOT) == []
