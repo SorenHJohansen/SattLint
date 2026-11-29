@@ -35,6 +35,10 @@ _PROFILE_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 # is absent on platforms that do not support it; the regular-file check after
 # the open still rejects a directory or device there.
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+# Without this flag the Windows CRT opens the log in text mode and rewrites
+# every newline to CRLF, so the bytes written no longer match the encoded
+# event and the rotation threshold is measured against the wrong size.
+_O_BINARY = getattr(os, "O_BINARY", 0)
 
 
 def is_profiling_enabled() -> bool:
@@ -65,7 +69,11 @@ def _open_profile_log(path: Path) -> int | None:
     widens the file mode a replaced path might have brought in.
     """
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | _O_NOFOLLOW, _PROFILE_LOG_MODE)
+        fd = os.open(
+            path,
+            os.O_WRONLY | os.O_CREAT | os.O_APPEND | _O_NOFOLLOW | _O_BINARY,
+            _PROFILE_LOG_MODE,
+        )
     except OSError:
         return None
     try:

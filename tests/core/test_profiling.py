@@ -90,6 +90,24 @@ def test_profile_log_rotates_before_exceeding_the_cap(tmp_path: Path, monkeypatc
     assert json.loads(current_lines[-1])["target_name"] == "Target29"
 
 
+def test_profile_log_writes_the_encoded_bytes_unchanged(tmp_path: Path) -> None:
+    log_path = tmp_path / "profile" / "profile.jsonl"
+    recorder = profiling.ProfileRecorder(log_path)
+
+    _emit_events(recorder, 1)
+
+    raw = log_path.read_bytes()
+    # A text-mode CRT would insert CR before every LF and make the file larger
+    # than the encoded event, breaking rotation and JSONL framing.
+    assert b"\r\n" not in raw
+    assert raw.endswith(b"\n")
+    payload = raw[:-1]
+    assert len(raw) == len(payload) + 1
+    event = json.loads(payload.decode("utf-8"))
+    assert event["kind"] == profiling.APP_PROFILE_KIND
+    assert event["target_name"] == "Target0"
+
+
 def test_profile_events_larger_than_the_cap_are_dropped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(profiling, "PROFILE_LOG_MAX_BYTES", 20)
     log_path = tmp_path / "profile" / "profile.jsonl"
