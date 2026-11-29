@@ -1,5 +1,6 @@
 """Regression tests for non-STATE cross-site write conflicts."""
 
+import pytest
 from sattline_parser.models.ast_model import (
     BasePicture,
     CodeItem,
@@ -18,7 +19,16 @@ from sattline_parser.models.ast_model import (
     SingleModule,
     Variable,
 )
-from sattline_parser.models.expressions import Assignment, BinOp, IfStmt, NotOp, SLExpression, VarRef
+from sattline_parser.models.expressions import (
+    Assignment,
+    BoolOp,
+    Compare,
+    FuncCall,
+    IfStmt,
+    NotOp,
+    SLExpression,
+    VarRef,
+)
 
 from sattlint.analyzers.dataflow import analyze_dataflow
 from sattlint.analyzers.framework import Issue
@@ -243,14 +253,74 @@ def test_two_nested_reset_guards_in_one_equation_do_not_hide_a_third_writer() ->
     assert issues[0].data["symbol"] == "Root.Shared"
 
 
-def test_complementary_guards_in_separate_equations_are_still_reported() -> None:
-    """Known limitation: only sequence membership proves mutual exclusion.
+def _compare(name: str, operator: str, value: int) -> Compare:
+    return Compare(left=_varref(name), op=operator, right=value)
 
-    ``IF Mode == 1`` and ``IF Mode == 2`` cannot both run, but the analyzer has
-    no model that proves two equation guards are exclusive, so both writers are
-    treated as continuous. This test pins the current false positive instead of
-    adding another guard heuristic.
-    """
+
+def _guarded_equations(first: SLExpression, second: SLExpression) -> BasePicture:
+    return BasePicture(
+        header=_hdr("Root"),
+        localvariables=[
+            Variable(name="Shared", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Mode", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Other", datatype=ScalarDatatype.INTEGER),
+        ],
+        modulecode=ModuleCode(
+            equationblocks=[
+                _eq("One", [_if(first, [_assign("Shared", 1)])]),
+                _eq("Two", [_if(second, [_assign("Shared", 2)])]),
+            ],
+            sequences=[],
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (_compare("Mode", "==", 1), _compare("Mode", "==", 2)),
+        (_compare("Mode", "==", 1), _compare("Mode", "<>", 1)),
+        (_compare("Mode", "<", 1), _compare("Mode", ">=", 1)),
+        (_compare("Mode", "<=", 1), _compare("Mode", ">", 1)),
+        (
+            BoolOp(op="AND", operands=(_compare("Mode", "==", 1), _compare("Other", "==", 2))),
+            NotOp(operand=_compare("Mode", "==", 1)),
+        ),
+    ],
+)
+def test_exclusive_guards_in_separate_equations_do_not_report_a_conflict(
+    first: SLExpression,
+    second: SLExpression,
+) -> None:
+    """Only one of two provably disjoint guards can hold in one scan."""
+    assert _multi_site_issues(_guarded_equations(first, second)) == []
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (_compare("Mode", "==", 1), _compare("Mode", "==", 1)),
+        (_compare("Mode", "==", 1), _compare("Other", "==", 2)),
+        (_compare("Mode", "<>", 1), _compare("Mode", "<>", 2)),
+        (_compare("Mode", "<", 1), _compare("Mode", "<=", 1)),
+        (
+            BoolOp(op="OR", operands=(_compare("Mode", "==", 1), _compare("Other", "==", 2))),
+            NotOp(operand=_compare("Mode", "==", 1)),
+        ),
+        (FuncCall(name="UnknownCheck", args=()), _compare("Mode", "==", 1)),
+    ],
+)
+def test_overlapping_or_unknown_guards_still_report_a_conflict(
+    first: SLExpression,
+    second: SLExpression,
+) -> None:
+    """A guard that is not proven disjoint never hides a lost write."""
+    issues = _multi_site_issues(_guarded_equations(first, second))
+
+    assert len(issues) == 1
+
+
+def test_an_unguarded_equation_write_conflicts_with_a_guarded_one() -> None:
     bp = BasePicture(
         header=_hdr("Root"),
         localvariables=[
@@ -259,8 +329,8 @@ def test_complementary_guards_in_separate_equations_are_still_reported() -> None
         ],
         modulecode=ModuleCode(
             equationblocks=[
-                _eq("One", [_if(BinOp(left=_varref("Mode"), op="==", right=1), [_assign("Shared", 1)])]),
-                _eq("Two", [_if(BinOp(left=_varref("Mode"), op="==", right=2), [_assign("Shared", 2)])]),
+                _eq("One", [_assign("Shared", 1)]),
+                _eq("Two", [_if(_compare("Mode", "==", 2), [_assign("Shared", 2)])]),
             ],
             sequences=[],
         ),
@@ -269,8 +339,50 @@ def test_complementary_guards_in_separate_equations_are_still_reported() -> None
     issues = _multi_site_issues(bp)
 
     assert len(issues) == 1
-    assert issues[0].data is not None
-    assert issues[0].data["symbol"] == "Root.Shared"
+
+
+def test_an_else_branch_is_guarded_by_the_negated_condition() -> None:
+    else_branch = IfStmt(
+        branches=((_compare("Mode", "==", 1), (_assign("Scratch", 0),)),),
+        else_block=(_assign("Shared", 2),),
+    )
+    one_block: list[CodeItem] = [else_branch]
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[
+            Variable(name="Shared", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Scratch", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Mode", datatype=ScalarDatatype.INTEGER),
+        ],
+        modulecode=ModuleCode(
+            equationblocks=[
+                _eq("One", one_block),
+                _eq("Two", [_if(_compare("Mode", "==", 1), [_assign("Shared", 1)])]),
+            ],
+            sequences=[],
+        ),
+    )
+
+    assert _multi_site_issues(bp) == []
+
+
+def test_complementary_guards_in_separate_equations_are_not_reported() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[
+            Variable(name="Shared", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Mode", datatype=ScalarDatatype.INTEGER),
+        ],
+        modulecode=ModuleCode(
+            equationblocks=[
+                _eq("One", [_if(_compare("Mode", "==", 1), [_assign("Shared", 1)])]),
+                _eq("Two", [_if(_compare("Mode", "==", 2), [_assign("Shared", 2)])]),
+            ],
+            sequences=[],
+        ),
+    )
+
+    assert _multi_site_issues(bp) == []
 
 
 def test_two_writing_equations_report_an_overwrite_and_a_multi_site_warning() -> None:

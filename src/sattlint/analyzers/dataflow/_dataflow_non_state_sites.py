@@ -6,10 +6,12 @@ every scan. Steps run in their own sequence, so two steps in one sequence are
 mutually exclusive while steps in different sequences, and steps in sibling
 branches of a parallel block, are concurrent.
 
-Only sequence membership and parallel-branch membership prove that two sites
-cannot run together. Equations guarded by different ``NOT <Seq>.Reset`` flags
-are still compared: nothing in the language establishes that only one operation
-can be out of reset at a time.
+Only sequence membership, parallel-branch membership, and provably disjoint
+guards on equation branches prove that two sites cannot run together. Guards
+are read conservatively: a comparison against a literal and its negated form
+contribute facts, a conjunction contributes each operand, and a disjunction or
+an unrecognized condition contributes none, so an unknown guard never hides a
+write.
 
 Two writing equations also produce a dead-overwrite finding, because the later
 write replaces the earlier one within the same scan. Both findings are kept:
@@ -55,6 +57,7 @@ from ...resolution.scope import ScopeContext
 from ...utils.casefolding import identifier_key
 from ..shared.ast_node_helpers import sequence_as_list as _sequence_as_list
 from ..shared.dependency_moduletype_usage import dependency_mapping_accesses, dependency_parameter_usage
+from ..shared.guard_constraints import GuardConstraint, extract_guard_constraints, guard_sets_are_exclusive
 from ..shared.instance_paths import collect_instance_paths
 
 _READ = "read"
@@ -77,6 +80,7 @@ class _SiteAccess:
     kind: str
     site: str
     sequence_key: tuple[str, ...] | None = None
+    guard_facts: frozenset[GuardConstraint] = frozenset()
 
 
 @dataclass(slots=True)
@@ -88,6 +92,24 @@ class _SiteGroup:
     display: str
     actions: dict[_SiteKey, set[str]]
     sites: dict[_SiteKey, set[str]]
+    write_guards: dict[_SiteKey, set[frozenset[GuardConstraint]]]
+
+    def guard_facts_by_site(self) -> dict[_SiteKey, frozenset[GuardConstraint]]:
+        """The facts every write at each site requires, or none when it varies.
+
+        Intersecting the guard sets of all writes at one site is sound: a fact
+        shared by every write there holds whenever that site writes anything.
+        A site whose writes disagree therefore proves nothing about itself.
+        """
+        guards: dict[_SiteKey, frozenset[GuardConstraint]] = {}
+        for site_key, guard_sets in self.write_guards.items():
+            iterator = iter(guard_sets)
+            empty: frozenset[GuardConstraint] = frozenset()
+            merged: frozenset[GuardConstraint] = next(iterator, empty)
+            for guard_set in iterator:
+                merged &= guard_set
+            guards[site_key] = merged
+        return guards
 
 
 def _group_site_accesses(accesses: list[_SiteAccess]) -> list[_SiteGroup]:
@@ -121,10 +143,13 @@ def _group_site_accesses(accesses: list[_SiteAccess]) -> list[_SiteGroup]:
                     display=first_by_key[prefix].symbol_display,
                     actions=defaultdict(set),
                     sites=defaultdict(set),
+                    write_guards=defaultdict(set),
                 )
                 groups[prefix] = group
             site_key: _SiteKey = (access.module_path, access.sequence_key, str(access.continuous_site))
             group.actions[site_key].add(access.kind)
+            if access.kind == _WRITE:
+                group.write_guards[site_key].add(access.guard_facts)
             if access.site:
                 group.sites[site_key].add(access.site)
 
@@ -139,14 +164,21 @@ def _group_site_accesses(accesses: list[_SiteAccess]) -> list[_SiteGroup]:
             existing.actions[site_key] |= kinds
         for site_key, sites in group.sites.items():
             existing.sites[site_key] |= sites
+        for site_key, guard_sets in group.write_guards.items():
+            existing.write_guards[site_key] |= guard_sets
 
     return sorted(comparable.values(), key=lambda group: str(group.representative))
 
 
-def _sites_can_share_a_scan(left: _SiteKey, right: _SiteKey) -> bool:
+def _sites_can_share_a_scan(
+    left: _SiteKey,
+    right: _SiteKey,
+    guard_facts_by_site: dict[_SiteKey, frozenset[GuardConstraint]],
+) -> bool:
     """Whether two write sites can both be active in one scan.
 
-    An equation block is active in every scan. A step site belongs to one
+    An equation block is active in every scan, unless its guard cannot hold
+    together with the other equation site's guard. A step site belongs to one
     sequence, and SattLine runs the steps of a sequence one at a time, so two
     sites in the same sequence are never compared. Different sequences, and
     sibling branches of one parallel block, run concurrently, so their step
@@ -156,6 +188,11 @@ def _sites_can_share_a_scan(left: _SiteKey, right: _SiteKey) -> bool:
         return False
     left_sequence = left[1]
     right_sequence = right[1]
+    if left_sequence is None and right_sequence is None:
+        return not guard_sets_are_exclusive(
+            guard_facts_by_site.get(left, frozenset()),
+            guard_facts_by_site.get(right, frozenset()),
+        )
     if left_sequence is None or right_sequence is None:
         return True
     return left_sequence != right_sequence
@@ -168,13 +205,16 @@ def _ordered_site_keys(site_keys: Iterable[_SiteKey]) -> list[_SiteKey]:
     )
 
 
-def _conflicting_write_sites(actions: dict[_SiteKey, set[str]]) -> list[_SiteKey]:
+def _conflicting_write_sites(
+    actions: dict[_SiteKey, set[str]],
+    guard_facts_by_site: dict[_SiteKey, frozenset[GuardConstraint]],
+) -> list[_SiteKey]:
     """The write sites that share a scan with at least one other write site."""
     write_sites = [site_key for site_key, kinds in actions.items() if _WRITE in kinds]
     participating: set[_SiteKey] = set()
     for index, left in enumerate(write_sites):
         for right in write_sites[index + 1 :]:
-            if _sites_can_share_a_scan(left, right):
+            if _sites_can_share_a_scan(left, right, guard_facts_by_site):
                 participating.add(left)
                 participating.add(right)
     return _ordered_site_keys(participating)
@@ -198,7 +238,8 @@ def collect_non_state_multi_site_issues(self: Any) -> None:
         decl_module_path = group.decl_module_path
         actions = group.actions
         sites = group.sites
-        conflicting_sites = _conflicting_write_sites(actions)
+        guard_facts_by_site = group.guard_facts_by_site()
+        conflicting_sites = _conflicting_write_sites(actions, guard_facts_by_site)
         if len(conflicting_sites) < 2:
             continue
 
@@ -355,6 +396,7 @@ def _record_dependency_mapping_accesses(
             "INSTANCE",
             None,
             accesses,
+            frozenset(),
         )
 
 
@@ -411,7 +453,16 @@ def _walk_sequence_nodes(
         if isinstance(node, SFCTransition):
             loop_step = _transition_loop_step_name(nodes, index)
             label = None if loop_step is None else f"STEP:{loop_step}:TRANS:{node.name or '<unnamed>'}"
-            _record_expression(self, node.condition, context, module_path, label, sequence_key, accesses)
+            _record_expression(
+                self,
+                node.condition,
+                context,
+                module_path,
+                label,
+                sequence_key,
+                accesses,
+                frozenset(),
+            )
             continue
         if isinstance(node, SFCAlternative):
             for branch in node.branches or []:
@@ -495,18 +546,59 @@ def _record_statement(
     continuous_site: str | None,
     sequence_key: tuple[str, ...] | None,
     accesses: list[_SiteAccess],
+    guard_facts: frozenset[GuardConstraint] = frozenset(),
 ) -> None:
     if isinstance(statement, IfStmt):
         for condition, branch_statements in statement.branches:
-            _record_expression(self, condition, context, module_path, continuous_site, sequence_key, accesses)
+            _record_expression(
+                self,
+                condition,
+                context,
+                module_path,
+                continuous_site,
+                sequence_key,
+                accesses,
+                guard_facts,
+            )
+            branch_guard_facts = guard_facts | _condition_guard_facts(self, condition, context)
             for branch_statement in branch_statements:
-                _record_statement(self, branch_statement, context, module_path, continuous_site, sequence_key, accesses)
+                _record_statement(
+                    self,
+                    branch_statement,
+                    context,
+                    module_path,
+                    continuous_site,
+                    sequence_key,
+                    accesses,
+                    branch_guard_facts,
+                )
+        else_guard_facts = guard_facts
+        for condition, _branch_statements in statement.branches:
+            else_guard_facts |= _condition_guard_facts(self, condition, context, negated=True)
         for else_statement in statement.else_block or ():
-            _record_statement(self, else_statement, context, module_path, continuous_site, sequence_key, accesses)
+            _record_statement(
+                self,
+                else_statement,
+                context,
+                module_path,
+                continuous_site,
+                sequence_key,
+                accesses,
+                else_guard_facts,
+            )
         return
 
     if isinstance(statement, Assignment):
-        _record_expression(self, statement.value, context, module_path, continuous_site, sequence_key, accesses)
+        _record_expression(
+            self,
+            statement.value,
+            context,
+            module_path,
+            continuous_site,
+            sequence_key,
+            accesses,
+            guard_facts,
+        )
         _record_ref(
             self,
             statement.target,
@@ -516,6 +608,7 @@ def _record_statement(
             continuous_site,
             sequence_key,
             accesses,
+            guard_facts,
         )
         return
 
@@ -530,10 +623,36 @@ def _record_statement(
             continuous_site,
             sequence_key,
             accesses,
+            guard_facts,
         )
         return
 
-    _record_expression(self, statement, context, module_path, continuous_site, sequence_key, accesses)
+    _record_expression(
+        self,
+        statement,
+        context,
+        module_path,
+        continuous_site,
+        sequence_key,
+        accesses,
+        guard_facts,
+    )
+
+
+def _condition_guard_facts(
+    self: Any,
+    condition: object,
+    context: ScopeContext,
+    *,
+    negated: bool = False,
+) -> frozenset[GuardConstraint]:
+    """Return the simple facts the condition proves, or none when unknown."""
+
+    def resolve_symbol(expr: object) -> tuple[str, ...] | None:
+        resolved = self._resolve_ref(expr, context)
+        return None if resolved is None else resolved.symbol_key
+
+    return extract_guard_constraints(condition, resolve_symbol, negated=negated)
 
 
 def _record_call_arguments(
@@ -545,14 +664,34 @@ def _record_call_arguments(
     continuous_site: str | None,
     sequence_key: tuple[str, ...] | None,
     accesses: list[_SiteAccess],
+    guard_facts: frozenset[GuardConstraint],
 ) -> None:
     signature = resolve_call_signature(function_name)
     for index, argument in enumerate(args):
         parameter = signature.parameters[index] if signature is not None and index < len(signature.parameters) else None
         if parameter is None or parameter.is_input:
-            _record_expression(self, argument, context, module_path, continuous_site, sequence_key, accesses)
+            _record_expression(
+                self,
+                argument,
+                context,
+                module_path,
+                continuous_site,
+                sequence_key,
+                accesses,
+                guard_facts,
+            )
         if parameter is not None and parameter.is_output:
-            _record_ref(self, argument, _WRITE, context, module_path, continuous_site, sequence_key, accesses)
+            _record_ref(
+                self,
+                argument,
+                _WRITE,
+                context,
+                module_path,
+                continuous_site,
+                sequence_key,
+                accesses,
+                guard_facts,
+            )
 
 
 def _record_expression(
@@ -563,6 +702,7 @@ def _record_expression(
     continuous_site: str | None,
     sequence_key: tuple[str, ...] | None,
     accesses: list[_SiteAccess],
+    guard_facts: frozenset[GuardConstraint],
 ) -> None:
     for event in walk(node, prune=lambda current: isinstance(current, FuncCall)):
         current = event.node
@@ -576,10 +716,21 @@ def _record_expression(
                 continuous_site,
                 sequence_key,
                 accesses,
+                guard_facts,
             )
             continue
         if isinstance(current, VarRef):
-            _record_ref(self, current, _READ, context, module_path, continuous_site, sequence_key, accesses)
+            _record_ref(
+                self,
+                current,
+                _READ,
+                context,
+                module_path,
+                continuous_site,
+                sequence_key,
+                accesses,
+                guard_facts,
+            )
 
 
 def _record_ref(
@@ -591,6 +742,7 @@ def _record_ref(
     continuous_site: str | None,
     sequence_key: tuple[str, ...] | None,
     accesses: list[_SiteAccess],
+    guard_facts: frozenset[GuardConstraint],
 ) -> None:
     resolved = self._resolve_ref(ref, context)
     if resolved is None:
@@ -615,6 +767,7 @@ def _record_ref(
             kind=kind,
             site=continuous_site or "",
             sequence_key=sequence_key,
+            guard_facts=guard_facts,
         )
     )
 
