@@ -31,6 +31,7 @@ from sattlint.project.support import (
     TargetLoadError,
     describe_load_failure,
 )
+from sattlint.runs import list_runs
 from sattlint.runs.io import runs_dir_location
 
 _PROGRAM = """"Syntax version 2.23, date: 2026-02-02-11:05:04.749 N"
@@ -183,7 +184,7 @@ def test_failure_report_caps_every_list_and_states_the_remainder() -> None:
     assert len(message.splitlines()) < 60
 
 
-def test_mixed_targets_keep_the_successful_findings_and_leave_no_run(
+def test_mixed_targets_keep_the_successful_findings_and_store_a_failed_attempt(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
@@ -203,13 +204,17 @@ def test_mixed_targets_keep_the_successful_findings_and_leave_no_run(
     assert "Fix the failed targets, then rerun." in out
     assert "=== Target: Bad ===" in err
     assert "Bad: missing code file for 'Missing'" in err
-    assert not runs_dir_location().exists()
 
-    # The failed run is not the newest stored run, because it was never stored.
+    # The partial attempt is stored as failed so `latest` names it instead of
+    # serving an older complete run.
+    assert runs_dir_location().exists()
+    summaries = list_runs()
+    assert summaries and summaries[0].status == "failed"
+
     code = run_cli(["findings", "--run", "latest", "--project", str(project), "--format", "json"])
     assert code == 2
     payload = json.loads(capsys.readouterr().err)
-    assert payload["error"]["code"] == "no_runs"
+    assert payload["error"]["code"] == "run_failed"
 
 
 def test_mixed_targets_json_adds_typed_failures_with_a_parser_position(
