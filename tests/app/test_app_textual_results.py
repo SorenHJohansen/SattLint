@@ -1,4 +1,5 @@
 # pyright: reportPrivateUsage=false, reportUnknownLambdaType=false, reportUnknownArgumentType=false
+import os
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -632,12 +633,12 @@ def test_results_run_summaries_match_the_project_path_and_drop_legacy_runs(
     assert results_module._results_run_summaries(app_instance) == ()
 
 
-def test_results_run_summaries_match_the_project_path_case_insensitively(
+@pytest.mark.skipif(os.name == "nt", reason="POSIX path rules keep case-different names distinct")
+def test_results_run_summaries_keep_case_different_project_paths_apart(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     summaries = [
         SimpleNamespace(run_id="different-case", project_path="/P/A.SLPROJ", project_tag="RootProgram"),
-        SimpleNamespace(run_id="other-path", project_path="/p/b.slproj", project_tag="RootProgram"),
     ]
     monkeypatch.setattr(results_module, "list_runs", lambda: list(summaries))
     app_instance = SimpleNamespace(
@@ -646,9 +647,32 @@ def test_results_run_summaries_match_the_project_path_case_insensitively(
     )
     app_instance._current_project_path = lambda: results_module._current_project_path(app_instance)
 
+    assert results_module._results_run_summaries(app_instance) == ()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows path rules fold case")
+def test_results_run_summaries_match_a_case_variant_on_a_case_insensitive_platform(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    summaries = [
+        SimpleNamespace(run_id="different-case", project_path="C:/Work/A.SLPROJ", project_tag="RootProgram"),
+    ]
+    monkeypatch.setattr(results_module, "list_runs", lambda: list(summaries))
+    app_instance = SimpleNamespace(
+        _cfg={"analyzed_programs_and_libraries": ["RootProgram"]},
+        _project_path=Path(r"C:\work\a.slproj"),
+    )
+    app_instance._current_project_path = lambda: results_module._current_project_path(app_instance)
+
     assert [summary.run_id for summary in results_module._results_run_summaries(app_instance)] == [
         "different-case",
     ]
+
+
+def test_project_path_key_follows_the_platform_path_rule() -> None:
+    raw_path = "/P/A.SLPROJ"
+
+    assert results_module._project_path_key(raw_path) == os.path.normcase(str(Path(raw_path).resolve()))
 
 
 def test_results_empty_state_is_reported_once_per_open_project(monkeypatch: pytest.MonkeyPatch) -> None:

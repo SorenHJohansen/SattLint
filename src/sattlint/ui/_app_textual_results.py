@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -977,13 +978,14 @@ def _current_project_path(self: Any) -> str:
 
 
 def _project_path_key(path_text: str) -> str:
-    """A project path key that ignores separators, relative roots, and case.
+    """A project path key that ignores separators and relative roots.
 
     A stored run may report ``C:/work/a.slproj`` while the open project is
     ``C:\\work\\a.slproj``; both name one file. Resolving first folds relative
-    and absolute spellings together and uses the platform separator, then the
-    key is casefolded because a case-insensitive filesystem may report a
-    different spelling.
+    and absolute spellings together and uses the platform separator, and the
+    platform's own path rule then decides which spellings denote one file, so
+    two case-different names stay distinct where the filesystem treats them as
+    different files.
     """
     if not path_text.strip():
         return ""
@@ -992,7 +994,7 @@ def _project_path_key(path_text: str) -> str:
         resolved = path.resolve()
     except OSError:
         resolved = path
-    return str(resolved).casefold()
+    return os.path.normcase(str(resolved))
 
 
 def _results_run_summaries(self: Any) -> tuple[RunSummary, ...]:
