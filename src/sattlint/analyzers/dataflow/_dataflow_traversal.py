@@ -135,22 +135,17 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin):
                 continue
 
             if isinstance(child, FrameModule):
-                frame_context = ScopeContext(
-                    env={},
-                    param_mappings={},
-                    module_path=child_path.copy(),
-                    display_module_path=child_path.copy(),
-                    current_library=parent_context.current_library,
-                    parent_context=parent_context,
-                )
-                frame_context.submodule_mapped_source_keys.update(
-                    self._child_mapped_source_keys(child.submodules or [], frame_context)
+                frame_context = self._build_frame_context(child, parent_context, child_path)
+                frame_state = self._seed_state(
+                    current_state,
+                    child_path,
+                    [*(child.moduleparameters or []), *(child.localvariables or [])],
                 )
                 frame_state = self._walk_module_code(
                     child.modulecode,
                     frame_context,
                     child_path,
-                    current_state,
+                    frame_state,
                     child.moduledef,
                 )
                 current_state = self._walk_modules(child.submodules or [], frame_context, child_path, frame_state)

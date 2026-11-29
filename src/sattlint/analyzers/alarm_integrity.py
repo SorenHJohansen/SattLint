@@ -258,6 +258,15 @@ class AlarmIntegrityAnalyzer:
                 state[1],
             )
 
+        def _build_frame_state(
+            child: FrameModule,
+            _child_path: list[str],
+            state: tuple[dict[str, Variable], str | None],
+        ) -> tuple[dict[str, Variable], str | None]:
+            frame_env = self._merge_env(state[0], child.moduleparameters)
+            frame_env = self._merge_env(frame_env, child.localvariables)
+            return frame_env, state[1]
+
         def _visit_frame(
             child: FrameModule,
             child_path: list[str],
@@ -297,6 +306,7 @@ class AlarmIntegrityAnalyzer:
             parent_path=parent_path,
             state=(env, current_library),
             build_single_state=_build_single_state,
+            build_frame_state=_build_frame_state,
             visit_single=_visit_single,
             visit_frame=_visit_frame,
             visit_instance=_visit_instance,

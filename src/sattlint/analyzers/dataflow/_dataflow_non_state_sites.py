@@ -20,6 +20,7 @@ from sattlint.parser_api import (
     Assignment,
     BasePicture,
     BoolOp,
+    FrameModule,
     FuncCall,
     FuncCallStmt,
     IfStmt,
@@ -278,7 +279,7 @@ def _walk_typedef(self: Any, moduletype: ModuleTypeDef, accesses: list[_SiteAcce
 
 def _walk_modules(
     self: Any,
-    children: list[SingleModule | ModuleTypeInstance | Any],
+    children: list[SingleModule | FrameModule | ModuleTypeInstance],
     parent_context: ScopeContext,
     parent_path: list[str],
     accesses: list[_SiteAccess],
@@ -290,12 +291,12 @@ def _walk_modules(
             _walk_module_code(self, child.modulecode, context, child_path, accesses)
             _walk_modules(self, child.submodules or [], context, child_path, accesses)
             continue
-        if isinstance(child, ModuleTypeInstance):
-            _walk_moduletype_instance(self, child, parent_context, child_path, accesses)
+        if isinstance(child, FrameModule):
+            context = self._build_frame_context(child, parent_context, child_path)
+            _walk_module_code(self, child.modulecode, context, child_path, accesses)
+            _walk_modules(self, child.submodules or [], context, child_path, accesses)
             continue
-        # FrameModule and other transparent containers.
-        _walk_module_code(self, getattr(child, "modulecode", None), parent_context, child_path, accesses)
-        _walk_modules(self, getattr(child, "submodules", None) or [], parent_context, child_path, accesses)
+        _walk_moduletype_instance(self, child, parent_context, child_path, accesses)
 
 
 def _walk_moduletype_instance(

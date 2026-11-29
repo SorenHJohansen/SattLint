@@ -225,6 +225,69 @@ def test_alarm_integrity_detects_never_cleared_alarm_variable() -> None:
     assert "AlarmTrip" in never_cleared_issues[0].message
 
 
+def test_frame_local_alarm_condition_is_not_merged_into_the_root_global() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[Variable(name="AlarmTrip", datatype=ScalarDatatype.BOOLEAN)],
+        moduletype_defs=[_event_detector_typedef(with_default_priority=True)],
+        submodules=[
+            ModuleTypeInstance(
+                header=_hdr("AlarmA"),
+                moduletype_name="EventDetector1",
+                parametermappings=[
+                    ParameterMapping(
+                        target=_varref("Tag"),
+                        source_type=MappingSource.VALUE,
+                        is_duration=False,
+                        is_source_global=False,
+                        source_literal="TRIP",
+                    ),
+                    ParameterMapping(
+                        target=_varref("Condition"),
+                        source_type=MappingSource.VARIABLE,
+                        is_duration=False,
+                        is_source_global=False,
+                        source=_varref("AlarmTrip"),
+                        source_literal=None,
+                    ),
+                ],
+            ),
+            FrameModule(
+                header=_hdr("Frame"),
+                moduleparameters=[],
+                localvariables=[Variable(name="AlarmTrip", datatype=ScalarDatatype.BOOLEAN)],
+                submodules=[],
+                modulecode=ModuleCode(
+                    equationblocks=[
+                        Equation(
+                            name="FrameMain",
+                            position=(0.0, 0.0),
+                            size=(1.0, 1.0),
+                            code=[FuncCallStmt(call=FuncCall(name="SetBooleanValue", args=(_varref("AlarmTrip"), True)))],
+                        )
+                    ]
+                ),
+            ),
+        ],
+        modulecode=ModuleCode(
+            equationblocks=[
+                Equation(
+                    name="Main",
+                    position=(0.0, 0.0),
+                    size=(1.0, 1.0),
+                    code=[FuncCallStmt(call=FuncCall(name="SetBooleanValue", args=(_varref("AlarmTrip"), False)))],
+                )
+            ]
+        ),
+    )
+
+    report = analyze_alarm_integrity(bp)
+
+    never_cleared_issues = [issue for issue in report.issues if issue.kind == "alarm.never_cleared"]
+    assert len(never_cleared_issues) == 1
+    assert never_cleared_issues[0].module_path == ["Root", "Frame"]
+
+
 def _submodule_write_back_bp(*, submodule_writes_false: bool) -> BasePicture:
     write_value = not submodule_writes_false
     alarm_check = ModuleTypeDef(

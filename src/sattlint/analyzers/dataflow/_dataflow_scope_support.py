@@ -106,6 +106,27 @@ class DataflowScopeSupportMixin:
         )
         return context, self._seed_state({}, module_path, variables)
 
+    def _build_frame_context(
+        self: Any,
+        frame: FrameModule,
+        parent_context: ScopeContext,
+        module_path: list[str],
+    ) -> ScopeContext:
+        """Build the scope of a frame module over its parent scope.
+
+        A frame declares its own parameters and locals but maps no parameters
+        of its own, and names it does not declare fall through to the parent.
+        """
+        return self._build_scope_context(
+            [*(frame.moduleparameters or []), *(frame.localvariables or [])],
+            param_mappings={},
+            module_path=module_path,
+            current_library=parent_context.current_library,
+            parent_context=parent_context,
+            moduleparameter_keys=frozenset(identifier_key(variable.name) for variable in frame.moduleparameters or []),
+            children=frame.submodules or [],
+        )
+
     def _build_single_context(
         self: Any,
         mod: SingleModule,
