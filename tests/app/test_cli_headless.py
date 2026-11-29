@@ -1498,6 +1498,28 @@ def test_analyze_failure_removes_a_stale_output_artifact(
     assert not artifact.exists()
 
 
+def test_analyze_failure_leaves_a_non_artifact_output_path_intact(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "programs").mkdir()
+    project = _write_project(tmp_path)
+    source = tmp_path / "Demo.x"
+    source.write_text("MODULE Demo\nEND_MODULE\n", encoding="utf-8")
+    failed = ChecksRunResult(
+        output_lines=(),
+        targets=(),
+        selected_analyzers=("variables",),
+        failures=(TargetLoadFailure(target_name="Demo", message="boom"),),
+    )
+    monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fake_collect(failed))
+
+    code = run_cli(["analyze", "--project", str(project), "--format", "json", "--output", str(source)])
+
+    assert code == 2
+    assert source.read_text(encoding="utf-8") == "MODULE Demo\nEND_MODULE\n"
+
+
 def test_findings_grouped_text_uses_human_labels(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

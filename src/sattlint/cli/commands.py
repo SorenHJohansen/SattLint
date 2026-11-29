@@ -264,16 +264,28 @@ def _label(value: object) -> str:
     return sanitize_terminal_label(str(value))
 
 
+_OUTPUT_ARTIFACT_SUFFIXES = frozenset({".json", ".ndjson", ".sarif", ".md", ".txt"})
+
+
 def _discard_output_file(options: _OutputOptions) -> None:
     """Remove a previous artifact so a failed run cannot be archived as fresh.
 
     A pipeline that reads the ``--output`` path after a failed run must not see
-    the findings from an earlier run.
+    the findings from an earlier run. ``--output`` also accepts an arbitrary
+    path, so a file is removed only when it has one of the artifact suffixes
+    this CLI writes and it is an existing regular file. A source file or any
+    other path passed by mistake is left alone.
     """
     if options.output is None:
         return
+    try:
+        resolved = options.output.expanduser().resolve()
+    except OSError:
+        return
+    if resolved.suffix.casefold() not in _OUTPUT_ARTIFACT_SUFFIXES or not resolved.is_file():
+        return
     with contextlib.suppress(OSError):
-        options.output.expanduser().resolve().unlink()
+        resolved.unlink()
 
 
 def _emit_document(options: _OutputOptions, *, payload: Mapping[str, object], text_lines: Iterable[str]) -> None:
