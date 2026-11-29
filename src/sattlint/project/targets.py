@@ -8,7 +8,6 @@ because the project file does not declare it. The scan is used by
 
 from __future__ import annotations
 
-import os
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +16,7 @@ from typing import cast
 from ..config.types import ConfigDict
 from ..parser_api import LoadMode, UnitIdentity, code_ext_candidates
 from ..utils.casefolding import unit_key
+from .root_order import ordered_root_entries
 
 #: Rows above this count are summarized rather than listed one by one.
 TARGET_LIST_LIMIT = 200
@@ -52,26 +52,7 @@ def _ordered_roots(roots: list[tuple[Path, str]]) -> tuple[tuple[Path, str], ...
     same name contributes nothing. Discovery must not list a target the loader
     can never resolve.
     """
-    ordered: list[tuple[Path, str]] = []
-    seen_paths: set[str] = set()
-    seen_names: set[str] = set()
-    for root, kind in roots:
-        try:
-            resolved = root.resolve()
-        except (OSError, RuntimeError):
-            resolved = root
-        path_key = os.path.normcase(os.path.realpath(str(resolved)))
-        if path_key in seen_paths:
-            continue
-        name = resolved.name
-        if name:
-            name_key = unit_key(name)
-            if name_key in seen_names:
-                continue
-            seen_names.add(name_key)
-        seen_paths.add(path_key)
-        ordered.append((root, kind))
-    return tuple(ordered)
+    return ordered_root_entries(roots)
 
 
 def _configured_roots(cfg: ConfigDict) -> tuple[tuple[Path, str], ...]:
@@ -142,7 +123,7 @@ def scan_project_targets(cfg: ConfigDict) -> TargetScan:
                 "ABB_lib_dir, or other_lib_dirs. Correct the directory or the unit name."
             )
 
-    scan.targets = sorted(seen.values(), key=lambda target: (target.name.casefold(), str(target.path)))
+    scan.targets = sorted(seen.values(), key=lambda target: (unit_key(target.name), str(target.path)))
     return scan
 
 

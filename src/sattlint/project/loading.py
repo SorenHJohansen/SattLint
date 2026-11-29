@@ -52,6 +52,7 @@ from .parser_adapter import (
     load_parser_projects,
     read_dependency_names,
 )
+from .root_order import ordered_roots
 from .support import LoadFailureDetail, configured_icf_files, describe_load_failure
 
 LoadedProject = tuple[str, BasePicture, ProjectGraph]
@@ -87,22 +88,11 @@ class _SourceSizeSnapshot:
 
 
 def _configured_source_roots(cfg: ConfigDict) -> tuple[Path, ...]:
-    """Configured source roots in a stable order, without duplicates."""
+    """Configured source roots in the loader's search order, without shadowed roots."""
     other_dirs = cfg.get("other_lib_dirs") or ()
     raw_roots: list[object] = [cfg.get("program_dir"), *other_dirs, cfg.get("ABB_lib_dir")]
-    roots: list[Path] = []
-    seen: set[str] = set()
-    for raw_root in raw_roots:
-        text = str(raw_root or "").strip()
-        if not text:
-            continue
-        root = Path(text).expanduser()
-        marker = str(root.absolute())
-        if marker in seen:
-            continue
-        seen.add(marker)
-        roots.append(root)
-    return tuple(roots)
+    roots = [Path(text).expanduser() for raw_root in raw_roots if (text := str(raw_root or "").strip())]
+    return ordered_roots(roots)
 
 
 def _iter_source_files(root: Path, suffixes: tuple[str, ...]) -> Iterator[tuple[Path, int]]:

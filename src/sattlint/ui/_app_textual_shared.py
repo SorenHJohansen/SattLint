@@ -12,6 +12,8 @@ from typing import Any, cast
 from ..cli.interaction import MenuInteraction
 from ..config.types import ConfigDict
 from ..core.syntax import CodeMode, code_ext_candidates, normalize_code_mode
+from ..project.root_order import ordered_roots
+from ..utils.casefolding import identifier_key
 
 log = logging.getLogger(__name__)
 
@@ -416,21 +418,11 @@ def _config_directory_paths(cfg: ConfigDict) -> tuple[Path, ...]:
     other_dirs = cast(list[object], cfg.get("other_lib_dirs", []))
     values = [
         _stringify_value(cast(object | None, cfg.get("program_dir", ""))),
-        _stringify_value(cast(object | None, cfg.get("ABB_lib_dir", ""))),
         *(_stringify_value(value) for value in other_dirs),
+        _stringify_value(cast(object | None, cfg.get("ABB_lib_dir", ""))),
     ]
-    paths: list[Path] = []
-    seen: set[str] = set()
-    for value in values:
-        text = value.strip()
-        if not text:
-            continue
-        key = text.casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        paths.append(Path(text))
-    return tuple(paths)
+    roots = [Path(text).expanduser() for value in values if (text := value.strip())]
+    return ordered_roots(roots)
 
 
 def _setup_candidate_is_available(cfg: ConfigDict, files: tuple[Path, ...]) -> bool:
@@ -451,7 +443,7 @@ def discover_setup_target_candidates(cfg: ConfigDict) -> tuple[_SetupTargetCandi
         if not directory.exists() or not directory.is_dir():
             continue
         try:
-            entries = sorted(directory.iterdir(), key=lambda path: path.name.casefold())
+            entries = sorted(directory.iterdir(), key=lambda path: identifier_key(path.name))
         except OSError:
             continue
 
@@ -461,7 +453,7 @@ def discover_setup_target_candidates(cfg: ConfigDict) -> tuple[_SetupTargetCandi
             suffix = entry.suffix.casefold()
             if suffix not in preview_extensions:
                 continue
-            key = entry.stem.casefold()
+            key = identifier_key(entry.stem)
             preview_files_by_stem.setdefault(key, []).append(entry)
             if suffix in candidate_program_extensions:
                 candidate_keys.add(key)
@@ -475,7 +467,7 @@ def discover_setup_target_candidates(cfg: ConfigDict) -> tuple[_SetupTargetCandi
         def _preview_sort_key(path: Path) -> tuple[int, str, str]:
             resolved = path.resolve()
             parent_rank = directory_order.get(resolved.parent, len(directory_order))
-            return (parent_rank, resolved.name.casefold(), resolved.as_posix().casefold())
+            return (parent_rank, identifier_key(resolved.name), resolved.as_posix().casefold())
 
         unique_files = tuple(sorted({path.resolve() for path in discovered_files}, key=_preview_sort_key))
         if not unique_files:
@@ -488,4 +480,4 @@ def discover_setup_target_candidates(cfg: ConfigDict) -> tuple[_SetupTargetCandi
             )
         )
 
-    return tuple(sorted(candidates, key=lambda candidate: candidate.name.casefold()))
+    return tuple(sorted(candidates, key=lambda candidate: identifier_key(candidate.name)))

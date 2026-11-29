@@ -59,6 +59,18 @@ def test_scan_errors_when_two_roots_provide_the_same_target(tmp_path: Path) -> N
     assert any("provided by both" in error for error in scan.errors)
 
 
+def test_scan_ignores_a_root_shadowed_by_directory_name(tmp_path: Path) -> None:
+    first = tmp_path / "first" / "Libs"
+    shadowed = tmp_path / "second" / "Libs"
+    _write(first, "Visible")
+    _write(shadowed, "Hidden")
+
+    scan = scan_project_targets(_config(first, other_lib_dirs=[str(shadowed)]))
+
+    assert not scan.errors
+    assert [target.name for target in scan.targets] == ["Visible"]
+
+
 def test_scan_errors_when_a_configured_target_keeps_its_suffix(tmp_path: Path) -> None:
     programs = tmp_path / "programs"
     _write(programs, "Demo")

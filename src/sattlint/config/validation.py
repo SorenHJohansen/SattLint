@@ -480,27 +480,12 @@ def _analysis_validation_errors(analysis: ConfigObjectMap) -> list[ConfigValidat
 
 
 def _ordered_target_roots(dirs: list[Path]) -> list[Path]:
-    """Discovery roots in loader order, dropping a root shadowed by name."""
-    ordered: list[Path] = []
-    seen_paths: set[str] = set()
-    seen_names: set[str] = set()
-    for directory in dirs:
-        try:
-            resolved = directory.resolve()
-        except (OSError, RuntimeError):
-            resolved = directory
-        path_key = os.path.normcase(os.path.realpath(str(resolved)))
-        if path_key in seen_paths:
-            continue
-        name = resolved.name
-        if name:
-            name_key = parser_api.UnitIdentity.of(name).key
-            if name_key in seen_names:
-                continue
-            seen_names.add(name_key)
-        seen_paths.add(path_key)
-        ordered.append(directory)
-    return ordered
+    """Discovery roots in loader order, dropping a shadowed or repeated root."""
+    # Imported here because the project package imports this module while it
+    # initializes, so a module-level import would close the cycle.
+    from ..project.root_order import ordered_roots  # noqa: PLC0415
+
+    return list(ordered_roots(dirs))
 
 
 def target_exists(target: str, cfg: ConfigDict | ConfigOverrideDict) -> bool:

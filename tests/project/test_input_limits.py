@@ -22,6 +22,7 @@ from sattlint.config.types import ConfigDict
 from sattlint.config.validation import validate_config
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.project.loading import (
+    _configured_source_roots,
     _enforce_input_limits,
     cache_manifest_files,
     iter_loaded_projects,
@@ -300,6 +301,53 @@ def test_overlapping_roots_count_a_file_once(tmp_path: Path) -> None:
     cfg["ABB_lib_dir"] = str(libraries)
 
     _enforce_input_limits(cfg, target_name="UnitA", target_names=["UnitA"])
+
+
+def test_a_root_shadowed_by_directory_name_is_not_counted(tmp_path: Path) -> None:
+    first = tmp_path / "first" / "Libs"
+    first.mkdir(parents=True)
+    (first / "Small.s").write_bytes(b"x" * 128)
+    shadowed = tmp_path / "second" / "Libs"
+    shadowed.mkdir(parents=True)
+    (shadowed / "Huge.s").write_bytes(b"x" * 4096)
+    cfg = _config(first, mode="draft", source_byte_limit=1024, project_byte_limit=1024)
+    cfg["other_lib_dirs"] = [str(shadowed)]
+
+    _enforce_input_limits(cfg, target_name="Small", target_names=["Small"])
+
+    assert _configured_source_roots(cfg) == (first,)
+
+
+def test_a_root_reached_through_a_symlink_is_counted_once(tmp_path: Path) -> None:
+    real = tmp_path / "real" / "Libs"
+    real.mkdir(parents=True)
+    (real / "Only.s").write_bytes(b"x" * 477)
+    alias = tmp_path / "alias" / "Linked"
+    alias.parent.mkdir()
+    alias.symlink_to(real, target_is_directory=True)
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    cfg = _config(programs, mode="draft", project_byte_limit=700)
+    cfg["other_lib_dirs"] = [str(alias)]
+    cfg["ABB_lib_dir"] = str(real)
+
+    _enforce_input_limits(cfg, target_name="Only", target_names=["Only"])
+
+    assert _configured_source_roots(cfg) == (programs, alias)
+
+
+def test_distinct_roots_are_all_kept_in_the_configured_order(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    other = tmp_path / "other"
+    other.mkdir()
+    abb = tmp_path / "abb"
+    abb.mkdir()
+    cfg = _config(programs, mode="draft")
+    cfg["other_lib_dirs"] = [str(other)]
+    cfg["ABB_lib_dir"] = str(abb)
+
+    assert _configured_source_roots(cfg) == (programs, other, abb)
 
 
 def test_distinct_files_in_separate_roots_still_sum(tmp_path: Path) -> None:
