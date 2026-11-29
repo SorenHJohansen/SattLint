@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..change_review import generate_change_review as run_review
-from ..change_review.settings import resolve_review_output_dir
+from ..change_review.settings import is_default_review_output_dir, resolve_review_output_dir
 from ..config.types import ConfigDict
 from ..project.support import get_analyzed_targets
 
@@ -64,15 +64,25 @@ class ChangeReviewOutcome:
 
 
 def _prepare_output_dir(path: Path) -> Path:
-    """Create the output directory owner-only, or raise a stable application error."""
+    """Create the output directory, narrowing only the directory the tool owns.
+
+    A configured ``review.output_dir`` belongs to whoever configured it, so its
+    mode is left alone once it exists. The built-in directory is the tool's, and
+    an existing broader mode is narrowed. A refused mode change must not abort
+    generation: the artifacts are written owner-only either way.
+    """
     try:
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if path.stat().st_mode & 0o777 & ~0o700:
-            path.chmod(0o700)
     except OSError as exc:
         raise ChangeReviewOutputError(
             f"Change Review output directory {path} is not usable: {exc}",
         ) from exc
+    if is_default_review_output_dir(path):
+        try:
+            if path.stat().st_mode & 0o777 & ~0o700:
+                path.chmod(0o700)
+        except OSError:
+            pass
     return path
 
 
