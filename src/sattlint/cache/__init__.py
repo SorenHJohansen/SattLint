@@ -795,21 +795,21 @@ CACHE_KEY_SCHEMA_VERSION = 3
 #: cached model class gains, loses, or reorders a field.
 CACHE_MODEL_VERSION = 1
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
-    "comment-code": "2026-11-29-identity",
-    "cyclomatic-complexity": "2026-11-29-identity",
-    "sfc": "2026-11-29-identity",
+    "comment-code": "2026-11-29-wave4b",
+    "cyclomatic-complexity": "2026-11-29-wave4b",
+    "sfc": "2026-11-29-wave4b",
     "variables": "2026-11-29-latch-frontier",
-    "datatype-fields": "2026-11-29-identity",
-    "moduletype-usage": "2026-11-29-identity",
-    "module-layout": "2026-11-29-identity",
+    "datatype-fields": "2026-11-29-wave4b",
+    "moduletype-usage": "2026-11-29-wave4b",
+    "module-layout": "2026-11-29-wave4b",
     "picture-display-paths": "2026-11-25-stable-string-pass",
     "icf": "2026-11-29-identity",
-    "dataflow": "2026-11-29-identity",
-    "same-cycle": "2026-11-29-identity",
-    "alarm-integrity": "2026-11-29-identity",
+    "dataflow": "2026-11-29-wave4b",
+    "same-cycle": "2026-11-29-wave4b",
+    "alarm-integrity": "2026-11-29-wave4b",
     "library-contracts": "2026-11-29-identity",
-    "string-capacity": "2026-11-29-identity",
-    "string-style": "2026-11-29-identity",
+    "string-capacity": "2026-11-29-wave4b",
+    "string-style": "2026-11-29-wave4b",
 }
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol

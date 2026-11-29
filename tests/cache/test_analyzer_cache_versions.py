@@ -54,24 +54,24 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-11-29-identity",
-        "754a1b158fd519da7a1adce04d96523f46c7a3eb72eef558a8d2e6ea43ddb022",
+        "2026-11-29-wave4b",
+        "ef0d898000fc50c3f68d3cc06a29aac208a4020862552c01fc258dd95f665d7e",
     ),
     "comment-code": (
-        "2026-11-29-identity",
-        "cc48cdeb03ebbeccd1aa02f54ccd0b0e3a5fe984a5fa72a6b7fbd7961b6e39ec",
+        "2026-11-29-wave4b",
+        "a04cd56c92b4b4170dca5bc96d224904abe654858b1825d3f3e2fbc8f3279b04",
     ),
     "cyclomatic-complexity": (
-        "2026-11-29-identity",
-        "ea50ae32d637e5f05632193dab10e86e1909f54f56eb97cc73cb7e432f0b57ea",
+        "2026-11-29-wave4b",
+        "76254db741f6cf278af06ef5e4e509a1ee2471809b0ab52bc4360bed80f2992f",
     ),
     "dataflow": (
-        "2026-11-29-identity",
-        "2a7d198914176dcd0ff1c7196041dc5c0d7f8441dcdc3209cad7d081481310c6",
+        "2026-11-29-wave4b",
+        "c88d0ea2291c05bd591d22f33db83278749029c08f643ce1d6ec46c10c0246fe",
     ),
     "datatype-fields": (
-        "2026-11-29-identity",
-        "ce1c1475d84eafb2e2988d0bd4bd2506543e8757172a8a2ac2f69e3d8022c5da",
+        "2026-11-29-wave4b",
+        "049960b2fa21e62c66f3ee9f73164d677c31542f29d0a4a390e961468d725a91",
     ),
     "icf": (
         "2026-11-29-identity",
@@ -82,32 +82,32 @@ PINS: dict[str, tuple[str, str]] = {
         "f9f9592730c490d3e2598aa69cfcfb66b9f1153d01888bb4a1bd7911a4776b39",
     ),
     "module-layout": (
-        "2026-11-29-identity",
-        "b32bab1248d0169db3f4167ad67b2ebbf1d48c05e8ec4fc06715688fee5de204",
+        "2026-11-29-wave4b",
+        "80835b9ac0c4d0325c2611ab90e55dd7dd6535c459a79440b99318bb7d3972d7",
     ),
     "moduletype-usage": (
-        "2026-11-29-identity",
-        "6824776bfde04ec2ba550f63783aaf775548c5e35ce5a862a59f4e79106dffaf",
+        "2026-11-29-wave4b",
+        "99c7ae4e11ecc181371221413307c4a82e5f0932f8bd664468cf6fbb2d51fc32",
     ),
     "picture-display-paths": (
         "2026-11-25-stable-string-pass",
         "098f64db66b810fce9dede5e7205a2f8c14837ea5cef1c8ec6810c8b381e21bc",
     ),
     "same-cycle": (
-        "2026-11-29-identity",
-        "400727f0dd63acbd5b3aa8a24f8d5381f794db7da8d80a307947bc393e357e75",
+        "2026-11-29-wave4b",
+        "4f0fcf7ad8c38424352e740059ffbff15605657dc98d720d9bd0a052cb2d9b7e",
     ),
     "sfc": (
-        "2026-11-29-identity",
-        "f1788eb292e45cc31f4b769fe9903429104b990a5d7a343378e5a11e7ef82535",
+        "2026-11-29-wave4b",
+        "7ead32ddb6a01821091eb5e63edcf2376b874afc82c5a18810c289350550e895",
     ),
     "string-capacity": (
-        "2026-11-29-identity",
-        "ab9b14329cb7d1940e32ed66361cbcba81d6096b33df145479ad4c14616cce3f",
+        "2026-11-29-wave4b",
+        "74a96f495a29af43ff43289edf052aa489654822222d070e7571eb53c7bada91",
     ),
     "string-style": (
-        "2026-11-29-identity",
-        "ab9b14329cb7d1940e32ed66361cbcba81d6096b33df145479ad4c14616cce3f",
+        "2026-11-29-wave4b",
+        "74a96f495a29af43ff43289edf052aa489654822222d070e7571eb53c7bada91",
     ),
     "variables": (
         "2026-11-29-latch-frontier",
