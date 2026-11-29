@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 from ..__version__ import __version__
-from ..application.findings import format_source_location, kind_human_label
+from ..application.findings import format_source_location, kind_human_label, optional_text
 from ..config.analysis import limit_override_notices
 from ..config.string_capacities import STRING_CAPACITY_KEYS
 from ..config.types import ConfigDict
@@ -1136,6 +1136,9 @@ def _baseline_entries(findings: Iterable[FlatFinding], project_root: Path) -> li
             file=relative_source_file(finding.finding.file, project_root),
             line=finding.finding.line,
             message=finding.finding.message,
+            rule_id=finding.finding.rule_id,
+            symbol=optional_text(finding.finding.data.get("symbol")),
+            context=optional_text(finding.finding.data.get("context")),
         )
         for finding in findings
     ]

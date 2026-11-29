@@ -32,6 +32,9 @@ def _entry(
     file: str | None = "programs/Demo.s",
     line: int | None = 12,
     message: str = "declared but never read",
+    rule_id: str | None = None,
+    symbol: str | None = None,
+    context: str | None = None,
 ) -> BaselineEntry:
     return BaselineEntry(
         identity=identity,
@@ -42,6 +45,9 @@ def _entry(
         file=file,
         line=line,
         message=message,
+        rule_id=rule_id,
+        symbol=symbol,
+        context=context,
     )
 
 
@@ -63,6 +69,9 @@ def _entry_document(**overrides: object) -> dict[str, object]:
         "file": "programs/Demo.s",
         "line": 12,
         "message": "declared but never read",
+        "rule_id": None,
+        "symbol": None,
+        "context": None,
     }
     document.update(overrides)
     return document
@@ -108,6 +117,9 @@ def test_baseline_round_trips_every_field_in_a_sorted_document(tmp_path: Path) -
         "file": "programs/Demo.s",
         "line": 12,
         "message": "declared but never read",
+        "rule_id": None,
+        "symbol": None,
+        "context": None,
     }
 
 
@@ -276,85 +288,49 @@ def test_a_secondary_match_reports_a_moved_site() -> None:
     assert diff.stale == ()
 
 
-def test_a_located_icf_message_shift_is_moved_not_added_and_stale() -> None:
-    baseline = _baseline(
-        _entry(
-            "f_icf_old",
-            analyzer="icf",
-            kind="icf.unresolved_path",
-            line=12,
-            message="Program.icf:12: unresolved path: X1 = Program:Path.Var",
-        )
-    )
-    current = [
-        _entry(
-            "f_icf_new",
-            analyzer="icf",
-            kind="icf.unresolved_path",
-            line=13,
-            message="Program.icf:13: unresolved path: X1 = Program:Path.Var",
-        )
-    ]
+def test_a_reworded_finding_with_the_same_symbol_is_moved_not_added_and_stale() -> None:
+    baseline = _baseline(_entry("f_old", symbol="Counter", rule_id="R1", line=12, message="variable is never read"))
+    current = [_entry("f_new", symbol="Counter", rule_id="R1", line=20, message="variable is written but never read")]
 
     diff = diff_baseline(baseline, current)
 
-    assert [entry.identity for entry in diff.moved] == ["f_icf_new"]
+    assert [entry.identity for entry in diff.moved] == ["f_new"]
+    assert diff.moved[0].previous_line == 12
     assert diff.added == ()
     assert diff.stale == ()
 
 
-def test_a_located_comment_code_message_shift_is_moved_not_added_and_stale() -> None:
-    baseline = _baseline(
-        _entry(
-            "f_comment_old",
-            analyzer="comments",
-            kind="comment_code",
-            line=12,
-            message="Demo.s:12-14 code",
-        )
-    )
-    current = [
-        _entry(
-            "f_comment_new",
-            analyzer="comments",
-            kind="comment_code",
-            line=20,
-            message="Demo.s:20-22 code",
-        )
-    ]
-
-    diff = diff_baseline(baseline, current)
-
-    assert [entry.identity for entry in diff.moved] == ["f_comment_new"]
-    assert diff.added == ()
-    assert diff.stale == ()
-
-
-def test_a_changed_detail_after_a_location_prefix_is_not_moved() -> None:
-    baseline = _baseline(
-        _entry(
-            "f_comment_old",
-            analyzer="comments",
-            kind="comment_code",
-            line=12,
-            message="Demo.s:12-14 code",
-        )
-    )
-    current = [
-        _entry(
-            "f_comment_new",
-            analyzer="comments",
-            kind="comment_code",
-            line=20,
-            message="Demo.s:20-22 changed detail",
-        )
-    ]
+def test_a_different_symbol_is_a_new_finding() -> None:
+    baseline = _baseline(_entry("f_old", symbol="Counter", rule_id="R1", line=12))
+    current = [_entry("f_new", symbol="Timer", rule_id="R1", line=12)]
 
     diff = diff_baseline(baseline, current)
 
     assert diff.moved == ()
-    assert [entry.identity for entry in diff.added] == ["f_comment_new"]
-    assert [entry.identity for entry in diff.stale] == ["f_comment_old"]
+    assert [entry.identity for entry in diff.added] == ["f_new"]
+    assert [entry.identity for entry in diff.stale] == ["f_old"]
+
+
+def test_a_different_rule_id_is_a_new_finding() -> None:
+    baseline = _baseline(_entry("f_old", symbol="Counter", rule_id="R1"))
+    current = [_entry("f_new", symbol="Counter", rule_id="R2")]
+
+    diff = diff_baseline(baseline, current)
+
+    assert diff.moved == ()
+    assert [entry.identity for entry in diff.added] == ["f_new"]
+    assert [entry.identity for entry in diff.stale] == ["f_old"]
+
+
+def test_an_old_entry_without_discriminators_still_matches_a_moved_finding() -> None:
+    baseline = _baseline(_entry("f_old", line=12))
+    current = [_entry("f_new", line=20, symbol="Counter", rule_id="R1")]
+
+    diff = diff_baseline(baseline, current)
+
+    assert [entry.identity for entry in diff.moved] == ["f_new"]
+    assert diff.added == ()
+    assert diff.stale == ()
 
 
 def test_several_current_entries_with_one_secondary_key_are_all_added() -> None:

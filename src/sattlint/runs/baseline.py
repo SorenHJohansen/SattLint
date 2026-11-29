@@ -11,7 +11,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -29,14 +28,6 @@ type BaselineStatus = Literal["unchanged", "moved", "changed", "added", "stale"]
 type BaselineFailOn = Literal["error", "warning", "any", "none"]
 
 _SEVERITY_RANK: dict[Severity, int] = {"info": 0, "warning": 1, "error": 2}
-
-_SECONDARY_KEY = tuple[str, str, tuple[str, ...], str]
-
-# Analyzer messages for located findings often lead with the source position,
-# for example ``Program.icf:12: detail`` or ``Demo.s:12-14 detail``. A line
-# shift changes that prefix, so the secondary match key ignores only the
-# leading position, never the detail text.
-_LOCATION_PREFIX_RE = re.compile(r"^.+?:\d+(?:-\d+)?(?::\s*|\s+)(?P<rest>.*)$")
 
 
 class BaselineError(Exception):
@@ -80,6 +71,16 @@ def _non_empty_text(payload: Mapping[str, object], key: str) -> str:
     if not value:
         raise ValueError(f"{key!r} must not be empty")
     return value
+
+
+def _optional_text(payload: Mapping[str, object], key: str) -> str | None:
+    value = payload.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{key!r} must be a string or null")
+    text = value.strip()
+    return text or None
 
 
 def _optional_file(payload: Mapping[str, object]) -> str | None:
@@ -131,6 +132,11 @@ class BaselineEntry:
     file: str | None
     line: int | None
     message: str
+    #: Stable discriminators used to recognize a moved finding. A field the
+    #: stored entry does not carry (an older baseline) cannot discriminate.
+    rule_id: str | None = None
+    symbol: str | None = None
+    context: str | None = None
 
     def __post_init__(self) -> None:
         _validate_entry(self)
@@ -149,6 +155,9 @@ class BaselineEntry:
             "file": self.file,
             "line": self.line,
             "message": self.message,
+            "rule_id": self.rule_id,
+            "symbol": self.symbol,
+            "context": self.context,
         }
 
     @classmethod
@@ -162,6 +171,9 @@ class BaselineEntry:
             file=_optional_file(payload),
             line=_optional_positive_int(payload, "line"),
             message=_required_text(payload, "message"),
+            rule_id=_optional_text(payload, "rule_id"),
+            symbol=_optional_text(payload, "symbol"),
+            context=_optional_text(payload, "context"),
         )
 
 
@@ -189,6 +201,13 @@ def _validate_entry(entry: BaselineEntry) -> None:
         raise ValueError("'file' must be a string or null")
     if isinstance(file, str) and _is_absolute_path_text(file):
         raise ValueError("'file' must be relative to the project root")
+    for name, value in (
+        ("rule_id", cast(object, entry.rule_id)),
+        ("symbol", cast(object, entry.symbol)),
+        ("context", cast(object, entry.context)),
+    ):
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f"{name!r} must be a string or null")
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,13 +316,26 @@ def _diff_entry(
     )
 
 
-def _secondary_message(message: str) -> str:
-    match = _LOCATION_PREFIX_RE.match(message)
-    return match.group("rest") if match is not None else message
+def _secondary_matches(stored: BaselineEntry, current: BaselineEntry) -> bool:
+    """Whether *stored* could be the same finding as *current* at a new site.
 
-
-def _secondary_key(entry: BaselineEntry) -> _SECONDARY_KEY:
-    return (entry.analyzer, entry.kind, entry.module_path, _secondary_message(entry.message))
+    The message is deliberately absent: analyzers reword their text between
+    releases, and a reworded finding at the same place is the same defect. The
+    stable discriminators are the analyzer, kind, module path, rule id, and the
+    symbol/context the finding is about.
+    """
+    if (stored.analyzer, stored.kind, stored.module_path) != (current.analyzer, current.kind, current.module_path):
+        return False
+    # An entry written before a field existed carries nothing for it, so the
+    # field cannot rule the match out. A newer entry can still disagree.
+    for stored_value, current_value in (
+        (stored.rule_id, current.rule_id),
+        (stored.symbol, current.symbol),
+        (stored.context, current.context),
+    ):
+        if stored_value is not None and stored_value != current_value:
+            return False
+    return True
 
 
 def _sorted_diff(entries: Iterable[BaselineDiffEntry]) -> tuple[BaselineDiffEntry, ...]:
@@ -314,8 +346,9 @@ def diff_baseline(baseline: Baseline, current: Sequence[BaselineEntry]) -> Basel
     """Compare a baseline with the findings of the current run.
 
     Identity wins. An unmatched current entry is recognized as moved only when
-    exactly one unmatched baseline entry shares its analyzer, kind, module path,
-    and message after any leading source position is removed. An ambiguous
+    exactly one unmatched baseline entry could be the same finding at a new
+    site (same analyzer, kind, module path, and any recorded rule id, symbol,
+    or context), and that baseline entry makes no other claim. An ambiguous
     secondary match is reported as added and stale, never guessed.
     """
     baseline_by_id = {entry.identity: entry for entry in baseline.entries}
@@ -347,25 +380,29 @@ def diff_baseline(baseline: Baseline, current: Sequence[BaselineEntry]) -> Basel
         else:
             unchanged.append(_diff_entry(current_entry, "unchanged"))
 
-    secondary: dict[_SECONDARY_KEY, list[BaselineEntry]] = {}
-    for entry in baseline.entries:
-        if entry.identity not in matched_baseline:
-            secondary.setdefault(_secondary_key(entry), []).append(entry)
-
-    unmatched_current: dict[_SECONDARY_KEY, list[BaselineEntry]] = {}
-    for identity, current_entry in current_by_id.items():
-        if identity not in matched_current:
-            unmatched_current.setdefault(_secondary_key(current_entry), []).append(current_entry)
+    unmatched_baseline = [entry for entry in baseline.entries if entry.identity not in matched_baseline]
+    unmatched_current = [entry for entry in current_by_id.values() if entry.identity not in matched_current]
+    candidates_by_current = {
+        entry.identity: [candidate for candidate in unmatched_baseline if _secondary_matches(candidate, entry)]
+        for entry in unmatched_current
+    }
+    # A baseline entry claimed by two current entries cannot decide which one
+    # moved, so neither claim is used.
+    claims: dict[str, list[BaselineEntry]] = {}
+    for entry in unmatched_current:
+        candidates = candidates_by_current[entry.identity]
+        if len(candidates) == 1:
+            claims.setdefault(candidates[0].identity, []).append(entry)
 
     added: list[BaselineDiffEntry] = []
-    for key, current_group in unmatched_current.items():
-        candidates = [entry for entry in secondary.get(key, ()) if entry.identity not in matched_baseline]
-        if len(current_group) == 1 and len(candidates) == 1:
+    for entry in unmatched_current:
+        candidates = candidates_by_current[entry.identity]
+        if len(candidates) == 1 and len(claims[candidates[0].identity]) == 1:
             previous = candidates[0]
             matched_baseline.add(previous.identity)
-            moved.append(_diff_entry(current_group[0], "moved", previous=previous))
+            moved.append(_diff_entry(entry, "moved", previous=previous))
         else:
-            added.extend(_diff_entry(entry, "added") for entry in current_group)
+            added.append(_diff_entry(entry, "added"))
 
     stale = [_diff_entry(entry, "stale") for entry in baseline.entries if entry.identity not in matched_baseline]
 
