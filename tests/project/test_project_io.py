@@ -240,7 +240,6 @@ def test_load_project_fills_defaults_for_missing_keys(tmp_path: Path) -> None:
     assert project.data["mode"] == "official"
     assert project.data["analysis"] == DEFAULT_PROJECT_DICT["analysis"]
     assert project.data["string_capacities"] == DEFAULT_PROJECT_DICT["string_capacities"]
-    assert project.data["allow_external_roots"] is False
 
     cfg = project.to_config_dict()
     assert cfg["analyzed_programs_and_libraries"] == []
@@ -269,10 +268,6 @@ def test_load_project_rejects_wrong_value_types(tmp_path: Path) -> None:
 
     _write_project(path, "analysis = 'nope'\n")
     with pytest.raises(ValueError, match=r"analysis"):
-        load_project(path)
-
-    _write_project(path, "allow_external_roots = 'yes'\n")
-    with pytest.raises(ValueError, match=r"allow_external_roots"):
         load_project(path)
 
     path.write_text("slproj_version = 'one'\n")
@@ -321,7 +316,6 @@ def test_save_project_round_trips_a_windows_path(tmp_path: Path) -> None:
     path = tmp_path / "proj.slproj"
     project = init_project(path)
     project.data["program_dir"] = windows_root
-    project.data["allow_external_roots"] = True
 
     save_project(path, project.data)
 
@@ -398,8 +392,6 @@ def test_init_project_scaffolds_defaults(tmp_path: Path) -> None:
     assert project.data["slproj_version"] == SLPROJ_VERSION
     assert project.data["mode"] == "official"
     assert project.data["analysis"] == DEFAULT_PROJECT_DICT["analysis"]
-    assert project.data["allow_external_roots"] is False
-    assert "allow_external_roots = false" in path.read_text(encoding="utf-8")
     assert project.data["string_capacities"] == {
         "identstring": 15,
         "tagstring": 30,
@@ -438,66 +430,40 @@ def test_init_project_does_not_alias_the_process_defaults(tmp_path: Path) -> Non
     assert DEFAULT_PROJECT_DICT["string_capacities"]["string"] == 40
 
 
-def test_load_project_refuses_a_parent_relative_root_outside_the_project(tmp_path: Path) -> None:
-    path, project_root, outside = _project_with_roots(tmp_path, 'program_dir = "../outside"\n')
-
-    with pytest.raises(ValueError) as raised:
-        load_project(path)
-
-    message = str(raised.value)
-    assert "../outside" in message
-    assert str(outside.resolve()) in message
-    assert str(project_root.resolve()) in message
-    assert "allow_external_roots = true" in message
-
-
-def test_load_project_refuses_an_absolute_root_outside_the_project(tmp_path: Path) -> None:
-    path, project_root, outside = _project_with_roots(tmp_path, "")
-    _write_project_values(path, {"program_dir": str(outside)})
-
-    with pytest.raises(ValueError) as raised:
-        load_project(path)
-
-    message = str(raised.value)
-    assert str(outside) in message
-    assert str(outside.resolve()) in message
-    assert str(project_root.resolve()) in message
-    assert "allow_external_roots = true" in message
-
-
-def test_load_project_allows_an_external_root_with_the_opt_in(tmp_path: Path) -> None:
-    path, _project_root, outside = _project_with_roots(
-        tmp_path,
-        'allow_external_roots = true\nprogram_dir = "../outside"\n',
-    )
+def test_load_project_allows_a_parent_relative_root_outside_the_project(tmp_path: Path) -> None:
+    path, _project_root, outside = _project_with_roots(tmp_path, 'program_dir = "../outside"\n')
 
     project = load_project(path)
 
-    assert project.data["allow_external_roots"] is True
     assert project.to_config_dict()["program_dir"] == outside.resolve()
 
 
-def test_load_project_accepts_a_nested_root_without_warnings(tmp_path: Path) -> None:
+def test_load_project_allows_an_absolute_root_outside_the_project(tmp_path: Path) -> None:
+    path, _project_root, outside = _project_with_roots(tmp_path, "")
+    _write_project_values(path, {"program_dir": str(outside)})
+
+    project = load_project(path)
+
+    assert project.to_config_dict()["program_dir"] == outside.resolve()
+
+
+def test_load_project_resolves_a_nested_root(tmp_path: Path) -> None:
     path, project_root, _outside = _project_with_roots(tmp_path, 'program_dir = "src/programs"\n')
 
     project = load_project(path)
 
-    assert project.warnings == ()
     assert project.to_config_dict()["program_dir"] == (project_root / "src" / "programs").resolve()
 
 
-def test_load_project_warns_about_a_parent_component_that_stays_inside(tmp_path: Path) -> None:
+def test_load_project_resolves_a_parent_component_that_stays_inside(tmp_path: Path) -> None:
     path, project_root, _outside = _project_with_roots(tmp_path, 'program_dir = "src/../programs"\n')
 
     project = load_project(path)
 
-    assert len(project.warnings) == 1
-    warning = project.warnings[0]
-    assert "src/../programs" in warning
-    assert str((project_root / "programs").resolve()) in warning
+    assert project.to_config_dict()["program_dir"] == (project_root / "programs").resolve()
 
 
-def test_load_project_warns_about_an_absolute_root_inside_the_project(tmp_path: Path) -> None:
+def test_load_project_resolves_an_absolute_root_inside_the_project(tmp_path: Path) -> None:
     project_root = tmp_path / "project"
     project_root.mkdir()
     inside = project_root / "programs"
@@ -506,13 +472,10 @@ def test_load_project_warns_about_an_absolute_root_inside_the_project(tmp_path: 
 
     project = load_project(path)
 
-    assert len(project.warnings) == 1
-    warning = project.warnings[0]
-    assert str(inside) in warning
-    assert str(inside.resolve()) in warning
+    assert project.to_config_dict()["program_dir"] == inside.resolve()
 
 
-def test_load_project_accepts_a_symlink_inside_the_project(tmp_path: Path) -> None:
+def test_load_project_resolves_a_symlink_inside_the_project(tmp_path: Path) -> None:
     path, project_root, _outside = _project_with_roots(tmp_path, 'program_dir = "link"\n')
     real = project_root / "real"
     real.mkdir()
@@ -520,39 +483,28 @@ def test_load_project_accepts_a_symlink_inside_the_project(tmp_path: Path) -> No
 
     project = load_project(path)
 
-    assert project.warnings == ()
     assert project.to_config_dict()["program_dir"] == real.resolve()
 
 
-def test_load_project_refuses_a_symlink_to_an_outside_directory(tmp_path: Path) -> None:
+def test_load_project_resolves_a_symlink_to_an_outside_directory(tmp_path: Path) -> None:
     path, project_root, outside = _project_with_roots(tmp_path, 'program_dir = "link"\n')
     _symlink_or_skip(project_root / "link", outside)
 
-    with pytest.raises(ValueError) as raised:
-        load_project(path)
+    project = load_project(path)
 
-    message = str(raised.value)
-    assert str(outside.resolve()) in message
-    assert "allow_external_roots = true" in message
-
-    _write_project(path, 'allow_external_roots = true\nprogram_dir = "link"\n')
-    assert load_project(path).to_config_dict()["program_dir"] == outside.resolve()
+    assert project.to_config_dict()["program_dir"] == outside.resolve()
 
 
-def test_load_project_checks_other_lib_dirs_entry_by_entry(tmp_path: Path) -> None:
-    path, _project_root, outside = _project_with_roots(tmp_path, 'other_lib_dirs = ["libs", "../outside"]\n')
+def test_load_project_resolves_other_lib_dirs_entry_by_entry(tmp_path: Path) -> None:
+    path, project_root, outside = _project_with_roots(tmp_path, 'other_lib_dirs = ["libs", "../outside"]\n')
 
-    with pytest.raises(ValueError) as raised:
-        load_project(path)
+    project = load_project(path)
 
-    message = str(raised.value)
-    assert "'other_lib_dirs'" in message
-    assert "../outside" in message
-    assert str(outside.resolve()) in message
-    assert "allow_external_roots = true" in message
+    libs = project.to_config_dict()["other_lib_dirs"]
+    assert libs == [(project_root / "libs").resolve(), outside.resolve()]
 
 
-def test_to_config_dict_enforces_containment_without_load_project(tmp_path: Path) -> None:
+def test_to_config_dict_resolves_an_external_root_without_load_project(tmp_path: Path) -> None:
     project_root = tmp_path / "project"
     project_root.mkdir()
     outside = tmp_path / "outside"
@@ -560,19 +512,9 @@ def test_to_config_dict_enforces_containment_without_load_project(tmp_path: Path
     path = project_root / "proj.slproj"
     data = cast(ProjectDict, {**DEFAULT_PROJECT_DICT, "program_dir": "../outside"})
 
-    with pytest.raises(ValueError) as raised:
-        SattLintProjectFile(path=path, data=data).to_config_dict()
+    cfg = SattLintProjectFile(path=path, data=data).to_config_dict()
 
-    direct_message = str(raised.value)
-    assert "../outside" in direct_message
-    assert str(outside.resolve()) in direct_message
-    assert str(project_root.resolve()) in direct_message
-    assert "allow_external_roots = true" in direct_message
-
-    _write_project(path, 'program_dir = "../outside"\n')
-    with pytest.raises(ValueError) as loaded:
-        load_project(path)
-    assert direct_message == str(loaded.value)
+    assert cfg["program_dir"] == outside.resolve()
 
 
 def test_normalize_converters() -> None:

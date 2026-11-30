@@ -31,6 +31,17 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 - An empty or relative XDG base directory is treated as unset and falls back to
   the home default, so cache and configuration paths stay absolute.
 
+### Removed
+
+- Configured roots are no longer confined to the directory that holds the
+  `.slproj` file. `program_dir`, `ABB_lib_dir`, `icf_dir`, and `other_lib_dirs`
+  may point at any location, so a project stored in the shared projects folder
+  can analyze sources elsewhere. Loading no longer warns about absolute roots or
+  raw values with a `..` component. The `allow_external_roots` key is gone; a
+  file that still carries it loads with the usual unknown-key warning.
+- The **Open Configuration** dialog no longer shows a typed-path field. Open a
+  configuration from the list or use Browse.
+
 ### Fixed
 
 - Guarded equation writes that provably cannot run in the same scan are no

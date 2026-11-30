@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -185,13 +184,9 @@ def test_textual_project_picker_selects_the_first_project_after_mount(tmp_path: 
     asyncio.run(_run())
 
 
-def test_textual_project_picker_opens_a_path_outside_the_config_directory(tmp_path: Path) -> None:
+def test_textual_project_picker_has_no_typed_path_field() -> None:
     if not app_textual.has_textual():
         pytest.skip("Textual not installed")
-
-    project_path = tmp_path / "checked-in" / "app.slproj"
-    project_path.parent.mkdir()
-    init_project(project_path)
 
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
@@ -201,14 +196,8 @@ def test_textual_project_picker_opens_a_path_outside_the_config_directory(tmp_pa
             await pilot.pause()
 
             screen = app_instance.screen
-            screen.query_one("#project-picker-path").value = str(project_path)
-            await pilot.pause()
-            assert screen.query_one("#project-picker-open").disabled is False
-
-            await pilot.click("#project-picker-open")
-            await pilot.pause()
-
-        assert app_instance._project_path == project_path
+            assert len(screen.query("#project-picker-path")) == 0
+            assert screen.query_one("#project-picker-browse").disabled is False
 
     asyncio.run(_run())
 
@@ -528,7 +517,6 @@ def test_textual_setup_change_autosaves_to_slproj(tmp_path: Path, monkeypatch: p
     assert app_instance._dirty is False
     saved = load_project(project_path)
     assert saved.data["program_dir"] == external_root
-    assert saved.data["allow_external_roots"] is True
     assert saved.data["slproj_version"] == 2
     assert saved.data["string_capacities"] == {
         "identstring": 15,
@@ -835,33 +823,6 @@ def test_textual_setup_remove_target_keeps_unicode_folding_apart(monkeypatch: py
 
     assert app_instance._cfg["analyzed_programs_and_libraries"] == ["Straße"]
     assert messages == ["Target 'STRASSE' is not currently configured."]
-
-
-def test_textual_saved_root_external_detection_for_absolute_and_relative_paths(tmp_path: Path) -> None:
-    assert app_textual_actions_module._saved_root_is_external(str(tmp_path / "outside")) is True
-    assert app_textual_actions_module._saved_root_is_external("relative/dir") is False
-    assert app_textual_actions_module._saved_root_is_external("") is False
-
-
-@pytest.mark.skipif(os.name != "nt", reason="drive-relative rooted paths are Windows semantics")
-def test_textual_saved_root_external_detection_for_windows_drive_relative_paths() -> None:
-    assert app_textual_actions_module._saved_root_is_external("/some/dir") is True
-    assert app_textual_actions_module._saved_root_is_external("\\some\\dir") is True
-    assert app_textual_actions_module._saved_root_is_external("some\\dir") is False
-    assert app_textual_actions_module._saved_root_is_external("some/dir") is False
-
-
-@pytest.mark.skipif(os.name != "nt", reason="drive-relative rooted paths are Windows semantics")
-def test_textual_saved_drive_relative_root_records_external_roots_and_reloads() -> None:
-    app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": []})
-    project_path = app_instance._project.path
-    app_instance._cfg["program_dir"] = "/some/dir"
-
-    assert app_instance._persist_project() is True
-
-    saved = load_project(project_path)
-    assert saved.data["program_dir"] == "/some/dir"
-    assert saved.data["allow_external_roots"] is True
 
 
 def test_textual_add_target_from_path_does_not_reannounce_an_unchanged_folder(

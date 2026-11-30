@@ -681,23 +681,6 @@ def _make_project_relative(path: str, anchor: Path) -> str:
         return p.as_posix()
 
 
-def _saved_root_is_external(path: str) -> bool:
-    """Whether a saved root names a location outside the project directory.
-
-    A rooted or drive-qualified path resolves outside the project even when it
-    is not fully absolute. On Windows a path such as ``/some/dir``, or its
-    backslash spelling, is rooted but drive-relative: ``is_absolute()`` is
-    false, yet joining it onto the project directory keeps the project drive
-    and replaces the rest of the path. Recording ``allow_external_roots`` for
-    that shape keeps the saved file consistent with the containment check the
-    loader applies on the next open.
-    """
-    if not path:
-        return False
-    candidate = Path(path)
-    return candidate.is_absolute() or bool(candidate.root) or bool(candidate.drive)
-
-
 def action_save_config(self: Any) -> None:
     if self._active_view == "settings":
         try:
@@ -1136,9 +1119,6 @@ def _persist_project(self: Any) -> bool:
     other_lib_dirs = [
         _make_project_relative(str(p), root) for p in cast(list[str], cfg_raw.get("other_lib_dirs") or [])
     ]
-    saved_roots = (program_dir, abb_lib_dir, icf_dir, *other_lib_dirs)
-    external_root = any(_saved_root_is_external(path) for path in saved_roots)
-    allow_external_roots = external_root or bool(project.data.get("allow_external_roots", False))
     project_data: ProjectDict = {
         "slproj_version": _SLPROJ_VERSION,
         "analyzed_programs_and_libraries": list(cast(list[str], cfg_raw.get("analyzed_programs_and_libraries") or [])),
@@ -1149,7 +1129,6 @@ def _persist_project(self: Any) -> bool:
         "ABB_lib_dir": abb_lib_dir,
         "icf_dir": icf_dir,
         "other_lib_dirs": other_lib_dirs,
-        "allow_external_roots": allow_external_roots,
         "analysis": dict(cast(dict[str, object], cfg_raw.get("analysis") or {})),
     }
     try:

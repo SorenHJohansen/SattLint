@@ -556,12 +556,8 @@ if _TEXTUAL_APP is not None:
             with _TEXTUAL_VERTICAL(id="project-picker-dialog"):
                 yield _TEXTUAL_STATIC("Open Configuration", id="project-picker-title")
                 yield _TEXTUAL_STATIC(
-                    "Select a configuration, type its path, or choose Browse.",
+                    "Select a configuration or choose Browse.",
                     id="project-picker-intro",
-                )
-                yield _TEXTUAL_INPUT(
-                    placeholder="Path to a .slproj file",
-                    id="project-picker-path",
                 )
                 yield _TEXTUAL_LIST_VIEW(id="project-picker-list")
                 with _TEXTUAL_HORIZONTAL(id="project-picker-actions"):
@@ -607,15 +603,8 @@ if _TEXTUAL_APP is not None:
             self._refresh_open_state()
             _query_required(self, "#project-picker-delete", _TEXTUAL_BUTTON).disabled = path is None
 
-        def _typed_path(self) -> Path | None:
-            raw = str(_query_required(self, "#project-picker-path", _TEXTUAL_INPUT).value or "").strip()
-            if not raw:
-                return None
-            path = Path(raw).expanduser()
-            return path if path.is_absolute() else (Path.cwd() / path).resolve()
-
         def _open_target(self) -> Path | None:
-            return self._typed_path() or self._selected_path
+            return self._selected_path
 
         def _refresh_open_state(self) -> None:
             _query_required(self, "#project-picker-open", _TEXTUAL_BUTTON).disabled = self._open_target() is None
@@ -630,10 +619,6 @@ if _TEXTUAL_APP is not None:
         def _on_browse_result(self, result: object | None) -> None:
             if isinstance(result, Path):
                 self.dismiss(result)
-
-        def on_input_changed(self, event: Any) -> None:
-            if getattr(getattr(event, "input", None), "id", None) == "project-picker-path":
-                self._refresh_open_state()
 
         def on_list_view_highlighted(self, event: Any) -> None:
             list_view = getattr(event, "list_view", None)

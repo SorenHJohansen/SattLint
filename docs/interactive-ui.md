@@ -14,7 +14,7 @@ the same application layer, so they produce the same findings and run records.
 
 The shell always starts with no project loaded.
 
-- **Open Configuration** opens an existing `.slproj`, either from the list, by typing its path, or through **Browse**.
+- **Open Configuration** opens an existing `.slproj` from the list or through **Browse**.
 - **New Configuration** scaffolds a new project file at the path you enter, defaulting to the current directory.
 - **Help** shows first-run guidance and keyboard shortcuts.
 - **Quit** exits.

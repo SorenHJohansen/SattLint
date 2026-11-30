@@ -6,7 +6,6 @@ program_dir = "programs"
 ABB_lib_dir = ""
 icf_dir = ""
 other_lib_dirs = ["shared", "process", "controls", "machines", "latching"]
-allow_external_roots = false
 
 [string_capacities]
 identstring = 15
