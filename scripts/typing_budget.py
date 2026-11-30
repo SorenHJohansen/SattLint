@@ -1,17 +1,18 @@
 """Keep the typing escape hatches from growing.
 
 ``typing-budget.json`` records, per file, how often the code reaches for
-``Any``, ``cast``, ``object`` in a type position, and ``# type: ignore``. The
+``Any``, ``cast``, ``object`` in a type position, ``# type: ignore``, and a
+``# pyright:`` suppression. The
 ledger is a snapshot, not a threshold: ``--check`` fails when a count rises and
 also when it falls, so a cleanup has to re-record the new number in the same
 commit. Files with no escapes have no entry, which makes a new file start at
 zero.
 
 Counting is syntax-based, not textual. ``Any`` and ``object`` are counted where
-the AST names them, ``cast`` where it is called, and ``type: ignore`` from the
-comment token. Docstrings, string literals, and runtime uses of ``object`` as a
-sentinel (``object()``) or as a class-level hook (``object.__setattr__``) do not
-count.
+the AST names them, ``cast`` where it is called, and the comment directives
+from their comment token. Docstrings, string literals, and runtime uses of
+``object`` as a sentinel (``object()``) or as a class-level hook
+(``object.__setattr__``) do not count.
 
 Usage::
 
@@ -36,8 +37,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LEDGER_NAME = "typing-budget.json"
 SCAN_ROOTS = ("src", "tests", "bench", "scripts")
-FIELDS = ("any", "cast", "object", "type_ignore")
+FIELDS = ("any", "cast", "object", "type_ignore", "pyright")
 _TYPE_IGNORE = re.compile(r"#\s*type:\s*ignore\b")
+_PYRIGHT = re.compile(r"#\s*pyright:\s*\S")
 
 
 @dataclass(frozen=True)
@@ -48,9 +50,10 @@ class Counts:
     cast_count: int = 0
     object_count: int = 0
     type_ignore_count: int = 0
+    pyright_count: int = 0
 
     def total(self) -> int:
-        return self.any_count + self.cast_count + self.object_count + self.type_ignore_count
+        return self.any_count + self.cast_count + self.object_count + self.type_ignore_count + self.pyright_count
 
     def as_record(self) -> dict[str, int]:
         return {
@@ -58,6 +61,7 @@ class Counts:
             "cast": self.cast_count,
             "object": self.object_count,
             "type_ignore": self.type_ignore_count,
+            "pyright": self.pyright_count,
         }
 
 
@@ -100,23 +104,30 @@ def _count_ast(tree: ast.AST) -> tuple[int, int, int]:
     return any_count, cast_count, object_count
 
 
-def _count_type_ignores(source: str) -> int:
-    count = 0
+def _count_comment_directives(source: str) -> tuple[int, int]:
+    type_ignores = 0
+    pyright_suppressions = 0
     for token in tokenize.generate_tokens(io.StringIO(source).readline):
-        if token.type == tokenize.COMMENT and _TYPE_IGNORE.search(token.string):
-            count += 1
-    return count
+        if token.type != tokenize.COMMENT:
+            continue
+        if _TYPE_IGNORE.search(token.string):
+            type_ignores += 1
+        if _PYRIGHT.search(token.string):
+            pyright_suppressions += 1
+    return type_ignores, pyright_suppressions
 
 
 def count_source(source: str, filename: str) -> Counts:
     """Count the escape hatches in one module's source."""
     tree = ast.parse(source, filename=filename)
     any_count, cast_count, object_count = _count_ast(tree)
+    type_ignores, pyright_suppressions = _count_comment_directives(source)
     return Counts(
         any_count=any_count,
         cast_count=cast_count,
         object_count=object_count,
-        type_ignore_count=_count_type_ignores(source),
+        type_ignore_count=type_ignores,
+        pyright_count=pyright_suppressions,
     )
 
 

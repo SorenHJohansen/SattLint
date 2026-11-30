@@ -1,7 +1,8 @@
 """The typing-budget harness must hold the line in both directions.
 
 ``typing-budget.json`` is the repository's record of every deliberate ``Any``,
-``cast``, ``object`` type position, and ``# type: ignore``. The gate is useful
+``cast``, ``object`` type position, ``# type: ignore``, and ``# pyright:``
+suppression. The gate is useful
 only if it fails on a new escape hatch and also fails when a cleanup leaves the
 ledger stale, so the negative controls here are as important as the passing
 check.
@@ -89,3 +90,15 @@ def test_a_type_ignore_comment_is_counted(tmp_path: Path) -> None:
 
     ledger = (tmp_path / "typing-budget.json").read_text(encoding="utf-8")
     assert '"type_ignore": 1' in ledger
+
+
+def test_a_pyright_suppression_is_counted(tmp_path: Path) -> None:
+    _module(
+        tmp_path,
+        "# pyright: reportPrivateUsage=false\n\nimport os  # pyright: ignore[reportUnusedImport]\n",
+    )
+
+    assert _run("--update", "--root", str(tmp_path)).returncode == 0
+
+    ledger = (tmp_path / "typing-budget.json").read_text(encoding="utf-8")
+    assert '"pyright": 2' in ledger
