@@ -8,7 +8,7 @@ import json
 import logging
 import os
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import cast
 
@@ -162,7 +162,7 @@ def _target_is_not_library(*_args: object) -> bool:
     return False
 
 
-def _self_check_ok(_cfg: ConfigDict) -> bool:
+def _self_check_ok(_cfg: Mapping[str, object]) -> bool:
     return True
 
 

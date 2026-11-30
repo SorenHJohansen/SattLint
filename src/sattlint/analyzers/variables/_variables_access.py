@@ -208,7 +208,7 @@ def _record_assignment_effect_flow(
 def _record_function_call_effect_flow(
     self: VariablesAnalyzer,
     fn_name: str | None,
-    args: list[Tail],
+    args: Sequence[Tail],
     context: ScopeContext,
 ) -> None:
     self.effect_flow_tracker.record_function_call_effect_flow(fn_name, args, context)
@@ -622,7 +622,7 @@ class VariablesAccessMixin(Protocol):
     def _record_function_call_effect_flow(
         self: VariablesAnalyzer,
         fn_name: str | None,
-        args: list[Tail],
+        args: Sequence[Tail],
         context: ScopeContext,
     ) -> None:
         _record_function_call_effect_flow(self, fn_name, args, context)

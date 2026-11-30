@@ -158,7 +158,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
     def _record_function_call_effect_flow(
         self,
         fn_name: str | None,
-        args: list[Tail],
+        args: SequenceABC[Tail],
         context: ScopeContext,
     ) -> None:
         del fn_name, args, context

@@ -299,7 +299,9 @@ def validate_config(cfg: Mapping[str, object]) -> ConfigValidationResult:
     errors.extend(_top_level_type_errors(cfg))
 
     mode = cfg.get("mode")
-    if mode is not None and mode not in {"official", "draft"}:
+    # A non-string mode is already reported by the type pass above; the
+    # membership test would raise on an unhashable value such as a table.
+    if isinstance(mode, str) and mode not in {"official", "draft"}:
         errors.append(
             ConfigValidationError(
                 key_path="mode",

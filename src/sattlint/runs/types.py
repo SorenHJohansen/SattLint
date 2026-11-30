@@ -192,6 +192,7 @@ class RunAnalyzerRecord:
             issue_count=self.issue_count,
             duration_ms=self.duration_ms,
             findings=[finding.to_dict() for finding in self.findings],
+            report_kind=self.report_kind,
         )
         if self.status == "failed" and self.summary:
             payload["summary"] = self.summary

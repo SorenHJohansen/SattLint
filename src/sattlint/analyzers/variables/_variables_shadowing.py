@@ -1,6 +1,7 @@
 """Variable shadowing collection inside the variables analyzer."""
 
 # pyright: reportPrivateUsage=false
+# Module helpers read analyzer-private seams by design.
 
 from __future__ import annotations
 

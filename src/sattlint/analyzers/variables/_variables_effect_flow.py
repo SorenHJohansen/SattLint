@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Protocol, cast
+from typing import Any, Protocol
 
 from sattlint.parser_api import BasePicture, ParameterMapping, Variable
 from sattlint.resolution import AccessKind, decorate_segment
@@ -40,19 +40,21 @@ type LookupGlobalVariableFn = Callable[[str], Variable | None]
 # Callers may inject their own pair, so the value's type is theirs to choose.
 type CanonicalPathFn = Callable[[list[str], Variable, str], Any]
 type RecordAccessFn = Callable[[AccessKind, Any, ScopeContext, str], None]
-type GetUsageCallback = Callable[[Variable], object]
 
 
 class UsageRecorder(Protocol):
-    def mark_read(self, path: list[str], *, ui: bool = False) -> None: ...
+    def mark_read(self, module_path: list[str], *, ui: bool = False) -> None: ...
 
-    def mark_ui_read(self, path: list[str]) -> None: ...
+    def mark_ui_read(self, module_path: list[str]) -> None: ...
 
-    def mark_written(self, path: list[str]) -> None: ...
+    def mark_written(self, module_path: list[str]) -> None: ...
 
-    def mark_field_read(self, field_path: str, path: list[str], *, ui: bool = False) -> None: ...
+    def mark_field_read(self, field_path: str, location: list[str], *, ui: bool = False) -> None: ...
 
-    def mark_field_written(self, field_path: str, path: list[str]) -> None: ...
+    def mark_field_written(self, field_path: str, location: list[str]) -> None: ...
+
+
+type GetUsageCallback = Callable[[Variable], UsageRecorder | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,10 +101,7 @@ class EffectFlowTracker:
         self._external_effect_sinks = external_effect_sinks
         self._effective_output_keys = effective_output_keys
         self._lookup_global_variable: LookupGlobalVariableFn = lookup_global_variable_fn
-        self._get_usage: Callable[[Variable], UsageRecorder] = cast(
-            Callable[[Variable], UsageRecorder],
-            get_usage_fn,
-        )
+        self._get_usage: GetUsageCallback = get_usage_fn
         self._canonical_path: CanonicalPathFn = canonical_path_fn
         self._record_access: RecordAccessFn = record_access_fn
         self._control_sources: list[set[EffectKey]] = []
@@ -436,6 +435,8 @@ class EffectFlowTracker:
             return
         variable, decl_path, _display_path = declaration
         usage = self._get_usage(variable)
+        if usage is None:
+            return
         if external_typename is not None:
             if field_path:
                 usage.mark_field_read(field_path, decl_path)
@@ -491,12 +492,14 @@ class EffectFlowTracker:
 
         usage = self._get_usage(src_var)
         if source_field_path:
-            usage.mark_field_read(source_field_path, decl_path)
-            usage.mark_field_written(source_field_path, decl_path)
+            if usage is not None:
+                usage.mark_field_read(source_field_path, decl_path)
+                usage.mark_field_written(source_field_path, decl_path)
             canonical_path = self._canonical_path(decl_path, src_var, source_field_path)
         else:
-            usage.mark_read(decl_path)
-            usage.mark_written(decl_path)
+            if usage is not None:
+                usage.mark_read(decl_path)
+                usage.mark_written(decl_path)
             canonical_path = self._canonical_path(decl_path, src_var, "")
         self._record_access(AccessKind.READ, canonical_path, use_context, full_source)
         self._record_access(AccessKind.WRITE, canonical_path, use_context, full_source)
@@ -563,23 +566,25 @@ class EffectFlowTracker:
                 return
 
             if target_name is not None:
-                if child_ui_reads is not None and target_name in child_ui_reads:
-                    if source_field_path:
-                        self._get_usage(src_var).mark_field_read(source_field_path, parent_path, ui=True)
-                    else:
-                        self._get_usage(src_var).mark_ui_read(parent_path)
+                usage = self._get_usage(src_var)
+                if usage is not None:
+                    if child_ui_reads is not None and target_name in child_ui_reads:
+                        if source_field_path:
+                            usage.mark_field_read(source_field_path, parent_path, ui=True)
+                        else:
+                            usage.mark_ui_read(parent_path)
 
-                if child_non_ui_reads is not None and target_name in child_non_ui_reads:
-                    if source_field_path:
-                        self._get_usage(src_var).mark_field_read(source_field_path, parent_path)
-                    else:
-                        self._get_usage(src_var).mark_read(parent_path)
+                    if child_non_ui_reads is not None and target_name in child_non_ui_reads:
+                        if source_field_path:
+                            usage.mark_field_read(source_field_path, parent_path)
+                        else:
+                            usage.mark_read(parent_path)
 
-                if child_used_writes is not None and target_name in child_used_writes:
-                    if source_field_path:
-                        self._get_usage(src_var).mark_field_written(source_field_path, parent_path)
-                    else:
-                        self._get_usage(src_var).mark_written(parent_path)
+                    if child_used_writes is not None and target_name in child_used_writes:
+                        if source_field_path:
+                            usage.mark_field_written(source_field_path, parent_path)
+                        else:
+                            usage.mark_written(parent_path)
             return
 
         # Extract full source path with fields
@@ -640,24 +645,26 @@ class EffectFlowTracker:
 
         # Internal types with field-aware propagation
         if target_name is not None:
-            if child_ui_reads is not None and target_name in child_ui_reads:
-                if source_field_path:
-                    self._get_usage(src_var).mark_field_read(source_field_path, decl_path, ui=True)
-                else:
-                    self._get_usage(src_var).mark_ui_read(decl_path)
+            usage = self._get_usage(src_var)
+            if usage is not None:
+                if child_ui_reads is not None and target_name in child_ui_reads:
+                    if source_field_path:
+                        usage.mark_field_read(source_field_path, decl_path, ui=True)
+                    else:
+                        usage.mark_ui_read(decl_path)
 
-            if child_non_ui_reads is not None and target_name in child_non_ui_reads:
-                if source_field_path:
-                    self._get_usage(src_var).mark_field_read(source_field_path, decl_path)
-                else:
-                    self._get_usage(src_var).mark_read(decl_path)
+                if child_non_ui_reads is not None and target_name in child_non_ui_reads:
+                    if source_field_path:
+                        usage.mark_field_read(source_field_path, decl_path)
+                    else:
+                        usage.mark_read(decl_path)
 
-            # If the child used the parameter for writing
-            if child_used_writes is not None and target_name in child_used_writes:
-                if source_field_path:
-                    self._get_usage(src_var).mark_field_written(source_field_path, decl_path)
-                else:
-                    self._get_usage(src_var).mark_written(decl_path)
+                # If the child used the parameter for writing
+                if child_used_writes is not None and target_name in child_used_writes:
+                    if source_field_path:
+                        usage.mark_field_written(source_field_path, decl_path)
+                    else:
+                        usage.mark_written(decl_path)
 
 
 def _nearest_declaration(

@@ -449,7 +449,7 @@ def run_textual_shell(
     save_config_fn: Any,
     config_path: Any,
     quit_app_error: type[BaseException],
-    analysis_handler_fns: dict[str, Callable[..., Any]] | None = None,
+    analysis_handlers: dict[str, Callable[..., Any]] | None = None,
     get_enabled_analyzers_fn: Any | None = None,
     has_analyzed_targets_fn: Any | None = None,
     ensure_ast_cache_fn: Any | None = None,
@@ -462,7 +462,7 @@ def run_textual_shell(
     textual_app = SattLintTextualApp(
         cfg=cfg,
         summarize_targets_fn=summarize_targets_fn,
-        analysis_handlers=analysis_handler_fns,
+        analysis_handlers=analysis_handlers,
         get_enabled_analyzers_fn=get_enabled_analyzers_fn,
         ensure_ast_cache_fn=ensure_ast_cache_fn,
         get_help_text_fn=get_help_text_fn,

@@ -27,7 +27,6 @@ from sattlint.parser_api import (
     SFCSubsequence,
     SFCTransition,
     SFCTransitionSub,
-    Tail,
     TernaryOp,
     UnaryOp,
     Variable,
@@ -253,7 +252,7 @@ def _walk_stmt_or_expr(  # noqa: PLR0915
         self._set_current_statement(obj)
         self._handle_function_call(
             obj.call.name,
-            list[Tail](obj.call.args),
+            obj.call.args,
             context,
             path,
             is_ui_read=is_ui_read,
@@ -300,7 +299,7 @@ def _walk_stmt_or_expr(  # noqa: PLR0915
     if isinstance(obj, FuncCall):
         self._handle_function_call(
             obj.name,
-            list[Tail](obj.args),
+            obj.args,
             context,
             path,
             is_ui_read=is_ui_read,

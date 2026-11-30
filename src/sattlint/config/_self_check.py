@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from .. import console as console_module
+from ._narrow import is_object_sequence
 from .defaults import REQUIRED_TOP_LEVEL_CONFIG_KEYS
-from .types import ConfigDict
 from .validation import (
     configured_targets,
     validate_config,
@@ -16,7 +17,12 @@ from .validation import (
 emit_output = console_module.print_output
 
 
-def _self_check_directories(cfg: ConfigDict, *, errors_by_key: dict[str, tuple[str, ...]]) -> bool:
+def _object_values(value: object) -> Sequence[object]:
+    """The entries of a configuration list, or none when the value is not one."""
+    return value if is_object_sequence(value) else ()
+
+
+def _self_check_directories(cfg: Mapping[str, object], *, errors_by_key: dict[str, tuple[str, ...]]) -> bool:
     ok = True
 
     for name in ("program_dir", "ABB_lib_dir", "icf_dir"):
@@ -24,7 +30,7 @@ def _self_check_directories(cfg: ConfigDict, *, errors_by_key: dict[str, tuple[s
         if not raw:
             emit_output(f"WARNING {name} not set")
             continue
-        path = Path(raw)
+        path = Path(str(raw))
         messages = errors_by_key.get(name, ())
         if messages:
             for message in messages:
@@ -33,8 +39,8 @@ def _self_check_directories(cfg: ConfigDict, *, errors_by_key: dict[str, tuple[s
         else:
             emit_output(f"{name}: {path}")
 
-    for index, raw_path in enumerate(cfg.get("other_lib_dirs", [])):
-        path = Path(raw_path)
+    for index, raw_path in enumerate(_object_values(cfg.get("other_lib_dirs"))):
+        path = Path(str(raw_path))
         messages = errors_by_key.get(f"other_lib_dirs[{index}]", ())
         if messages:
             for message in messages:
@@ -46,7 +52,7 @@ def _self_check_directories(cfg: ConfigDict, *, errors_by_key: dict[str, tuple[s
     return ok
 
 
-def _self_check_targets(cfg: ConfigDict, *, errors_by_key: dict[str, tuple[str, ...]]) -> bool:
+def _self_check_targets(cfg: Mapping[str, object], *, errors_by_key: dict[str, tuple[str, ...]]) -> bool:
     ok = True
     targets = list(configured_targets(cfg))
     if not targets:
@@ -66,7 +72,7 @@ def _self_check_targets(cfg: ConfigDict, *, errors_by_key: dict[str, tuple[str, 
     return ok
 
 
-def _report_validation_namespace(cfg: ConfigDict, namespace: str) -> bool:
+def _report_validation_namespace(cfg: Mapping[str, object], namespace: str) -> bool:
     validation = validate_config(cfg)
     ok = True
     for error in validation.errors:
@@ -77,7 +83,7 @@ def _report_validation_namespace(cfg: ConfigDict, namespace: str) -> bool:
     return ok
 
 
-def self_check(cfg: ConfigDict) -> bool:
+def self_check(cfg: Mapping[str, object]) -> bool:
     emit_output("\n--- Self-check diagnostics ---")
     ok = True
 

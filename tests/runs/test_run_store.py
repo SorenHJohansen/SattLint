@@ -149,6 +149,27 @@ def test_save_and_load_run(tmp_path: Path) -> None:
     assert loaded.targets[0].module is None
 
 
+def test_analyzer_report_kind_is_written_and_restored(tmp_path: Path) -> None:
+    analyzer = RunAnalyzerRecord(
+        key="variables",
+        name="Variable issues",
+        status="completed",
+        report_kind="VariableReport",
+    )
+    stored = save_run(
+        replace(_sample_record(), project_analyzers=(analyzer,)),
+        runs_dir=tmp_path,
+    )
+
+    payload = json.loads((tmp_path / f"{stored.run_id}.json").read_text(encoding="utf-8"))
+    assert payload["project_analyzers"][0]["report_kind"] == "VariableReport"
+
+    loaded = load_run(stored.run_id, runs_dir=tmp_path)
+    assert loaded is not None
+    assert loaded.project_analyzers[0].report_kind == "VariableReport"
+    assert RunAnalyzerRecord.from_dict(analyzer.to_dict()) == analyzer
+
+
 def test_run_stage_timings_are_not_stored(tmp_path: Path) -> None:
     stored = save_run(_sample_record_with_timings(), runs_dir=tmp_path)
 

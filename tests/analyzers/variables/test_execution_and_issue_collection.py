@@ -154,6 +154,33 @@ def test_walk_tail_not_expression_marks_operand_variable_reads() -> None:
     assert analyzer._get_usage(parameter).ui_read is True
 
 
+def test_walk_tail_accepts_a_bare_string_tail() -> None:
+    parameter = Variable(name="EnableVar", datatype=ScalarDatatype.BOOLEAN)
+    bp = BasePicture(
+        header=_hdr("BasePicture"),
+        datatype_defs=[],
+        moduletype_defs=[],
+        localvariables=[],
+        submodules=[],
+        modulecode=None,
+        moduledef=None,
+    )
+    analyzer = VariablesAnalyzer(bp)
+    context = ScopeContext(
+        env={identifier_key("EnableVar"): parameter},
+        param_mappings={},
+        module_path=["BasePicture"],
+        display_module_path=["BasePicture<BP>"],
+    )
+
+    analyzer._walk_tail("On", context, context.module_path)
+    analyzer._walk_output_tail("On", context, context.module_path)
+
+    assert analyzer.usage_tracker.access_graph.by_path_key == {}
+    assert analyzer._get_usage(parameter).read is False
+    assert analyzer._get_usage(parameter).written is False
+
+
 def test_variables_execution_run_logs_start_and_completion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

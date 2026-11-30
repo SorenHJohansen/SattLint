@@ -13,7 +13,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .. import cache as cache_module
-from ..cache.decoding import as_int, as_mapping, as_sequence, as_str
+from ..cache.decoding import as_int, as_mapping, as_object_mapping, as_sequence, as_str
 from .types import (
     RUN_RECORD_SCHEMA_VERSION,
     RunAnalyzerRecord,
@@ -33,7 +33,12 @@ _READABLE_SCHEMA_VERSIONS = frozenset({1, RUN_RECORD_SCHEMA_VERSION})
 
 #: A stored record must carry these fields. Without them a truncated file
 #: would parse as a successful run with no findings.
-_REQUIRED_RUN_TEXT_FIELDS = ("run_id", "started_at")
+_REQUIRED_RUN_TEXT_FIELDS = ("run_id", "started_at", "finished_at")
+
+#: A record may carry these lists of objects; every element must be an object.
+#: A surviving array whose elements did not would decode to an empty bucket and
+#: hide the loss, so it is rejected rather than dropped.
+_RUN_OBJECT_LIST_FIELDS = ("targets", "project_analyzers", "failures")
 
 RUN_RECORD_MAX_BYTES = 8 * 1024 * 1024
 
@@ -690,9 +695,13 @@ def _read_run_file(path: Path, run_id: str) -> RunRecord | SkippedRun | None:
 def _missing_required_run_fields(payload: Mapping[str, object]) -> str:
     """Describe the required fields a stored record does not carry.
 
-    A record with no ``run_id``, ``started_at``, or ``targets`` is a truncated
-    or manually written file, not a run with no findings. Reading it as a
-    completed empty run would let prune keep it and ``latest`` serve it.
+    A record with no ``run_id``, ``started_at``, ``finished_at``, or
+    ``targets`` is a truncated or manually written file, not a run with no
+    findings. Reading it as a completed empty run would let prune keep it and
+    ``latest`` serve it. ``project_tag`` may legitimately be empty, so it must
+    be present as text rather than non-empty. A bucket that is present must
+    hold objects: an array whose elements were lost decodes to an empty bucket
+    and would otherwise pass as a run with no findings.
     """
     problems: list[str] = []
     for key in _REQUIRED_RUN_TEXT_FIELDS:
@@ -701,10 +710,22 @@ def _missing_required_run_fields(payload: Mapping[str, object]) -> str:
             problems.append(f"required field {key!r} is missing")
         elif not as_str(value) or not value.strip():
             problems.append(f"required field {key!r} must be a non-empty string")
+    project_tag = payload.get("project_tag")
+    if "project_tag" not in payload:
+        problems.append("required field 'project_tag' is missing")
+    elif not as_str(project_tag):
+        problems.append("required field 'project_tag' must be a string")
     if "targets" not in payload:
         problems.append("required field 'targets' is missing")
-    elif not as_sequence(payload.get("targets")):
-        problems.append("required field 'targets' must be a list")
+    for key in _RUN_OBJECT_LIST_FIELDS:
+        if key not in payload:
+            continue
+        value = payload.get(key)
+        label = "required field" if key == "targets" else "field"
+        if not as_sequence(value):
+            problems.append(f"{label} {key!r} must be a list")
+        elif not all(as_object_mapping(item) for item in value):
+            problems.append(f"{label} {key!r} must contain only objects")
     return "; ".join(problems)
 
 

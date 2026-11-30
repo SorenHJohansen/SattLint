@@ -6,7 +6,7 @@ from typing import Literal
 
 type Severity = Literal["error", "warning", "info"]
 
-SEVERITIES: frozenset[str] = frozenset({"error", "warning", "info"})
+SEVERITIES: frozenset[Severity] = frozenset({"error", "warning", "info"})
 
 __all__ = [
     "SEVERITIES",

@@ -43,19 +43,29 @@ def is_compare(node: object) -> bool:
 
 
 def compare_parts(node: object) -> list[ComparePair] | None:
-    """Return [(operator, right_expr), ...] for a (possibly chained) Compare."""
+    """Return [(operator, right_expr), ...] in source order for a chained Compare.
+
+    A chain ``a < b < c`` nests as ``Compare(Compare(a, "<", b), "<", c)``, so
+    walking ``left`` reaches the outermost link first and the collected pairs
+    are reversed to follow the written order.
+    """
     parts: list[ComparePair] = []
     current = node
     while isinstance(current, Compare):
         parts.append((current.op, current.right))
         current = current.left
+    parts.reverse()
     return parts or None
 
 
 def compare_left(node: object) -> SLExpression | None:
-    if isinstance(node, Compare):
-        return node.left
-    return None
+    """Return the leftmost operand of a (possibly chained) Compare."""
+    if not isinstance(node, Compare):
+        return None
+    current: SLExpression = node
+    while isinstance(current, Compare):
+        current = current.left
+    return current
 
 
 def bin_op_parts(node: object) -> list[BinaryOpPart] | None:

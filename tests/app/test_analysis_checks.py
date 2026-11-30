@@ -1,7 +1,7 @@
 # pyright: reportUnknownLambdaType=false, reportUnknownArgumentType=false, reportPrivateUsage=false
 import json
 import os
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from types import SimpleNamespace, TracebackType
 from typing import Any, cast
@@ -1701,7 +1701,7 @@ def test_collect_run_checks_result_reports_project_wide_progress() -> None:
 def test_self_check_preflight_receives_the_selected_analyzers() -> None:
     seen: dict[str, object] = {}
 
-    def _check(cfg: ConfigDict) -> bool:
+    def _check(cfg: Mapping[str, object]) -> bool:
         seen.update(cast("dict[str, object]", cfg))
         return True
 

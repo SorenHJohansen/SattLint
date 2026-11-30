@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from typing import cast
 
 import pytest
@@ -15,7 +16,7 @@ from sattline_parser.models.ast_model import (
     Variable,
 )
 
-from sattlint.analyzers.variables._variables_effect_flow import MappingPropagation
+from sattlint.analyzers.variables._variables_effect_flow import EffectFlowTracker, MappingPropagation
 from sattlint.resolution import AccessKind
 from sattlint.utils.casefolding import identifier_key
 from tests.analyzers.variables.test_variables_effect_flow import build_tracker, scope_context, string_source
@@ -516,3 +517,45 @@ def test_mapping_propagation_request_drives_a_child_read_to_the_parent_actual() 
     assert usage.read_paths == [("Root", "Parent")]
     assert usage.write_paths == []
     assert edges == {("SOURCE", "SOURCE"): {("ROOT", "CHILD", "INPUT")}}
+
+
+def test_mapping_propagation_without_a_usage_recorder_still_records_effect_flow() -> None:
+    """A ``None`` usage recorder skips recording instead of raising."""
+    source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
+    formal = Variable(name="Input", datatype=ScalarDatatype.INTEGER)
+    edges: defaultdict[tuple[str, ...], set[tuple[str, ...]]] = defaultdict(set)
+    tracker = EffectFlowTracker(
+        effect_flow_edges=edges,
+        effect_flow_display_names={},
+        external_effect_sinks=set(),
+        effective_output_keys=set(),
+        lookup_global_variable_fn=lambda _name: None,
+        get_usage_fn=lambda _var: None,
+        canonical_path_fn=lambda _path, _var, _field: None,
+        record_access_fn=lambda _kind, _path, _ctx, _ref: None,
+    )
+    child_context = scope_context(env={"input": formal}, module_path=["Root", "Child"])
+
+    for is_global, external_typename in ((False, None), (True, None), (False, "External")):
+        tracker.propagate_mapping_to_parent(
+            MappingPropagation(
+                mapping=ParameterMapping(
+                    target=_varref("INPUT"),
+                    source_type=MappingSource.VARIABLE,
+                    is_duration=False,
+                    is_source_global=is_global,
+                    source=_varref("Source.Field"),
+                    source_literal=None,
+                ),
+                child_used_reads={identifier_key("INPUT")},
+                child_ui_reads={identifier_key("INPUT")},
+                child_non_ui_reads={identifier_key("INPUT")},
+                child_used_writes={identifier_key("INPUT")},
+                parent_env={identifier_key("Source"): source},
+                parent_path=["Root", "Parent"],
+                external_typename=external_typename,
+                child_context=child_context,
+            )
+        )
+
+    assert edges[("SOURCE", "SOURCE")] == {("ROOT", "CHILD", "INPUT")}

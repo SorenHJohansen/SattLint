@@ -32,6 +32,18 @@ def _write_record(path: Path, run_id: str, *, version: object) -> None:
     path.write_text(json.dumps(payload), encoding="utf-8")
 
 
+def _current_payload(run_id: str) -> dict[str, object]:
+    return {
+        "schema_version": RUN_RECORD_SCHEMA_VERSION,
+        "run_id": run_id,
+        "started_at": "2026-01-01T00:00:00Z",
+        "finished_at": "2026-01-01T00:00:01Z",
+        "project_tag": "RootProgram",
+        "project_path": "/work/demo.slproj",
+        "targets": [],
+    }
+
+
 def _write_summary(path: Path, run_id: str, *, version: object | None) -> None:
     payload: dict[str, object] = {
         "run_id": run_id,
@@ -196,15 +208,10 @@ def test_prune_protects_a_newer_schema_record_until_forced(tmp_path: Path) -> No
     assert not (tmp_path / f"{protected_id}.json").exists()
 
 
-@pytest.mark.parametrize("missing_field", ["run_id", "started_at", "targets"])
+@pytest.mark.parametrize("missing_field", ["run_id", "started_at", "finished_at", "project_tag", "targets"])
 def test_a_current_record_without_a_required_field_is_unreadable(tmp_path: Path, missing_field: str) -> None:
     run_id = "20260201T000000000000Z-header"
-    payload: dict[str, object] = {
-        "schema_version": RUN_RECORD_SCHEMA_VERSION,
-        "run_id": run_id,
-        "started_at": "2026-02-01T00:00:00Z",
-        "targets": [],
-    }
+    payload = _current_payload(run_id)
     payload.pop(missing_field)
     (tmp_path / f"{run_id}.json").write_text(json.dumps(payload), encoding="utf-8")
 
@@ -228,3 +235,84 @@ def test_a_header_only_current_record_is_not_a_successful_run(tmp_path: Path) ->
 
     assert scan.summaries == ()
     assert [entry.reason for entry in scan.skipped] == ["unreadable"]
+
+
+def test_a_record_without_a_finished_at_is_unreadable(tmp_path: Path) -> None:
+    run_id = "20260203T000000000000Z-unfinished"
+    payload = _current_payload(run_id)
+    payload.pop("finished_at")
+    (tmp_path / f"{run_id}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    scan = scan_runs(runs_dir=tmp_path)
+
+    assert scan.summaries == ()
+    assert [entry.run_id for entry in scan.skipped] == [run_id]
+    assert scan.skipped[0].reason == "unreadable"
+    assert "finished_at" in scan.skipped[0].detail
+    assert load_run(run_id, runs_dir=tmp_path) is None
+
+
+def test_a_record_with_an_empty_finished_at_is_unreadable(tmp_path: Path) -> None:
+    run_id = "20260204T000000000000Z-unfinished"
+    payload = _current_payload(run_id)
+    payload["finished_at"] = ""
+    (tmp_path / f"{run_id}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    scan = scan_runs(runs_dir=tmp_path)
+
+    assert scan.summaries == ()
+    assert [entry.reason for entry in scan.skipped] == ["unreadable"]
+    assert "finished_at" in scan.skipped[0].detail
+
+
+def test_a_record_without_a_project_tag_is_unreadable(tmp_path: Path) -> None:
+    run_id = "20260205T000000000000Z-notag"
+    payload = _current_payload(run_id)
+    payload.pop("project_tag")
+    (tmp_path / f"{run_id}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    scan = scan_runs(runs_dir=tmp_path)
+
+    assert scan.summaries == ()
+    assert [entry.reason for entry in scan.skipped] == ["unreadable"]
+    assert "project_tag" in scan.skipped[0].detail
+
+
+def test_a_record_with_an_empty_project_tag_still_loads(tmp_path: Path) -> None:
+    run_id = "20260206T000000000000Z-notag"
+    payload = _current_payload(run_id)
+    payload["project_tag"] = ""
+    (tmp_path / f"{run_id}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    record = load_run(run_id, runs_dir=tmp_path)
+
+    assert record is not None
+    assert record.project_tag == ""
+    assert [summary.run_id for summary in scan_runs(runs_dir=tmp_path).summaries] == [run_id]
+
+
+@pytest.mark.parametrize(
+    ("field", "element"),
+    [
+        ("targets", "RootProgram"),
+        ("failures", "root module could not be parsed"),
+        ("project_analyzers", "variables"),
+    ],
+)
+def test_a_bucket_with_a_non_object_element_is_unreadable(
+    tmp_path: Path,
+    field: str,
+    element: str,
+) -> None:
+    run_id = f"20260207T000000000000Z-{field}"
+    payload = _current_payload(run_id)
+    payload[field] = [element]
+    (tmp_path / f"{run_id}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    scan = scan_runs(runs_dir=tmp_path)
+
+    assert scan.summaries == ()
+    assert [entry.run_id for entry in scan.skipped] == [run_id]
+    assert scan.skipped[0].reason == "unreadable"
+    assert f"{field!r} must contain only objects" in scan.skipped[0].detail
+    assert load_run(run_id, runs_dir=tmp_path) is None

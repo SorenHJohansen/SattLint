@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from sattlint.application.findings import Severity
+from sattlint.models.severity import SEVERITIES
 from sattlint.runs.baseline import (
     BASELINE_SCHEMA_VERSION,
     Baseline,
@@ -123,6 +124,16 @@ def test_baseline_round_trips_every_field_in_a_sorted_document(tmp_path: Path) -
     }
 
 
+def test_an_entry_payload_carries_the_module_path_as_a_list() -> None:
+    payload = _entry().to_dict()
+
+    assert payload["module_path"] == ["Demo", "A"]
+    assert isinstance(payload["module_path"], list)
+    # The in-memory shape matches the document, so the serialized entry is
+    # unchanged by the conversion.
+    assert payload == _entry_document()
+
+
 def test_round_trip_preserves_a_missing_file_and_line(tmp_path: Path) -> None:
     path = tmp_path / "baseline.json"
     save_baseline(_baseline(_entry("f_a", file=None, line=None)), path)
@@ -186,6 +197,18 @@ def test_wrong_field_type_is_rejected(tmp_path: Path, field: str, value: object)
 def test_a_directory_baseline_path_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(BaselineInvalidError, match="is a directory"):
         load_baseline(tmp_path)
+
+
+def test_every_shared_severity_loads_from_a_document(tmp_path: Path) -> None:
+    path = tmp_path / "baseline.json"
+    _write_document(
+        path,
+        entries=[_entry_document(identity=f"f_{severity}", severity=severity) for severity in sorted(SEVERITIES)],
+    )
+
+    loaded = load_baseline(path)
+
+    assert sorted(entry.severity for entry in loaded.entries) == sorted(SEVERITIES)
 
 
 def test_saving_to_a_directory_is_rejected(tmp_path: Path) -> None:

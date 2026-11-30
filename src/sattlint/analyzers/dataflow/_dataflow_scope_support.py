@@ -1,4 +1,5 @@
 # pyright: reportPrivateUsage=false
+# Module helpers read analyzer-private seams by design.
 from __future__ import annotations
 
 from collections.abc import Iterable

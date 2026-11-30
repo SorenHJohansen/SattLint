@@ -31,6 +31,7 @@ _ui_set_textual_menu_interaction = set_textual_menu_interaction
 _ui_textual_menu_interaction = textual_menu_interaction
 
 if TYPE_CHECKING:
+    from ..analyzers.framework import AnalyzerSpec
     from ..application.cancellation import AnalysisCancellation
     from ..application.checks import ChecksRunResult
     from ..config.types import ConfigDict
@@ -191,6 +192,7 @@ def run_interactive_session(
     set_textual_menu_interaction_fn: Callable[[MenuInteraction | None], None] | None = None,
     clear_textual_menu_interaction_fn: Callable[[], None] | None = None,
     analysis_handlers: dict[str, Callable[..., object]] | None = None,
+    get_enabled_analyzers_fn: Callable[[], list[AnalyzerSpec]] | None = None,
 ) -> None:
     # Phase-4 bridge: the Textual shell now binds direct handler functions and
     # interaction state, so the legacy ``app`` module is no longer involved.
@@ -221,8 +223,12 @@ def run_interactive_session(
             if clear_textual_menu_interaction_fn is None
             else clear_textual_menu_interaction_fn
         ),
-        analysis_handler_fns=analysis_handler_fns() if analysis_handlers is None else analysis_handlers,
-        get_enabled_analyzers_fn=analyze_application.get_selectable_analyzers,
+        analysis_handlers=analysis_handler_fns() if analysis_handlers is None else analysis_handlers,
+        get_enabled_analyzers_fn=(
+            analyze_application.get_selectable_analyzers
+            if get_enabled_analyzers_fn is None
+            else get_enabled_analyzers_fn
+        ),
     )
 
 

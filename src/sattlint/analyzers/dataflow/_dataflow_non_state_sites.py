@@ -21,6 +21,7 @@ from different angles, so do not read the pair as two separate defects.
 """
 
 # pyright: reportPrivateUsage=false
+# Module helpers read analyzer-private seams by design.
 
 from __future__ import annotations
 

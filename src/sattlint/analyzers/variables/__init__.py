@@ -337,6 +337,11 @@ class VariablesAnalyzer(
         variable_artifacts = shared_artifacts.ensure_foundation(lambda: _build_variable_analysis_artifacts(self.bp))
         return variable_artifacts
 
+    @property
+    def field_usage_only(self) -> bool:
+        """Whether this run skipped access, location, and effect-flow bookkeeping."""
+        return self._field_usage_only
+
     def _initialize_usage_state(self) -> None:
         self._issues: list[VariableIssue] = []
         self._param_mapping_issue_indexes: dict[tuple[IssueKind, int], int] = {}

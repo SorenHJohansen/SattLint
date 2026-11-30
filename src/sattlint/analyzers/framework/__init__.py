@@ -20,6 +20,7 @@ from ...models.project_graph import ProjectGraph
 from ...models.severity import Severity
 from ._shared_analysis import (
     AnalysisSharedArtifacts,
+    FieldUsageOnlyAnalyzer,
     PublishedVariableAnalyzer,
     VariableAnalysisArtifacts,
     published_variable_analyzer,
@@ -39,6 +40,7 @@ __all__ = [
     "AnalyzerScope",
     "AnalyzerSpec",
     "BasePictureAnalyzer",
+    "FieldUsageOnlyAnalyzer",
     "FindingKindMetadata",
     "Findings",
     "Issue",

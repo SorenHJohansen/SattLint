@@ -52,6 +52,18 @@ def published_variable_analyzer(value: object) -> PublishedVariableAnalyzer | No
     return None
 
 
+@runtime_checkable
+class FieldUsageOnlyAnalyzer(Protocol):
+    """A published variable analyzer that ran in reduced field-usage mode.
+
+    That mode skips the access graph, per-access locations, and effect-flow
+    bookkeeping, so a later analyzer may only reuse its field evidence and must
+    run the full walk itself. An analyzer without this flag is a full run.
+    """
+
+    field_usage_only: bool
+
+
 @dataclass(slots=True)
 class AnalysisSharedArtifacts:
     variable_analysis: VariableAnalysisArtifacts | None = None
@@ -81,6 +93,7 @@ class AnalysisSharedArtifacts:
 __all__ = [
     "AnalysisPerformanceCounters",
     "AnalysisSharedArtifacts",
+    "FieldUsageOnlyAnalyzer",
     "PublishedVariableAnalyzer",
     "VariableAnalysisArtifacts",
     "published_variable_analyzer",

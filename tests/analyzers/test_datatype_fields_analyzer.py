@@ -1,6 +1,7 @@
 """Focused tests for the opt-in ``datatype-fields`` analyzer."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from sattline_parser.models.ast_model import (
@@ -22,7 +23,7 @@ from sattlint.analyzers.registry import (
     get_selectable_analyzer_keys,
     get_selectable_analyzers,
 )
-from sattlint.analyzers.variables import analyze_variables
+from sattlint.analyzers.variables import VariablesAnalyzer, analyze_variables
 from sattlint.parser_api import parse_source_file
 from sattlint.reporting.variables_report import (
     DATATYPE_FIELD_ANALYSIS_KINDS,
@@ -383,8 +384,8 @@ def test_reduced_mode_reuses_published_variables_analyzer_and_keeps_findings():
 
     analyze_variables(bp, analysis_context=context)
     published = shared.variable_analyzer
-    assert published is not None
-    assert getattr(published, "_field_usage_only", False) is False
+    assert isinstance(published, VariablesAnalyzer)
+    assert published.field_usage_only is False
 
     reduced = analyze_datatype_fields(bp, analysis_context=context)
     full = analyze_datatype_fields(bp)
@@ -402,6 +403,36 @@ def test_reduced_mode_reuses_published_variables_analyzer_and_keeps_findings():
         return keys
 
     assert issue_key(reduced) == issue_key(full)
+
+
+def test_published_analyzer_without_the_field_usage_flag_is_treated_as_full():
+    bp = _picture_with_unused_field()
+    shared = AnalysisSharedArtifacts()
+    double = SimpleNamespace(param_reads_by_typedef={}, param_writes_by_typedef={})
+    shared.variable_analyzer = double
+    context = AnalysisContext(base_picture=bp, shared_artifacts=shared)
+
+    report = analyze_datatype_fields(bp, analysis_context=context)
+
+    assert shared.variable_analyzer is double
+    assert report.accesses_by_definition_key == {}
+    assert _unused_field_names(report) == {"B"}
+
+
+def test_published_field_usage_only_analyzer_runs_the_full_walk():
+    bp = _picture_with_unused_field()
+    shared = AnalysisSharedArtifacts()
+    shared.variable_analyzer = SimpleNamespace(
+        param_reads_by_typedef={},
+        param_writes_by_typedef={},
+        field_usage_only=True,
+    )
+    context = AnalysisContext(base_picture=bp, shared_artifacts=shared)
+
+    report = analyze_datatype_fields(bp, analysis_context=context)
+
+    assert report.accesses_by_definition_key != {}
+    assert _unused_field_names(report) == {"B"}
 
 
 def test_field_usage_only_rejects_non_field_issue_kinds():

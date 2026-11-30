@@ -227,8 +227,7 @@ def _published_usage(
     moduletype: ModuleTypeDef,
     shared_artifacts: AnalysisSharedArtifacts | None,
 ) -> DependencyParameterUsage | None:
-    published_slot = getattr(shared_artifacts, "variable_analyzer", None) if shared_artifacts is not None else None
-    published = published_variable_analyzer(published_slot)
+    published = published_variable_analyzer(None if shared_artifacts is None else shared_artifacts.variable_analyzer)
     if published is None:
         return None
 

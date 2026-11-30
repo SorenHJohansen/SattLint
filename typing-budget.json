@@ -436,7 +436,7 @@
   "src/sattlint/analyzers/variables/_variable_traversal_support.py": {
     "any": 0,
     "cast": 2,
-    "object": 4,
+    "object": 5,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -470,8 +470,8 @@
   },
   "src/sattlint/analyzers/variables/_variables_effect_flow.py": {
     "any": 2,
-    "cast": 1,
-    "object": 6,
+    "cast": 0,
+    "object": 5,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -561,8 +561,8 @@
   },
   "src/sattlint/application/checks.py": {
     "any": 3,
-    "cast": 6,
-    "object": 2,
+    "cast": 5,
+    "object": 7,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -701,8 +701,8 @@
   },
   "src/sattlint/cli/commands.py": {
     "any": 0,
-    "cast": 11,
-    "object": 18,
+    "cast": 10,
+    "object": 19,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -720,10 +720,24 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "src/sattlint/config/__init__.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 1,
+    "pyright": 0,
+    "type_ignore": 0
+  },
   "src/sattlint/config/_narrow.py": {
     "any": 0,
     "cast": 0,
     "object": 13,
+    "pyright": 0,
+    "type_ignore": 0
+  },
+  "src/sattlint/config/_self_check.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 6,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1598,7 +1612,7 @@
   "tests/app/test_analysis_checks.py": {
     "any": 30,
     "cast": 77,
-    "object": 38,
+    "object": 39,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1801,7 +1815,7 @@
   "tests/app/test_cli_headless.py": {
     "any": 0,
     "cast": 1,
-    "object": 32,
+    "object": 33,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1972,6 +1986,13 @@
     "object": 0,
     "pyright": 0,
     "type_ignore": 1
+  },
+  "tests/config/test_project_check.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 2,
+    "pyright": 0,
+    "type_ignore": 0
   },
   "tests/conftest.py": {
     "any": 0,

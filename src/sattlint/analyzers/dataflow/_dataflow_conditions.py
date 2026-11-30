@@ -266,11 +266,12 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
                 right_value = self._evaluate_expression(right_expr, context, module_path, state)
                 if not is_scalar_value(right_value):
                     return UNKNOWN
-                scalar_right = right_value
-                comparison = self._compare_values(scalar_left, operator, scalar_right)
+                comparison = self._compare_values(scalar_left, operator, right_value)
                 if comparison is None:
                     return UNKNOWN
                 results.append(comparison)
+                # The right operand is the next link's left operand.
+                scalar_left = right_value
             return all(results)
 
         if isinstance(expr, BinOp):

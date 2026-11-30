@@ -5,7 +5,8 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, cast
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, TypeGuard, cast
 
 from sattlint.parser_api import (
     BinOp,
@@ -16,6 +17,7 @@ from sattlint.parser_api import (
     IntLiteral,
     LitStringTail,
     NotOp,
+    SLExpression,
     Tail,
     TernaryOp,
     UnaryOp,
@@ -141,7 +143,7 @@ def _handle_status_argument(
 
 def _walk_extra_call_arguments(
     self: VariablesAnalyzer,
-    args: list[Tail],
+    args: Sequence[Tail],
     context: ScopeContext,
     path: list[str],
     *,
@@ -210,7 +212,7 @@ def _record_component_field_name(
 def _append_record_component_order_issue(
     self: VariablesAnalyzer,
     fn_name: str,
-    args: list[Tail],
+    args: Sequence[Tail],
     context: ScopeContext,
     path: list[str],
 ) -> None:
@@ -276,7 +278,7 @@ def _append_record_component_order_issue(
 def _handle_function_call(  # noqa: PLR0915
     self: VariablesAnalyzer,
     fn_name: str | None,
-    args: list[Tail],
+    args: Sequence[Tail],
     context: ScopeContext,
     path: list[str],
     *,
@@ -484,6 +486,11 @@ def _handle_function_call(  # noqa: PLR0915
     self._record_function_call_effect_flow(fn_name, args or [], context)
 
 
+def _is_expression_tail(tail: object) -> TypeGuard[SLExpression]:
+    """True for a computed expression tail rather than a literal leaf."""
+    return isinstance(tail, BinOp | BoolOp | Compare | FuncCall | NotOp | TernaryOp | UnaryOp | VarRef)
+
+
 def _walk_output_tail(
     self: VariablesAnalyzer,
     tail: Tail | None,
@@ -501,10 +508,10 @@ def _walk_output_tail(
             self._mark_ref_access(name, context, path, AccessKind.WRITE, is_ui_read=is_ui_read)
         return
 
-    if isinstance(tail, LitStringTail | IntLiteral | FloatLiteral | int | float | bool):
+    if isinstance(tail, LitStringTail | IntLiteral | FloatLiteral | int | float | bool | str):
         return
 
-    if isinstance(tail, BinOp | BoolOp | Compare | FuncCall | NotOp | TernaryOp | UnaryOp | VarRef):
+    if _is_expression_tail(tail):
         self._walk_stmt_or_expr(tail, context, path, is_ui_read=is_ui_read)
         return
 
@@ -538,10 +545,10 @@ def _walk_tail(
         self._mark_var_by_basename(name.split(".", 1)[0], context.env, path, is_ui_read=is_ui_read)
         return
 
-    if isinstance(tail, LitStringTail | IntLiteral | FloatLiteral | int | float | bool):
+    if isinstance(tail, LitStringTail | IntLiteral | FloatLiteral | int | float | bool | str):
         return
 
-    if isinstance(tail, BinOp | BoolOp | Compare | FuncCall | NotOp | TernaryOp | UnaryOp | VarRef):
+    if _is_expression_tail(tail):
         self._walk_stmt_or_expr(tail, context, path, is_ui_read=is_ui_read)
         return
 

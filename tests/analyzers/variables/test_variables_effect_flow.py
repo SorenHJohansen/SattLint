@@ -82,25 +82,25 @@ class _UsageRecorder:
         self.field_reads: list[tuple[str, tuple[str, ...]]] = []
         self.field_writes: list[tuple[str, tuple[str, ...]]] = []
 
-    def mark_read(self, path: list[str], *, ui: bool = False) -> None:
-        path_tuple = tuple(path)
+    def mark_read(self, module_path: list[str], *, ui: bool = False) -> None:
+        path_tuple = tuple(module_path)
         self.read_paths.append(path_tuple)
         if ui:
             self.ui_read_paths.append(path_tuple)
 
-    def mark_ui_read(self, path: list[str]) -> None:
-        self.mark_read(path, ui=True)
+    def mark_ui_read(self, module_path: list[str]) -> None:
+        self.mark_read(module_path, ui=True)
 
-    def mark_written(self, path: list[str]) -> None:
-        self.write_paths.append(tuple(path))
+    def mark_written(self, module_path: list[str]) -> None:
+        self.write_paths.append(tuple(module_path))
 
-    def mark_field_read(self, field_path: str, path: list[str], *, ui: bool = False) -> None:
+    def mark_field_read(self, field_path: str, location: list[str], *, ui: bool = False) -> None:
         if ui:
-            self.ui_read_paths.append(tuple(path))
-        self.field_reads.append((field_path, tuple(path)))
+            self.ui_read_paths.append(tuple(location))
+        self.field_reads.append((field_path, tuple(location)))
 
-    def mark_field_written(self, field_path: str, path: list[str]) -> None:
-        self.field_writes.append((field_path, tuple(path)))
+    def mark_field_written(self, field_path: str, location: list[str]) -> None:
+        self.field_writes.append((field_path, tuple(location)))
 
 
 def build_tracker(

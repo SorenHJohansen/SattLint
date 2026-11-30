@@ -815,21 +815,21 @@ CACHE_MODEL_VERSION = 2
 #: version 2 added the diagnostic-free probe for callers that test prefixes.
 CACHE_FOUNDATION_VERSION = 2
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
-    "comment-code": "2026-11-30-parser-unions",
-    "cyclomatic-complexity": "2026-11-30-parser-unions",
-    "sfc": "2026-11-30-parser-unions",
-    "variables": "2026-11-30-parser-unions",
-    "datatype-fields": "2026-11-30-parser-unions",
-    "moduletype-usage": "2026-11-30-parser-unions",
-    "module-layout": "2026-11-30-parser-unions",
-    "picture-display-paths": "2026-11-30-parser-unions",
-    "icf": "2026-11-30-parser-unions",
-    "dataflow": "2026-11-30-parser-unions",
-    "same-cycle": "2026-11-30-parser-unions",
-    "alarm-integrity": "2026-11-30-parser-unions",
-    "library-contracts": "2026-11-30-parser-unions",
-    "string-capacity": "2026-11-30-parser-unions",
-    "string-style": "2026-11-30-parser-unions",
+    "comment-code": "2026-11-30-defect-fixes",
+    "cyclomatic-complexity": "2026-11-30-defect-fixes",
+    "sfc": "2026-11-30-defect-fixes",
+    "variables": "2026-11-30-defect-fixes",
+    "datatype-fields": "2026-11-30-defect-fixes",
+    "moduletype-usage": "2026-11-30-defect-fixes",
+    "module-layout": "2026-11-30-defect-fixes",
+    "picture-display-paths": "2026-11-30-defect-fixes",
+    "icf": "2026-11-30-defect-fixes",
+    "dataflow": "2026-11-30-defect-fixes",
+    "same-cycle": "2026-11-30-defect-fixes",
+    "alarm-integrity": "2026-11-30-defect-fixes",
+    "library-contracts": "2026-11-30-defect-fixes",
+    "string-capacity": "2026-11-30-defect-fixes",
+    "string-style": "2026-11-30-defect-fixes",
 }
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol

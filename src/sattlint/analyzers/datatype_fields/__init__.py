@@ -15,7 +15,7 @@ from typing import Any
 from sattlint.parser_api import BasePicture
 
 from ...reporting.variables_report import DATATYPE_FIELD_ANALYSIS_KINDS, VariablesReport
-from ..framework import AnalysisContext
+from ..framework import AnalysisContext, FieldUsageOnlyAnalyzer, published_variable_analyzer
 from ..variables import analyze_variables as _analyze_variables_impl
 
 __all__ = ["analyze_datatype_fields", "run"]
@@ -42,8 +42,10 @@ def analyze_datatype_fields(
     for later checks.
     """
     shared_artifacts = analysis_context.shared_artifacts if analysis_context is not None else None
-    existing_analyzer = shared_artifacts.variable_analyzer if shared_artifacts is not None else None
-    reuse_full_variables = existing_analyzer is not None and not getattr(existing_analyzer, "_field_usage_only", False)
+    published = published_variable_analyzer(None if shared_artifacts is None else shared_artifacts.variable_analyzer)
+    reuse_full_variables = published is not None and not (
+        isinstance(published, FieldUsageOnlyAnalyzer) and published.field_usage_only
+    )
     return _analyze_variables_impl(
         base_picture,
         analysis_context=analysis_context,

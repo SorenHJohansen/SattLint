@@ -117,14 +117,16 @@ def _self_check_config(cfg: ConfigDict, missing: tuple[str, ...]) -> ConfigDict:
 def _run_self_check_preflight(
     cfg: ConfigDict,
     *,
-    self_check_fn: Callable[[ConfigDict], bool] | None,
+    self_check_fn: Callable[[Mapping[str, object]], bool] | None,
     selected_analyzers: tuple[str, ...] = (),
 ) -> tuple[bool, list[str]]:
     if self_check_fn is None:
         return True, []
     # The merged config deliberately omits the selected analyzer list, but the
     # self-check needs it to decide whether an optional directory is required.
-    check_cfg = cast(ConfigDict, {**cfg, "analyzers": list(selected_analyzers)})
+    # ``analyzers`` is injected from the project for checks and is not a
+    # persisted config key, so the table stays a plain mapping.
+    check_cfg: Mapping[str, object] = {**cfg, "analyzers": list(selected_analyzers)}
     buffer = io.StringIO()
     with redirect_stdout(buffer):
         ok = self_check_fn(check_cfg)
@@ -326,7 +328,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
     iter_loaded_projects_fn: Callable[..., Iterator[LoadedProject]] | None = None,
     get_enabled_analyzers_fn: Callable[[], list[Any]] | None = None,
     target_is_library_fn: Callable[[ConfigDict, BasePicture, ProjectGraph], bool] | None = None,
-    self_check_fn: Callable[[ConfigDict], bool] | None = None,
+    self_check_fn: Callable[[Mapping[str, object]], bool] | None = None,
     emit_output: Callable[[str], None] | None = None,
     progress: ProgressCallback | None = None,
 ) -> ChecksRunResult:
@@ -567,7 +569,7 @@ def run_checks_result(
     iter_loaded_projects_fn: Callable[..., Iterator[LoadedProject]] | None = None,
     get_enabled_analyzers_fn: Callable[[], list[Any]] | None = None,
     target_is_library_fn: Callable[[ConfigDict, BasePicture, ProjectGraph], bool] | None = None,
-    self_check_fn: Callable[[ConfigDict], bool] | None = None,
+    self_check_fn: Callable[[Mapping[str, object]], bool] | None = None,
     emit_output: Callable[[str], None] | None = None,
 ) -> ChecksRunResult:
     emit = output_module.emit_output if emit_output is None else emit_output
@@ -597,7 +599,7 @@ def run_checks(
     get_enabled_analyzers_fn: Callable[[], list[Any]] | None = None,
     target_is_library_fn: Callable[[ConfigDict, BasePicture, ProjectGraph], bool] | None = None,
     pause_fn: Callable[[], None] | None = None,
-    self_check_fn: Callable[[ConfigDict], bool] | None = None,
+    self_check_fn: Callable[[Mapping[str, object]], bool] | None = None,
     emit_output: Callable[[str], None] | None = None,
 ) -> None:
     result = run_checks_result(

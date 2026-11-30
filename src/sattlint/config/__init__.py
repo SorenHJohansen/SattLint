@@ -9,6 +9,7 @@ of truth for the top-level config contract (asserted at import in
 from __future__ import annotations
 
 import os as _os
+from collections.abc import Mapping
 
 from . import io as _config_io_module
 from . import validation as _config_validation_module
@@ -36,7 +37,7 @@ _configured_targets = configured_targets
 _validation_errors_by_key = validation_errors_by_key
 
 
-def self_check(cfg: ConfigDict) -> bool:
+def self_check(cfg: Mapping[str, object]) -> bool:
     from ._self_check import self_check as _self_check  # noqa: PLC0415
 
     return _self_check(cfg)

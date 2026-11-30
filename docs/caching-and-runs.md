@@ -217,8 +217,9 @@ A run record contains:
 - the project tag and project path;
 - the run status and any recorded failure;
 - selected analyzers;
-- target records and their analyzer records, including findings;
-- project-level analyzer records, including findings;
+- target records and their analyzer records, including findings and the
+  report class that produced them;
+- project-level analyzer records, including findings and the report class;
 - per-analyzer issue counts and durations;
 - the session output line count;
 - cancellation state.

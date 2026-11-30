@@ -230,8 +230,16 @@ class _VarBindingPayload(TypedDict, total=False):
 
 
 def _is_var_binding_payload(value: object) -> TypeIs[_VarBindingPayload]:
-    """Whether *value* is a variable-binding payload mapping."""
-    return isinstance(value, dict)
+    """Whether *value* is a variable-binding payload with correctly typed keys.
+
+    Both payload keys are optional, so a key that is present must carry its
+    declared type. A mapping that only looks like a payload is not one.
+    """
+    if not isinstance(value, dict):
+        return False
+    return ("var_name" not in value or isinstance(value["var_name"], str)) and (
+        "span" not in value or isinstance(value["span"], SourceSpan)
+    )
 
 
 def _graphics_binding(binding: GraphicsBinding) -> GraphicsBinding:
@@ -246,11 +254,9 @@ def _graphics_binding(binding: GraphicsBinding) -> GraphicsBinding:
     if not _is_var_binding_payload(value):
         return binding
     raw_name = value.get("var_name")
-    if not isinstance(raw_name, str) or not raw_name:
+    if not raw_name:
         return binding
-    raw_span = value.get("span")
-    span = raw_span if isinstance(raw_span, SourceSpan) else binding.span
-    return replace(binding, value=VarRef(name=raw_name, span=span))
+    return replace(binding, value=VarRef(name=raw_name, span=value.get("span") or binding.span))
 
 
 def _composite_record(record: ParserGraphicsCompositeRecord) -> GraphicsCompositeRecord:

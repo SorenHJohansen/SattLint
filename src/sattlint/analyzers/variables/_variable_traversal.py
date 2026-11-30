@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Protocol
 
 from sattlint.parser_api import (
@@ -58,7 +59,7 @@ class VariablesTraversalMixin(Protocol):
     def _handle_function_call(
         self: VariablesAnalyzer,
         fn_name: str | None,
-        args: list[Tail],
+        args: Sequence[Tail],
         context: ScopeContext,
         path: list[str],
         *,

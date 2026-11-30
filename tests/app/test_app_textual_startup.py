@@ -13,6 +13,8 @@ from typing import Any, cast
 import pytest
 
 from sattlint import ui as app_textual
+from sattlint.analyzers.framework import AnalyzerSpec
+from sattlint.application import analyze as analyze_application
 from sattlint.cli import interaction as cli_interaction
 from sattlint.cli import startup as app
 from sattlint.cli.interaction import MenuInteraction
@@ -191,11 +193,27 @@ def test_run_interactive_session_dispatches_to_textual_shell(monkeypatch: pytest
         app.clear_textual_menu_interaction()
 
     assert seen["cfg"] == {"debug": False}
-    assert "analysis_handler_fns" in seen
-    assert isinstance(seen["analysis_handler_fns"], dict)
-    analysis_handler_fns = cast(dict[str, Callable[..., object]], seen["analysis_handler_fns"])
-    assert analysis_handler_fns
-    assert all(callable(fn) for fn in analysis_handler_fns.values())
+    assert "analysis_handlers" in seen
+    assert isinstance(seen["analysis_handlers"], dict)
+    analysis_handlers = cast(dict[str, Callable[..., object]], seen["analysis_handlers"])
+    assert analysis_handlers
+    assert all(callable(fn) for fn in analysis_handlers.values())
+    assert seen["get_enabled_analyzers_fn"] is analyze_application.get_selectable_analyzers
+
+    def _enabled_analyzers() -> list[AnalyzerSpec]:
+        return []
+
+    seen.clear()
+    try:
+        app.run_interactive_session(
+            typed_cfg({"debug": False}),
+            summarize_targets_fn=_summarize_targets,
+            get_enabled_analyzers_fn=_enabled_analyzers,
+        )
+    finally:
+        app.clear_textual_menu_interaction()
+
+    assert seen["get_enabled_analyzers_fn"] is _enabled_analyzers
 
 
 def test_run_textual_shell_passes_ensure_ast_cache_fn_to_app(monkeypatch: pytest.MonkeyPatch) -> None:

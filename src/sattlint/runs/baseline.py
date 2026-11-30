@@ -32,7 +32,7 @@ _SEVERITY_RANK: dict[Severity, int] = {"info": 0, "warning": 1, "error": 2}
 
 #: The severities a document may name. The membership check narrows the stored
 #: text to the ``Severity`` alias, so a reader never casts the value it proved.
-_SEVERITY_VALUES: tuple[Severity, ...] = ("error", "warning", "info")
+_SEVERITY_VALUES: tuple[Severity, ...] = tuple(SEVERITIES)
 
 
 class BaselineError(Exception):
@@ -115,7 +115,7 @@ def _severity_field(payload: Mapping[str, object]) -> Severity:
     return known_value(value, _SEVERITY_VALUES, error="'severity' must be 'error', 'warning', or 'info'")
 
 
-def _module_path_field(payload: Mapping[str, object]) -> tuple[str, ...]:
+def _module_path_field(payload: Mapping[str, object]) -> list[str]:
     value = payload.get("module_path")
     if not as_sequence(value):
         raise ValueError("'module_path' must be a list of strings")
@@ -124,7 +124,7 @@ def _module_path_field(payload: Mapping[str, object]) -> tuple[str, ...]:
         if not as_str(segment):
             raise ValueError("'module_path' must be a list of strings")
         segments.append(segment)
-    return tuple(segments)
+    return segments
 
 
 class BaselineEntryPayload(TypedDict):
@@ -139,7 +139,7 @@ class BaselineEntryPayload(TypedDict):
     analyzer: str
     kind: str
     severity: Severity
-    module_path: tuple[str, ...]
+    module_path: Sequence[str]
     message: str
     file: str | None
     line: int | None
@@ -180,7 +180,7 @@ def _entry(payload: BaselineEntryPayload) -> BaselineEntry:
         analyzer=payload["analyzer"],
         kind=payload["kind"],
         severity=payload["severity"],
-        module_path=payload["module_path"],
+        module_path=tuple(payload["module_path"]),
         file=payload["file"],
         line=payload["line"],
         message=payload["message"],
@@ -221,7 +221,7 @@ class BaselineEntry:
             analyzer=self.analyzer,
             kind=self.kind,
             severity=self.severity,
-            module_path=self.module_path,
+            module_path=list(self.module_path),
             file=self.file,
             line=self.line,
             message=self.message,

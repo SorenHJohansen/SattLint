@@ -571,7 +571,9 @@ def command_project_check(args: argparse.Namespace) -> int:
     project = _resolve_project(args.project, emit_warnings=False)
     _drain_quiet_warnings(options)
     cfg = effective_project_config(project, quiet=options.quiet)
-    check_cfg = cast(ConfigDict, {**cfg, "analyzers": list(project.analyzers)})
+    # ``analyzers`` is injected from the project for checks and is not a
+    # persisted config key, so the mapping stays a plain table.
+    check_cfg: Mapping[str, object] = {**cfg, "analyzers": list(project.analyzers)}
     validation = validate_loaded_config(check_cfg)
     scan = scan_project_targets(cfg)
     errors = [f"{error.key_path}: {error.message}" for error in validation.errors] + list(scan.errors)
