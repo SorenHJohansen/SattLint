@@ -291,6 +291,19 @@ Prefer the strictest sound typing the codebase supports.
 - Touched files stay Pyright strict-clean
 - Eliminate avoidable `Any`; `Any` is a documented, justified exception, not a default
 - Typed boundaries over loose `dict[str, object]` plumbing
+- `typing-budget.json` records every `Any`, `cast`, `object` type position,
+  `type: ignore`, and `# pyright:` per file. `tests/test_typing_budget.py`
+  fails when any count changes, so a cleanup re-records the new count with
+  `scripts/typing_budget.py --update` in the same commit.
+- Ruff `ANN401` rejects a bare `Any` in a function parameter or return
+  annotation outside the ctypes boundaries in `core/terminal.py`,
+  `core/memory.py`, and `application/cancellation.py`, the Textual shell, and
+  test fixtures. Nested `Any`, variable annotations, and type aliases are
+  caught by the budget instead.
+- JSON and TOML payloads decode once into `JsonValue`, `JsonObject`, or a
+  TypedDict, then narrow with `isinstance` or a `TypeIs` guard instead of a
+  cast. A value a project document cannot represent, such as a TOML date, is
+  rejected at load rather than converted.
 
 ### Development Workflow
 

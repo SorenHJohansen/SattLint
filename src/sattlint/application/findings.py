@@ -14,7 +14,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
-from typing import TypeIs
+from typing import Protocol, TypeIs, runtime_checkable
 
 from ..analyzers.framework.finding_kinds import FINDING_KINDS
 from ..analyzers.framework.issue import ReportIssue
@@ -83,7 +83,7 @@ class AnalysisFinding:
     @classmethod
     def from_dict(cls, payload: Mapping[str, object]) -> AnalysisFinding:
         raw_module_path = payload.get("module_path")
-        module_path = tuple(str(segment) for segment in raw_module_path) if _is_object_sequence(raw_module_path) else ()
+        module_path = _module_path_value(raw_module_path)
         return cls(
             kind=str(payload.get("kind") or ""),
             message=str(payload.get("message") or ""),
@@ -479,12 +479,31 @@ def finding_severity(kind: str) -> Severity | None:
     return None if metadata is None else metadata.severity
 
 
+@runtime_checkable
+class _IssuesReport(Protocol):
+    """A report that exposes its issue sequence."""
+
+    @property
+    def issues(self) -> Sequence[ReportIssue]: ...
+
+
+def _module_path_value(value: object) -> tuple[str, ...]:
+    """A stored module path, accepting a legacy single-string path."""
+    if isinstance(value, str):
+        return (value,)
+    if _is_object_sequence(value):
+        return tuple(str(segment) for segment in value)
+    return ()
+
+
 def _report_issues(report: object) -> Sequence[ReportIssue]:
-    """The typed issue sequence a report exposes, or empty when it has none."""
-    issues = getattr(report, "issues", None)
-    if not _is_object_sequence(issues) or not isinstance(issues, list):
+    """The issue sequence a report exposes, or empty when it has none."""
+    if not isinstance(report, _IssuesReport):
         return ()
-    return [issue for issue in issues if isinstance(issue, ReportIssue)]
+    issues = report.issues
+    if not isinstance(issues, list | tuple):
+        return ()
+    return issues
 
 
 def extract_report_findings(report: object, *, default_name: str) -> tuple[AnalysisFinding, ...]:

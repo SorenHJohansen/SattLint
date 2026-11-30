@@ -249,21 +249,21 @@ def _string_value(key: str, value: object, path: Path) -> str:
     return value
 
 
-def _json_value(value: object) -> JsonValue:
-    """Decode a TOML value into the JSON value a project document holds."""
+def _json_value(key: str, value: object, path: Path) -> JsonValue:
+    """Decode a TOML value, rejecting what a project document cannot hold."""
     if value is None or isinstance(value, bool | int | float | str):
         return value
     if _is_object_sequence(value):
-        return [_json_value(item) for item in value]
+        return [_json_value(key, item, path) for item in value]
     if _is_object_mapping(value):
-        return {str(key): _json_value(item) for key, item in value.items()}
-    return str(value)
+        return {str(item_key): _json_value(str(item_key), item, path) for item_key, item in value.items()}
+    raise _type_error(key, "a JSON value", path)
 
 
 def _json_object(value: object, path: Path) -> JsonObject:
     if not _is_object_mapping(value):
         raise _type_error("analysis", "a table", path)
-    return {str(key): _json_value(item) for key, item in value.items()}
+    return {str(key): _json_value(str(key), item, path) for key, item in value.items()}
 
 
 def _project_capacities(

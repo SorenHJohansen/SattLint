@@ -5,7 +5,7 @@ from __future__ import annotations
 import builtins
 import sys
 from contextlib import contextmanager
-from typing import Any
+from typing import TextIO
 
 from .utils.terminal_text import sanitize_terminal_text
 
@@ -14,7 +14,7 @@ def print_output(
     *objects: object,
     sep: str = " ",
     end: str = "\n",
-    file: Any | None = None,
+    file: TextIO | None = None,
     flush: bool = False,
 ) -> None:
     """Generic output wrapper for app-facing text while preserving print() semantics."""
@@ -22,7 +22,7 @@ def print_output(
 
 
 class _LiveStatusLine:
-    def __init__(self, *, file: Any | None = None) -> None:
+    def __init__(self, *, file: TextIO | None = None) -> None:
         self._file = file if file is not None else sys.stdout
         self._enabled = bool(getattr(self._file, "isatty", lambda: False)())
         self._last_width = 0
@@ -44,7 +44,7 @@ class _LiveStatusLine:
 
 
 @contextmanager
-def live_status_line(*, file: Any | None = None):
+def live_status_line(*, file: TextIO | None = None):
     status_line = _LiveStatusLine(file=file)
     try:
         yield status_line.update

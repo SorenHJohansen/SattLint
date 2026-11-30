@@ -545,3 +545,12 @@ def test_cache_manifest_tracks_the_icf_directory_for_new_files(tmp_path: Path) -
     assert icf_dir in files
     (icf_dir / "new.icf").write_text("x", encoding="utf-8")
     assert icf_dir in files
+
+
+def test_analysis_rejects_a_toml_date(tmp_path: Path) -> None:
+    """A date is valid TOML but not a project setting; reject it instead of stringifying."""
+    path = tmp_path / "proj.slproj"
+    _write_project(path, "analysis = { threshold = 2024-01-01 }\n")
+
+    with pytest.raises(ValueError, match=r"JSON value"):
+        load_project(path)

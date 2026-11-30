@@ -684,7 +684,10 @@ def _summary_text(report: object) -> str | None:
     """The report's summary, or ``None`` when the payload is not a report."""
     if not isinstance(report, _SummaryReport):
         return None
-    return str(report.summary())
+    summary = report.summary
+    if not callable(summary):
+        return None
+    return str(summary())
 
 
 def _probe_target(

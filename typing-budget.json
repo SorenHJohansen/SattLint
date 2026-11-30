@@ -583,7 +583,7 @@
   "src/sattlint/application/findings.py": {
     "any": 0,
     "cast": 0,
-    "object": 22,
+    "object": 23,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -625,7 +625,7 @@
   "src/sattlint/cache/decoding.py": {
     "any": 0,
     "cast": 0,
-    "object": 10,
+    "object": 13,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -777,7 +777,7 @@
     "type_ignore": 0
   },
   "src/sattlint/console.py": {
-    "any": 3,
+    "any": 0,
     "cast": 0,
     "object": 1,
     "pyright": 0,

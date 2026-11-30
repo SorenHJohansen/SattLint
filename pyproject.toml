@@ -113,6 +113,7 @@ select = [
     "PLC0415", # imports outside top-level
     "PLR0915", # too many statements
     "S101",  # disallow assert-based error handling
+    "ANN401", # no Any in a function annotation
     "SIM",   # flake8-simplify
     "RUF",   # ruff-specific rules
 ]
@@ -121,8 +122,15 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*.py" = ["S101"]
-"tests/**/*.py" = ["S101"]
+# An unconstrained type is honest only at an FFI boundary and in the Textual
+# shell, which Pyright does not analyze. Every other exception lives in
+# typing-budget.json and fails tests/test_typing_budget.py when it grows.
+"tests/*.py" = ["S101", "ANN401"]
+"tests/**/*.py" = ["S101", "ANN401"]
+"src/sattlint/ui/**" = ["ANN401"]
+"src/sattlint/core/terminal.py" = ["ANN401"]
+"src/sattlint/core/memory.py" = ["ANN401"]
+"src/sattlint/application/cancellation.py" = ["ANN401"]
 
 [tool.ruff.lint.pylint]
 max-statements = 50

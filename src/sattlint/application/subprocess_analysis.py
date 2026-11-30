@@ -90,15 +90,15 @@ def _string_capacities(cfg: ConfigDict) -> StringCapacitiesDict:
     }
 
 
-def _json_value(value: object) -> JsonValue:
-    """Decode a config value into the JSON value the project document holds."""
+def _json_value(key: str, value: object) -> JsonValue:
+    """Decode a config value, rejecting what a project document cannot hold."""
     if value is None or isinstance(value, bool | int | float | str):
         return value
     if _is_object_sequence(value):
-        return [_json_value(item) for item in value]
+        return [_json_value(key, item) for item in value]
     if _is_object_mapping(value):
-        return {str(key): _json_value(item) for key, item in value.items()}
-    return str(value)
+        return {str(item_key): _json_value(str(item_key), item) for item_key, item in value.items()}
+    raise ValueError(f"Analysis setting {key!r} is not a JSON value; dates and times are not supported.")
 
 
 def _project_data_from_config(cfg: ConfigDict, selected_keys: Sequence[str]) -> ProjectDict:
@@ -112,7 +112,7 @@ def _project_data_from_config(cfg: ConfigDict, selected_keys: Sequence[str]) -> 
     data["icf_dir"] = _absolute_path(cfg.get("icf_dir"))
     data["other_lib_dirs"] = [_absolute_path(value) for value in _string_list(cfg.get("other_lib_dirs"))]
     data["string_capacities"] = _string_capacities(cfg)
-    data["analysis"] = {str(key): _json_value(value) for key, value in cfg["analysis"].items()}
+    data["analysis"] = {str(key): _json_value(str(key), value) for key, value in cfg["analysis"].items()}
     return data
 
 

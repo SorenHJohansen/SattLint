@@ -13,15 +13,22 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import TypeIs
 
 
-def as_mapping(value: object) -> TypeIs[Mapping[str, object]]:
-    """Whether *value* is a mapping, narrowed to string keys.
-
-    A decoded JSON object always carries string keys, so the key type is a
-    property of the JSON every reader here decodes rather than something each
-    field read re-proves. A cache payload is narrowed the same way: it is a
-    signed pickle this build wrote.
-    """
+def as_object_mapping(value: object) -> TypeIs[Mapping[object, object]]:
+    """Whether *value* is a mapping, with object keys and values."""
     return isinstance(value, Mapping)
+
+
+def as_mapping(value: object) -> TypeIs[Mapping[str, object]]:
+    """Whether *value* is a mapping whose keys are strings.
+
+    Decoded JSON always carries string keys, but a cache payload is not JSON:
+    it is a pickle this build wrote and a later build may read. The keys are
+    proof, so they are checked rather than assumed, and a corrupt manifest still
+    fails closed instead of reaching ``Path`` with a non-string key.
+    """
+    if not as_object_mapping(value):
+        return False
+    return all(isinstance(key, str) for key in value)
 
 
 def as_sequence(value: object) -> TypeIs[Sequence[object]]:
