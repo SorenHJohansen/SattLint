@@ -316,3 +316,33 @@ def test_a_bucket_with_a_non_object_element_is_unreadable(
     assert scan.skipped[0].reason == "unreadable"
     assert f"{field!r} must contain only objects" in scan.skipped[0].detail
     assert load_run(run_id, runs_dir=tmp_path) is None
+
+
+def test_a_nested_analyzer_bucket_with_a_non_object_element_is_unreadable(tmp_path: Path) -> None:
+    """A lost analyzer element under a target hides findings one level down."""
+    run_id = "20260207T000000000001Z-nested-analyzers"
+    payload = _current_payload(run_id)
+    payload["targets"] = [{"target_name": "Root", "analyzers": ["variables"]}]
+    (tmp_path / f"{run_id}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    scan = scan_runs(runs_dir=tmp_path)
+
+    assert scan.summaries == ()
+    assert [entry.run_id for entry in scan.skipped] == [run_id]
+    assert "'targets[0].analyzers' must contain only objects" in scan.skipped[0].detail
+    assert load_run(run_id, runs_dir=tmp_path) is None
+
+
+def test_a_nested_findings_bucket_with_a_non_object_element_is_unreadable(tmp_path: Path) -> None:
+    """A corrupt findings array must not load as a healthy run with fewer findings."""
+    run_id = "20260207T000000000002Z-nested-findings"
+    payload = _current_payload(run_id)
+    payload["targets"] = [{"target_name": "Root", "analyzers": [{"key": "variables", "findings": ["bad"]}]}]
+    (tmp_path / f"{run_id}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    scan = scan_runs(runs_dir=tmp_path)
+
+    assert scan.summaries == ()
+    assert [entry.run_id for entry in scan.skipped] == [run_id]
+    assert "'targets[0].analyzers[0].findings' must contain only objects" in scan.skipped[0].detail
+    assert load_run(run_id, runs_dir=tmp_path) is None

@@ -391,7 +391,9 @@ def test_init_project_scaffolds_defaults(tmp_path: Path) -> None:
     assert SLPROJ_VERSION == 2
     assert project.data["slproj_version"] == SLPROJ_VERSION
     assert project.data["mode"] == "official"
-    assert project.data["analysis"] == DEFAULT_PROJECT_DICT["analysis"]
+    # Analyzer defaults are applied when the runtime config merges, so the
+    # scaffold writes an empty table rather than a copy of them.
+    assert project.data["analysis"] == {}
     assert project.data["string_capacities"] == {
         "identstring": 15,
         "tagstring": 30,

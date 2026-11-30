@@ -13,7 +13,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .. import cache as cache_module
-from ..cache.decoding import as_int, as_mapping, as_object_mapping, as_sequence, as_str
+from ..cache.decoding import as_int, as_mapping, as_sequence, as_str
 from .types import (
     RUN_RECORD_SCHEMA_VERSION,
     RunAnalyzerRecord,
@@ -39,6 +39,12 @@ _REQUIRED_RUN_TEXT_FIELDS = ("run_id", "started_at", "finished_at")
 #: A surviving array whose elements did not would decode to an empty bucket and
 #: hide the loss, so it is rejected rather than dropped.
 _RUN_OBJECT_LIST_FIELDS = ("targets", "project_analyzers", "failures")
+
+#: Buckets nested inside a target, analyzer, or module record. A loss at any
+#: level hides findings just as effectively as a loss at the top level.
+_NESTED_OBJECT_LIST_FIELDS = ("analyzers", "findings", "children", "phase_timings_ms")
+_RUN_MAPPING_FIELDS = ("module",)
+_MAX_BUCKET_DEPTH = 64
 
 RUN_RECORD_MAX_BYTES = 8 * 1024 * 1024
 
@@ -692,6 +698,31 @@ def _read_run_file(path: Path, run_id: str) -> RunRecord | SkippedRun | None:
         return SkippedRun(run_id, "unreadable", str(exc))
 
 
+def _nested_bucket_problems(payload: Mapping[str, object], *, path: str, depth: int = 0) -> list[str]:
+    """Describe a nested object bucket whose elements or shape were lost."""
+    if depth > _MAX_BUCKET_DEPTH:
+        return [f"field {path!r} is nested too deeply"]
+    problems: list[str] = []
+    for key in _NESTED_OBJECT_LIST_FIELDS:
+        if key not in payload:
+            continue
+        label = f"{path}{key}"
+        value = payload.get(key)
+        if not as_sequence(value):
+            problems.append(f"field {label!r} must be a list")
+            continue
+        for index, item in enumerate(value):
+            if not as_mapping(item):
+                problems.append(f"field {label!r} must contain only objects")
+                break
+            problems.extend(_nested_bucket_problems(item, path=f"{label}[{index}].", depth=depth + 1))
+    for key in _RUN_MAPPING_FIELDS:
+        value = payload.get(key)
+        if as_mapping(value):
+            problems.extend(_nested_bucket_problems(value, path=f"{path}{key}.", depth=depth + 1))
+    return problems
+
+
 def _missing_required_run_fields(payload: Mapping[str, object]) -> str:
     """Describe the required fields a stored record does not carry.
 
@@ -724,8 +755,12 @@ def _missing_required_run_fields(payload: Mapping[str, object]) -> str:
         label = "required field" if key == "targets" else "field"
         if not as_sequence(value):
             problems.append(f"{label} {key!r} must be a list")
-        elif not all(as_object_mapping(item) for item in value):
+        elif not all(as_mapping(item) for item in value):
             problems.append(f"{label} {key!r} must contain only objects")
+        else:
+            for index, item in enumerate(value):
+                if as_mapping(item):
+                    problems.extend(_nested_bucket_problems(item, path=f"{key}[{index}]."))
     return "; ".join(problems)
 
 

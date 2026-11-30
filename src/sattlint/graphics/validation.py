@@ -233,13 +233,14 @@ def _is_var_binding_payload(value: object) -> TypeIs[_VarBindingPayload]:
     """Whether *value* is a variable-binding payload with correctly typed keys.
 
     Both payload keys are optional, so a key that is present must carry its
-    declared type. A mapping that only looks like a payload is not one.
+    declared type. An absent span is allowed because the binding's own span is
+    the fallback; a non-span value is not a payload.
     """
     if not isinstance(value, dict):
         return False
-    return ("var_name" not in value or isinstance(value["var_name"], str)) and (
-        "span" not in value or isinstance(value["span"], SourceSpan)
-    )
+    if "var_name" in value and not isinstance(value["var_name"], str):
+        return False
+    return "span" not in value or value["span"] is None or isinstance(value["span"], SourceSpan)
 
 
 def _graphics_binding(binding: GraphicsBinding) -> GraphicsBinding:

@@ -35,6 +35,13 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 - `sattlint runs list` reads the summary sidecars and parses a record only when
   its sidecar is missing or invalid, so listing no longer parses every stored
   finding.
+- Stored run records are validated strictly when read: `finished_at` is
+  required, and a non-object entry in a target, analyzer, finding, failure, or
+  module bucket makes the record unreadable instead of silently dropping the
+  entry. New records also carry the report class each analyzer produced.
+- A `.slproj` value under `[analysis]` that JSON cannot represent, such as a
+  TOML date, is rejected at load instead of being converted to a string.
+- A non-string `mode` reports `mode must be a string` instead of raising.
 
 - Analyzers walk only the analyzed target's own module-type definitions plus
   the transitive closure of types its module tree invokes. Dependency types
@@ -82,6 +89,9 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Fixed
 
+- A chained comparison in a dataflow condition evaluates every link against
+  the previous operand instead of comparing the first operand with each right
+  side.
 - Guarded equation writes that provably cannot run in the same scan are no
   longer reported as a lost write, so complementary guards such as
   `Mode == 1` and `Mode == 2` produce no multi-site finding.

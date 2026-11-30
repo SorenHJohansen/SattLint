@@ -488,7 +488,7 @@ class _IssuesReport(Protocol):
 
 
 def _module_path_value(value: object) -> tuple[str, ...]:
-    """A stored module path, accepting a legacy single-string path."""
+    """A stored module path; a bare string is corruption, recovered as one segment."""
     if isinstance(value, str):
         return (value,)
     if _is_object_sequence(value):

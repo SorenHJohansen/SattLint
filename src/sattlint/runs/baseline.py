@@ -244,11 +244,11 @@ def _reject_duplicate_identities(entries: Sequence[BaselineEntry]) -> None:
 
 
 def _validate_entry(entry: BaselineEntry) -> None:
-    """Reject an entry that cannot be written to a baseline document.
-
-    A caller can construct the dataclass directly, so the fields are read
-    through an untyped view and checked rather than trusted.
-    """
+    """Reject an entry that cannot be written to a baseline document."""
+    # A caller can construct the dataclass directly, so the fields are read
+    # through a typed mapping to get an untyped view. Reading them directly
+    # narrows each field back to its declared type and makes the checks below
+    # unreachable as far as Pyright is concerned.
     fields: Mapping[str, object] = {
         "identity": entry.identity,
         "severity": entry.severity,

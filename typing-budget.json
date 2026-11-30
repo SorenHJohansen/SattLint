@@ -1024,7 +1024,7 @@
   "src/sattlint/runs/io.py": {
     "any": 0,
     "cast": 0,
-    "object": 6,
+    "object": 7,
     "pyright": 0,
     "type_ignore": 0
   },

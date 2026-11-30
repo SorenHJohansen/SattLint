@@ -824,7 +824,7 @@ _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "module-layout": "2026-11-30-defect-fixes",
     "picture-display-paths": "2026-11-30-defect-fixes",
     "icf": "2026-11-30-defect-fixes",
-    "dataflow": "2026-11-30-defect-fixes",
+    "dataflow": "2026-11-30-review-fixes",
     "same-cycle": "2026-11-30-defect-fixes",
     "alarm-integrity": "2026-11-30-defect-fixes",
     "library-contracts": "2026-11-30-defect-fixes",

@@ -1313,8 +1313,8 @@ def test_findings_and_show_text_include_severity(
     assert "- **Severity:** `warning`" in capsys.readouterr().out
 
 
-def test_from_dict_treats_a_legacy_string_module_path_as_one_segment() -> None:
-    """A stored string path is one module name, not a sequence of characters."""
+def test_from_dict_recovers_a_corrupt_string_module_path_as_one_segment() -> None:
+    """Corrupt data is recovered without losing the module, not treated as a sequence of characters."""
     finding = AnalysisFinding.from_dict(
         {"kind": "unused", "message": "declared but never read", "module_path": "Root.Mod"}
     )

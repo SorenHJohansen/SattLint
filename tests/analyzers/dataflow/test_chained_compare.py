@@ -18,6 +18,7 @@ from sattline_parser.models.ast_model import (
 from sattline_parser.models.expressions import Assignment, Compare, VarRef
 
 from sattlint.analyzers.dataflow import DataflowAnalyzer
+from sattlint.analyzers.dataflow._dataflow_condition_expr import compare_parts
 
 
 def _hdr(name: str) -> ModuleHeader:
@@ -77,3 +78,14 @@ def _chain_truth(first: int, second: int, third: int) -> bool | None:
 )
 def test_chained_compare_requires_every_link(values: tuple[int, int, int], expected: bool) -> None:
     assert _chain_truth(*values) is expected
+
+
+def test_a_right_nested_compare_is_not_treated_as_a_chain() -> None:
+    """Only left-nested chains are supported; a right-nested compare is refused."""
+    chain = Compare(
+        left=_varref("A"),
+        op="<",
+        right=Compare(left=_varref("B"), op="<", right=_varref("C")),
+    )
+
+    assert compare_parts(chain) is None

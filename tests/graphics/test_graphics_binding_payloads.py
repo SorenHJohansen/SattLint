@@ -81,3 +81,18 @@ def test_non_mapping_value_is_left_untouched(tmp_path: Path) -> None:
     value = _normalized(binding, tmp_path).value
 
     assert value == "Speed + 1"
+
+
+def test_var_payload_with_a_none_span_uses_the_binding_span(tmp_path: Path) -> None:
+    """An explicit None span falls back to the binding rather than dropping the reference."""
+    binding = GraphicsBinding(
+        kind="var",
+        raw_text="Speed",
+        value={"var_name": "Speed", "span": None},
+        span=_BINDING_SPAN,
+    )
+
+    value = _normalized(binding, tmp_path).value
+
+    assert isinstance(value, VarRef)
+    assert value.span == _BINDING_SPAN

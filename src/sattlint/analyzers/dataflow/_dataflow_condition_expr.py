@@ -52,6 +52,11 @@ def compare_parts(node: object) -> list[ComparePair] | None:
     parts: list[ComparePair] = []
     current = node
     while isinstance(current, Compare):
+        # Only left-nested chains are supported. A right-nested Compare is
+        # type-legal but not a chain, so refuse it instead of comparing a
+        # value against a boolean.
+        if isinstance(current.right, Compare):
+            return None
         parts.append((current.op, current.right))
         current = current.left
     parts.reverse()
