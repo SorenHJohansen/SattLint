@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Literal
 
 from sattlint.parser_api import (
     BasePicture,
@@ -25,6 +25,7 @@ from ..models.project_graph import ProjectGraph
 from ..reporting.comment_code_report import CommentCodeHit, CommentCodeReport
 from ..utils.casefolding import identifier_key
 from ..utils.text_processing import find_comments_with_code
+from .shared.ast_node_helpers import is_object_sequence
 
 _SOURCE_SUFFIXES = {".s", ".x"}
 _COMMENT_PREVIEW_MAX_LEN = 120
@@ -121,13 +122,13 @@ def _iter_code_comments(value: object) -> Iterator[CodeComment]:
     if isinstance(value, CodeComment):
         yield value
         return
-    if isinstance(value, (list, tuple)):
-        for item in cast(Sequence[object], value):
+    if is_object_sequence(value):
+        for item in value:
             yield from _iter_code_comments(item)
         return
     if not is_dataclass(value) or isinstance(value, type):
         return
-    for field in fields(cast(Any, value)):
+    for field in fields(value):
         yield from _iter_code_comments(getattr(value, field.name))
 
 

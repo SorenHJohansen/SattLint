@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from sattlint.parser_api import FuncCall, VarRef, walk
 from sattlint.resolution.scope import ScopeContext
@@ -25,7 +25,7 @@ def _var_name_from_mapping(node: object) -> str | None:
 
 def collect_function_input_effect_keys(
     fn_name: str | None,
-    args: list[object],
+    args: Sequence[object],
     context: ScopeContext,
     *,
     resolve_effect_key: ResolveEffectKey,

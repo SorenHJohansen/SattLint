@@ -6,11 +6,11 @@ import argparse
 import contextlib
 import os
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from itertools import chain
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+from typing import TYPE_CHECKING, TypedDict, cast
 
 from ..__version__ import __version__
 from ..application.findings import format_source_location, kind_human_label, optional_text
@@ -111,7 +111,17 @@ if TYPE_CHECKING:
     from ..project.targets import ProjectTarget
 
 
-def collect_checks_result(cfg: ConfigDict, keys: list[str] | None, **kwargs: Any) -> ChecksRunResult:
+def collect_checks_result(
+    cfg: ConfigDict,
+    keys: list[str] | None,
+    *,
+    use_cache: bool = True,
+    refresh_ast: bool = False,
+    persist_run: bool = True,
+    project_path: str = "",
+    emit_output: Callable[[str], None] | None = None,
+    progress: ProgressCallback | None = None,
+) -> ChecksRunResult:
     """Kept as a module seam so tests and callers can replace the analysis run.
 
     Importing the analysis pipeline is deferred to the call, which keeps the
@@ -119,7 +129,16 @@ def collect_checks_result(cfg: ConfigDict, keys: list[str] | None, **kwargs: Any
     """
     from ..application.analyze import collect_checks_result as _collect  # noqa: PLC0415
 
-    return _collect(cfg, keys, **kwargs)
+    return _collect(
+        cfg,
+        keys,
+        use_cache=use_cache,
+        refresh_ast=refresh_ast,
+        persist_run=persist_run,
+        project_path=project_path,
+        emit_output=emit_output,
+        progress=progress,
+    )
 
 
 def build_run_record(result: ChecksRunResult, cfg: ConfigDict, *, project_path: str) -> RunRecord:

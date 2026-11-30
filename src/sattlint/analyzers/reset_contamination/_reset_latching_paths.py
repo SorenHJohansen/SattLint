@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, cast
 
 from sattlint.parser_api import (
     Assignment,
+    CodeItem,
     FuncCallStmt,
     IfStmt,
     SFCAlternative,
+    SFCBodyItem,
     SFCParallel,
     SFCStep,
     SFCSubsequence,
@@ -20,6 +22,7 @@ from sattlint.parser_api import (
 )
 
 from ...utils.casefolding import identifier_key
+from ..shared.ast_node_helpers import is_object_sequence
 from ._reset_path_state import WriteKey, WriteMap
 
 _SET_BOOLEAN_VALUE = identifier_key("setbooleanvalue")
@@ -52,7 +55,7 @@ def boolean_path_covers_false(false_writes: WriteMap, key: WriteKey) -> bool:
 
 
 def collect_boolean_stmt_block_paths(
-    statements: list[Any],
+    statements: Sequence[CodeItem],
     env: dict[str, Variable],
     states: list[BooleanPathState],
 ) -> list[BooleanPathState]:
@@ -63,7 +66,7 @@ def collect_boolean_stmt_block_paths(
 
 
 def collect_boolean_stmt_paths(
-    obj: Any,
+    obj: object,
     env: dict[str, Variable],
     states: list[BooleanPathState],
 ) -> list[BooleanPathState]:
@@ -109,9 +112,9 @@ def collect_boolean_stmt_paths(
             call_states.append(next_state)
         return call_states or states
 
-    if isinstance(obj, (list, tuple)):
+    if is_object_sequence(obj):
         next_states = states
-        for item in cast(list[Any] | tuple[Any, ...], obj):
+        for item in obj:
             next_states = collect_boolean_stmt_paths(item, env, next_states)
         return next_states
 
@@ -119,7 +122,7 @@ def collect_boolean_stmt_paths(
 
 
 def collect_boolean_seq_block_paths(
-    nodes: list[Any],
+    nodes: Sequence[SFCBodyItem],
     env: dict[str, Variable],
     states: list[BooleanPathState],
 ) -> list[BooleanPathState]:
@@ -130,7 +133,7 @@ def collect_boolean_seq_block_paths(
 
 
 def collect_boolean_seq_node_paths(
-    node: Any,
+    node: object,
     env: dict[str, Variable],
     states: list[BooleanPathState],
 ) -> list[BooleanPathState]:
@@ -252,8 +255,8 @@ def merge_boolean_parallel_branch_results(
 
 
 def record_boolean_assignment(
-    target: Any,
-    expr: Any,
+    target: object,
+    expr: object,
     env: dict[str, Variable],
     state: BooleanPathState,
 ) -> None:
@@ -268,7 +271,7 @@ def record_boolean_assignment(
 
 
 def _record_and_clear_opposite(
-    target: Any,
+    target: object,
     env: dict[str, Variable],
     bucket: WriteMap,
     opposite: WriteMap,
@@ -278,7 +281,7 @@ def _record_and_clear_opposite(
         opposite.pop(key, None)
 
 
-def clear_boolean_write(target: Any, env: dict[str, Variable], state: BooleanPathState) -> None:
+def clear_boolean_write(target: object, env: dict[str, Variable], state: BooleanPathState) -> None:
     """Forget both verdicts for a non-literal write, so a prior fact cannot win."""
     key = boolean_write_key(target, env)
     if key is None:
@@ -289,7 +292,7 @@ def clear_boolean_write(target: Any, env: dict[str, Variable], state: BooleanPat
 
 def record_boolean_function_call(
     function_name: str,
-    args: list[Any],
+    args: Sequence[object],
     env: dict[str, Variable],
     state: BooleanPathState,
 ) -> None:
@@ -305,16 +308,21 @@ def record_boolean_function_call(
         _record_and_clear_opposite(args[0], env, state.false_writes, state.true_writes)
 
 
-def literal_boolean(expr: Any) -> bool | None:
+def literal_boolean(expr: object) -> bool | None:
     if isinstance(expr, bool):
         return expr
     return None
 
 
-def boolean_write_key(target: Any, env: dict[str, Variable]) -> WriteKey | None:
-    if not isinstance(target, VarRef):
+def _as_var_ref(target: object) -> VarRef | None:
+    return target if isinstance(target, VarRef) else None
+
+
+def boolean_write_key(target: object, env: dict[str, Variable]) -> WriteKey | None:
+    var_ref = _as_var_ref(target)
+    if var_ref is None:
         return None
-    full_ref = target.name
+    full_ref = var_ref.name
     if not full_ref:
         return None
     base, field_path = split_var_ref(full_ref)
@@ -328,12 +336,14 @@ def boolean_write_key(target: Any, env: dict[str, Variable]) -> WriteKey | None:
     return (identifier_key(variable.name), identifier_key(field_path))
 
 
-def record_boolean_write(target: Any, env: dict[str, Variable], out: WriteMap) -> WriteKey | None:
-    key = boolean_write_key(target, env)
+def record_boolean_write(target: object, env: dict[str, Variable], out: WriteMap) -> WriteKey | None:
+    var_ref = _as_var_ref(target)
+    if var_ref is None:
+        return None
+    key = boolean_write_key(var_ref, env)
     if key is None:
         return None
-    full_ref = cast(VarRef, target).name
-    base, field_path = split_var_ref(full_ref)
+    base, field_path = split_var_ref(var_ref.name)
     variable = env.get(identifier_key(base))
     if variable is None:
         return None
@@ -344,9 +354,8 @@ def record_boolean_write(target: Any, env: dict[str, Variable], out: WriteMap) -
 def split_var_ref(var_ref: str) -> tuple[str, str]:
     if not var_ref:
         return "", ""
-    if "." not in var_ref:
-        return var_ref, ""
-    return tuple(var_ref.split(".", 1))  # type: ignore[return-value]
+    base, _, field_path = var_ref.partition(".")
+    return base, field_path
 
 
 __all__ = [

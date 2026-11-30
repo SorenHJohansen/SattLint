@@ -9,14 +9,13 @@ refactor.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
 
 from .. import console as console_module
 
 emit_output: Callable[..., None] = console_module.print_output  # type: ignore[assignment]
 
 
-def run_with_live_status(status_text: str, run_fn: Callable[[], Any]) -> Any:
+def run_with_live_status[ResultT](status_text: str, run_fn: Callable[[], ResultT]) -> ResultT:
     with console_module.live_status_line() as status_update_fn:
         status_update_fn(status_text)
         return run_fn()

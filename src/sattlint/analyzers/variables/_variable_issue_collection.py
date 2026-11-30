@@ -855,6 +855,9 @@ def _collect_issues_from_module(
 
 
 class VariablesIssueCollectionMixin(Protocol):
+    #: Access summaries per root variable, rebuilt when the access graph changes.
+    _root_variable_access_summary_cache: dict[str, _RootVariableAccessSummary]
+
     def _add_field_usage_asymmetry_issues(
         self: VariablesAnalyzer,
         variables: list[_DatatypeFieldVariable] | None = None,

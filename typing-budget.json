@@ -84,9 +84,9 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/comment_code.py": {
-    "any": 1,
-    "cast": 2,
-    "object": 2,
+    "any": 0,
+    "cast": 0,
+    "object": 1,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -98,9 +98,9 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/dataflow/__init__.py": {
-    "any": 9,
+    "any": 0,
     "cast": 0,
-    "object": 6,
+    "object": 10,
     "pyright": 0,
     "type_ignore": 4
   },
@@ -112,9 +112,9 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/dataflow/_dataflow_condition_expr.py": {
-    "any": 1,
+    "any": 0,
     "cast": 0,
-    "object": 19,
+    "object": 15,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -126,21 +126,21 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/dataflow/_dataflow_conditions.py": {
-    "any": 5,
+    "any": 0,
     "cast": 3,
-    "object": 10,
+    "object": 9,
     "pyright": 1,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/dataflow/_dataflow_issue_reporting.py": {
-    "any": 1,
+    "any": 0,
     "cast": 0,
     "object": 0,
     "pyright": 1,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/dataflow/_dataflow_non_state_sites.py": {
-    "any": 1,
+    "any": 0,
     "cast": 0,
     "object": 9,
     "pyright": 1,
@@ -161,9 +161,9 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/dataflow/_dataflow_traversal.py": {
-    "any": 4,
+    "any": 0,
     "cast": 0,
-    "object": 3,
+    "object": 2,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -175,16 +175,16 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/framework/__init__.py": {
-    "any": 5,
+    "any": 2,
     "cast": 1,
-    "object": 0,
+    "object": 3,
     "pyright": 0,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/framework/_shared_analysis.py": {
-    "any": 1,
+    "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 2,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -238,23 +238,23 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/reset_contamination/_reset_latching.py": {
-    "any": 9,
-    "cast": 1,
-    "object": 0,
+    "any": 0,
+    "cast": 0,
+    "object": 2,
     "pyright": 0,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/reset_contamination/_reset_latching_paths.py": {
-    "any": 14,
-    "cast": 2,
-    "object": 0,
+    "any": 0,
+    "cast": 0,
+    "object": 11,
     "pyright": 0,
-    "type_ignore": 1
+    "type_ignore": 0
   },
   "src/sattlint/analyzers/reset_contamination/_reset_path_collection_sequence.py": {
-    "any": 2,
+    "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 1,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -266,30 +266,30 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/reset_contamination/_reset_path_state.py": {
-    "any": 1,
+    "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 1,
     "pyright": 0,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/reset_contamination/_reset_path_stmt_handlers.py": {
-    "any": 2,
+    "any": 0,
     "cast": 0,
-    "object": 7,
+    "object": 3,
     "pyright": 0,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/reset_contamination/_reset_path_writes.py": {
-    "any": 6,
+    "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 2,
     "pyright": 0,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/same_cycle.py": {
-    "any": 4,
+    "any": 0,
     "cast": 0,
-    "object": 2,
+    "object": 3,
     "pyright": 1,
     "type_ignore": 1
   },
@@ -309,8 +309,8 @@
   },
   "src/sattlint/analyzers/sfc/_sfc_guard_logic.py": {
     "any": 0,
-    "cast": 3,
-    "object": 23,
+    "cast": 0,
+    "object": 20,
     "pyright": 1,
     "type_ignore": 4
   },
@@ -322,16 +322,16 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/shared/_validators.py": {
-    "any": 1,
+    "any": 0,
     "cast": 1,
-    "object": 1,
+    "object": 2,
     "pyright": 0,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/shared/ast_node_helpers.py": {
     "any": 0,
-    "cast": 1,
-    "object": 8,
+    "cast": 0,
+    "object": 10,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -350,9 +350,9 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/shared/instance_paths.py": {
-    "any": 7,
-    "cast": 7,
-    "object": 10,
+    "any": 0,
+    "cast": 0,
+    "object": 6,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -365,7 +365,7 @@
   },
   "src/sattlint/analyzers/shared/statement_sites.py": {
     "any": 0,
-    "cast": 2,
+    "cast": 0,
     "object": 1,
     "pyright": 0,
     "type_ignore": 0
@@ -406,7 +406,7 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/__init__.py": {
-    "any": 3,
+    "any": 2,
     "cast": 0,
     "object": 3,
     "pyright": 0,
@@ -420,9 +420,9 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variable_traversal.py": {
-    "any": 17,
+    "any": 0,
     "cast": 0,
-    "object": 1,
+    "object": 3,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -434,30 +434,30 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variable_traversal_support.py": {
-    "any": 8,
+    "any": 0,
     "cast": 2,
-    "object": 1,
+    "object": 4,
     "pyright": 1,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variable_traversal_walk.py": {
-    "any": 5,
+    "any": 0,
     "cast": 1,
-    "object": 5,
+    "object": 9,
     "pyright": 1,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variables_access.py": {
-    "any": 8,
+    "any": 0,
     "cast": 0,
-    "object": 2,
+    "object": 8,
     "pyright": 1,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variables_analyzer_facade.py": {
-    "any": 11,
+    "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 1,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -469,9 +469,9 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variables_effect_flow.py": {
-    "any": 6,
+    "any": 2,
     "cast": 1,
-    "object": 2,
+    "object": 6,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -483,14 +483,14 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variables_execution.py": {
-    "any": 2,
+    "any": 0,
     "cast": 9,
     "object": 11,
     "pyright": 1,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variables_facade_properties.py": {
-    "any": 2,
+    "any": 0,
     "cast": 1,
     "object": 0,
     "pyright": 1,
@@ -518,16 +518,16 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variables_status.py": {
-    "any": 4,
+    "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 4,
     "pyright": 0,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variables_submodules.py": {
-    "any": 2,
+    "any": 0,
     "cast": 4,
-    "object": 3,
+    "object": 5,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -539,8 +539,8 @@
     "type_ignore": 0
   },
   "src/sattlint/application/analyze.py": {
-    "any": 2,
-    "cast": 1,
+    "any": 0,
+    "cast": 0,
     "object": 0,
     "pyright": 1,
     "type_ignore": 0
@@ -567,8 +567,8 @@
     "type_ignore": 0
   },
   "src/sattlint/application/checks_execution.py": {
-    "any": 2,
-    "cast": 10,
+    "any": 0,
+    "cast": 9,
     "object": 14,
     "pyright": 0,
     "type_ignore": 0
@@ -581,14 +581,14 @@
     "type_ignore": 0
   },
   "src/sattlint/application/findings.py": {
-    "any": 1,
+    "any": 0,
     "cast": 7,
-    "object": 22,
+    "object": 23,
     "pyright": 0,
     "type_ignore": 0
   },
   "src/sattlint/application/output.py": {
-    "any": 2,
+    "any": 0,
     "cast": 0,
     "object": 0,
     "pyright": 0,
@@ -644,8 +644,8 @@
     "type_ignore": 0
   },
   "src/sattlint/change_review/_code_model.py": {
-    "any": 8,
-    "cast": 1,
+    "any": 0,
+    "cast": 0,
     "object": 3,
     "pyright": 1,
     "type_ignore": 0
@@ -672,7 +672,7 @@
     "type_ignore": 0
   },
   "src/sattlint/cli/_output.py": {
-    "any": 1,
+    "any": 0,
     "cast": 0,
     "object": 5,
     "pyright": 0,
@@ -700,7 +700,7 @@
     "type_ignore": 0
   },
   "src/sattlint/cli/commands.py": {
-    "any": 1,
+    "any": 0,
     "cast": 11,
     "object": 18,
     "pyright": 0,
@@ -714,9 +714,9 @@
     "type_ignore": 0
   },
   "src/sattlint/cli/startup.py": {
-    "any": 6,
+    "any": 0,
     "cast": 0,
-    "object": 1,
+    "object": 3,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -791,9 +791,9 @@
     "type_ignore": 0
   },
   "src/sattlint/core/_semantic_snapshot.py": {
-    "any": 1,
+    "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 1,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -822,13 +822,6 @@
     "any": 0,
     "cast": 1,
     "object": 7,
-    "pyright": 0,
-    "type_ignore": 0
-  },
-  "src/sattlint/core/syntax.py": {
-    "any": 2,
-    "cast": 0,
-    "object": 0,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -875,16 +868,16 @@
     "type_ignore": 0
   },
   "src/sattlint/graphics/validation.py": {
-    "any": 1,
-    "cast": 1,
-    "object": 0,
+    "any": 0,
+    "cast": 0,
+    "object": 1,
     "pyright": 0,
     "type_ignore": 0
   },
   "src/sattlint/models/_variable_issues.py": {
-    "any": 1,
+    "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 1,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -903,9 +896,9 @@
     "type_ignore": 0
   },
   "src/sattlint/project/io.py": {
-    "any": 1,
+    "any": 0,
     "cast": 10,
-    "object": 13,
+    "object": 14,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -917,15 +910,15 @@
     "type_ignore": 0
   },
   "src/sattlint/project/loading.py": {
-    "any": 5,
+    "any": 3,
     "cast": 6,
     "object": 7,
     "pyright": 1,
     "type_ignore": 0
   },
   "src/sattlint/project/loading_support.py": {
-    "any": 1,
-    "cast": 1,
+    "any": 0,
+    "cast": 0,
     "object": 0,
     "pyright": 1,
     "type_ignore": 0
@@ -958,13 +951,6 @@
     "pyright": 0,
     "type_ignore": 0
   },
-  "src/sattlint/project/types.py": {
-    "any": 1,
-    "cast": 2,
-    "object": 0,
-    "pyright": 0,
-    "type_ignore": 0
-  },
   "src/sattlint/reporting/_variables_report_rendering.py": {
     "any": 0,
     "cast": 1,
@@ -980,9 +966,9 @@
     "type_ignore": 0
   },
   "src/sattlint/reporting/target_report.py": {
-    "any": 6,
+    "any": 0,
     "cast": 0,
-    "object": 1,
+    "object": 3,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1127,9 +1113,9 @@
     "type_ignore": 0
   },
   "src/sattlint/utils/text_processing.py": {
-    "any": 2,
+    "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 1,
     "pyright": 0,
     "type_ignore": 0
   },

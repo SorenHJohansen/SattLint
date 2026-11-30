@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence as SequenceABC
-from typing import TypedDict, cast
+from typing import TypedDict
 
 from sattlint.parser_api import (
     BasePicture,
@@ -21,6 +21,7 @@ from sattlint.parser_api import (
 from ...resolution.paths import CanonicalPath
 from ...utils.casefolding import identifier_key
 from ..framework import Issue
+from ..shared.ast_node_helpers import is_object_sequence, is_object_tuple
 from ..shared.module_code_walk import iter_modulecodes
 from ..shared.target_origin import TargetOriginFilter
 
@@ -34,16 +35,14 @@ class _DuplicateTransition(TypedDict):
 
 
 def _tuple_parts(value: object) -> tuple[object, ...] | None:
-    if not isinstance(value, tuple):
-        return None
-    return cast(tuple[object, ...], value)
+    if is_object_tuple(value):
+        return value
+    return None
 
 
 def _iter_values(value: object) -> list[object]:
-    if isinstance(value, list):
-        return cast(list[object], value)
-    if isinstance(value, tuple):
-        return list(cast(tuple[object, ...], value))
+    if is_object_sequence(value):
+        return value if isinstance(value, list) else list(value)
     return []
 
 

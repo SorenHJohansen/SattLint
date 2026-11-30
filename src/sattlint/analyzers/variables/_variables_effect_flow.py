@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol, cast
@@ -35,6 +35,9 @@ _INIT_VARIABLE = identifier_key("initvariable")
 
 type EffectKey = tuple[str, ...]
 type LookupGlobalVariableFn = Callable[[str], Variable | None]
+# Both callback aliases stay ``Any``: the tracker treats the path value as
+# opaque and only passes it from ``canonical_path_fn`` to ``record_access_fn``.
+# Callers may inject their own pair, so the value's type is theirs to choose.
 type CanonicalPathFn = Callable[[list[str], Variable, str], Any]
 type RecordAccessFn = Callable[[AccessKind, Any, ScopeContext, str], None]
 type GetUsageCallback = Callable[[Variable], object]
@@ -245,7 +248,7 @@ class EffectFlowTracker:
     def collect_function_input_effect_keys(
         self,
         fn_name: str | None,
-        args: list[Any],
+        args: Sequence[object],
         context: ScopeContext,
     ) -> set[tuple[str, ...]]:
         """Collect effect keys for function inputs based on signature."""
@@ -260,7 +263,7 @@ class EffectFlowTracker:
 
     def collect_expression_effect_sources(
         self,
-        obj: Any,
+        obj: object,
         context: ScopeContext,
     ) -> set[tuple[str, ...]]:
         """Recursively collect effect keys from an expression."""
@@ -275,7 +278,7 @@ class EffectFlowTracker:
     def record_assignment_effect_flow(
         self,
         target_ref: str,
-        expr: Any,
+        expr: object,
         context: ScopeContext,
     ) -> None:
         """Record effect flow from an expression to an assignment target."""
@@ -288,7 +291,7 @@ class EffectFlowTracker:
     def record_function_call_effect_flow(
         self,
         fn_name: str | None,
-        args: list[Any],
+        args: Sequence[object],
         context: ScopeContext,
     ) -> None:
         """Record effect flows for a function call based on parameter directions."""

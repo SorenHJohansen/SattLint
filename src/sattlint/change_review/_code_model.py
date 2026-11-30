@@ -18,25 +18,28 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Any, cast
 
 from sattlint.parser_api import (
     Assignment,
     BasePicture,
     CodeComment,
+    CodeItem,
     FrameModule,
     ModuleCode,
     ModuleTypeDef,
     ModuleTypeInstance,
     ParameterMapping,
     SFCAlternative,
+    SFCBodyItem,
     SFCParallel,
     SFCStep,
     SFCSubsequence,
     SFCTransition,
     SFCTransitionSub,
     SingleModule,
+    SLExpression,
     SourceSpan,
+    Variable,
     VarRef,
     walk,
 )
@@ -65,6 +68,14 @@ class _SequenceFork:
     targets: tuple[str, ...]
     has_break: bool
     span: SourceSpan | None = field(default=None, metadata={"layout": True})
+
+
+#: One item the sequence/equation walk yields for review: a code statement, an
+#: SFC guard expression, or the semantic fingerprint of a ``SEQFORK`` suffix.
+type _ReviewedCodeNode = CodeItem | SLExpression | _SequenceFork | None
+
+#: One reviewed item together with its statement key, node kind, and span.
+type _ReviewedCodeEntry = tuple[_StatementKey, _ReviewedCodeNode, str, SourceSpan | None]
 
 
 @dataclass(frozen=True)
@@ -162,18 +173,20 @@ class CodeModel:
     blocks_touching_key: dict[_DefinitionKey, tuple[tuple[tuple[str, ...], str, str], ...]] = field(compare=False)
 
 
-def _iter_sfc_items(path: _StatementKey, items: list[Any] | None) -> Any:
+def _iter_sfc_items(path: _StatementKey, items: list[SFCBodyItem] | None) -> Iterator[_ReviewedCodeEntry]:
     # Comments are presentation only. Filtering them before enumerate keeps the
     # statement keys stable when someone adds or edits a comment.
     code_items = [item for item in (items or []) if not isinstance(item, CodeComment)]
     for index, item in enumerate(code_items):
         if isinstance(item, SFCStep):
-            for block in ("enter", "active", "exit"):
-                block_code = [
-                    statement
-                    for statement in cast(list[Any], getattr(item.code, block, None) or [])
-                    if not isinstance(statement, CodeComment)
-                ]
+            # The three block lists are named explicitly: ``getattr`` would
+            # erase the item type that the review model records.
+            for block, block_items in (
+                ("enter", item.code.enter),
+                ("active", item.code.active),
+                ("exit", item.code.exit),
+            ):
+                block_code = [statement for statement in block_items if not isinstance(statement, CodeComment)]
                 for block_index, statement in enumerate(block_code):
                     yield (
                         (*path, "step", item.name or "", block, block_index),
@@ -221,13 +234,13 @@ def _iter_sfc_items(path: _StatementKey, items: list[Any] | None) -> Any:
         elif isinstance(item, SFCSubsequence):
             for child in _iter_sfc_items((*path, "subsequence", item.name or "", index), item.body):
                 yield child
-        elif isinstance(item, SFCTransitionSub):
+        else:
             for child in _iter_sfc_items((*path, "transition-sub", item.name or "", index), item.body):
                 yield child
         # Fork suffixes carry no reviewable code; comments were skipped above.
 
 
-def _iter_code_statements(module_code: ModuleCode | None) -> Any:
+def _iter_code_statements(module_code: ModuleCode | None) -> Iterator[_ReviewedCodeEntry]:
     if module_code is None:
         return
     for seq in module_code.sequences or []:
@@ -321,7 +334,7 @@ def _resolve_ref_keys(
 
 def _node_declared_variables(
     node: BasePicture | SingleModule | FrameModule | ModuleTypeDef,
-) -> list[Any]:
+) -> list[Variable]:
     return list(node.moduleparameters or []) + list(node.localvariables or [])
 
 
@@ -350,7 +363,7 @@ def _node_scope_keys(
 
 
 def _resolve_var_ref(
-    ref: Any,
+    ref: VarRef,
     *,
     scope_keys: dict[str, _DefinitionKey],
     ref_line_index: dict[str, dict[int, list[ReferenceOccurrence]]],
@@ -374,7 +387,7 @@ def _resolve_var_ref(
     return _resolve_ref_keys(ref_line_index, file_key, span)
 
 
-def _iter_sfc_steps(items: list[Any] | None) -> Iterator[str]:
+def _iter_sfc_steps(items: list[SFCBodyItem] | None) -> Iterator[str]:
     for item in items or ():
         if isinstance(item, SFCStep):
             yield item.name or ""
@@ -428,7 +441,7 @@ def _collect_connections(
 
 
 def _collect_statements(
-    code_node: Any,
+    code_node: ModuleCode | None,
     *,
     source_file: str | None,
     source_library: str | None,

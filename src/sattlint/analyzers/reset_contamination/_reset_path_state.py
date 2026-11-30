@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
 
 from sattlint.parser_api import Variable
 
@@ -42,7 +41,7 @@ class _PathCollectionDebug:
     enabled: bool = False
     trace_fn: Callable[..., None] | None = None
 
-    def emit(self, action: str, **data: Any) -> None:
+    def emit(self, action: str, **data: object) -> None:
         if not self.enabled:
             return
         details = ", ".join(f"{key}={data[key]!r}" for key in sorted(data))

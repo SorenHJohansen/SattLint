@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from sattlint.parser_api import ModuleTypeDef, Variable
 
 from ...resolution import TypeGraph
+
+if TYPE_CHECKING:
+    from ..variables._variables_contracts import TypedefUsageKey
 
 
 @dataclass(slots=True)
@@ -28,6 +31,27 @@ class VariableAnalysisArtifacts:
     any_var_index: dict[str, tuple[Variable, ...]]
 
 
+@runtime_checkable
+class PublishedVariableAnalyzer(Protocol):
+    """The usage facts a fully-run variable analyzer publishes to its peers.
+
+    Analyzers that run after the ``variables`` analyzer read these tables
+    instead of re-walking the instance tree. The protocol lives here so the
+    framework never has to import ``variables`` at runtime; consumers narrow the
+    holder's ``object``-typed slot through :func:`published_variable_analyzer`.
+    """
+
+    param_reads_by_typedef: dict[TypedefUsageKey, set[str]]
+    param_writes_by_typedef: dict[TypedefUsageKey, set[str]]
+
+
+def published_variable_analyzer(value: object) -> PublishedVariableAnalyzer | None:
+    """The published variable analyzer, or ``None`` when nothing usable was published."""
+    if isinstance(value, PublishedVariableAnalyzer):
+        return value
+    return None
+
+
 @dataclass(slots=True)
 class AnalysisSharedArtifacts:
     variable_analysis: VariableAnalysisArtifacts | None = None
@@ -36,8 +60,9 @@ class AnalysisSharedArtifacts:
     # The canonical, fully-run VariablesAnalyzer for the current target (populated by the
     # `variables` analyzer). Consumers such as sfc read its collected state
     # (`usage_tracker`, `_alias_links`, `access_graph`, ...) instead of re-running the instance
-    # traversal. Typed as Any to avoid a framework -> variables dependency cycle.
-    variable_analyzer: Any = None
+    # traversal. Held as ``object`` because the framework must not depend on ``variables``;
+    # consumers narrow it with `published_variable_analyzer`.
+    variable_analyzer: object = None
 
     def ensure_foundation(self, build_fn: Callable[[], VariableAnalysisArtifacts]) -> VariableAnalysisArtifacts:
         """Lazily materialize the analysis foundation (type graph + indices + symbol skeleton).
@@ -56,5 +81,7 @@ class AnalysisSharedArtifacts:
 __all__ = [
     "AnalysisPerformanceCounters",
     "AnalysisSharedArtifacts",
+    "PublishedVariableAnalyzer",
     "VariableAnalysisArtifacts",
+    "published_variable_analyzer",
 ]

@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from functools import cache
-from typing import TYPE_CHECKING, Any
+from typing import Protocol
 
 from lark.exceptions import UnexpectedInput
 
@@ -11,8 +11,16 @@ from sattlint.parser_api import build_lark_parser
 
 from ._comment_scanning import CommentScanHit, scan_comments_with_code
 
-if TYPE_CHECKING:
-    from lark import Lark
+
+class _TextParser(Protocol):
+    """The only parser member this module uses.
+
+    ``lark`` publishes no complete type information, so the grammar entry
+    points are described by the one call this module makes instead of by the
+    third-party parser class.
+    """
+
+    def parse(self, text: str) -> object: ...
 
 
 # Regex patterns for fast filtering (syntax hints, not definitive)
@@ -34,12 +42,12 @@ _ABBREVIATED_CONTROL_RE = re.compile(
 
 
 @cache
-def _get_statement_parser() -> Lark:
+def _get_statement_parser() -> _TextParser:
     return build_lark_parser(start="statement", propagate_positions=False)
 
 
 @cache
-def _get_expression_parser() -> Lark:
+def _get_expression_parser() -> _TextParser:
     return build_lark_parser(start="expression", propagate_positions=False)
 
 
@@ -71,9 +79,7 @@ def _is_valid_code_via_grammar(text: str) -> bool:
     # Try parsing as a statement first
     statement_is_valid = False
     try:
-        parser = _get_statement_parser()
-        parser_any: Any = parser
-        parser_any.parse(text)
+        _get_statement_parser().parse(text)
         statement_is_valid = True
     except UnexpectedInput:
         statement_is_valid = False
@@ -84,9 +90,7 @@ def _is_valid_code_via_grammar(text: str) -> bool:
     # Try parsing as an expression
     expression_is_valid = False
     try:
-        parser = _get_expression_parser()
-        parser_any: Any = parser
-        parser_any.parse(text)
+        _get_expression_parser().parse(text)
         expression_is_valid = True
     except UnexpectedInput:
         expression_is_valid = False

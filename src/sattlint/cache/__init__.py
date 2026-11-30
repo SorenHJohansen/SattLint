@@ -794,21 +794,21 @@ CACHE_MODEL_VERSION = 2
 #: version 2 added the diagnostic-free probe for callers that test prefixes.
 CACHE_FOUNDATION_VERSION = 2
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
-    "comment-code": "2026-11-30-typing-mixins",
-    "cyclomatic-complexity": "2026-11-30-typing-mixins",
-    "sfc": "2026-11-30-typing-mixins",
-    "variables": "2026-11-30-typing-mixins",
-    "datatype-fields": "2026-11-30-typing-mixins",
-    "moduletype-usage": "2026-11-30-typing-mixins",
-    "module-layout": "2026-11-30-typing-mixins",
-    "picture-display-paths": "2026-11-29-finding-spans",
-    "icf": "2026-11-30-icf-scope-and-path-cache",
-    "dataflow": "2026-11-30-typing-mixins",
-    "same-cycle": "2026-11-30-typing-mixins",
-    "alarm-integrity": "2026-11-30-typing-mixins",
-    "library-contracts": "2026-11-29-finding-spans",
-    "string-capacity": "2026-11-30-typing-mixins",
-    "string-style": "2026-11-30-typing-mixins",
+    "comment-code": "2026-11-30-parser-unions",
+    "cyclomatic-complexity": "2026-11-30-parser-unions",
+    "sfc": "2026-11-30-parser-unions",
+    "variables": "2026-11-30-parser-unions",
+    "datatype-fields": "2026-11-30-parser-unions",
+    "moduletype-usage": "2026-11-30-parser-unions",
+    "module-layout": "2026-11-30-parser-unions",
+    "picture-display-paths": "2026-11-30-parser-unions",
+    "icf": "2026-11-30-parser-unions",
+    "dataflow": "2026-11-30-parser-unions",
+    "same-cycle": "2026-11-30-parser-unions",
+    "alarm-integrity": "2026-11-30-parser-unions",
+    "library-contracts": "2026-11-30-parser-unions",
+    "string-capacity": "2026-11-30-parser-unions",
+    "string-style": "2026-11-30-parser-unions",
 }
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol

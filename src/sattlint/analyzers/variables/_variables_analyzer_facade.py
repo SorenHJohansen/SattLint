@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from typing import ClassVar, NoReturn
 
-from sattlint.parser_api import ModuleTypeDef, ParameterMapping, Variable
+from sattlint.parser_api import (
+    ModuleCode,
+    ModuleDef,
+    ModuleHeader,
+    ModuleTypeDef,
+    ModuleTypeInstance,
+    ParameterMapping,
+    SingleModule,
+    Variable,
+)
 
+from ...core.call_signatures import CallParameter
 from ...models.usage import VariableUsage
 from ...reporting.variables_report import VariableIssue
 from ...resolution.scope import ScopeContext
@@ -15,7 +25,7 @@ from ._variables_facade_properties import VariablesAnalyzerFacadePropertiesMixin
 class VariablesAnalyzerFacadeMixin(VariablesAnalyzerFacadePropertiesMixin):
     _OPAQUE_BUILTIN_TYPES: ClassVar[set[str]]
 
-    def __getattr__(self, name: str) -> Any:
+    def __getattr__(self, name: str) -> NoReturn:
         raise AttributeError(name)
 
     def _get_usage(self, variable: Variable) -> VariableUsage:
@@ -59,7 +69,7 @@ class VariablesAnalyzerFacadeMixin(VariablesAnalyzerFacadePropertiesMixin):
         full_ref: str,
         *,
         call_name: str,
-        parameter: Any,
+        parameter: CallParameter,
         context: ScopeContext,
     ) -> None:
         self._bind_procedure_status(
@@ -96,7 +106,7 @@ class VariablesAnalyzerFacadeMixin(VariablesAnalyzerFacadePropertiesMixin):
 
     def check_param_mapping(
         self,
-        pm: Any,
+        pm: ParameterMapping,
         tgt_var: Variable | None,
         parent_env: dict[str, Variable],
         source_context: ScopeContext | None,
@@ -115,7 +125,7 @@ class VariablesAnalyzerFacadeMixin(VariablesAnalyzerFacadePropertiesMixin):
 
     def lookup_env_var_from_varname_dict(
         self,
-        var_dict_or_other: Any,
+        var_dict_or_other: object,
         env: dict[str, Variable],
     ) -> Variable | None:
         return self._lookup_env_var_from_varname_dict(var_dict_or_other, env)
@@ -135,24 +145,24 @@ class VariablesAnalyzerFacadeMixin(VariablesAnalyzerFacadePropertiesMixin):
             display_module_path=display_module_path,
         )
 
-    def walk_header_enable(self, header: Any, context: ScopeContext, path: list[str]) -> None:
+    def walk_header_enable(self, header: ModuleHeader, context: ScopeContext, path: list[str]) -> None:
         self._walk_header_enable(header, context, path)
 
-    def walk_header_invoke_tails(self, header: Any, context: ScopeContext, path: list[str]) -> None:
+    def walk_header_invoke_tails(self, header: ModuleHeader, context: ScopeContext, path: list[str]) -> None:
         self._walk_header_invoke_tails(header, context, path)
 
-    def walk_header_groupconn(self, header: Any, context: ScopeContext, path: list[str]) -> None:
+    def walk_header_groupconn(self, header: ModuleHeader, context: ScopeContext, path: list[str]) -> None:
         self._walk_header_groupconn(header, context, path)
 
-    def walk_moduledef(self, moduledef: Any, context: ScopeContext, path: list[str]) -> None:
+    def walk_moduledef(self, moduledef: ModuleDef | None, context: ScopeContext, path: list[str]) -> None:
         self._walk_moduledef(moduledef, context, path)
 
-    def walk_module_code(self, modulecode: Any, context: ScopeContext, path: list[str]) -> None:
+    def walk_module_code(self, modulecode: ModuleCode | None, context: ScopeContext, path: list[str]) -> None:
         self._walk_module_code(modulecode, context, path)
 
     def check_param_mappings_for_single(
         self,
-        mod: Any,
+        mod: SingleModule,
         child_env: dict[str, Variable],
         parent_env: dict[str, Variable],
         parent_context: ScopeContext,
@@ -162,7 +172,7 @@ class VariablesAnalyzerFacadeMixin(VariablesAnalyzerFacadePropertiesMixin):
 
     def check_param_mappings_for_type_instance(
         self,
-        inst: Any,
+        inst: ModuleTypeInstance,
         parent_env: dict[str, Variable],
         parent_context: ScopeContext,
         parent_path: list[str],

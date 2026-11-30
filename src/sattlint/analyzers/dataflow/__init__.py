@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-from typing import Any
-
 from sattlint.parser_api import (
     BasePicture,
+    CodeItem,
     FloatLiteral,
     IntLiteral,
     ModuleTypeDef,
     ModuleTypeInstance,
     SFCFork,
     SingleModule,
+    SLExpression,
     Variable,
     VarRef,
     format_expr,
@@ -138,7 +138,7 @@ class DataflowAnalyzer(
 
     def analyze_block(
         self,
-        statements: list[Any],
+        statements: list[CodeItem],
         context: ScopeContext,
         module_path: list[str],
         state: StateMap,
@@ -147,7 +147,7 @@ class DataflowAnalyzer(
 
     def evaluate_condition(
         self,
-        condition: Any,
+        condition: SLExpression | None,
         context: ScopeContext,
         module_path: list[str],
         state: StateMap,
@@ -157,7 +157,7 @@ class DataflowAnalyzer(
     def _apply_call_side_effects(
         self,
         function_name: str | None,
-        args: list[Any],
+        args: list[SLExpression],
         context: ScopeContext,
         state: StateMap,
     ) -> StateMap:
@@ -199,7 +199,7 @@ class DataflowAnalyzer(
 
     def _write_target(
         self,
-        target: Any,
+        target: SLExpression,
         value: ScalarValue | object,
         context: ScopeContext,
         state: StateMap,
@@ -259,7 +259,7 @@ class DataflowAnalyzer(
             return UNKNOWN
         return value
 
-    def _resolve_ref(self, expr: Any, context: ScopeContext) -> ResolvedRef | None:
+    def _resolve_ref(self, expr: object, context: ScopeContext) -> ResolvedRef | None:
         if isinstance(expr, VarRef):
             full_name = expr.name
             raw_state_access = expr.state
@@ -301,7 +301,7 @@ class DataflowAnalyzer(
 
     def _resolve_state_flag(
         self,
-        variable: Any,
+        variable: Variable,
         field_path: str,
         *,
         library: str | None = None,
@@ -373,7 +373,7 @@ class DataflowAnalyzer(
             return left / right
         return UNKNOWN
 
-    def _static_literal(self, value: Any) -> ScalarValue | object:
+    def _static_literal(self, value: object) -> ScalarValue | object:
         if isinstance(value, IntLiteral):
             return int(value)
         if isinstance(value, FloatLiteral):
@@ -409,7 +409,7 @@ class DataflowAnalyzer(
     def _is_pending_state_key(self, key: tuple[str, ...]) -> bool:
         return key[: len(PENDING_PREFIX)] == PENDING_PREFIX
 
-    def _expr_text(self, expr: Any) -> str:
+    def _expr_text(self, expr: object) -> str:
         return str(_format_expr(expr)).replace("\n", " ").strip()
 
     def _sequence_node_label(self, node: object) -> str:
@@ -450,7 +450,7 @@ class DataflowAnalyzer(
         kind: str,
         message: str,
         module_path: list[str],
-        data: dict[str, Any] | None = None,
+        data: dict[str, object] | None = None,
     ) -> None:
         issue_data = dict(data or {})
         if "site" not in issue_data:

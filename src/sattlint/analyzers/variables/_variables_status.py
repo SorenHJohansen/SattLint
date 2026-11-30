@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from sattlint.parser_api import Variable, VarRef
 
@@ -72,7 +73,7 @@ def _bind_ignorable_output(
 def _record_procedure_status_bindings(
     self: VariablesAnalyzer,
     fn_name: str,
-    args: list[Any],
+    args: Sequence[object],
     context: ScopeContext,
 ) -> None:
     signature = resolve_call_signature(fn_name)
@@ -98,7 +99,7 @@ def _record_procedure_status_bindings(
 def _record_ignorable_output_bindings(
     self: VariablesAnalyzer,
     fn_name: str,
-    args: list[Any],
+    args: Sequence[object],
     context: ScopeContext,
 ) -> None:
     signature = resolve_call_signature(fn_name)
@@ -226,7 +227,7 @@ class VariablesStatusMixin(Protocol):
     def _record_procedure_status_bindings(
         self: VariablesAnalyzer,
         fn_name: str,
-        args: list[Any],
+        args: Sequence[object],
         context: ScopeContext,
     ) -> None:
         _record_procedure_status_bindings(self, fn_name, args, context)
@@ -234,7 +235,7 @@ class VariablesStatusMixin(Protocol):
     def _record_ignorable_output_bindings(
         self: VariablesAnalyzer,
         fn_name: str,
-        args: list[Any],
+        args: Sequence[object],
         context: ScopeContext,
     ) -> None:
         _record_ignorable_output_bindings(self, fn_name, args, context)

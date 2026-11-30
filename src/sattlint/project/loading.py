@@ -6,7 +6,7 @@ import os
 import time
 from collections import defaultdict
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
@@ -953,7 +953,7 @@ def load_project_with_live_status(
     target_load_error_factory: Callable[..., Exception] | None,
     get_cache_dir_fn: Callable[[], Path | None],
     ast_cache_cls: type[Any],
-    live_status_line_factory: Callable[[], Any],
+    live_status_line_factory: Callable[[], AbstractContextManager[Callable[[str], None]]],
 ) -> tuple[BasePicture, ProjectGraph]:
     return _with_status_line(
         live_status_line_factory=live_status_line_factory,
@@ -1005,7 +1005,7 @@ def load_program_ast_with_live_status(
     cfg: ConfigDict,
     program_name: str,
     *,
-    live_status_line_factory: Callable[[], Any],
+    live_status_line_factory: Callable[[], AbstractContextManager[Callable[[str], None]]],
 ) -> tuple[BasePicture, ProjectGraph]:
     return _with_status_line(
         live_status_line_factory=live_status_line_factory,

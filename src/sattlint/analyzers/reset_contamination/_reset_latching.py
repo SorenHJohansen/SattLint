@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from collections.abc import Sequence
 
 from sattlint.parser_api import (
     Assignment,
+    CodeItem,
     FuncCallStmt,
     IfStmt,
     ModuleCode,
     SFCAlternative,
+    SFCBodyItem,
     SFCParallel,
     SFCStep,
     SFCSubsequence,
@@ -19,6 +21,7 @@ from sattlint.parser_api import (
 
 from ...reporting.variables_report import ImplicitLatchIssue, VariableIssue
 from ...utils.casefolding import identifier_key
+from ..shared.ast_node_helpers import is_object_sequence
 from ._reset_latching_paths import (
     BooleanPathState,
     all_boolean_paths_cover_false,
@@ -73,7 +76,7 @@ def check_for_modulecode_latching(
 
 
 def scan_stmt_block_for_latching(
-    statements: list[Any],
+    statements: Sequence[CodeItem],
     env: dict[str, Variable],
     path: list[str],
     issues: list[VariableIssue],
@@ -97,7 +100,7 @@ def scan_stmt_block_for_latching(
 
 
 def _scan_stmt_block_stateful(
-    statements: list[Any],
+    statements: Sequence[CodeItem],
     env: dict[str, Variable],
     path: list[str],
     issues: list[VariableIssue],
@@ -129,7 +132,7 @@ def _scan_stmt_block_stateful(
 
 
 def scan_stmt_for_latching(
-    obj: Any,
+    obj: object,
     env: dict[str, Variable],
     path: list[str],
     issues: list[VariableIssue],
@@ -153,7 +156,7 @@ def scan_stmt_for_latching(
 
 
 def _scan_stmt_for_latching_stateful(
-    obj: Any,
+    obj: object,
     env: dict[str, Variable],
     path: list[str],
     issues: list[VariableIssue],
@@ -222,9 +225,9 @@ def _scan_stmt_for_latching_stateful(
         return compact_boolean_path_states(
             [*[state for _label, states in branch_states for state in states], *else_states]
         )
-    if isinstance(obj, (list, tuple)):
+    if is_object_sequence(obj):
         states = incoming
-        for item in cast(list[Any] | tuple[Any, ...], obj):
+        for item in obj:
             states = compact_boolean_path_states(
                 _scan_stmt_for_latching_stateful(
                     item,
@@ -243,7 +246,7 @@ def _scan_stmt_for_latching_stateful(
 
 
 def _collect_top_level_false_keys(
-    statements: list[Any],
+    statements: Sequence[CodeItem],
     env: dict[str, Variable],
 ) -> set[WriteKey]:
     """False writes that run unconditionally in this statement list.
@@ -273,7 +276,7 @@ def _collect_top_level_false_keys(
 
 
 def _sequence_init_false_keys(
-    nodes: list[Any],
+    nodes: Sequence[SFCBodyItem],
     env: dict[str, Variable],
 ) -> set[WriteKey]:
     """False writes in the first init step; it runs before any latch can persist."""
@@ -288,7 +291,7 @@ def _sequence_init_false_keys(
 
 
 def scan_seq_nodes_for_latching(
-    nodes: list[Any],
+    nodes: Sequence[SFCBodyItem],
     env: dict[str, Variable],
     path: list[str],
     issues: list[VariableIssue],

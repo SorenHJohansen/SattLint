@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Sequence as SequenceABC
 from collections.abc import Set
 from dataclasses import dataclass, field
-from typing import Any
 
 from sattlint.parser_api import (
     BasePicture,
@@ -19,6 +18,8 @@ from sattlint.parser_api import (
     SFCTransition,
     SFCTransitionSub,
     SingleModule,
+    Tail,
+    Variable,
     VarRef,
 )
 
@@ -27,7 +28,7 @@ from ..resolution.common import resolve_moduletype_def_strict
 from ..resolution.paths import CanonicalPath
 from ..resolution.scope import ScopeContext
 from ..utils.casefolding import identifier_key
-from .framework import AnalysisContext, Issue, empty_issues, format_report_header
+from .framework import AnalysisContext, AnalysisSharedArtifacts, Issue, empty_issues, format_report_header
 from .sfc._sfc_guard_logic import conflict_rep, paths_conflict
 from .shared.dependency_moduletype_usage import (
     DependencyParameterUsage,
@@ -89,7 +90,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         unavailable_libraries: set[str] | None = None,
         analyzed_target_is_library: bool = False,
         selected_issue_kinds: Set[str] | None = None,
-        shared_artifacts: Any | None = None,
+        shared_artifacts: AnalysisSharedArtifacts | None = None,
     ) -> None:
         super().__init__(
             base_picture,
@@ -151,13 +152,13 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         )
         return SameCycleReport(name=self.bp.header.name, issues=self._report_issues)
 
-    def _record_assignment_effect_flow(self, target_ref: str, expr: Any, context: ScopeContext) -> None:
+    def _record_assignment_effect_flow(self, target_ref: str, expr: object, context: ScopeContext) -> None:
         del target_ref, expr, context
 
     def _record_function_call_effect_flow(
         self,
         fn_name: str | None,
-        args: list[Any],
+        args: list[Tail],
         context: ScopeContext,
     ) -> None:
         del fn_name, args, context
@@ -165,7 +166,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
     def _mark_var_by_basename(
         self,
         base_name: str | None,
-        env: dict[str, Any],
+        env: dict[str, Variable],
         path: list[str],
         *,
         is_ui_read: bool = False,

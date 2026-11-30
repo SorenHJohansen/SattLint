@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 from sattlint.parser_api import BasePicture, ModuleTypeDef, SourceSpan
 
@@ -304,7 +303,7 @@ class SemanticSnapshot:
                     return matches
         return matches
 
-    def to_snapshot_dict(self) -> dict[str, Any]:
+    def to_snapshot_dict(self) -> dict[str, object]:
         """Serialize symbol resolution state for invariant verification."""
         return {
             "entry_file": str(self.entry_file),

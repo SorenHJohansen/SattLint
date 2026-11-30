@@ -1,7 +1,9 @@
 # pyright: reportPrivateUsage=false
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Protocol
+
+from sattlint.parser_api import CodeComment, SLExpression
 
 from ...resolution.scope import ScopeContext
 from ...utils.casefolding import identifier_key
@@ -114,7 +116,7 @@ class DataflowIssueReportingMixin(Protocol):
 
     def _report_expression_temporal_hazards(
         self: DataflowAnalyzer,
-        expr: Any,
+        expr: SLExpression | CodeComment | None,
         context: ScopeContext,
         module_path: list[str],
         state: StateMap,

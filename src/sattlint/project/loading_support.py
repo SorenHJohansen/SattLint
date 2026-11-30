@@ -4,8 +4,8 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Any, cast
 
 from lark.exceptions import VisitError
 
@@ -99,11 +99,11 @@ def _collect_analysis_timings(cfg: ConfigDict) -> bool:
 
 def _with_status_line(
     *,
-    live_status_line_factory: Callable[[], Any],
+    live_status_line_factory: Callable[[], AbstractContextManager[Callable[[str], None]]],
     run_fn: Callable[[Callable[[str], None]], tuple[BasePicture, ProjectGraph]],
 ) -> tuple[BasePicture, ProjectGraph]:
     with live_status_line_factory() as status_update_fn:
-        return run_fn(cast(Callable[[str], None], status_update_fn))
+        return run_fn(status_update_fn)
 
 
 def _iter_workspace_reverse_library_consumer_dependency_files(

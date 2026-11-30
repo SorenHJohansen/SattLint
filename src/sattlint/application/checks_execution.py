@@ -7,7 +7,7 @@ from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from time import perf_counter
-from typing import Any, cast
+from typing import cast
 
 from sattlint.parser_api import BasePicture
 
@@ -87,8 +87,8 @@ class TargetRunOutcome:
     cancelled: bool = False
 
 
-def get_enabled_analyzers() -> list[Any]:
-    return cast(list[Any], analyzer_registry_module.get_selectable_analyzers())
+def get_enabled_analyzers() -> list[AnalyzerSpec]:
+    return analyzer_registry_module.get_selectable_analyzers()
 
 
 def _analyzer_failure_message(name: str, exc: Exception, *, debug: bool) -> str:

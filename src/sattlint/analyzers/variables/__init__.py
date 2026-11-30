@@ -442,7 +442,7 @@ class VariablesAnalyzer(
         self._unresolved_variable_lookup_counts: dict[str, int] = defaultdict(int)
         self._unresolved_variable_lookup_examples: dict[str, tuple[int, str]] = {}
         self._root_variable_access_summary_cache_token: tuple[int, int] | None = None
-        self._root_variable_access_summary_cache: dict[str, Any] = {}
+        self._root_variable_access_summary_cache = {}
         self._initialize_usage_state()
 
         variable_artifacts = self._resolve_variable_artifacts(shared_artifacts)

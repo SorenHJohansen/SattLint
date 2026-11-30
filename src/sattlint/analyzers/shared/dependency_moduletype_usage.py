@@ -18,6 +18,7 @@ from sattlint.parser_api import BasePicture, ModuleTypeDef, ModuleTypeInstance, 
 from ...resolution.common import varname_full
 from ...resolution.scope import ScopeContext
 from ...utils.casefolding import identifier_key
+from ..framework import published_variable_analyzer
 from .dependency_write_sites import (
     UNCONDITIONAL_SITE,
     DependencyWriteSite,
@@ -226,7 +227,8 @@ def _published_usage(
     moduletype: ModuleTypeDef,
     shared_artifacts: AnalysisSharedArtifacts | None,
 ) -> DependencyParameterUsage | None:
-    published = getattr(shared_artifacts, "variable_analyzer", None) if shared_artifacts is not None else None
+    published_slot = getattr(shared_artifacts, "variable_analyzer", None) if shared_artifacts is not None else None
+    published = published_variable_analyzer(published_slot)
     if published is None:
         return None
 

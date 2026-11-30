@@ -14,7 +14,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 from ..analyzers.framework.finding_kinds import FINDING_KINDS
 from ..analyzers.framework.issue import ReportIssue
@@ -333,7 +333,7 @@ def _declaration_role_value(item: ReportIssue) -> str | None:
     return str(role) if role in _DECLARATION_ROLES else None
 
 
-def _raw_issue_data(item: ReportIssue) -> Mapping[str, Any] | None:
+def _raw_issue_data(item: ReportIssue) -> Mapping[str, object] | None:
     return item.data
 
 

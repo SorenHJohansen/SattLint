@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 
 @runtime_checkable
@@ -51,11 +51,11 @@ def normalize_report_target_name[ReportT](report: ReportT, target_name: str) -> 
     return report
 
 
-def select_report_source_path(
-    project_bp: Any,
-    graph: Any,
+def select_report_source_path[ProjectBp, Graph](
+    project_bp: ProjectBp,
+    graph: Graph,
     *,
-    source_paths_for_current_target_fn: Callable[[Any, Any], set[Path]],
+    source_paths_for_current_target_fn: Callable[[ProjectBp, Graph], set[Path]],
     unit_equal_fn: Callable[[str, str], bool],
     preferred_suffixes: frozenset[str] | None = None,
 ) -> Path | None:
@@ -91,8 +91,8 @@ def select_report_source_path(
 
 
 def source_version_label(
-    project_bp: Any,
-    graph: Any,
+    project_bp: object,
+    graph: object,
     source_path: Path | None,
     *,
     draft_source_suffixes: frozenset[str],

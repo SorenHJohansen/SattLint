@@ -10,17 +10,17 @@ a callable surface that is independent of any specific terminal.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from typing import Any, cast
 
 from ..analyzers import registry as analyzer_registry_module
+from ..analyzers.framework import AnalyzerSpec
 from ..config.types import ConfigDict
 from ..core.progress import ProgressCallback
 from . import checks as checks_module
 from . import project as project_application
 
 
-def _get_selectable_analyzers() -> list[Any]:
-    return cast(list[Any], analyzer_registry_module.get_selectable_analyzers())
+def _get_selectable_analyzers() -> list[AnalyzerSpec]:
+    return analyzer_registry_module.get_selectable_analyzers()
 
 
 get_selectable_analyzers = _get_selectable_analyzers

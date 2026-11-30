@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Literal, TypedDict, TypeIs
 
 from sattlint.parser_api import (
     GraphicsBinding,
@@ -222,6 +222,18 @@ def _picture_display_record(record: GraphicsPictureDisplayRecord) -> PictureDisp
     )
 
 
+class _VarBindingPayload(TypedDict, total=False):
+    """The ``{"var_name": ..., "span": ...}`` payload the parser reports."""
+
+    var_name: str
+    span: SourceSpan
+
+
+def _is_var_binding_payload(value: object) -> TypeIs[_VarBindingPayload]:
+    """Whether *value* is a variable-binding payload mapping."""
+    return isinstance(value, dict)
+
+
 def _graphics_binding(binding: GraphicsBinding) -> GraphicsBinding:
     """Normalize a parser graphics binding into a typed value.
 
@@ -231,13 +243,12 @@ def _graphics_binding(binding: GraphicsBinding) -> GraphicsBinding:
     text already arrive typed.
     """
     value = binding.value
-    if not isinstance(value, dict):
+    if not _is_var_binding_payload(value):
         return binding
-    mapping = cast(dict[str, Any], value)
-    raw_name = mapping.get("var_name")
+    raw_name = value.get("var_name")
     if not isinstance(raw_name, str) or not raw_name:
         return binding
-    raw_span = mapping.get("span")
+    raw_span = value.get("span")
     span = raw_span if isinstance(raw_span, SourceSpan) else binding.span
     return replace(binding, value=VarRef(name=raw_name, span=span))
 

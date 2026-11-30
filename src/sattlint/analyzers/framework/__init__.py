@@ -18,7 +18,12 @@ from ...config.types import ConfigDict
 from ...core.timings import PhaseTiming
 from ...models.project_graph import ProjectGraph
 from ...models.severity import Severity
-from ._shared_analysis import AnalysisSharedArtifacts, VariableAnalysisArtifacts
+from ._shared_analysis import (
+    AnalysisSharedArtifacts,
+    PublishedVariableAnalyzer,
+    VariableAnalysisArtifacts,
+    published_variable_analyzer,
+)
 from .finding_kinds import FINDING_KINDS, FindingKindMetadata
 from .issue import Findings, Issue, ReportIssue, format_report_header
 
@@ -39,18 +44,31 @@ __all__ = [
     "Issue",
     "ProgramAstBatchLoader",
     "ProgramAstLoader",
+    "PublishedVariableAnalyzer",
     "Report",
     "ReportIssue",
     "SimpleReport",
+    "TraceRecorder",
     "VariableAnalysisArtifacts",
     "build_analysis_context",
     "empty_issues",
     "format_report_header",
+    "published_variable_analyzer",
 ]
 
 
 def empty_issues() -> list[Issue]:
     return []
+
+
+class TraceRecorder(Protocol):
+    """The recording surface the analyzer lifecycle forwards events to.
+
+    ``variables`` publishes a structurally identical protocol; keeping this one
+    local lets the framework stay independent of the analyzers that use it.
+    """
+
+    def event(self, phase: str, action: str, **data: object) -> None: ...
 
 
 class BasePictureAnalyzer:
@@ -76,7 +94,7 @@ class AnalyzerLifecycleMixin:
         self,
         *,
         trace_namespace: str,
-        trace_recorder: Any | None = None,
+        trace_recorder: TraceRecorder | None = None,
         status_update_fn: Callable[[str], None] | None = None,
         status_prefix: str | None = None,
     ) -> None:
@@ -87,10 +105,10 @@ class AnalyzerLifecycleMixin:
         self._last_status_message = None
         self._phase_timings: list[PhaseTiming] = []
 
-    def trace(self, action: str, **data: Any) -> None:
+    def trace(self, action: str, **data: object) -> None:
         self._trace(action, **data)
 
-    def _trace(self, action: str, **data: Any) -> None:
+    def _trace(self, action: str, **data: object) -> None:
         trace_recorder = getattr(self, "_trace_recorder", None)
         if trace_recorder is None:
             return

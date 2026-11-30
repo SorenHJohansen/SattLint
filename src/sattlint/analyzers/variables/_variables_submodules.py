@@ -6,7 +6,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from sattlint.parser_api import (
     FrameModule,
@@ -463,7 +463,7 @@ def _record_out_of_origin_consumer_actual(
 
 def _lookup_env_var_from_varname_dict(
     self: VariablesAnalyzer,
-    var_dict_or_other: Any,
+    var_dict_or_other: object,
     env: dict[str, Variable],
 ) -> Variable | None:
     base = varname_base(var_dict_or_other)
@@ -634,7 +634,7 @@ class VariablesSubmodulesMixin(Protocol):
 
     def _lookup_env_var_from_varname_dict(
         self: VariablesAnalyzer,
-        var_dict_or_other: Any,
+        var_dict_or_other: object,
         env: dict[str, Variable],
     ) -> Variable | None:
         return _lookup_env_var_from_varname_dict(self, var_dict_or_other, env)

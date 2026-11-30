@@ -15,7 +15,7 @@ import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, TextIO, TypedDict
 
 from .interaction import (
     MenuInteraction,
@@ -32,6 +32,7 @@ _ui_textual_menu_interaction = textual_menu_interaction
 
 if TYPE_CHECKING:
     from ..application.cancellation import AnalysisCancellation
+    from ..application.checks import ChecksRunResult
     from ..config.types import ConfigDict
     from ..core.progress import ProgressCallback
 
@@ -110,7 +111,7 @@ def save_config(path: Path, cfg: ConfigDict) -> None:
 
 
 def emit_output(
-    *objects: object, sep: str = " ", end: str = "\n", file: Any | None = None, flush: bool = False
+    *objects: object, sep: str = " ", end: str = "\n", file: TextIO | None = None, flush: bool = False
 ) -> None:
     from ..console import print_output  # noqa: PLC0415
 
@@ -138,7 +139,7 @@ def _run_checks_result_in_subprocess(
     emit_output: Callable[[str], None] | None = None,
     progress: ProgressCallback | None = None,
     cancellation: AnalysisCancellation | None = None,
-) -> Any:
+) -> ChecksRunResult:
     """Keep the interactive app off the analysis heap.
 
     An in-process run leaves its parsed project graphs and analyzer indexes in
@@ -157,7 +158,7 @@ def _run_checks_result_in_subprocess(
     )
 
 
-def analysis_handler_fns() -> dict[str, Callable[..., Any]]:
+def analysis_handler_fns() -> dict[str, Callable[..., object]]:
     from ..application import analyze as analyze_application  # noqa: PLC0415
     from ..application import change_review as change_review_application  # noqa: PLC0415
 
@@ -168,22 +169,61 @@ def analysis_handler_fns() -> dict[str, Callable[..., Any]]:
     }
 
 
-def run_interactive_session(cfg: ConfigDict, **kwargs: Any) -> None:
+class _MainLoopOptions(TypedDict):
+    """The shell options ``main`` forwards to the interactive loop."""
+
+    summarize_targets_fn: Callable[[ConfigDict], str]
+    save_config_fn: Callable[[Path, ConfigDict], None]
+    config_path: Path
+    quit_app_error: type[BaseException]
+
+
+def run_interactive_session(
+    cfg: ConfigDict,
+    *,
+    summarize_targets_fn: Callable[..., str],
+    save_config_fn: Callable[[Path, ConfigDict], None] | None = None,
+    config_path: Path | None = None,
+    quit_app_error: type[BaseException] | None = None,
+    get_help_text_fn: Callable[[ConfigDict], str] | None = None,
+    has_analyzed_targets_fn: Callable[[ConfigDict], bool] | None = None,
+    ensure_ast_cache_fn: Callable[..., bool] | None = None,
+    set_textual_menu_interaction_fn: Callable[[MenuInteraction | None], None] | None = None,
+    clear_textual_menu_interaction_fn: Callable[[], None] | None = None,
+    analysis_handlers: dict[str, Callable[..., object]] | None = None,
+) -> None:
     # Phase-4 bridge: the Textual shell now binds direct handler functions and
     # interaction state, so the legacy ``app`` module is no longer involved.
     from ..application import analyze as analyze_application  # noqa: PLC0415
     from ..application import project as project_application  # noqa: PLC0415
+    from ..config import config_path_location  # noqa: PLC0415
     from ..project import support as support_module  # noqa: PLC0415
     from ..ui._app_textual_app import run_textual_shell  # noqa: PLC0415
 
-    kwargs.setdefault("get_help_text_fn", get_help_text)
-    kwargs.setdefault("has_analyzed_targets_fn", support_module.has_analyzed_targets)
-    kwargs.setdefault("ensure_ast_cache_fn", project_application.ensure_ast_cache)
-    kwargs.setdefault("set_textual_menu_interaction_fn", set_textual_menu_interaction)
-    kwargs.setdefault("clear_textual_menu_interaction_fn", clear_textual_menu_interaction)
-    kwargs.setdefault("analysis_handler_fns", analysis_handler_fns())
-    kwargs.setdefault("get_enabled_analyzers_fn", analyze_application.get_selectable_analyzers)
-    run_textual_shell(cfg, **kwargs)
+    run_textual_shell(
+        cfg,
+        summarize_targets_fn=summarize_targets_fn,
+        save_config_fn=save_config if save_config_fn is None else save_config_fn,
+        config_path=config_path_location() if config_path is None else config_path,
+        quit_app_error=_quit_app_error() if quit_app_error is None else quit_app_error,
+        get_help_text_fn=get_help_text if get_help_text_fn is None else get_help_text_fn,
+        has_analyzed_targets_fn=(
+            support_module.has_analyzed_targets if has_analyzed_targets_fn is None else has_analyzed_targets_fn
+        ),
+        ensure_ast_cache_fn=project_application.ensure_ast_cache
+        if ensure_ast_cache_fn is None
+        else ensure_ast_cache_fn,
+        set_textual_menu_interaction_fn=(
+            set_textual_menu_interaction if set_textual_menu_interaction_fn is None else set_textual_menu_interaction_fn
+        ),
+        clear_textual_menu_interaction_fn=(
+            clear_textual_menu_interaction
+            if clear_textual_menu_interaction_fn is None
+            else clear_textual_menu_interaction_fn
+        ),
+        analysis_handler_fns=analysis_handler_fns() if analysis_handlers is None else analysis_handlers,
+        get_enabled_analyzers_fn=analyze_application.get_selectable_analyzers,
+    )
 
 
 def summarize_targets(cfg: ConfigDict) -> str:
@@ -213,7 +253,7 @@ def build_cli_parser() -> argparse.ArgumentParser:
     return _build_cli_parser()
 
 
-def _stream_is_tty(stream: Any) -> bool:
+def _stream_is_tty(stream: TextIO) -> bool:
     isatty = getattr(stream, "isatty", None)
     if not callable(isatty):
         return False
@@ -334,7 +374,7 @@ def main(
             emit_output_fn("Warning: Default config created. Open Configuration Settings before running analysis.")
             pause_fn()
         try:
-            run_main_loop_kwargs: dict[str, Any] = {
+            run_main_loop_kwargs: _MainLoopOptions = {
                 "summarize_targets_fn": summarize_targets_fn,
                 "save_config_fn": save_config_fn,
                 "config_path": config_path,

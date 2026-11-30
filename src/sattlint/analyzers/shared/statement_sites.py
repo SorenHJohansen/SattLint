@@ -10,7 +10,6 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import cast
 
 from sattlint.parser_api import (
     CodeItem,
@@ -58,10 +57,10 @@ def iter_nested_statement_sites(modulecode: ModuleCode) -> Iterator[StatementSit
 def _nested_sites(event: StatementSite) -> Iterator[StatementSite]:
     yield event
     for _condition, body in if_branches(event.node):
-        for statement in cast(list[CodeItem], body):
+        for statement in body:
             yield from _nested_sites(StatementSite(statement, event.site, event.block_kind))
     else_block = if_else_block(event.node)
-    for statement in cast(list[CodeItem], else_block or ()):
+    for statement in else_block or ():
         yield from _nested_sites(StatementSite(statement, event.site, event.block_kind))
 
 

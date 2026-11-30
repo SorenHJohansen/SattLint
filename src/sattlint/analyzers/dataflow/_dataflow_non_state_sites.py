@@ -28,7 +28,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from collections.abc import Sequence as SequenceABC
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from sattlint.parser_api import (
     Assignment,
@@ -48,6 +48,7 @@ from sattlint.parser_api import (
     SFCTransition,
     SFCTransitionSub,
     SingleModule,
+    SLExpression,
     VarRef,
     walk,
 )
@@ -56,7 +57,6 @@ from ...core.call_signatures import resolve_call_signature
 from ...resolution.common import resolve_moduletype_def_strict
 from ...resolution.scope import ScopeContext
 from ...utils.casefolding import identifier_key
-from ..shared.ast_node_helpers import sequence_as_list as _sequence_as_list
 from ..shared.dependency_moduletype_usage import (
     dependency_mapping_accesses,
     dependency_parameter_usage,
@@ -656,7 +656,7 @@ def _record_statement(
         return
 
     if isinstance(statement, FuncCallStmt):
-        args = _sequence_as_list(statement.call.args)
+        args = list(statement.call.args)
         _record_call_arguments(
             self,
             statement.call.name,
@@ -701,7 +701,7 @@ def _condition_guard_facts(
 def _record_call_arguments(
     self: DataflowAnalyzer,
     function_name: str | None,
-    args: list[Any],
+    args: list[SLExpression],
     context: ScopeContext,
     module_path: list[str],
     continuous_site: str | None,
@@ -753,7 +753,7 @@ def _record_expression(
             _record_call_arguments(
                 self,
                 current.name,
-                _sequence_as_list(current.args),
+                list(current.args),
                 context,
                 module_path,
                 continuous_site,

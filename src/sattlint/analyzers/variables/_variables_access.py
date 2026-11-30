@@ -5,9 +5,10 @@
 from __future__ import annotations
 
 import difflib
-from typing import TYPE_CHECKING, Any, Protocol
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Protocol
 
-from sattlint.parser_api import ParameterMapping, ScalarDatatype, Variable
+from sattlint.parser_api import ParameterMapping, ScalarDatatype, Tail, Variable
 
 from ...resolution import AccessKind, AmbiguousRecordError, CanonicalPath, resolve_record
 from ...resolution.common import varname_full
@@ -181,7 +182,7 @@ def _record_effect_flow(
 def _collect_function_input_effect_keys(
     self: VariablesAnalyzer,
     fn_name: str | None,
-    args: list[Any],
+    args: Sequence[object],
     context: ScopeContext,
 ) -> set[tuple[str, ...]]:
     return self.effect_flow_tracker.collect_function_input_effect_keys(fn_name, args, context)
@@ -189,7 +190,7 @@ def _collect_function_input_effect_keys(
 
 def _collect_expression_effect_sources(
     self: VariablesAnalyzer,
-    obj: Any,
+    obj: object,
     context: ScopeContext,
 ) -> set[tuple[str, ...]]:
     return self.effect_flow_tracker.collect_expression_effect_sources(obj, context)
@@ -198,7 +199,7 @@ def _collect_expression_effect_sources(
 def _record_assignment_effect_flow(
     self: VariablesAnalyzer,
     target_ref: str,
-    expr: Any,
+    expr: object,
     context: ScopeContext,
 ) -> None:
     self.effect_flow_tracker.record_assignment_effect_flow(target_ref, expr, context)
@@ -207,7 +208,7 @@ def _record_assignment_effect_flow(
 def _record_function_call_effect_flow(
     self: VariablesAnalyzer,
     fn_name: str | None,
-    args: list[Any],
+    args: list[Tail],
     context: ScopeContext,
 ) -> None:
     self.effect_flow_tracker.record_function_call_effect_flow(fn_name, args, context)
@@ -598,14 +599,14 @@ class VariablesAccessMixin(Protocol):
     def _collect_function_input_effect_keys(
         self: VariablesAnalyzer,
         fn_name: str | None,
-        args: list[Any],
+        args: Sequence[object],
         context: ScopeContext,
     ) -> set[tuple[str, ...]]:
         return _collect_function_input_effect_keys(self, fn_name, args, context)
 
     def _collect_expression_effect_sources(
         self: VariablesAnalyzer,
-        obj: Any,
+        obj: object,
         context: ScopeContext,
     ) -> set[tuple[str, ...]]:
         return _collect_expression_effect_sources(self, obj, context)
@@ -613,7 +614,7 @@ class VariablesAccessMixin(Protocol):
     def _record_assignment_effect_flow(
         self: VariablesAnalyzer,
         target_ref: str,
-        expr: Any,
+        expr: object,
         context: ScopeContext,
     ) -> None:
         _record_assignment_effect_flow(self, target_ref, expr, context)
@@ -621,7 +622,7 @@ class VariablesAccessMixin(Protocol):
     def _record_function_call_effect_flow(
         self: VariablesAnalyzer,
         fn_name: str | None,
-        args: list[Any],
+        args: list[Tail],
         context: ScopeContext,
     ) -> None:
         _record_function_call_effect_flow(self, fn_name, args, context)

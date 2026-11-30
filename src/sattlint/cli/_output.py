@@ -13,7 +13,7 @@ import stat
 import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TextIO
 from uuid import uuid4
 
 from ..utils.terminal_text import sanitize_terminal_text
@@ -52,7 +52,7 @@ def error_payload(error: CliError) -> ErrorPayload:
     }
 
 
-def write_stream(stream: Any, text: str) -> None:
+def write_stream(stream: TextIO, text: str) -> None:
     """Write through a text stream without failing on a legacy code page.
 
     ``PYTHONIOENCODING=ascii`` and legacy Windows consoles raise

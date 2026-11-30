@@ -1,9 +1,9 @@
 # pyright: reportPrivateUsage=false
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
-from sattlint.parser_api import BinOp, FloatLiteral, FuncCall, IntLiteral
+from sattlint.parser_api import BinOp, FloatLiteral, FuncCall, IntLiteral, SLExpression
 
 from ...resolution.scope import ScopeContext
 from ._dataflow_common import (
@@ -16,6 +16,7 @@ from ._dataflow_common import (
     is_scalar_value,
 )
 from ._dataflow_condition_expr import (
+    ComparePair,
     bin_op_parts,
     bool_op_operands,
     bool_op_operator,
@@ -42,7 +43,7 @@ if TYPE_CHECKING:
 class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
     def _report_condition(
         self: DataflowAnalyzer,
-        condition: Any,
+        condition: SLExpression | None,
         context: ScopeContext,
         module_path: list[str],
         state: StateMap,
@@ -72,7 +73,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
 
     def _evaluate_condition(
         self: DataflowAnalyzer,
-        condition: Any,
+        condition: SLExpression | None,
         context: ScopeContext,
         module_path: list[str],
         state: StateMap,
@@ -166,9 +167,9 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
 
     def _comparison_fact(
         self: DataflowAnalyzer,
-        left_expr: Any,
+        left_expr: SLExpression,
         operator: str,
-        right_expr: Any,
+        right_expr: SLExpression,
         context: ScopeContext,
     ) -> ConditionFact | None:
         left_ref = self._resolve_ref(left_expr, context)
@@ -372,8 +373,8 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
 
     def _assume_compare(
         self: DataflowAnalyzer,
-        left_expr: Any,
-        pair: tuple[str, object],
+        left_expr: SLExpression,
+        pair: ComparePair,
         truth: bool,
         state: StateMap,
         context: ScopeContext,

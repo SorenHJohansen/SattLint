@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 from sattlint.parser_api import (
     Assignment,
@@ -21,11 +21,13 @@ from sattlint.parser_api import (
     NotOp,
     Sequence,
     SFCAlternative,
+    SFCBodyItem,
     SFCParallel,
     SFCStep,
     SFCSubsequence,
     SFCTransition,
     SFCTransitionSub,
+    Tail,
     TernaryOp,
     UnaryOp,
     Variable,
@@ -61,7 +63,7 @@ def _record_secure_unconditional_equation_write(
         facts.record_unconditional_equation_write(variable)
 
 
-def _set_current_statement(self: VariablesAnalyzer, obj: Any) -> None:
+def _set_current_statement(self: VariablesAnalyzer, obj: object) -> None:
     try:
         text = " ".join(_format_expr(obj).split())
     except Exception:  # noqa: BLE001 - formatting is best-effort context enrichment
@@ -141,7 +143,7 @@ def _walk_transition_condition(
 
 def _walk_seq_nodes(
     self: VariablesAnalyzer,
-    nodes: list[Any],
+    nodes: list[SFCBodyItem],
     env: dict[str, Variable],
     path: list[str],
     context: ScopeContext,
@@ -198,7 +200,7 @@ def _walk_seq_nodes(
 
 def _walk_stmt_or_expr(  # noqa: PLR0915
     self: VariablesAnalyzer,
-    obj: Any,
+    obj: object,
     context: ScopeContext,
     path: list[str],
     *,
@@ -251,7 +253,7 @@ def _walk_stmt_or_expr(  # noqa: PLR0915
         self._set_current_statement(obj)
         self._handle_function_call(
             obj.call.name,
-            list(obj.call.args),
+            list[Tail](obj.call.args),
             context,
             path,
             is_ui_read=is_ui_read,
@@ -298,7 +300,7 @@ def _walk_stmt_or_expr(  # noqa: PLR0915
     if isinstance(obj, FuncCall):
         self._handle_function_call(
             obj.name,
-            list(obj.args),
+            list[Tail](obj.args),
             context,
             path,
             is_ui_read=is_ui_read,
@@ -312,7 +314,7 @@ def _walk_stmt_or_expr(  # noqa: PLR0915
         return
 
     if isinstance(obj, (list, tuple)):
-        for item in cast(list[Any] | tuple[Any, ...], obj):
+        for item in cast(list[object] | tuple[object, ...], obj):
             self._walk_stmt_or_expr(item, context, path, is_ui_read=is_ui_read)
 
 

@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence as SequenceABC
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from sattlint.parser_api import (
     Assignment,
+    CodeItem,
     FrameModule,
     FuncCallStmt,
     IfStmt,
@@ -17,6 +18,7 @@ from sattlint.parser_api import (
     ProcedureCall,
     Sequence,
     SFCAlternative,
+    SFCBodyItem,
     SFCFork,
     SFCParallel,
     SFCStep,
@@ -24,6 +26,7 @@ from sattlint.parser_api import (
     SFCTransition,
     SFCTransitionSub,
     SingleModule,
+    SLExpression,
     VarRef,
     VarTail,
     walk,
@@ -33,6 +36,7 @@ from ...core.call_signatures import resolve_call_signature
 from ...resolution.common import resolve_moduletype_def_strict
 from ...resolution.scope import ScopeContext
 from ...utils.casefolding import identifier_key
+from ..framework import Issue
 from ._dataflow_common import PendingWrite, StateMap
 from ._dataflow_scope_support import DataflowScopeSupportMixin
 
@@ -78,7 +82,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin, Protocol):
         )
         self._final_root_state = self._walk_modules(self.bp.submodules or [], root_context, root_path, root_state)
 
-    def run(self: DataflowAnalyzer) -> list[Any]:
+    def run(self: DataflowAnalyzer) -> list[Issue]:
         self._walk_root_scope()
 
         for moduletype in self._iter_root_typedefs():
@@ -278,7 +282,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin, Protocol):
 
     def _walk_sequence_nodes(  # noqa: PLR0915
         self: DataflowAnalyzer,
-        nodes: list[Any],
+        nodes: list[SFCBodyItem],
         context: ScopeContext,
         module_path: list[str],
         state: StateMap,
@@ -288,7 +292,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin, Protocol):
         pending_guard_state: StateMap | None,
     ) -> StateMap:
         current_state = state
-        terminated_by: dict[str, Any] | None = None
+        terminated_by: dict[str, str | list[str]] | None = None
         guard_state: StateMap | None = pending_guard_state
 
         for node in nodes:
@@ -497,7 +501,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin, Protocol):
 
     def _analyze_block(
         self: DataflowAnalyzer,
-        statements: SequenceABC[Any],
+        statements: SequenceABC[CodeItem],
         context: ScopeContext,
         module_path: list[str],
         state: StateMap,
@@ -509,7 +513,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin, Protocol):
 
     def _analyze_stmt_or_expr(
         self: DataflowAnalyzer,
-        obj: object,
+        obj: CodeItem | SLExpression,
         context: ScopeContext,
         module_path: list[str],
         state: StateMap,

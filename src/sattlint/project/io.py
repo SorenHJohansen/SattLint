@@ -10,7 +10,7 @@ from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 import tomli_w
 
@@ -310,7 +310,7 @@ def save_project(path: Path, data: ProjectDict) -> None:
     """Write a ProjectDict to a .slproj TOML file."""
     path = path.resolve()
 
-    serializable: dict[str, Any] = {}
+    serializable: dict[str, object] = {}
     for key, value in cast(ConfigObjectMap, data).items():
         serializable[key] = _normalize(value)
 

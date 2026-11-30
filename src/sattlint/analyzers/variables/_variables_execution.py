@@ -8,10 +8,12 @@ import logging
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from sattlint.parser_api import (
     FrameModule,
+    ModuleCode,
+    ModuleDef,
     ModuleTypeDef,
     ModuleTypeInstance,
     SingleModule,
@@ -79,10 +81,10 @@ _UnresolvedLookupExamples = dict[str, tuple[int, str]]
 
 class _ModuleWithParameters(Protocol):
     @property
-    def moduledef(self) -> Any: ...
+    def moduledef(self) -> ModuleDef | None: ...
 
     @property
-    def modulecode(self) -> Any: ...
+    def modulecode(self) -> ModuleCode | None: ...
 
     @property
     def submodules(self) -> list[SingleModule | FrameModule | ModuleTypeInstance] | None: ...

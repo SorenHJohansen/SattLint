@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 from sattlint.parser_api import (
     BinOp,
@@ -16,6 +16,7 @@ from sattlint.parser_api import (
     IntLiteral,
     LitStringTail,
     NotOp,
+    Tail,
     TernaryOp,
     UnaryOp,
     Variable,
@@ -93,7 +94,7 @@ _POSITIONAL_RECORD_COMPONENT_BUILTINS: dict[str, str] = {
 }
 
 
-def _var_name_of(value: Any) -> str | None:
+def _var_name_of(value: object) -> str | None:
     if isinstance(value, VarRef):
         return value.name or None
     return None
@@ -119,7 +120,7 @@ def _repath_context(
 
 def _handle_status_argument(
     self: VariablesAnalyzer,
-    status: Any,
+    status: object,
     context: ScopeContext,
     path: list[str],
     *,
@@ -140,7 +141,7 @@ def _handle_status_argument(
 
 def _walk_extra_call_arguments(
     self: VariablesAnalyzer,
-    args: list[Any],
+    args: list[Tail],
     context: ScopeContext,
     path: list[str],
     *,
@@ -151,7 +152,7 @@ def _walk_extra_call_arguments(
         self._walk_stmt_or_expr(extra, context, path, is_ui_read=is_ui_read)
 
 
-def _literal_component_index(value: Any) -> int | None:
+def _literal_component_index(value: object) -> int | None:
     if isinstance(value, IntLiteral | int) and not isinstance(value, bool):
         return int(value)
     return None
@@ -209,7 +210,7 @@ def _record_component_field_name(
 def _append_record_component_order_issue(
     self: VariablesAnalyzer,
     fn_name: str,
-    args: list[Any],
+    args: list[Tail],
     context: ScopeContext,
     path: list[str],
 ) -> None:
@@ -275,7 +276,7 @@ def _append_record_component_order_issue(
 def _handle_function_call(  # noqa: PLR0915
     self: VariablesAnalyzer,
     fn_name: str | None,
-    args: list[Any],
+    args: list[Tail],
     context: ScopeContext,
     path: list[str],
     *,
@@ -485,7 +486,7 @@ def _handle_function_call(  # noqa: PLR0915
 
 def _walk_output_tail(
     self: VariablesAnalyzer,
-    tail: Any,
+    tail: Tail | None,
     context: ScopeContext,
     path: list[str],
     *,
@@ -512,7 +513,7 @@ def _walk_output_tail(
 
 def _walk_tail(
     self: VariablesAnalyzer,
-    tail: Any,
+    tail: Tail | None,
     context: ScopeContext,
     path: list[str],
     *,

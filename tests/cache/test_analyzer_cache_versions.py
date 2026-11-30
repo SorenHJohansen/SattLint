@@ -53,64 +53,64 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-11-30-typing-mixins",
-        "d71b4401d2e78a649413521f07b64e23aaf072b94d0c637ee583ac65544bf28b",
+        "2026-11-30-parser-unions",
+        "d018ef928dc2188f6b1d20a2a1ff8ec1783316ff306d7b6d8cea97dc8d276457",
     ),
     "comment-code": (
-        "2026-11-30-typing-mixins",
-        "85d643cf90b10c24b59d7f88491b3a935d03c3b6c7518a6ee6c2cb27fd0e2b25",
+        "2026-11-30-parser-unions",
+        "6720ace8676f964e44fd7368ce0422c9d7bb2e3332d3bc1758a0bac384bf849d",
     ),
     "cyclomatic-complexity": (
-        "2026-11-30-typing-mixins",
-        "a6a501ba2a23f5a0f6cd777d44a0e4870f97536ce33fbc794a4c7a1b556441e1",
+        "2026-11-30-parser-unions",
+        "10ce561b8343d52362f896cfc6379c7ec14fcf4b736f49287495cd79e168ea16",
     ),
     "dataflow": (
-        "2026-11-30-typing-mixins",
-        "40a53cd9e040a1ded9a46b042e6aaf351bcab04321570390c17730b38f8a3789",
+        "2026-11-30-parser-unions",
+        "278ec1789e72008f3c0497bb15cbc16cf82a8b00cc3f89c073603a1d130b03fe",
     ),
     "datatype-fields": (
-        "2026-11-30-typing-mixins",
-        "70362e48061308c5632715cafe3f71c98ae2f61a41e4545e43cf91cc662e00ff",
+        "2026-11-30-parser-unions",
+        "06bd623f1d9c2bc22d87d82194d16545a91cf87c22eb27ce82a68b85527961b8",
     ),
     "icf": (
-        "2026-11-30-icf-scope-and-path-cache",
-        "3c705b402880234a64f97dc78f1ec970d97eecaf710b9186c50102214d9b7ddb",
+        "2026-11-30-parser-unions",
+        "bec2e9e00ac293d7524b913b9eb9f3b897b1b6f5f9be800b6201e9c96f8df3fd",
     ),
     "library-contracts": (
-        "2026-11-29-finding-spans",
-        "8aac8fa3e02eb682ee66694bf48235f40e297bc3be40d71ef34105d37fd3c222",
+        "2026-11-30-parser-unions",
+        "0e5431fb30deac08bd38cdd7cbdd0af1cedc63e32a9678d8d1746f3f237fb065",
     ),
     "module-layout": (
-        "2026-11-30-typing-mixins",
-        "0f6e5c5e1a65ad56209ec15b0b9b1f433c3efc1fcdf2d0bbc6baa01c241ad5f3",
+        "2026-11-30-parser-unions",
+        "a77ffb4a3f02cb9d4217b1844cccfa646e28195d290190138146eb53f4f7d9af",
     ),
     "moduletype-usage": (
-        "2026-11-30-typing-mixins",
-        "690410c784ed65c2b0690617108758aed2be2d1f7e378d6243081d142be7db7a",
+        "2026-11-30-parser-unions",
+        "35a2d78b2991c668d37645d170535baa8357bd0bf85cd301318ab32c0e616f2d",
     ),
     "picture-display-paths": (
-        "2026-11-29-finding-spans",
-        "5988edcf44a7bef01b60ff7b9ff2b7df94eec318812bc808418737368bf1a45d",
+        "2026-11-30-parser-unions",
+        "1e02673fa579513687b2c9de32016f58af08e76474c0628557bf3b9834c98d8d",
     ),
     "same-cycle": (
-        "2026-11-30-typing-mixins",
-        "48189590e3870b75d84471e51fffed333264dd64071ae30e6b7f728f56860262",
+        "2026-11-30-parser-unions",
+        "c73f8d9134e48c1086a78bcadad2b04fea1741c59598ea1b44dce854a327096c",
     ),
     "sfc": (
-        "2026-11-30-typing-mixins",
-        "1cdc84903ce3b141ef73a154306ead9bcbafd3e5da818f88565ac7ac72e0e99c",
+        "2026-11-30-parser-unions",
+        "d0f8d30585ca107cd3709760d484cf9d32d37a3772b3391728a23d50b0509e27",
     ),
     "string-capacity": (
-        "2026-11-30-typing-mixins",
-        "e0840075fa4e0ebb0f93b5c1c86fec12d984a95f498403e7b6f84db8a6559104",
+        "2026-11-30-parser-unions",
+        "3e10344ddd421296a0e1931507b590e147248d32be25c287e9c4e1bb366947a8",
     ),
     "string-style": (
-        "2026-11-30-typing-mixins",
-        "e0840075fa4e0ebb0f93b5c1c86fec12d984a95f498403e7b6f84db8a6559104",
+        "2026-11-30-parser-unions",
+        "3e10344ddd421296a0e1931507b590e147248d32be25c287e9c4e1bb366947a8",
     ),
     "variables": (
-        "2026-11-30-typing-mixins",
-        "be0b0ba480196d4a65d8789704cec54647f55aaa047ccc9f38689c60739e656a",
+        "2026-11-30-parser-unions",
+        "3013f90a4509def6f1b7670ff7c4107248e5d7f27b6c6ae3a90c50f70b9c2e13",
     ),
 }
 

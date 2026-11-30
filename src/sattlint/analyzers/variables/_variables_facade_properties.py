@@ -4,12 +4,13 @@
 
 from __future__ import annotations
 
-from typing import Any, ClassVar, Protocol, cast
+from typing import ClassVar, Protocol, cast
 
 from sattlint.parser_api import Variable
 
 from ...reporting.variables_report import VariableIssue
 from ...resolution import AccessGraph
+from ...resolution.scope import ScopeContext
 from ..shared._validators import ContractMappingValidator, MinMaxValidator, StringMappingValidator
 from ._variables_contracts import TypedefUsageKey
 from ._variables_effect_flow import EffectFlowTracker
@@ -43,7 +44,7 @@ class _VariablesAnalyzerFacadeState(Protocol):
     _effect_flow_display_names: dict[tuple[str, ...], str]
     _analysis_warnings: list[str]
     _issues: list[VariableIssue]
-    _contexts_by_module_path: dict[tuple[str, ...], Any]
+    _contexts_by_module_path: dict[tuple[str, ...], ScopeContext]
 
 
 class VariablesAnalyzerFacadePropertiesMixin:
@@ -137,7 +138,7 @@ class VariablesAnalyzerFacadePropertiesMixin:
         }
 
     @property
-    def contexts_by_module_path(self) -> dict[tuple[str, ...], Any]:
+    def contexts_by_module_path(self) -> dict[tuple[str, ...], ScopeContext]:
         return self._state()._contexts_by_module_path
 
     @property

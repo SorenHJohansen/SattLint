@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, ClassVar, Literal
+from typing import ClassVar, Literal
 
 from sattlint.parser_api import ScalarDatatype, SourceSpan, Variable
 
@@ -274,7 +274,7 @@ class VariableIssueBase:
         return None
 
     @property
-    def data(self) -> Mapping[str, Any] | None:
+    def data(self) -> Mapping[str, object] | None:
         """Variable issues carry typed fields instead of a generic mapping."""
         return None
 

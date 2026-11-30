@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Protocol
 
 from lark import Lark
 from lark.exceptions import UnexpectedInput, VisitError
@@ -26,7 +26,7 @@ from ..graphics.graphics_context_helpers import (
     picture_display_path_warnings,
     resolve_graphics_companion_path,
 )
-from ..graphics.picture_display_paths import correlate_picture_display_records
+from ..graphics.picture_display_paths import PictureDisplayOccurrence, correlate_picture_display_records
 from ..graphics.validation import GraphicsValidationResult, validate_graphics_file
 from ..validation.policy import validate_basepicture_strict
 from ..validation.shared import (
@@ -47,6 +47,19 @@ class SyntaxValidationResult:
     column: int | None = None
     warnings: tuple[str, ...] = ()
     warning_notices: tuple[ValidationNotice, ...] = ()
+
+
+class _ParseErrorDetails(Protocol):
+    """The part of a described parse failure this module reports."""
+
+    @property
+    def message(self) -> str: ...
+
+    @property
+    def line(self) -> int | None: ...
+
+    @property
+    def column(self) -> int | None: ...
 
 
 class CodeMode(Enum):
@@ -170,11 +183,13 @@ def validate_single_file_syntax(
     source_text_for_parse_fn: Callable[..., str] = source_text_for_parse,
     parser_core_parse_source_text_fn: Callable[..., BasePicture] = parser_core_parse_source_text,
     validate_transformed_basepicture_fn: Callable[[BasePicture], None] = validate_basepicture_strict,
-    describe_parse_error_fn: Callable[[UnexpectedInput, str], Any] = describe_parse_error,
+    describe_parse_error_fn: Callable[[UnexpectedInput, str], _ParseErrorDetails] = describe_parse_error,
     validate_graphics_file_fn: Callable[[Path], GraphicsValidationResult] = validate_graphics_file,
     graphics_source_context_path_fn: Callable[[Path], Path | None] = graphics_source_context_path,
     load_picture_display_source_context_fn: Callable[[Path], BasePicture | None] = load_picture_display_source_context,
-    correlate_picture_display_records_fn: Callable[..., Any] = correlate_picture_display_records,
+    correlate_picture_display_records_fn: Callable[..., tuple[PictureDisplayOccurrence, ...]] = (
+        correlate_picture_display_records
+    ),
     picture_display_path_warnings_fn: Callable[..., tuple[ValidationNotice, ...]] = picture_display_path_warnings,
     resolve_graphics_companion_path_fn: Callable[..., Path | None] = resolve_graphics_companion_path,
     extract_error_position_fn: Callable[[Exception], tuple[int | None, int | None]] = extract_error_position,

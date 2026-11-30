@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Sequence
 
 from sattlint.parser_api import (
     SFCAlternative,
+    SFCBodyItem,
     SFCParallel,
     SFCStep,
     SFCSubsequence,
@@ -30,7 +30,7 @@ from ._reset_path_state import (
 
 
 def collect_seq_block_paths(
-    nodes: list[Any],
+    nodes: Sequence[SFCBodyItem],
     env: dict[str, Variable],
     reset_ref_cf: str,
     reset_old_vars_cf: set[str],
@@ -190,7 +190,7 @@ def _handle_seq_parallel(
 
 
 def collect_seq_node_paths(
-    node: Any,
+    node: object,
     env: dict[str, Variable],
     reset_ref_cf: str,
     reset_old_vars_cf: set[str],

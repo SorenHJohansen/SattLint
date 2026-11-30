@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Sequence
 
-from sattlint.parser_api import Variable, VarRef
+from sattlint.parser_api import SLExpression, Variable, VarRef
 
 from ...core.call_signatures import resolve_call_signature
 from ...utils.casefolding import identifier_key
-from ._reset_path_state import WriteKey, WriteMap
+from ._reset_path_state import PathState, WriteKey, WriteMap
 
 
 def _path_covers_write(reset_writes: WriteMap, key: WriteKey) -> bool:
@@ -24,16 +24,16 @@ def _path_covers_write(reset_writes: WriteMap, key: WriteKey) -> bool:
     )
 
 
-def _record_mode_write(target: Any, env: dict[str, Variable], state: Any) -> None:
+def _record_mode_write(target: VarRef, env: dict[str, Variable], state: PathState) -> None:
     bucket = state.reset_writes if state.reset_state == "reset" else state.run_writes
     _record_write(target, env, bucket)
 
 
 def _record_mode_function_call_writes(
     fn_name: str,
-    args: list[Any],
+    args: Sequence[SLExpression],
     env: dict[str, Variable],
-    state: Any,
+    state: PathState,
 ) -> None:
     bucket = state.reset_writes if state.reset_state == "reset" else state.run_writes
     _record_function_call_writes(fn_name, args, env, bucket)
@@ -48,7 +48,7 @@ def _split_var_ref(full_ref: str) -> tuple[str, str]:
     return base, field_path
 
 
-def _record_write(target: Any, env: dict[str, Variable], out: WriteMap) -> None:
+def _record_write(target: object, env: dict[str, Variable], out: WriteMap) -> None:
     if not isinstance(target, VarRef):
         return
     full_ref = target.name
@@ -66,7 +66,7 @@ def _record_write(target: Any, env: dict[str, Variable], out: WriteMap) -> None:
 
 def _record_function_call_writes(
     fn_name: str,
-    args: list[Any],
+    args: Sequence[object],
     env: dict[str, Variable],
     out: WriteMap,
 ) -> None:

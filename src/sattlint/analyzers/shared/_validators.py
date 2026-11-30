@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, ClassVar, cast
+from typing import ClassVar, cast
 
 from sattlint.parser_api import (
     ParameterMapping,
@@ -120,7 +120,7 @@ class MinMaxValidator:
     _MIN_NAME_TOKENS: ClassVar[set[str]] = {"min", "minimum"}
     _MAX_NAME_TOKENS: ClassVar[set[str]] = {"max", "maximum"}
 
-    def _mapping_name_text(self, value: Any) -> str | None:
+    def _mapping_name_text(self, value: object) -> str | None:
         if isinstance(value, VarRef):
             return value.name or None
         if isinstance(value, Variable):

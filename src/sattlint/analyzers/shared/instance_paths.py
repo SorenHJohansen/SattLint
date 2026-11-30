@@ -15,17 +15,26 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import fields, is_dataclass, replace
-from typing import Any, cast
 
-from sattlint.parser_api import BasePicture, ModuleTypeDef, ModuleTypeInstance
+from sattlint.parser_api import (
+    BasePicture,
+    FrameModule,
+    ModuleTypeDef,
+    ModuleTypeInstance,
+    SingleModule,
+)
 
 from ...models.project_graph import ProjectGraph
 from ...utils.casefolding import identifier_key
+from .ast_node_helpers import is_object_mapping, is_object_sequence
 from .target_origin import build_target_origin_filter_for_basepicture
 
 _TYPEDEF_PREFIX = "TypeDef:"
 _TYPEDEF_PREFIX_LENGTH = len(_TYPEDEF_PREFIX)
 _TYPEDEF_TOKEN_RE = re.compile(r"TypeDef:([A-Za-z_][A-Za-z0-9_]*)", re.IGNORECASE)
+
+#: The module kinds a tree walk can descend into.
+type ModuleTree = SingleModule | FrameModule | ModuleTypeInstance
 
 
 def is_typedef_segment(segment: str) -> bool:
@@ -42,7 +51,7 @@ def _typedef_name(segment: str) -> str:
 
 
 def _walk_modules(
-    modules: Iterable[Any],
+    modules: Iterable[ModuleTree],
     path: list[str],
     out: dict[str, list[list[str]]],
 ) -> None:
@@ -57,7 +66,7 @@ def _walk_modules(
 
 
 def _walk_moduletype_defs(
-    moduletype_defs: Iterable[Any],
+    moduletype_defs: Iterable[ModuleTypeDef],
     path: list[str],
     out: dict[str, list[list[str]]],
 ) -> None:
@@ -82,7 +91,7 @@ def collect_instance_paths(
     _walk_modules(getattr(base_picture, "submodules", None) or (), [root_name], out)
     _walk_moduletype_defs(getattr(base_picture, "moduletype_defs", None) or (), [root_name], out)
     if graph is not None:
-        for bp in cast(dict[str, BasePicture], getattr(graph, "ast_by_name", {})).values():
+        for bp in getattr(graph, "ast_by_name", {}).values():
             if bp is base_picture:
                 continue
             bp_name = bp.header.name
@@ -212,7 +221,7 @@ def scoped_analysis_basepicture(
             included[identifier_key(moduletype.name)] = moduletype
             queue.append(moduletype)
 
-    def visit_modules(modules: Iterable[Any]) -> None:
+    def visit_modules(modules: Iterable[ModuleTree]) -> None:
         for module in modules or ():
             if isinstance(module, ModuleTypeInstance):
                 name = identifier_key(getattr(module, "moduletype_name", "") or "")
@@ -251,20 +260,18 @@ def rewrite_typedef_paths[RecordT](
     rewritten_records: list[RecordT] = []
     for record in records:
         module_path = getattr(record, "module_path", None)
-        if not isinstance(module_path, list | tuple):
+        if not is_object_sequence(module_path):
             rewritten_records.append(record)
             continue
-        path_segments = cast(list[object] | tuple[object, ...], module_path)
-        if not any(isinstance(segment, str) and is_typedef_segment(segment) for segment in path_segments):
+        if not any(isinstance(segment, str) and is_typedef_segment(segment) for segment in module_path):
             rewritten_records.append(record)
             continue
         if index is None:
             index = collect_instance_paths(base_picture)
-        rewritten = _rewrite_typedef_record(record, path_segments, index)
+        rewritten = _rewrite_typedef_record(record, module_path, index)
         rewritten_path = getattr(rewritten, "module_path", None)
-        if isinstance(rewritten_path, list | tuple) and any(
-            isinstance(segment, str) and is_typedef_segment(segment)
-            for segment in cast(list[object] | tuple[object, ...], rewritten_path)
+        if is_object_sequence(rewritten_path) and any(
+            isinstance(segment, str) and is_typedef_segment(segment) for segment in rewritten_path
         ):
             continue
         rewritten_records.append(rewritten)
@@ -283,7 +290,7 @@ def _rewrite_typedef_record[RecordT](
         return record
 
     rewritten_path = _rewrite_typedef_path(list(module_path), index)
-    updates: dict[str, Any] = {
+    updates: dict[str, object] = {
         "module_path": tuple(rewritten_path) if isinstance(module_path, tuple) else rewritten_path,
     }
     field_names = {field_info.name for field_info in fields(record)}
@@ -297,9 +304,8 @@ def _rewrite_typedef_record[RecordT](
 
     if "data" in field_names:
         data = getattr(record, "data", None)
-        if isinstance(data, dict):
-            data_mapping = cast(dict[str, Any], data)
-            updates["data"] = {key: _replace_typedef_tokens(value, index) for key, value in data_mapping.items()}
+        if is_object_mapping(data):
+            updates["data"] = {key: _replace_typedef_tokens(value, index) for key, value in data.items()}
 
     return replace(record, **updates)
 
@@ -334,7 +340,7 @@ def _rewrite_typedef_path(
     return current
 
 
-def _replace_typedef_tokens(value: Any, index: Mapping[str, list[list[str]]]) -> Any:
+def _replace_typedef_tokens(value: object, index: Mapping[str, list[list[str]]]) -> object:
     if isinstance(value, str):
         text = value
         for _ in range(10):
@@ -346,15 +352,12 @@ def _replace_typedef_tokens(value: Any, index: Mapping[str, list[list[str]]]) ->
                 break
             text = rewritten
         return text
-    if isinstance(value, list):
-        sequence = cast(list[object], value)
-        return [_replace_typedef_tokens(item, index) for item in sequence]
-    if isinstance(value, tuple):
-        sequence = cast(tuple[object, ...], value)
-        return tuple(_replace_typedef_tokens(item, index) for item in sequence)
-    if isinstance(value, dict):
-        mapping = cast(dict[str, object], value)
-        return {str(key): _replace_typedef_tokens(item, index) for key, item in mapping.items()}
+    if is_object_sequence(value):
+        if isinstance(value, tuple):
+            return tuple(_replace_typedef_tokens(item, index) for item in value)
+        return [_replace_typedef_tokens(item, index) for item in value]
+    if is_object_mapping(value):
+        return {str(key): _replace_typedef_tokens(item, index) for key, item in value.items()}
     return value
 
 
