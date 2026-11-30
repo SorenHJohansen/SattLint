@@ -19,6 +19,7 @@ from sattlint.runs.finding_keys import finding_acknowledgement_key
 from sattlint.ui import _app_textual_results as results_module
 from sattlint.ui import _app_textual_settings as settings_module
 from sattlint.ui import _app_textual_setup_targets as app_textual_setup_targets_module
+from sattlint.utils.casefolding import identifier_key
 
 
 def _record() -> RunRecord:
@@ -943,9 +944,9 @@ def test_results_tree_marks_a_module_green_when_all_its_findings_are_acknowledge
 
     navigation = results_module._populate_module_navigation(tree, record, acknowledged=frozenset({key}))
 
-    module_key = results_module._module_path_key(("Root", "InlineLager", "L1"))
+    module_key = (identifier_key("Root"), results_module._module_path_key(("Root", "InlineLager", "L1")))
     assert navigation.nodes[module_key].label.style == "bold #1b7f3a"
-    assert navigation.nodes[results_module._module_path_key(("Root",))].label.style == ""
+    assert navigation.nodes[(identifier_key("Root"), results_module._module_path_key(("Root",)))].label.style == ""
 
 
 def test_refresh_results_module_colors_recolors_after_acknowledgement() -> None:
@@ -956,12 +957,55 @@ def test_refresh_results_module_colors_recolors_after_acknowledgement() -> None:
     navigation = results_module._populate_module_navigation(tree, record)
     app_instance = SimpleNamespace(_results_navigation=navigation, _selected_run_record=record)
 
-    module_key = results_module._module_path_key(("Root", "InlineLager", "L1"))
+    module_key = (identifier_key("Root"), results_module._module_path_key(("Root", "InlineLager", "L1")))
     results_module._refresh_results_module_colors(app_instance, frozenset({key}))
     assert navigation.nodes[module_key].label.style == "bold #1b7f3a"
 
     results_module._refresh_results_module_colors(app_instance, frozenset())
     assert navigation.nodes[module_key].label.style == "bold #674600"
+
+
+def test_acknowledgement_colours_do_not_leak_between_targets() -> None:
+    finding = AnalysisFinding(kind="unused", message="m", module_path=("BasePicture",))
+
+    def target(name: str) -> RunTargetRecord:
+        return RunTargetRecord(
+            target_name=name,
+            analyzers=(
+                RunAnalyzerRecord(
+                    key="variables",
+                    name="Variable issues",
+                    status="completed",
+                    findings=(finding,),
+                ),
+            ),
+        )
+
+    record = RunRecord(
+        run_id="r1",
+        started_at="s",
+        finished_at="f",
+        project_tag="",
+        targets=(target("First"), target("Second")),
+    )
+    key = finding_acknowledgement_key(target_name="First", analyzer_key="variables", finding=finding)
+    tree = results_module._new_results_tree()
+
+    navigation = results_module._populate_module_navigation(tree, record)
+
+    path_key = results_module._module_path_key(("BasePicture",))
+    first = navigation.nodes[(identifier_key("First"), path_key)]
+    second = navigation.nodes[(identifier_key("Second"), path_key)]
+    assert first.label.style == "bold #674600"
+    assert second.label.style == "bold #674600"
+
+    results_module._refresh_results_module_colors(
+        SimpleNamespace(_results_navigation=navigation, _selected_run_record=record),
+        frozenset({key}),
+    )
+
+    assert first.label.style == "bold #1b7f3a"
+    assert second.label.style == "bold #674600"
 
 
 def test_toggle_results_acknowledgement_persists_the_new_set(monkeypatch: pytest.MonkeyPatch) -> None:

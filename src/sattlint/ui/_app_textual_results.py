@@ -135,11 +135,17 @@ class _ModuleSelection:
 
 @dataclass(slots=True)
 class _ModuleNavigation:
-    """The module tree nodes and the state needed to recolor them."""
+    """The module tree nodes and the state needed to recolor them.
+
+    Nodes and labels are keyed by the analyzed target and module path, so two
+    targets that both contain a module named ``BasePicture`` keep separate
+    entries. ``finding_paths`` stays path-only because it only marks whether a
+    node that already belongs to a target has a finding under it.
+    """
 
     first_selection: _ModuleSelection | None = None
-    nodes: dict[tuple[str, ...], Any] = field(default_factory=dict)
-    labels: dict[tuple[str, ...], str] = field(default_factory=dict)
+    nodes: dict[tuple[str, tuple[str, ...]], Any] = field(default_factory=dict)
+    labels: dict[tuple[str, tuple[str, ...]], str] = field(default_factory=dict)
     finding_paths: set[tuple[str, ...]] = field(default_factory=set)
 
 
@@ -438,12 +444,13 @@ def _add_module_children(
     children: tuple[RunModuleRecord, ...],
     path: tuple[str, ...],
     target: RunTargetRecord,
+    target_key: str,
     branches: dict[tuple[str, ...], Any],
     finding_paths: set[tuple[str, ...]],
     finding_prefixes: set[tuple[str, ...]],
     aliases: dict[str, tuple[str, ...]],
     navigation: _ModuleNavigation,
-    fully_acknowledged: set[tuple[str, ...]],
+    fully_acknowledged: set[tuple[str, tuple[str, ...]]],
 ) -> None:
     for child in children:
         child_path = (*path, child.name)
@@ -469,16 +476,17 @@ def _add_module_children(
         if len(merged_paths) > 1:
             label = f"{'.'.join(segment[-1] for segment in merged_paths)}{label.removeprefix(final.name)}"
         child_key = _module_path_key(child_path)
+        node_key = (target_key, child_key)
         child_node = parent.add(
             _module_node_label(
                 label,
                 has_findings=child_key in finding_paths,
-                fully_acknowledged=child_key in fully_acknowledged,
+                fully_acknowledged=node_key in fully_acknowledged,
             ),
             data=_ModuleSelection(target, child_path, aliases),
         )
-        navigation.nodes[child_key] = child_node
-        navigation.labels[child_key] = label
+        navigation.nodes[node_key] = child_node
+        navigation.labels[node_key] = label
         for merged_path in merged_paths:
             branches[_module_path_key(merged_path)] = child_node
         _add_module_children(
@@ -486,6 +494,7 @@ def _add_module_children(
             retained_children,
             child_path,
             target,
+            target_key,
             branches,
             finding_paths,
             finding_prefixes,
@@ -534,12 +543,16 @@ def _target_root_name(target: RunTargetRecord) -> str:
     )
 
 
-def _fully_acknowledged_paths(record: RunRecord, acknowledged: frozenset[str]) -> set[tuple[str, ...]]:
-    """Normalized module paths whose displayed findings are all acknowledged."""
-    fully_acknowledged: set[tuple[str, ...]] = set()
+def _fully_acknowledged_paths(
+    record: RunRecord,
+    acknowledged: frozenset[str],
+) -> set[tuple[str, tuple[str, ...]]]:
+    """Target and normalized module path pairs whose displayed findings are all acknowledged."""
+    fully_acknowledged: set[tuple[str, tuple[str, ...]]] = set()
     for target in _results_targets(record):
         if not any(analyzer.findings for analyzer in target.analyzers):
             continue
+        target_key = identifier_key(target.target_name)
         root_name = _target_root_name(target)
         aliases = _module_path_aliases(target, root_name)
         keys_by_path: dict[tuple[str, ...], list[str]] = {}
@@ -568,7 +581,7 @@ def _fully_acknowledged_paths(record: RunRecord, acknowledged: frozenset[str]) -
                         keys_by_path.setdefault(path, []).append(key)
         for path, keys in keys_by_path.items():
             if keys and all(key in acknowledged for key in keys):
-                fully_acknowledged.add(_module_path_key(path))
+                fully_acknowledged.add((target_key, _module_path_key(path)))
     return fully_acknowledged
 
 
@@ -585,6 +598,7 @@ def _populate_module_navigation(
     for target in _results_targets(record):
         if not any(analyzer.findings for analyzer in target.analyzers):
             continue
+        target_key = identifier_key(target.target_name)
         module = target.module
         root_name = _target_root_name(target)
         aliases = _module_path_aliases(target, root_name)
@@ -602,16 +616,17 @@ def _populate_module_navigation(
         navigation.finding_paths |= finding_paths
         finding_prefixes = {path[:length] for path in finding_paths for length in range(1, len(path) + 1)}
         root_key = (identifier_key(root_name),)
+        root_node_key = (target_key, root_key)
         root_node = tree.root.add(
             _module_node_label(
                 root_label,
                 has_findings=root_key in finding_paths,
-                fully_acknowledged=root_key in fully_acknowledged,
+                fully_acknowledged=root_node_key in fully_acknowledged,
             ),
             data=selection,
         )
-        navigation.nodes[root_key] = root_node
-        navigation.labels[root_key] = root_label
+        navigation.nodes[root_node_key] = root_node
+        navigation.labels[root_node_key] = root_label
         branches = {root_key: root_node}
 
         if module is not None:
@@ -620,6 +635,7 @@ def _populate_module_navigation(
                 module.children,
                 selection.path,
                 target,
+                target_key,
                 branches,
                 finding_paths,
                 finding_prefixes,
@@ -641,6 +657,7 @@ def _populate_module_navigation(
                 _fallback_module_children(selection.path, path_children),
                 selection.path,
                 target,
+                target_key,
                 branches,
                 finding_paths,
                 finding_prefixes,
@@ -656,17 +673,18 @@ def _populate_module_navigation(
                     key = _module_path_key(prefix)
                     if key not in branches:
                         parent_key = _module_path_key(prefix[:-1])
+                        node_key = (target_key, key)
                         node = branches[parent_key].add(
                             _module_node_label(
                                 prefix[-1],
                                 has_findings=key in finding_paths,
-                                fully_acknowledged=key in fully_acknowledged,
+                                fully_acknowledged=node_key in fully_acknowledged,
                             ),
                             data=_ModuleSelection(target, prefix, aliases),
                         )
                         branches[key] = node
-                        navigation.nodes[key] = node
-                        navigation.labels[key] = prefix[-1]
+                        navigation.nodes[node_key] = node
+                        navigation.labels[node_key] = prefix[-1]
     _mark_leaf_nodes(tree.root)
     _auto_expand_single_child_chains(tree.root)
     tree.root.expand()
@@ -966,11 +984,12 @@ def _refresh_results_module_colors(self: Any, acknowledged: frozenset[str]) -> N
     if not isinstance(navigation, _ModuleNavigation) or record is None:
         return
     fully_acknowledged = _fully_acknowledged_paths(record, acknowledged)
-    for key, node in navigation.nodes.items():
+    for node_key, node in navigation.nodes.items():
+        _target_key, path_key = node_key
         node.label = _module_node_label(
-            navigation.labels[key],
-            has_findings=key in navigation.finding_paths,
-            fully_acknowledged=key in fully_acknowledged,
+            navigation.labels[node_key],
+            has_findings=path_key in navigation.finding_paths,
+            fully_acknowledged=node_key in fully_acknowledged,
         )
         refresh = getattr(node, "refresh", None)
         if callable(refresh):

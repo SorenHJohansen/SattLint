@@ -211,6 +211,7 @@ def build_run_record(
             for analyzer in target.analyzers
         ),
         output_lines=result.output_lines,
+        output_line_count=len(result.output_lines),
     )
 
 

@@ -89,6 +89,7 @@ def _record(
         project_tag="Demo",
         project_path=project,
         selected_analyzers=("variables",),
+        output_lines=("Demo analyzed",),
         targets=(
             RunTargetRecord(
                 target_name="Demo",
@@ -98,6 +99,8 @@ def _record(
                         key="variables",
                         name="Variable issues",
                         status="completed",
+                        issue_count=len(findings),
+                        duration_ms=12.5,
                         findings=findings,
                     ),
                 ),
@@ -213,12 +216,42 @@ def test_runs_list_and_show_report_stored_runs(
     payload = json.loads(capsys.readouterr().out)
     assert payload["command"] == "runs show"
     assert payload["run"]["run_id"] == record.run_id
+    assert payload["selected_analyzers"] == ["variables"]
+    assert payload["output_line_count"] == 1
     [analyzer] = payload["analyzers"]
     assert analyzer["key"] == "variables"
     assert analyzer["target"] == "Demo"
     assert analyzer["finding_count"] == 1
+    assert analyzer["issue_count"] == 1
+    assert analyzer["duration_ms"] == 12.5
     assert payload["failures"] == []
     assert payload["failure_reason"] == ""
+
+
+def test_runs_list_verify_reports_a_corrupt_record_with_a_valid_sidecar(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    project = _write_project(tmp_path / "project")
+    record = save_run(_record(run_id="", project=_project_scope(project)))
+    (tmp_path / "cache" / "runs" / f"{record.run_id}.json").write_text("not json", encoding="utf-8")
+
+    code = run_cli(["runs", "list", "--project", str(project), "--format", "json"])
+
+    assert code == 0
+    fast = json.loads(capsys.readouterr().out)
+    assert fast["skipped_count"] == 0
+    assert [run["run_id"] for run in fast["runs"]] == [record.run_id]
+
+    code = run_cli(["runs", "list", "--project", str(project), "--verify", "--format", "json"])
+
+    assert code == 0
+    verified = json.loads(capsys.readouterr().out)
+    assert verified["runs"] == []
+    assert verified["skipped_count"] == 1
+    assert verified["skipped"][0]["run_id"] == record.run_id
+    assert verified["skipped"][0]["reason"] == "unreadable"
+    assert verified["skipped"][0]["project_path"] == _project_scope(project)
 
 
 def test_runs_list_scopes_to_the_project(

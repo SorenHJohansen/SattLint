@@ -18,7 +18,11 @@ from ..analyzers.framework import (
     SimpleReport,
     build_analysis_context,
 )
-from ..analyzers.shared.instance_paths import rewrite_typedef_paths, scoped_analysis_basepicture
+from ..analyzers.shared.instance_paths import (
+    is_typedef_segment,
+    rewrite_typedef_paths,
+    scoped_analysis_basepicture,
+)
 from ..cache import AnalysisReportCache, CacheManifest
 from ..config.types import ConfigDict
 from ..core import profiling as profiling_module
@@ -492,6 +496,7 @@ def execute_target(
     analysis_bp = scoped_analysis_basepicture(
         project_bp,
         analyzed_target_is_library=is_library,
+        graph=graph,
     )
     context = build_analysis_context(
         analysis_bp,
@@ -510,7 +515,7 @@ def execute_target(
         if execution.report_cache is None
         else cast(
             AnalysisReportCache,
-            _PresentedReportCache(execution.report_cache, project_bp),
+            _PresentedReportCache(execution.report_cache, analysis_bp),
         )
     )
     run = analyzer_workers.AnalyzerRun(
@@ -606,14 +611,11 @@ class CachedTargetProbe:
     load_duration_ms: float
 
 
-#: A report saved before the presented form was stored still names a module type
-#: by its synthetic definition path. Reproducing that finding needs the target's
-#: module tree, which a cache hit cannot rebuild without loading the graph, so
-#: such an entry takes the full path once and is then stored in its presented
-#: form. The marker mirrors the rewrite in ``analyzers.shared.instance_paths``.
-_TYPEDEF_PATH_PREFIX = "TypeDef:"
-
-
+# A report saved before the presented form was stored still names a module type
+# by its synthetic definition path. Reproducing that finding needs the target's
+# module tree, which a cache hit cannot rebuild without loading the graph, so
+# such an entry takes the full path once and is then stored in its presented
+# form. The marker mirrors the rewrite in ``analyzers.shared.instance_paths``.
 def _report_needs_instance_path_rewrite(report: object) -> bool:
     """Whether a cached report names a definition path a load would rewrite."""
     for attribute in ("issues", "hits"):
@@ -625,7 +627,7 @@ def _report_needs_instance_path_rewrite(report: object) -> bool:
             if not isinstance(module_path, list | tuple):
                 continue
             if any(
-                isinstance(segment, str) and segment.startswith(_TYPEDEF_PATH_PREFIX)
+                isinstance(segment, str) and is_typedef_segment(segment)
                 for segment in cast(list[object] | tuple[object, ...], module_path)
             ):
                 return True

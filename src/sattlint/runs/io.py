@@ -93,9 +93,20 @@ def _join_truncation_notes(existing: str | None, notes: list[str]) -> str | None
     return "; ".join(parts) if parts else None
 
 
+def _serialized_text(payload: object) -> str:
+    """Serialize *payload* exactly as the run store writes it.
+
+    The writer and the size check share this function so the cap counts bytes,
+    not characters. ``ensure_ascii`` keeps the text ASCII, and the writer emits
+    ``\\n`` without translation, so the encoded length is the on-disk size on
+    every platform.
+    """
+    return json.dumps(payload, ensure_ascii=True, indent=2, sort_keys=True)
+
+
 def _serialized_size(record: RunRecord) -> int:
-    """The exact size of the JSON record as it is written to disk."""
-    return len(json.dumps(record.to_dict(), ensure_ascii=True, indent=2, sort_keys=True))
+    """The exact size in bytes of the JSON record as it is written to disk."""
+    return len(_serialized_text(record.to_dict()).encode("utf-8"))
 
 
 def _count_findings(record: RunRecord) -> int:
@@ -226,9 +237,9 @@ def prune_runs(runs_dir: Path | None, *, limit: int) -> int:
 
     A negative limit disables pruning; zero keeps no runs. A record this build
     cannot load is left in place for ``runs prune`` to report, so a downgrade
-    cannot silently delete newer history. Summary sidecars whose run record is
-    gone are collected too, and legacy acknowledgement sidecars from the removed
-    per-run feature are deleted, so an upgrade leaves no unreachable state.
+    cannot silently delete newer history. Summary and acknowledgement sidecars
+    whose run record is gone are collected too, so an upgrade leaves no
+    unreachable state.
     """
     resolved_runs_dir = get_runs_dir() if runs_dir is None else runs_dir
     removed = _prune_runs_beyond_limit(resolved_runs_dir, limit=limit)
@@ -445,16 +456,17 @@ def list_runs(*, runs_dir: Path | None = None) -> tuple[RunSummary, ...]:
     return scan_runs(runs_dir=runs_dir).summaries
 
 
-def scan_runs(*, runs_dir: Path | None = None) -> RunScan:
+def scan_runs(*, runs_dir: Path | None = None, verify: bool = False) -> RunScan:
     """List readable runs and the run files this build cannot load.
 
     A current-schema summary sidecar is written atomically beside a record
     that saved successfully, so a valid sidecar is the listing source; parsing
     every multi-megabyte record just to list its run made the store's read cost
     proportional to all stored finding text. A record with no sidecar, or one
-    written by another build, is parsed and classified as before. Skipped files
-    stay on disk until ``prune_unreadable_runs`` removes them, so a user can
-    inspect them first.
+    written by another build, is parsed and classified as before. With
+    *verify*, every record is parsed so a damaged record is reported even when a
+    valid sidecar still describes it. Skipped files stay on disk until
+    ``prune_unreadable_runs`` removes them, so a user can inspect them first.
     """
     resolved_runs_dir = get_runs_dir() if runs_dir is None else runs_dir
     if not resolved_runs_dir.exists():
@@ -464,17 +476,27 @@ def scan_runs(*, runs_dir: Path | None = None) -> RunScan:
     skipped: list[SkippedRun] = []
     for path in sorted(resolved_runs_dir.glob(f"*{_RUN_JSON_SUFFIX}"), key=lambda p: p.name, reverse=True):
         run_id = path.name[: -len(_RUN_JSON_SUFFIX)]
-        summary = _read_summary_sidecar(resolved_runs_dir, run_id)
+        summary = None if verify else _read_summary_sidecar(resolved_runs_dir, run_id)
         if summary is not None:
             summaries.append(summary)
             continue
         record = _read_run_file(path, run_id)
         if isinstance(record, RunRecord):
             summaries.append(RunSummary.from_record(record))
-        elif record is None:
-            skipped.append(SkippedRun(run_id, "unreadable", "the run record could not be read"))
-        else:
-            skipped.append(record)
+            continue
+        # A verified listing ignores the sidecar for readability, but it can
+        # still place a damaged record in a project scope.
+        if verify and (record is None or not record.project_path):
+            sidecar = _read_summary_sidecar(resolved_runs_dir, run_id)
+            if sidecar is not None:
+                record = (
+                    SkippedRun(run_id, "unreadable", "the run record could not be read")
+                    if record is None
+                    else replace(record, project_path=sidecar.project_path)
+                )
+        skipped.append(
+            record if record is not None else SkippedRun(run_id, "unreadable", "the run record could not be read")
+        )
     return RunScan(summaries=tuple(summaries), skipped=tuple(skipped))
 
 
@@ -515,9 +537,12 @@ def _read_summary_sidecar(runs_dir: Path, run_id: str) -> RunSummary | None:
     A sidecar from another schema version is ignored, so the caller falls back
     to the run record. A sidecar written before the version and collapsed-count
     fields existed is still a summary of this project's run: it is accepted when
-    it carries the identity and count fields, and its raw count stands in for
-    the collapsed count. Re-parsing every multi-megabyte record to recover the
-    exact collapsed count made listing proportional to all stored finding text.
+    it carries the identity, project path, and count fields, and its raw count
+    stands in for the collapsed count. The project path is required because a
+    versionless sidecar may predate project scoping, and accepting one without a
+    path would hide a scoped run that the record can attribute. Re-parsing every
+    multi-megabyte record to recover the exact collapsed count made listing
+    proportional to all stored finding text.
     """
     path = _summary_path(runs_dir, run_id)
     if not path.exists():
@@ -533,7 +558,7 @@ def _read_summary_sidecar(runs_dir: Path, run_id: str) -> RunSummary | None:
     version = payload_map.get("schema_version")
     if version is not None and version != RUN_RECORD_SCHEMA_VERSION:
         return None
-    if not {"run_id", "started_at"} <= payload_map.keys():
+    if not {"run_id", "started_at", "project_path"} <= payload_map.keys():
         return None
     if "occurrences" not in payload_map and "issue_count" not in payload_map:
         return None
@@ -553,8 +578,11 @@ def _atomic_write_json(path: Path, payload: object) -> None:
     temp_path = path.with_name(f"{path.name}.{os.getpid()}.{uuid4().hex}.tmp")
     try:
         fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, ensure_ascii=True, indent=2, sort_keys=True)
+        # A fixed newline keeps the written size equal to the bytes the record
+        # cap measures, including on Windows where text mode would otherwise
+        # translate every newline to CRLF and grow the file past the cap.
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(_serialized_text(payload))
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temp_path, path)

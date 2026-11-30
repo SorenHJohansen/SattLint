@@ -14,10 +14,14 @@ from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from sattline_parser.models.ast_model import BasePicture, ModuleHeader, ModuleTypeDef, ModuleTypeInstance
 
+from sattlint.analyzers.framework import Issue
+from sattlint.analyzers.shared.instance_paths import scoped_analysis_basepicture
 from sattlint.application import checks as checks_application
 from sattlint.application import checks_execution
 from sattlint.cache import (
@@ -633,3 +637,84 @@ def test_an_ambiguous_stem_keeps_the_same_library_flag(
     cold_flags = {target.target_name: target.is_library for target in cold.targets if not target.is_pseudo}
     warm_flags = {target.target_name: target.is_library for target in warm.targets if not target.is_pseudo}
     assert warm_flags == cold_flags
+
+
+class _RecordingReportCache:
+    """Minimal report cache that keeps the last saved report."""
+
+    def __init__(self) -> None:
+        self.report: object | None = None
+
+    def load(self, key: str) -> object | None:
+        del key
+        return None
+
+    def validate(self, payload: object, *, fast: bool = False) -> bool:
+        del payload, fast
+        return True
+
+    def save(
+        self,
+        key: str,
+        *,
+        report: object,
+        files: Sequence[Path],
+        presented: bool = False,
+        snapshot: object | None = None,
+    ) -> bool:
+        del key, files, presented, snapshot
+        self.report = report
+        return True
+
+
+def _module_header(name: str) -> ModuleHeader:
+    return ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0))
+
+
+def test_the_presented_cache_stores_the_scoped_instance_path() -> None:
+    worker = ModuleTypeDef(
+        name="Worker",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Root.s",
+        origin_lib="RootLib",
+    )
+    bp = BasePicture(
+        header=_module_header("Root"),
+        origin_file="Root.s",
+        origin_lib="RootLib",
+        moduletype_defs=[worker],
+        submodules=[
+            ModuleTypeInstance(
+                header=_module_header("WorkerInst"),
+                moduletype_name="Worker",
+                parametermappings=[],
+            )
+        ],
+    )
+    report = SimpleNamespace(
+        issues=[Issue(kind="unused", message="m", module_path=["Root", "TypeDef:Worker"])],
+        hits=[],
+    )
+    inner = _RecordingReportCache()
+    adapter = checks_execution._PresentedReportCache(
+        cast(AnalysisReportCache, inner),
+        scoped_analysis_basepicture(bp),
+    )
+
+    assert adapter.save("key", report=report, files=(), presented=True) is True
+
+    stored = cast(Any, inner.report)
+    assert stored.issues[0].module_path == ["Root", "WorkerInst"]
+
+
+def test_a_report_needing_a_rewrite_is_detected_in_any_case() -> None:
+    report = SimpleNamespace(
+        issues=[Issue(kind="unused", message="m", module_path=["ROOT", "TYPEDEF:WORKER"])],
+        hits=[],
+    )
+
+    assert checks_execution._report_needs_instance_path_rewrite(report) is True

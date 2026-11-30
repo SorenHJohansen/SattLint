@@ -59,7 +59,8 @@ changed.
 The analysis report cache stores one analyzer report per target and analyzer.
 
 - The key combines the project cache key, the analyzer key, the analyzer's
-  version marker, and the effective analyzer settings.
+  version marker, the analysis-scope generation, and the effective analyzer
+  settings.
 - The whole `[analysis]` mapping is fingerprinted as analyzer settings. The
   byte limits and the ICF file limit (`source_byte_limit`, `icf_byte_limit`,
   `project_byte_limit`, `icf_project_byte_limit`, and `icf_file_limit`) are
@@ -185,17 +186,18 @@ Run history is stored beside the cache:
 
 Each run has:
 
-- `<run-id>.json`: the run record, holding only what the Results view renders —
-  run identity, status, targets, analyzers, findings and their details, and the
-  failure detail for an incomplete run;
+- `<run-id>.json`: the run record, holding what the Results view renders plus
+  the small fields `runs show` reports: run identity, status, targets,
+  analyzers, findings and their details, failure detail, selected analyzer
+  keys, per-analyzer counts and durations, and the output line count;
 - `<run-id>.summary`: a small sidecar that lets the results view list runs
   without loading every finding;
 - `<run-id>.acknowledged`: the finding keys acknowledged for that run, when any
   exist.
 
-Session output, module trees, selected analyzer keys, and stage timings stay in
-the live run and are not persisted. The Results view rebuilds the module tree
-from each finding's module path.
+Session output text, module trees, and stage timings stay in the live run and
+are not persisted. The Results view rebuilds the module tree from each finding's
+module path.
 
 `sattlint runs list` lists stored runs with their status and counts from the
 summary sidecars, and `sattlint runs show` shows one run's analyzers and failure
@@ -215,12 +217,10 @@ A run record contains:
 - the project tag and project path;
 - the run status and any recorded failure;
 - selected analyzers;
-- target records and their analyzer records;
-- project-level analyzer records;
-- findings;
-- the module tree snapshot;
-- session output lines;
-- load and analyzer timings;
+- target records and their analyzer records, including findings;
+- project-level analyzer records, including findings;
+- per-analyzer issue counts and durations;
+- the session output line count;
 - cancellation state.
 
 The record has its own schema version, independent of the analysis pipeline.
@@ -238,10 +238,11 @@ version the record declares and the version this build reads. `runs list`
 reports every skipped record, and `runs prune` removes corrupt ones. A record
 from another schema version stays in place unless `--force` is passed.
 
-A summary sidecar is used only when it declares this build's schema version. A
-missing or foreign version is ignored and the full record decides what happens,
-so a sidecar from another build cannot hide a record that this build must
-report as skipped.
+A summary sidecar is used only when it declares this build's schema version, or
+when it predates the version field and carries the identity, project path, and
+count fields. A sidecar with a different version, or a versionless one without a
+project path, is ignored and the full record decides what happens, so a sidecar
+from another build cannot hide a record that this build must report as skipped.
 
 ### Run status and failures
 
@@ -278,8 +279,8 @@ refused the same way.
 
 A stored record holds only display data, so findings are the one part that can
 become large. The serialized record is capped at 8 MiB. When the full finding
-set does not fit, findings are dropped progressively — target analyzers first
-and project analyzers after, from the end of each analyzer's finding tuple —
+set does not fit, findings are dropped progressively: target analyzers first
+and project analyzers after, from the end of each analyzer's finding tuple,
 until the record fits or no findings remain. The truncation note states how many
 findings were stored versus reported.
 
@@ -330,11 +331,12 @@ A run file with no usable summary sidecar is read to decide whether it is
 readable. A corrupt or unreadable record is reported by `sattlint runs list`,
 which counts the records it could not read and names their run IDs. A record
 with a valid sidecar is listed from that sidecar and fails only when it is
-opened, so a damaged record never makes listing parse every other record. When
-a newer record cannot be read, `findings --run latest` fails with exit code `2`
-instead of silently resolving to an older record. Listing runs never writes to
-the run store. A failed save leaves the previous record intact because writes
-are atomic.
+opened, so a damaged record never makes listing parse every other record. Pass
+`--verify` to parse every record and report a damaged one even when its sidecar
+is still valid. When a newer record cannot be read, `findings --run latest`
+fails with exit code `2` instead of silently resolving to an older record.
+Listing runs never writes to the run store. A failed save leaves the previous
+record intact because writes are atomic.
 
 `sattlint runs prune` removes corrupt and unreadable records and their sidecars
 and reports how many it removed. Records skipped because of an unknown schema

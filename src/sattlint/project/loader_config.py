@@ -58,10 +58,9 @@ def _coerce_optional_path_config_value(value: object, *, key: str) -> Path | Non
     """Coerce a path key where a blank value means "not configured".
 
     A blank root is not the current directory. The parser would otherwise
-    search the process working directory before the configured libraries, and
-    the project containment check never sees that path. A leading ``~`` is
-    expanded, matching target discovery and cache resolution, so the binding
-    and the listed targets name the same root.
+    search the process working directory before the configured libraries. A
+    leading ``~`` is expanded, matching target discovery and cache resolution,
+    so the binding and the listed targets name the same root.
     """
     if value is None:
         return None

@@ -544,6 +544,7 @@ smaller than the analyzer reported.
 | --- | --- |
 | `--project PATH` | Project file or directory that scopes the listing. |
 | `--limit N` | Show at most N runs. |
+| `--verify` | Parse every record instead of trusting its summary sidecar. |
 | `--format {json,text}` | Output format; default `text`. |
 | `--output PATH` | Write output to a file instead of stdout. |
 | `--quiet` | Suppress progress and diagnostics on stderr. |
@@ -551,9 +552,13 @@ smaller than the analyzer reported.
 - With `--project`, only runs recorded for that project are listed.
 - Without it, discovery walks up from the current directory. When no project is
   found, every stored run is listed.
-- Records this build cannot read are counted and named after the table, with
-  the reason and the project path when the store can attribute one. They are
-  never silently dropped.
+- Listing trusts a record's summary sidecar, so a damaged record is not parsed
+  on the fast path. `--verify` parses every record and reports the damaged ones
+  with the reason and the project path when the store can attribute one. They
+  are never silently dropped from a verified listing.
+- Summary sidecars are written beside a record that saved successfully, so a
+  valid sidecar is the listing source. Records this build cannot read that have
+  no usable sidecar are counted and named after the table.
 - The JSON document carries `project`, `runs`, `skipped`, and `skipped_count`.
   Each run carries `run_id`, `started_at`, `finished_at`, `project_tag`,
   `project_path`, `target_count`, `analyzer_count`, `finding_count`,
@@ -586,9 +591,11 @@ analyzers, one line per analyzer result, and every recorded failure.
 `findings` uses. The JSON document adds `cancelled`, `selected_analyzers`,
 `truncated`, `truncation_note`, `failure_message`, `failure_reason`,
 `analyzers`, `failures`, and `output_line_count`. An analyzer entry names its
-target, key, name, status, finding count, duration, summary, and skip reason. A
-failure entry carries `kind`, the `target` and `analyzer` it belongs to, a
-message, and the file, line, and column when known.
+target, key, name, status, finding count, issue count, duration, summary, and
+skip reason. `issue_count` is the count the analyzer reported before findings
+were truncated; `finding_count` is what the stored record contains. A failure
+entry carries `kind`, the `target` and `analyzer` it belongs to, a message, and
+the file, line, and column when known.
 
 ```bash
 sattlint runs show latest --project app.slproj

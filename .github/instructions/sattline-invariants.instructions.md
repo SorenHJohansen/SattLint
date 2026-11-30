@@ -13,6 +13,7 @@ applyTo: ["src/**", "tests/**"]
 - Keyword-prefixed identifiers such as `NOTOG217Active` or `IFState` are valid because keywords tokenize only as standalone words.
 - `SEQFORK` accepts multiple comma-separated targets.
 - `.s` and `.l` are draft-mode files; `.x` and `.z` are official or frozen files.
+- A module type is always instantiated in the program or library that declares it, but it may have no invocation anywhere else. A target-owned type therefore always resolves to an instance in the analyzed picture; a remaining `TypeDef:` path is dependency code outside the analyzed scope and is dropped.
 
 ## Validation Rules To Preserve
 

@@ -60,6 +60,16 @@
 - `docs/README.md` (canonical user and architecture documentation index)
 - `.github/instructions/*.md`
 
+## SattLine Semantics
+
+- A module type is always instantiated in the program or library that declares
+  it. It may have no invocation anywhere else.
+- A target-owned module type therefore always has an instance inside the
+  analyzed picture. A `TypeDef:` path that still has no instance after the
+  target rewrite names dependency code outside the analyzed scope, so analyzers
+  drop it instead of reporting it. Do not add a special case that keeps an
+  uninvoked target-owned type: that state does not exist.
+
 ## Critical Invariants
 
 - Keep `AGENTS.md` as the only root AI authority (AGENTS_REFERENCE.md core-beliefs #2).
@@ -105,4 +115,4 @@
 - Describe behavior in plain language and use the documented user-facing label. Keep machine IDs inside machine-readable JSON when a consumer needs them.
 - Public names are fine: repository file paths, public API names, and documented labels.
 
-Last Updated: 2026-11-28
+Last Updated: 2026-11-30

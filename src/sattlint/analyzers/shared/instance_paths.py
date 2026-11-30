@@ -28,7 +28,7 @@ _TYPEDEF_PREFIX_LENGTH = len(_TYPEDEF_PREFIX)
 _TYPEDEF_TOKEN_RE = re.compile(r"TypeDef:([A-Za-z_][A-Za-z0-9_]*)", re.IGNORECASE)
 
 
-def _is_typedef_segment(segment: str) -> bool:
+def is_typedef_segment(segment: str) -> bool:
     """Whether a path segment names a module-type definition, in any case.
 
     String analysis upper-cases its display paths, so ``TYPEDEF:Name`` and
@@ -145,7 +145,7 @@ def typedefs_to_walk_from_root(
 
 def _enclosing_typedef_key(path: list[str]) -> str | None:
     for segment in reversed(path[:-1]):
-        if _is_typedef_segment(segment):
+        if is_typedef_segment(segment):
             return identifier_key(_typedef_name(segment))
     return None
 
@@ -166,6 +166,7 @@ def scoped_analysis_basepicture(
     base_picture: BasePicture,
     *,
     analyzed_target_is_library: bool = False,
+    graph: ProjectGraph | None = None,
 ) -> BasePicture:
     """The definitions analyzers may walk for one target.
 
@@ -175,13 +176,26 @@ def scoped_analysis_basepicture(
     target's own definitions plus the transitive closure of module types
     instantiated from its module tree. The full graph remains available for
     resolution, graphics, and reverse lookup.
+
+    ``build_analysis_context`` fills a missing ``origin_file``/``origin_lib``
+    from the graph. The scope is decided before that context exists, so the same
+    fallback runs here; otherwise a picture loaded without origin metadata would
+    treat none of its own definitions as roots.
     """
-    raw_definitions = getattr(base_picture, "moduletype_defs", None)
+    resolved = base_picture
+    if graph is not None:
+        root_origin = graph.root_origin_for_basepicture(base_picture)
+        if root_origin is not None:
+            origin_file = base_picture.origin_file or root_origin.origin_file
+            origin_lib = base_picture.origin_lib or root_origin.library_name
+            if origin_file != base_picture.origin_file or origin_lib != base_picture.origin_lib:
+                resolved = replace(base_picture, origin_file=origin_file, origin_lib=origin_lib)
+    raw_definitions = getattr(resolved, "moduletype_defs", None)
     if not raw_definitions:
         # Test doubles and ast-only stubs carry no definition table.
-        return base_picture
+        return resolved
     is_root = build_target_origin_filter_for_basepicture(
-        base_picture,
+        resolved,
         analyzed_target_is_library=analyzed_target_is_library,
     )
     definitions: dict[str, ModuleTypeDef] = {}
@@ -208,10 +222,10 @@ def scoped_analysis_basepicture(
                     queue.append(target)
             visit_modules(getattr(module, "submodules", None) or ())
 
-    visit_modules(getattr(base_picture, "submodules", None) or ())
+    visit_modules(getattr(resolved, "submodules", None) or ())
     while queue:
         visit_modules(getattr(queue.pop(), "submodules", None) or ())
-    return replace(base_picture, moduletype_defs=list(included.values()))
+    return replace(resolved, moduletype_defs=list(included.values()))
 
 
 def rewrite_typedef_paths[RecordT](
@@ -227,8 +241,10 @@ def rewrite_typedef_paths[RecordT](
     rewritten branch. Only invocations inside the analyzed picture are used: a
     reverse consumer or dependency that happens to invoke the same type is
     outside the reported target, and routing a finding through its tree would
-    name a unit the user did not analyze. A type with no invocation in the
-    picture is outside the analyzed scope, so its findings are dropped instead
+    name a unit the user did not analyze. Every module type is instantiated in
+    the unit that defines it, so a target-owned type always resolves to the
+    invocation in that unit. A typedef path that still cannot be resolved names
+    dependency code outside the analyzed scope; its findings are dropped instead
     of being reported under a synthetic definition path.
     """
     index: dict[str, list[list[str]]] | None = None
@@ -239,7 +255,7 @@ def rewrite_typedef_paths[RecordT](
             rewritten_records.append(record)
             continue
         path_segments = cast(list[object] | tuple[object, ...], module_path)
-        if not any(isinstance(segment, str) and _is_typedef_segment(segment) for segment in path_segments):
+        if not any(isinstance(segment, str) and is_typedef_segment(segment) for segment in path_segments):
             rewritten_records.append(record)
             continue
         if index is None:
@@ -247,7 +263,7 @@ def rewrite_typedef_paths[RecordT](
         rewritten = _rewrite_typedef_record(record, path_segments, index)
         rewritten_path = getattr(rewritten, "module_path", None)
         if isinstance(rewritten_path, list | tuple) and any(
-            isinstance(segment, str) and _is_typedef_segment(segment)
+            isinstance(segment, str) and is_typedef_segment(segment)
             for segment in cast(list[object] | tuple[object, ...], rewritten_path)
         ):
             continue
@@ -262,7 +278,8 @@ def _rewrite_typedef_record[RecordT](
 ) -> RecordT:
     if not is_dataclass(record) or isinstance(record, type):
         # Only dataclass records can be rebuilt without touching shared
-        # state. A plugin that reports its own record type keeps its path.
+        # state. Any other record keeps its path, and the caller drops it when a
+        # typedef segment remains.
         return record
 
     rewritten_path = _rewrite_typedef_path(list(module_path), index)
@@ -302,7 +319,7 @@ def _rewrite_typedef_path(
         rewritten: list[str] = []
         changed = False
         for segment in current:
-            if _is_typedef_segment(segment):
+            if is_typedef_segment(segment):
                 paths = index.get(identifier_key(_typedef_name(segment)))
                 if paths:
                     rewritten.extend(paths[0][1:])
@@ -353,6 +370,7 @@ def _typedef_replacement(moduletype_name: str, index: Mapping[str, list[list[str
 
 __all__ = [
     "collect_instance_paths",
+    "is_typedef_segment",
     "rewrite_typedef_paths",
     "scoped_analysis_basepicture",
     "typedefs_to_walk_from_root",

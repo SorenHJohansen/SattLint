@@ -38,6 +38,7 @@ def _write_summary(path: Path, run_id: str, *, version: object | None) -> None:
         "started_at": "2026-01-01T00:00:00Z",
         "finished_at": "2026-01-01T00:00:01Z",
         "project_tag": "RootProgram",
+        "project_path": "/work/demo.slproj",
         "target_count": 1,
         "analyzer_count": 1,
         "issue_count": 0,

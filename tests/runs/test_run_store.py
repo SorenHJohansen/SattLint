@@ -90,6 +90,7 @@ def _sample_record_with_timings() -> RunRecord:
                         key="variables",
                         name="Variable issues",
                         status="completed",
+                        duration_ms=9.5,
                         phase_timings_ms=(
                             PhaseTiming(phase="scan", duration_ms=4.5),
                             PhaseTiming(phase="report", duration_ms=2.0),
@@ -114,11 +115,24 @@ def test_run_record_round_trips_through_dict() -> None:
     assert restored.occurrence_count == 1
     assert restored.finding_count == 1
     assert restored.targets[0].analyzers[0].findings[0].message == "declared but never read"
-    # Only display data is persisted: session output, selected keys, and the
-    # module tree stay in the live run.
-    assert restored.selected_analyzers == ()
+    # Session output text and the module tree stay in the live run; the selected
+    # keys and the output line count remain part of the record.
+    assert restored.selected_analyzers == ("variables", "timing")
     assert restored.output_lines == ()
+    assert restored.output_line_count == 2
+    assert restored.targets[0].analyzers[0].issue_count == 1
     assert restored.targets[0].module is None
+
+
+def test_a_legacy_record_without_an_output_count_uses_its_lines() -> None:
+    payload = _sample_record().to_dict()
+    payload.pop("output_line_count")
+    payload["output_lines"] = ["first", "second"]
+
+    restored = RunRecord.from_dict(payload)
+
+    assert restored.output_lines == ("first", "second")
+    assert restored.output_line_count == 2
 
 
 def test_save_and_load_run(tmp_path: Path) -> None:
@@ -135,7 +149,7 @@ def test_save_and_load_run(tmp_path: Path) -> None:
     assert loaded.targets[0].module is None
 
 
-def test_run_timings_are_not_stored(tmp_path: Path) -> None:
+def test_run_stage_timings_are_not_stored(tmp_path: Path) -> None:
     stored = save_run(_sample_record_with_timings(), runs_dir=tmp_path)
 
     loaded = load_run(stored.run_id, runs_dir=tmp_path)
@@ -146,6 +160,8 @@ def test_run_timings_are_not_stored(tmp_path: Path) -> None:
     assert target.stage_timings_ms is None
     assert target.graphics_timings_ms is None
     assert target.analyzers[0].phase_timings_ms == ()
+    # The per-analyzer duration is a reported count, not a stage timing.
+    assert target.analyzers[0].duration_ms == 9.5
 
     payload = json.loads((tmp_path / f"{stored.run_id}.json").read_text(encoding="utf-8"))
     target_payload = payload["targets"][0]
@@ -153,6 +169,7 @@ def test_run_timings_are_not_stored(tmp_path: Path) -> None:
     assert "stage_timings_ms" not in target_payload
     assert "graphics_timings_ms" not in target_payload
     assert "phase_timings_ms" not in target_payload["analyzers"][0]
+    assert target_payload["analyzers"][0]["duration_ms"] == 9.5
 
 
 def test_dict_shaped_timing_payload_from_older_records_still_loads() -> None:
@@ -223,6 +240,20 @@ def test_list_runs_trusts_a_valid_summary_sidecar(tmp_path: Path) -> None:
     assert [summary.run_id for summary in summaries] == [record.run_id]
 
 
+def test_scan_runs_verify_parses_a_record_with_a_valid_sidecar(tmp_path: Path) -> None:
+    record = save_run(_sample_record(), runs_dir=tmp_path)
+    (tmp_path / f"{record.run_id}.json").write_text("not json", encoding="utf-8")
+
+    fast = scan_runs(runs_dir=tmp_path)
+    verified = scan_runs(runs_dir=tmp_path, verify=True)
+
+    assert [summary.run_id for summary in fast.summaries] == [record.run_id]
+    assert fast.skipped == ()
+    assert verified.summaries == ()
+    assert [entry.run_id for entry in verified.skipped] == [record.run_id]
+    assert verified.skipped[0].reason == "unreadable"
+
+
 def test_list_runs_reads_a_versionless_legacy_sidecar_without_parsing_the_record(tmp_path: Path) -> None:
     record = save_run(_sample_record(), runs_dir=tmp_path)
     (tmp_path / f"{record.run_id}.json").write_text("not json", encoding="utf-8")
@@ -231,6 +262,7 @@ def test_list_runs_reads_a_versionless_legacy_sidecar_without_parsing_the_record
         "started_at": "2026-09-06T10:00:00Z",
         "finished_at": "2026-09-06T10:05:00Z",
         "project_tag": "RootProgram",
+        "project_path": "",
         "target_count": 1,
         "analyzer_count": 1,
         "issue_count": 2,
@@ -243,6 +275,33 @@ def test_list_runs_reads_a_versionless_legacy_sidecar_without_parsing_the_record
     assert [summary.run_id for summary in summaries] == [record.run_id]
     assert summaries[0].issue_count == 2
     assert summaries[0].finding_count == 2
+
+
+def test_a_versionless_sidecar_without_a_project_path_falls_back_to_the_record(tmp_path: Path) -> None:
+    record = save_run(_sample_record(), runs_dir=tmp_path)
+    (tmp_path / f"{record.run_id}.json").write_text("not json", encoding="utf-8")
+    (tmp_path / f"{record.run_id}.summary").write_text(
+        json.dumps(
+            {
+                "run_id": record.run_id,
+                "started_at": "2026-09-06T10:00:00Z",
+                "finished_at": "2026-09-06T10:05:00Z",
+                "project_tag": "RootProgram",
+                "target_count": 1,
+                "analyzer_count": 1,
+                "issue_count": 2,
+                "cancelled": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    scan = scan_runs(runs_dir=tmp_path)
+
+    # Without a path the sidecar cannot place the run in a project scope, so the
+    # record decides and reports the damage.
+    assert scan.summaries == ()
+    assert [entry.run_id for entry in scan.skipped] == [record.run_id]
 
 
 def test_list_runs_summarizes_legacy_run_without_writing(tmp_path: Path) -> None:
@@ -599,8 +658,10 @@ def test_save_run_does_not_store_session_output(tmp_path: Path) -> None:
     loaded = load_run(stored.run_id, runs_dir=tmp_path)
     assert loaded is not None
     assert loaded.output_lines == ()
+    assert loaded.output_line_count == 50
     payload = json.loads((tmp_path / f"{stored.run_id}.json").read_text(encoding="utf-8"))
     assert "output_lines" not in payload
+    assert payload["output_line_count"] == 50
     summary_payload = json.loads((tmp_path / f"{stored.run_id}.summary").read_text(encoding="utf-8"))
     assert summary_payload["run_id"] == stored.run_id
 
@@ -733,6 +794,24 @@ def test_save_run_drops_findings_to_fit_the_record_cap(
     assert loaded is not None
     assert len(loaded.targets[0].analyzers[0].findings) == stored_count
     assert loaded.truncated is True
+
+
+def test_saved_record_bytes_match_the_canonical_serialization(tmp_path: Path) -> None:
+    stored = save_run(_sample_record(), runs_dir=tmp_path)
+
+    written = (tmp_path / f"{stored.run_id}.json").read_bytes()
+
+    # The cap counts bytes, so the writer must emit the canonical serialization
+    # without translating newlines. Windows text mode would turn every "\n"
+    # into "\r\n" and grow the file past the size the bound was checked against.
+    expected = json.dumps(
+        json.loads(written),
+        ensure_ascii=True,
+        indent=2,
+        sort_keys=True,
+    ).encode("utf-8")
+    assert written == expected
+    assert b"\r\n" not in written
 
 
 def test_legacy_run_records_default_truncation_fields() -> None:

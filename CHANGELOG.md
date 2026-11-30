@@ -18,15 +18,20 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   Acknowledged rows are dimmed and marked, and a module whose findings are all
   acknowledged is marked in the tree. The baseline remains the durable,
   checked-in record of accepted findings.
+- `sattlint runs list --verify` parses every stored record instead of trusting
+  its summary sidecar, so a damaged record with a valid sidecar is reported as
+  skipped instead of listed as healthy. The default listing remains the fast
+  sidecar path.
 
 ### Changed
 
-- Stored run records hold only what the Results view renders: run identity,
-  status, targets, analyzers, findings and their details, and failure detail.
-  Session output, module trees, selected analyzer keys, and stage timings are
-  no longer persisted, so records shrink from tens of megabytes to the size of
-  their findings. The Results view rebuilds the module tree from finding module
-  paths.
+- Stored run records hold what the Results view renders plus the small fields
+  the CLI reports: run identity, status, targets, analyzers, findings and their
+  details, failure detail, selected analyzer keys, per-analyzer counts and
+  durations, and the output line count. Session output text, module trees, and
+  stage timings are no longer persisted, so records shrink from tens of
+  megabytes to the size of their findings. The Results view rebuilds the module
+  tree from finding module paths.
 - `sattlint runs list` reads the summary sidecars and parses a record only when
   its sidecar is missing or invalid, so listing no longer parses every stored
   finding.
@@ -34,10 +39,12 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 - Analyzers walk only the analyzed target's own module-type definitions plus
   the transitive closure of types its module tree invokes. Dependency types
   from the loaded library closure remain available for resolution and reverse
-  lookup, but code the target never invokes no longer produces findings. A type
-  with no invocation in the analyzed picture is dropped instead of being
-  reported under a synthetic `TypeDef:` path. Analysis report cache entries from
-  the old namespace are invalidated.
+  lookup, but code the target never invokes no longer produces findings. Every
+  module type is instantiated in the unit that defines it, so a target-owned
+  type resolves to that instance. A type with no instance in the analyzed
+  picture is dependency code; its findings are dropped instead of being reported
+  under a synthetic `TypeDef:` path. Analysis report cache entries from the old
+  namespace are invalidated.
 - The Results view labels each root with the analyzed target name, strips
   analyzer kind suffixes such as `<BP>` and `<FM>` from module labels, shows
   only `[error]` severity, and no longer prints source paths or line numbers.

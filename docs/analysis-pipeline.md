@@ -104,10 +104,11 @@ profile requirement, an input-limit failure, or an unclassifiable target falls
 back to the normal load. The fallback is the correctness rule; the shortcut
 never guesses.
 
-A persisted run builds the module tree for the Results view, so the warm path is
-used only by runs that do not save history, including the benchmark's
-`--no-save` measurements. A normal saved run and every TUI analysis load the
-graph and use the existing caches.
+A persisted run needs the module tree for the Results view. Once a presentation
+entry exists beside the reports, a later run can take the warm path and reuse
+the stored tree; until then it loads the graph to build one. A run that does not
+save history, including the benchmark's `--no-save` measurements, does not need
+the tree at all.
 
 The report cache stores reports in the form the run presents, including the
 instance-path rewrite, so a warm hit reproduces invoked-scope findings without
@@ -122,7 +123,10 @@ per-target analyzer for that target. The context carries:
 - the loaded base picture, scoped to the target's own module-type definitions
   plus the transitive closure of types its module tree invokes. Dependency
   definitions that the target never invokes stay in the project graph for
-  resolution and reverse lookup but are not walked by analyzers;
+  resolution and reverse lookup but are not walked by analyzers. Every module
+  type is instantiated in the unit that declares it, so a target-owned
+  definition always has an instance here; a `TypeDef:` path that remains after
+  the instance rewrite is dependency code and is dropped;
 - the project graph;
 - the effective configuration;
 - debug state;
@@ -262,10 +266,9 @@ captures:
 - project tag and project path;
 - selected analyzers;
 - target records with analyzer records and findings;
-- project-level analyzer records;
-- the module tree snapshot;
-- session output lines;
-- load and analyzer timings;
+- project-level analyzer records and findings;
+- per-analyzer issue counts and durations;
+- the session output line count;
 - cancellation state.
 
 Run IDs are sortable and unique. A stored run can later be queried with

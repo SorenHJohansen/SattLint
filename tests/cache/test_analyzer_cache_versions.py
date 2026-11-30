@@ -53,24 +53,24 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-11-30-invoked-scope",
-        "7297697fb88097012654340aeac0d4f9ebc1473d278330f1b35f50c8a83b9c09",
+        "2026-11-30-scope-rewrite",
+        "c16a2026b5c5671ffe9397a0b85f954b29cbe7aa04828a6ffce82af943fe2ecb",
     ),
     "comment-code": (
         "2026-11-29-unit-ast-resolution",
         "e1853ffbfe68df611e4f792a8f76808de6bd63dc0be095ecd3beb7745f94e50d",
     ),
     "cyclomatic-complexity": (
-        "2026-11-30-invoked-scope",
-        "33a0946f746f03880544d5d8ee581192e777e33a12de65ab7ce452ace0138f71",
+        "2026-11-30-scope-rewrite",
+        "e4956669fcac159429c3f7465a1af9f0f15a0584f0fc00a71bc016bb6b97ac79",
     ),
     "dataflow": (
-        "2026-11-30-invoked-scope",
-        "66b0b646218af9a52157f907acc98b5e7b0631ae382f300fb614f4a99cbe216a",
+        "2026-11-30-scope-rewrite",
+        "3fc6866aaaea85f220a314e96e6ba87fea1212f1a04b89255bfe90c98c2508d2",
     ),
     "datatype-fields": (
-        "2026-11-30-invoked-scope",
-        "bc376c1898eaa99307c96a9355d5de200d25a7ed0ad72bc99511e799ff76bc3c",
+        "2026-11-30-scope-rewrite",
+        "dec83c977369620e26be8ba407be3088e910ea902d6b832f4f9a1752763ba67c",
     ),
     "icf": (
         "2026-11-29-finding-spans",
@@ -81,36 +81,36 @@ PINS: dict[str, tuple[str, str]] = {
         "8aac8fa3e02eb682ee66694bf48235f40e297bc3be40d71ef34105d37fd3c222",
     ),
     "module-layout": (
-        "2026-11-30-invoked-scope",
-        "a3ac2a69bc1c3a2ea35bc97e4bab33e54a5ac3b277e22d75673b2a5622f5ba2e",
+        "2026-11-30-scope-rewrite",
+        "fdc9697b176d73c35830bde78f2b93b3eb1dd1d4b3860c641513af38c8dab90e",
     ),
     "moduletype-usage": (
-        "2026-11-30-invoked-scope",
-        "bb92fd5d74ddd0543b5a9ad08a44aa72f8ea35996747bcbaa0833e845f5151fd",
+        "2026-11-30-scope-rewrite",
+        "2c262b636f5a7eff35e4d995314ee808b77f7f37308bec09eb3ae44e9f713f84",
     ),
     "picture-display-paths": (
         "2026-11-29-finding-spans",
         "5988edcf44a7bef01b60ff7b9ff2b7df94eec318812bc808418737368bf1a45d",
     ),
     "same-cycle": (
-        "2026-11-30-invoked-scope",
-        "46ff116fea08673d329b3dc60a6a920a22cfb3ca15d668aa2a913c38f4e59a3e",
+        "2026-11-30-scope-rewrite",
+        "80a821a67770c65261f9b295a6db0b48fea44990cb2b4560b791500778de6a95",
     ),
     "sfc": (
-        "2026-11-30-invoked-scope",
-        "1e9d2f87a0a2dcb3e3276683e13b01eca96f7517ba70ed96f081449a747585f0",
+        "2026-11-30-scope-rewrite",
+        "485b20393457d1bf515510b15882aca90ecf96a000093b051703d41c11aa012b",
     ),
     "string-capacity": (
-        "2026-11-30-invoked-scope",
-        "6fa860ccf9dc64fbc378954d78927832f2c68dbcb9afe0bb9f740aa2fdd4c425",
+        "2026-11-30-scope-rewrite",
+        "e395967f6bde48b84b81369a49f6e603f17d3bf22ee82f9de553d7d8412d4417",
     ),
     "string-style": (
-        "2026-11-30-invoked-scope",
-        "6fa860ccf9dc64fbc378954d78927832f2c68dbcb9afe0bb9f740aa2fdd4c425",
+        "2026-11-30-scope-rewrite",
+        "e395967f6bde48b84b81369a49f6e603f17d3bf22ee82f9de553d7d8412d4417",
     ),
     "variables": (
-        "2026-11-30-invoked-scope",
-        "4005d1cb9f9767e16b2ff7ba6463761ca4a98ca4b46c002823f98db4166414a5",
+        "2026-11-30-scope-rewrite",
+        "0a675c5f9bc75f99b8acfb73fd1745b1a69ac8e12229a15a6107a06f08ba8dd9",
     ),
 }
 

@@ -124,15 +124,17 @@ class RunAnalyzerRecord:
     skip_reason: str | None = None
 
     def to_dict(self) -> dict[str, object]:
-        # A stored run keeps what the Results view renders: the analyzer label
-        # and status plus its findings and their details. Runtime telemetry
-        # (timings, report metadata) is not history. A failed analyzer keeps its
-        # message because it explains the run's status.
+        # A stored run keeps what the Results view renders plus the small
+        # identity and count fields the CLI reports for a stored run. Session
+        # output text, module trees, and stage timings stay in the live run. A
+        # failed analyzer keeps its message because it explains the run status.
         payload: dict[str, object] = {
             "key": self.key,
             "name": self.name,
             "status": self.status,
             "skip_reason": self.skip_reason,
+            "issue_count": self.issue_count,
+            "duration_ms": self.duration_ms,
             "findings": [finding.to_dict() for finding in self.findings],
         }
         if self.status == "failed" and self.summary:
@@ -327,6 +329,8 @@ class RunRecord:
     targets: tuple[RunTargetRecord, ...] = ()
     project_analyzers: tuple[RunAnalyzerRecord, ...] = ()
     output_lines: tuple[str, ...] = ()
+    #: The live run keeps its lines; a stored record keeps only this count.
+    output_line_count: int = 0
     truncated: bool = False
     truncation_note: str | None = None
     # Records written before failure visibility existed load as a completed run.
@@ -401,10 +405,10 @@ class RunRecord:
         return RUN_STATUS_OK
 
     def to_dict(self) -> dict[str, object]:
-        # A stored record carries only the run identity, its status, the
-        # targets and findings the Results view renders, and the failure detail
-        # that explains an incomplete run. Session output, selected keys, and
-        # per-stage timings stay in the live run, not in history.
+        # A stored record carries the run identity and status, the targets and
+        # findings the Results view renders, the failure detail that explains an
+        # incomplete run, and the small counts the CLI reports. Session output
+        # text, module trees, and per-stage timings stay in the live run.
         return {
             "schema_version": RUN_RECORD_SCHEMA_VERSION,
             "run_id": self.run_id,
@@ -412,9 +416,11 @@ class RunRecord:
             "finished_at": self.finished_at,
             "project_tag": self.project_tag,
             "project_path": self.project_path,
+            "selected_analyzers": list(self.selected_analyzers),
             "cancelled": self.cancelled,
             "targets": [target.to_dict() for target in self.targets],
             "project_analyzers": [analyzer.to_dict() for analyzer in self.project_analyzers],
+            "output_line_count": self.output_line_count or len(self.output_lines),
             "truncated": self.truncated,
             "truncation_note": self.truncation_note,
             "status": self.status,
@@ -457,6 +463,8 @@ class RunRecord:
             else ()
         )
         status = _status_field(payload, "status", default=RUN_STATUS_OK)
+        output_lines = _tuple_str(payload.get("output_lines"))
+        stored_line_count = _optional_int_field(payload, "output_line_count")
         return cls(
             run_id=_text_field(payload, "run_id"),
             started_at=_text_field(payload, "started_at"),
@@ -467,7 +475,9 @@ class RunRecord:
             cancelled=_bool_field(payload, "cancelled"),
             targets=targets,
             project_analyzers=project_analyzers,
-            output_lines=_tuple_str(payload.get("output_lines")),
+            output_lines=output_lines,
+            # A record written before the count existed reports the lines it kept.
+            output_line_count=stored_line_count if stored_line_count is not None else len(output_lines),
             # Records written before record bounds existed carry neither field.
             truncated=_bool_field(payload, "truncated"),
             truncation_note=optional_text(payload.get("truncation_note")),

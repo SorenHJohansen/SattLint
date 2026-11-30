@@ -308,6 +308,11 @@ def _build_runs_parser(subparsers: _SubParserAction) -> None:
     listing = runs_sub.add_parser("list", help="List stored runs, newest first, with status and counts.")
     _add_project_arg(listing)
     listing.add_argument("--limit", type=_non_negative_int, metavar="N", help="Show at most N runs.")
+    listing.add_argument(
+        "--verify",
+        action="store_true",
+        help="Parse every record instead of trusting its summary sidecar, and report damaged records.",
+    )
     _add_output_args(listing)
 
     show = runs_sub.add_parser("show", help="Show one stored run, including analyzer and failure detail.")

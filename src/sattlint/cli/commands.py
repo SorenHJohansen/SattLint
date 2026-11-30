@@ -2044,7 +2044,7 @@ def command_runs_list(args: argparse.Namespace) -> int:
     options = _output_options(args)
     _drain_quiet_warnings(options)
     scope = _scoped_project_path(args.project)
-    scan = scan_runs()
+    scan = scan_runs(verify=bool(getattr(args, "verify", False)))
     summaries = [summary for summary in scan.summaries if _in_project_scope(summary.project_path, scope)]
     # A skipped record with no readable project path cannot be attributed, so it
     # stays visible in every scope: it is a store-health warning, not a run.
@@ -2121,7 +2121,7 @@ def command_runs_show(args: argparse.Namespace) -> int:
         "failure_reason": "" if record.effective_status == RUN_STATUS_OK else _run_failure_reason(record),
         "analyzers": _run_analyzer_payloads(record),
         "failures": [_run_failure_payload(failure) for failure in record.failures],
-        "output_line_count": len(record.output_lines),
+        "output_line_count": record.output_line_count or len(record.output_lines),
     }
     _emit_document(options, payload=payload, text_lines=_runs_show_text(payload))
     return 0
