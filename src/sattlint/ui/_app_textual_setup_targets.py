@@ -8,14 +8,11 @@ from ..__version__ import __version__ as _sattlint_version
 from ..assets import sqhj_banner
 from ..core.syntax import CodeMode, code_ext_candidates, deps_ext_candidates, normalize_code_mode
 from ..utils.casefolding import identifier_key
-from ._app_textual_results import results_filter_help_lines
 from ._app_textual_setup_display import (
     _configured_target_names,
-    _setup_filter_value,
     _setup_mode_text,
     _setup_other_dirs_text,
     _setup_path_text,
-    _visible_configured_target_names,
 )
 from ._app_textual_shared import (
     _TEXTUAL_BUTTON,
@@ -70,17 +67,10 @@ def _replace_setup_list_value(
 
 
 def _setup_note_text(self: Any) -> str:
-    filter_text = _setup_filter_value(self)
-    visible_targets = _visible_configured_target_names(self)
-    if filter_text and not visible_targets:
-        return f'No configured targets match "{filter_text}". Press / to change or clear the filter.'
-    base_text = (
+    return (
         "Click a target in the list to select it, then use Remove to delete it. "
         "Use Add to browse for a new target. Settings on the right update immediately."
     )
-    if filter_text:
-        return f'{base_text} Filter: "{filter_text}". Press / to change or clear it.'
-    return f"{base_text} Press / to filter configured targets."
 
 
 def _refresh_setup_target_list(self: Any) -> None:
@@ -89,7 +79,7 @@ def _refresh_setup_target_list(self: Any) -> None:
     except _TEXTUAL_QUERY_ERRORS:
         return
 
-    configured_targets = list(_visible_configured_target_names(self))
+    configured_targets = list(_configured_target_names(self))
     if self._selected_configured_target is not None and not any(
         identifier_key(t) == identifier_key(self._selected_configured_target) for t in configured_targets
     ):
@@ -418,8 +408,6 @@ def _open_help_popup(self: Any) -> None:
     help_text = (
         f"{help_text}\n\n"
         + "\n".join(shortcut_lines)
-        + "\n\n"
-        + "\n".join(results_filter_help_lines())
         + "\n\n"
         + "\n".join(about_lines)
         + "\n\n"

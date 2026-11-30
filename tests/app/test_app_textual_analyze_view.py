@@ -77,51 +77,6 @@ def test_textual_select_all_analyzers_is_noop_without_analyzers() -> None:
     asyncio.run(_run())
 
 
-def test_textual_analyze_filter_section_title_and_clear_filter_button() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
-    async def _run() -> None:
-        app_instance = make_textual_app(
-            cfg={"analyzed_programs_and_libraries": ["TargetA"]},
-            get_enabled_analyzers_fn=lambda: [
-                SimpleNamespace(key="comment-code", name="Commented out code", description="", category="code-quality"),
-                SimpleNamespace(
-                    key="timing", name="Timing", description="Scan-cycle timing hazards.", category="correctness"
-                ),
-            ],
-        )
-
-        async with app_instance.run_test() as pilot:
-            await pilot.pause()
-
-            app_instance.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="analyze-select-all")))
-            await pilot.pause()
-            assert app_instance._analyze_selected_entry_ids == {"comment-code", "timing"}
-
-            app_instance._set_analyze_filter_text("timing")
-            await pilot.pause()
-
-            title_text = str(app_instance.query_one("#analyze-section-title").renderable)
-            assert 'Filter: "timing"' in title_text
-            assert app_instance.query_one("#analyze-clear-filter") is not None
-            assert app_instance._analyzer_entry_ids() == ("timing",)
-            # Filtering changes what is visible, not what is selected.
-            assert app_instance._analyze_selected_entry_ids == {"comment-code", "timing"}
-            assert app_instance._selected_analyzer_keys() == ("comment-code", "timing")
-
-            app_instance.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="analyze-clear-filter")))
-            await pilot.pause()
-
-            assert app_instance._analyze_filter_text == ""
-            assert "Filter:" not in str(app_instance.query_one("#analyze-section-title").renderable)
-            assert len(list(app_instance.query("#analyze-clear-filter"))) == 0
-            assert set(app_instance._analyzer_entry_ids()) == {"comment-code", "timing"}
-            assert set(app_instance.query_one("#analyze-section-analyzers").selected) == {"comment-code", "timing"}
-
-    asyncio.run(_run())
-
-
 def test_textual_startup_focuses_analyzer_list_when_project_loaded() -> None:
     if not app_textual.has_textual():
         pytest.skip("Textual not installed")
@@ -180,8 +135,9 @@ def test_textual_analyze_view_shows_analyzer_controls() -> None:
             assert app_instance.query_one("#view-side-actions") is not None
             assert getattr(app_instance.query_one("#analyze-run-selected"), "disabled", False) is True
             assert getattr(app_instance.query_one("#analyze-clear-selection"), "disabled", False) is True
-            assert str(app_instance.query_one("#view-note").renderable) == (
-                "No analysis targets are configured yet. Add one in Setup first. Press / to filter the analyzers."
+            assert (
+                str(app_instance.query_one("#view-note").renderable)
+                == "No analysis targets are configured yet. Add one in Setup first."
             )
             assert len(list(app_instance.query("#analyze-section-top-level"))) == 0
             assert len(list(app_instance.query("#analyze-section-variable-suite"))) == 0

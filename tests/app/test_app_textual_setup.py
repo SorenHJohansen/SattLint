@@ -780,21 +780,6 @@ def test_textual_setup_target_identity_merges_ascii_case_and_keeps_folding_apart
     assert folded_app._is_target_configured("STRASSE") is False
 
 
-def test_textual_setup_filter_search_matches_across_unicode_folding() -> None:
-    app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["TargetA", "Straße", "Other"]})
-
-    assert app_instance._configured_target_names() == ("TargetA", "Straße", "Other")
-
-    app_instance._setup_filter_text = "targetA"
-    assert app_instance._visible_configured_target_names() == ("TargetA",)
-
-    app_instance._setup_filter_text = "STRASSE"
-    assert app_instance._visible_configured_target_names() == ("Straße",)
-
-    app_instance._setup_filter_text = "missing"
-    assert app_instance._visible_configured_target_names() == ()
-
-
 def test_textual_setup_remove_target_matches_identity_not_unicode_folding(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

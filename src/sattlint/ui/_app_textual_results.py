@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, replace
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -10,14 +11,14 @@ from typing import TYPE_CHECKING, Any
 from rich.style import Style
 from rich.text import Text
 
-from ..application.findings import AnalysisFinding, finding_data_key, format_source_location, kind_human_label
+from ..application.findings import AnalysisFinding, finding_data_key, kind_human_label
 from ..cli._findings import effective_finding_severity
 from ..models._variable_issues import (
     DECLARATION_ROLE_LOCAL_VARIABLE,
     DECLARATION_ROLE_MODULE_PARAMETER,
     IssueKind,
 )
-from ..models.severity import SEVERITIES, Severity
+from ..models.severity import Severity
 from ..runs import (
     RunAnalyzerRecord,
     RunModuleRecord,
@@ -27,7 +28,10 @@ from ..runs import (
     delete_run,
     list_runs,
     load_run,
+    load_run_acknowledgements,
+    save_run_acknowledgements,
 )
+from ..runs.finding_keys import finding_acknowledgement_key
 from ..utils.casefolding import identifier_key
 from ..utils.terminal_text import sanitize_terminal_label
 from ._app_textual_shared import (
@@ -99,66 +103,7 @@ _SEVERITY_STYLES: dict[str, str] = {
     "warning": "bold #674600",
     "info": "#38545a",
 }
-_NO_FILTER_MATCH = "No findings match the current filters."
 _NO_FINDINGS = "No findings for this module"
-
-
-@dataclass(frozen=True, slots=True)
-class _ResultsFilters:
-    """The CLI-equivalent filters the Results view applies to a run."""
-
-    analyzer: str = ""
-    severity: str = ""
-    module: str = ""
-
-    def active(self) -> bool:
-        return bool(self.analyzer or self.severity or self.module)
-
-    def key(self) -> tuple[str, str, str]:
-        return (self.analyzer, self.severity, self.module)
-
-
-_RESULTS_FILTER_FIELDS: tuple[str, ...] = ("analyzer", "severity", "module")
-_RESULTS_FILTER_PROMPTS: dict[str, tuple[str, str]] = {
-    "analyzer": (
-        "Filter by analyzer",
-        "Type an analyzer key or name to show only its findings. Leave blank to clear.",
-    ),
-    "severity": (
-        "Filter by severity",
-        "Type error, warning, or info. Leave blank or all to clear.",
-    ),
-    "module": (
-        "Filter by module prefix",
-        "Type a module path prefix such as Root.A. Leave blank to clear.",
-    ),
-}
-
-
-def _normalize_severity_filter(raw: str) -> str | None:
-    """A supported severity, an empty clear value, or ``None`` for a typo."""
-    text = raw.strip().casefold()
-    if not text or text == "all":
-        return ""
-    return text if text in SEVERITIES else None
-
-
-def _module_prefix_key(raw: str) -> tuple[str, ...]:
-    text = raw.strip().replace("/", ".").removesuffix(".*").strip(".")
-    if not text:
-        return ()
-    return _module_path_key(tuple(part for part in text.split(".") if part))
-
-
-def _path_matches_prefix(path: tuple[str, ...], prefix: tuple[str, ...]) -> bool:
-    return not prefix or _module_path_key(path)[: len(prefix)] == prefix
-
-
-def _analyzer_matches_filter(analyzer: RunAnalyzerRecord, raw: str) -> bool:
-    text = raw.strip().casefold()
-    if not text:
-        return True
-    return text in {analyzer.key.strip().casefold(), analyzer.name.strip().casefold()}
 
 
 def _severity_for(finding: AnalysisFinding, analyzer_key: str) -> Severity:
@@ -171,48 +116,6 @@ def _highest_severity(severities: list[Severity]) -> Severity:
 
 def _severity_tag(severity: Severity) -> Text:
     return Text(f"[{severity}] ", style=_SEVERITY_STYLES.get(severity, ""))
-
-
-def _filtered_findings(
-    target: RunTargetRecord,
-    root_name: str,
-    aliases: dict[str, tuple[str, ...]],
-    analyzer: RunAnalyzerRecord,
-    filters: _ResultsFilters,
-) -> tuple[AnalysisFinding, ...]:
-    """The analyzer's findings that satisfy every active filter."""
-    if not filters.active():
-        return analyzer.findings
-    if not _analyzer_matches_filter(analyzer, filters.analyzer):
-        return ()
-    prefix = _module_prefix_key(filters.module)
-    selected: list[AnalysisFinding] = []
-    for finding in analyzer.findings:
-        if filters.severity and _severity_for(finding, analyzer.key) != filters.severity:
-            continue
-        if prefix:
-            path = _normalized_finding_path(target, root_name, finding, analyzer, aliases)
-            if not _path_matches_prefix(path, prefix):
-                continue
-        selected.append(finding)
-    return tuple(selected)
-
-
-def _filtered_target(target: RunTargetRecord, filters: _ResultsFilters) -> RunTargetRecord:
-    if not filters.active():
-        return target
-    root_name = _target_root_name(target)
-    aliases = _module_path_aliases(target, root_name) if filters.module else {}
-    return replace(
-        target,
-        analyzers=tuple(
-            replace(
-                analyzer,
-                findings=_filtered_findings(target, root_name, aliases, analyzer, filters),
-            )
-            for analyzer in target.analyzers
-        ),
-    )
 
 
 def _new_results_tree() -> Any:
@@ -232,9 +135,12 @@ class _ModuleSelection:
 
 @dataclass(slots=True)
 class _ModuleNavigation:
-    """The first module selection to reveal after a tree render."""
+    """The module tree nodes and the state needed to recolor them."""
 
     first_selection: _ModuleSelection | None = None
+    nodes: dict[tuple[str, ...], Any] = field(default_factory=dict)
+    labels: dict[tuple[str, ...], str] = field(default_factory=dict)
+    finding_paths: set[tuple[str, ...]] = field(default_factory=set)
 
 
 def _format_run_timestamp(iso_text: str) -> str:
@@ -314,7 +220,7 @@ def _finding_group_label(kind: str, role: str | None) -> str:
     return f"{kind_human_label(kind)} — {role_label}"
 
 
-def _module_node_label(label: str, *, has_findings: bool) -> Text:
+def _module_node_label(label: str, *, has_findings: bool, fully_acknowledged: bool = False) -> Text:
     """A markup-free tree label for a target or module.
 
     The content is sanitized so a control character in a module name cannot
@@ -322,6 +228,8 @@ def _module_node_label(label: str, *, has_findings: bool) -> Text:
     bracketed text as Rich markup.
     """
     content = sanitize_terminal_label(label)
+    if fully_acknowledged:
+        return Text(content, style="bold #1b7f3a")
     return Text(content, style="bold #674600") if has_findings else Text(content)
 
 
@@ -353,21 +261,8 @@ def _readable_site(site: str) -> str:
     return " \u203a ".join(parts)
 
 
-def _finding_location(finding: AnalysisFinding) -> str | None:
-    """The one-based source location the finding records, if any."""
-    return format_source_location(
-        file=finding.file,
-        line=finding.line,
-        column=finding.column,
-        end_line=finding.end_line,
-    )
-
-
 def _finding_details(finding: AnalysisFinding) -> list[str]:
     details: list[str] = []
-    location = _finding_location(finding)
-    if location:
-        details.append(f"Location: {location}")
     message = _LEADING_MODULE_PATH_RE.sub("", finding.message).strip()
     context = _finding_label(finding)
     if message and context.casefold() not in message.casefold():
@@ -432,8 +327,17 @@ def _finding_groups(
     return groups
 
 
+_MODULE_KIND_SUFFIX_RE = re.compile(r"<(?:BP|SM|FM|TD|MT:[^>]*)>$")
+
+
+def _strip_module_kind_suffix(segment: str) -> str:
+    """Drop an analyzer display suffix such as ``<BP>`` or ``<MT:Name>``."""
+    return _MODULE_KIND_SUFFIX_RE.sub("", segment)
+
+
 def _finding_module_path(finding: AnalysisFinding, analyzer: RunAnalyzerRecord) -> tuple[str, ...]:
-    return finding.module_path if finding.module_path else (analyzer.name,)
+    path = finding.module_path if finding.module_path else (analyzer.name,)
+    return tuple(_strip_module_kind_suffix(segment) for segment in path)
 
 
 def _module_path_key(path: tuple[str, ...]) -> tuple[str, ...]:
@@ -477,9 +381,7 @@ def _auto_expand_single_child_chains(root: Any) -> None:
 
 
 def _module_label(module: RunModuleRecord) -> str:
-    if module.moduletype_name:
-        return f"{module.name} {module.moduletype_name}"
-    return f"{module.name} ({module.kind})" if module.kind else module.name
+    return _strip_module_kind_suffix(module.name)
 
 
 def _normalized_finding_path(
@@ -540,6 +442,8 @@ def _add_module_children(
     finding_paths: set[tuple[str, ...]],
     finding_prefixes: set[tuple[str, ...]],
     aliases: dict[str, tuple[str, ...]],
+    navigation: _ModuleNavigation,
+    fully_acknowledged: set[tuple[str, ...]],
 ) -> None:
     for child in children:
         child_path = (*path, child.name)
@@ -569,9 +473,12 @@ def _add_module_children(
             _module_node_label(
                 label,
                 has_findings=child_key in finding_paths,
+                fully_acknowledged=child_key in fully_acknowledged,
             ),
             data=_ModuleSelection(target, child_path, aliases),
         )
+        navigation.nodes[child_key] = child_node
+        navigation.labels[child_key] = label
         for merged_path in merged_paths:
             branches[_module_path_key(merged_path)] = child_node
         _add_module_children(
@@ -583,6 +490,8 @@ def _add_module_children(
             finding_paths,
             finding_prefixes,
             aliases,
+            navigation,
+            fully_acknowledged,
         )
 
 
@@ -611,10 +520,13 @@ def _results_targets(record: RunRecord) -> list[RunTargetRecord]:
 def _target_root_name(target: RunTargetRecord) -> str:
     module = target.module
     roots = {
-        finding.module_path[0] for analyzer in target.analyzers for finding in analyzer.findings if finding.module_path
+        _strip_module_kind_suffix(finding.module_path[0])
+        for analyzer in target.analyzers
+        for finding in analyzer.findings
+        if finding.module_path
     }
     return (
-        module.name.split(":", 1)[-1]
+        _strip_module_kind_suffix(module.name.split(":", 1)[-1])
         if module is not None
         else next(iter(roots))
         if len(roots) == 1
@@ -622,18 +534,55 @@ def _target_root_name(target: RunTargetRecord) -> str:
     )
 
 
+def _fully_acknowledged_paths(record: RunRecord, acknowledged: frozenset[str]) -> set[tuple[str, ...]]:
+    """Normalized module paths whose displayed findings are all acknowledged."""
+    fully_acknowledged: set[tuple[str, ...]] = set()
+    for target in _results_targets(record):
+        if not any(analyzer.findings for analyzer in target.analyzers):
+            continue
+        root_name = _target_root_name(target)
+        aliases = _module_path_aliases(target, root_name)
+        keys_by_path: dict[tuple[str, ...], list[str]] = {}
+        for analyzer in target.analyzers:
+            findings_by_path: dict[tuple[str, ...], list[AnalysisFinding]] = {}
+            for finding in analyzer.findings:
+                path = _normalized_finding_path(target, root_name, finding, analyzer, aliases)
+                findings_by_path.setdefault(path, []).append(finding)
+            for path, findings in findings_by_path.items():
+                groups = _finding_groups(
+                    RunAnalyzerRecord(
+                        key=analyzer.key,
+                        name=analyzer.name,
+                        status=analyzer.status,
+                        findings=findings,
+                    )
+                )
+                for _kind, declaration_role, items in groups:
+                    for finding, _occurrence_count in items:
+                        key = finding_acknowledgement_key(
+                            target_name=target.target_name,
+                            analyzer_key=analyzer.key,
+                            finding=finding,
+                            declaration_role=declaration_role,
+                        )
+                        keys_by_path.setdefault(path, []).append(key)
+        for path, keys in keys_by_path.items():
+            if keys and all(key in acknowledged for key in keys):
+                fully_acknowledged.add(_module_path_key(path))
+    return fully_acknowledged
+
+
 def _populate_module_navigation(
     tree: Any,
     record: RunRecord,
     *,
-    filters: _ResultsFilters | None = None,
+    acknowledged: frozenset[str] = frozenset(),
 ) -> _ModuleNavigation:
     tree.reset("", data=None)
     tree.show_root = False
-    active_filters = filters if filters is not None else _ResultsFilters()
     navigation = _ModuleNavigation()
-    for raw_target in _results_targets(record):
-        target = _filtered_target(raw_target, active_filters)
+    fully_acknowledged = _fully_acknowledged_paths(record, acknowledged)
+    for target in _results_targets(record):
         if not any(analyzer.findings for analyzer in target.analyzers):
             continue
         module = target.module
@@ -642,27 +591,27 @@ def _populate_module_navigation(
         selection = _ModuleSelection(target, (root_name,), aliases)
         if navigation.first_selection is None:
             navigation.first_selection = selection
-        root_label = (
-            _module_label(module)
-            if module
-            else f"{target.target_name}:{root_name}"
-            if identifier_key(root_name) != identifier_key(target.target_name)
-            else target.target_name
-        )
+        # One root per analyzed target. Two targets can both contain a module
+        # named "BasePicture"; the target name keeps them distinct.
+        root_label = target.target_name
         finding_paths = {
             _module_path_key(_normalized_finding_path(target, root_name, finding, analyzer, aliases))
             for analyzer in target.analyzers
             for finding in analyzer.findings
         }
+        navigation.finding_paths |= finding_paths
         finding_prefixes = {path[:length] for path in finding_paths for length in range(1, len(path) + 1)}
         root_key = (identifier_key(root_name),)
         root_node = tree.root.add(
             _module_node_label(
                 root_label,
                 has_findings=root_key in finding_paths,
+                fully_acknowledged=root_key in fully_acknowledged,
             ),
             data=selection,
         )
+        navigation.nodes[root_key] = root_node
+        navigation.labels[root_key] = root_label
         branches = {root_key: root_node}
 
         if module is not None:
@@ -675,6 +624,8 @@ def _populate_module_navigation(
                 finding_paths,
                 finding_prefixes,
                 aliases,
+                navigation,
+                fully_acknowledged,
             )
         else:
             path_children: dict[tuple[str, ...], dict[str, str]] = {}
@@ -694,6 +645,8 @@ def _populate_module_navigation(
                 finding_paths,
                 finding_prefixes,
                 aliases,
+                navigation,
+                fully_acknowledged,
             )
         for analyzer in target.analyzers:
             for finding in analyzer.findings:
@@ -707,22 +660,17 @@ def _populate_module_navigation(
                             _module_node_label(
                                 prefix[-1],
                                 has_findings=key in finding_paths,
+                                fully_acknowledged=key in fully_acknowledged,
                             ),
                             data=_ModuleSelection(target, prefix, aliases),
                         )
                         branches[key] = node
+                        navigation.nodes[key] = node
+                        navigation.labels[key] = prefix[-1]
     _mark_leaf_nodes(tree.root)
     _auto_expand_single_child_chains(tree.root)
     tree.root.expand()
     return navigation
-
-
-def _details_control_line(detail_index: int, *, expanded: bool) -> Text:
-    line = Text("  ")
-    control = Text("Hide details" if expanded else "Details", style="underline #001ba3")
-    control.stylize(Style(meta={"@click": f"toggle_details({detail_index})"}))
-    line.append_text(control)
-    return line
 
 
 @dataclass(frozen=True, slots=True)
@@ -743,6 +691,7 @@ class _ReportModel:
 
     entries: tuple[Text | _RenderedFinding, ...]
     empty_text: str
+    acknowledgement_keys: tuple[str, ...] = ()
 
     def render(self, expanded_details: frozenset[int] = frozenset()) -> Text:
         lines: list[Text] = []
@@ -754,38 +703,77 @@ class _ReportModel:
         return Text("\n").join(lines) if lines else Text(self.empty_text, style="dim")
 
 
+def _finding_controls(
+    *,
+    acknowledged: bool,
+    acknowledgement_index: int,
+    detail_index: int,
+    expanded: bool,
+    has_details: bool,
+) -> Text:
+    controls = Text("  ")
+    acknowledge_control = Text(
+        "Unacknowledge" if acknowledged else "Acknowledge",
+        style="dim underline #58787e" if acknowledged else "underline #001ba3",
+    )
+    acknowledge_control.stylize(Style(meta={"@click": f"toggle_ack({acknowledgement_index})"}))
+    controls.append_text(acknowledge_control)
+    if has_details:
+        controls.append_text(Text("  \u00b7  ", style="dim"))
+        details_control = Text("Hide details" if expanded else "Details", style="underline #001ba3")
+        details_control.stylize(Style(meta={"@click": f"toggle_details({detail_index})"}))
+        controls.append_text(details_control)
+    return controls
+
+
 def _rendered_finding(
     finding: AnalysisFinding,
     *,
     occurrence_count: int,
     detail_index: int,
     analyzer_key: str,
+    acknowledged: bool,
+    acknowledgement_index: int,
 ) -> _RenderedFinding:
     header = Text("  ")
-    header.append_text(_severity_tag(_severity_for(finding, analyzer_key)))
+    if _severity_for(finding, analyzer_key) == "error":
+        header.append_text(_severity_tag("error"))
+    marker = "\u2713 " if acknowledged else ""
     header.append_text(
         Text(
-            sanitize_terminal_label(_finding_label(finding, occurrence_count=occurrence_count)),
-            style="bold",
+            sanitize_terminal_label(f"{marker}{_finding_label(finding, occurrence_count=occurrence_count)}"),
+            style="dim bold" if acknowledged else "bold",
         )
     )
     header_lines: list[Text] = [header]
-    location = _finding_location(finding)
-    if location:
-        header_lines.append(Text(sanitize_terminal_label(f"  {location}"), style="#38545a"))
     site = _site_label(finding)
     if site:
         header_lines.append(Text(sanitize_terminal_label(f"  {_readable_site(site)}"), style="#38545a"))
     details = _finding_details(finding)
+    collapsed = (
+        *header_lines,
+        _finding_controls(
+            acknowledged=acknowledged,
+            acknowledgement_index=acknowledgement_index,
+            detail_index=detail_index,
+            expanded=False,
+            has_details=bool(details),
+        ),
+    )
     if not details:
-        lines = tuple(header_lines)
-        return _RenderedFinding(detail_index, lines, lines)
+        return _RenderedFinding(detail_index, collapsed, collapsed)
     return _RenderedFinding(
         detail_index,
-        (*header_lines, _details_control_line(detail_index, expanded=False)),
+        collapsed,
         (
             *header_lines,
-            _details_control_line(detail_index, expanded=True),
+            _finding_controls(
+                acknowledged=acknowledged,
+                acknowledgement_index=acknowledgement_index,
+                detail_index=detail_index,
+                expanded=True,
+                has_details=True,
+            ),
             *(Text(sanitize_terminal_label(f"  {detail}")) for detail in details),
         ),
     )
@@ -795,22 +783,19 @@ def _build_report_model(
     selection: _ModuleSelection,
     *,
     show_empty_analyzers: bool,
-    filters: _ResultsFilters,
+    acknowledged: frozenset[str] = frozenset(),
 ) -> _ReportModel:
     target = selection.target
     path = _module_path_key(selection.path)
     entries: list[Text | _RenderedFinding] = []
+    acknowledgement_keys: list[str] = []
     detail_index = 0
-    # An analyzer with no findings is not a finding that the filters hid, so
-    # the empty-analyzer line is only meaningful without active filters.
-    show_empty = show_empty_analyzers and not filters.active()
+    show_empty = show_empty_analyzers
     for analyzer in target.analyzers:
         matching_findings: list[AnalysisFinding] = []
         for finding in analyzer.findings:
             normalized = _normalized_finding_path(target, selection.path[0], finding, analyzer, selection.aliases)
             if _module_path_key(normalized) != path:
-                continue
-            if not _finding_in_report(finding, analyzer, filters, normalized):
                 continue
             matching_findings.append(finding)
         matching = tuple(matching_findings)
@@ -826,44 +811,32 @@ def _build_report_model(
             RunAnalyzerRecord(key=analyzer.key, name=analyzer.name, status=analyzer.status, findings=matching)
         ):
             severity = _highest_severity([_severity_for(finding, analyzer.key) for finding, _count in items])
-            entries.append(
-                Text(
-                    sanitize_terminal_label(
-                        f"{_finding_group_label(kind, declaration_role)} ({sum(count for _, count in items)}) "
-                        f"[{severity}]"
-                    ),
-                    style="bold #674600",
-                )
-            )
+            group_label = f"{_finding_group_label(kind, declaration_role)} ({sum(count for _, count in items)})"
+            if severity == "error":
+                group_label = f"{group_label} [error]"
+            entries.append(Text(sanitize_terminal_label(group_label), style="bold #674600"))
             for finding_index, (finding, occurrence_count) in enumerate(items):
                 if finding_index:
                     entries.append(Text(""))
+                acknowledgement_key = finding_acknowledgement_key(
+                    target_name=target.target_name,
+                    analyzer_key=analyzer.key,
+                    finding=finding,
+                    declaration_role=declaration_role,
+                )
+                acknowledgement_keys.append(acknowledgement_key)
                 entries.append(
                     _rendered_finding(
                         finding,
                         occurrence_count=occurrence_count,
                         detail_index=detail_index,
                         analyzer_key=analyzer.key,
+                        acknowledged=acknowledgement_key in acknowledged,
+                        acknowledgement_index=len(acknowledgement_keys) - 1,
                     )
                 )
                 detail_index += 1
-    return _ReportModel(tuple(entries), _NO_FILTER_MATCH if filters.active() else _NO_FINDINGS)
-
-
-def _finding_in_report(
-    finding: AnalysisFinding,
-    analyzer: RunAnalyzerRecord,
-    filters: _ResultsFilters,
-    normalized_path: tuple[str, ...],
-) -> bool:
-    """Whether a finding at the selected module passes every active filter."""
-    if not filters.active():
-        return True
-    if not _analyzer_matches_filter(analyzer, filters.analyzer):
-        return False
-    if filters.severity and _severity_for(finding, analyzer.key) != filters.severity:
-        return False
-    return _path_matches_prefix(normalized_path, _module_prefix_key(filters.module))
+    return _ReportModel(tuple(entries), _NO_FINDINGS, tuple(acknowledgement_keys))
 
 
 def _module_findings_report(
@@ -871,12 +844,12 @@ def _module_findings_report(
     *,
     show_empty_analyzers: bool,
     expanded_details: frozenset[int] = frozenset(),
-    filters: _ResultsFilters | None = None,
+    acknowledged: frozenset[str] = frozenset(),
 ) -> Text:
     model = _build_report_model(
         selection,
         show_empty_analyzers=show_empty_analyzers,
-        filters=filters if filters is not None else _ResultsFilters(),
+        acknowledged=acknowledged,
     )
     return model.render(expanded_details)
 
@@ -888,13 +861,16 @@ if _TEXTUAL_STATIC is not None:
             self,
             content: str = "",
             *,
+            on_toggle_ack: Callable[[str, str], None],
             id: str | None = None,
             markup: bool = True,
         ) -> None:
             super().__init__(content, id=id, markup=markup)
+            self._on_toggle_ack = on_toggle_ack
             self._selection: _ModuleSelection | None = None
             self._show_empty = False
-            self._filters = _ResultsFilters()
+            self._run_id = ""
+            self._acknowledged: frozenset[str] = frozenset()
             self._model: _ReportModel | None = None
             self._expanded_details: set[int] = set()
             self._build_count = 0
@@ -909,16 +885,28 @@ if _TEXTUAL_STATIC is not None:
             selection: _ModuleSelection,
             *,
             show_empty_analyzers: bool,
-            filters: _ResultsFilters | None = None,
+            run_id: str = "",
+            acknowledged: frozenset[str] = frozenset(),
         ) -> None:
             self._selection = selection
             self._show_empty = show_empty_analyzers
-            self._filters = filters if filters is not None else _ResultsFilters()
+            self._run_id = run_id
+            self._acknowledged = acknowledged
             self._expanded_details = set()
+            self._rebuild()
+
+        def set_acknowledged(self, acknowledged: frozenset[str], *, run_id: str) -> None:
+            self._run_id = run_id
+            self._acknowledged = acknowledged
+            self._rebuild()
+
+        def _rebuild(self) -> None:
+            if self._selection is None:
+                return
             self._model = _build_report_model(
-                selection,
-                show_empty_analyzers=show_empty_analyzers,
-                filters=self._filters,
+                self._selection,
+                show_empty_analyzers=self._show_empty,
+                acknowledged=self._acknowledged,
             )
             self._build_count += 1
             self._refresh_report()
@@ -934,6 +922,10 @@ if _TEXTUAL_STATIC is not None:
                 self._expanded_details.add(index)
             # The model is reused: only the expanded lines are swapped in.
             self._refresh_report()
+
+        def action_toggle_ack(self, index: int) -> None:
+            if self._model is not None and 0 <= index < len(self._model.acknowledgement_keys):
+                self._on_toggle_ack(self._run_id, self._model.acknowledgement_keys[index])
 
 else:
     _FindingsReport = None
@@ -962,8 +954,49 @@ def _select_results_module(self: Any, selection: _ModuleSelection) -> None:
         findings_report.set_selection(
             selection,
             show_empty_analyzers=self._results_show_empty_analyzers(),
-            filters=_results_filters(self),
+            run_id=getattr(self, "_results_tree_run_id", ""),
+            acknowledged=getattr(self, "_results_acknowledged", frozenset()),
         )
+
+
+def _refresh_results_module_colors(self: Any, acknowledged: frozenset[str]) -> None:
+    """Recolor module nodes after an acknowledgement toggle."""
+    navigation = getattr(self, "_results_navigation", None)
+    record = getattr(self, "_selected_run_record", None)
+    if not isinstance(navigation, _ModuleNavigation) or record is None:
+        return
+    fully_acknowledged = _fully_acknowledged_paths(record, acknowledged)
+    for key, node in navigation.nodes.items():
+        node.label = _module_node_label(
+            navigation.labels[key],
+            has_findings=key in navigation.finding_paths,
+            fully_acknowledged=key in fully_acknowledged,
+        )
+        refresh = getattr(node, "refresh", None)
+        if callable(refresh):
+            refresh()
+
+
+def _toggle_results_acknowledgement(self: Any, run_id: str, key: str) -> None:
+    """Toggle one acknowledged finding on the selected run and persist it."""
+    if not run_id or run_id != getattr(self, "_results_tree_run_id", None):
+        return
+    acknowledged = set(getattr(self, "_results_acknowledged", frozenset()))
+    if key in acknowledged:
+        acknowledged.remove(key)
+        message = "Acknowledgement cleared."
+    else:
+        acknowledged.add(key)
+        message = "Acknowledged finding."
+    updated = frozenset(acknowledged)
+    self._results_acknowledged = updated
+    if not save_run_acknowledgements(run_id, updated):
+        message = f"{message} It could not be saved to the cache."
+    findings_report = getattr(self, "_results_findings_widget", None)
+    if findings_report is not None:
+        findings_report.set_acknowledged(updated, run_id=run_id)
+    _refresh_results_module_colors(self, updated)
+    self._write_output(message)
 
 
 def _current_project_path(self: Any) -> str:
@@ -1091,29 +1124,29 @@ def _render_results_tree(self: Any, record: RunRecord) -> None:
             "",
             id="results-findings-report",
             markup=False,
+            on_toggle_ack=self._toggle_results_acknowledgement,
         )
         _query_required(self, "#results-findings-host", _TEXTUAL_VERTICAL).mount(findings_report)
         self._results_findings_widget = findings_report
-    filters = _results_filters(self)
-    render_key = (record.run_id, filters.key())
+    render_key = record.run_id
     if getattr(self, "_results_tree_render_key", None) != render_key:
-        navigation = _populate_module_navigation(tree, record, filters=filters)
+        acknowledged = load_run_acknowledgements(record.run_id)
+        navigation = _populate_module_navigation(tree, record, acknowledged=acknowledged)
+        self._results_navigation = navigation
         self._results_tree_render_key = render_key
         self._results_tree_run_id = record.run_id
+        self._results_acknowledged = acknowledged
         self._selected_results_module = None
         if navigation.first_selection is not None:
             _select_results_module(self, navigation.first_selection)
         else:
-            message = _NO_FILTER_MATCH if filters.active() else "No findings"
-            if filters.active():
-                tree.reset(message, data=None)
-                tree.show_root = True
-            findings_report.update(message)
+            findings_report.update("No findings")
     elif self._selected_results_module is not None:
         findings_report.set_selection(
             self._selected_results_module,
             show_empty_analyzers=self._results_show_empty_analyzers(),
-            filters=filters,
+            run_id=record.run_id,
+            acknowledged=getattr(self, "_results_acknowledged", frozenset()),
         )
     self._refresh_shell_state()
     if record.run_id != previous_run_id:
@@ -1161,103 +1194,6 @@ def _toggle_results_show_empty_analyzers(self: Any) -> None:
         else "Hiding analyzers with no findings."
     )
     self._render_selected_run()
-
-
-def _results_filters(self: Any) -> _ResultsFilters:
-    filters = getattr(self, "_results_filter_state", None)
-    return filters if isinstance(filters, _ResultsFilters) else _ResultsFilters()
-
-
-def _results_filter_summary(filters: _ResultsFilters) -> str:
-    if not filters.active():
-        return "Cleared all results filters."
-    parts = [
-        f"analyzer {filters.analyzer}" if filters.analyzer else "",
-        f"severity {filters.severity}" if filters.severity else "",
-        f"module {filters.module}" if filters.module else "",
-    ]
-    return "Results filters: " + ", ".join(part for part in parts if part) + "."
-
-
-def _prompt_results_filter(self: Any, field: str) -> None:
-    if field not in _RESULTS_FILTER_FIELDS:
-        return
-    if getattr(self, "_active_view", None) != "results":
-        self._write_output("Results filters are available in the Results view.")
-        return
-    if self._interaction_screen_active() or getattr(self, "_active_request", None) is not None:
-        return
-    current = _results_filters(self)
-    title, message = _RESULTS_FILTER_PROMPTS[field]
-    request = InteractionRequest(
-        kind="prompt",
-        title=title,
-        message=message,
-        default=str(getattr(current, field)),
-    )
-    self.present_request(request, on_response_fn=lambda response: _apply_results_filter(self, field, response))
-
-
-def _apply_results_filter(self: Any, field: str, raw: object) -> None:
-    """Set or clear one Results filter and rebuild the tree with it."""
-    if field not in _RESULTS_FILTER_FIELDS:
-        return
-    text = "" if raw is None else str(raw).strip()
-    if field == "severity":
-        normalized = _normalize_severity_filter(text)
-        if normalized is None:
-            self._write_output(f"Unknown severity '{text}'. Use error, warning, info, or all.")
-            return
-        text = normalized
-    current = _results_filters(self)
-    if field == "analyzer":
-        updated = replace(current, analyzer=text)
-    elif field == "severity":
-        updated = replace(current, severity=text)
-    else:
-        updated = replace(current, module=text)
-    self._results_filter_state = updated
-    self._selected_results_module = None
-    self._write_output(_results_filter_summary(updated))
-    self._render_selected_run()
-
-
-def _clear_results_filters(self: Any) -> None:
-    self._results_filter_state = _ResultsFilters()
-    self._selected_results_module = None
-    self._write_output("Cleared all results filters.")
-    self._render_selected_run()
-
-
-def action_filter_results_analyzer(self: Any) -> None:
-    _prompt_results_filter(self, "analyzer")
-
-
-def action_filter_results_severity(self: Any) -> None:
-    _prompt_results_filter(self, "severity")
-
-
-def action_filter_results_module(self: Any) -> None:
-    _prompt_results_filter(self, "module")
-
-
-def action_clear_results_filters(self: Any) -> None:
-    _clear_results_filters(self)
-
-
-def results_filter_help_lines() -> tuple[str, ...]:
-    """The Results filter keys and their meaning, for the help popup."""
-    return (
-        "Results Filters",
-        "=" * 16,
-        "",
-        "  f   Filter by analyzer key or name",
-        "  s   Filter by severity (error, warning, info)",
-        "  m   Filter by module path prefix, for example Root.A",
-        "  r   Clear all results filters",
-        "",
-        "A filter that matches nothing says so in the module tree and the findings pane.",
-    )
 
 
 def _expand_all_results(self: Any) -> None:
@@ -1361,19 +1297,13 @@ if TYPE_CHECKING:
         def _refresh_results_runs_list(self) -> None: ...
         def _render_results_tree(self, record: RunRecord) -> None: ...
         def _render_selected_run(self) -> None: ...
+        def _toggle_results_acknowledgement(self, run_id: str, key: str) -> None: ...
         def _request_results_run_selection(self, run_id: str) -> None: ...
         def _apply_pending_results_run_selection(self) -> None: ...
         def _expand_all_results(self) -> None: ...
         def _collapse_all_results(self) -> None: ...
         def _results_show_empty_analyzers(self) -> bool: ...
         def _toggle_results_show_empty_analyzers(self) -> None: ...
-        def _results_filters(self) -> _ResultsFilters: ...
-        def _apply_results_filter(self, field: str, raw: object) -> None: ...
-        def _clear_results_filters(self) -> None: ...
-        def action_filter_results_analyzer(self) -> None: ...
-        def action_filter_results_severity(self) -> None: ...
-        def action_filter_results_module(self) -> None: ...
-        def action_clear_results_filters(self) -> None: ...
         def _delete_selected_run(self) -> None: ...
         def _refresh_results_view(self) -> None: ...
 else:
@@ -1387,18 +1317,12 @@ else:
         _refresh_results_runs_list = _refresh_results_runs_list
         _render_results_tree = _render_results_tree
         _render_selected_run = _render_selected_run
+        _toggle_results_acknowledgement = _toggle_results_acknowledgement
         _request_results_run_selection = _request_results_run_selection
         _apply_pending_results_run_selection = _apply_pending_results_run_selection
         _expand_all_results = _expand_all_results
         _collapse_all_results = _collapse_all_results
         _results_show_empty_analyzers = _results_show_empty_analyzers
         _toggle_results_show_empty_analyzers = _toggle_results_show_empty_analyzers
-        _results_filters = _results_filters
-        _apply_results_filter = _apply_results_filter
-        _clear_results_filters = _clear_results_filters
-        action_filter_results_analyzer = action_filter_results_analyzer
-        action_filter_results_severity = action_filter_results_severity
-        action_filter_results_module = action_filter_results_module
-        action_clear_results_filters = action_clear_results_filters
         _delete_selected_run = _delete_selected_run
         _refresh_results_view = _refresh_results_view

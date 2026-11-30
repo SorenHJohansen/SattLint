@@ -124,18 +124,20 @@ class RunAnalyzerRecord:
     skip_reason: str | None = None
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        # A stored run keeps what the Results view renders: the analyzer label
+        # and status plus its findings and their details. Runtime telemetry
+        # (timings, report metadata) is not history. A failed analyzer keeps its
+        # message because it explains the run's status.
+        payload: dict[str, object] = {
             "key": self.key,
             "name": self.name,
             "status": self.status,
-            "summary": self.summary,
-            "report_kind": self.report_kind,
-            "issue_count": self.issue_count,
-            "findings": [finding.to_dict() for finding in self.findings],
-            "duration_ms": self.duration_ms,
-            "phase_timings_ms": [phase.to_dict() for phase in self.phase_timings_ms],
             "skip_reason": self.skip_reason,
+            "findings": [finding.to_dict() for finding in self.findings],
         }
+        if self.status == "failed" and self.summary:
+            payload["summary"] = self.summary
+        return payload
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, object]) -> RunAnalyzerRecord:
@@ -227,16 +229,13 @@ class RunTargetRecord:
     load_duration_ms: float | None = None
 
     def to_dict(self) -> dict[str, object]:
+        # The module tree and load timings stay in memory while the run is
+        # produced; the Results view rebuilds the tree from finding module
+        # paths, so neither belongs in the stored record.
         return {
             "target_name": self.target_name,
             "is_library": self.is_library,
             "analyzers": [analyzer.to_dict() for analyzer in self.analyzers],
-            "stage_timings_ms": self.stage_timings_ms.to_dict() if self.stage_timings_ms is not None else None,
-            "graphics_timings_ms": (
-                self.graphics_timings_ms.to_dict() if self.graphics_timings_ms is not None else None
-            ),
-            "module": self.module.to_dict() if self.module is not None else None,
-            "load_duration_ms": self.load_duration_ms,
         }
 
     @classmethod
@@ -402,6 +401,10 @@ class RunRecord:
         return RUN_STATUS_OK
 
     def to_dict(self) -> dict[str, object]:
+        # A stored record carries only the run identity, its status, the
+        # targets and findings the Results view renders, and the failure detail
+        # that explains an incomplete run. Session output, selected keys, and
+        # per-stage timings stay in the live run, not in history.
         return {
             "schema_version": RUN_RECORD_SCHEMA_VERSION,
             "run_id": self.run_id,
@@ -409,11 +412,9 @@ class RunRecord:
             "finished_at": self.finished_at,
             "project_tag": self.project_tag,
             "project_path": self.project_path,
-            "selected_analyzers": list(self.selected_analyzers),
             "cancelled": self.cancelled,
             "targets": [target.to_dict() for target in self.targets],
             "project_analyzers": [analyzer.to_dict() for analyzer in self.project_analyzers],
-            "output_lines": list(self.output_lines),
             "truncated": self.truncated,
             "truncation_note": self.truncation_note,
             "status": self.status,

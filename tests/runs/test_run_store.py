@@ -23,10 +23,12 @@ from sattlint.runs import (
     delete_run,
     list_runs,
     load_run,
+    load_run_acknowledgements,
     prune_runs,
     prune_unreadable_runs,
     run_history_policy,
     save_run,
+    save_run_acknowledgements,
     save_run_for_history,
     scan_runs,
 )
@@ -106,15 +108,17 @@ def test_run_record_round_trips_through_dict() -> None:
 
     assert restored.run_id == ""
     assert restored.project_tag == "RootProgram"
-    assert restored.selected_analyzers == ("variables", "timing")
-    assert restored.output_lines == ("=== Target: RootProgram ===", "variables summary")
     assert restored.target_count == 1
     assert restored.analyzer_count == 1
     assert restored.issue_count == 1
     assert restored.occurrence_count == 1
     assert restored.finding_count == 1
     assert restored.targets[0].analyzers[0].findings[0].message == "declared but never read"
-    assert restored.targets[0].module == record.targets[0].module
+    # Only display data is persisted: session output, selected keys, and the
+    # module tree stay in the live run.
+    assert restored.selected_analyzers == ()
+    assert restored.output_lines == ()
+    assert restored.targets[0].module is None
 
 
 def test_save_and_load_run(tmp_path: Path) -> None:
@@ -127,33 +131,28 @@ def test_save_and_load_run(tmp_path: Path) -> None:
     assert loaded is not None
     assert loaded.finished_at == "2026-09-06T10:05:00Z"
     assert loaded.targets[0].analyzers[0].key == "variables"
-    assert loaded.targets[0].module == record.targets[0].module
+    # The module tree is rebuilt from finding module paths in the Results view.
+    assert loaded.targets[0].module is None
 
 
-def test_run_timings_round_trip_through_the_store(tmp_path: Path) -> None:
+def test_run_timings_are_not_stored(tmp_path: Path) -> None:
     stored = save_run(_sample_record_with_timings(), runs_dir=tmp_path)
 
     loaded = load_run(stored.run_id, runs_dir=tmp_path)
 
     assert loaded is not None
     target = loaded.targets[0]
-    assert target.load_duration_ms == 812.5
-    assert target.stage_timings_ms == {"load_or_parse": 12.5, "validate": 3.0}
-    assert target.graphics_timings_ms == {"correlate-picture-display": 7.25}
-    assert target.analyzers[0].phase_timings_ms == (
-        PhaseTiming(phase="scan", duration_ms=4.5),
-        PhaseTiming(phase="report", duration_ms=2.0),
-    )
+    assert target.load_duration_ms is None
+    assert target.stage_timings_ms is None
+    assert target.graphics_timings_ms is None
+    assert target.analyzers[0].phase_timings_ms == ()
 
     payload = json.loads((tmp_path / f"{stored.run_id}.json").read_text(encoding="utf-8"))
     target_payload = payload["targets"][0]
-    assert target_payload["load_duration_ms"] == 812.5
-    assert target_payload["stage_timings_ms"] == {"load_or_parse": 12.5, "validate": 3.0}
-    assert target_payload["graphics_timings_ms"] == {"correlate-picture-display": 7.25}
-    assert target_payload["analyzers"][0]["phase_timings_ms"] == [
-        {"phase": "scan", "duration_ms": 4.5},
-        {"phase": "report", "duration_ms": 2.0},
-    ]
+    assert "load_duration_ms" not in target_payload
+    assert "stage_timings_ms" not in target_payload
+    assert "graphics_timings_ms" not in target_payload
+    assert "phase_timings_ms" not in target_payload["analyzers"][0]
 
 
 def test_dict_shaped_timing_payload_from_older_records_still_loads() -> None:
@@ -213,13 +212,37 @@ def test_save_run_writes_summary_sidecar(tmp_path: Path) -> None:
     assert payload["issue_count"] == 1
 
 
-def test_list_runs_validates_the_record_before_trusting_the_sidecar(tmp_path: Path) -> None:
+def test_list_runs_trusts_a_valid_summary_sidecar(tmp_path: Path) -> None:
     record = save_run(_sample_record(), runs_dir=tmp_path)
     (tmp_path / f"{record.run_id}.json").write_text("not json", encoding="utf-8")
 
     summaries = list_runs(runs_dir=tmp_path)
 
-    assert summaries == ()
+    # Listing reads the sidecar, not the record; the record is validated when
+    # the run is opened.
+    assert [summary.run_id for summary in summaries] == [record.run_id]
+
+
+def test_list_runs_reads_a_versionless_legacy_sidecar_without_parsing_the_record(tmp_path: Path) -> None:
+    record = save_run(_sample_record(), runs_dir=tmp_path)
+    (tmp_path / f"{record.run_id}.json").write_text("not json", encoding="utf-8")
+    legacy_summary = {
+        "run_id": record.run_id,
+        "started_at": "2026-09-06T10:00:00Z",
+        "finished_at": "2026-09-06T10:05:00Z",
+        "project_tag": "RootProgram",
+        "target_count": 1,
+        "analyzer_count": 1,
+        "issue_count": 2,
+        "cancelled": False,
+    }
+    (tmp_path / f"{record.run_id}.summary").write_text(json.dumps(legacy_summary), encoding="utf-8")
+
+    summaries = list_runs(runs_dir=tmp_path)
+
+    assert [summary.run_id for summary in summaries] == [record.run_id]
+    assert summaries[0].issue_count == 2
+    assert summaries[0].finding_count == 2
 
 
 def test_list_runs_summarizes_legacy_run_without_writing(tmp_path: Path) -> None:
@@ -265,7 +288,7 @@ def test_prune_runs_removes_summary_sidecars(tmp_path: Path) -> None:
     assert len(remaining) == 2
 
 
-def test_prune_runs_removes_legacy_acknowledgement_sidecars(tmp_path: Path) -> None:
+def test_prune_runs_removes_orphan_acknowledgement_sidecars(tmp_path: Path) -> None:
     record = save_run(_sample_record(), runs_dir=tmp_path)
     orphan_id = "20260101T000000000000Z"
     for run_id in (record.run_id, orphan_id):
@@ -273,7 +296,30 @@ def test_prune_runs_removes_legacy_acknowledgement_sidecars(tmp_path: Path) -> N
 
     prune_runs(tmp_path, limit=5)
 
-    assert not list(tmp_path.glob("*.acknowledged"))
+    assert (tmp_path / f"{record.run_id}.acknowledged").exists()
+    assert not (tmp_path / f"{orphan_id}.acknowledged").exists()
+
+
+def test_acknowledgements_round_trip_and_delete_with_the_run(tmp_path: Path) -> None:
+    record = save_run(_sample_record(), runs_dir=tmp_path)
+
+    assert save_run_acknowledgements(record.run_id, {"key-a", "key-b"}, runs_dir=tmp_path) is True
+    assert load_run_acknowledgements(record.run_id, runs_dir=tmp_path) == frozenset({"key-a", "key-b"})
+
+    assert save_run_acknowledgements(record.run_id, set(), runs_dir=tmp_path) is True
+    assert load_run_acknowledgements(record.run_id, runs_dir=tmp_path) == frozenset()
+
+    assert save_run_acknowledgements(record.run_id, {"key-a"}, runs_dir=tmp_path) is True
+    assert delete_run(record.run_id, runs_dir=tmp_path) is True
+    assert not (tmp_path / f"{record.run_id}.acknowledged").exists()
+    assert load_run_acknowledgements(record.run_id, runs_dir=tmp_path) == frozenset()
+
+
+def test_unreadable_acknowledgement_sidecar_means_no_acknowledgements(tmp_path: Path) -> None:
+    record = save_run(_sample_record(), runs_dir=tmp_path)
+    (tmp_path / f"{record.run_id}.acknowledged").write_text("not json", encoding="utf-8")
+
+    assert load_run_acknowledgements(record.run_id, runs_dir=tmp_path) == frozenset()
 
 
 def test_prune_runs_removes_oldest_beyond_limit(tmp_path: Path) -> None:
@@ -544,35 +590,22 @@ def _record_with_output_lines(output_lines: tuple[str, ...]) -> RunRecord:
     )
 
 
-def test_save_run_truncates_a_huge_output_lines_tuple(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(runs_io, "RUN_OUTPUT_LINE_LIMIT", 10)
-    monkeypatch.setattr(runs_io, "RUN_OUTPUT_CHAR_LIMIT", 120)
+def test_save_run_does_not_store_session_output(tmp_path: Path) -> None:
     record = _record_with_output_lines(tuple(f"output line {index} " + "x" * 40 for index in range(50)))
 
     stored = save_run(record, runs_dir=tmp_path)
 
-    assert stored.truncated is True
-    assert stored.truncation_note is not None
-    assert "truncated" in stored.truncation_note
-    assert len(stored.output_lines) <= 10
-    assert sum(len(line) for line in stored.output_lines) <= 120
-
+    assert stored.truncated is False
     loaded = load_run(stored.run_id, runs_dir=tmp_path)
     assert loaded is not None
-    assert loaded.output_lines == stored.output_lines
-    assert loaded.truncated is True
+    assert loaded.output_lines == ()
+    payload = json.loads((tmp_path / f"{stored.run_id}.json").read_text(encoding="utf-8"))
+    assert "output_lines" not in payload
     summary_payload = json.loads((tmp_path / f"{stored.run_id}.summary").read_text(encoding="utf-8"))
     assert summary_payload["run_id"] == stored.run_id
 
 
-def test_save_run_truncates_a_long_analyzer_summary(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(runs_io, "RUN_ANALYZER_SUMMARY_CHAR_LIMIT", 40)
+def test_save_run_does_not_store_analyzer_summary(tmp_path: Path) -> None:
     record = RunRecord(
         run_id="",
         started_at="2026-09-06T10:00:00Z",
@@ -590,17 +623,56 @@ def test_save_run_truncates_a_long_analyzer_summary(
 
     stored = save_run(record, runs_dir=tmp_path)
 
-    bounded_summary = stored.project_analyzers[0].summary
-    assert bounded_summary is not None
-    assert len(bounded_summary) == 40
-    assert bounded_summary.endswith("[truncated]")
-    assert stored.truncated is True
-    assert stored.truncation_note is not None
-    assert "truncated" in stored.truncation_note
-
     loaded = load_run(stored.run_id, runs_dir=tmp_path)
     assert loaded is not None
-    assert loaded.project_analyzers[0].summary == bounded_summary
+    assert loaded.project_analyzers[0].summary is None
+    payload = json.loads((tmp_path / f"{stored.run_id}.json").read_text(encoding="utf-8"))
+    assert "summary" not in payload["project_analyzers"][0]
+
+
+def test_save_run_does_not_store_the_module_tree_so_findings_survive(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A large module tree used to consume the whole record budget before the
+    # findings were written, leaving a stored run with no findings at all.
+    monkeypatch.setattr(runs_io, "RUN_RECORD_MAX_BYTES", 8 * 1024)
+    findings = tuple(
+        AnalysisFinding(kind="unused", message=f"finding {index}", module_path=("Demo", "Step")) for index in range(3)
+    )
+    module = RunModuleRecord(
+        name="Demo",
+        children=tuple(RunModuleRecord(name=f"Step{index}", kind="Step") for index in range(2000)),
+    )
+    record = RunRecord(
+        run_id="",
+        started_at="2026-09-06T10:00:00Z",
+        finished_at="2026-09-06T10:05:00Z",
+        project_tag="Demo",
+        targets=(
+            RunTargetRecord(
+                target_name="Demo",
+                module=module,
+                analyzers=(
+                    RunAnalyzerRecord(
+                        key="variables",
+                        name="Variable issues",
+                        status="completed",
+                        findings=findings,
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    stored = save_run(record, runs_dir=tmp_path)
+
+    assert stored.truncated is False
+    payload = json.loads((tmp_path / f"{stored.run_id}.json").read_text(encoding="utf-8"))
+    assert "module" not in payload["targets"][0]
+    loaded = load_run(stored.run_id, runs_dir=tmp_path)
+    assert loaded is not None
+    assert len(loaded.targets[0].analyzers[0].findings) == len(findings)
 
 
 def test_save_run_leaves_a_normal_record_untruncated(tmp_path: Path) -> None:
@@ -613,28 +685,6 @@ def test_save_run_leaves_a_normal_record_untruncated(tmp_path: Path) -> None:
     assert loaded is not None
     assert loaded.truncated is False
     assert loaded.truncation_note is None
-
-
-def test_save_run_drops_output_when_the_record_exceeds_the_byte_cap(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(runs_io, "RUN_RECORD_MAX_BYTES", 2200)
-    record = _record_with_output_lines(("y" * 6000,))
-
-    stored = save_run(record, runs_dir=tmp_path)
-
-    assert stored.output_lines == ()
-    assert stored.truncated is True
-    assert stored.truncation_note is not None
-    assert "exceeded" in stored.truncation_note
-    record_path = tmp_path / f"{stored.run_id}.json"
-    assert record_path.stat().st_size <= runs_io.RUN_RECORD_MAX_BYTES
-
-    loaded = load_run(stored.run_id, runs_dir=tmp_path)
-    assert loaded is not None
-    assert loaded.output_lines == ()
-    assert loaded.truncated is True
 
 
 def test_save_run_drops_findings_to_fit_the_record_cap(
@@ -677,13 +727,11 @@ def test_save_run_drops_findings_to_fit_the_record_cap(
     analyzer = stored.targets[0].analyzers[0]
     stored_count = len(analyzer.findings)
     assert 0 < stored_count < len(findings)
-    assert analyzer.issue_count == len(findings)
     assert f"stored {stored_count} of {len(findings)} findings" in stored.truncation_note
 
     loaded = load_run(stored.run_id, runs_dir=tmp_path)
     assert loaded is not None
     assert len(loaded.targets[0].analyzers[0].findings) == stored_count
-    assert loaded.targets[0].analyzers[0].issue_count == len(findings)
     assert loaded.truncated is True
 
 

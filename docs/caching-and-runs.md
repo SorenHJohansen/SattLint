@@ -185,13 +185,21 @@ Run history is stored beside the cache:
 
 Each run has:
 
-- `<run-id>.json`: the full run record;
+- `<run-id>.json`: the run record, holding only what the Results view renders —
+  run identity, status, targets, analyzers, findings and their details, and the
+  failure detail for an incomplete run;
 - `<run-id>.summary`: a small sidecar that lets the results view list runs
-  without loading every finding.
+  without loading every finding;
+- `<run-id>.acknowledged`: the finding keys acknowledged for that run, when any
+  exist.
 
-`sattlint runs list` lists stored runs with their status and counts, and
-`sattlint runs show` shows one run's analyzers and failure detail. Both read the
-store without writing to it.
+Session output, module trees, selected analyzer keys, and stage timings stay in
+the live run and are not persisted. The Results view rebuilds the module tree
+from each finding's module path.
+
+`sattlint runs list` lists stored runs with their status and counts from the
+summary sidecars, and `sattlint runs show` shows one run's analyzers and failure
+detail. Both read the store without writing to it.
 
 ### Run IDs
 
@@ -268,22 +276,12 @@ refused the same way.
 
 ### Record bounds
 
-Run history holds diagnostics that can become large, so a record is bounded
-before it is written:
-
-- session output keeps at most 2,000 lines and at most 512 KiB of text;
-- each analyzer summary is capped at 4,000 characters, with a visible
-  `[truncated]` marker;
-- the serialized record is capped at 8 MiB. If session output still pushes the
-  record past that cap, the output lines are dropped and the record says so.
-- findings are then dropped progressively, target analyzers first and project
-  analyzers after, from the end of each analyzer's finding tuple, until the
-  record fits or no findings remain. Each analyzer keeps its reported
-  `issue_count`, and the truncation note states how many findings were stored
-  versus reported.
-- if findings alone do not bring the record under the cap, the module trees are
-  dropped. Only a record whose metadata alone exceeds the cap carries an
-  oversize note.
+A stored record holds only display data, so findings are the one part that can
+become large. The serialized record is capped at 8 MiB. When the full finding
+set does not fit, findings are dropped progressively — target analyzers first
+and project analyzers after, from the end of each analyzer's finding tuple —
+until the record fits or no findings remain. The truncation note states how many
+findings were stored versus reported.
 
 A shortened record has `truncated: true` and a `truncation_note` that names what
 was cut. A record that fits keeps `truncated: false` and `truncation_note: null`.
@@ -295,9 +293,10 @@ schema version is unchanged.
 `run_history.enabled` controls whether runs are saved, including failed
 attempts. `run_history.limit` controls how many recent readable runs remain for
 one project. Saving in one project never deletes another project's history.
-Pruning removes the oldest readable runs in that project and their summary
-sidecars, and leaves records this build cannot load in place so a downgrade
-cannot delete newer history. The configured limit must be a positive integer.
+Pruning removes the oldest readable runs in that project and their summary and
+acknowledgement sidecars, and leaves records this build cannot load in place so
+a downgrade cannot delete newer history. The configured limit must be a positive
+integer.
 
 `sattlint runs prune` is a separate maintenance command. Without options it
 removes corrupt records that this build cannot load, together with their
@@ -307,6 +306,18 @@ one project, and only then: a plain prune never deletes a record it can read.
 The `--keep` cut needs a project scope; pass `--project` or `--all-projects`.
 `--force` is the only way to delete a record from another schema version.
 
+### Acknowledgements
+
+The Results view can mark a finding as acknowledged for the selected run.
+Acknowledgement is stored by a stable finding key, not by row index, so it
+survives re-rendering and record truncation. A missing or unreadable
+acknowledgement sidecar means the run has no acknowledgements and never blocks
+opening the run. Deleting or pruning the run removes its acknowledgements with
+it.
+
+An acknowledgement is a per-run review marker. For a durable, checked-in
+decision that survives new runs, use the baseline.
+
 ### Accepted findings
 
 Accepted findings live in the checked-in baseline next to the project file.
@@ -315,12 +326,15 @@ it. See [Baseline](cli.md#sattlint-baseline) for the commands.
 
 ### Corruption handling
 
-A corrupt or unreadable run file is ignored by queries and reported by
-`sattlint runs list`, which counts the records it could not read and names their
-run IDs. When a newer record cannot be read, `findings --run latest` fails with
-exit code `2` instead of silently resolving to an older record. Listing runs
-never writes to the run store. A failed save leaves the previous record intact
-because writes are atomic.
+A run file with no usable summary sidecar is read to decide whether it is
+readable. A corrupt or unreadable record is reported by `sattlint runs list`,
+which counts the records it could not read and names their run IDs. A record
+with a valid sidecar is listed from that sidecar and fails only when it is
+opened, so a damaged record never makes listing parse every other record. When
+a newer record cannot be read, `findings --run latest` fails with exit code `2`
+instead of silently resolving to an older record. Listing runs never writes to
+the run store. A failed save leaves the previous record intact because writes
+are atomic.
 
 `sattlint runs prune` removes corrupt and unreadable records and their sidecars
 and reports how many it removed. Records skipped because of an unknown schema

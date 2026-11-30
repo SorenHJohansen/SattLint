@@ -15,6 +15,7 @@ from sattlint.runs import (
     RunRecord,
     RunTargetRecord,
 )
+from sattlint.runs.finding_keys import finding_acknowledgement_key
 from sattlint.ui import _app_textual_results as results_module
 from sattlint.ui import _app_textual_settings as settings_module
 from sattlint.ui import _app_textual_setup_targets as app_textual_setup_targets_module
@@ -82,7 +83,7 @@ def test_module_navigation_includes_project_level_analyzers() -> None:
 
     assert selection is not None
     assert selection.target.target_name == "Project"
-    assert tree.root.children[0].label.plain == "Project:Prog"
+    assert tree.root.children[0].label.plain == "Project"
 
 
 def test_module_navigation_merges_single_child_chains_but_keeps_findings_selectable() -> None:
@@ -92,10 +93,10 @@ def test_module_navigation_merges_single_child_chains_but_keeps_findings_selecta
 
     assert selection is not None
     root = tree.root.children[0]
-    assert root.label.plain == "Lib:Root (SingleModule)"
+    assert root.label.plain == "Root"
     assert len(root.children) == 1
     intermediate = root.children[0]
-    assert intermediate.label.plain == "InlineLager.L1 (FrameModule)"
+    assert intermediate.label.plain == "InlineLager.L1"
     assert intermediate.data.path == ("Root", "InlineLager", "L1")
     assert list(intermediate.children) == []
 
@@ -146,7 +147,7 @@ def test_module_findings_keep_sites_duplicates_and_details() -> None:
     assert first.suggestion not in report
 
 
-def test_module_findings_report_shows_the_source_location() -> None:
+def test_module_findings_report_omits_the_source_location() -> None:
     finding = AnalysisFinding(
         kind="unused",
         message="declaration",
@@ -166,12 +167,60 @@ def test_module_findings_report_shows_the_source_location() -> None:
 
     report = results_module._module_findings_report(selection, show_empty_analyzers=False).plain
 
-    assert "  [warning] Param\n  programs/Demo.s:12:4\n  Equation Control" in report
+    assert "  Param\n  Equation Control" in report
+    assert "programs/Demo.s:12:4" not in report
 
     expanded = results_module._module_findings_report(
         selection, show_empty_analyzers=False, expanded_details=frozenset({0})
     ).plain
-    assert "Location: programs/Demo.s:12:4" in expanded
+    assert "Location:" not in expanded
+    assert "programs/Demo.s:12:4" not in expanded
+
+
+def test_module_labels_strip_analyzer_kind_suffixes() -> None:
+    target = RunTargetRecord(
+        target_name="Lib",
+        analyzers=(
+            RunAnalyzerRecord(
+                key="variables",
+                name="Variable issues",
+                status="completed",
+                findings=(
+                    AnalysisFinding(
+                        kind="unused",
+                        message="m",
+                        module_path=("BasePicture<BP>", "L1<FM>", "Step<SM>"),
+                    ),
+                ),
+            ),
+        ),
+    )
+    record = RunRecord(run_id="r1", started_at="s", finished_at="f", project_tag="", targets=(target,))
+    tree = results_module._new_results_tree()
+
+    results_module._populate_module_navigation(tree, record)
+
+    root = tree.root.children[0]
+    assert root.label.plain == "Lib"
+    assert [child.label.plain for child in root.children] == ["L1.Step"]
+
+
+def test_results_report_shows_error_severity_only() -> None:
+    findings = (
+        AnalysisFinding(kind="dataflow.dead_overwrite", message="error one", module_path=("Root",)),
+        AnalysisFinding(kind="unused", message="warning one", module_path=("Root",)),
+    )
+    target = RunTargetRecord(
+        target_name="Root",
+        analyzers=(RunAnalyzerRecord(key="variables", name="Variable issues", status="completed", findings=findings),),
+    )
+    selection = results_module._ModuleSelection(target, ("Root",), {})
+
+    report = results_module._module_findings_report(selection, show_empty_analyzers=False).plain
+
+    assert "[error]" in report
+    assert "[warning]" not in report
+    assert "[info]" not in report
 
 
 def test_module_navigation_prunes_empty_subtrees_before_merging_paths() -> None:
@@ -228,9 +277,9 @@ def test_datatype_field_findings_show_each_field_and_omit_completed_status() -> 
     report = results_module._module_findings_report(tree.root.children[0].children[0].data, show_empty_analyzers=False)
     report = report.plain
     assert report.startswith("Variable issues\nUnused datatype field (3)")
-    assert "  [info] DeliveryFail" in report
-    assert "  [info] NotEmpty" in report
-    assert "  [info] PrepareMix" in report
+    assert "  DeliveryFail" in report
+    assert "  NotEmpty" in report
+    assert "  PrepareMix" in report
     assert "datatype 'MixStepTextType'" not in report
 
 
@@ -286,12 +335,12 @@ def test_module_navigation_shows_only_invoked_type_and_keeps_its_findings() -> N
     results_module._populate_module_navigation(tree, record)
 
     start_master = tree.root.children[0].children[0]
-    assert start_master.label.plain == "StartMaster.InlineLager.L1.L2 (FrameModule)"
+    assert start_master.label.plain == "StartMaster.InlineLager.L1.L2"
     assert len(tree.root.children[0].children) == 1
     inline = start_master
     report = results_module._module_findings_report(inline.data, show_empty_analyzers=False)
-    assert "  [warning] a" in report.plain.splitlines()
-    assert "  [warning] b" in report.plain.splitlines()
+    assert "  a" in report.plain.splitlines()
+    assert "  b" in report.plain.splitlines()
 
     legacy = replace(record, targets=(replace(target, module=None),))
     results_module._populate_module_navigation(tree, legacy)
@@ -792,9 +841,9 @@ def test_finding_groups_split_local_variables_and_module_parameters() -> None:
 
     report = results_module._module_findings_report(selection, show_empty_analyzers=False).plain
 
-    assert "Unused module parameter (1) [warning]\n  [warning] Param" in report
-    assert "Unused local variable (1) [warning]\n  [warning] Local" in report
-    assert "Unused variable (1) [warning]\n  [warning] Unknown" in report
+    assert "Unused module parameter (1)\n  Param" in report
+    assert "Unused local variable (1)\n  Local" in report
+    assert "Unused variable (1)\n  Unknown" in report
 
 
 def test_finding_groups_keep_distinct_data_payloads() -> None:
@@ -861,3 +910,85 @@ def test_module_path_keys_treat_identity_names_as_one_branch() -> None:
         ("library", "CHILD")
     )
     assert results_module._module_path_key(("Straße",)) != results_module._module_path_key(("STRASSE",))
+
+
+def test_report_model_marks_and_exposes_acknowledged_findings() -> None:
+    record = _record()
+    target = record.targets[0]
+    selection = results_module._ModuleSelection(
+        target,
+        ("Root", "InlineLager", "L1"),
+        results_module._module_path_aliases(target, "Root"),
+    )
+
+    model = results_module._build_report_model(selection, show_empty_analyzers=False)
+    assert len(model.acknowledgement_keys) == 1
+    assert "Acknowledge" in model.render().plain
+    assert "\u2713" not in model.render().plain
+
+    acknowledged = results_module._build_report_model(
+        selection,
+        show_empty_analyzers=False,
+        acknowledged=frozenset(model.acknowledgement_keys),
+    )
+    assert "\u2713" in acknowledged.render().plain
+    assert "Unacknowledge" in acknowledged.render().plain
+
+
+def test_results_tree_marks_a_module_green_when_all_its_findings_are_acknowledged() -> None:
+    record = _record()
+    finding = record.targets[0].analyzers[0].findings[0]
+    key = finding_acknowledgement_key(target_name="Root", analyzer_key="variables", finding=finding)
+    tree = results_module._new_results_tree()
+
+    navigation = results_module._populate_module_navigation(tree, record, acknowledged=frozenset({key}))
+
+    module_key = results_module._module_path_key(("Root", "InlineLager", "L1"))
+    assert navigation.nodes[module_key].label.style == "bold #1b7f3a"
+    assert navigation.nodes[results_module._module_path_key(("Root",))].label.style == ""
+
+
+def test_refresh_results_module_colors_recolors_after_acknowledgement() -> None:
+    record = _record()
+    finding = record.targets[0].analyzers[0].findings[0]
+    key = finding_acknowledgement_key(target_name="Root", analyzer_key="variables", finding=finding)
+    tree = results_module._new_results_tree()
+    navigation = results_module._populate_module_navigation(tree, record)
+    app_instance = SimpleNamespace(_results_navigation=navigation, _selected_run_record=record)
+
+    module_key = results_module._module_path_key(("Root", "InlineLager", "L1"))
+    results_module._refresh_results_module_colors(app_instance, frozenset({key}))
+    assert navigation.nodes[module_key].label.style == "bold #1b7f3a"
+
+    results_module._refresh_results_module_colors(app_instance, frozenset())
+    assert navigation.nodes[module_key].label.style == "bold #674600"
+
+
+def test_toggle_results_acknowledgement_persists_the_new_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    saved: list[tuple[str, set[str]]] = []
+    messages: list[str] = []
+    monkeypatch.setattr(
+        results_module,
+        "save_run_acknowledgements",
+        lambda run_id, keys: saved.append((run_id, set(keys))) or True,
+    )
+    app_instance = SimpleNamespace(
+        _results_tree_run_id="r1",
+        _results_acknowledged=frozenset(),
+        _results_findings_widget=SimpleNamespace(set_acknowledged=lambda *_args, **_kwargs: None),
+        _results_navigation=None,
+        _selected_run_record=None,
+    )
+    app_instance._write_output = lambda text: messages.append(str(text))
+
+    results_module._toggle_results_acknowledgement(app_instance, "r1", "key-a")
+
+    assert app_instance._results_acknowledged == frozenset({"key-a"})
+    assert saved == [("r1", {"key-a"})]
+    assert messages == ["Acknowledged finding."]
+
+    results_module._toggle_results_acknowledgement(app_instance, "r1", "key-a")
+
+    assert app_instance._results_acknowledged == frozenset()
+    assert saved[-1] == ("r1", set())
+    assert messages[-1] == "Acknowledgement cleared."

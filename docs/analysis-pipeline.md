@@ -109,17 +109,20 @@ used only by runs that do not save history, including the benchmark's
 `--no-save` measurements. A normal saved run and every TUI analysis load the
 graph and use the existing caches.
 
-The report cache now stores reports in the form the run presents, including the
-instance-path rewrite, so a warm hit reproduces `TypeDef:` findings without
-rebuilding the module tree. An entry written before that change is cleared once
-and rebuilt through the normal path.
+The report cache stores reports in the form the run presents, including the
+instance-path rewrite, so a warm hit reproduces invoked-scope findings without
+rebuilding the module tree. The key includes the analysis-scope generation, so
+a report produced against the old full-namespace view is not reused.
 
 ## 5. Analysis context
 
 For each target, `execute_target` builds one `AnalysisContext` shared by every
 per-target analyzer for that target. The context carries:
 
-- the loaded base picture;
+- the loaded base picture, scoped to the target's own module-type definitions
+  plus the transitive closure of types its module tree invokes. Dependency
+  definitions that the target never invokes stay in the project graph for
+  resolution and reverse lookup but are not walked by analyzers;
 - the project graph;
 - the effective configuration;
 - debug state;

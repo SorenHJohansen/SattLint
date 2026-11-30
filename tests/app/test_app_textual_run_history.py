@@ -195,7 +195,7 @@ def test_textual_results_module_selection_updates_findings_pane(
             findings_report = app_instance._results_findings_widget
             assert findings_report.id == "results-findings-report"
             root = tree.root.children[0]
-            assert [node.label.plain for node in root.children] == ["Charging (FrameModule)"]
+            assert [node.label.plain for node in root.children] == ["Charging"]
             assert findings_report.renderable.plain == "No findings for this module"
 
             await pilot.resize_terminal(140, 50)

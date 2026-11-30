@@ -794,20 +794,20 @@ CACHE_MODEL_VERSION = 2
 CACHE_FOUNDATION_VERSION = 1
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "comment-code": "2026-11-29-unit-ast-resolution",
-    "cyclomatic-complexity": "2026-11-29-instance-path-notes",
-    "sfc": "2026-11-29-instance-path-notes",
-    "variables": "2026-11-29-instance-path-notes",
-    "datatype-fields": "2026-11-29-instance-path-notes",
-    "moduletype-usage": "2026-11-29-instance-path-notes",
-    "module-layout": "2026-11-29-instance-path-notes",
+    "cyclomatic-complexity": "2026-11-30-invoked-scope",
+    "sfc": "2026-11-30-invoked-scope",
+    "variables": "2026-11-30-invoked-scope",
+    "datatype-fields": "2026-11-30-invoked-scope",
+    "moduletype-usage": "2026-11-30-invoked-scope",
+    "module-layout": "2026-11-30-invoked-scope",
     "picture-display-paths": "2026-11-29-finding-spans",
     "icf": "2026-11-29-finding-spans",
-    "dataflow": "2026-11-29-child-write-sites",
-    "same-cycle": "2026-11-29-child-write-sites",
-    "alarm-integrity": "2026-11-29-instance-path-notes",
+    "dataflow": "2026-11-30-invoked-scope",
+    "same-cycle": "2026-11-30-invoked-scope",
+    "alarm-integrity": "2026-11-30-invoked-scope",
     "library-contracts": "2026-11-29-finding-spans",
-    "string-capacity": "2026-11-29-instance-path-notes",
-    "string-style": "2026-11-29-instance-path-notes",
+    "string-capacity": "2026-11-30-invoked-scope",
+    "string-style": "2026-11-30-invoked-scope",
 }
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol
@@ -939,6 +939,10 @@ def compute_analysis_report_cache_key(
         "project": project_cache_key,
         "analyzer": analyzer_key,
         "analyzer_version": _ANALYSIS_REPORT_ANALYZER_VERSIONS.get(analyzer_key),
+        # The analyzer input is now the invoked-type scope, not the full
+        # dependency namespace; reports cached under the old view must not be
+        # reused.
+        "analysis_scope": 2,
         "settings": _analysis_settings_fingerprint(analysis_settings),
     }
     return _cache_key_digest(payload)

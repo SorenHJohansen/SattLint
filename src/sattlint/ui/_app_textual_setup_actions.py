@@ -95,33 +95,6 @@ def _remove_other_lib_dir(self: Any) -> None:
     self.present_request(request, on_response_fn=_apply_response)
 
 
-def _set_setup_filter_text(self: Any, raw_text: object) -> None:
-    filter_text = str(raw_text or "").strip()
-    if filter_text == self._setup_filter_value():
-        return
-    self._setup_filter_text = filter_text
-    self._selected_configured_target = None
-    self._refresh_view()
-    self._set_active_action(None)
-    self._refresh_shell_state()
-    if filter_text:
-        self._write_output(f'Setup target filter: "{filter_text}".')
-    else:
-        self._write_output("Cleared the Setup target filter.")
-
-
-def _prompt_setup_filter(self: Any) -> None:
-    if self._active_request is not None:
-        return
-    request = InteractionRequest(
-        kind="prompt",
-        title="Filter setup targets",
-        message="Type text to filter configured target names. Leave blank to clear the filter.",
-        default=self._setup_filter_value(),
-    )
-    self.present_request(request, on_response_fn=self._set_setup_filter_text)
-
-
 def _activate_view(self: Any, view_name: str) -> None:
     self._active_view = view_name
     self._refresh_view()

@@ -9,7 +9,6 @@ try:
 except ImportError:  # pragma: no cover - optional dependency path
     _RichText = None
 
-from ..utils.casefolding import casefold_key
 from ._app_textual_shared import (
     _SetupTargetCandidate,
     _stringify_list_values,
@@ -85,29 +84,6 @@ def _configured_target_names(self: Any) -> tuple[str, ...]:
     return _stringify_list_values(self._cfg.get("analyzed_programs_and_libraries", []))
 
 
-def _setup_filter_value(self: Any) -> str:
-    return str(getattr(self, "_setup_filter_text", "") or "").strip()
-
-
-def _setup_filter_key(value: str) -> str:
-    """Fold the Setup filter text and the names it searches.
-
-    Filtering is a search aid, not an identity comparison. A user looking for
-    a target keeps finding it when the spelling differs only by Unicode
-    folding, so this deliberately stays wider than the language identity rule
-    used to key, group, or deduplicate names.
-    """
-    return casefold_key(value)
-
-
-def _visible_configured_target_names(self: Any) -> tuple[str, ...]:
-    configured_targets = self._configured_target_names()
-    filter_text = _setup_filter_key(self._setup_filter_value())
-    if not filter_text:
-        return configured_targets
-    return tuple(target for target in configured_targets if filter_text in _setup_filter_key(target))
-
-
 def _summary_text(self: Any) -> str:
     configured_targets = self._configured_target_names()
     if not configured_targets:
@@ -167,12 +143,6 @@ def _output_retention_note(self: Any) -> str:
 
 
 def _analyze_note_text(self: Any) -> str:
-    filter_text = str(getattr(self, "_analyze_filter_text", "") or "").strip()
-    filter_suffix = (
-        f' Filter: "{filter_text}". Press / to change or clear it.'
-        if filter_text
-        else " Press / to filter the analyzers."
-    )
     if self._busy and self._active_job_action_id == "action-analyze":
         if bool(getattr(self, "_cancel_requested", False)):
             return (
@@ -184,11 +154,9 @@ def _analyze_note_text(self: Any) -> str:
             "Choose Cancel run (Esc) to stop it, or Quit to stop it and leave."
         )
     if not self._setup_has_targets():
-        return f"No analysis targets are configured yet. Add one in Setup first.{filter_suffix}"
-    if filter_text and not self._analyzer_entry_ids():
-        return f'No analyses match "{filter_text}". Press / to change or clear the filter.'
+        return "No analysis targets are configured yet. Add one in Setup first."
     selected = self._ordered_selected_analyze_entry_ids()
     if not selected:
-        return f"Select one or more analyzers below to run.{filter_suffix}"
+        return "Select one or more analyzers below to run."
     label = "analyzer" if len(selected) == 1 else "analyzers"
-    return f"{len(selected)} {label} selected. Use Run selected analyzers.{filter_suffix}"
+    return f"{len(selected)} {label} selected. Use Run selected analyzers."

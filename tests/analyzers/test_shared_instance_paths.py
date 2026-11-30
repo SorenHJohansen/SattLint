@@ -6,6 +6,7 @@ from sattlint.analyzers.framework import Issue
 from sattlint.analyzers.shared.instance_paths import (
     collect_instance_paths,
     rewrite_typedef_paths,
+    scoped_analysis_basepicture,
     typedefs_to_walk_from_root,
 )
 from sattlint.reporting.comment_code_report import CommentCodeHit
@@ -46,13 +47,24 @@ def test_rewrite_typedef_path_uses_first_invocation() -> None:
     assert issue.module_path == ["Root", "TypeDef:MyType", "Sub"]
 
 
-def test_rewrite_keeps_typedef_path_when_no_invocation_exists() -> None:
-    bp = BasePicture(header=_header("Root"), submodules=[])
-    issue = Issue(kind="unused", message="m", module_path=["Root", "TypeDef:MyType"])
+def test_rewrite_matches_uppercase_typedef_paths() -> None:
+    bp = BasePicture(header=_header("Root"), submodules=[_instance("InstA", "BufferLager")])
+    issue = Issue(
+        kind="string_style.narrower_datatype",
+        message="m",
+        module_path=["BASEPICTURE", "TYPEDEF:BUFFERLAGER", "L1"],
+    )
 
     (rewritten,) = rewrite_typedef_paths([issue], bp)
 
-    assert rewritten.module_path == ["Root", "TypeDef:MyType"]
+    assert rewritten.module_path == ["BASEPICTURE", "InstA", "L1"]
+
+
+def test_rewrite_drops_typedef_path_when_no_invocation_exists() -> None:
+    bp = BasePicture(header=_header("Root"), submodules=[])
+    issue = Issue(kind="unused", message="m", module_path=["Root", "TypeDef:MyType"])
+
+    assert rewrite_typedef_paths([issue], bp) == []
 
 
 def test_rewrite_typedef_path_also_rewrites_message_and_context() -> None:
@@ -164,7 +176,7 @@ def test_a_type_instantiated_only_inside_a_library_type_is_walked_from_root() ->
     assert typedefs_to_walk_from_root(bp, [root_worker]) == [root_worker]
 
 
-def test_rewrite_leaves_a_non_dataclass_record_unchanged() -> None:
+def test_rewrite_drops_a_non_dataclass_record_that_keeps_a_typedef_path() -> None:
     bp = BasePicture(header=_header("Root"), submodules=[_instance("InstA", "MyType")])
 
     class ForeignHit:
@@ -173,7 +185,83 @@ def test_rewrite_leaves_a_non_dataclass_record_unchanged() -> None:
 
     hit = ForeignHit()
 
-    (rewritten,) = rewrite_typedef_paths([hit], bp)
-
-    assert rewritten is hit
+    assert rewrite_typedef_paths([hit], bp) == []
     assert hit.module_path == ["Root", "TypeDef:MyType"]
+
+
+def test_scoped_analysis_keeps_target_owned_and_invoked_types() -> None:
+    target_owned = ModuleTypeDef(
+        name="LocalType",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Root.s",
+        origin_lib="RootLib",
+    )
+    uninvoked_dependency = ModuleTypeDef(
+        name="Tankvognslager",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Lager.s",
+        origin_lib="LagerLib",
+    )
+    invoked_dependency = ModuleTypeDef(
+        name="InvokedType",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Lager.s",
+        origin_lib="LagerLib",
+    )
+    bp = BasePicture(
+        header=_header("Root"),
+        origin_file="Root.s",
+        origin_lib="RootLib",
+        moduletype_defs=[target_owned, uninvoked_dependency, invoked_dependency],
+        submodules=[_instance("Inst", "InvokedType")],
+    )
+
+    scoped = scoped_analysis_basepicture(bp)
+
+    assert {moduletype.name for moduletype in scoped.moduletype_defs} == {"LocalType", "InvokedType"}
+
+
+def test_scoped_analysis_follows_invocations_inside_invoked_types() -> None:
+    outer = ModuleTypeDef(
+        name="Outer",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[_instance("InnerInst", "Inner")],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Dep.s",
+        origin_lib="DepLib",
+    )
+    inner = ModuleTypeDef(
+        name="Inner",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Dep.s",
+        origin_lib="DepLib",
+    )
+    bp = BasePicture(
+        header=_header("Root"),
+        origin_file="Root.s",
+        origin_lib="RootLib",
+        moduletype_defs=[outer, inner],
+        submodules=[_instance("OuterInst", "Outer")],
+    )
+
+    scoped = scoped_analysis_basepicture(bp)
+
+    assert {moduletype.name for moduletype in scoped.moduletype_defs} == {"Outer", "Inner"}

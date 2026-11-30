@@ -13,9 +13,34 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 - Shared analyzer findings carry a line and column when the analyzer knows
   the statement, so text output and `sattlint show` print a position. A
   module-level finding with no single site stays null.
+- The Results view marks findings as acknowledged for the selected run and
+  stores the acknowledged keys in a small `<run-id>.acknowledged` sidecar.
+  Acknowledged rows are dimmed and marked, and a module whose findings are all
+  acknowledged is marked in the tree. The baseline remains the durable,
+  checked-in record of accepted findings.
 
 ### Changed
 
+- Stored run records hold only what the Results view renders: run identity,
+  status, targets, analyzers, findings and their details, and failure detail.
+  Session output, module trees, selected analyzer keys, and stage timings are
+  no longer persisted, so records shrink from tens of megabytes to the size of
+  their findings. The Results view rebuilds the module tree from finding module
+  paths.
+- `sattlint runs list` reads the summary sidecars and parses a record only when
+  its sidecar is missing or invalid, so listing no longer parses every stored
+  finding.
+
+- Analyzers walk only the analyzed target's own module-type definitions plus
+  the transitive closure of types its module tree invokes. Dependency types
+  from the loaded library closure remain available for resolution and reverse
+  lookup, but code the target never invokes no longer produces findings. A type
+  with no invocation in the analyzed picture is dropped instead of being
+  reported under a synthetic `TypeDef:` path. Analysis report cache entries from
+  the old namespace are invalidated.
+- The Results view labels each root with the analyzed target name, strips
+  analyzer kind suffixes such as `<BP>` and `<FM>` from module labels, shows
+  only `[error]` severity, and no longer prints source paths or line numbers.
 - `--module` accepts a configured target name as the root of a filter, so
   `--module Target` and `--module Target.Pump` return the target's findings.
   A raw analyzer path without the target prefix still works.
@@ -41,6 +66,12 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   file that still carries it loads with the usual unknown-key warning.
 - The **Open Configuration** dialog no longer shows a typed-path field. Open a
   configuration from the list or use Browse.
+- The interactive shell has no list filters. The Results view no longer filters
+  a run by analyzer, severity, or module, the Analyze view no longer narrows its
+  analyzer list by typed text, and the Setup view no longer filters configured
+  target names. The `f`, `s`, `m`, and `r` keybindings, the filter prompts, the
+  Clear filter control, and the filter help text are gone. CLI filtering is
+  unchanged.
 
 ### Fixed
 
@@ -60,6 +91,9 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   Targets are required only when the selection includes a per-target analyzer.
 - A report generation written by another process is kept while it is still
   being written instead of being pruned.
+- A large run no longer stores zero findings. The old bounds dropped every
+  finding before dropping the module tree, so a run with many findings and a
+  large tree was saved without the results it was meant to keep.
 
 ## [2026.11.6] - 2026-11-29
 

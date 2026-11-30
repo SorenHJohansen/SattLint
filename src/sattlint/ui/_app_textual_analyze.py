@@ -9,14 +9,12 @@ from ..application.analyze import no_analyzer_selection_message
 from ._app_textual_actions import _label_value_renderable
 from ._app_textual_shared import (
     _ANALYZER_LIST_ID_PREFIX,
-    _TEXTUAL_BUTTON,
     _TEXTUAL_OPTION_LIST_ERRORS,
     _TEXTUAL_QUERY_ERRORS,
     _TEXTUAL_SELECTION_LIST,
     _TEXTUAL_STATIC,
     _TEXTUAL_VERTICAL,
     NO_PROJECT_NOTICE,
-    InteractionRequest,
     _query_required,
     _stringify_value,
 )
@@ -106,20 +104,8 @@ def _pretty_analyzer_key(key: str) -> str:
     return key.replace("-", " ").title()
 
 
-def _analyze_filter_value(self: Any) -> str:
-    return str(getattr(self, "_analyze_filter_text", "") or "").strip()
-
-
-def _item_matches_filter(self: Any, item: _AnalyzerItem) -> bool:
-    filter_text = self._analyze_filter_value().casefold()
-    if not filter_text:
-        return True
-    search_text = " ".join((item.entry_id, item.label, item.description)).casefold()
-    return filter_text in search_text
-
-
 def _analyzer_items(self: Any) -> tuple[_AnalyzerItem, ...]:
-    return tuple(item for item in self._available_analyzer_items() if self._item_matches_filter(item))
+    return self._available_analyzer_items()
 
 
 def _analyzer_section_groups(
@@ -153,11 +139,7 @@ def _analyzer_entry_ids(self: Any) -> tuple[str, ...]:
 
 
 def _ordered_analyzer_entry_ids(self: Any) -> tuple[str, ...]:
-    """Every available analyzer, in the order the unfiltered list shows.
-
-    Selections must survive a filter change, so this ignores ``_analyzer_items``
-    and the current filter text.
-    """
+    """Every available analyzer, in the order the analyzer list shows."""
     items = list(self._available_analyzer_items())
     items.sort(key=lambda item: (item.category, item.label.casefold(), item.entry_id))
     return tuple(item.entry_id for item in items)
@@ -260,7 +242,7 @@ def _update_analyze_selection_list(
         selection_list.highlighted = highlighted_index
 
 
-def _refresh_analyze_list(self: Any) -> None:  # noqa: PLR0915
+def _refresh_analyze_list(self: Any) -> None:
     container = _query_required(self, "#analyze-list-host", _TEXTUAL_VERTICAL)
 
     if not self._project_loaded():
@@ -276,22 +258,12 @@ def _refresh_analyze_list(self: Any) -> None:  # noqa: PLR0915
         if not section_groups:
             for child in list(getattr(container, "children", [])):
                 child.remove()
-            filter_value = self._analyze_filter_value()
-            if filter_value:
-                container.mount(
-                    _TEXTUAL_STATIC(
-                        f'Analyzers — Filter: "{filter_value}"',
-                        id="analyze-section-title",
-                        classes="browser-section-title",
-                    )
+            container.mount(
+                _TEXTUAL_STATIC(
+                    "No analyzers are available in the current Textual session.",
+                    classes="browser-empty-state",
                 )
-                container.mount(_TEXTUAL_BUTTON("Clear filter", id="analyze-clear-filter", classes="raised-button"))
-            empty_text = (
-                f'No analyzers match "{filter_value}".'
-                if filter_value
-                else "No analyzers are available in the current Textual session."
             )
-            container.mount(_TEXTUAL_STATIC(empty_text, classes="browser-empty-state"))
             return
 
         section, items = section_groups[0]
@@ -301,21 +273,7 @@ def _refresh_analyze_list(self: Any) -> None:  # noqa: PLR0915
         selection_list: Any = None
         if existing_matching:
             selection_list = _query_required(self, f"#{expected_list_id}", _TEXTUAL_SELECTION_LIST)
-            filter_value = self._analyze_filter_value()
-            title_text = f'{section.label} — Filter: "{filter_value}"' if filter_value else section.label
-            clear_filter_buttons = [
-                child
-                for child in getattr(container, "children", ())
-                if str(getattr(child, "id", "") or "") == "analyze-clear-filter"
-            ]
-            if filter_value and not clear_filter_buttons:
-                container.mount(
-                    _TEXTUAL_BUTTON("Clear filter", id="analyze-clear-filter", classes="raised-button"),
-                    before=selection_list,
-                )
-            elif not filter_value and clear_filter_buttons:
-                for child in clear_filter_buttons:
-                    child.remove()
+            title_text = section.label
             try:
                 title_widget = _query_required(self, "#analyze-section-title", _TEXTUAL_STATIC)
             except _TEXTUAL_QUERY_ERRORS:
@@ -331,13 +289,9 @@ def _refresh_analyze_list(self: Any) -> None:  # noqa: PLR0915
         else:
             for child in list(getattr(container, "children", [])):
                 child.remove()
-            filter_value = self._analyze_filter_value()
-            title_text = f'{section.label} — Filter: "{filter_value}"' if filter_value else section.label
-            container.mount(_TEXTUAL_STATIC(title_text, id="analyze-section-title", classes="browser-section-title"))
+            container.mount(_TEXTUAL_STATIC(section.label, id="analyze-section-title", classes="browser-section-title"))
             if getattr(section, "description", ""):
                 container.mount(_TEXTUAL_STATIC(section.description, classes="analyze-section-note"))
-            if filter_value:
-                container.mount(_TEXTUAL_BUTTON("Clear filter", id="analyze-clear-filter", classes="raised-button"))
             selection_list = _TEXTUAL_SELECTION_LIST(
                 *[(item.label, item.entry_id, item.entry_id in self._analyze_selected_entry_ids) for item in items],
                 id=expected_list_id,
@@ -419,33 +373,6 @@ def _write_focused_entry_to_output(self: Any) -> None:
                 if hasattr(output_widget, "append_plain_text"):
                     output_widget.append_plain_text(f"  {line}\n")
                 output_widget.write(f"  {line}", scroll_end=False)
-
-
-def _set_analyze_filter_text(self: Any, raw_text: object) -> None:
-    filter_text = str(raw_text or "").strip()
-    if filter_text == self._analyze_filter_value():
-        return
-    self._analyze_filter_text = filter_text
-    self._normalize_analyze_state()
-    self._refresh_view()
-    self._set_active_action(None)
-    self._refresh_shell_state()
-    if filter_text:
-        self._write_output(f'Analyzer filter: "{filter_text}".')
-    else:
-        self._write_output("Cleared the analyzer filter.")
-
-
-def _prompt_analyze_filter(self: Any) -> None:
-    if self._active_request is not None:
-        return
-    request = InteractionRequest(
-        kind="prompt",
-        title="Filter analyzers",
-        message="Type text to filter analyzers by name or description. Leave blank to clear the filter.",
-        default=self._analyze_filter_value(),
-    )
-    self.present_request(request, on_response_fn=self._set_analyze_filter_text)
 
 
 def _run_selected_analyzers(self: Any) -> None:
@@ -605,8 +532,6 @@ if TYPE_CHECKING:
         def on_selection_list_selection_highlighted(self, event: Any) -> None: ...
         def _focus_startup_control(self) -> None: ...
         def _available_analyzer_items(self) -> tuple[_AnalyzerItem, ...]: ...
-        def _analyze_filter_value(self) -> str: ...
-        def _item_matches_filter(self, item: _AnalyzerItem) -> bool: ...
         def _analyzer_items(self) -> tuple[_AnalyzerItem, ...]: ...
         def _analyzer_section_groups(self) -> tuple[tuple[Any, tuple[_AnalyzerItem, ...]], ...]: ...
         def _analyzer_entry_ids(self) -> tuple[str, ...]: ...
@@ -624,8 +549,6 @@ if TYPE_CHECKING:
         def _refresh_analyze_list(self) -> None: ...
         def _analyzer_entry_description(self, item: _AnalyzerItem | None) -> str: ...
         def _write_focused_entry_to_output(self) -> None: ...
-        def _set_analyze_filter_text(self, raw_text: object) -> None: ...
-        def _prompt_analyze_filter(self) -> None: ...
         def _run_selected_analyzers(self) -> None: ...
         def _execute_analyzers(
             self,
@@ -649,8 +572,6 @@ else:
         on_selection_list_selection_highlighted = on_selection_list_selection_highlighted
         _focus_startup_control = _focus_startup_control
         _available_analyzer_items = _available_analyzer_items
-        _analyze_filter_value = _analyze_filter_value
-        _item_matches_filter = _item_matches_filter
         _analyzer_items = _analyzer_items
         _analyzer_section_groups = _analyzer_section_groups
         _analyzer_entry_ids = _analyzer_entry_ids
@@ -668,8 +589,6 @@ else:
         _refresh_analyze_list = _refresh_analyze_list
         _analyzer_entry_description = _analyzer_entry_description
         _write_focused_entry_to_output = _write_focused_entry_to_output
-        _set_analyze_filter_text = _set_analyze_filter_text
-        _prompt_analyze_filter = _prompt_analyze_filter
         _run_selected_analyzers = _run_selected_analyzers
         _execute_analyzers = _execute_analyzers
         _finish_analysis_run = _finish_analysis_run

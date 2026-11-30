@@ -69,7 +69,7 @@ def test_a_foreign_run_record_is_reported_as_skipped_not_missing(tmp_path: Path,
 
 @pytest.mark.parametrize(
     "sidecar_version",
-    [None, RUN_RECORD_SCHEMA_VERSION - 1, RUN_RECORD_SCHEMA_VERSION + 1],
+    [RUN_RECORD_SCHEMA_VERSION - 1, RUN_RECORD_SCHEMA_VERSION + 1],
 )
 def test_a_sidecar_from_another_version_does_not_mask_a_skipped_record(
     tmp_path: Path,
@@ -104,16 +104,28 @@ def test_a_current_record_with_a_current_sidecar_is_listed_normally(tmp_path: Pa
     assert scan.skipped == ()
 
 
-def test_a_valid_sidecar_cannot_hide_a_corrupt_record(tmp_path: Path) -> None:
+def test_a_valid_sidecar_lists_a_record_that_fails_to_open(tmp_path: Path) -> None:
     run_id = "20260102T000000000000Z-corrupt"
     (tmp_path / f"{run_id}.json").write_text("not json", encoding="utf-8")
     _write_summary(tmp_path / f"{run_id}.summary", run_id, version=RUN_RECORD_SCHEMA_VERSION)
 
     scan = scan_runs(runs_dir=tmp_path)
 
-    assert scan.summaries == ()
-    assert [entry.run_id for entry in scan.skipped] == [run_id]
-    assert scan.skipped[0].reason == "unreadable"
+    # Listing trusts the sidecar; the record is validated when it is opened.
+    assert [summary.run_id for summary in scan.summaries] == [run_id]
+    assert scan.skipped == ()
+    assert load_run(run_id, runs_dir=tmp_path) is None
+
+
+def test_a_versionless_sidecar_lists_without_parsing_the_record(tmp_path: Path) -> None:
+    run_id = "20260102T000000000000Z-legacy"
+    (tmp_path / f"{run_id}.json").write_text("not json", encoding="utf-8")
+    _write_summary(tmp_path / f"{run_id}.summary", run_id, version=None)
+
+    scan = scan_runs(runs_dir=tmp_path)
+
+    assert [summary.run_id for summary in scan.summaries] == [run_id]
+    assert scan.skipped == ()
 
 
 def test_retention_does_not_delete_a_foreign_record(tmp_path: Path) -> None:

@@ -4,10 +4,8 @@ from typing import TYPE_CHECKING, Any
 
 from ._app_textual_setup_actions import (
     _activate_view,
-    _prompt_setup_filter,
     _prompt_setup_value,
     _remove_other_lib_dir,
-    _set_setup_filter_text,
 )
 from ._app_textual_setup_display import (
     _OUTPUT_TITLE_SPINNER_FRAMES,
@@ -20,10 +18,8 @@ from ._app_textual_setup_display import (
     _output_retention_note,
     _selected_setup_candidate,
     _setup_candidates,
-    _setup_filter_value,
     _status_text,
     _summary_text,
-    _visible_configured_target_names,
 )
 from ._app_textual_setup_targets import (
     _add_selected_setup_target,
@@ -114,8 +110,6 @@ if TYPE_CHECKING:
         def _setup_candidates(self) -> tuple[_SetupTargetCandidate, ...]: ...
         def _selected_setup_candidate(self) -> _SetupTargetCandidate | None: ...
         def _configured_target_names(self) -> tuple[str, ...]: ...
-        def _setup_filter_value(self) -> str: ...
-        def _visible_configured_target_names(self) -> tuple[str, ...]: ...
         def _summary_text(self) -> str: ...
         def _status_text(self) -> str: ...
         def _active_job_text(self) -> str | None: ...
@@ -158,8 +152,6 @@ if TYPE_CHECKING:
         def _targets_action_allowed(self, _action_text: str) -> bool: ...
         def _prompt_setup_value(self, field_key: str, *, label: str, is_list: bool = False) -> None: ...
         def _remove_other_lib_dir(self) -> None: ...
-        def _set_setup_filter_text(self, raw_text: object) -> None: ...
-        def _prompt_setup_filter(self) -> None: ...
         def _activate_view(self, view_name: str) -> None: ...
 else:
 
@@ -169,8 +161,6 @@ else:
         _setup_candidates = _setup_candidates
         _selected_setup_candidate = _selected_setup_candidate
         _configured_target_names = _configured_target_names
-        _setup_filter_value = _setup_filter_value
-        _visible_configured_target_names = _visible_configured_target_names
         _summary_text = _summary_text
         _status_text = _status_text
         _active_job_text = _active_job_text
@@ -204,6 +194,4 @@ else:
         _targets_action_allowed = _targets_action_allowed
         _prompt_setup_value = _prompt_setup_value
         _remove_other_lib_dir = _remove_other_lib_dir
-        _set_setup_filter_text = _set_setup_filter_text
-        _prompt_setup_filter = _prompt_setup_filter
         _activate_view = _activate_view

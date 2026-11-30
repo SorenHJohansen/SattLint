@@ -63,8 +63,7 @@ The Analyze view lists the selectable analyzers from the registry.
 
 - The project's `analyzers` list is preselected when a project is opened.
 - Every analyzer shows its name, key, and description.
-- **Select all** and **Clear selection** operate on the visible list.
-- A filter narrows the visible analyzers.
+- **Select all** and **Clear selection** operate on the analyzer list.
 - **Run selected analyses** starts the run.
 - **Cancel run** or `Esc` stops a run in progress.
 - Session output streams into the output pane.
@@ -97,6 +96,9 @@ The Results view lists stored runs for the open project, newest first.
 - Modules that own findings are marked in the tree, and single-child chains are
   expanded so a deep path does not need one click per segment.
 - Selecting a module shows its findings without collapsing the tree.
+- A finding can be acknowledged for the selected run with its **Acknowledge**
+  control; acknowledged findings are dimmed and marked. A module whose findings
+  are all acknowledged is marked in the tree.
 - **Expand all** and **Collapse all** control the tree.
 - **Delete run** removes the selected run and its sidecars after confirmation.
 - A run that cannot be read is reported instead of breaking the list.
@@ -106,39 +108,25 @@ The Results view lists stored runs for the open project, newest first.
 ### Finding detail
 
 Each finding is grouped under its analyzer and then under its kind and
-declaration role, with the occurrence count and the highest severity in the
-group. A finding line carries:
+declaration role, with the occurrence count. A finding line carries:
 
-- a severity tag (`[error]`, `[warning]`, or `[info]`);
+- an `[error]` tag for errors; warnings and information are unlabelled;
 - the context or message;
-- the source location when the finding records one, for example
-  `programs/Demo.s:12:4`;
 - the containing sequence, step, or equation block when known;
 - an occurrence count when the same finding repeats.
 
-A **Details** control expands the entry to show the full message, the location,
-a readable site, previous writes, the target and source of a mapping, and the
-finding's `Why it matters` explanation and `Suggested fix` suggestion when the
-finding model carries them. Details are built once per selection, so toggling
-one entry does not rebuild the report.
+Source paths and line numbers are not shown in the Results view. A **Details**
+control expands the entry to show the full message, a readable site, previous
+writes, the target and source of a mapping, and the finding's `Why it matters`
+explanation and `Suggested fix` suggestion when the finding model carries them.
+Details are built once per selection, so toggling one entry does not rebuild the
+report.
+
+Each analyzed target is its own root, labelled with the target name. Two targets
+that both contain a module named `BasePicture` therefore stay distinct. Module
+labels do not carry analyzer kind suffixes such as `<BP>` or `<FM>`.
 
 Module-parameter findings are separated from local-variable findings.
-
-### Filters
-
-The Results view filters the loaded run with the same semantics as the CLI:
-
-| Key | Filter | Accepts |
-| --- | --- | --- |
-| `f` | Analyzer | An analyzer key or display name. |
-| `s` | Severity | `error`, `warning`, `info`, or `all`/blank to clear. |
-| `m` | Module | A module path prefix such as `BasePicture.Pump`. |
-| `r` | Clear | Removes every active filter. |
-
-A filter that matches nothing says `No findings match the current filters.` in
-both the module tree and the findings pane. An unknown severity is rejected with
-a message instead of silently matching nothing. Filters do not change stored
-runs; they narrow what the view shows.
 
 Run retention is controlled by `run_history.limit` in App Settings, per project.
 A run with no stored record cannot be opened; the view reports that state.

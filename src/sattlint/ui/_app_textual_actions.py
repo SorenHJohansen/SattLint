@@ -602,21 +602,6 @@ def action_toggle_results_empty(self: Any) -> None:
     self._toggle_results_show_empty_analyzers()
 
 
-def action_prompt_view_filter(self: Any) -> None:
-    if self._interaction_screen_active():
-        return
-    if self._busy:
-        self._write_output("Wait for the current action to finish before filtering lists.")
-        return
-    if self._active_view == "analyze":
-        self._prompt_analyze_filter()
-        return
-    if self._active_view == "setup":
-        self._prompt_setup_filter()
-        return
-    self._write_output("Filtering is available only in the Analyze and Setup views.")
-
-
 def action_copy_output(self: Any) -> None:
     try:
         output_widget = self.query_one("#output")
@@ -828,6 +813,8 @@ def _show_results_no_project(self: Any) -> None:
     self._selected_results_module = None
     self._results_tree_run_id = None
     self._results_tree_render_key = None
+    self._results_acknowledged = frozenset()
+    self._results_navigation = None
     tree = getattr(self, "_results_tree_widget", None)
     if tree is not None:
         tree.reset(NO_PROJECT_NOTICE, data=None)
@@ -942,8 +929,6 @@ def _load_project_object(self: Any, project: Any) -> None:
     self._dirty = False
     self._startup_output = ""
     self._seed_analyze_selection(project.analyzers)
-    self._analyze_filter_text = ""
-    self._setup_filter_text = ""
     self._ast_refresh_pending = True
     self._clear_session_output()
     self._refresh_summary()
@@ -1184,11 +1169,6 @@ def _refresh_shell_state(self: Any) -> None:  # noqa: PLR0915
         toolbar_disabled or not analyze_view or interaction_locked or not bool(self._analyze_selected_entry_ids)
     )
     analyze_clear_output_button.disabled = toolbar_disabled or not analyze_view
-    try:
-        analyze_clear_filter_button = self.query_one("#analyze-clear-filter", _TEXTUAL_BUTTON)
-        analyze_clear_filter_button.disabled = toolbar_disabled or not analyze_view or interaction_locked
-    except _TEXTUAL_QUERY_ERRORS:
-        pass
     results_expand_button = _query_required(self, "#results-expand-all", _TEXTUAL_BUTTON)
     results_collapse_button = _query_required(self, "#results-collapse-all", _TEXTUAL_BUTTON)
     results_expand_button.disabled = toolbar_disabled or not results_view or interaction_locked
@@ -1284,7 +1264,6 @@ def on_button_pressed(self: Any, event: Any) -> None:
         "analyze-run-selected": self._run_selected_analyzers,
         "analyze-cancel-run": self._request_cancel_active_action,
         "analyze-select-all": self._select_all_analyzers,
-        "analyze-clear-filter": lambda: self._set_analyze_filter_text(""),
         "analyze-clear-selection": self._clear_selected_analyzers,
         "analyze-clear-output": self._clear_output_and_refocus,
         "results-expand-all": self._expand_all_results,
@@ -1366,7 +1345,6 @@ if TYPE_CHECKING:
         def action_show_output(self) -> None: ...
         def action_show_help(self) -> None: ...
         def action_toggle_results_empty(self) -> None: ...
-        def action_prompt_view_filter(self) -> None: ...
         def action_copy_output(self) -> None: ...
         def action_quit_shell(self) -> None: ...
         def action_quit(self) -> None: ...
@@ -1439,7 +1417,6 @@ else:
         action_show_output = action_show_output
         action_show_help = action_show_help
         action_toggle_results_empty = action_toggle_results_empty
-        action_prompt_view_filter = action_prompt_view_filter
         action_copy_output = action_copy_output
         action_quit_shell = action_quit_shell
         action_quit = action_quit

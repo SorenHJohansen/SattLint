@@ -36,16 +36,12 @@ _READABLE_SCHEMA_VERSIONS = frozenset({1, RUN_RECORD_SCHEMA_VERSION})
 _REQUIRED_RUN_TEXT_FIELDS = ("run_id", "started_at")
 
 RUN_RECORD_MAX_BYTES = 8 * 1024 * 1024
-RUN_OUTPUT_LINE_LIMIT = 2000
-RUN_OUTPUT_CHAR_LIMIT = 512 * 1024
-RUN_ANALYZER_SUMMARY_CHAR_LIMIT = 4000
 
-_TRUNCATION_MARKER = " [truncated]"
 _RUN_JSON_SUFFIX = ".json"
 _SUMMARY_SUFFIX = ".summary"
-#: Sidecars written by the removed per-run acknowledgement feature. Only the
-#: cleanup paths know this name now, so an upgraded cache does not keep them.
-_LEGACY_ACKNOWLEDGED_SUFFIX = ".acknowledged"
+#: A per-run sidecar holding the finding keys the user acknowledged. It is
+#: separate from the record so acknowledging never rewrites stored findings.
+_ACKNOWLEDGED_SUFFIX = ".acknowledged"
 # A run id names a file inside the runs directory, so it is a single path
 # segment: no separators, no leading dot, no traversal.
 _RUN_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -78,6 +74,10 @@ def _summary_path(runs_dir: Path, run_id: str) -> Path:
     return runs_dir / f"{run_id}{_SUMMARY_SUFFIX}"
 
 
+def _acknowledged_path(runs_dir: Path, run_id: str) -> Path:
+    return runs_dir / f"{run_id}{_ACKNOWLEDGED_SUFFIX}"
+
+
 def _generate_run_id() -> str:
     """A sortable run id that stays unique when the clock repeats.
 
@@ -85,61 +85,6 @@ def _generate_run_id() -> str:
     short random suffix keeps two runs in the same microsecond apart.
     """
     return f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}-{uuid4().hex[:6]}"
-
-
-def _truncate_text(text: str, limit: int) -> str:
-    """Cut *text* to *limit* characters, keeping a visible truncation marker."""
-    if len(text) <= limit:
-        return text
-    if limit <= 0:
-        return ""
-    if limit <= len(_TRUNCATION_MARKER):
-        return _TRUNCATION_MARKER[:limit]
-    return f"{text[: limit - len(_TRUNCATION_MARKER)]}{_TRUNCATION_MARKER}"
-
-
-def _bound_output_lines(lines: tuple[str, ...]) -> tuple[tuple[str, ...], list[str]]:
-    notes: list[str] = []
-    if len(lines) > RUN_OUTPUT_LINE_LIMIT:
-        notes.append(f"Session output truncated: kept the first {RUN_OUTPUT_LINE_LIMIT} of {len(lines)} lines.")
-
-    kept: list[str] = []
-    used_characters = 0
-    reached_character_limit = False
-    for line in lines[:RUN_OUTPUT_LINE_LIMIT]:
-        remaining = RUN_OUTPUT_CHAR_LIMIT - used_characters
-        if remaining <= 0:
-            reached_character_limit = True
-            break
-        if len(line) > remaining:
-            kept.append(line[:remaining])
-            reached_character_limit = True
-            break
-        kept.append(line)
-        used_characters += len(line)
-
-    if reached_character_limit:
-        notes.append(f"Session output truncated at the {RUN_OUTPUT_CHAR_LIMIT} character limit.")
-    return tuple(kept), notes
-
-
-def _bound_analyzers(
-    analyzers: tuple[RunAnalyzerRecord, ...],
-    notes: list[str],
-) -> tuple[RunAnalyzerRecord, ...]:
-    bounded: list[RunAnalyzerRecord] = []
-    truncated_any = False
-    for analyzer in analyzers:
-        summary = analyzer.summary
-        if summary is not None and len(summary) > RUN_ANALYZER_SUMMARY_CHAR_LIMIT:
-            analyzer = replace(analyzer, summary=_truncate_text(summary, RUN_ANALYZER_SUMMARY_CHAR_LIMIT))
-            truncated_any = True
-        bounded.append(analyzer)
-    if truncated_any:
-        note = f"Analyzer summaries truncated to {RUN_ANALYZER_SUMMARY_CHAR_LIMIT} characters."
-        if note not in notes:
-            notes.append(note)
-    return tuple(bounded)
 
 
 def _join_truncation_notes(existing: str | None, notes: list[str]) -> str | None:
@@ -163,9 +108,7 @@ def _drop_findings(record: RunRecord, dropped: int) -> RunRecord:
     """Drop *dropped* findings, target analyzers first and then project analyzers.
 
     Each analyzer loses findings from the end of its own tuple, so the first
-    findings of the first analyzers survive longest. The analyzer's
-    ``issue_count`` is left untouched: it records how many the analyzer
-    reported, not how many fit in the stored record.
+    findings of the first analyzers survive longest.
     """
     remaining = dropped
     targets: list[RunTargetRecord] = []
@@ -224,63 +167,30 @@ def _fewest_dropped_findings_that_fit(record: RunRecord, reported: int) -> int |
 
 
 def _bound_run_record(record: RunRecord) -> RunRecord:
-    """Bound session output, analyzer summaries, findings, and module trees.
+    """Trim findings only when the stored record exceeds the size cap.
 
-    A shortened record always says so through ``truncated`` and
+    Module trees, session output, and timings are never written, so findings
+    are the only content that can grow a record. Everything else that remains
+    is display data, which makes findings the last thing to shorten. A
+    shortened record always says so through ``truncated`` and
     ``truncation_note``; an oversized record is never stored silently.
     """
-    notes: list[str] = []
-    output_lines, output_notes = _bound_output_lines(record.output_lines)
-    notes.extend(output_notes)
-    targets = tuple(replace(target, analyzers=_bound_analyzers(target.analyzers, notes)) for target in record.targets)
-    project_analyzers = _bound_analyzers(record.project_analyzers, notes)
+    if _serialized_size(record) <= RUN_RECORD_MAX_BYTES:
+        return record
 
-    bounded = replace(
-        record,
-        targets=targets,
-        project_analyzers=project_analyzers,
-        output_lines=output_lines,
-        truncated=record.truncated or bool(notes),
-        truncation_note=_join_truncation_notes(record.truncation_note, notes),
-    )
-    if _serialized_size(bounded) <= RUN_RECORD_MAX_BYTES:
-        return bounded
-
-    if bounded.output_lines:
-        drop_output_note = (
-            f"Session output truncated to empty because the run record exceeded {RUN_RECORD_MAX_BYTES} bytes."
-        )
-        bounded = replace(
-            bounded,
-            output_lines=(),
-            truncated=True,
-            truncation_note=_join_truncation_notes(bounded.truncation_note, [drop_output_note]),
-        )
-        if _serialized_size(bounded) <= RUN_RECORD_MAX_BYTES:
-            return bounded
-
-    reported_findings = _count_findings(bounded)
+    reported_findings = _count_findings(record)
+    bounded = record
     if reported_findings:
-        dropped = _fewest_dropped_findings_that_fit(bounded, reported_findings)
-        bounded = _with_stored_findings(bounded, reported_findings if dropped is None else dropped, reported_findings)
-        if _serialized_size(bounded) <= RUN_RECORD_MAX_BYTES:
-            return bounded
-
-    if any(target.module is not None for target in bounded.targets):
-        drop_modules_note = f"Module trees dropped because the run record exceeded {RUN_RECORD_MAX_BYTES} bytes."
-        bounded = replace(
-            bounded,
-            targets=tuple(replace(target, module=None) for target in bounded.targets),
-            truncated=True,
-            truncation_note=_join_truncation_notes(bounded.truncation_note, [drop_modules_note]),
+        dropped = _fewest_dropped_findings_that_fit(record, reported_findings)
+        bounded = _with_stored_findings(
+            record,
+            reported_findings if dropped is None else dropped,
+            reported_findings,
         )
         if _serialized_size(bounded) <= RUN_RECORD_MAX_BYTES:
             return bounded
 
-    oversize_note = (
-        f"The run record still exceeds {RUN_RECORD_MAX_BYTES} bytes after session output, stored findings, "
-        "and module trees were truncated."
-    )
+    oversize_note = f"The stored record still exceeds {RUN_RECORD_MAX_BYTES} bytes after findings were truncated."
     return replace(
         bounded,
         truncated=True,
@@ -344,7 +254,7 @@ def _prune_runs_beyond_limit(runs_dir: Path, *, limit: int) -> int:
         except OSError:
             continue
         _remove_summary(runs_dir, run_id)
-        _remove_legacy_acknowledgements(runs_dir, run_id)
+        _remove_acknowledgements(runs_dir, run_id)
         removed += 1
     return removed
 
@@ -352,14 +262,12 @@ def _prune_runs_beyond_limit(runs_dir: Path, *, limit: int) -> int:
 def _remove_orphan_sidecars(runs_dir: Path) -> None:
     if not runs_dir.exists():
         return
-    for sidecar_path in runs_dir.glob(f"*{_SUMMARY_SUFFIX}"):
-        run_id = sidecar_path.name[: -len(_SUMMARY_SUFFIX)]
-        if _run_path(runs_dir, run_id).exists():
-            continue
-        _remove_file(sidecar_path)
-    # No live format writes this sidecar, so every remaining file is stale.
-    for legacy_path in runs_dir.glob(f"*{_LEGACY_ACKNOWLEDGED_SUFFIX}"):
-        _remove_file(legacy_path)
+    for suffix in (_SUMMARY_SUFFIX, _ACKNOWLEDGED_SUFFIX):
+        for sidecar_path in runs_dir.glob(f"*{suffix}"):
+            run_id = sidecar_path.name[: -len(suffix)]
+            if _run_path(runs_dir, run_id).exists():
+                continue
+            _remove_file(sidecar_path)
 
 
 def _remove_file(path: Path) -> bool:
@@ -373,7 +281,7 @@ def _remove_file(path: Path) -> bool:
 def _remove_run_files(runs_dir: Path, run_id: str) -> bool:
     removed = _remove_file(_run_path(runs_dir, run_id))
     _remove_summary(runs_dir, run_id)
-    _remove_legacy_acknowledgements(runs_dir, run_id)
+    _remove_acknowledgements(runs_dir, run_id)
     return removed
 
 
@@ -540,11 +448,13 @@ def list_runs(*, runs_dir: Path | None = None) -> tuple[RunSummary, ...]:
 def scan_runs(*, runs_dir: Path | None = None) -> RunScan:
     """List readable runs and the run files this build cannot load.
 
-    A run file is skipped when its record cannot be read or belongs to another
-    schema version. A summary sidecar written by another build is ignored, so
-    listing and pruning agree on what "unreadable" means. Skipped files stay on
-    disk until ``prune_unreadable_runs`` removes them, so a user can inspect
-    them first.
+    A current-schema summary sidecar is written atomically beside a record
+    that saved successfully, so a valid sidecar is the listing source; parsing
+    every multi-megabyte record just to list its run made the store's read cost
+    proportional to all stored finding text. A record with no sidecar, or one
+    written by another build, is parsed and classified as before. Skipped files
+    stay on disk until ``prune_unreadable_runs`` removes them, so a user can
+    inspect them first.
     """
     resolved_runs_dir = get_runs_dir() if runs_dir is None else runs_dir
     if not resolved_runs_dir.exists():
@@ -554,13 +464,13 @@ def scan_runs(*, runs_dir: Path | None = None) -> RunScan:
     skipped: list[SkippedRun] = []
     for path in sorted(resolved_runs_dir.glob(f"*{_RUN_JSON_SUFFIX}"), key=lambda p: p.name, reverse=True):
         run_id = path.name[: -len(_RUN_JSON_SUFFIX)]
-        # The record decides readability. A sidecar is only a cached summary of
-        # a record this build can load, so it can never hide a corrupt or
-        # foreign record from listing or pruning.
+        summary = _read_summary_sidecar(resolved_runs_dir, run_id)
+        if summary is not None:
+            summaries.append(summary)
+            continue
         record = _read_run_file(path, run_id)
         if isinstance(record, RunRecord):
-            summary = _read_summary_sidecar(resolved_runs_dir, run_id)
-            summaries.append(summary if summary is not None else RunSummary.from_record(record))
+            summaries.append(RunSummary.from_record(record))
         elif record is None:
             skipped.append(SkippedRun(run_id, "unreadable", "the run record could not be read"))
         else:
@@ -589,7 +499,7 @@ def delete_run(run_id: str, *, runs_dir: Path | None = None) -> bool:
     except OSError:
         return False
     _remove_summary(resolved_runs_dir, run_id)
-    _remove_legacy_acknowledgements(resolved_runs_dir, run_id)
+    _remove_acknowledgements(resolved_runs_dir, run_id)
     return True
 
 
@@ -602,11 +512,12 @@ def _lenient_text(payload: Mapping[str, object], key: str) -> str:
 def _read_summary_sidecar(runs_dir: Path, run_id: str) -> RunSummary | None:
     """Read a summary sidecar, ignoring one written by another build.
 
-    The sidecar must declare exactly this build's schema version; a missing or
-    different version means another build wrote it, so it returns nothing and
-    the caller falls back to the run record. The record then decides whether the
-    run is readable at all, which keeps listing and pruning in agreement and
-    prevents a foreign sidecar from hiding a skipped record.
+    A sidecar from another schema version is ignored, so the caller falls back
+    to the run record. A sidecar written before the version and collapsed-count
+    fields existed is still a summary of this project's run: it is accepted when
+    it carries the identity and count fields, and its raw count stands in for
+    the collapsed count. Re-parsing every multi-megabyte record to recover the
+    exact collapsed count made listing proportional to all stored finding text.
     """
     path = _summary_path(runs_dir, run_id)
     if not path.exists():
@@ -619,12 +530,12 @@ def _read_summary_sidecar(runs_dir: Path, run_id: str) -> RunSummary | None:
     if not isinstance(payload, dict):
         return None
     payload_map = cast(dict[str, object], payload)
-    if payload_map.get("schema_version") != RUN_RECORD_SCHEMA_VERSION:
+    version = payload_map.get("schema_version")
+    if version is not None and version != RUN_RECORD_SCHEMA_VERSION:
         return None
-    if "finding_count" not in payload_map or "occurrences" not in payload_map:
-        # A sidecar written before the two counts existed cannot state both, and
-        # reporting its raw count as the finding count is the mismatch this
-        # avoids. The record beside it carries the truth, so summarize from it.
+    if not {"run_id", "started_at"} <= payload_map.keys():
+        return None
+    if "occurrences" not in payload_map and "issue_count" not in payload_map:
         return None
     try:
         return RunSummary.from_dict(payload_map)
@@ -668,8 +579,58 @@ def _remove_summary(runs_dir: Path, run_id: str) -> None:
         return
 
 
-def _remove_legacy_acknowledgements(runs_dir: Path, run_id: str) -> None:
-    _remove_file(runs_dir / f"{run_id}{_LEGACY_ACKNOWLEDGED_SUFFIX}")
+def load_run_acknowledgements(run_id: str, *, runs_dir: Path | None = None) -> frozenset[str]:
+    """The finding keys acknowledged for a stored run.
+
+    A missing or unreadable sidecar means the run has no acknowledgements; it
+    never blocks opening the run.
+    """
+    if not _is_valid_run_id(run_id):
+        return frozenset()
+    resolved_runs_dir = get_runs_dir() if runs_dir is None else runs_dir
+    return _load_acknowledged_file(_acknowledged_path(resolved_runs_dir, run_id))
+
+
+def save_run_acknowledgements(
+    run_id: str,
+    keys: frozenset[str] | set[str],
+    *,
+    runs_dir: Path | None = None,
+) -> bool:
+    """Persist the acknowledged finding keys for a stored run.
+
+    Returns ``False`` when the run id is invalid or the cache cannot be
+    written; acknowledgement then stays a session-only convenience.
+    """
+    if not _is_valid_run_id(run_id):
+        return False
+    resolved_runs_dir = get_runs_dir() if runs_dir is None else runs_dir
+    path = _acknowledged_path(resolved_runs_dir, run_id)
+    if not keys:
+        return _remove_file(path) or not path.exists()
+    try:
+        resolved_runs_dir.mkdir(parents=True, exist_ok=True)
+        _atomic_write_json(path, sorted(keys))
+    except (OSError, TypeError, ValueError):
+        return False
+    return True
+
+
+def _load_acknowledged_file(path: Path) -> frozenset[str]:
+    if not path.exists():
+        return frozenset()
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except (OSError, json.JSONDecodeError):
+        return frozenset()
+    if not isinstance(payload, list):
+        return frozenset()
+    return frozenset(item for item in cast(list[object], payload) if isinstance(item, str))
+
+
+def _remove_acknowledgements(runs_dir: Path, run_id: str) -> None:
+    _remove_file(_acknowledged_path(runs_dir, run_id))
 
 
 def _read_run_file(path: Path, run_id: str) -> RunRecord | SkippedRun | None:
@@ -728,9 +689,6 @@ def _missing_required_run_fields(payload: Mapping[str, object]) -> str:
 
 __all__ = [
     "DEFAULT_RUN_HISTORY_LIMIT",
-    "RUN_ANALYZER_SUMMARY_CHAR_LIMIT",
-    "RUN_OUTPUT_CHAR_LIMIT",
-    "RUN_OUTPUT_LINE_LIMIT",
     "RUN_RECORD_MAX_BYTES",
     "PruneReport",
     "RunHistoryPolicy",
@@ -739,11 +697,13 @@ __all__ = [
     "get_runs_dir_or_none",
     "list_runs",
     "load_run",
+    "load_run_acknowledgements",
     "prune_runs",
     "prune_unreadable_runs",
     "run_history_policy",
     "runs_dir_location",
     "save_run",
+    "save_run_acknowledgements",
     "save_run_for_history",
     "scan_runs",
 ]

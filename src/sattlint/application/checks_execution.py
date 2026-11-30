@@ -18,7 +18,7 @@ from ..analyzers.framework import (
     SimpleReport,
     build_analysis_context,
 )
-from ..analyzers.shared.instance_paths import rewrite_typedef_paths
+from ..analyzers.shared.instance_paths import rewrite_typedef_paths, scoped_analysis_basepicture
 from ..cache import AnalysisReportCache, CacheManifest
 from ..config.types import ConfigDict
 from ..core import profiling as profiling_module
@@ -489,8 +489,12 @@ def execute_target(
         if execution.build_module_tree and isinstance(cast(object, project_bp), BasePicture)
         else None
     )
-    context = build_analysis_context(
+    analysis_bp = scoped_analysis_basepicture(
         project_bp,
+        analyzed_target_is_library=is_library,
+    )
+    context = build_analysis_context(
+        analysis_bp,
         graph=graph,
         debug=debug_enabled(execution.cfg),
         target_is_library=is_library,

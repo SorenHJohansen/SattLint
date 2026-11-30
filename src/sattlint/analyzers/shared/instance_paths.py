@@ -21,9 +21,24 @@ from sattlint.parser_api import BasePicture, ModuleTypeDef, ModuleTypeInstance
 
 from ...models.project_graph import ProjectGraph
 from ...utils.casefolding import identifier_key
+from .target_origin import build_target_origin_filter_for_basepicture
 
 _TYPEDEF_PREFIX = "TypeDef:"
-_TYPEDEF_TOKEN_RE = re.compile(r"TypeDef:([A-Za-z_][A-Za-z0-9_]*)")
+_TYPEDEF_PREFIX_LENGTH = len(_TYPEDEF_PREFIX)
+_TYPEDEF_TOKEN_RE = re.compile(r"TypeDef:([A-Za-z_][A-Za-z0-9_]*)", re.IGNORECASE)
+
+
+def _is_typedef_segment(segment: str) -> bool:
+    """Whether a path segment names a module-type definition, in any case.
+
+    String analysis upper-cases its display paths, so ``TYPEDEF:Name`` and
+    ``TypeDef:Name`` both name a definition.
+    """
+    return identifier_key(segment[:_TYPEDEF_PREFIX_LENGTH]) == identifier_key(_TYPEDEF_PREFIX)
+
+
+def _typedef_name(segment: str) -> str:
+    return segment[_TYPEDEF_PREFIX_LENGTH:]
 
 
 def _walk_modules(
@@ -130,8 +145,8 @@ def typedefs_to_walk_from_root(
 
 def _enclosing_typedef_key(path: list[str]) -> str | None:
     for segment in reversed(path[:-1]):
-        if segment.startswith(_TYPEDEF_PREFIX):
-            return identifier_key(segment.removeprefix(_TYPEDEF_PREFIX))
+        if _is_typedef_segment(segment):
+            return identifier_key(_typedef_name(segment))
     return None
 
 
@@ -147,6 +162,58 @@ def _reachable_keys(start: Iterable[str], edges: Mapping[str, set[str]]) -> set[
     return reached
 
 
+def scoped_analysis_basepicture(
+    base_picture: BasePicture,
+    *,
+    analyzed_target_is_library: bool = False,
+) -> BasePicture:
+    """The definitions analyzers may walk for one target.
+
+    The project view merges every moduletype from the dependency closure into
+    the base picture so resolution can bind any instance. Analysis must not
+    walk dependency code the target never invokes, so this view keeps the
+    target's own definitions plus the transitive closure of module types
+    instantiated from its module tree. The full graph remains available for
+    resolution, graphics, and reverse lookup.
+    """
+    raw_definitions = getattr(base_picture, "moduletype_defs", None)
+    if not raw_definitions:
+        # Test doubles and ast-only stubs carry no definition table.
+        return base_picture
+    is_root = build_target_origin_filter_for_basepicture(
+        base_picture,
+        analyzed_target_is_library=analyzed_target_is_library,
+    )
+    definitions: dict[str, ModuleTypeDef] = {}
+    for moduletype in raw_definitions:
+        key = identifier_key(moduletype.name)
+        existing = definitions.get(key)
+        if existing is None or (is_root(moduletype) and not is_root(existing)):
+            definitions[key] = moduletype
+
+    included: dict[str, ModuleTypeDef] = {}
+    queue: list[ModuleTypeDef] = []
+    for moduletype in definitions.values():
+        if is_root(moduletype):
+            included[identifier_key(moduletype.name)] = moduletype
+            queue.append(moduletype)
+
+    def visit_modules(modules: Iterable[Any]) -> None:
+        for module in modules or ():
+            if isinstance(module, ModuleTypeInstance):
+                name = identifier_key(getattr(module, "moduletype_name", "") or "")
+                target = definitions.get(name)
+                if target is not None and name not in included:
+                    included[name] = target
+                    queue.append(target)
+            visit_modules(getattr(module, "submodules", None) or ())
+
+    visit_modules(getattr(base_picture, "submodules", None) or ())
+    while queue:
+        visit_modules(getattr(queue.pop(), "submodules", None) or ())
+    return replace(base_picture, moduletype_defs=list(included.values()))
+
+
 def rewrite_typedef_paths[RecordT](
     records: Iterable[RecordT],
     base_picture: BasePicture,
@@ -155,14 +222,14 @@ def rewrite_typedef_paths[RecordT](
 
     Frozen report records are never mutated: each record whose module path
     mentions a moduletype is rebuilt through ``dataclasses.replace`` and the
-    caller rebinds its own collection. A record that is not a dataclass is
-    returned unchanged. Also rewrites the same ``TypeDef:Name`` tokens inside
-    a record's message and ``data`` so leaf text agrees with the rewritten
-    branch. Only invocations inside the analyzed picture are used: a
+    caller rebinds its own collection. Also rewrites the same ``TypeDef:Name``
+    tokens inside a record's message and ``data`` so leaf text agrees with the
+    rewritten branch. Only invocations inside the analyzed picture are used: a
     reverse consumer or dependency that happens to invoke the same type is
     outside the reported target, and routing a finding through its tree would
-    name a unit the user did not analyze. If the picture has no invocation, the
-    ``TypeDef:`` text is left unchanged so the finding is never lost.
+    name a unit the user did not analyze. A type with no invocation in the
+    picture is outside the analyzed scope, so its findings are dropped instead
+    of being reported under a synthetic definition path.
     """
     index: dict[str, list[list[str]]] | None = None
     rewritten_records: list[RecordT] = []
@@ -172,12 +239,19 @@ def rewrite_typedef_paths[RecordT](
             rewritten_records.append(record)
             continue
         path_segments = cast(list[object] | tuple[object, ...], module_path)
-        if not any(isinstance(segment, str) and segment.startswith(_TYPEDEF_PREFIX) for segment in path_segments):
+        if not any(isinstance(segment, str) and _is_typedef_segment(segment) for segment in path_segments):
             rewritten_records.append(record)
             continue
         if index is None:
             index = collect_instance_paths(base_picture)
-        rewritten_records.append(_rewrite_typedef_record(record, path_segments, index))
+        rewritten = _rewrite_typedef_record(record, path_segments, index)
+        rewritten_path = getattr(rewritten, "module_path", None)
+        if isinstance(rewritten_path, list | tuple) and any(
+            isinstance(segment, str) and _is_typedef_segment(segment)
+            for segment in cast(list[object] | tuple[object, ...], rewritten_path)
+        ):
+            continue
+        rewritten_records.append(rewritten)
     return rewritten_records
 
 
@@ -228,8 +302,8 @@ def _rewrite_typedef_path(
         rewritten: list[str] = []
         changed = False
         for segment in current:
-            if segment.startswith(_TYPEDEF_PREFIX):
-                paths = index.get(identifier_key(segment.removeprefix(_TYPEDEF_PREFIX)))
+            if _is_typedef_segment(segment):
+                paths = index.get(identifier_key(_typedef_name(segment)))
                 if paths:
                     rewritten.extend(paths[0][1:])
                     changed = True
@@ -280,5 +354,6 @@ def _typedef_replacement(moduletype_name: str, index: Mapping[str, list[list[str
 __all__ = [
     "collect_instance_paths",
     "rewrite_typedef_paths",
+    "scoped_analysis_basepicture",
     "typedefs_to_walk_from_root",
 ]
