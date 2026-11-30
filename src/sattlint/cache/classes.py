@@ -10,7 +10,6 @@ from collections.abc import Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
 
 from .. import cache as cache_module
 from ..parser_api import PARSER_VERSION
@@ -52,18 +51,14 @@ def _manifest_identity(files: object) -> ManifestIdentity | None:
     Two entries saved at the same instant over the same bytes describe the same
     manifest, so the identity covers the paths and their recorded revisions.
     """
-    if not isinstance(files, dict) or not files:
+    if not cache_module.as_mapping(files) or not files:
         return None
     entries: list[tuple[str, int, int, str]] = []
-    for path_str, entry in cast(dict[object, object], files).items():
-        if not isinstance(path_str, str) or not isinstance(entry, tuple):
+    for path_str, raw_entry in files.items():
+        entry = cache_module._manifest_entry(raw_entry)
+        if entry is None:
             return None
-        entry_values = cast(tuple[object, ...], entry)
-        if len(entry_values) != 3:
-            return None
-        mtime_ns, size, digest = entry_values
-        if not isinstance(mtime_ns, int) or not isinstance(size, int) or not isinstance(digest, str):
-            return None
+        mtime_ns, size, digest = entry
         entries.append((path_str, mtime_ns, size, digest))
     entries.sort()
     return tuple(entries)

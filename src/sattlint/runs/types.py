@@ -2,6 +2,12 @@
 
 Mirrors the checks pipeline result shape (``application.checks``) without
 importing it, keeping the persistence schema independent and versioned.
+
+A record and its sidecars are read back from JSON written by this build or by
+an older one, so every field arrives as an unproven value. Each payload has a
+:class:`TypedDict` describing the stored shape, a decoder that proves the raw
+mapping once, and a builder that turns the proven shape into the dataclass the
+rest of SattLint uses.
 """
 
 from __future__ import annotations
@@ -9,9 +15,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import chain
-from typing import Literal, cast
+from typing import Literal, NotRequired, TypedDict
 
 from ..application.findings import AnalysisFinding, optional_text
+from ..cache.decoding import as_bool, as_int, as_mapping, as_number, as_sequence, as_str, known_value
 from ..core.timings import NamedTimings, PhaseTiming
 from .finding_identity import FindingIdentity, finding_identity_key
 
@@ -30,15 +37,20 @@ type RunSkipReason = Literal["unknown_schema", "unreadable"]
 #: What a stored failure belongs to.
 type RunFailureKind = Literal["target", "analyzer", "preflight"]
 
-_RUN_STATUS_VALUES = frozenset({"ok", "failed", "cancelled"})
-_RUN_FAILURE_KIND_VALUES = frozenset({"target", "analyzer", "preflight"})
+_RUN_STATUS_VALUES: tuple[RunStatus, ...] = (RUN_STATUS_OK, RUN_STATUS_FAILED, RUN_STATUS_CANCELLED)
+_RUN_FAILURE_KIND_VALUES: tuple[RunFailureKind, ...] = ("target", "analyzer", "preflight")
 
 
-def _status_field(payload: Mapping[str, object], key: str, *, default: str = RUN_STATUS_OK) -> RunStatus:
+def _status_field(payload: Mapping[str, object], key: str, *, default: RunStatus = RUN_STATUS_OK) -> RunStatus:
+    """A run status, proven by membership in the known values."""
     value = _text_field(payload, key, default=default) or default
-    if value not in _RUN_STATUS_VALUES:
-        raise ValueError(f"run field {key!r} has an unsupported status {value!r}")
-    return cast(RunStatus, value)
+    return known_value(value, _RUN_STATUS_VALUES, error=f"run field {key!r} has an unsupported status {value!r}")
+
+
+def _failure_kind_field(payload: Mapping[str, object]) -> RunFailureKind:
+    """What a stored failure belongs to, proven by membership in the known kinds."""
+    value = _text_field(payload, "kind", default="preflight") or "preflight"
+    return known_value(value, _RUN_FAILURE_KIND_VALUES, error=f"run failure has an unsupported kind {value!r}")
 
 
 def _text_field(payload: Mapping[str, object], key: str, *, default: str = "") -> str:
@@ -46,7 +58,7 @@ def _text_field(payload: Mapping[str, object], key: str, *, default: str = "") -
     value = payload.get(key)
     if value is None:
         return default
-    if not isinstance(value, str):
+    if not as_str(value):
         raise ValueError(f"run field {key!r} must be a string")
     return value
 
@@ -55,7 +67,7 @@ def _bool_field(payload: Mapping[str, object], key: str, *, default: bool = Fals
     value = payload.get(key)
     if value is None:
         return default
-    if not isinstance(value, bool):
+    if not as_bool(value):
         raise ValueError(f"run field {key!r} must be a boolean")
     return value
 
@@ -64,50 +76,98 @@ def _int_field(payload: Mapping[str, object], key: str, *, default: int = 0) -> 
     value = payload.get(key)
     if value is None:
         return default
-    if isinstance(value, bool) or not isinstance(value, int):
+    if not as_int(value):
         raise ValueError(f"run field {key!r} must be an integer")
     return value
 
 
-def _tuple_str(values: object) -> tuple[str, ...]:
-    if values is None:
-        return ()
-    if not isinstance(values, (list, tuple)):
-        raise ValueError("run field must be a list of strings")
-    sequence = cast(Sequence[object], values)
-    if not all(isinstance(item, str) for item in sequence):
-        raise ValueError("run field must be a list of strings")
-    return tuple(cast(Sequence[str], sequence))
+def _optional_int_field(payload: Mapping[str, object], key: str) -> int | None:
+    value = payload.get(key)
+    if value is None:
+        return None
+    if not as_int(value):
+        raise ValueError(f"run field {key!r} must be an integer or null")
+    return value
 
 
-def _phase_timings_value(values: object) -> tuple[PhaseTiming, ...]:
-    if not isinstance(values, (list, tuple)):
-        return ()
+def _optional_float_field(payload: Mapping[str, object], key: str) -> float | None:
+    value = payload.get(key)
+    if value is None:
+        return None
+    if not as_number(value):
+        raise ValueError(f"run field {key!r} must be a number or null")
+    return float(value)
+
+
+def _text_sequence(value: object) -> list[str]:
+    """The text values of a decoded list; a corrupt value rejects the record."""
+    if value is None:
+        return []
+    if not as_sequence(value):
+        raise ValueError("run field must be a list of strings")
+    texts: list[str] = []
+    for item in value:
+        if not as_str(item):
+            raise ValueError("run field must be a list of strings")
+        texts.append(item)
+    return texts
+
+
+def _mapping_field(value: object) -> Mapping[str, object] | None:
+    """A decoded object field, or ``None`` when the value is not one."""
+    return value if as_mapping(value) else None
+
+
+def _mapping_sequence(value: object) -> list[Mapping[str, object]]:
+    """The objects of a decoded list, with every other value dropped."""
+    if not as_sequence(value):
+        return []
+    return [item for item in value if as_mapping(item)]
+
+
+def _phase_timings(values: Sequence[Mapping[str, object]]) -> tuple[PhaseTiming, ...]:
+    """The readable phase timings of a decoded list; an unusable entry is skipped."""
     result: list[PhaseTiming] = []
-    for item in cast(Sequence[object], values):
-        if not isinstance(item, Mapping):
-            continue
-        mapping = cast(Mapping[object, object], item)
-        phase = mapping.get("phase")
-        duration_ms = mapping.get("duration_ms")
-        if not isinstance(phase, str) or not phase or isinstance(duration_ms, bool):
-            continue
-        if not isinstance(duration_ms, (int, float)):
+    for item in values:
+        phase = item.get("phase")
+        duration_ms = item.get("duration_ms")
+        if not as_str(phase) or not phase or not as_number(duration_ms):
             continue
         result.append(PhaseTiming(phase=phase, duration_ms=float(duration_ms)))
     return tuple(result)
 
 
-def _timings_dict_value(values: object) -> NamedTimings | None:
-    if not isinstance(values, Mapping):
+def _timings_value(value: Mapping[str, object] | None) -> NamedTimings | None:
+    """The millisecond values of a decoded timing object, or ``None`` when it has none."""
+    if value is None:
         return None
     normalized: dict[str, float] = {}
-    for key, value in cast(Mapping[object, object], values).items():
-        if not isinstance(key, str) or isinstance(value, bool):
+    for key, item in value.items():
+        if not as_number(item):
             continue
-        if isinstance(value, (int, float)):
-            normalized[key] = float(value)
+        normalized[key] = float(item)
     return NamedTimings.of(normalized) if normalized else None
+
+
+class AnalyzerPayload(TypedDict):
+    """The stored shape of one analyzer result.
+
+    A stored run keeps what the Results view renders plus the small identity and
+    count fields the CLI reports for a stored run. Session output text, module
+    trees, and stage timings stay in the live run. A failed analyzer keeps its
+    message because it explains the run status.
+    """
+
+    key: str
+    name: str
+    status: str
+    skip_reason: str | None
+    issue_count: int | None
+    duration_ms: float | None
+    findings: Sequence[Mapping[str, object]]
+    summary: NotRequired[str | None]
+    report_kind: NotRequired[str | None]
+    phase_timings_ms: NotRequired[Sequence[Mapping[str, object]]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,66 +183,62 @@ class RunAnalyzerRecord:
     phase_timings_ms: tuple[PhaseTiming, ...] = ()
     skip_reason: str | None = None
 
-    def to_dict(self) -> dict[str, object]:
-        # A stored run keeps what the Results view renders plus the small
-        # identity and count fields the CLI reports for a stored run. Session
-        # output text, module trees, and stage timings stay in the live run. A
-        # failed analyzer keeps its message because it explains the run status.
-        payload: dict[str, object] = {
-            "key": self.key,
-            "name": self.name,
-            "status": self.status,
-            "skip_reason": self.skip_reason,
-            "issue_count": self.issue_count,
-            "duration_ms": self.duration_ms,
-            "findings": [finding.to_dict() for finding in self.findings],
-        }
+    def to_dict(self) -> AnalyzerPayload:
+        payload = AnalyzerPayload(
+            key=self.key,
+            name=self.name,
+            status=self.status,
+            skip_reason=self.skip_reason,
+            issue_count=self.issue_count,
+            duration_ms=self.duration_ms,
+            findings=[finding.to_dict() for finding in self.findings],
+        )
         if self.status == "failed" and self.summary:
             payload["summary"] = self.summary
         return payload
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, object]) -> RunAnalyzerRecord:
-        raw_findings = payload.get("findings")
-        findings = (
-            tuple(
-                AnalysisFinding.from_dict(cast(Mapping[str, object], finding))
-                for finding in cast(Sequence[object], raw_findings)
-                if isinstance(finding, Mapping)
-            )
-            if isinstance(raw_findings, (list, tuple))
-            else ()
-        )
-        return cls(
-            key=_text_field(payload, "key"),
-            name=_text_field(payload, "name"),
-            status=_text_field(payload, "status"),
-            summary=optional_text(payload.get("summary")),
-            report_kind=optional_text(payload.get("report_kind")),
-            issue_count=_optional_int_field(payload, "issue_count"),
-            findings=findings,
-            duration_ms=_optional_float_field(payload, "duration_ms"),
-            phase_timings_ms=_phase_timings_value(payload.get("phase_timings_ms")),
-            skip_reason=optional_text(payload.get("skip_reason")),
-        )
+        return _analyzer_record(_decode_analyzer_payload(payload))
 
 
-def _optional_int_field(payload: Mapping[str, object], key: str) -> int | None:
-    value = payload.get(key)
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"run field {key!r} must be an integer or null")
-    return value
+def _decode_analyzer_payload(payload: Mapping[str, object]) -> AnalyzerPayload:
+    return AnalyzerPayload(
+        key=_text_field(payload, "key"),
+        name=_text_field(payload, "name"),
+        status=_text_field(payload, "status"),
+        skip_reason=optional_text(payload.get("skip_reason")),
+        issue_count=_optional_int_field(payload, "issue_count"),
+        duration_ms=_optional_float_field(payload, "duration_ms"),
+        findings=_mapping_sequence(payload.get("findings")),
+        summary=optional_text(payload.get("summary")),
+        report_kind=optional_text(payload.get("report_kind")),
+        phase_timings_ms=_mapping_sequence(payload.get("phase_timings_ms")),
+    )
 
 
-def _optional_float_field(payload: Mapping[str, object], key: str) -> float | None:
-    value = payload.get(key)
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"run field {key!r} must be a number or null")
-    return float(value)
+def _analyzer_record(payload: AnalyzerPayload) -> RunAnalyzerRecord:
+    return RunAnalyzerRecord(
+        key=payload["key"],
+        name=payload["name"],
+        status=payload["status"],
+        summary=payload.get("summary"),
+        report_kind=payload.get("report_kind"),
+        issue_count=payload["issue_count"],
+        findings=tuple(AnalysisFinding.from_dict(finding) for finding in payload["findings"]),
+        duration_ms=payload["duration_ms"],
+        phase_timings_ms=_phase_timings(payload.get("phase_timings_ms", ())),
+        skip_reason=payload["skip_reason"],
+    )
+
+
+class ModulePayload(TypedDict):
+    """The stored shape of one module in a target's module tree."""
+
+    name: str
+    kind: str
+    moduletype_name: str | None
+    children: Sequence[ModulePayload]
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,32 +248,52 @@ class RunModuleRecord:
     moduletype_name: str | None = None
     children: tuple[RunModuleRecord, ...] = ()
 
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "name": self.name,
-            "kind": self.kind,
-            "moduletype_name": self.moduletype_name,
-            "children": [child.to_dict() for child in self.children],
-        }
+    def to_dict(self) -> ModulePayload:
+        return ModulePayload(
+            name=self.name,
+            kind=self.kind,
+            moduletype_name=self.moduletype_name,
+            children=[child.to_dict() for child in self.children],
+        )
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, object]) -> RunModuleRecord:
-        raw_children = payload.get("children")
-        children = (
-            tuple(
-                cls.from_dict(cast(Mapping[str, object], child))
-                for child in cast(Sequence[object], raw_children)
-                if isinstance(child, Mapping)
-            )
-            if isinstance(raw_children, (list, tuple))
-            else ()
-        )
-        return cls(
-            name=_text_field(payload, "name"),
-            kind=_text_field(payload, "kind"),
-            moduletype_name=optional_text(payload.get("moduletype_name")),
-            children=children,
-        )
+        return _module_record(_decode_module_payload(payload))
+
+
+def _decode_module_payload(payload: Mapping[str, object]) -> ModulePayload:
+    return ModulePayload(
+        name=_text_field(payload, "name"),
+        kind=_text_field(payload, "kind"),
+        moduletype_name=optional_text(payload.get("moduletype_name")),
+        children=[_decode_module_payload(child) for child in _mapping_sequence(payload.get("children"))],
+    )
+
+
+def _module_record(payload: ModulePayload) -> RunModuleRecord:
+    return RunModuleRecord(
+        name=payload["name"],
+        kind=payload["kind"],
+        moduletype_name=payload["moduletype_name"],
+        children=tuple(_module_record(child) for child in payload["children"]),
+    )
+
+
+class TargetPayload(TypedDict):
+    """The stored shape of one analyzed target.
+
+    The module tree and load timings stay in memory while the run is produced;
+    the Results view rebuilds the tree from finding module paths, so neither is
+    written. A record an older build wrote may still carry them.
+    """
+
+    target_name: str
+    is_library: bool
+    analyzers: Sequence[AnalyzerPayload]
+    stage_timings_ms: NotRequired[Mapping[str, object] | None]
+    graphics_timings_ms: NotRequired[Mapping[str, object] | None]
+    module: NotRequired[ModulePayload | None]
+    load_duration_ms: NotRequired[float | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,40 +306,55 @@ class RunTargetRecord:
     module: RunModuleRecord | None = None
     load_duration_ms: float | None = None
 
-    def to_dict(self) -> dict[str, object]:
-        # The module tree and load timings stay in memory while the run is
-        # produced; the Results view rebuilds the tree from finding module
-        # paths, so neither belongs in the stored record.
-        return {
-            "target_name": self.target_name,
-            "is_library": self.is_library,
-            "analyzers": [analyzer.to_dict() for analyzer in self.analyzers],
-        }
+    def to_dict(self) -> TargetPayload:
+        return TargetPayload(
+            target_name=self.target_name,
+            is_library=self.is_library,
+            analyzers=[analyzer.to_dict() for analyzer in self.analyzers],
+        )
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, object]) -> RunTargetRecord:
-        raw_analyzers = payload.get("analyzers")
-        analyzers = (
-            tuple(
-                RunAnalyzerRecord.from_dict(cast(Mapping[str, object], analyzer))
-                for analyzer in cast(Sequence[object], raw_analyzers)
-                if isinstance(analyzer, Mapping)
-            )
-            if isinstance(raw_analyzers, (list, tuple))
-            else ()
-        )
-        return cls(
-            target_name=_text_field(payload, "target_name"),
-            is_library=_bool_field(payload, "is_library"),
-            analyzers=analyzers,
-            stage_timings_ms=_timings_dict_value(payload.get("stage_timings_ms")),
-            graphics_timings_ms=_timings_dict_value(payload.get("graphics_timings_ms")),
-            module=RunModuleRecord.from_dict(cast(Mapping[str, object], payload["module"]))
-            if isinstance(payload.get("module"), Mapping)
-            else None,
-            # Records written before target load timing was recorded have no value.
-            load_duration_ms=_optional_float_field(payload, "load_duration_ms"),
-        )
+        return _target_record(_decode_target_payload(payload))
+
+
+def _decode_target_payload(payload: Mapping[str, object]) -> TargetPayload:
+    raw_module = payload.get("module")
+    return TargetPayload(
+        target_name=_text_field(payload, "target_name"),
+        is_library=_bool_field(payload, "is_library"),
+        analyzers=[_decode_analyzer_payload(item) for item in _mapping_sequence(payload.get("analyzers"))],
+        stage_timings_ms=_mapping_field(payload.get("stage_timings_ms")),
+        graphics_timings_ms=_mapping_field(payload.get("graphics_timings_ms")),
+        module=_decode_module_payload(raw_module) if as_mapping(raw_module) else None,
+        # Records written before target load timing was recorded have no value.
+        load_duration_ms=_optional_float_field(payload, "load_duration_ms"),
+    )
+
+
+def _target_record(payload: TargetPayload) -> RunTargetRecord:
+    module = payload.get("module")
+    return RunTargetRecord(
+        target_name=payload["target_name"],
+        is_library=payload["is_library"],
+        analyzers=tuple(_analyzer_record(analyzer) for analyzer in payload["analyzers"]),
+        stage_timings_ms=_timings_value(payload.get("stage_timings_ms")),
+        graphics_timings_ms=_timings_value(payload.get("graphics_timings_ms")),
+        module=_module_record(module) if module is not None else None,
+        load_duration_ms=payload.get("load_duration_ms"),
+    )
+
+
+class FailurePayload(TypedDict):
+    """The stored shape of one reason a run did not complete."""
+
+    kind: RunFailureKind
+    message: str
+    target: str
+    analyzer: str
+    path: str | None
+    line: int | None
+    column: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,43 +369,71 @@ class RunFailure:
     line: int | None = None
     column: int | None = None
 
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "kind": self.kind,
-            "message": self.message,
-            "target": self.target,
-            "analyzer": self.analyzer,
-            "path": self.path,
-            "line": self.line,
-            "column": self.column,
-        }
+    def to_dict(self) -> FailurePayload:
+        return FailurePayload(
+            kind=self.kind,
+            message=self.message,
+            target=self.target,
+            analyzer=self.analyzer,
+            path=self.path,
+            line=self.line,
+            column=self.column,
+        )
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, object]) -> RunFailure:
-        kind = _text_field(payload, "kind", default="preflight") or "preflight"
-        if kind not in _RUN_FAILURE_KIND_VALUES:
-            raise ValueError(f"run failure has an unsupported kind {kind!r}")
-        return cls(
-            kind=cast(RunFailureKind, kind),
-            message=_text_field(payload, "message"),
-            target=_text_field(payload, "target"),
-            analyzer=_text_field(payload, "analyzer"),
-            path=optional_text(payload.get("path")),
-            line=_optional_int_field(payload, "line"),
-            column=_optional_int_field(payload, "column"),
-        )
+        return _failure_record(_decode_failure_payload(payload))
 
 
-def _failure_tuple(values: object) -> tuple[RunFailure, ...]:
-    if values is None:
-        return ()
-    if not isinstance(values, (list, tuple)):
-        raise ValueError("run field 'failures' must be a list of objects")
-    return tuple(
-        RunFailure.from_dict(cast(Mapping[str, object], failure))
-        for failure in cast(Sequence[object], values)
-        if isinstance(failure, Mapping)
+def _decode_failure_payload(payload: Mapping[str, object]) -> FailurePayload:
+    return FailurePayload(
+        kind=_failure_kind_field(payload),
+        message=_text_field(payload, "message"),
+        target=_text_field(payload, "target"),
+        analyzer=_text_field(payload, "analyzer"),
+        path=optional_text(payload.get("path")),
+        line=_optional_int_field(payload, "line"),
+        column=_optional_int_field(payload, "column"),
     )
+
+
+def _failure_record(payload: FailurePayload) -> RunFailure:
+    return RunFailure(
+        kind=payload["kind"],
+        message=payload["message"],
+        target=payload["target"],
+        analyzer=payload["analyzer"],
+        path=payload["path"],
+        line=payload["line"],
+        column=payload["column"],
+    )
+
+
+class RecordPayload(TypedDict):
+    """The stored shape of one run record, decoded once when it is read.
+
+    A stored record carries the run identity and status, the targets and
+    findings the Results view renders, the failure detail that explains an
+    incomplete run, and the small counts the CLI reports. Session output text,
+    module trees, and per-stage timings stay in the live run.
+    """
+
+    run_id: str
+    started_at: str
+    finished_at: str
+    project_tag: str
+    project_path: str
+    selected_analyzers: Sequence[str]
+    cancelled: bool
+    targets: Sequence[TargetPayload]
+    project_analyzers: Sequence[AnalyzerPayload]
+    output_lines: Sequence[str]
+    output_line_count: int | None
+    truncated: bool
+    truncation_note: str | None
+    status: RunStatus
+    failures: Sequence[FailurePayload]
+    failure_message: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -408,7 +527,9 @@ class RunRecord:
         # A stored record carries the run identity and status, the targets and
         # findings the Results view renders, the failure detail that explains an
         # incomplete run, and the small counts the CLI reports. Session output
-        # text, module trees, and per-stage timings stay in the live run.
+        # text, module trees, and per-stage timings stay in the live run. The
+        # nested values are typed payloads; RecordPayload names the same keys
+        # for a reader.
         return {
             "schema_version": RUN_RECORD_SCHEMA_VERSION,
             "run_id": self.run_id,
@@ -442,49 +563,55 @@ class RunRecord:
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, object]) -> RunRecord:
-        raw_project_analyzers = payload.get("project_analyzers")
-        project_analyzers = (
-            tuple(
-                RunAnalyzerRecord.from_dict(cast(Mapping[str, object], analyzer))
-                for analyzer in cast(Sequence[object], raw_project_analyzers)
-                if isinstance(analyzer, Mapping)
-            )
-            if isinstance(raw_project_analyzers, (list, tuple))
-            else ()
-        )
-        raw_targets = payload.get("targets")
-        targets = (
-            tuple(
-                RunTargetRecord.from_dict(cast(Mapping[str, object], target))
-                for target in cast(Sequence[object], raw_targets)
-                if isinstance(target, Mapping)
-            )
-            if isinstance(raw_targets, (list, tuple))
-            else ()
-        )
-        status = _status_field(payload, "status", default=RUN_STATUS_OK)
-        output_lines = _tuple_str(payload.get("output_lines"))
-        stored_line_count = _optional_int_field(payload, "output_line_count")
-        return cls(
-            run_id=_text_field(payload, "run_id"),
-            started_at=_text_field(payload, "started_at"),
-            finished_at=_text_field(payload, "finished_at"),
-            project_tag=_text_field(payload, "project_tag"),
-            project_path=_text_field(payload, "project_path"),
-            selected_analyzers=_tuple_str(payload.get("selected_analyzers")),
-            cancelled=_bool_field(payload, "cancelled"),
-            targets=targets,
-            project_analyzers=project_analyzers,
-            output_lines=output_lines,
-            # A record written before the count existed reports the lines it kept.
-            output_line_count=stored_line_count if stored_line_count is not None else len(output_lines),
-            # Records written before record bounds existed carry neither field.
-            truncated=_bool_field(payload, "truncated"),
-            truncation_note=optional_text(payload.get("truncation_note")),
-            status=status,
-            failures=_failure_tuple(payload.get("failures")),
-            failure_message=optional_text(payload.get("failure_message")),
-        )
+        return _record(_decode_record_payload(payload))
+
+
+def _decode_record_payload(payload: Mapping[str, object]) -> RecordPayload:
+    return RecordPayload(
+        run_id=_text_field(payload, "run_id"),
+        started_at=_text_field(payload, "started_at"),
+        finished_at=_text_field(payload, "finished_at"),
+        project_tag=_text_field(payload, "project_tag"),
+        project_path=_text_field(payload, "project_path"),
+        selected_analyzers=_text_sequence(payload.get("selected_analyzers")),
+        cancelled=_bool_field(payload, "cancelled"),
+        targets=[_decode_target_payload(item) for item in _mapping_sequence(payload.get("targets"))],
+        project_analyzers=[
+            _decode_analyzer_payload(item) for item in _mapping_sequence(payload.get("project_analyzers"))
+        ],
+        output_lines=_text_sequence(payload.get("output_lines")),
+        output_line_count=_optional_int_field(payload, "output_line_count"),
+        # Records written before record bounds existed carry neither field.
+        truncated=_bool_field(payload, "truncated"),
+        truncation_note=optional_text(payload.get("truncation_note")),
+        status=_status_field(payload, "status"),
+        failures=[_decode_failure_payload(item) for item in _mapping_sequence(payload.get("failures"))],
+        failure_message=optional_text(payload.get("failure_message")),
+    )
+
+
+def _record(payload: RecordPayload) -> RunRecord:
+    stored_line_count = payload["output_line_count"]
+    output_lines = payload["output_lines"]
+    return RunRecord(
+        run_id=payload["run_id"],
+        started_at=payload["started_at"],
+        finished_at=payload["finished_at"],
+        project_tag=payload["project_tag"],
+        project_path=payload["project_path"],
+        selected_analyzers=tuple(payload["selected_analyzers"]),
+        cancelled=payload["cancelled"],
+        targets=tuple(_target_record(target) for target in payload["targets"]),
+        project_analyzers=tuple(_analyzer_record(analyzer) for analyzer in payload["project_analyzers"]),
+        output_lines=tuple(output_lines),
+        # A record written before the count existed reports the lines it kept.
+        output_line_count=stored_line_count if stored_line_count is not None else len(output_lines),
+        truncated=payload["truncated"],
+        truncation_note=payload["truncation_note"],
+        status=payload["status"],
+        failures=tuple(_failure_record(failure) for failure in payload["failures"]),
+        failure_message=payload["failure_message"],
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -503,6 +630,30 @@ class RunScan:
 
     summaries: tuple[RunSummary, ...] = ()
     skipped: tuple[SkippedRun, ...] = ()
+
+
+class SummaryPayload(TypedDict):
+    """The stored shape of one run summary sidecar.
+
+    ``occurrences`` is the reported issue count and ``issue_count`` remains its
+    sidecar name for one release. ``finding_count`` collapses repeated identical
+    issues; a sidecar written before it existed reports the raw count.
+    """
+
+    run_id: str
+    started_at: str
+    finished_at: str
+    project_tag: str
+    target_count: int
+    analyzer_count: int
+    finding_count: int
+    occurrences: int
+    issue_count: int
+    cancelled: bool
+    project_path: str
+    status: RunStatus
+    failure_count: int
+    truncated: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -542,50 +693,70 @@ class RunSummary:
             finding_count=record.finding_count,
         )
 
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "run_id": self.run_id,
-            "started_at": self.started_at,
-            "finished_at": self.finished_at,
-            "project_tag": self.project_tag,
-            "target_count": self.target_count,
-            "analyzer_count": self.analyzer_count,
-            "finding_count": self.finding_count,
-            "occurrences": self.issue_count,
+    def to_dict(self) -> SummaryPayload:
+        return SummaryPayload(
+            run_id=self.run_id,
+            started_at=self.started_at,
+            finished_at=self.finished_at,
+            project_tag=self.project_tag,
+            target_count=self.target_count,
+            analyzer_count=self.analyzer_count,
+            finding_count=self.finding_count,
+            occurrences=self.issue_count,
             # Kept as an alias for one release; new readers use "occurrences".
-            "issue_count": self.issue_count,
-            "cancelled": self.cancelled,
-            "project_path": self.project_path,
-            "status": self.status,
-            "failure_count": self.failure_count,
-            "truncated": self.truncated,
-        }
+            issue_count=self.issue_count,
+            cancelled=self.cancelled,
+            project_path=self.project_path,
+            status=self.status,
+            failure_count=self.failure_count,
+            truncated=self.truncated,
+        )
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, object]) -> RunSummary:
-        status = _status_field(payload, "status", default=RUN_STATUS_OK)
-        issue_count = (
-            _int_field(payload, "occurrences") if "occurrences" in payload else _int_field(payload, "issue_count")
-        )
-        return cls(
-            run_id=_text_field(payload, "run_id"),
-            started_at=_text_field(payload, "started_at"),
-            finished_at=_text_field(payload, "finished_at"),
-            project_tag=_text_field(payload, "project_tag"),
-            target_count=_int_field(payload, "target_count"),
-            analyzer_count=_int_field(payload, "analyzer_count"),
-            issue_count=issue_count,
-            cancelled=_bool_field(payload, "cancelled"),
-            # Older records and sidecars predate the field; an empty path means unknown.
-            project_path=_text_field(payload, "project_path"),
-            # Sidecars written before failure visibility existed describe a completed run.
-            status=status,
-            failure_count=_int_field(payload, "failure_count"),
-            truncated=_bool_field(payload, "truncated"),
-            # A payload with no collapsed count predates it; the raw count is the
-            # best available answer until the record beside it is read again.
-            finding_count=_int_field(payload, "finding_count") if "finding_count" in payload else issue_count,
-        )
+        return _summary(_decode_summary_payload(payload))
+
+
+def _decode_summary_payload(payload: Mapping[str, object]) -> SummaryPayload:
+    occurrences = _int_field(payload, "occurrences") if "occurrences" in payload else _int_field(payload, "issue_count")
+    return SummaryPayload(
+        run_id=_text_field(payload, "run_id"),
+        started_at=_text_field(payload, "started_at"),
+        finished_at=_text_field(payload, "finished_at"),
+        project_tag=_text_field(payload, "project_tag"),
+        target_count=_int_field(payload, "target_count"),
+        analyzer_count=_int_field(payload, "analyzer_count"),
+        # A payload with no collapsed count predates it; the raw count is the
+        # best available answer until the record beside it is read again.
+        finding_count=_int_field(payload, "finding_count") if "finding_count" in payload else occurrences,
+        occurrences=occurrences,
+        issue_count=occurrences,
+        cancelled=_bool_field(payload, "cancelled"),
+        # Older records and sidecars predate the field; an empty path means unknown.
+        project_path=_text_field(payload, "project_path"),
+        # Sidecars written before failure visibility existed describe a completed run.
+        status=_status_field(payload, "status"),
+        failure_count=_int_field(payload, "failure_count"),
+        truncated=_bool_field(payload, "truncated"),
+    )
+
+
+def _summary(payload: SummaryPayload) -> RunSummary:
+    return RunSummary(
+        run_id=payload["run_id"],
+        started_at=payload["started_at"],
+        finished_at=payload["finished_at"],
+        project_tag=payload["project_tag"],
+        target_count=payload["target_count"],
+        analyzer_count=payload["analyzer_count"],
+        issue_count=payload["occurrences"],
+        cancelled=payload["cancelled"],
+        project_path=payload["project_path"],
+        status=payload["status"],
+        failure_count=payload["failure_count"],
+        truncated=payload["truncated"],
+        finding_count=payload["finding_count"],
+    )
 
 
 __all__ = [

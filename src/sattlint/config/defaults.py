@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, get_type_hints
 
 from .string_capacities import standard_string_capacities_dict
 from .types import ConfigDict, ConfigOverrideDict
@@ -9,7 +9,14 @@ from .types import ConfigDict, ConfigOverrideDict
 
 @dataclass(frozen=True, slots=True)
 class TopLevelConfigField:
-    default: Any
+    """One top-level configuration key: its built-in value and its purpose.
+
+    Values are heterogeneous (lists, strings, tables), so the field holds them
+    as ``object``; ``DEFAULT_CONFIG`` stays ``dict[str, Any]`` because callers
+    index into it and narrow each section themselves.
+    """
+
+    default: object
     description: str
     affects_project_cache: bool = False
 
@@ -86,9 +93,8 @@ PROJECT_CACHE_CONFIG_KEYS = tuple(key for key, field in TOP_LEVEL_CONFIG_FIELDS.
 
 
 def _typed_dict_keys(typed_dict_cls: type[object]) -> frozenset[str]:
-    required = cast(frozenset[str], getattr(typed_dict_cls, "__required_keys__", frozenset[str]()))
-    optional = cast(frozenset[str], getattr(typed_dict_cls, "__optional_keys__", frozenset[str]()))
-    return required | optional
+    """Every key a TypedDict declares, required and optional, inherited included."""
+    return frozenset(get_type_hints(typed_dict_cls))
 
 
 def _assert_top_level_config_contract() -> None:

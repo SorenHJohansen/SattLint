@@ -13,7 +13,6 @@ from __future__ import annotations
 import gc
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
 
 from sattlint.parser_api import BasePicture, ModuleHeader
 
@@ -89,7 +88,8 @@ def load_version_snapshot(
     if normalized_mode is None:
         raise ValueError(f"Unsupported change-review mode: {mode!r}")
 
-    version_cfg = cast(ConfigDict, {**cfg, "mode": normalized_mode.value})
+    version_cfg = cfg.copy()
+    version_cfg["mode"] = normalized_mode.value
     root_bp, graph = project_loading.load_program_ast(version_cfg, program_name)
     merged_bp = merge_project_basepicture(root_bp, graph)
     entry_path = _resolve_entry_path(version_cfg, graph, program_name, normalized_mode)

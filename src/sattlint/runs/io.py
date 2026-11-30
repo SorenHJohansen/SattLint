@@ -10,10 +10,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
 from uuid import uuid4
 
 from .. import cache as cache_module
+from ..cache.decoding import as_int, as_mapping, as_sequence, as_str
 from .types import (
     RUN_RECORD_SCHEMA_VERSION,
     RunAnalyzerRecord,
@@ -399,16 +399,11 @@ class RunHistoryPolicy:
 def run_history_policy(raw: Mapping[str, object]) -> RunHistoryPolicy:
     """Read the retention policy from a merged configuration mapping."""
     section = raw.get("run_history")
-    if not isinstance(section, Mapping):
+    if not as_mapping(section):
         return RunHistoryPolicy()
-    mapping = cast(Mapping[str, object], section)
-    limit_value = mapping.get("limit", DEFAULT_RUN_HISTORY_LIMIT)
-    limit = (
-        limit_value
-        if isinstance(limit_value, int) and not isinstance(limit_value, bool) and limit_value > 0
-        else DEFAULT_RUN_HISTORY_LIMIT
-    )
-    return RunHistoryPolicy(enabled=bool(mapping.get("enabled", True)), limit=limit)
+    limit_value = section.get("limit", DEFAULT_RUN_HISTORY_LIMIT)
+    limit = limit_value if as_int(limit_value) and limit_value > 0 else DEFAULT_RUN_HISTORY_LIMIT
+    return RunHistoryPolicy(enabled=bool(section.get("enabled", True)), limit=limit)
 
 
 def _apply_history_limit(runs_dir: Path, *, limit: int, project_path: str) -> None:
@@ -528,7 +523,7 @@ def delete_run(run_id: str, *, runs_dir: Path | None = None) -> bool:
 def _lenient_text(payload: Mapping[str, object], key: str) -> str:
     """A text field from a record this build may not be able to parse."""
     value = payload.get(key)
-    return value if isinstance(value, str) else ""
+    return value if as_str(value) else ""
 
 
 def _read_summary_sidecar(runs_dir: Path, run_id: str) -> RunSummary | None:
@@ -552,18 +547,17 @@ def _read_summary_sidecar(runs_dir: Path, run_id: str) -> RunSummary | None:
             payload = json.load(handle)
     except (OSError, json.JSONDecodeError):
         return None
-    if not isinstance(payload, dict):
+    if not as_mapping(payload):
         return None
-    payload_map = cast(dict[str, object], payload)
-    version = payload_map.get("schema_version")
+    version = payload.get("schema_version")
     if version is not None and version != RUN_RECORD_SCHEMA_VERSION:
         return None
-    if not {"run_id", "started_at", "project_path"} <= payload_map.keys():
+    if not {"run_id", "started_at", "project_path"} <= payload.keys():
         return None
-    if "occurrences" not in payload_map and "issue_count" not in payload_map:
+    if "occurrences" not in payload and "issue_count" not in payload:
         return None
     try:
-        return RunSummary.from_dict(payload_map)
+        return RunSummary.from_dict(payload)
     except ValueError:
         return None
 
@@ -652,9 +646,9 @@ def _load_acknowledged_file(path: Path) -> frozenset[str]:
             payload = json.load(handle)
     except (OSError, json.JSONDecodeError):
         return frozenset()
-    if not isinstance(payload, list):
+    if not as_sequence(payload):
         return frozenset()
-    return frozenset(item for item in cast(list[object], payload) if isinstance(item, str))
+    return frozenset(item for item in payload if as_str(item))
 
 
 def _remove_acknowledgements(runs_dir: Path, run_id: str) -> None:
@@ -670,10 +664,9 @@ def _read_run_file(path: Path, run_id: str) -> RunRecord | SkippedRun | None:
             payload = json.load(handle)
     except (OSError, json.JSONDecodeError):
         return SkippedRun(run_id, "unreadable", "the file is not valid JSON")
-    if not isinstance(payload, dict):
+    if not as_mapping(payload):
         return SkippedRun(run_id, "unreadable", "the file is not a JSON object")
-    payload_map = cast(dict[str, object], payload)
-    version = payload_map.get("schema_version")
+    version = payload.get("schema_version")
     if version not in _READABLE_SCHEMA_VERSIONS:
         return SkippedRun(
             run_id=run_id,
@@ -681,15 +674,15 @@ def _read_run_file(path: Path, run_id: str) -> RunRecord | SkippedRun | None:
             detail=(
                 f"the record declares schema version {version!r}; this build reads version {RUN_RECORD_SCHEMA_VERSION}"
             ),
-            project_path=_lenient_text(payload_map, "project_path"),
+            project_path=_lenient_text(payload, "project_path"),
         )
-    missing = _missing_required_run_fields(payload_map)
+    missing = _missing_required_run_fields(payload)
     if missing:
-        return SkippedRun(run_id, "unreadable", missing, project_path=_lenient_text(payload_map, "project_path"))
+        return SkippedRun(run_id, "unreadable", missing, project_path=_lenient_text(payload, "project_path"))
     try:
         if version == 1:
-            return RunRecord.from_v1(payload_map)
-        return RunRecord.from_dict(payload_map)
+            return RunRecord.from_v1(payload)
+        return RunRecord.from_dict(payload)
     except ValueError as exc:
         return SkippedRun(run_id, "unreadable", str(exc))
 
@@ -706,11 +699,11 @@ def _missing_required_run_fields(payload: Mapping[str, object]) -> str:
         value = payload.get(key)
         if key not in payload:
             problems.append(f"required field {key!r} is missing")
-        elif not isinstance(value, str) or not value.strip():
+        elif not as_str(value) or not value.strip():
             problems.append(f"required field {key!r} must be a non-empty string")
     if "targets" not in payload:
         problems.append("required field 'targets' is missing")
-    elif not isinstance(payload.get("targets"), (list, tuple)):
+    elif not as_sequence(payload.get("targets")):
         problems.append("required field 'targets' must be a list")
     return "; ".join(problems)
 

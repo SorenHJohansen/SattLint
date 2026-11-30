@@ -6,13 +6,37 @@ from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import cast
+from typing import TypedDict, TypeIs, cast
 
 from ..config.analysis import BYTE_LIMIT_CEILINGS, byte_limit_ceilings
 from ..config.defaults import DEFAULT_CONFIG
-from ..config.types import ConfigDict
+from ..config.types import ConfigDict, ConfigMode, ConfigPathValue
 from ..config.validation import deep_merge_dict
+from ..types import JsonObject
 from .types import ProjectDict
+
+
+class ProjectConfigDict(TypedDict):
+    """The runtime configuration a project file overrides.
+
+    Application settings (run history, output retention, review output) stay in
+    the user configuration, so this mapping is a partial configuration rather
+    than a complete ``ConfigDict``.
+    """
+
+    analyzed_programs_and_libraries: list[str]
+    mode: ConfigMode
+    program_dir: ConfigPathValue
+    ABB_lib_dir: ConfigPathValue
+    icf_dir: ConfigPathValue
+    other_lib_dirs: list[ConfigPathValue]
+    string_capacities: dict[str, int]
+    analysis: JsonObject
+
+
+def _is_object_mapping(value: object) -> TypeIs[dict[object, object]]:
+    """Whether a value is a dict, with ``object`` keys and values."""
+    return isinstance(value, dict)
 
 
 @dataclass(frozen=True)
@@ -39,28 +63,35 @@ class SattLintProjectFile:
             return ""
         return self._resolve(raw)
 
-    def to_config_dict(self) -> ConfigDict:
+    def to_config_dict(self) -> ProjectConfigDict:
+        """The project's settings as a partial runtime configuration mapping.
+
+        Application settings (run history, output retention, review output) are
+        user configuration, not project settings, so this mapping carries only
+        what the project file owns. Callers merge it over the user defaults.
+        """
         d = self.data
         # Ceilings are a user-configuration bound, not a project setting. A
         # project that declares one is ignored, so no code path that reads the
         # project config alone can widen its own bound.
-        project_analysis = cast(dict[str, object], d.get("analysis", {}))
-        cfg = cast(
-            ConfigDict,
-            {
-                "analyzed_programs_and_libraries": list(d["analyzed_programs_and_libraries"]),
-                "mode": d["mode"],
-                "program_dir": self._maybe_resolve(d["program_dir"]),
-                "ABB_lib_dir": self._maybe_resolve(d["ABB_lib_dir"]),
-                "icf_dir": self._maybe_resolve(d["icf_dir"]),
-                "other_lib_dirs": [self._resolve(p) for p in d["other_lib_dirs"] if p.strip()],
-                "string_capacities": dict(d["string_capacities"]),
-                "analysis": {
-                    key: deepcopy(value) for key, value in project_analysis.items() if key not in BYTE_LIMIT_CEILINGS
-                },
+        return {
+            "analyzed_programs_and_libraries": list(d["analyzed_programs_and_libraries"]),
+            "mode": d["mode"],
+            "program_dir": self._maybe_resolve(d["program_dir"]),
+            "ABB_lib_dir": self._maybe_resolve(d["ABB_lib_dir"]),
+            "icf_dir": self._maybe_resolve(d["icf_dir"]),
+            "other_lib_dirs": [self._resolve(p) for p in d["other_lib_dirs"] if p.strip()],
+            "string_capacities": {
+                "identstring": d["string_capacities"]["identstring"],
+                "tagstring": d["string_capacities"]["tagstring"],
+                "string": d["string_capacities"]["string"],
+                "linestring": d["string_capacities"]["linestring"],
+                "maxstring": d["string_capacities"]["maxstring"],
             },
-        )
-        return cfg
+            "analysis": {
+                key: deepcopy(value) for key, value in d["analysis"].items() if key not in BYTE_LIMIT_CEILINGS
+            },
+        }
 
     def to_default_merged_config_dict(self, base: Mapping[str, object] | None = None) -> ConfigDict:
         """Merge defaults, an optional user config, and this project file.
@@ -69,15 +100,16 @@ class SattLintProjectFile:
         live in the user config, so opening a project must not reset them to
         the built-in defaults. The project always wins over the base config.
         """
-        base_config = cast(dict[str, object], deepcopy(DEFAULT_CONFIG))
+        base_config: dict[str, object] = deepcopy(DEFAULT_CONFIG)
         if base is not None:
             base_config = deep_merge_dict(base_config, dict(base))
-        merged = deep_merge_dict(base_config, cast(dict[str, object], self.to_config_dict()))
+        merged = deep_merge_dict(base_config, dict(self.to_config_dict()))
         merged_analysis = merged.get("analysis")
-        if isinstance(merged_analysis, dict):
+        if _is_object_mapping(merged_analysis):
             # The ceilings belong to the user configuration. Copying them over
             # the merged table keeps a project file from raising its own bound.
-            cast(dict[str, object], merged_analysis).update(byte_limit_ceilings(base))
+            for key, value in byte_limit_ceilings(base).items():
+                merged_analysis[key] = value
         return cast(ConfigDict, merged)
 
 

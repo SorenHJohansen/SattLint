@@ -7,7 +7,7 @@ from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from time import perf_counter
-from typing import cast
+from typing import Protocol, TypeIs, cast, runtime_checkable
 
 from sattlint.parser_api import BasePicture
 
@@ -15,7 +15,6 @@ from ..analyzers import registry as analyzer_registry_module
 from ..analyzers.framework import (
     AnalysisSharedArtifacts,
     AnalyzerSpec,
-    SimpleReport,
     build_analysis_context,
 )
 from ..analyzers.shared.instance_paths import (
@@ -139,9 +138,8 @@ def run_per_run_analyzer(
             issue_count=0,
             duration_ms=round((perf_counter() - started_at) * 1000, 3),
         )
-    typed_report = cast(SimpleReport, report)
-    summary_text = typed_report.summary()
-    findings = extract_report_findings(typed_report, default_name=spec.name)
+    summary_text = report.summary()
+    findings = extract_report_findings(report, default_name=spec.name)
     return ChecksAnalyzerResult(
         key=spec.key,
         name=spec.name,
@@ -403,12 +401,12 @@ class _PresentedReportCache:
     ) -> bool:
         for attribute in ("issues", "hits"):
             records = getattr(report, attribute, None)
-            if not isinstance(records, list):
+            if not _is_object_sequence(records) or not isinstance(records, list):
                 continue
             setattr(
                 report,
                 attribute,
-                rewrite_typedef_paths(cast(list[object], records), self.base_picture),
+                rewrite_typedef_paths(records, self.base_picture),
             )
         return self.inner.save(key, report=report, files=files, presented=True, snapshot=snapshot)
 
@@ -460,7 +458,7 @@ def _save_target_presentation(
     )
 
 
-def _load_target_presentation(payload_map: Mapping[str, object]) -> RunModuleRecord | None:
+def _load_target_presentation(payload_map: Mapping[object, object]) -> RunModuleRecord | None:
     """Read a presentation entry that its own manifest has already proven."""
     presentation = payload_map.get("report")
     if not isinstance(presentation, _TargetPresentation):
@@ -630,16 +628,13 @@ def _report_needs_instance_path_rewrite(report: object) -> bool:
     """Whether a cached report names a definition path a load would rewrite."""
     for attribute in ("issues", "hits"):
         records = getattr(report, attribute, None)
-        if not isinstance(records, list):
+        if not _is_object_sequence(records) or not isinstance(records, list):
             continue
-        for record in cast(list[object], records):
+        for record in records:
             module_path = getattr(record, "module_path", None)
-            if not isinstance(module_path, list | tuple):
+            if not _is_object_sequence(module_path):
                 continue
-            if any(
-                isinstance(segment, str) and is_typedef_segment(segment)
-                for segment in cast(list[object] | tuple[object, ...], module_path)
-            ):
+            if any(isinstance(segment, str) and is_typedef_segment(segment) for segment in module_path):
                 return True
     return False
 
@@ -662,10 +657,34 @@ def _probe_module_tree(
     unchanged, so a returned tree describes the bytes this run would parse.
     """
     payload = report_cache.load(presentation_key)
-    payload_map = cast(Mapping[str, object], payload) if isinstance(payload, Mapping) else None
+    payload_map = payload if _is_object_mapping(payload) else None
     if payload_map is None or "report" not in payload_map:
         return None
     return _load_target_presentation(payload_map)
+
+
+def _is_object_mapping(value: object) -> TypeIs[Mapping[object, object]]:
+    """Whether a value is a mapping, with ``object`` keys and values."""
+    return isinstance(value, Mapping)
+
+
+def _is_object_sequence(value: object) -> TypeIs[list[object] | tuple[object, ...]]:
+    """Whether a value is a list or tuple, with ``object`` elements."""
+    return isinstance(value, list | tuple)
+
+
+@runtime_checkable
+class _SummaryReport(Protocol):
+    """A cached report whose summary the run record can read."""
+
+    def summary(self) -> str: ...
+
+
+def _summary_text(report: object) -> str | None:
+    """The report's summary, or ``None`` when the payload is not a report."""
+    if not isinstance(report, _SummaryReport):
+        return None
+    return str(report.summary())
 
 
 def _probe_target(
@@ -716,7 +735,7 @@ def _probe_target(
     for spec, cache_key in cache_keys:
         started_at = perf_counter()
         loaded_payload = report_cache.load(cache_key)
-        payload_map = cast(Mapping[str, object], loaded_payload) if isinstance(loaded_payload, Mapping) else None
+        payload_map = loaded_payload if _is_object_mapping(loaded_payload) else None
         if payload_map is None or "report" not in payload_map:
             return None
 
@@ -729,11 +748,10 @@ def _probe_target(
             for _spec, stale_key in cache_keys:
                 report_cache.clear(stale_key)
             return None
-        summary_attr = getattr(report, "summary", None)
-        if not callable(summary_attr):
-            return None
         report = normalize_report_target_name(report, target_name)
-        summary_text = str(cast(SimpleReport, report).summary())
+        summary_text = _summary_text(report)
+        if summary_text is None:
+            return None
         findings = locate_findings(extract_report_findings(report, default_name=target_name), source_index)
         duration_ms = round((perf_counter() - started_at) * 1000, 3)
         analyzer_timings_ms[spec.key] = duration_ms

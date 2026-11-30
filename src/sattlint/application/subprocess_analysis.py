@@ -21,19 +21,20 @@ import os
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import TypedDict, TypeIs
 
 from ..config.string_capacities import StringCapacitiesDict, standard_string_capacities_dict
-from ..config.types import AnalysisConfig, ConfigDict, ConfigMode
+from ..config.types import ConfigDict
 from ..core.progress import ProgressCallback, parse_progress_line
 from ..project.io import save_project
 from ..project.support import LoadFailureKind
 from ..project.types import DEFAULT_PROJECT_DICT, ProjectDict
+from ..types import JsonValue
 from .cancellation import (
     AnalysisCancellation,
     process_group_spawn_kwargs,
@@ -56,34 +57,63 @@ def _absolute_path(value: object) -> str:
     return str(Path(text).expanduser().resolve())
 
 
+def _is_object_mapping(value: object) -> TypeIs[dict[object, object]]:
+    """Whether a value is a dict, with ``object`` keys and values."""
+    return isinstance(value, dict)
+
+
+def _is_object_sequence(value: object) -> TypeIs[list[object] | tuple[object, ...]]:
+    """Whether a value is a list or tuple, with ``object`` elements."""
+    return isinstance(value, list | tuple)
+
+
 def _string_list(value: object) -> list[str]:
-    if not isinstance(value, list | tuple):
+    if not _is_object_sequence(value):
         return []
-    return [str(item) for item in cast(Sequence[object], value) if str(item).strip()]
+    return [str(item) for item in value if str(item).strip()]
+
+
+def _string_capacities(cfg: ConfigDict) -> StringCapacitiesDict:
+    """The configured capacity table, with the standard values as its base."""
+    standard = standard_string_capacities_dict()
+    overrides: dict[str, int] = {
+        name: value
+        for name, value in cfg.get("string_capacities").items()
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0
+    }
+    return {
+        "identstring": overrides.get("identstring", standard["identstring"]),
+        "tagstring": overrides.get("tagstring", standard["tagstring"]),
+        "string": overrides.get("string", standard["string"]),
+        "linestring": overrides.get("linestring", standard["linestring"]),
+        "maxstring": overrides.get("maxstring", standard["maxstring"]),
+    }
+
+
+def _json_value(value: object) -> JsonValue:
+    """Decode a config value into the JSON value the project document holds."""
+    if value is None or isinstance(value, bool | int | float | str):
+        return value
+    if _is_object_sequence(value):
+        return [_json_value(item) for item in value]
+    if _is_object_mapping(value):
+        return {str(key): _json_value(item) for key, item in value.items()}
+    return str(value)
 
 
 def _project_data_from_config(cfg: ConfigDict, selected_keys: Sequence[str]) -> ProjectDict:
     """Build a standalone project file for a child run from an in-memory config."""
-    data = deepcopy(dict(DEFAULT_PROJECT_DICT))
+    data: ProjectDict = deepcopy(DEFAULT_PROJECT_DICT)
     data["analyzed_programs_and_libraries"] = _string_list(cfg.get("analyzed_programs_and_libraries"))
     data["analyzers"] = [str(key) for key in selected_keys]
-    data["mode"] = cast(ConfigMode, str(cfg.get("mode") or "official"))
+    data["mode"] = cfg.get("mode") or "official"
     data["program_dir"] = _absolute_path(cfg.get("program_dir"))
     data["ABB_lib_dir"] = _absolute_path(cfg.get("ABB_lib_dir"))
     data["icf_dir"] = _absolute_path(cfg.get("icf_dir"))
     data["other_lib_dirs"] = [_absolute_path(value) for value in _string_list(cfg.get("other_lib_dirs"))]
-    capacities = cast(Mapping[str, object], cfg.get("string_capacities"))
-    overrides: dict[str, int] = {
-        name: value
-        for name, value in capacities.items()
-        if isinstance(value, int) and not isinstance(value, bool) and value > 0
-    }
-    data["string_capacities"] = cast(
-        StringCapacitiesDict,
-        {**standard_string_capacities_dict(), **overrides},
-    )
-    data["analysis"] = cast(AnalysisConfig, deepcopy(dict(cfg.get("analysis"))))
-    return cast(ProjectDict, data)
+    data["string_capacities"] = _string_capacities(cfg)
+    data["analysis"] = {str(key): _json_value(value) for key, value in cfg["analysis"].items()}
+    return data
 
 
 def _analyze_command(
@@ -117,6 +147,15 @@ def _analyze_command(
     return command
 
 
+def _json_payload(text: str) -> object:
+    """Decode one JSON document, or ``None`` when the text is not JSON."""
+    try:
+        payload: object = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return payload
+
+
 def _read_run_id(output_path: Path) -> str | None:
     """Read the run id from the ndjson envelope, ignoring the finding records."""
     try:
@@ -125,17 +164,12 @@ def _read_run_id(output_path: Path) -> str | None:
                 text = line.strip()
                 if not text:
                     continue
-                payload: object = json.loads(text)
-                if not isinstance(payload, Mapping):
+                envelope = _run_envelope(_json_payload(text))
+                if envelope is None or envelope["record_type"] != _RUN_ID_RECORD_TYPE:
                     return None
-                mapping = cast(Mapping[object, object], payload)
-                if mapping.get("record_type") != _RUN_ID_RECORD_TYPE:
-                    return None
-                run_id = mapping.get("run_id")
-                if isinstance(run_id, str) and run_id.strip():
-                    return run_id.strip()
-                return None
-    except (OSError, json.JSONDecodeError):
+                run_id = envelope["run_id"]
+                return None if run_id is None else run_id.strip()
+    except OSError:
         return None
     return None
 
@@ -158,21 +192,72 @@ def _optional_str(value: object) -> str | None:
 
 
 def _target_failure_from_record(record: object) -> TargetLoadFailure | None:
-    if not isinstance(record, Mapping):
+    if not _is_object_mapping(record):
         return None
-    mapping = cast(Mapping[object, object], record)
-    target = mapping.get("target")
-    message = mapping.get("message")
+    target = record.get("target")
+    message = record.get("message")
     if not isinstance(target, str) or not target.strip() or not isinstance(message, str):
         return None
     return TargetLoadFailure(
         target_name=target,
         message=message,
-        kind=_failure_kind(mapping.get("kind")),
-        path=_optional_str(mapping.get("path")),
-        line=_optional_int(mapping.get("line")),
-        column=_optional_int(mapping.get("column")),
+        kind=_failure_kind(record.get("kind")),
+        path=_optional_str(record.get("path")),
+        line=_optional_int(record.get("line")),
+        column=_optional_int(record.get("column")),
     )
+
+
+class _RunEnvelope(TypedDict):
+    """The decoded per-run envelope the child writes before its findings."""
+
+    record_type: str
+    run_id: str | None
+    failures: tuple[TargetLoadFailure, ...]
+    failed_targets: int | None
+
+
+def _run_envelope(value: object) -> _RunEnvelope | None:
+    if not _is_object_mapping(value):
+        return None
+    record_type = value.get("record_type")
+    if not isinstance(record_type, str):
+        return None
+    raw_failures = value.get("failures")
+    failures = (
+        tuple(failure for record in raw_failures if (failure := _target_failure_from_record(record)) is not None)
+        if _is_object_sequence(raw_failures) and isinstance(raw_failures, list)
+        else ()
+    )
+    return {
+        "record_type": record_type,
+        "run_id": _optional_str(value.get("run_id")),
+        "failures": failures,
+        "failed_targets": _optional_int(value.get("failed_targets")),
+    }
+
+
+class _ErrorEnvelope(TypedDict):
+    """The decoded error envelope a failed child writes to stderr."""
+
+    command: str
+    details: dict[str, str]
+
+
+def _error_envelope(value: object) -> _ErrorEnvelope | None:
+    if not _is_object_mapping(value):
+        return None
+    command = value.get("command")
+    error = value.get("error")
+    if not isinstance(command, str) or not _is_object_mapping(error):
+        return None
+    raw_details = error.get("details")
+    if not _is_object_mapping(raw_details):
+        return None
+    return {
+        "command": command,
+        "details": {str(name): message for name, message in raw_details.items() if isinstance(message, str)},
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,25 +275,11 @@ def _read_stderr_failures(lines: Sequence[str]) -> tuple[TargetLoadFailure, ...]
     candidate = text[start + 1 :] if start >= 0 else text if text.startswith("{") else ""
     if not candidate.strip():
         return None
-    try:
-        payload: object = json.loads(candidate)
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(payload, Mapping):
-        return None
-    mapping = cast(Mapping[str, object], payload)
-    if mapping.get("command") != "error":
-        return None
-    error = mapping.get("error")
-    if not isinstance(error, Mapping):
-        return None
-    details = cast(Mapping[str, object], error).get("details")
-    if not isinstance(details, Mapping):
+    envelope = _error_envelope(_json_payload(candidate))
+    if envelope is None or envelope["command"] != "error":
         return None
     failures = tuple(
-        TargetLoadFailure(target_name=str(name), message=str(message))
-        for name, message in cast(Mapping[object, object], details).items()
-        if isinstance(message, str)
+        TargetLoadFailure(target_name=name, message=message) for name, message in envelope["details"].items()
     )
     return failures or None
 
@@ -227,29 +298,18 @@ def _read_partial_failures(output_path: Path) -> _PartialChildFailures | None:
                 text = line.strip()
                 if not text:
                     continue
-                payload: object = json.loads(text)
-                if not isinstance(payload, Mapping):
+                envelope = _run_envelope(_json_payload(text))
+                if envelope is None or envelope["record_type"] != _RUN_ID_RECORD_TYPE:
                     return None
-                mapping = cast(Mapping[object, object], payload)
-                if mapping.get("record_type") != _RUN_ID_RECORD_TYPE:
-                    return None
-                raw_failures = mapping.get("failures")
-                if not isinstance(raw_failures, list):
-                    return None
-                failures = tuple(
-                    failure
-                    for record in cast(list[object], raw_failures)
-                    if (failure := _target_failure_from_record(record)) is not None
-                )
+                failures = envelope["failures"]
                 if not failures:
                     return None
-                raw_count = mapping.get("failed_targets")
-                failed_targets = _optional_int(raw_count)
+                failed_targets = envelope["failed_targets"]
                 return _PartialChildFailures(
                     failures=failures,
                     failed_targets=len(failures) if failed_targets is None else max(failed_targets, len(failures)),
                 )
-    except (OSError, json.JSONDecodeError):
+    except OSError:
         return None
     return None
 

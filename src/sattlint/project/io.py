@@ -10,7 +10,7 @@ from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import TypeIs
 
 import tomli_w
 
@@ -19,7 +19,8 @@ from ..config.string_capacities import (
     StringCapacities,
     validate_string_capacities,
 )
-from ..config.types import ConfigMode, ConfigObjectMap
+from ..config.types import ConfigMode
+from ..types import JsonObject, JsonValue
 from ..utils.casefolding import identifier_key
 from .models import SattLintProjectFile
 from .types import DEFAULT_PROJECT_DICT, SLPROJ_VERSION, ProjectDict
@@ -178,7 +179,7 @@ def load_project(path: Path) -> SattLintProjectFile:
     with path.open("rb") as fh:
         raw = tomllib.load(fh)
 
-    data, warnings = _validate_project_data(cast(Mapping[str, object], raw), path)
+    data, warnings = _validate_project_data(raw, path)
     return SattLintProjectFile(path=path, data=data, warnings=warnings)
 
 
@@ -202,13 +203,67 @@ def _missing_capacities_error(path: Path) -> ValueError:
     )
 
 
+def _is_object_mapping(value: object) -> TypeIs[dict[object, object]]:
+    """Whether a value is a dict, with ``object`` keys and values."""
+    return isinstance(value, dict)
+
+
+def _is_object_sequence(value: object) -> TypeIs[list[object] | tuple[object, ...]]:
+    """Whether a value is a list or tuple, with ``object`` elements."""
+    return isinstance(value, list | tuple)
+
+
+def _is_str_list(value: object) -> TypeIs[list[str]]:
+    return _is_object_sequence(value) and isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
 def _string_list(key: str, value: object, path: Path) -> list[str]:
-    if not isinstance(value, list):
+    if not _is_str_list(value):
         raise _type_error(key, "a list of strings", path)
-    items = cast("list[object]", value)
-    if not all(isinstance(item, str) for item in items):
-        raise _type_error(key, "a list of strings", path)
-    return [cast(str, item) for item in items]
+    return list(value)
+
+
+def _version_value(value: object, path: Path) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise _type_error("slproj_version", "an integer", path)
+    if value not in (1, SLPROJ_VERSION):
+        raise _version_error(value, path)
+    return value
+
+
+def _is_config_mode(value: object) -> TypeIs[ConfigMode]:
+    return value == "official" or value == "draft"
+
+
+def _mode_value(value: object, path: Path) -> ConfigMode:
+    if not _is_config_mode(value):
+        raise ValueError(
+            f"Invalid .slproj value for 'mode' in {_project_path_hint(path)}: expected 'official' or 'draft'."
+        )
+    return value
+
+
+def _string_value(key: str, value: object, path: Path) -> str:
+    if not isinstance(value, str):
+        raise _type_error(key, "a string", path)
+    return value
+
+
+def _json_value(value: object) -> JsonValue:
+    """Decode a TOML value into the JSON value a project document holds."""
+    if value is None or isinstance(value, bool | int | float | str):
+        return value
+    if _is_object_sequence(value):
+        return [_json_value(item) for item in value]
+    if _is_object_mapping(value):
+        return {str(key): _json_value(item) for key, item in value.items()}
+    return str(value)
+
+
+def _json_object(value: object, path: Path) -> JsonObject:
+    if not _is_object_mapping(value):
+        raise _type_error("analysis", "a table", path)
+    return {str(key): _json_value(item) for key, item in value.items()}
 
 
 def _project_capacities(
@@ -252,43 +307,35 @@ def _validate_project_data(raw: Mapping[str, object], path: Path) -> tuple[Proje
     so it is validated from the raw file rather than seeded from the defaults.
     Unknown keys are ignored with a warning instead of being read by accident.
     """
-    data: dict[str, object] = deepcopy(dict(DEFAULT_PROJECT_DICT))
+    defaults: dict[str, object] = dict(DEFAULT_PROJECT_DICT)
+    data: dict[str, object] = deepcopy(defaults)
     warnings: list[str] = []
     for key, value in raw.items():
-        if key not in data:
+        if key not in defaults:
             warnings.append(f"Ignoring unknown .slproj key {key!r} in {_project_path_hint(path)}.")
             continue
         data[key] = value
 
-    version = data["slproj_version"]
-    if isinstance(version, bool) or not isinstance(version, int):
-        raise _type_error("slproj_version", "an integer", path)
-    if version not in (1, SLPROJ_VERSION):
-        raise _version_error(version, path)
-
+    version = _version_value(data["slproj_version"], path)
     capacities = _project_capacities(raw, version=version, path=path, warnings=warnings)
-    data["string_capacities"] = capacities.as_dict()
 
-    data["analyzed_programs_and_libraries"] = _string_list(
-        "analyzed_programs_and_libraries", data["analyzed_programs_and_libraries"], path
+    return (
+        ProjectDict(
+            slproj_version=version,
+            analyzed_programs_and_libraries=_string_list(
+                "analyzed_programs_and_libraries", data["analyzed_programs_and_libraries"], path
+            ),
+            analyzers=_string_list("analyzers", data["analyzers"], path),
+            string_capacities=capacities.as_dict(),
+            mode=_mode_value(data["mode"], path),
+            program_dir=_string_value("program_dir", data["program_dir"], path),
+            ABB_lib_dir=_string_value("ABB_lib_dir", data["ABB_lib_dir"], path),
+            icf_dir=_string_value("icf_dir", data["icf_dir"], path),
+            other_lib_dirs=_string_list("other_lib_dirs", data["other_lib_dirs"], path),
+            analysis=_json_object(data["analysis"], path),
+        ),
+        tuple(warnings),
     )
-    data["other_lib_dirs"] = _string_list("other_lib_dirs", data["other_lib_dirs"], path)
-    data["analyzers"] = _string_list("analyzers", data["analyzers"], path)
-
-    mode = data["mode"]
-    if mode not in ("official", "draft"):
-        raise ValueError(
-            f"Invalid .slproj value for 'mode' in {_project_path_hint(path)}: expected 'official' or 'draft'."
-        )
-
-    for key in ("program_dir", "ABB_lib_dir", "icf_dir"):
-        if not isinstance(data[key], str):
-            raise _type_error(key, "a string", path)
-
-    if not isinstance(data["analysis"], Mapping):
-        raise _type_error("analysis", "a table", path)
-
-    return cast(ProjectDict, data), tuple(warnings)
 
 
 def _write_atomic(path: Path, payload: bytes) -> None:
@@ -311,7 +358,7 @@ def save_project(path: Path, data: ProjectDict) -> None:
     path = path.resolve()
 
     serializable: dict[str, object] = {}
-    for key, value in cast(ConfigObjectMap, data).items():
+    for key, value in dict(data).items():
         serializable[key] = _normalize(value)
 
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -346,7 +393,7 @@ def migrate_project(path: Path, *, backup: bool = True) -> ProjectMigration:
         raise ValueError(f"Project path is a directory, not a .slproj file: {path}")
 
     original = path.read_bytes()
-    raw = cast(Mapping[str, object], tomllib.loads(original.decode("utf-8")))
+    raw = tomllib.loads(original.decode("utf-8"))
     data, _warnings = _validate_project_data(raw, path)
     version = data["slproj_version"]
     if version == SLPROJ_VERSION:
@@ -373,18 +420,10 @@ def _normalize(value: object) -> object:
     """Convert Path objects to strings and recursive containers."""
     if isinstance(value, Path):
         return str(value)
-    if isinstance(value, list):
-        raw_list: list[object] = cast("list[object]", value)
-        result: list[object] = []
-        for item in raw_list:
-            result.append(_normalize(item))
-        return result
-    if isinstance(value, dict):
-        raw_dict: dict[str, object] = cast("dict[str, object]", value)
-        result_dict: dict[str, object] = {}
-        for key, val in raw_dict.items():
-            result_dict[str(key)] = _normalize(val)
-        return result_dict
+    if _is_object_sequence(value):
+        return [_normalize(item) for item in value]
+    if _is_object_mapping(value):
+        return {str(key): _normalize(item) for key, item in value.items()}
     return value
 
 
@@ -406,7 +445,7 @@ def init_project(
     if path.exists():
         raise FileExistsError(f"Project file already exists: {path}")
 
-    data = deepcopy(dict(DEFAULT_PROJECT_DICT))
+    data = deepcopy(DEFAULT_PROJECT_DICT)
     if mode is not None:
         data["mode"] = mode
 
@@ -421,8 +460,8 @@ def init_project(
 
     data["analysis"] = deepcopy(DEFAULT_PROJECT_DICT["analysis"])
 
-    save_project(path, cast(ProjectDict, data))
-    return SattLintProjectFile(path=path, data=cast(ProjectDict, data))
+    save_project(path, data)
+    return SattLintProjectFile(path=path, data=data)
 
 
 __all__ = [

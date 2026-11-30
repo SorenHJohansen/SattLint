@@ -10,8 +10,8 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import cast
 
+from ._narrow import is_object_dict
 from .paths import config_dir_location, get_change_review_dir_location
 from .types import ConfigDict
 
@@ -24,9 +24,9 @@ def _review_output_dir_value(cfg: Mapping[str, object]) -> object:
     says otherwise.
     """
     section = cfg.get("review")
-    if not isinstance(section, dict):
+    if not is_object_dict(section):
         return ""
-    return cast(dict[str, object], section).get("output_dir", "")
+    return section.get("output_dir", "")
 
 
 def configured_review_dir(cfg: ConfigDict) -> Path | None:

@@ -15,13 +15,15 @@ import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, cast, runtime_checkable
+from typing import Protocol, TypedDict, runtime_checkable
 
 from .. import parser_api
 from ..config.defaults import PROJECT_CACHE_CONFIG_KEYS
 from ..config.paths import absolute_env_dir
+from ..types import JsonValue
 from ..utils.casefolding import unit_key
 from .classes import AnalysisReportCache, ASTCache
+from .decoding import as_int, as_mapping, as_object_collection, as_sequence, as_str
 from .manager import (
     CacheManager,
     build_analysis_report_cache,
@@ -41,6 +43,8 @@ __all__ = [
     "CacheManifest",
     "CachePruneResult",
     "CacheableReport",
+    "ManifestDocument",
+    "ManifestEntry",
     "build_analysis_report_cache",
     "build_ast_cache",
     "cache_dir_location",
@@ -55,7 +59,23 @@ __all__ = [
 
 #: One manifest entry: the modification instant, the size, and the SHA-256 of the
 #: exact bytes the cached payload was built from.
-type CacheManifest = dict[str, tuple[int, int, str]]
+type ManifestEntry = tuple[int, int, str]
+
+#: One manifest maps every tracked source path to its recorded revision.
+type CacheManifest = dict[str, ManifestEntry]
+
+
+class ManifestDocument(TypedDict):
+    """The signed body of a manifest file, typed once when it is read.
+
+    The body names the cache key it belongs to, so a manifest copied onto
+    another key is not trusted for that key either, and it carries the source
+    snapshot the paired payload was built from.
+    """
+
+    cache_key: str
+    files: Mapping[str, ManifestEntry]
+
 
 CACHE_VERSION = (
     20  # Bump when cached AST semantics, manifest entries, or attached graphics companion record shapes change.
@@ -175,9 +195,8 @@ class CachePruneResult:
 
 
 def _as_mapping(value: object) -> Mapping[str, object] | None:
-    if not isinstance(value, Mapping):
-        return None
-    return cast(Mapping[str, object], value)
+    """A decoded payload mapping, or ``None`` when the value is not one."""
+    return value if as_mapping(value) else None
 
 
 @runtime_checkable
@@ -327,20 +346,50 @@ def _source_digest(path: Path) -> str | None:
     return digest.hexdigest()
 
 
-def _matches_source_identity(path: Path, *, mtime_ns: object, size: object, digest: object) -> bool:
-    """Whether *path* still holds the revision a manifest entry describes.
+def _matches_source_identity(path: Path, entry: ManifestEntry) -> bool:
+    """Whether *path* still holds the revision *entry* describes.
 
     ``(mtime_ns, size)`` is the cheap filter; a match is confirmed by hashing
     the current bytes, so an edit that keeps the size and lands inside the
     filesystem's modification granularity is still a miss.
     """
-    if not isinstance(mtime_ns, int) or not isinstance(size, int) or not isinstance(digest, str):
-        return False
+    mtime_ns, size, digest = entry
     stat_result = _safe_stat(path)
     if stat_result is None or stat_result.st_mtime_ns != mtime_ns or stat_result.st_size != size:
         return False
     current_digest = _source_digest(path)
     return current_digest is not None and hmac.compare_digest(current_digest, digest)
+
+
+def _manifest_entry(value: object) -> ManifestEntry | None:
+    """One recorded revision, or ``None`` when the value is not one."""
+    if not as_sequence(value) or len(value) != 3:
+        return None
+    mtime_ns, size, digest = value
+    if not as_int(mtime_ns) or not as_int(size) or not as_str(digest):
+        return None
+    return (mtime_ns, size, digest)
+
+
+def _manifest_document(loaded: object) -> ManifestDocument | None:
+    """The signed body as a typed document, or ``None`` when a field is not one.
+
+    A body that omits the cache key or the snapshot, or that records a revision
+    which is not three values, is not a document this reader trusts.
+    """
+    if not as_mapping(loaded):
+        return None
+    cache_key = loaded.get("cache_key")
+    raw_files = loaded.get("files")
+    if not as_str(cache_key) or not as_mapping(raw_files):
+        return None
+    files: dict[str, ManifestEntry] = {}
+    for path_str, raw_entry in raw_files.items():
+        entry = _manifest_entry(raw_entry)
+        if entry is None:
+            return None
+        files[path_str] = entry
+    return ManifestDocument(cache_key=cache_key, files=files)
 
 
 def _snapshot_manifest(files: Iterable[Path]) -> CacheManifest | None:
@@ -399,46 +448,18 @@ def _load_manifest_payload(path: Path, *, cache_key: str) -> CacheManifest | Non
     except ValueError:
         return None
 
-    if not isinstance(loaded, dict):
+    document = _manifest_document(loaded)
+    if document is None or document["cache_key"] != cache_key:
         return None
-
-    payload = cast(dict[object, object], loaded)
-    if payload.get("cache_key") != cache_key:
-        return None
-    raw_files = payload.get("files")
-    if not isinstance(raw_files, dict):
-        return None
-
-    manifest: CacheManifest = {}
-    for raw_path, raw_meta in cast(dict[object, object], raw_files).items():
-        if not isinstance(raw_path, str):
-            return None
-        if not isinstance(raw_meta, list | tuple):
-            return None
-        meta_values = cast(list[object] | tuple[object, ...], raw_meta)
-        if len(meta_values) != 3:
-            return None
-        mtime, size, digest = meta_values
-        if not isinstance(mtime, int) or not isinstance(size, int) or not isinstance(digest, str):
-            return None
-        manifest[raw_path] = (mtime, size, digest)
-
-    return manifest
+    return dict(document["files"])
 
 
 def _validate_manifest(files: object) -> bool:
-    if not isinstance(files, dict) or not files:
+    if not as_mapping(files) or not files:
         return False
-    for path_str, entry in cast(dict[object, object], files).items():
-        if not isinstance(path_str, str):
-            return False
-        if not isinstance(entry, tuple):
-            return False
-        entry_values = cast(tuple[object, ...], entry)
-        if len(entry_values) != 3:
-            return False
-        mtime_ns, size, digest = entry_values
-        if not _matches_source_identity(Path(path_str), mtime_ns=mtime_ns, size=size, digest=digest):
+    for path_str, raw_entry in files.items():
+        entry = _manifest_entry(raw_entry)
+        if entry is None or not _matches_source_identity(Path(path_str), entry):
             return False
 
     return True
@@ -836,11 +857,11 @@ def _canonical_cache_path_list(raw_value: object) -> list[str]:
     Order stays significant because the parser searches earlier roots first; a
     repeated root is the only ordering the parser itself folds away.
     """
-    if not isinstance(raw_value, (list, tuple)):
+    if not as_sequence(raw_value):
         return [_canonical_cache_path(raw_value)]
     paths: list[str] = []
     seen: set[str] = set()
-    for raw_path in cast(Sequence[object], raw_value):
+    for raw_path in raw_value:
         path = _canonical_cache_path(raw_path)
         if not path or path in seen:
             continue
@@ -849,20 +870,17 @@ def _canonical_cache_path_list(raw_value: object) -> list[str]:
     return paths
 
 
-def _canonical_cache_value(raw_value: object) -> object:
+def _canonical_cache_value(raw_value: object) -> JsonValue:
     """A JSON-encodable value with a stable encoding for types ``repr`` orders badly."""
-    if raw_value is None or isinstance(raw_value, (bool, int, float, str)):
+    if raw_value is None or isinstance(raw_value, bool | int | float | str):
         return raw_value
     if isinstance(raw_value, Path):
         return str(raw_value)
-    if isinstance(raw_value, Mapping):
-        return {
-            str(key): _canonical_cache_value(value) for key, value in cast(Mapping[object, object], raw_value).items()
-        }
-    if isinstance(raw_value, (set, frozenset)):
-        return sorted((_canonical_cache_value(item) for item in cast(Iterable[object], raw_value)), key=repr)
-    if isinstance(raw_value, (list, tuple)):
-        return [_canonical_cache_value(item) for item in cast(Sequence[object], raw_value)]
+    if as_mapping(raw_value):
+        return {str(key): _canonical_cache_value(value) for key, value in raw_value.items()}
+    if as_object_collection(raw_value):
+        converted = [_canonical_cache_value(item) for item in raw_value]
+        return sorted(converted, key=repr) if isinstance(raw_value, set | frozenset) else converted
     return repr(raw_value)
 
 
@@ -902,20 +920,21 @@ def compute_cache_key(cfg: Mapping[str, object], *, analysis_target: str | None 
     return _cache_key_digest(payload)
 
 
-def _root_state_fingerprint(cfg: Mapping[str, object]) -> list[list[object]]:
+def _root_state_fingerprint(cfg: Mapping[str, object]) -> list[list[JsonValue]]:
     """Whether each configured root exists, so a missing root can be cached."""
-    entries: list[list[object]] = []
+    entries: list[list[JsonValue]] = []
     raw_dirs: list[object] = [cfg.get("program_dir"), cfg.get("ABB_lib_dir"), cfg.get("icf_dir")]
     other_dirs = cfg.get("other_lib_dirs")
-    if isinstance(other_dirs, (list, tuple, set, frozenset)):
-        raw_dirs.extend(cast(Iterable[object], other_dirs))
+    if as_object_collection(other_dirs):
+        raw_dirs.extend(other_dirs)
     seen: set[str] = set()
     for raw_dir in raw_dirs:
         text = _canonical_cache_path(raw_dir)
         if not text or text in seen:
             continue
         seen.add(text)
-        entries.append([text, Path(text).expanduser().is_dir()])
+        entry: list[JsonValue] = [text, Path(text).expanduser().is_dir()]
+        entries.append(entry)
     return entries
 
 

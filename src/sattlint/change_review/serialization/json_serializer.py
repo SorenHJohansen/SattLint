@@ -12,39 +12,72 @@ import dataclasses
 import json
 from enum import Enum
 from pathlib import Path
-from typing import Any, cast
+from typing import TypedDict, TypeIs
 
+from ...types import JsonValue
 from ..facts import BlockContext, ChangeSemanticContext, SymbolFact
 from ..review import ChangeReview, ReviewContextBlock
+from ..semantic_diff import SourceLocation
 
 
-def _jsonable(value: Any) -> Any:
+def _is_sequence(value: object) -> TypeIs[list[object] | tuple[object, ...]]:
+    """Whether a value is a list or tuple, with ``object`` elements."""
+    return isinstance(value, list | tuple)
+
+
+def _is_mapping(value: object) -> TypeIs[dict[object, object]]:
+    """Whether a value is a dict, with ``object`` keys and values."""
+    return isinstance(value, dict)
+
+
+def _jsonable(value: object) -> JsonValue:
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     if isinstance(value, Enum):
         return str(value.value)
     if isinstance(value, Path):
         return str(value)
-    if isinstance(value, tuple | list):
-        return [_jsonable(item) for item in cast(tuple[Any, ...] | list[Any], value)]
-    if isinstance(value, dict):
-        return {str(key): _jsonable(item) for key, item in cast(dict[Any, Any], value).items()}
+    if _is_sequence(value):
+        return [_jsonable(item) for item in value]
+    if _is_mapping(value):
+        return {str(key): _jsonable(item) for key, item in value.items()}
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return {field.name: _jsonable(getattr(value, field.name)) for field in dataclasses.fields(value) if field.repr}
     return str(value)
 
 
-def _location_dict(location: Any) -> dict[str, Any]:
+class _LocationDict(TypedDict, total=False):
+    file: str | None
+    line: int | None
+    column: int | None
+
+
+def _location_dict(location: SourceLocation | None) -> _LocationDict:
     if location is None:
         return {}
     return {
-        "file": getattr(location, "file", None),
-        "line": getattr(location, "line", None),
-        "column": getattr(location, "column", None),
+        "file": location.file,
+        "line": location.line,
+        "column": location.column,
     }
 
 
-def _symbol_fact_dict(fact: SymbolFact) -> dict[str, Any]:
+class _SymbolFactDict(TypedDict):
+    symbol: str
+    name: str
+    role: str
+    reason: str
+    kind: str | None
+    datatype: str | None
+    declared_by: str | None
+    written_by: list[str]
+    read_by: list[str]
+    declaration_source: str | None
+    official_definition_source: str | None
+    draft_definition_source: str | None
+
+
+def _symbol_fact_dict(fact: SymbolFact) -> _SymbolFactDict:
     return {
         "symbol": fact.symbol,
         "name": fact.name,
@@ -61,7 +94,13 @@ def _symbol_fact_dict(fact: SymbolFact) -> dict[str, Any]:
     }
 
 
-def _block_context_dict(block: BlockContext) -> dict[str, Any]:
+class _BlockContextDict(TypedDict):
+    symbol: str
+    role: str
+    reasons: list[str]
+
+
+def _block_context_dict(block: BlockContext) -> _BlockContextDict:
     return {
         "symbol": block.symbol,
         "role": block.role,
@@ -69,7 +108,19 @@ def _block_context_dict(block: BlockContext) -> dict[str, Any]:
     }
 
 
-def _semantic_context_dict(context: ChangeSemanticContext) -> dict[str, Any]:
+class _SemanticContextDict(TypedDict):
+    direct_reads: list[str]
+    direct_writes: list[str]
+    callees: list[str]
+    containing_object: str | None
+    sequence_name: str | None
+    previous_state: str | None
+    next_state: str | None
+    containing_block: _BlockContextDict | None
+    related_blocks: list[_BlockContextDict]
+
+
+def _semantic_context_dict(context: ChangeSemanticContext) -> _SemanticContextDict:
     return {
         "direct_reads": [fact.symbol for fact in context.reads],
         "direct_writes": [fact.symbol for fact in context.produces],
@@ -85,7 +136,33 @@ def _semantic_context_dict(context: ChangeSemanticContext) -> dict[str, Any]:
     }
 
 
-def _context_block_dict(block: ReviewContextBlock) -> dict[str, Any]:
+class _ContextBlockDict(TypedDict):
+    symbol: str
+    module_path: list[str]
+    kind: str
+    name: str
+    role: str
+    reasons: list[str]
+    reads: list[str]
+    writes: list[str]
+    file: str | None
+    line_start: int | None
+    line_end: int | None
+    official_file: str | None
+    official_line_start: int | None
+    official_line_end: int | None
+    draft_file: str | None
+    draft_line_start: int | None
+    draft_line_end: int | None
+    official_source: str | None
+    draft_source: str | None
+    source: str | None
+    sequence_name: str | None
+    previous_state: str | None
+    next_state: str | None
+
+
+def _context_block_dict(block: ReviewContextBlock) -> _ContextBlockDict:
     return {
         "symbol": block.symbol,
         "module_path": list(block.module_path),
@@ -113,7 +190,50 @@ def _context_block_dict(block: ReviewContextBlock) -> dict[str, Any]:
     }
 
 
-def review_to_dict(review: ChangeReview) -> dict[str, Any]:
+class _MetadataDict(TypedDict):
+    project: str
+    official_revision: str
+    draft_revision: str
+    generated_at: str
+
+
+class _SizeStatsDict(TypedDict):
+    total_project_source_size: int
+    selected_source_size: int
+    metadata_size: int
+    artifact_size: int
+    source_reduction_percent: float
+    semantic_change_count: int
+    relevant_block_count: int
+    relevant_variable_count: int
+    contextual_block_count: int
+
+
+class _ChangeDict(TypedDict):
+    symbol: str
+    module_path: list[str]
+    kind: str
+    detail: str
+    official: JsonValue
+    draft: JsonValue
+    location: _LocationDict
+    draft_location: _LocationDict
+    containing_symbol: str | None
+    statement_context: str | None
+    semantic_context: _SemanticContextDict | None
+
+
+class ReviewDocument(TypedDict):
+    """The stable JSON schema of a Change Review document."""
+
+    metadata: _MetadataDict
+    size_stats: _SizeStatsDict
+    changes: list[_ChangeDict]
+    context: list[_ContextBlockDict]
+    variable_definitions: list[_SymbolFactDict]
+
+
+def review_to_dict(review: ChangeReview) -> ReviewDocument:
     """Project the canonical review model onto the stable JSON schema."""
     return {
         "metadata": {

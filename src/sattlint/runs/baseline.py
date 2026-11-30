@@ -15,9 +15,10 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Literal, cast
+from typing import Literal, TypedDict
 from uuid import uuid4
 
+from ..cache.decoding import as_int, as_mapping, as_sequence, as_str, known_value
 from ..models.severity import SEVERITIES, Severity
 
 BASELINE_SCHEMA_VERSION = 1
@@ -28,6 +29,10 @@ type BaselineStatus = Literal["unchanged", "moved", "changed", "added", "stale"]
 type BaselineFailOn = Literal["error", "warning", "any", "none"]
 
 _SEVERITY_RANK: dict[Severity, int] = {"info": 0, "warning": 1, "error": 2}
+
+#: The severities a document may name. The membership check narrows the stored
+#: text to the ``Severity`` alias, so a reader never casts the value it proved.
+_SEVERITY_VALUES: tuple[Severity, ...] = ("error", "warning", "info")
 
 
 class BaselineError(Exception):
@@ -61,7 +66,7 @@ def _is_absolute_path_text(value: str) -> bool:
 
 def _required_text(payload: Mapping[str, object], key: str) -> str:
     value = payload.get(key)
-    if not isinstance(value, str):
+    if not as_str(value):
         raise ValueError(f"{key!r} must be a string")
     return value
 
@@ -77,7 +82,7 @@ def _optional_text(payload: Mapping[str, object], key: str) -> str | None:
     value = payload.get(key)
     if value is None:
         return None
-    if not isinstance(value, str):
+    if not as_str(value):
         raise ValueError(f"{key!r} must be a string or null")
     text = value.strip()
     return text or None
@@ -87,7 +92,7 @@ def _optional_file(payload: Mapping[str, object]) -> str | None:
     value = payload.get("file")
     if value is None:
         return None
-    if not isinstance(value, str):
+    if not as_str(value):
         raise ValueError("'file' must be a string or null")
     if _is_absolute_path_text(value):
         raise ValueError("'file' must be relative to the project root")
@@ -98,26 +103,91 @@ def _optional_positive_int(payload: Mapping[str, object], key: str) -> int | Non
     value = payload.get(key)
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+    if not as_int(value) or value < 1:
         raise ValueError(f"{key!r} must be a positive integer or null")
     return value
 
 
 def _severity_field(payload: Mapping[str, object]) -> Severity:
     value = payload.get("severity")
-    if not isinstance(value, str) or value not in SEVERITIES:
+    if not as_str(value):
         raise ValueError("'severity' must be 'error', 'warning', or 'info'")
-    return cast(Severity, value)
+    return known_value(value, _SEVERITY_VALUES, error="'severity' must be 'error', 'warning', or 'info'")
 
 
 def _module_path_field(payload: Mapping[str, object]) -> tuple[str, ...]:
     value = payload.get("module_path")
-    if not isinstance(value, (list, tuple)):
+    if not as_sequence(value):
         raise ValueError("'module_path' must be a list of strings")
-    sequence = cast(Sequence[object], value)
-    if not all(isinstance(segment, str) for segment in sequence):
-        raise ValueError("'module_path' must be a list of strings")
-    return tuple(cast(Sequence[str], sequence))
+    segments: list[str] = []
+    for segment in value:
+        if not as_str(segment):
+            raise ValueError("'module_path' must be a list of strings")
+        segments.append(segment)
+    return tuple(segments)
+
+
+class BaselineEntryPayload(TypedDict):
+    """The stored shape of one accepted finding.
+
+    Every key is written, so ``None`` marks a field the finding does not carry.
+    A baseline an older build wrote may omit the stable discriminators; that is
+    a property of the document being decoded, not of this shape.
+    """
+
+    identity: str
+    analyzer: str
+    kind: str
+    severity: Severity
+    module_path: tuple[str, ...]
+    message: str
+    file: str | None
+    line: int | None
+    rule_id: str | None
+    symbol: str | None
+    context: str | None
+
+
+class BaselineDocument(TypedDict):
+    """The stored shape of a baseline file."""
+
+    schema_version: int
+    generated_by: str
+    created: str
+    entries: Sequence[BaselineEntryPayload]
+
+
+def _decode_entry_payload(payload: Mapping[str, object]) -> BaselineEntryPayload:
+    """One accepted finding, validated once into its stored shape."""
+    return BaselineEntryPayload(
+        identity=_non_empty_text(payload, "identity"),
+        analyzer=_required_text(payload, "analyzer"),
+        kind=_required_text(payload, "kind"),
+        severity=_severity_field(payload),
+        module_path=_module_path_field(payload),
+        file=_optional_file(payload),
+        line=_optional_positive_int(payload, "line"),
+        message=_required_text(payload, "message"),
+        rule_id=_optional_text(payload, "rule_id"),
+        symbol=_optional_text(payload, "symbol"),
+        context=_optional_text(payload, "context"),
+    )
+
+
+def _entry(payload: BaselineEntryPayload) -> BaselineEntry:
+    return BaselineEntry(
+        identity=payload["identity"],
+        analyzer=payload["analyzer"],
+        kind=payload["kind"],
+        severity=payload["severity"],
+        module_path=payload["module_path"],
+        file=payload["file"],
+        line=payload["line"],
+        message=payload["message"],
+        rule_id=payload["rule_id"],
+        symbol=payload["symbol"],
+        context=payload["context"],
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,36 +215,24 @@ class BaselineEntry:
     def module(self) -> str:
         return ".".join(self.module_path)
 
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "identity": self.identity,
-            "analyzer": self.analyzer,
-            "kind": self.kind,
-            "severity": self.severity,
-            "module_path": list(self.module_path),
-            "file": self.file,
-            "line": self.line,
-            "message": self.message,
-            "rule_id": self.rule_id,
-            "symbol": self.symbol,
-            "context": self.context,
-        }
+    def to_dict(self) -> BaselineEntryPayload:
+        return BaselineEntryPayload(
+            identity=self.identity,
+            analyzer=self.analyzer,
+            kind=self.kind,
+            severity=self.severity,
+            module_path=self.module_path,
+            file=self.file,
+            line=self.line,
+            message=self.message,
+            rule_id=self.rule_id,
+            symbol=self.symbol,
+            context=self.context,
+        )
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, object]) -> BaselineEntry:
-        return cls(
-            identity=_non_empty_text(payload, "identity"),
-            analyzer=_required_text(payload, "analyzer"),
-            kind=_required_text(payload, "kind"),
-            severity=_severity_field(payload),
-            module_path=_module_path_field(payload),
-            file=_optional_file(payload),
-            line=_optional_positive_int(payload, "line"),
-            message=_required_text(payload, "message"),
-            rule_id=_optional_text(payload, "rule_id"),
-            symbol=_optional_text(payload, "symbol"),
-            context=_optional_text(payload, "context"),
-        )
+        return _entry(_decode_entry_payload(payload))
 
 
 def _reject_duplicate_identities(entries: Sequence[BaselineEntry]) -> None:
@@ -241,13 +299,13 @@ class Baseline:
         _reject_duplicate_identities(ordered)
         return cls(generated_by=generated_by, created=created, entries=ordered)
 
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "schema_version": self.schema_version,
-            "generated_by": self.generated_by,
-            "created": self.created,
-            "entries": [entry.to_dict() for entry in self.entries],
-        }
+    def to_dict(self) -> BaselineDocument:
+        return BaselineDocument(
+            schema_version=self.schema_version,
+            generated_by=self.generated_by,
+            created=self.created,
+            entries=[entry.to_dict() for entry in self.entries],
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -470,6 +528,38 @@ def relative_source_file(file: str | None, project_root: Path) -> str | None:
     return relative.as_posix()
 
 
+def _decode_document(payload: object, *, path: Path) -> BaselineDocument:
+    """A baseline document, validated once into its stored shape."""
+    if not as_mapping(payload):
+        raise BaselineInvalidError(f"Baseline {path} must contain a JSON object.")
+
+    version = payload.get("schema_version")
+    if not as_int(version) or version != BASELINE_SCHEMA_VERSION:
+        raise BaselineInvalidError(
+            f"Baseline {path} uses schema version {version!r}, but this version of SattLint supports "
+            f"{BASELINE_SCHEMA_VERSION}. Remove or replace the file with a baseline written by this version."
+        )
+    raw_entries = payload.get("entries")
+    if not as_sequence(raw_entries):
+        raise BaselineInvalidError(f"Baseline {path}: 'entries' must be a list.")
+
+    entries: list[BaselineEntryPayload] = []
+    for index, item in enumerate(raw_entries):
+        if not as_mapping(item):
+            raise BaselineInvalidError(f"Baseline {path}: entry {index} must be an object.")
+        try:
+            entries.append(_decode_entry_payload(item))
+        except ValueError as exc:
+            raise BaselineInvalidError(f"Baseline {path}: entry {index} is invalid: {exc}") from exc
+
+    return BaselineDocument(
+        schema_version=version,
+        generated_by=_document_text(payload, "generated_by", path=path),
+        created=_document_text(payload, "created", path=path),
+        entries=entries,
+    )
+
+
 def load_baseline(path: str | Path) -> Baseline:
     """Read and validate a baseline document.
 
@@ -491,47 +581,29 @@ def load_baseline(path: str | Path) -> Baseline:
         raise BaselineInvalidError(f"Baseline {resolved} is not valid UTF-8: {exc}") from exc
     except json.JSONDecodeError as exc:
         raise BaselineInvalidError(f"Baseline {resolved} is not valid JSON: {exc}") from exc
-    if not isinstance(payload, Mapping):
-        raise BaselineInvalidError(f"Baseline {resolved} must contain a JSON object.")
-    document = cast(Mapping[str, object], payload)
 
-    version = document.get("schema_version")
-    if isinstance(version, bool) or not isinstance(version, int) or version != BASELINE_SCHEMA_VERSION:
-        raise BaselineInvalidError(
-            f"Baseline {resolved} uses schema version {version!r}, but this version of SattLint supports "
-            f"{BASELINE_SCHEMA_VERSION}. Remove or replace the file with a baseline written by this version."
-        )
-    generated_by = _document_text(document, "generated_by", path=resolved)
-    created = _document_text(document, "created", path=resolved)
-
-    raw_entries = document.get("entries")
-    if not isinstance(raw_entries, (list, tuple)):
-        raise BaselineInvalidError(f"Baseline {resolved}: 'entries' must be a list.")
-    entries: list[BaselineEntry] = []
-    for index, item in enumerate(cast(Sequence[object], raw_entries)):
-        if not isinstance(item, Mapping):
-            raise BaselineInvalidError(f"Baseline {resolved}: entry {index} must be an object.")
-        try:
-            entries.append(BaselineEntry.from_dict(cast(Mapping[str, object], item)))
-        except ValueError as exc:
-            raise BaselineInvalidError(f"Baseline {resolved}: entry {index} is invalid: {exc}") from exc
-
-    ordered = tuple(sorted(entries, key=lambda entry: entry.identity))
+    document = _decode_document(payload, path=resolved)
+    ordered = tuple(sorted((_entry(entry) for entry in document["entries"]), key=lambda entry: entry.identity))
     try:
         _reject_duplicate_identities(ordered)
     except ValueError as exc:
         raise BaselineInvalidError(f"Baseline {resolved}: {exc}") from exc
-    return Baseline(generated_by=generated_by, created=created, entries=ordered, schema_version=version)
+    return Baseline(
+        generated_by=document["generated_by"],
+        created=document["created"],
+        entries=ordered,
+        schema_version=document["schema_version"],
+    )
 
 
 def _document_text(document: Mapping[str, object], key: str, *, path: Path) -> str:
     value = document.get(key)
-    if not isinstance(value, str) or not value.strip():
+    if not as_str(value) or not value.strip():
         raise BaselineInvalidError(f"Baseline {path}: {key!r} must be a non-empty string.")
     return value
 
 
-def _atomic_write_json(path: Path, payload: object) -> None:
+def _atomic_write_json(path: Path, payload: BaselineDocument) -> None:
     """Write through a unique temp file in the same directory, then replace."""
     temp_path = path.with_name(f"{path.name}.{os.getpid()}.{uuid4().hex}.tmp")
     try:

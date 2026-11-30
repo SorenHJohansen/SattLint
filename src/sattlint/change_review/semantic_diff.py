@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from enum import StrEnum
-from typing import cast
+from typing import TypeIs
 
 from ..core._semantic_snapshot import SymbolDefinition
 from ..utils.casefolding import identifier_key
@@ -326,9 +326,14 @@ def _container_key(key: tuple[str | int, ...]) -> tuple[str | int, ...]:
     return key[:-1] if key and isinstance(key[-1], int) else key
 
 
+def _is_object_tuple(value: object) -> TypeIs[tuple[object, ...]]:
+    """Whether a value is a tuple, with ``object`` elements."""
+    return isinstance(value, tuple)
+
+
 def _as_tuple(value: object) -> tuple[object, ...] | None:
-    if isinstance(value, tuple):
-        return cast(tuple[object, ...], value)
+    if _is_object_tuple(value):
+        return value
     return None
 
 

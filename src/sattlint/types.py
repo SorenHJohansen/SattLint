@@ -13,4 +13,11 @@ TargetName.__doc__ = "Configured program or library target name."
 VariableId = NewType("VariableId", str)
 VariableId.__doc__ = "Stable variable identifier used in diagnostics and reports."
 
-__all__ = ["ProjectPath", "TargetName", "VariableId"]
+#: Any value that survives a JSON round trip. Decode once into this shape, then
+#: narrow with ``isinstance`` or a ``TypeIs`` helper instead of reaching for Any.
+type JsonValue = bool | int | float | str | list[JsonValue] | dict[str, JsonValue] | None
+
+#: A JSON object whose keys are already strings.
+type JsonObject = dict[str, JsonValue]
+
+__all__ = ["JsonObject", "JsonValue", "ProjectPath", "TargetName", "VariableId"]

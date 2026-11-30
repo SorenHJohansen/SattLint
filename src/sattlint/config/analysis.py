@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from math import isfinite
-from typing import Any, cast
+
+from ._narrow import is_object_list, is_str_keyed_dict
 
 DEFAULT_UNSAFE_DEFAULT_TOKENS = ("bypass", "enable")
 
@@ -58,13 +59,12 @@ DEFAULT_MODULE_GRID = 0.02
 DEFAULT_MODULE_GRID_TOLERANCE = 1e-5
 
 
-def _analysis_section(config: Mapping[str, Any] | None) -> dict[str, Any]:
+def _analysis_section(config: Mapping[str, object] | None) -> dict[str, object]:
+    """The ``[analysis]`` table of *config*, or an empty table when it is absent."""
     if not config:
         return {}
     analysis = config.get("analysis")
-    if isinstance(analysis, dict) and all(isinstance(key, str) for key in cast(dict[object, object], analysis)):
-        return cast(dict[str, Any], analysis)
-    return {}
+    return analysis if is_str_keyed_dict(analysis) else {}
 
 
 def _positive_int(value: object, default: int) -> int:
@@ -73,34 +73,34 @@ def _positive_int(value: object, default: int) -> int:
     return default
 
 
-def unsafe_default_tokens(config: dict[str, Any] | None) -> tuple[str, ...]:
+def unsafe_default_tokens(config: Mapping[str, object] | None) -> tuple[str, ...]:
     """Return the configured unsafe-default token set.
 
     When ``analysis.unsafe_default_tokens`` is configured it replaces the
     default ``bypass``/``enable`` set; otherwise the defaults apply.
     """
     raw_tokens = _analysis_section(config).get("unsafe_default_tokens")
-    if not isinstance(raw_tokens, list):
+    if not is_object_list(raw_tokens):
         return DEFAULT_UNSAFE_DEFAULT_TOKENS
-    tokens = tuple(token for token in (str(token).strip() for token in cast(list[object], raw_tokens)) if token)
+    tokens = tuple(token for token in (str(item).strip() for item in raw_tokens) if token)
     return tokens or DEFAULT_UNSAFE_DEFAULT_TOKENS
 
 
-def cyclomatic_module_threshold(config: dict[str, Any] | None) -> int:
+def cyclomatic_module_threshold(config: Mapping[str, object] | None) -> int:
     return _positive_int(
         _analysis_section(config).get("cyclomatic_module_threshold"),
         DEFAULT_CYCLOMATIC_MODULE_THRESHOLD,
     )
 
 
-def cyclomatic_step_threshold(config: dict[str, Any] | None) -> int:
+def cyclomatic_step_threshold(config: Mapping[str, object] | None) -> int:
     return _positive_int(
         _analysis_section(config).get("cyclomatic_step_threshold"),
         DEFAULT_CYCLOMATIC_STEP_THRESHOLD,
     )
 
 
-def cyclomatic_equation_block_threshold(config: dict[str, Any] | None) -> int:
+def cyclomatic_equation_block_threshold(config: Mapping[str, object] | None) -> int:
     return _positive_int(
         _analysis_section(config).get("cyclomatic_equation_block_threshold"),
         DEFAULT_CYCLOMATIC_EQUATION_BLOCK_THRESHOLD,
@@ -113,19 +113,19 @@ def _positive_float(value: object, default: float) -> float:
     return default
 
 
-def fan_in_out_threshold(config: dict[str, Any] | None) -> int:
+def fan_in_out_threshold(config: Mapping[str, object] | None) -> int:
     return _positive_int(
         _analysis_section(config).get("fan_in_out_threshold"),
         DEFAULT_FAN_IN_OUT_THRESHOLD,
     )
 
 
-def module_grid(config: dict[str, Any] | None) -> float:
+def module_grid(config: Mapping[str, object] | None) -> float:
     """The drawing grid used when a module writes no ``Grid`` clause."""
     return _positive_float(_analysis_section(config).get("module_grid"), DEFAULT_MODULE_GRID)
 
 
-def module_grid_tolerance(config: dict[str, Any] | None) -> float:
+def module_grid_tolerance(config: Mapping[str, object] | None) -> float:
     """The distance below which a value counts as sitting exactly on the grid."""
     return _positive_float(
         _analysis_section(config).get("module_grid_tolerance"),
@@ -133,35 +133,35 @@ def module_grid_tolerance(config: dict[str, Any] | None) -> float:
     )
 
 
-def _requested_int(config: Mapping[str, Any] | None, key: str, default: int) -> int:
+def _requested_int(config: Mapping[str, object] | None, key: str, default: int) -> int:
     return _positive_int(_analysis_section(config).get(key), default)
 
 
 def _effective_int(
-    config: Mapping[str, Any] | None, key: str, default: int, ceiling_key: str, ceiling_default: int
+    config: Mapping[str, object] | None, key: str, default: int, ceiling_key: str, ceiling_default: int
 ) -> int:
     requested = _requested_int(config, key, default)
     ceiling = _requested_int(config, ceiling_key, ceiling_default)
     return min(requested, ceiling)
 
 
-def byte_limit_ceilings(config: Mapping[str, Any] | None) -> dict[str, int]:
+def byte_limit_ceilings(config: Mapping[str, object] | None) -> dict[str, int]:
     """The user-level ceilings the effective configuration must not exceed."""
     section = _analysis_section(config)
     return {key: _positive_int(section.get(key), default) for key, default in BYTE_LIMIT_CEILINGS.items()}
 
 
-def source_byte_limit_requested(config: Mapping[str, Any] | None) -> int:
+def source_byte_limit_requested(config: Mapping[str, object] | None) -> int:
     """Largest source file the configuration asks for, before the ceiling."""
     return _requested_int(config, "source_byte_limit", DEFAULT_SOURCE_BYTE_LIMIT)
 
 
-def source_byte_limit_ceiling(config: Mapping[str, Any] | None) -> int:
+def source_byte_limit_ceiling(config: Mapping[str, object] | None) -> int:
     """Largest source-file limit the user configuration allows."""
     return _requested_int(config, "source_byte_limit_ceiling", DEFAULT_SOURCE_BYTE_LIMIT_CEILING)
 
 
-def source_byte_limit(config: Mapping[str, Any] | None) -> int:
+def source_byte_limit(config: Mapping[str, object] | None) -> int:
     """Largest source file the loader parses, in bytes, after the ceiling."""
     return _effective_int(
         config,
@@ -172,17 +172,17 @@ def source_byte_limit(config: Mapping[str, Any] | None) -> int:
     )
 
 
-def icf_byte_limit_requested(config: Mapping[str, Any] | None) -> int:
+def icf_byte_limit_requested(config: Mapping[str, object] | None) -> int:
     """Largest ICF file the configuration asks for, before the ceiling."""
     return _requested_int(config, "icf_byte_limit", DEFAULT_ICF_BYTE_LIMIT)
 
 
-def icf_byte_limit_ceiling(config: Mapping[str, Any] | None) -> int:
+def icf_byte_limit_ceiling(config: Mapping[str, object] | None) -> int:
     """Largest per-file ICF limit the user configuration allows."""
     return _requested_int(config, "icf_byte_limit_ceiling", DEFAULT_ICF_BYTE_LIMIT_CEILING)
 
 
-def icf_byte_limit(config: Mapping[str, Any] | None) -> int:
+def icf_byte_limit(config: Mapping[str, object] | None) -> int:
     """Largest ICF file the ICF analyzer reads, in bytes, after the ceiling."""
     return _effective_int(
         config,
@@ -193,12 +193,12 @@ def icf_byte_limit(config: Mapping[str, Any] | None) -> int:
     )
 
 
-def icf_project_byte_limit_requested(config: Mapping[str, Any] | None) -> int:
+def icf_project_byte_limit_requested(config: Mapping[str, object] | None) -> int:
     """Largest total of ICF bytes the configuration asks for, before the ceiling."""
     return _requested_int(config, "icf_project_byte_limit", DEFAULT_ICF_PROJECT_BYTE_LIMIT)
 
 
-def icf_project_byte_limit_ceiling(config: Mapping[str, Any] | None) -> int:
+def icf_project_byte_limit_ceiling(config: Mapping[str, object] | None) -> int:
     """Largest aggregate ICF budget the user configuration allows."""
     return _requested_int(
         config,
@@ -207,7 +207,7 @@ def icf_project_byte_limit_ceiling(config: Mapping[str, Any] | None) -> int:
     )
 
 
-def icf_project_byte_limit(config: Mapping[str, Any] | None) -> int:
+def icf_project_byte_limit(config: Mapping[str, object] | None) -> int:
     """Largest total of ICF bytes the ICF analyzer reads in one run."""
     return _effective_int(
         config,
@@ -218,17 +218,17 @@ def icf_project_byte_limit(config: Mapping[str, Any] | None) -> int:
     )
 
 
-def icf_file_limit_requested(config: Mapping[str, Any] | None) -> int:
+def icf_file_limit_requested(config: Mapping[str, object] | None) -> int:
     """Most ICF files the configuration asks for, before the ceiling."""
     return _requested_int(config, "icf_file_limit", DEFAULT_ICF_FILE_LIMIT)
 
 
-def icf_file_limit_ceiling(config: Mapping[str, Any] | None) -> int:
+def icf_file_limit_ceiling(config: Mapping[str, object] | None) -> int:
     """Largest ICF file count the user configuration allows."""
     return _requested_int(config, "icf_file_limit_ceiling", DEFAULT_ICF_FILE_LIMIT_CEILING)
 
 
-def icf_file_limit(config: Mapping[str, Any] | None) -> int:
+def icf_file_limit(config: Mapping[str, object] | None) -> int:
     """Most ICF files the ICF analyzer reads in one run."""
     return _effective_int(
         config,
@@ -239,17 +239,17 @@ def icf_file_limit(config: Mapping[str, Any] | None) -> int:
     )
 
 
-def project_byte_limit_requested(config: Mapping[str, Any] | None) -> int:
+def project_byte_limit_requested(config: Mapping[str, object] | None) -> int:
     """Largest total of source bytes the configuration asks for, before the ceiling."""
     return _requested_int(config, "project_byte_limit", DEFAULT_PROJECT_BYTE_LIMIT)
 
 
-def project_byte_limit_ceiling(config: Mapping[str, Any] | None) -> int:
+def project_byte_limit_ceiling(config: Mapping[str, object] | None) -> int:
     """Largest aggregate source budget the user configuration allows."""
     return _requested_int(config, "project_byte_limit_ceiling", DEFAULT_PROJECT_BYTE_LIMIT_CEILING)
 
 
-def project_byte_limit(config: Mapping[str, Any] | None) -> int:
+def project_byte_limit(config: Mapping[str, object] | None) -> int:
     """Largest total of source bytes over every configured root, after the ceiling."""
     return _effective_int(
         config,
@@ -260,7 +260,7 @@ def project_byte_limit(config: Mapping[str, Any] | None) -> int:
     )
 
 
-def limit_override_notices(config: Mapping[str, Any] | None) -> tuple[str, ...]:
+def limit_override_notices(config: Mapping[str, object] | None) -> tuple[str, ...]:
     """Name every limit a ceiling lowered, with both values.
 
     The ceiling is part of the user configuration, so a project file can lower a
@@ -299,7 +299,7 @@ def limit_override_notices(config: Mapping[str, Any] | None) -> tuple[str, ...]:
     return tuple(notices)
 
 
-def effective_analysis_settings(config: Mapping[str, Any] | None) -> dict[str, object]:
+def effective_analysis_settings(config: Mapping[str, object] | None) -> dict[str, object]:
     """Every analysis setting the analyzers actually use, defaults included.
 
     Configuration stores only the keys a user set, so showing the raw table
@@ -307,13 +307,13 @@ def effective_analysis_settings(config: Mapping[str, Any] | None) -> dict[str, o
     accessor once, which is also the shape ``project show`` renders.
     """
     return {
-        "unsafe_default_tokens": list(unsafe_default_tokens(dict(config) if config else None)),
-        "cyclomatic_module_threshold": cyclomatic_module_threshold(dict(config) if config else None),
-        "cyclomatic_step_threshold": cyclomatic_step_threshold(dict(config) if config else None),
-        "cyclomatic_equation_block_threshold": cyclomatic_equation_block_threshold(dict(config) if config else None),
-        "fan_in_out_threshold": fan_in_out_threshold(dict(config) if config else None),
-        "module_grid": module_grid(dict(config) if config else None),
-        "module_grid_tolerance": module_grid_tolerance(dict(config) if config else None),
+        "unsafe_default_tokens": list(unsafe_default_tokens(config)),
+        "cyclomatic_module_threshold": cyclomatic_module_threshold(config),
+        "cyclomatic_step_threshold": cyclomatic_step_threshold(config),
+        "cyclomatic_equation_block_threshold": cyclomatic_equation_block_threshold(config),
+        "fan_in_out_threshold": fan_in_out_threshold(config),
+        "module_grid": module_grid(config),
+        "module_grid_tolerance": module_grid_tolerance(config),
         "source_byte_limit": source_byte_limit(config),
         "icf_byte_limit": icf_byte_limit(config),
         "project_byte_limit": project_byte_limit(config),

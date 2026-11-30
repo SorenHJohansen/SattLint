@@ -14,7 +14,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
-from typing import cast
+from typing import TypeIs
 
 from ..analyzers.framework.finding_kinds import FINDING_KINDS
 from ..analyzers.framework.issue import ReportIssue
@@ -29,9 +29,20 @@ from ..models._variable_issues import (
 )
 from ..models.severity import SEVERITIES, Severity
 from ..reporting.variables_report import VariablesReport
+from ..types import JsonValue
 from ..utils.casefolding import identifier_key
 
-type FindingDataValue = str | int | float | bool | list[FindingDataValue] | dict[str, FindingDataValue] | None
+type FindingDataValue = JsonValue
+
+
+def _is_object_mapping(value: object) -> TypeIs[Mapping[object, object]]:
+    """Whether a value is a mapping, with ``object`` keys and values."""
+    return isinstance(value, Mapping)
+
+
+def _is_object_sequence(value: object) -> TypeIs[list[object] | tuple[object, ...]]:
+    """Whether a value is a list or tuple, with ``object`` elements."""
+    return isinstance(value, list | tuple)
 
 
 def _empty_data() -> dict[str, FindingDataValue]:
@@ -71,13 +82,8 @@ class AnalysisFinding:
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, object]) -> AnalysisFinding:
-        raw_module_path = cast(list[object] | tuple[object, ...] | None, payload.get("module_path"))
-        module_path = tuple(str(segment) for segment in (raw_module_path or ()))
-        raw_data = payload.get("data")
-        data: dict[str, FindingDataValue] = {}
-        if isinstance(raw_data, Mapping):
-            mapping = cast(Mapping[str, object], raw_data)
-            data = {str(key): cast(FindingDataValue, value) for key, value in mapping.items()}
+        raw_module_path = payload.get("module_path")
+        module_path = tuple(str(segment) for segment in raw_module_path) if _is_object_sequence(raw_module_path) else ()
         return cls(
             kind=str(payload.get("kind") or ""),
             message=str(payload.get("message") or ""),
@@ -90,7 +96,7 @@ class AnalysisFinding:
             line=_positive_int(payload.get("line")),
             column=_positive_int(payload.get("column")),
             end_line=_positive_int(payload.get("end_line")),
-            data=data,
+            data=_data_mapping(payload.get("data")),
         )
 
 
@@ -128,11 +134,13 @@ def _positive_int(value: object) -> int | None:
     return value if value > 0 else None
 
 
+def _is_severity(value: object) -> TypeIs[Severity]:
+    return isinstance(value, str) and value in SEVERITIES
+
+
 def _severity_value(value: object) -> Severity | None:
     """A known severity, or ``None`` when the stored value is absent or unusable."""
-    if isinstance(value, str) and value in SEVERITIES:
-        return cast(Severity, value)
-    return None
+    return value if _is_severity(value) else None
 
 
 _SOURCE_FILE_SUFFIXES = frozenset({".s", ".x", ".sattline"})
@@ -303,13 +311,18 @@ def _issue_metadata_value(item: ReportIssue, attr_name: str) -> str | None:
 def _sanitize_data_value(value: object) -> FindingDataValue:
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
-    if isinstance(value, Mapping):
-        mapping = cast(Mapping[str, object], value)
-        return {str(key): _sanitize_data_value(item) for key, item in mapping.items()}
-    if isinstance(value, (list, tuple)):
-        sequence = cast(list[object] | tuple[object, ...], value)
-        return [_sanitize_data_value(item) for item in sequence]
+    if _is_object_mapping(value):
+        return {str(key): _sanitize_data_value(item) for key, item in value.items()}
+    if _is_object_sequence(value):
+        return [_sanitize_data_value(item) for item in value]
     return str(value)
+
+
+def _data_mapping(value: object) -> dict[str, FindingDataValue]:
+    """Decode a stored ``data`` mapping into the JSON-safe finding payload."""
+    if not _is_object_mapping(value):
+        return {}
+    return {str(key): _sanitize_data_value(item) for key, item in value.items()}
 
 
 _DECLARATION_ROLES = frozenset({DECLARATION_ROLE_LOCAL_VARIABLE, DECLARATION_ROLE_MODULE_PARAMETER})
@@ -333,7 +346,7 @@ def _declaration_role_value(item: ReportIssue) -> str | None:
     return str(role) if role in _DECLARATION_ROLES else None
 
 
-def _raw_issue_data(item: ReportIssue) -> Mapping[str, object] | None:
+def _raw_issue_data(item: ReportIssue) -> Mapping[str, JsonValue] | None:
     return item.data
 
 
@@ -420,11 +433,11 @@ class _IssueLocation:
     end_line: int | None = None
 
 
-def _data_text(data: Mapping[str, object], key: str) -> str | None:
+def _data_text(data: Mapping[str, JsonValue], key: str) -> str | None:
     return optional_text(data.get(key))
 
 
-def _data_int(data: Mapping[str, object], *keys: str) -> int | None:
+def _data_int(data: Mapping[str, JsonValue], *keys: str) -> int | None:
     for key in keys:
         value = _positive_int(data.get(key))
         if value is not None:
@@ -469,9 +482,9 @@ def finding_severity(kind: str) -> Severity | None:
 def _report_issues(report: object) -> Sequence[ReportIssue]:
     """The typed issue sequence a report exposes, or empty when it has none."""
     issues = getattr(report, "issues", None)
-    if not isinstance(issues, list):
+    if not _is_object_sequence(issues) or not isinstance(issues, list):
         return ()
-    return cast(list[ReportIssue], issues)
+    return [issue for issue in issues if isinstance(issue, ReportIssue)]
 
 
 def extract_report_findings(report: object, *, default_name: str) -> tuple[AnalysisFinding, ...]:

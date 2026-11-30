@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, cast, overload
+from typing import TYPE_CHECKING, TypeIs, overload
 
 from ..parser_api import BasePicture, DataType, ModuleTypeDef
 from ..utils.casefolding import identifier_equal, unit_key
@@ -203,23 +203,36 @@ _LOAD_TIMING_FIELDS = (
 )
 
 
+def _is_object_mapping(value: object) -> TypeIs[dict[object, object]]:
+    """Whether a value is a dict, with ``object`` keys and values."""
+    return isinstance(value, dict)
+
+
+def _is_object_sequence(value: object) -> TypeIs[list[object] | tuple[object, ...]]:
+    """Whether a value is a list or tuple, with ``object`` elements."""
+    return isinstance(value, list | tuple)
+
+
+def _is_object_set(value: object) -> TypeIs[set[object] | frozenset[object]]:
+    """Whether a value is a set, with ``object`` elements."""
+    return isinstance(value, (set, frozenset))
+
+
 def _as_float_map(value: object) -> dict[str, float]:
     """A stored timing map, ignoring entries the pickled layout cannot express."""
-    if not isinstance(value, dict):
+    if not _is_object_mapping(value):
         return {}
-    entries = cast(dict[object, object], value)
     return {
         name: float(seconds)
-        for name, seconds in entries.items()
+        for name, seconds in value.items()
         if isinstance(name, str) and isinstance(seconds, (int, float))
     }
 
 
 def _as_nested_float_map(value: object) -> dict[str, dict[str, float]]:
-    if not isinstance(value, dict):
+    if not _is_object_mapping(value):
         return {}
-    entries = cast(dict[object, object], value)
-    return {name: _as_float_map(inner) for name, inner in entries.items() if isinstance(name, str)}
+    return {name: _as_float_map(inner) for name, inner in value.items() if isinstance(name, str)}
 
 
 #: The flat field names a graph pickled before the diagnostics were grouped carries.
@@ -234,35 +247,31 @@ _LOAD_DIAGNOSTIC_FIELDS = (
 
 
 def _as_string_list(value: object) -> list[str]:
-    if not isinstance(value, list):
+    if not _is_object_sequence(value) or not isinstance(value, list):
         return []
-    entries = cast(list[object], value)
-    return [entry for entry in entries if isinstance(entry, str)]
+    return [entry for entry in value if isinstance(entry, str)]
 
 
 def _as_failure_map(value: object) -> dict[str, ProjectFailure]:
-    if not isinstance(value, dict):
+    if not _is_object_mapping(value):
         return {}
-    entries = cast(dict[object, object], value)
     return {
         name: failure
-        for name, failure in entries.items()
+        for name, failure in value.items()
         if isinstance(name, str) and isinstance(failure, ProjectFailure)
     }
 
 
 def _as_string_set(value: object) -> set[str]:
-    if not isinstance(value, (set, frozenset)):
+    if not _is_object_set(value):
         return set()
-    entries = cast(set[object] | frozenset[object], value)
-    return {entry for entry in entries if isinstance(entry, str)}
+    return {entry for entry in value if isinstance(entry, str)}
 
 
 def _as_count_map(value: object) -> dict[str, int]:
-    if not isinstance(value, dict):
+    if not _is_object_mapping(value):
         return {}
-    entries = cast(dict[object, object], value)
-    return {name: count for name, count in entries.items() if isinstance(name, str) and isinstance(count, int)}
+    return {name: count for name, count in value.items() if isinstance(name, str) and isinstance(count, int)}
 
 
 #: The flat field names a graph pickled before the provenance was grouped carries.
@@ -274,10 +283,9 @@ def _as_optional_str(value: object) -> str | None:
 
 
 def _as_path_frozenset(value: object) -> frozenset[Path]:
-    if not isinstance(value, (set, frozenset)):
+    if not _is_object_set(value):
         return frozenset()
-    entries = cast(set[object] | frozenset[object], value)
-    return frozenset(entry for entry in entries if isinstance(entry, Path))
+    return frozenset(entry for entry in value if isinstance(entry, Path))
 
 
 def _as_bool(value: object) -> bool:

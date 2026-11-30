@@ -9,7 +9,7 @@ from typing import ClassVar, Literal
 
 from sattlint.parser_api import ScalarDatatype, SourceSpan, Variable
 
-from ..types import VariableId
+from ..types import JsonValue, VariableId
 from .finding_span import FindingSpan, span_from_parser
 from .severity import Severity
 
@@ -274,7 +274,7 @@ class VariableIssueBase:
         return None
 
     @property
-    def data(self) -> Mapping[str, object] | None:
+    def data(self) -> Mapping[str, JsonValue] | None:
         """Variable issues carry typed fields instead of a generic mapping."""
         return None
 

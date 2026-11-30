@@ -8,10 +8,11 @@ from copy import deepcopy
 from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
-from typing import Any, TypeGuard, cast
+from typing import TypedDict
 
 from .. import parser_api
 from ..types import TargetName
+from ._narrow import is_object_list, is_object_sequence, is_str_keyed_dict
 from .defaults import (
     VALID_TOP_LEVEL_CONFIG_KEYS,
 )
@@ -20,9 +21,7 @@ from .string_capacities import (
     string_capacity_problems,
 )
 from .types import (
-    ConfigDict,
     ConfigObjectMap,
-    ConfigOverrideDict,
 )
 
 VALID_TOP_LEVEL_KEYS = VALID_TOP_LEVEL_CONFIG_KEYS
@@ -60,39 +59,44 @@ class ConfigValidationError:
     message: str
 
 
+class ConfigValidationErrorDict(TypedDict):
+    """One validation error in the JSON shape callers serialize."""
+
+    key_path: str
+    message: str
+
+
+class ConfigValidationResultDict(TypedDict):
+    """A validation result in the JSON shape callers serialize."""
+
+    passed: bool
+    errors: list[ConfigValidationErrorDict]
+
+
 @dataclass(frozen=True, slots=True)
 class ConfigValidationResult:
     passed: bool
     errors: tuple[ConfigValidationError, ...]
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> ConfigValidationResultDict:
         return {
             "passed": self.passed,
             "errors": [{"key_path": e.key_path, "message": e.message} for e in self.errors],
         }
 
 
-def _is_config_dict(value: object) -> TypeGuard[ConfigObjectMap]:
-    if not isinstance(value, dict):
-        return False
-    typed_value = cast(dict[object, object], value)
-    return all(isinstance(key, str) for key in typed_value)
-
-
 def _config_dict(value: object) -> ConfigObjectMap | None:
-    return value if _is_config_dict(value) else None
+    return value if is_str_keyed_dict(value) else None
 
 
 def _object_list(value: object) -> list[object]:
-    if isinstance(value, list):
-        return list(cast(list[object], value))
-    if isinstance(value, tuple):
-        return list(cast(tuple[object, ...], value))
+    if is_object_sequence(value):
+        return list(value)
     return []
 
 
-def _deep_merge_dict(base: ConfigObjectMap, override: ConfigObjectMap) -> ConfigObjectMap:
-    merged = deepcopy(base)
+def _deep_merge_dict(base: Mapping[str, object], override: Mapping[str, object]) -> ConfigObjectMap:
+    merged: ConfigObjectMap = dict(deepcopy(base))
     for key, value in override.items():
         nested_override = _config_dict(value)
         nested_base = _config_dict(merged.get(key))
@@ -113,38 +117,35 @@ def _strip_analysis_keys(analysis: ConfigObjectMap) -> None:
     _strip_section_keys(analysis, VALID_ANALYSIS_KEYS)
 
 
-def _strip_unknown_keys(cfg: ConfigOverrideDict) -> None:
-    cfg_map = cast(ConfigObjectMap, cfg)
+def _strip_unknown_keys(cfg: ConfigObjectMap) -> None:
+    _strip_section_keys(cfg, VALID_TOP_LEVEL_CONFIG_KEYS)
 
-    _strip_section_keys(cfg_map, VALID_TOP_LEVEL_CONFIG_KEYS)
-
-    analysis = _config_dict(cfg_map.get("analysis"))
+    analysis = _config_dict(cfg.get("analysis"))
     if analysis is not None:
         _strip_analysis_keys(analysis)
 
-    run_history = _config_dict(cfg_map.get("run_history"))
+    run_history = _config_dict(cfg.get("run_history"))
     if run_history is not None:
         _strip_section_keys(run_history, VALID_RUN_HISTORY_KEYS)
 
-    string_capacities = _config_dict(cfg_map.get("string_capacities"))
+    string_capacities = _config_dict(cfg.get("string_capacities"))
     if string_capacities is not None:
         _strip_section_keys(string_capacities, VALID_STRING_CAPACITY_KEYS)
 
-    output = _config_dict(cfg_map.get("output"))
+    output = _config_dict(cfg.get("output"))
     if output is not None:
         _strip_section_keys(output, VALID_OUTPUT_KEYS)
 
-    review = _config_dict(cfg_map.get("review"))
+    review = _config_dict(cfg.get("review"))
     if review is not None:
         _strip_section_keys(review, VALID_REVIEW_KEYS)
 
 
-def _load_time_config_warnings(cfg: ConfigOverrideDict) -> tuple[ConfigValidationError, ...]:
+def _load_time_config_warnings(cfg: Mapping[str, object]) -> tuple[ConfigValidationError, ...]:
     """Report keys that are about to be stripped, so a typo is not silently ignored."""
-    cfg_map = cast(ConfigObjectMap, cfg)
     warnings: list[ConfigValidationError] = []
 
-    def report_unknown(section: ConfigObjectMap, *, valid_keys: frozenset[str], prefix: str = "") -> None:
+    def report_unknown(section: Mapping[str, object], *, valid_keys: frozenset[str], prefix: str = "") -> None:
         for key in section:
             if key in valid_keys:
                 continue
@@ -156,7 +157,7 @@ def _load_time_config_warnings(cfg: ConfigOverrideDict) -> tuple[ConfigValidatio
                 )
             )
 
-    report_unknown(cfg_map, valid_keys=VALID_TOP_LEVEL_CONFIG_KEYS)
+    report_unknown(cfg, valid_keys=VALID_TOP_LEVEL_CONFIG_KEYS)
     for section_name, valid_keys in (
         ("analysis", VALID_ANALYSIS_KEYS),
         ("string_capacities", VALID_STRING_CAPACITY_KEYS),
@@ -164,7 +165,7 @@ def _load_time_config_warnings(cfg: ConfigOverrideDict) -> tuple[ConfigValidatio
         ("output", VALID_OUTPUT_KEYS),
         ("review", VALID_REVIEW_KEYS),
     ):
-        section = _config_dict(cfg_map.get(section_name))
+        section = _config_dict(cfg.get(section_name))
         if section is not None:
             report_unknown(section, valid_keys=valid_keys, prefix=section_name)
 
@@ -191,7 +192,7 @@ def _merge_validation_results(*results: ConfigValidationResult) -> ConfigValidat
     return _build_validation_result(merged_errors)
 
 
-def _configured_targets(cfg: ConfigDict | ConfigOverrideDict) -> tuple[TargetName, ...]:
+def _configured_targets(cfg: Mapping[str, object]) -> tuple[TargetName, ...]:
     return tuple(
         TargetName(normalized)
         for raw_target in _object_list(cfg.get("analyzed_programs_and_libraries", []))
@@ -229,8 +230,8 @@ def _none_value_errors(value: object, *, key_path: str) -> list[ConfigValidation
             errors.extend(_none_value_errors(nested_value, key_path=f"{key_path}.{nested_key}"))
         return errors
 
-    if isinstance(value, (list, tuple)):
-        for index, item in enumerate(cast(list[object] | tuple[object, ...], value)):
+    if is_object_sequence(value):
+        for index, item in enumerate(value):
             errors.extend(_none_value_errors(item, key_path=f"{key_path}[{index}]"))
     return errors
 
@@ -259,20 +260,19 @@ def _top_level_type_errors(cfg: Mapping[str, object]) -> list[ConfigValidationEr
         value = cfg.get(key)
         if value is None:
             continue
-        if not isinstance(value, list):
+        if not is_object_list(value):
             errors.append(ConfigValidationError(key_path=key, message=f"{key} must be a list of strings"))
             continue
-        items = cast(list[object], value)
-        if any(item is None for item in items):
+        if any(item is None for item in value):
             # The none-value pass reports the exact index.
             continue
-        if not all(isinstance(item, str) for item in items):
+        if not all(isinstance(item, str) for item in value):
             errors.append(ConfigValidationError(key_path=key, message=f"{key} must be a list of strings"))
 
     return errors
 
 
-def _string_capacity_validation_errors(cfg: ConfigDict | ConfigOverrideDict) -> list[ConfigValidationError]:
+def _string_capacity_validation_errors(cfg: Mapping[str, object]) -> list[ConfigValidationError]:
     table = cfg.get("string_capacities")
     if table is None:
         return []
@@ -283,10 +283,10 @@ def _string_capacity_validation_errors(cfg: ConfigDict | ConfigOverrideDict) -> 
     return errors
 
 
-def validate_config(cfg: ConfigDict | ConfigOverrideDict) -> ConfigValidationResult:
+def validate_config(cfg: Mapping[str, object]) -> ConfigValidationResult:
     errors: list[ConfigValidationError] = []
 
-    for key, value in cast(ConfigObjectMap, cfg).items():
+    for key, value in cfg.items():
         if key not in VALID_TOP_LEVEL_KEYS:
             errors.append(
                 ConfigValidationError(
@@ -430,7 +430,7 @@ def _analysis_validation_errors(analysis: ConfigObjectMap) -> list[ConfigValidat
 
     unsafe_default_tokens = analysis.get("unsafe_default_tokens")
     if unsafe_default_tokens is not None:
-        if not isinstance(unsafe_default_tokens, list):
+        if not is_object_list(unsafe_default_tokens):
             errors.append(
                 ConfigValidationError(
                     key_path="analysis.unsafe_default_tokens",
@@ -438,7 +438,7 @@ def _analysis_validation_errors(analysis: ConfigObjectMap) -> list[ConfigValidat
                 )
             )
         else:
-            for index, token in enumerate(cast(list[object], unsafe_default_tokens)):
+            for index, token in enumerate(unsafe_default_tokens):
                 if not isinstance(token, str) or not token.strip():
                     errors.append(
                         ConfigValidationError(
@@ -503,7 +503,7 @@ def _ordered_target_roots(dirs: list[Path]) -> list[Path]:
     return list(ordered_roots(dirs))
 
 
-def target_exists(target: str, cfg: ConfigDict | ConfigOverrideDict) -> bool:
+def target_exists(target: str, cfg: Mapping[str, object]) -> bool:
     # A target is a bare unit name. Reject anything that would leave the
     # directory being probed, since the lookup builds a path from the name.
     if not target or Path(target).name != target:
@@ -551,11 +551,11 @@ def target_exists(target: str, cfg: ConfigDict | ConfigOverrideDict) -> bool:
     return False
 
 
-def _selected_analyzer_keys(cfg: ConfigDict) -> frozenset[str]:
+def _selected_analyzer_keys(cfg: Mapping[str, object]) -> frozenset[str]:
     return frozenset(str(value).strip().casefold() for value in _object_list(cfg.get("analyzers", [])))
 
 
-def _optional_library_roots_needed(cfg: ConfigDict) -> bool:
+def _optional_library_roots_needed(cfg: Mapping[str, object]) -> bool:
     """Whether a configured target is missing when only ``program_dir`` is searched.
 
     ``ABB_lib_dir`` and ``other_lib_dirs`` are optional inputs. Their absence
@@ -565,11 +565,11 @@ def _optional_library_roots_needed(cfg: ConfigDict) -> bool:
     targets = _configured_targets(cfg)
     if not targets:
         return False
-    program_only = cast(ConfigDict, {**cfg, "ABB_lib_dir": "", "other_lib_dirs": []})
+    program_only: ConfigObjectMap = {**cfg, "ABB_lib_dir": "", "other_lib_dirs": []}
     return any(not target_exists(target, program_only) for target in targets)
 
 
-def validate_loaded_config(cfg: ConfigDict) -> ConfigValidationResult:
+def validate_loaded_config(cfg: Mapping[str, object]) -> ConfigValidationResult:
     errors: list[ConfigValidationError] = []
 
     for name in ("program_dir",):
@@ -656,5 +656,5 @@ def validate_loaded_config(cfg: ConfigDict) -> ConfigValidationResult:
     return _build_validation_result(errors)
 
 
-def validate_effective_config(cfg: ConfigDict) -> ConfigValidationResult:
+def validate_effective_config(cfg: Mapping[str, object]) -> ConfigValidationResult:
     return _merge_validation_results(validate_config(cfg), validate_loaded_config(cfg))

@@ -9,7 +9,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TypedDict, cast
+from typing import TypedDict
+
+from ._narrow import is_object_mapping
 
 STRING_CAPACITY_KEYS: tuple[str, ...] = (
     "identstring",
@@ -75,20 +77,17 @@ def standard_string_capacities_dict() -> StringCapacitiesDict:
     return STANDARD_STRING_CAPACITIES.as_dict()
 
 
-def string_capacity_problems(table: object, *, location: str) -> tuple[StringCapacityProblem, ...]:
-    """Every problem with a ``[string_capacities]`` table, in declaration order."""
-    if not isinstance(table, Mapping):
-        return (
-            StringCapacityProblem(
-                key="",
-                message=(
-                    f"Invalid [string_capacities] table in {location}: expected {_STRING_CAPACITY_KEYS_TEXT} "
-                    "as positive integers."
-                ),
-            ),
-        )
+def _invalid_table_problem(location: str) -> StringCapacityProblem:
+    return StringCapacityProblem(
+        key="",
+        message=(
+            f"Invalid [string_capacities] table in {location}: expected {_STRING_CAPACITY_KEYS_TEXT} "
+            "as positive integers."
+        ),
+    )
 
-    mapping = cast(Mapping[object, object], table)
+
+def _mapping_capacity_problems(mapping: Mapping[object, object], *, location: str) -> list[StringCapacityProblem]:
     problems: list[StringCapacityProblem] = []
     for raw_key in mapping:
         if isinstance(raw_key, str) and raw_key in STRING_CAPACITY_KEYS:
@@ -126,22 +125,38 @@ def string_capacity_problems(table: object, *, location: str) -> tuple[StringCap
                 )
             )
 
-    return tuple(problems)
+    return problems
+
+
+def string_capacity_problems(table: object, *, location: str) -> tuple[StringCapacityProblem, ...]:
+    """Every problem with a ``[string_capacities]`` table, in declaration order."""
+    if not is_object_mapping(table):
+        return (_invalid_table_problem(location),)
+    return tuple(_mapping_capacity_problems(table, location=location))
+
+
+def _capacity_value(mapping: Mapping[object, object], key: str, *, location: str) -> int:
+    """The positive capacity at *key*, already checked by ``string_capacity_problems``."""
+    value = mapping[key]
+    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+        raise ValueError(f"Invalid [string_capacities] value for {key!r} in {location}: expected a positive integer.")
+    return value
 
 
 def validate_string_capacities(table: object, *, location: str) -> StringCapacities:
     """Return the typed table, or raise ``ValueError`` naming the first problem."""
-    problems = string_capacity_problems(table, location=location)
+    if not is_object_mapping(table):
+        raise ValueError(_invalid_table_problem(location).message)
+    problems = _mapping_capacity_problems(table, location=location)
     if problems:
         raise ValueError(problems[0].message)
 
-    mapping = cast(Mapping[str, object], table)
     return StringCapacities(
-        identstring=cast(int, mapping["identstring"]),
-        tagstring=cast(int, mapping["tagstring"]),
-        string=cast(int, mapping["string"]),
-        linestring=cast(int, mapping["linestring"]),
-        maxstring=cast(int, mapping["maxstring"]),
+        identstring=_capacity_value(table, "identstring", location=location),
+        tagstring=_capacity_value(table, "tagstring", location=location),
+        string=_capacity_value(table, "string", location=location),
+        linestring=_capacity_value(table, "linestring", location=location),
+        maxstring=_capacity_value(table, "maxstring", location=location),
     )
 
 
