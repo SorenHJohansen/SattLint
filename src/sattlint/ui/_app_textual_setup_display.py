@@ -126,7 +126,7 @@ def _active_job_elapsed_text(self: Any) -> str | None:
 
 
 def _output_retention_lines(self: Any) -> int:
-    output = cast(object, self._cfg.get("output"))
+    output = self._cfg.get("output")
     if isinstance(output, dict):
         mapping = cast(dict[str, object], output)
         value = mapping.get("retention_lines", _DEFAULT_SESSION_OUTPUT_RETENTION_LINES)

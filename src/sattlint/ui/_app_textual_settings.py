@@ -249,7 +249,7 @@ def _open_review_output_dir_picker(self: Any) -> None:
 
 
 def _toggle_app_section_flag(self: Any, key: str, subkey: str, *, label: str) -> None:
-    section = cast(object, self._cfg.get(key))
+    section = self._cfg.get(key)
     section_map: dict[str, object]
     if isinstance(section, dict):
         section_map = cast(dict[str, object], section)
@@ -286,7 +286,7 @@ def _prompt_app_int(self: Any, key: str, subkey: str, *, label: str) -> None:
         if value <= 0:
             self._report_error("Invalid value", f"{label} must be a positive integer.")
             return
-        section = cast(object, self._cfg.get(key))
+        section = self._cfg.get(key)
         section_map: dict[str, object]
         if isinstance(section, dict):
             section_map = cast(dict[str, object], section)
@@ -320,7 +320,7 @@ async def _prompt_app_int_async(self: Any, key: str, subkey: str, *, label: str)
     if value <= 0:
         self._report_error("Invalid value", f"{label} must be a positive integer.")
         return
-    section = cast(object, self._cfg.get(key))
+    section = self._cfg.get(key)
     section_map: dict[str, object]
     if isinstance(section, dict):
         section_map = cast(dict[str, object], section)
@@ -351,7 +351,7 @@ def _prompt_app_text(self: Any, key: str, subkey: str, *, label: str, message: s
 
     def _apply_response(response: object) -> None:
         value = str(response or "").strip()
-        section = cast(object, self._cfg.get(key))
+        section = self._cfg.get(key)
         section_map: dict[str, object]
         if isinstance(section, dict):
             section_map = cast(dict[str, object], section)
@@ -377,7 +377,7 @@ async def _prompt_app_text_async(self: Any, key: str, subkey: str, *, label: str
         )
     )
     value = str(response or "").strip()
-    section = cast(object, self._cfg.get(key))
+    section = self._cfg.get(key)
     section_map: dict[str, object]
     if isinstance(section, dict):
         section_map = cast(dict[str, object], section)

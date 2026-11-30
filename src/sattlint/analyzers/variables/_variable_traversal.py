@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from ...resolution.scope import ScopeContext
 from ._variable_traversal_support import (
@@ -29,10 +29,13 @@ from ._variable_traversal_walk import (
     _walk_stmt_or_expr,
 )
 
+if TYPE_CHECKING:
+    from . import VariablesAnalyzer
 
-class VariablesTraversalMixin:
+
+class VariablesTraversalMixin(Protocol):
     def _repath_context(
-        self: Any,
+        self: VariablesAnalyzer,
         context: ScopeContext,
         module_path: list[str],
         display_module_path: list[str],
@@ -40,7 +43,7 @@ class VariablesTraversalMixin:
         return _repath_context(self, context, module_path, display_module_path)
 
     def _handle_function_call(
-        self: Any,
+        self: VariablesAnalyzer,
         fn_name: str | None,
         args: list[Any],
         context: ScopeContext,
@@ -50,11 +53,11 @@ class VariablesTraversalMixin:
     ) -> None:
         _handle_function_call(self, fn_name, args, context, path, is_ui_read=is_ui_read)
 
-    def _walk_header_enable(self: Any, header: Any, context: ScopeContext, path: list[str]) -> None:
+    def _walk_header_enable(self: VariablesAnalyzer, header: Any, context: ScopeContext, path: list[str]) -> None:
         _walk_header_enable(self, header, context, path)
 
     def _walk_header_invoke_tails(
-        self: Any,
+        self: VariablesAnalyzer,
         header: Any,
         context: ScopeContext,
         path: list[str],
@@ -62,7 +65,7 @@ class VariablesTraversalMixin:
         _walk_header_invoke_tails(self, header, context, path)
 
     def _walk_header_groupconn(
-        self: Any,
+        self: VariablesAnalyzer,
         header: Any,
         context: ScopeContext,
         path: list[str],
@@ -70,18 +73,18 @@ class VariablesTraversalMixin:
         _walk_header_groupconn(self, header, context, path)
 
     def _walk_typedef_groupconn(
-        self: Any,
+        self: VariablesAnalyzer,
         moduletype: Any,
         context: ScopeContext,
         path: list[str],
     ) -> None:
         _walk_typedef_groupconn(self, moduletype, context, path)
 
-    def _walk_moduledef(self: Any, moduledef: Any, context: ScopeContext, path: list[str]) -> None:
+    def _walk_moduledef(self: VariablesAnalyzer, moduledef: Any, context: ScopeContext, path: list[str]) -> None:
         _walk_moduledef(self, moduledef, context, path)
 
     def _walk_graph_object(
-        self: Any,
+        self: VariablesAnalyzer,
         graph_object: Any,
         context: ScopeContext,
         path: list[str],
@@ -89,7 +92,7 @@ class VariablesTraversalMixin:
         _walk_graph_object(self, graph_object, context, path)
 
     def _walk_interact_object(
-        self: Any,
+        self: VariablesAnalyzer,
         interact_object: Any,
         context: ScopeContext,
         path: list[str],
@@ -97,7 +100,7 @@ class VariablesTraversalMixin:
         _walk_interact_object(self, interact_object, context, path)
 
     def _walk_output_tail(
-        self: Any,
+        self: VariablesAnalyzer,
         tail: Any,
         context: ScopeContext,
         path: list[str],
@@ -107,7 +110,7 @@ class VariablesTraversalMixin:
         _walk_output_tail(self, tail, context, path, is_ui_read=is_ui_read)
 
     def _walk_tail(
-        self: Any,
+        self: VariablesAnalyzer,
         tail: Any,
         context: ScopeContext,
         path: list[str],
@@ -117,7 +120,7 @@ class VariablesTraversalMixin:
         _walk_tail(self, tail, context, path, is_ui_read=is_ui_read)
 
     def _mark_var_by_basename(
-        self: Any,
+        self: VariablesAnalyzer,
         base_name: str | None,
         env: dict[str, Any],
         path: list[str],
@@ -126,14 +129,14 @@ class VariablesTraversalMixin:
     ) -> None:
         _mark_var_by_basename(self, base_name, env, path, is_ui_read=is_ui_read)
 
-    def _walk_module_code(self: Any, modulecode: Any, context: ScopeContext, path: list[str]) -> None:
+    def _walk_module_code(self: VariablesAnalyzer, modulecode: Any, context: ScopeContext, path: list[str]) -> None:
         _walk_module_code(self, modulecode, context, path)
 
-    def _walk_sequence(self: Any, sequence: Any, context: ScopeContext, path: list[str]) -> None:
+    def _walk_sequence(self: VariablesAnalyzer, sequence: Any, context: ScopeContext, path: list[str]) -> None:
         _walk_sequence(self, sequence, context, path)
 
     def _walk_seq_nodes(
-        self: Any,
+        self: VariablesAnalyzer,
         nodes: list[Any],
         env: dict[str, Any],
         path: list[str],
@@ -142,7 +145,7 @@ class VariablesTraversalMixin:
         return _walk_seq_nodes(self, nodes, env, path, context)
 
     def _walk_stmt_or_expr(
-        self: Any,
+        self: VariablesAnalyzer,
         obj: Any,
         context: ScopeContext,
         path: list[str],
@@ -151,7 +154,7 @@ class VariablesTraversalMixin:
     ) -> None:
         _walk_stmt_or_expr(self, obj, context, path, is_ui_read=is_ui_read)
 
-    def _set_current_statement(self: Any, obj: Any) -> None:
+    def _set_current_statement(self: VariablesAnalyzer, obj: Any) -> None:
         _set_current_statement(self, obj)
 
 

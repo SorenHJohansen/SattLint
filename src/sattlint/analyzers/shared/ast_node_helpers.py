@@ -15,7 +15,7 @@ def sequence_as_list(node: object) -> list[object]:
 
 def if_branches(node: object) -> list[tuple[object, list[object]]]:
     if isinstance(node, IfStmt):
-        return [(cast(object, cond), list(body)) for cond, body in node.branches]
+        return [(cond, list(body)) for cond, body in node.branches]
     return []
 
 

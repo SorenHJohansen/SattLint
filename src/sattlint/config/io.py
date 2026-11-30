@@ -211,11 +211,16 @@ def load_config(path: Path, *, emit_fn: Callable[[str], None] | None = None) -> 
     return _merged_effective_config(cfg), False
 
 
-def save_config(path: Path, cfg: ConfigDict | ConfigOverrideDict) -> None:
-    sanitized_cfg_obj = cast(object, deepcopy(cast(ConfigObjectMap, cfg)))
-    if not isinstance(sanitized_cfg_obj, dict):
+def _detached_config_table(cfg: object) -> ConfigObjectMap:
+    """A deep copy of configuration data, checked to be a mutable table."""
+    copied = deepcopy(cfg)
+    if not isinstance(copied, dict):
         raise ValueError("Config serialization must produce a table/object.")
-    sanitized_cfg: ConfigObjectMap = cast(ConfigObjectMap, sanitized_cfg_obj)
+    return cast(ConfigObjectMap, copied)
+
+
+def save_config(path: Path, cfg: ConfigDict | ConfigOverrideDict) -> None:
+    sanitized_cfg = _detached_config_table(cfg)
     # The version is this build's, not the caller's: a copy loaded from another
     # file must not carry that file's version into this one.
     sanitized_cfg.pop(CONFIG_SCHEMA_VERSION_KEY, None)

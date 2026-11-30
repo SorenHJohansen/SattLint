@@ -1,7 +1,8 @@
+# pyright: reportPrivateUsage=false
 from __future__ import annotations
 
 from collections.abc import Collection
-from typing import Any, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from sattlint.parser_api import Variable, VarRef, walk
 
@@ -18,10 +19,38 @@ from ._dataflow_common import (
     is_scalar_value,
 )
 
+if TYPE_CHECKING:
+    from . import DataflowAnalyzer
 
-class _DataflowStateMixin:
+
+class _DataflowStatePure(Protocol):
+    """Invalidation helpers that are pure state transitions.
+
+    They read no analyzer attribute, so they are typed against this surface
+    rather than the analyzer. That keeps the transitions testable on a bare
+    mixin instance while ``_DataflowStateSurface`` names the analyzer for
+    everything that does read analyzer state.
+    """
+
+    def _invalidate_symbol(self: _DataflowStatePure, state: StateMap, key: tuple[str, ...]) -> StateMap: ...
+
+    def _invalidate_symbols(
+        self: _DataflowStatePure,
+        state: StateMap,
+        keys: Collection[tuple[str, ...]],
+    ) -> StateMap: ...
+
+    def _invalidate_symbol_for_write(
+        self: _DataflowStatePure,
+        state: StateMap,
+        key: tuple[str, ...],
+    ) -> StateMap: ...
+
+
+# A Protocol base lets each method annotate ``self`` with the concrete analyzer.
+class _DataflowStateSurface(_DataflowStatePure, Protocol):
     def _collect_stateful_refs(
-        self: Any,
+        self: DataflowAnalyzer,
         expr: object,
         context: ScopeContext,
     ) -> list[ResolvedRef]:
@@ -36,7 +65,7 @@ class _DataflowStateMixin:
         return collected
 
     def _apply_write_target(
-        self: Any,
+        self: DataflowAnalyzer,
         resolved: ResolvedRef,
         value: ScalarValue | object,
         state: StateMap,
@@ -91,7 +120,7 @@ class _DataflowStateMixin:
         return next_state
 
     def _same_pending_value(
-        self: Any,
+        self: DataflowAnalyzer,
         pending: PendingWrite,
         resolved: ResolvedRef,
         value: ScalarValue | object,
@@ -106,21 +135,21 @@ class _DataflowStateMixin:
             and previous == value
         )
 
-    def _constant_trace_key(self: Any, symbol_key: tuple[str, ...]) -> tuple[str, ...]:
+    def _constant_trace_key(self: DataflowAnalyzer, symbol_key: tuple[str, ...]) -> tuple[str, ...]:
         return CONSTANT_TRACE_PREFIX + symbol_key
 
-    def _is_constant_trace_key(self: Any, key: tuple[str, ...]) -> bool:
+    def _is_constant_trace_key(self: DataflowAnalyzer, key: tuple[str, ...]) -> bool:
         return key[: len(CONSTANT_TRACE_PREFIX)] == CONSTANT_TRACE_PREFIX
 
     def _symbol_paths_overlap(
-        self: Any,
+        self: DataflowAnalyzer,
         left: tuple[str, ...],
         right: tuple[str, ...],
     ) -> bool:
         return left[: len(right)] == right or right[: len(left)] == left
 
     def _invalidate_constant_traces(
-        self: Any,
+        self: DataflowAnalyzer,
         state: StateMap,
         symbol_key: tuple[str, ...],
         *,
@@ -134,7 +163,7 @@ class _DataflowStateMixin:
             if overlaps and not (preserve_exact and traced_symbol_key == symbol_key):
                 state.pop(trace_key, None)
 
-    def _clear_write_effect_state(self: Any, state: StateMap) -> StateMap:
+    def _clear_write_effect_state(self: DataflowAnalyzer, state: StateMap) -> StateMap:
         """Drop write-effect bookkeeping that must not cross an SFC step phase.
 
         SFC steps run in different scans. Carrying pending writes or constant
@@ -151,7 +180,7 @@ class _DataflowStateMixin:
         return next_state
 
     def _track_constant_write(
-        self: Any,
+        self: DataflowAnalyzer,
         resolved: ResolvedRef,
         value: ScalarValue,
         state: StateMap,
@@ -165,7 +194,7 @@ class _DataflowStateMixin:
             self._report_conflicting_constants(resolved, value, trace.last_value, module_path)
         state[trace_key] = ConstantTrace(last_value=value, read_since_write=False)
 
-    def _mark_constant_trace_read(self: Any, state: StateMap, symbol_key: tuple[str, ...]) -> None:
+    def _mark_constant_trace_read(self: DataflowAnalyzer, state: StateMap, symbol_key: tuple[str, ...]) -> None:
         for trace_key, trace in tuple(state.items()):
             if not self._is_constant_trace_key(trace_key) or not isinstance(trace, ConstantTrace):
                 continue
@@ -174,7 +203,7 @@ class _DataflowStateMixin:
                 state[trace_key] = ConstantTrace(last_value=trace.last_value, read_since_write=True)
 
     def _has_pending_write_for_symbol(
-        self: Any,
+        self: DataflowAnalyzer,
         state: StateMap,
         resolved: ResolvedRef,
     ) -> bool:
@@ -188,7 +217,7 @@ class _DataflowStateMixin:
         return False
 
     def _consume_pending_reads(
-        self: Any,
+        self: DataflowAnalyzer,
         state: StateMap,
         resolved: ResolvedRef,
     ) -> None:
@@ -203,7 +232,7 @@ class _DataflowStateMixin:
             state.pop(pending_key, None)
 
     def _pop_pending_writes_for_root(
-        self: Any,
+        self: DataflowAnalyzer,
         state: StateMap,
         root_key: tuple[str, ...],
     ) -> list[PendingWrite]:
@@ -219,7 +248,7 @@ class _DataflowStateMixin:
         return popped
 
     def _seed_state(
-        self: Any,
+        self: DataflowAnalyzer,
         state: StateMap,
         module_path: list[str],
         variables: list[Variable],
@@ -249,7 +278,7 @@ class _DataflowStateMixin:
         return next_state
 
     def _invalidate_symbol(
-        self: Any,
+        self: _DataflowStatePure,
         state: StateMap,
         key: tuple[str, ...],
     ) -> StateMap:
@@ -266,7 +295,7 @@ class _DataflowStateMixin:
         return self._invalidate_symbols(state, (key,))
 
     def _invalidate_symbols(
-        self: Any,
+        self: _DataflowStatePure,
         state: StateMap,
         keys: Collection[tuple[str, ...]],
     ) -> StateMap:
@@ -300,7 +329,7 @@ class _DataflowStateMixin:
         return next_state
 
     def _invalidate_symbol_for_write(
-        self: Any,
+        self: _DataflowStatePure,
         state: StateMap,
         key: tuple[str, ...],
     ) -> StateMap:
@@ -308,7 +337,7 @@ class _DataflowStateMixin:
         next_state = self._invalidate_symbol(state, key)
         return state.copy() if next_state is state else next_state
 
-    def _merge_states(self: Any, states: list[StateMap]) -> StateMap:
+    def _merge_states(self: DataflowAnalyzer, states: list[StateMap]) -> StateMap:
         if not states:
             return {}
         merged: StateMap = {}
@@ -367,6 +396,10 @@ class _DataflowStateMixin:
                 ),
             )
         return merged
+
+
+class _DataflowStateMixin(_DataflowStateSurface):
+    """Instantiable state mixin; the annotated surface lives in the protocol."""
 
 
 DataflowStateMixin = _DataflowStateMixin

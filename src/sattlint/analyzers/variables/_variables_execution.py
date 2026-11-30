@@ -1091,30 +1091,30 @@ def _analyze_typedef_with_context(
         self._analyzing_typedefs.discard(mt_key)
 
 
-class VariablesExecutionMixin:
-    def _run_timed_phase(self: Any, phase: str, callback: Callable[[], object]) -> None:
+class VariablesExecutionMixin(Protocol):
+    def _run_timed_phase(self: VariablesAnalyzer, phase: str, callback: Callable[[], object]) -> None:
         _run_timed_phase(self, phase, callback)
 
-    def _reset_analysis_state(self: Any) -> None:
+    def _reset_analysis_state(self: VariablesAnalyzer) -> None:
         _reset_analysis_state(self)
 
-    def _analyze_root_scope(self: Any) -> ScopeContext:
+    def _analyze_root_scope(self: VariablesAnalyzer) -> ScopeContext:
         return _analyze_root_scope(self)
 
-    def _run_post_traversal_analyses(self: Any) -> None:
+    def _run_post_traversal_analyses(self: VariablesAnalyzer) -> None:
         _run_post_traversal_analyses(self)
 
-    def _analyze_library_dependency_typedef_usage(self: Any) -> None:
+    def _analyze_library_dependency_typedef_usage(self: VariablesAnalyzer) -> None:
         _analyze_library_dependency_typedef_usage(self)
 
-    def _collect_basepicture_issues(self: Any, bp_path: list[str]) -> None:
+    def _collect_basepicture_issues(self: VariablesAnalyzer, bp_path: list[str]) -> None:
         _collect_basepicture_issues(self, bp_path)
 
-    def _collect_typedef_issues(self: Any) -> None:
+    def _collect_typedef_issues(self: VariablesAnalyzer) -> None:
         _collect_typedef_issues(self)
 
     def run(
-        self: Any,
+        self: VariablesAnalyzer,
         apply_alias_back_propagation: bool = True,
         limit_to_module_path: list[str] | None = None,
     ) -> list[VariableIssue]:
@@ -1124,17 +1124,17 @@ class VariablesExecutionMixin:
             limit_to_module_path=limit_to_module_path,
         )
 
-    def _is_external_typename(self: Any, typename: str) -> bool:
+    def _is_external_typename(self: VariablesAnalyzer, typename: str) -> bool:
         return _is_external_typename(self, typename)
 
-    def _analyze_typedef(self: Any, mt: ModuleTypeDef, path: list[str]) -> None:
+    def _analyze_typedef(self: VariablesAnalyzer, mt: ModuleTypeDef, path: list[str]) -> None:
         _analyze_typedef(self, mt, path)
 
-    def _apply_alias_back_propagation(self: Any) -> None:
+    def _apply_alias_back_propagation(self: VariablesAnalyzer) -> None:
         _apply_alias_back_propagation(self)
 
     def _analyze_single_module_with_context(
-        self: Any,
+        self: VariablesAnalyzer,
         mod: _ModuleWithParameters,
         context: ScopeContext,
         path: list[str],
@@ -1142,7 +1142,7 @@ class VariablesExecutionMixin:
         return _analyze_single_module_with_context(self, mod, context, path)
 
     def _analyze_typedef_with_context(
-        self: Any,
+        self: VariablesAnalyzer,
         mt: ModuleTypeDef,
         context: ScopeContext,
         path: list[str],

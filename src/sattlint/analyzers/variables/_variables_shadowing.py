@@ -1,10 +1,12 @@
 """Variable shadowing collection inside the variables analyzer."""
 
+# pyright: reportPrivateUsage=false
+
 from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import TYPE_CHECKING
 
 from sattlint.parser_api import (
     BasePicture,
@@ -21,6 +23,9 @@ from ...reporting.variables_report import ShadowingIssue
 from ...resolution.common import resolve_moduletype_def_strict
 from ...utils.casefolding import identifier_key
 
+if TYPE_CHECKING:
+    from . import VariablesAnalyzer
+
 _INTEGER_TYPE_KEY = identifier_key("integer")
 #: Integer status-indicator declarations are named ``si`` or ``si<n>``.
 _SI_PREFIX = identifier_key("si")
@@ -30,10 +35,6 @@ _SI_PREFIX = identifier_key("si")
 class _ShadowedVar:
     variable: Variable
     module_path: list[str]
-
-
-def _typed_base_picture(self: Any) -> BasePicture:
-    return cast(BasePicture, self.bp)
 
 
 def _declared_variables(
@@ -60,12 +61,12 @@ def _shadowing_candidates(localvariables: Iterable[Variable] | None) -> list[Var
     return list(localvariables or ())
 
 
-def collect_shadowing_issues(self: Any) -> None:
+def collect_shadowing_issues(self: VariablesAnalyzer) -> None:
     """Append ``IssueKind.SHADOWING`` issues for declarations hiding outer names."""
     if getattr(self, "_limit_to_module_path", None) is not None:
         return
 
-    bp = _typed_base_picture(self)
+    bp = self.bp
     root_path = [bp.header.name]
     parent_locals = {
         identifier_key(variable.name): _ShadowedVar(variable, root_path)
@@ -83,7 +84,7 @@ def collect_shadowing_issues(self: Any) -> None:
 
 
 def _walk_shadowing_submodules(
-    self: Any,
+    self: VariablesAnalyzer,
     bp: BasePicture,
     children: Iterable[SingleModule | FrameModule | ModuleTypeInstance],
     parent_path: list[str],
@@ -145,7 +146,7 @@ def _walk_shadowing_submodules(
 
 
 def _resolve_moduletype(
-    self: Any,
+    self: VariablesAnalyzer,
     bp: BasePicture,
     inst: ModuleTypeInstance,
     current_library: str | None,
@@ -166,7 +167,7 @@ def _resolve_moduletype(
 
 
 def _check_shadowing(
-    self: Any,
+    self: VariablesAnalyzer,
     locals_: Iterable[Variable],
     parent_locals: dict[str, _ShadowedVar],
     module_path: list[str],
@@ -193,7 +194,7 @@ def _check_shadowing(
             self._issues.append(issue)
 
 
-def _is_integer_status_indicator(self: Any, variable: Variable) -> bool:
+def _is_integer_status_indicator(self: VariablesAnalyzer, variable: Variable) -> bool:
     datatype = variable.datatype
     is_integer = datatype == ScalarDatatype.INTEGER or (
         isinstance(datatype, str) and identifier_key(datatype) == _INTEGER_TYPE_KEY

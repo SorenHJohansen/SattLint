@@ -1,12 +1,13 @@
 """Unsafe boolean-default collection inside the variables analyzer."""
 
+# pyright: reportPrivateUsage=false
+
 from __future__ import annotations
 
 import re
-from typing import Any, cast
+from typing import TYPE_CHECKING
 
 from sattlint.parser_api import (
-    BasePicture,
     FrameModule,
     ModuleTypeInstance,
     SingleModule,
@@ -22,6 +23,9 @@ from ...models._variable_issues import (
 from ...reporting.variables_report import UnsafeBooleanDefaultIssue
 from ...utils.casefolding import casefold_key, identifier_equal
 from ..shared._walk_utils import iter_nested_modules
+
+if TYPE_CHECKING:
+    from . import VariablesAnalyzer
 
 _IDENTIFIER_TOKEN_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z]|\d|$)|[A-Z]?[a-z]+|\d+")
 
@@ -58,13 +62,13 @@ _SAFE_ENABLE_TARGETS = frozenset(
 )
 
 
-def collect_unsafe_default_issues(self: Any) -> None:
+def collect_unsafe_default_issues(self: VariablesAnalyzer) -> None:
     """Append ``IssueKind.UNSAFE_BOOLEAN_DEFAULT`` issues for unsafe True defaults."""
     if getattr(self, "_limit_to_module_path", None) is not None:
         return
 
     tokens = unsafe_default_tokens(getattr(self, "_config", None))
-    bp = cast(BasePicture, self.bp)
+    bp = self.bp
     root_path = [bp.header.name]
     _check_unsafe_defaults(self, root_path, bp.localvariables, tokens, declaration_role=DECLARATION_ROLE_LOCAL_VARIABLE)
     _walk_nested_modules(self, bp.submodules or [], root_path, tokens)
@@ -86,7 +90,7 @@ def collect_unsafe_default_issues(self: Any) -> None:
 
 
 def _walk_nested_modules(
-    self: Any,
+    self: VariablesAnalyzer,
     children: list[SingleModule | FrameModule | ModuleTypeInstance],
     parent_path: list[str],
     tokens: tuple[str, ...],
@@ -103,7 +107,7 @@ def _walk_nested_modules(
 
 
 def _check_unsafe_defaults(
-    self: Any,
+    self: VariablesAnalyzer,
     module_path: list[str],
     variables: list[Variable] | None,
     tokens: tuple[str, ...],

@@ -128,7 +128,7 @@ def _iter_code_comments(value: object) -> Iterator[CodeComment]:
     if not is_dataclass(value) or isinstance(value, type):
         return
     for field in fields(cast(Any, value)):
-        yield from _iter_code_comments(cast(object, getattr(value, field.name)))
+        yield from _iter_code_comments(getattr(value, field.name))
 
 
 def _comment_module_paths(base_picture: BasePicture) -> dict[tuple[str, int], tuple[str, ...]]:

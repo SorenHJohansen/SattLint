@@ -229,7 +229,7 @@ def _normalize_guard_signature(expr: object) -> object:
             if isinstance(state_access, str) and state_access:
                 return ("var", identifier_key(full_name), state_access.casefold())
             return ("var", identifier_key(full_name))
-        return ("text", _expr_text(cast(object, expr)).casefold())
+        return ("text", _expr_text(expr).casefold())
 
     if isinstance(expr, NotOp):
         return _complement_signature(_normalize_guard_signature(expr.operand))
@@ -241,7 +241,7 @@ def _normalize_guard_signature(expr: object) -> object:
             [_normalize_guard_signature(part) for part in expr.operands],
         )
 
-    return ("text", _expr_text(cast(object, expr)).casefold())
+    return ("text", _expr_text(expr).casefold())
 
 
 def _leading_transition(branch: SequenceABC[object]) -> SFCTransition | None:
@@ -274,7 +274,7 @@ def _collect_transition_logic_issues(
             signature = _normalize_guard_signature(transition.condition)
             entry = _DuplicateTransition(
                 name=transition.name or f"<unnamed branch {branch_index + 1}>",
-                condition=_expr_text(cast(object, transition.condition)),
+                condition=_expr_text(transition.condition),
                 normalized_guard=repr(signature),
             )
             duplicate_groups.setdefault(repr(signature), []).append((branch_index, entry))

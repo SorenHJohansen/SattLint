@@ -139,11 +139,11 @@ def _selected_setup_target_index(self: Any) -> int | None:
 
 
 def _refresh_setup_settings_labels(self: Any) -> None:
-    program_dir = _stringify_value(cast(object | None, self._cfg.get("program_dir", "")))
-    abb_dir = _stringify_value(cast(object | None, self._cfg.get("ABB_lib_dir", "")))
+    program_dir = _stringify_value(self._cfg.get("program_dir", ""))
+    abb_dir = _stringify_value(self._cfg.get("ABB_lib_dir", ""))
     other_dirs = self._cfg.get("other_lib_dirs", [])
-    icf_dir = _stringify_value(cast(object | None, self._cfg.get("icf_dir", "")))
-    mode = _stringify_value(cast(object | None, self._cfg.get("mode", "official"))) or "official"
+    icf_dir = _stringify_value(self._cfg.get("icf_dir", ""))
+    mode = _stringify_value(self._cfg.get("mode", "official")) or "official"
 
     def _safe_update(widget_id: str, text: object) -> None:
         with suppress(*_TEXTUAL_QUERY_ERRORS):
@@ -302,7 +302,7 @@ def _open_raw_file_browser(self: Any) -> None:
 
     start_paths: list[Path] = []
     seen: set[Path] = set()
-    program_dir = _stringify_value(cast(object | None, self._cfg.get("program_dir", ""))).strip()
+    program_dir = _stringify_value(self._cfg.get("program_dir", "")).strip()
     if program_dir:
         p = Path(program_dir)
         if p.exists() and p not in seen:
@@ -347,7 +347,7 @@ def _open_dir_picker(self: Any, field_key: str, *, label: str, is_list: bool = F
                 if p.exists() and p.is_dir():
                     start_paths.append(p)
     else:
-        current = _stringify_value(cast(object | None, self._cfg.get(field_key, ""))).strip()
+        current = _stringify_value(self._cfg.get(field_key, "")).strip()
         if current:
             p = Path(current)
             if p.exists() and p.is_dir():
@@ -423,7 +423,7 @@ def _show_help_modal(self: Any, help_text: str) -> None:
 
 
 def _toggle_setup_mode(self: Any) -> None:
-    current_mode = _stringify_value(cast(object | None, self._cfg.get("mode", "official"))).strip().casefold()
+    current_mode = _stringify_value(self._cfg.get("mode", "official")).strip().casefold()
     self._cfg["mode"] = "draft" if current_mode == "official" else "official"
     self._mark_setup_changed("Updated mode from the Setup view.", reset_candidate_selection=True)
 

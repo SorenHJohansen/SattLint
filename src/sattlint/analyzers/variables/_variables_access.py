@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import difflib
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from sattlint.parser_api import ParameterMapping, ScalarDatatype, Variable
 
@@ -517,9 +517,9 @@ def _extract_field_path(self: VariablesAnalyzer, var_ref: object) -> tuple[str |
     return identifier_key(base), field_path
 
 
-class VariablesAccessMixin:
+class VariablesAccessMixin(Protocol):
     def _canonical_path(
-        self: Any,
+        self: VariablesAnalyzer,
         module_path: list[str],
         variable: Variable,
         field_path: str | None,
@@ -527,7 +527,7 @@ class VariablesAccessMixin:
         return _canonical_path(self, module_path, variable, field_path)
 
     def _record_access(
-        self: Any,
+        self: VariablesAnalyzer,
         kind: AccessKind,
         canonical_path: CanonicalPath,
         context: ScopeContext,
@@ -536,7 +536,7 @@ class VariablesAccessMixin:
         _record_access(self, kind, canonical_path, context, syntactic_ref)
 
     def _mark_ref_access(
-        self: Any,
+        self: VariablesAnalyzer,
         full_ref: str,
         context: ScopeContext,
         path: list[str],
@@ -547,21 +547,21 @@ class VariablesAccessMixin:
         _mark_ref_access(self, full_ref, context, path, kind, is_ui_read=is_ui_read)
 
     def _effect_key_for_variable(
-        self: Any,
+        self: VariablesAnalyzer,
         variable: Variable,
         decl_module_path: list[str],
     ) -> tuple[str, ...]:
         return _effect_key_for_variable(self, variable, decl_module_path)
 
     def _resolve_effect_key(
-        self: Any,
+        self: VariablesAnalyzer,
         full_ref: str,
         context: ScopeContext,
     ) -> tuple[str, ...] | None:
         return _resolve_effect_key(self, full_ref, context)
 
     def _mapping_source_effect_key(
-        self: Any,
+        self: VariablesAnalyzer,
         pm: ParameterMapping,
         *,
         parent_env: dict[str, Variable],
@@ -575,28 +575,28 @@ class VariablesAccessMixin:
         )
 
     def _resolve_local_effect_key(
-        self: Any,
+        self: VariablesAnalyzer,
         full_ref: str,
         context: ScopeContext,
     ) -> tuple[str, ...] | None:
         return _resolve_local_effect_key(self, full_ref, context)
 
     def _resolve_mapped_effect_source_key(
-        self: Any,
+        self: VariablesAnalyzer,
         full_ref: str,
         context: ScopeContext,
     ) -> tuple[str, ...] | None:
         return _resolve_mapped_effect_source_key(self, full_ref, context)
 
     def _record_effect_flow(
-        self: Any,
+        self: VariablesAnalyzer,
         source_key: tuple[str, ...] | None,
         target_key: tuple[str, ...] | None,
     ) -> None:
         _record_effect_flow(self, source_key, target_key)
 
     def _collect_function_input_effect_keys(
-        self: Any,
+        self: VariablesAnalyzer,
         fn_name: str | None,
         args: list[Any],
         context: ScopeContext,
@@ -604,14 +604,14 @@ class VariablesAccessMixin:
         return _collect_function_input_effect_keys(self, fn_name, args, context)
 
     def _collect_expression_effect_sources(
-        self: Any,
+        self: VariablesAnalyzer,
         obj: Any,
         context: ScopeContext,
     ) -> set[tuple[str, ...]]:
         return _collect_expression_effect_sources(self, obj, context)
 
     def _record_assignment_effect_flow(
-        self: Any,
+        self: VariablesAnalyzer,
         target_ref: str,
         expr: Any,
         context: ScopeContext,
@@ -619,33 +619,33 @@ class VariablesAccessMixin:
         _record_assignment_effect_flow(self, target_ref, expr, context)
 
     def _record_function_call_effect_flow(
-        self: Any,
+        self: VariablesAnalyzer,
         fn_name: str | None,
         args: list[Any],
         context: ScopeContext,
     ) -> None:
         _record_function_call_effect_flow(self, fn_name, args, context)
 
-    def _collect_effect_sink_keys(self: Any) -> set[tuple[str, ...]]:
+    def _collect_effect_sink_keys(self: VariablesAnalyzer) -> set[tuple[str, ...]]:
         return _collect_effect_sink_keys(self)
 
-    def _compute_effective_output_keys(self: Any) -> set[tuple[str, ...]]:
+    def _compute_effective_output_keys(self: VariablesAnalyzer) -> set[tuple[str, ...]]:
         return _compute_effective_output_keys(self)
 
-    def _has_output_effect(self: Any, variable: Variable, decl_path: list[str]) -> bool:
+    def _has_output_effect(self: VariablesAnalyzer, variable: Variable, decl_path: list[str]) -> bool:
         return _has_output_effect(self, variable, decl_path)
 
-    def _site_str(self: Any) -> str:
+    def _site_str(self: VariablesAnalyzer) -> str:
         return _site_str(self)
 
-    def _push_site(self: Any, label: str) -> None:
+    def _push_site(self: VariablesAnalyzer, label: str) -> None:
         _push_site(self, label)
 
-    def _pop_site(self: Any) -> None:
+    def _pop_site(self: VariablesAnalyzer) -> None:
         _pop_site(self)
 
     def _strict_datatype_at_field_prefix(
-        self: Any,
+        self: VariablesAnalyzer,
         root_type: ScalarDatatype | str,
         field_prefix: str,
         *,
@@ -667,7 +667,7 @@ class VariablesAccessMixin:
         )
 
     def _iter_leaf_field_paths_strict(
-        self: Any,
+        self: VariablesAnalyzer,
         root_type: ScalarDatatype | str,
         *,
         fn_name: str,
@@ -685,7 +685,7 @@ class VariablesAccessMixin:
         )
 
     def _mark_record_wide_builtin_access(
-        self: Any,
+        self: VariablesAnalyzer,
         syntactic_ref: str,
         *,
         kind: AccessKind,
@@ -704,18 +704,18 @@ class VariablesAccessMixin:
             is_ui_read=is_ui_read,
         )
 
-    def _lookup_global_variable(self: Any, base_name: str | None) -> Variable | None:
+    def _lookup_global_variable(self: VariablesAnalyzer, base_name: str | None) -> Variable | None:
         return _lookup_global_variable(self, base_name)
 
     def _is_from_root_origin(
-        self: Any,
+        self: VariablesAnalyzer,
         origin_file: str | None,
         origin_lib: str | None = None,
     ) -> bool:
         return is_from_root_origin(self, origin_file, origin_lib)
 
     def _extract_field_path(
-        self: Any,
+        self: VariablesAnalyzer,
         var_ref: object,
     ) -> tuple[str | None, str | None]:
         return _extract_field_path(self, var_ref)

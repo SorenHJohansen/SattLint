@@ -417,9 +417,9 @@ def _stringify_list_values(values: object | None) -> tuple[str, ...]:
 def _config_directory_paths(cfg: ConfigDict) -> tuple[Path, ...]:
     other_dirs = cast(list[object], cfg.get("other_lib_dirs", []))
     values = [
-        _stringify_value(cast(object | None, cfg.get("program_dir", ""))),
+        _stringify_value(cfg.get("program_dir", "")),
         *(_stringify_value(value) for value in other_dirs),
-        _stringify_value(cast(object | None, cfg.get("ABB_lib_dir", ""))),
+        _stringify_value(cfg.get("ABB_lib_dir", "")),
     ]
     roots = [Path(text).expanduser() for value in values if (text := value.strip())]
     return ordered_roots(roots)

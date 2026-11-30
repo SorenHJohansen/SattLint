@@ -201,7 +201,7 @@ def _selection_list_highlighted_entry_id(self: Any, selection_list: Any) -> str 
         option = selection_list.get_option_at_index(highlighted_index)
     except _TEXTUAL_OPTION_LIST_ERRORS:
         return None
-    value = _stringify_value(cast(object | None, getattr(option, "value", None))).strip()
+    value = _stringify_value(getattr(option, "value", None)).strip()
     return value or None
 
 
@@ -211,8 +211,7 @@ def _sync_analyze_selection_from_selection_list(self: Any, selection_list: Any) 
         return False
     section_entry_ids = {item.entry_id for item in self._analyzer_items()}
     selected_ids = {
-        _stringify_value(cast(object | None, value)).strip()
-        for value in cast(list[object], getattr(selection_list, "selected", []))
+        _stringify_value(value).strip() for value in cast(list[object], getattr(selection_list, "selected", []))
     }
     selected_ids.discard("")
     self._analyze_selected_entry_ids.difference_update(section_entry_ids)

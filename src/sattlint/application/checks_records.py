@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,16 +34,16 @@ def utc_now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def _run_history_enabled(cfg: ConfigDict) -> bool:
-    run_history = cast(object, cfg.get("run_history"))
+def _run_history_enabled(cfg: Mapping[str, object]) -> bool:
+    run_history = cfg.get("run_history")
     if isinstance(run_history, dict):
         mapping = cast(dict[str, object], run_history)
         return bool(mapping.get("enabled", True))
     return True
 
 
-def _run_history_limit(cfg: ConfigDict) -> int:
-    run_history = cast(object, cfg.get("run_history"))
+def _run_history_limit(cfg: Mapping[str, object]) -> int:
+    run_history = cfg.get("run_history")
     if isinstance(run_history, dict):
         mapping = cast(dict[str, object], run_history)
         limit = mapping.get("limit", DEFAULT_RUN_HISTORY_LIMIT)
@@ -51,8 +52,8 @@ def _run_history_limit(cfg: ConfigDict) -> int:
     return DEFAULT_RUN_HISTORY_LIMIT
 
 
-def _project_tag(cfg: ConfigDict) -> str:
-    targets = cast(object, cfg.get("analyzed_programs_and_libraries", []))
+def _project_tag(cfg: Mapping[str, object]) -> str:
+    targets = cfg.get("analyzed_programs_and_libraries", [])
     if isinstance(targets, list):
         return ", ".join(str(target) for target in cast(list[object], targets) if str(target).strip())
     return ""

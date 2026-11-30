@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from sattlint.parser_api import (
     FrameModule,
@@ -420,9 +420,9 @@ def _index_all_variables(self: VariablesAnalyzer) -> None:
             index.setdefault(identifier_key(variable.name), []).append(variable)
 
 
-class VariablesContractsMixin:
+class VariablesContractsMixin(Protocol):
     def _check_param_mappings_for_single(
-        self: Any,
+        self: VariablesAnalyzer,
         mod: SingleModule,
         child_env: dict[str, Variable],
         parent_env: dict[str, Variable],
@@ -432,7 +432,7 @@ class VariablesContractsMixin:
         _check_param_mappings_for_single(self, mod, child_env, parent_env, parent_context, parent_path)
 
     def _check_param_mappings_for_type_instance(
-        self: Any,
+        self: VariablesAnalyzer,
         inst: ModuleTypeInstance,
         parent_env: dict[str, Variable],
         parent_context: ScopeContext,
@@ -449,7 +449,7 @@ class VariablesContractsMixin:
         )
 
     def _check_param_mapping(
-        self: Any,
+        self: VariablesAnalyzer,
         pm: ParameterMapping,
         tgt_var: Variable | None,
         parent_env: dict[str, Variable],
@@ -468,7 +468,7 @@ class VariablesContractsMixin:
             owner_contract_id=owner_contract_id,
         )
 
-    def _index_all_variables(self: Any) -> None:
+    def _index_all_variables(self: VariablesAnalyzer) -> None:
         _index_all_variables(self)
 
 

@@ -8,6 +8,7 @@ without importing the Change Review package.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
 
@@ -15,14 +16,14 @@ from .paths import config_dir_location, get_change_review_dir_location
 from .types import ConfigDict
 
 
-def _review_output_dir_value(cfg: ConfigDict) -> object:
+def _review_output_dir_value(cfg: Mapping[str, object]) -> object:
     """Read ``review.output_dir`` from configuration data.
 
     Configuration files are untrusted input, so the section may be ``None`` and
     the value may not match the declared type even though the config contract
     says otherwise.
     """
-    section = cast(object, cfg.get("review"))
+    section = cfg.get("review")
     if not isinstance(section, dict):
         return ""
     return cast(dict[str, object], section).get("output_dir", "")

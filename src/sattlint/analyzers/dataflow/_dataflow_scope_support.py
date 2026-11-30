@@ -1,7 +1,8 @@
+# pyright: reportPrivateUsage=false
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from sattlint.parser_api import (
     FrameModule,
@@ -17,6 +18,9 @@ from ...resolution.common import varname_base
 from ...resolution.scope import ScopeContext
 from ...utils.casefolding import identifier_key
 from ._dataflow_common import StateMap
+
+if TYPE_CHECKING:
+    from . import DataflowAnalyzer
 
 
 def _resolve_global_source(
@@ -34,9 +38,10 @@ def _resolve_global_source(
     return variable, field_prefix, decl_path, decl_display_path
 
 
-class DataflowScopeSupportMixin:
+# A Protocol base lets each method annotate ``self`` with the concrete analyzer.
+class DataflowScopeSupportMixin(Protocol):
     def _build_scope_context(
-        self: Any,
+        self: DataflowAnalyzer,
         variables: list[Variable],
         *,
         param_mappings: dict[str, tuple[Variable, str, list[str], list[str]]],
@@ -67,7 +72,7 @@ class DataflowScopeSupportMixin:
         return context
 
     def _child_mapped_source_keys(
-        self: Any,
+        self: DataflowAnalyzer,
         children: Iterable[SingleModule | FrameModule | ModuleTypeInstance],
         context: ScopeContext,
     ) -> set[tuple[str, ...]]:
@@ -91,7 +96,7 @@ class DataflowScopeSupportMixin:
                 keys.add(self._state_key(decl_path, variable.name, field_path))
         return keys
 
-    def _iter_root_typedefs(self: Any) -> list[ModuleTypeDef]:
+    def _iter_root_typedefs(self: DataflowAnalyzer) -> list[ModuleTypeDef]:
         moduletype_defs = cast(list[ModuleTypeDef] | None, getattr(self.bp, "moduletype_defs", None))
         return [
             moduletype
@@ -103,7 +108,7 @@ class DataflowScopeSupportMixin:
         ]
 
     def _build_typedef_seed(
-        self: Any,
+        self: DataflowAnalyzer,
         moduletype: ModuleTypeDef,
         module_path: list[str],
     ) -> tuple[ScopeContext, StateMap]:
@@ -122,7 +127,7 @@ class DataflowScopeSupportMixin:
         return context, self._seed_state({}, module_path, variables)
 
     def _build_frame_context(
-        self: Any,
+        self: DataflowAnalyzer,
         frame: FrameModule,
         parent_context: ScopeContext,
         module_path: list[str],
@@ -143,7 +148,7 @@ class DataflowScopeSupportMixin:
         )
 
     def _build_single_context(
-        self: Any,
+        self: DataflowAnalyzer,
         mod: SingleModule,
         parent_context: ScopeContext,
         module_path: list[str],
@@ -162,7 +167,7 @@ class DataflowScopeSupportMixin:
         )
 
     def _build_typedef_context(
-        self: Any,
+        self: DataflowAnalyzer,
         moduletype: ModuleTypeDef,
         instance: ModuleTypeInstance,
         parent_context: ScopeContext,
@@ -184,7 +189,7 @@ class DataflowScopeSupportMixin:
         )
 
     def _build_parameter_mappings(
-        self: Any,
+        self: DataflowAnalyzer,
         mappings: list[ParameterMapping],
         parent_context: ScopeContext,
     ) -> dict[str, tuple[Variable, str, list[str], list[str]]]:

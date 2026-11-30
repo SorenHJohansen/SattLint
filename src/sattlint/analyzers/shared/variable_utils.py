@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol
 
 from sattlint.parser_api import ParameterMapping, ScalarDatatype, Variable
 
@@ -104,8 +104,8 @@ def mapping_target_name(mapping: ParameterMapping) -> str | None:
     return varname_base(mapping.target)
 
 
-class VariablesConstMixin:
-    def _is_const_candidate(self: Any, variable: Variable) -> bool:
+class VariablesConstMixin(Protocol):
+    def _is_const_candidate(self: VariablesAnalyzer, variable: Variable) -> bool:
         return is_const_candidate(self, variable)
 
 

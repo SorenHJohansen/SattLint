@@ -1,15 +1,19 @@
 # pyright: reportPrivateUsage=false, reportUnusedClass=false
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from ...resolution.scope import ScopeContext
 from ._dataflow_common import ConditionFact, ScalarValue
 from ._dataflow_condition_expr import compare_left, compare_parts, is_compare
 
+if TYPE_CHECKING:
+    from . import DataflowAnalyzer
 
-class _DataflowConditionFactsMixin:
-    def _facts_contradict(self: Any, facts: list[ConditionFact]) -> bool | None:
+
+# A Protocol base lets each method annotate ``self`` with the concrete analyzer.
+class _DataflowConditionFactsMixin(Protocol):
+    def _facts_contradict(self: DataflowAnalyzer, facts: list[ConditionFact]) -> bool | None:
         if not facts:
             return None
 
@@ -41,7 +45,7 @@ class _DataflowConditionFactsMixin:
 
         return None
 
-    def _facts_form_tautology(self: Any, facts: list[ConditionFact]) -> bool | None:
+    def _facts_form_tautology(self: DataflowAnalyzer, facts: list[ConditionFact]) -> bool | None:
         if not facts:
             return None
 
@@ -72,7 +76,7 @@ class _DataflowConditionFactsMixin:
         return None
 
     def _self_compare_truth(
-        self: Any,
+        self: DataflowAnalyzer,
         condition: object,
         context: ScopeContext,
     ) -> bool | None:

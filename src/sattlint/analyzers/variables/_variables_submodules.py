@@ -6,7 +6,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from sattlint.parser_api import (
     FrameModule,
@@ -562,19 +562,19 @@ def _detect_datatype_duplications(self: VariablesAnalyzer) -> None:
         )
 
 
-class VariablesSubmodulesMixin:
-    def _should_walk_submodule_path(self: Any, child_path: list[str]) -> bool:
+class VariablesSubmodulesMixin(Protocol):
+    def _should_walk_submodule_path(self: VariablesAnalyzer, child_path: list[str]) -> bool:
         return _should_walk_submodule_path(self, child_path)
 
     def _display_path_for_child(
-        self: Any,
+        self: VariablesAnalyzer,
         child: SingleModule | FrameModule | ModuleTypeInstance,
         parent_context: ScopeContext,
     ) -> list[str]:
         return _display_path_for_child(self, child, parent_context)
 
     def _walk_submodule_headers(
-        self: Any,
+        self: VariablesAnalyzer,
         child: SingleModule | FrameModule | ModuleTypeInstance,
         inst_context: ScopeContext,
         child_path: list[str],
@@ -582,7 +582,7 @@ class VariablesSubmodulesMixin:
         _walk_submodule_headers(self, child, inst_context, child_path)
 
     def _walk_singlemodule_subtree(
-        self: Any,
+        self: VariablesAnalyzer,
         child: SingleModule,
         parent_context: ScopeContext,
         parent_path: list[str],
@@ -592,7 +592,7 @@ class VariablesSubmodulesMixin:
         _walk_singlemodule_subtree(self, child, parent_context, parent_path, child_path, child_display_path)
 
     def _walk_framemodule_subtree(
-        self: Any,
+        self: VariablesAnalyzer,
         child: FrameModule,
         frame_context: ScopeContext,
         child_path: list[str],
@@ -600,7 +600,7 @@ class VariablesSubmodulesMixin:
         _walk_framemodule_subtree(self, child, frame_context, child_path)
 
     def _walk_moduletype_instance_subtree(
-        self: Any,
+        self: VariablesAnalyzer,
         child: ModuleTypeInstance,
         parent_context: ScopeContext,
         parent_path: list[str],
@@ -619,7 +619,7 @@ class VariablesSubmodulesMixin:
         )
 
     def _walk_submodules(
-        self: Any,
+        self: VariablesAnalyzer,
         children: list[SingleModule | FrameModule | ModuleTypeInstance],
         parent_context: ScopeContext,
         parent_path: list[str],
@@ -627,19 +627,19 @@ class VariablesSubmodulesMixin:
         _walk_submodules(self, children, parent_context, parent_path)
 
     def _propagate_mapping_to_parent(
-        self: Any,
+        self: VariablesAnalyzer,
         request: MappingPropagation,
     ) -> None:
         _propagate_mapping_to_parent(self, request)
 
     def _lookup_env_var_from_varname_dict(
-        self: Any,
+        self: VariablesAnalyzer,
         var_dict_or_other: Any,
         env: dict[str, Variable],
     ) -> Variable | None:
         return _lookup_env_var_from_varname_dict(self, var_dict_or_other, env)
 
-    def _detect_datatype_duplications(self: Any) -> None:
+    def _detect_datatype_duplications(self: VariablesAnalyzer) -> None:
         _detect_datatype_duplications(self)
 
 

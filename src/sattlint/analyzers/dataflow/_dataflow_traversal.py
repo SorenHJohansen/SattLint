@@ -1,7 +1,9 @@
+# pyright: reportPrivateUsage=false
 from __future__ import annotations
 
+from collections.abc import Sequence as SequenceABC
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from sattlint.parser_api import (
     Assignment,
@@ -34,6 +36,9 @@ from ...utils.casefolding import identifier_key
 from ._dataflow_common import PendingWrite, StateMap
 from ._dataflow_scope_support import DataflowScopeSupportMixin
 
+if TYPE_CHECKING:
+    from . import DataflowAnalyzer
+
 
 @dataclass(frozen=True, slots=True)
 class _StepStates:
@@ -48,8 +53,11 @@ class _StepStates:
     after_exit: StateMap
 
 
-class _DataflowTraversalMixin(DataflowScopeSupportMixin):
-    def _walk_root_scope(self: Any) -> None:
+# A Protocol base lets each method annotate ``self`` with the concrete analyzer.
+class _DataflowTraversalMixin(DataflowScopeSupportMixin, Protocol):
+    _final_root_state: StateMap
+
+    def _walk_root_scope(self: DataflowAnalyzer) -> None:
         root_path = [self.bp.header.name]
         root_variables = list(self.bp.localvariables or [])
         root_context = self._build_scope_context(
@@ -70,7 +78,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin):
         )
         self._final_root_state = self._walk_modules(self.bp.submodules or [], root_context, root_path, root_state)
 
-    def run(self: Any) -> list[Any]:
+    def run(self: DataflowAnalyzer) -> list[Any]:
         self._walk_root_scope()
 
         for moduletype in self._iter_root_typedefs():
@@ -85,7 +93,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin):
         return self._issues
 
     def _walk_typedef(
-        self: Any,
+        self: DataflowAnalyzer,
         moduletype: ModuleTypeDef,
         context: ScopeContext,
         module_path: list[str],
@@ -108,7 +116,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin):
             self._active_typedefs.discard(typedef_key)
 
     def _walk_modules(
-        self: Any,
+        self: DataflowAnalyzer,
         children: list[SingleModule | FrameModule | ModuleTypeInstance],
         parent_context: ScopeContext,
         parent_path: list[str],
@@ -156,7 +164,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin):
         return current_state
 
     def _walk_moduletype_instance(
-        self: Any,
+        self: DataflowAnalyzer,
         instance: ModuleTypeInstance,
         parent_context: ScopeContext,
         child_path: list[str],
@@ -187,7 +195,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin):
         return self._walk_typedef(moduletype, typedef_context, child_path, typedef_state)
 
     def _walk_module_code(
-        self: Any,
+        self: DataflowAnalyzer,
         modulecode: ModuleCode | None,
         context: ScopeContext,
         module_path: list[str],
@@ -222,7 +230,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin):
         return current_state
 
     def _invalidate_interaction_writes(
-        self: Any,
+        self: DataflowAnalyzer,
         state: StateMap,
         moduledef: ModuleDef | None,
         context: ScopeContext,
@@ -252,7 +260,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin):
         return next_state
 
     def _walk_sequence(
-        self: Any,
+        self: DataflowAnalyzer,
         sequence: Sequence,
         context: ScopeContext,
         module_path: list[str],
@@ -269,13 +277,13 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin):
         )
 
     def _walk_sequence_nodes(  # noqa: PLR0915
-        self: Any,
+        self: DataflowAnalyzer,
         nodes: list[Any],
         context: ScopeContext,
         module_path: list[str],
         state: StateMap,
         *,
-        sequence_name: str,
+        sequence_name: str | None,
         branch_path: tuple[int, ...],
         pending_guard_state: StateMap | None,
     ) -> StateMap:
@@ -391,7 +399,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin):
         return current_state
 
     def _walk_sequence_step(
-        self: Any,
+        self: DataflowAnalyzer,
         step: SFCStep,
         context: ScopeContext,
         module_path: list[str],
@@ -438,7 +446,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin):
 
         return _StepStates(guard=guard_state, after_exit=current_state)
 
-    def _external_scan_state(self: Any, context: ScopeContext, state: StateMap) -> StateMap:
+    def _external_scan_state(self: DataflowAnalyzer, context: ScopeContext, state: StateMap) -> StateMap:
         # A parameter written by code outside this scope can change between scans, so
         # every non-constant parameter in the scope chain loses its tracked value,
         # along with the sources its submodules map in. They are collected first and
@@ -458,7 +466,9 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin):
             scope = scope.parent_context
         return self._invalidate_symbols(state, external_keys)
 
-    def _active_write_roots(self: Any, statements: list[object], context: ScopeContext) -> set[tuple[str, ...]]:
+    def _active_write_roots(
+        self: DataflowAnalyzer, statements: SequenceABC[object], context: ScopeContext
+    ) -> set[tuple[str, ...]]:
         roots: set[tuple[str, ...]] = set()
         pending: list[object] = list(statements)
         while pending:
@@ -486,8 +496,8 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin):
         return roots
 
     def _analyze_block(
-        self: Any,
-        statements: list[Any],
+        self: DataflowAnalyzer,
+        statements: SequenceABC[Any],
         context: ScopeContext,
         module_path: list[str],
         state: StateMap,
@@ -498,7 +508,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin):
         return current_state
 
     def _analyze_stmt_or_expr(
-        self: Any,
+        self: DataflowAnalyzer,
         obj: object,
         context: ScopeContext,
         module_path: list[str],
@@ -527,7 +537,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin):
         return state
 
     def _analyze_if_statement(
-        self: Any,
+        self: DataflowAnalyzer,
         statement: IfStmt,
         context: ScopeContext,
         module_path: list[str],

@@ -468,6 +468,16 @@ def _load_target_presentation(payload_map: Mapping[str, object]) -> RunModuleRec
     return presentation.module
 
 
+def _is_base_picture(value: object) -> bool:
+    """Whether a loaded target is a real base picture rather than a stand-in.
+
+    A loader, or a caller-supplied test double, may hand over an
+    attribute-compatible stand-in, and a module-tree snapshot needs the real
+    node.
+    """
+    return isinstance(value, BasePicture)
+
+
 def execute_target(
     target_name: str,
     project_bp: BasePicture,
@@ -490,7 +500,7 @@ def execute_target(
     is_library = execution.target_is_library_fn(execution.cfg, project_bp, graph)
     module_tree = (
         snapshot_module_tree(project_bp, graph, target_name)
-        if execution.build_module_tree and isinstance(cast(object, project_bp), BasePicture)
+        if execution.build_module_tree and _is_base_picture(project_bp)
         else None
     )
     analysis_bp = scoped_analysis_basepicture(

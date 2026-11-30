@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from math import isfinite
@@ -234,13 +235,13 @@ def _none_value_errors(value: object, *, key_path: str) -> list[ConfigValidation
     return errors
 
 
-def _top_level_type_errors(cfg: ConfigDict | ConfigOverrideDict) -> list[ConfigValidationError]:
+def _top_level_type_errors(cfg: Mapping[str, object]) -> list[ConfigValidationError]:
     """Reject values whose type contradicts the documented config contract."""
     errors: list[ConfigValidationError] = []
     string_keys = ("mode", "program_dir", "ABB_lib_dir", "icf_dir")
     string_list_keys = ("analyzed_programs_and_libraries", "other_lib_dirs")
 
-    debug: object = cast(object, cfg.get("debug"))
+    debug = cfg.get("debug")
     if debug is not None and not isinstance(debug, bool):
         errors.append(
             ConfigValidationError(

@@ -11,11 +11,7 @@ def _prompt_setup_value(self: Any, field_key: str, *, label: str, is_list: bool 
         return
 
     current_value = self._cfg.get(field_key)
-    default_text = (
-        "\n".join(_stringify_list_values(current_value))
-        if is_list
-        else _stringify_value(cast(object | None, current_value))
-    )
+    default_text = "\n".join(_stringify_list_values(current_value)) if is_list else _stringify_value(current_value)
     message = (
         f"Enter one folder per line for {label}. Leave blank to clear the list."
         if is_list

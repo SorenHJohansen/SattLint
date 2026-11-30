@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from sattlint.parser_api import Variable, VarRef
 
@@ -204,9 +204,9 @@ def _has_out_of_origin_consumer(self: VariablesAnalyzer, variable: Variable) -> 
     return variable_ids is not None and id(variable) in variable_ids
 
 
-class VariablesStatusMixin:
+class VariablesStatusMixin(Protocol):
     def _bind_procedure_status(
-        self: Any,
+        self: VariablesAnalyzer,
         full_ref: str,
         *,
         call_name: str,
@@ -216,7 +216,7 @@ class VariablesStatusMixin:
         _bind_procedure_status(self, full_ref, call_name=call_name, parameter=parameter, context=context)
 
     def _bind_ignorable_output(
-        self: Any,
+        self: VariablesAnalyzer,
         full_ref: str,
         *,
         context: ScopeContext,
@@ -224,7 +224,7 @@ class VariablesStatusMixin:
         _bind_ignorable_output(self, full_ref, context=context)
 
     def _record_procedure_status_bindings(
-        self: Any,
+        self: VariablesAnalyzer,
         fn_name: str,
         args: list[Any],
         context: ScopeContext,
@@ -232,30 +232,30 @@ class VariablesStatusMixin:
         _record_procedure_status_bindings(self, fn_name, args, context)
 
     def _record_ignorable_output_bindings(
-        self: Any,
+        self: VariablesAnalyzer,
         fn_name: str,
         args: list[Any],
         context: ScopeContext,
     ) -> None:
         _record_ignorable_output_bindings(self, fn_name, args, context)
 
-    def _propagate_procedure_status_bindings(self: Any) -> None:
+    def _propagate_procedure_status_bindings(self: VariablesAnalyzer) -> None:
         _propagate_procedure_status_bindings(self)
 
     def _procedure_status_issue(
-        self: Any,
+        self: VariablesAnalyzer,
         variable: Variable,
         usage: VariableUsage,
     ) -> tuple[str, str | None] | None:
         return _procedure_status_issue(self, variable, usage)
 
-    def _has_procedure_status_binding(self: Any, variable: Variable) -> bool:
+    def _has_procedure_status_binding(self: VariablesAnalyzer, variable: Variable) -> bool:
         return _has_procedure_status_binding(self, variable)
 
-    def _has_ignorable_output_binding(self: Any, variable: Variable) -> bool:
+    def _has_ignorable_output_binding(self: VariablesAnalyzer, variable: Variable) -> bool:
         return _has_ignorable_output_binding(self, variable)
 
-    def _has_out_of_origin_consumer(self: Any, variable: Variable) -> bool:
+    def _has_out_of_origin_consumer(self: VariablesAnalyzer, variable: Variable) -> bool:
         return _has_out_of_origin_consumer(self, variable)
 
 

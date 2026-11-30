@@ -304,8 +304,8 @@ def infer_project_mode(directory: Path) -> ModeInference:
     )
 
 
-def _configured_targets(cfg: ConfigDict) -> tuple[str, ...]:
-    raw = cast(object, cfg.get("analyzed_programs_and_libraries"))
+def _configured_targets(cfg: Mapping[str, object]) -> tuple[str, ...]:
+    raw = cfg.get("analyzed_programs_and_libraries")
     if not isinstance(raw, (list, tuple)):
         return ()
     items = cast(Sequence[object], raw)

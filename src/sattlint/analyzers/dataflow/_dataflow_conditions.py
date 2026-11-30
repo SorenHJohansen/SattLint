@@ -1,7 +1,7 @@
 # pyright: reportPrivateUsage=false
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from sattlint.parser_api import BinOp, FloatLiteral, FuncCall, IntLiteral
 
@@ -34,10 +34,14 @@ from ._dataflow_condition_expr import (
 )
 from ._dataflow_condition_facts import _DataflowConditionFactsMixin
 
+if TYPE_CHECKING:
+    from . import DataflowAnalyzer
 
-class _DataflowConditionMixin(_DataflowConditionFactsMixin):
+
+# A Protocol base lets each method annotate ``self`` with the concrete analyzer.
+class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
     def _report_condition(
-        self: Any,
+        self: DataflowAnalyzer,
         condition: Any,
         context: ScopeContext,
         module_path: list[str],
@@ -67,7 +71,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin):
         return result
 
     def _evaluate_condition(
-        self: Any,
+        self: DataflowAnalyzer,
         condition: Any,
         context: ScopeContext,
         module_path: list[str],
@@ -95,7 +99,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin):
         return None
 
     def _logical_shortcut_truth(
-        self: Any,
+        self: DataflowAnalyzer,
         condition: object,
         context: ScopeContext,
     ) -> bool | None:
@@ -117,7 +121,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin):
         return None
 
     def _condition_fact(
-        self: Any,
+        self: DataflowAnalyzer,
         expr: object,
         context: ScopeContext,
     ) -> ConditionFact | None:
@@ -142,7 +146,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin):
         return None
 
     def _negate_condition_fact(
-        self: Any,
+        self: DataflowAnalyzer,
         fact: ConditionFact | None,
     ) -> ConditionFact | None:
         if fact is None:
@@ -161,7 +165,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin):
         return None
 
     def _comparison_fact(
-        self: Any,
+        self: DataflowAnalyzer,
         left_expr: Any,
         operator: str,
         right_expr: Any,
@@ -185,7 +189,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin):
         return None
 
     def _fact_from_ref_and_literal(
-        self: Any,
+        self: DataflowAnalyzer,
         resolved: ResolvedRef,
         operator: str,
         literal: ScalarValue | object,
@@ -203,7 +207,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin):
         return None
 
     def _evaluate_expression(  # noqa: PLR0915
-        self: Any,
+        self: DataflowAnalyzer,
         expr: object,
         context: ScopeContext,
         module_path: list[str],
@@ -327,7 +331,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin):
         return UNKNOWN
 
     def _assume(
-        self: Any,
+        self: DataflowAnalyzer,
         condition: object,
         truth: bool,
         state: StateMap,
@@ -367,7 +371,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin):
         return next_state
 
     def _assume_compare(
-        self: Any,
+        self: DataflowAnalyzer,
         left_expr: Any,
         pair: tuple[str, object],
         truth: bool,
@@ -403,7 +407,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin):
         return None
 
     def _coalesce_values(
-        self: Any,
+        self: DataflowAnalyzer,
         values: list[ScalarValue | object],
     ) -> ScalarValue | object:
         known = [value for value in values if value is not UNKNOWN]

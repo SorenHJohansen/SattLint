@@ -186,11 +186,24 @@ def _reject_duplicate_identities(entries: Sequence[BaselineEntry]) -> None:
 
 
 def _validate_entry(entry: BaselineEntry) -> None:
-    """Reject an entry that cannot be written to a baseline document."""
-    identity = cast(object, entry.identity)
-    severity = cast(object, entry.severity)
-    line = cast(object, entry.line)
-    file = cast(object, entry.file)
+    """Reject an entry that cannot be written to a baseline document.
+
+    A caller can construct the dataclass directly, so the fields are read
+    through an untyped view and checked rather than trusted.
+    """
+    fields: Mapping[str, object] = {
+        "identity": entry.identity,
+        "severity": entry.severity,
+        "line": entry.line,
+        "file": entry.file,
+        "rule_id": entry.rule_id,
+        "symbol": entry.symbol,
+        "context": entry.context,
+    }
+    identity = fields["identity"]
+    severity = fields["severity"]
+    line = fields["line"]
+    file = fields["file"]
     if not isinstance(identity, str) or not identity:
         raise ValueError("'identity' must be a non-empty string")
     if not isinstance(severity, str) or severity not in SEVERITIES:
@@ -201,11 +214,8 @@ def _validate_entry(entry: BaselineEntry) -> None:
         raise ValueError("'file' must be a string or null")
     if isinstance(file, str) and _is_absolute_path_text(file):
         raise ValueError("'file' must be relative to the project root")
-    for name, value in (
-        ("rule_id", cast(object, entry.rule_id)),
-        ("symbol", cast(object, entry.symbol)),
-        ("context", cast(object, entry.context)),
-    ):
+    for name in ("rule_id", "symbol", "context"):
+        value = fields[name]
         if value is not None and not isinstance(value, str):
             raise ValueError(f"{name!r} must be a string or null")
 

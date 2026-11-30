@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from sattlint.parser_api import (
     FrameModule,
@@ -96,7 +96,7 @@ def _iter_access_graph_by_path_items(
 def _build_root_variable_access_summaries(
     self: VariablesAnalyzer,
 ) -> dict[str, _RootVariableAccessSummary]:
-    state: Any = self
+    state = self
     cache_token = (id(self.access_graph), len(getattr(self.access_graph, "events", ())))
     cached_token = cast(tuple[int, int] | None, getattr(state, "_root_variable_access_summary_cache_token", None))
     cached_summaries = cast(
@@ -854,38 +854,38 @@ def _collect_issues_from_module(
     )
 
 
-class VariablesIssueCollectionMixin:
+class VariablesIssueCollectionMixin(Protocol):
     def _add_field_usage_asymmetry_issues(
-        self: Any,
+        self: VariablesAnalyzer,
         variables: list[_DatatypeFieldVariable] | None = None,
     ) -> None:
         _add_field_usage_asymmetry_issues(self, variables)
 
-    def _build_root_variable_access_summaries(self: Any) -> dict[str, _RootVariableAccessSummary]:
+    def _build_root_variable_access_summaries(self: VariablesAnalyzer) -> dict[str, _RootVariableAccessSummary]:
         return _build_root_variable_access_summaries(self)
 
     def iter_variables_for_datatype_field_analysis(
-        self: Any,
+        self: VariablesAnalyzer,
     ) -> list[_DatatypeFieldVariable]:
         return iter_variables_for_datatype_field_analysis(self)
 
     def _add_unused_datatype_field_issues(
-        self: Any,
+        self: VariablesAnalyzer,
         variables: list[_DatatypeFieldVariable] | None = None,
     ) -> None:
         _add_unused_datatype_field_issues(self, variables)
 
-    def _add_hidden_global_coupling_issues(self: Any) -> None:
+    def _add_hidden_global_coupling_issues(self: VariablesAnalyzer) -> None:
         _add_hidden_global_coupling_issues(self)
 
-    def _add_high_fan_in_out_issues(self: Any) -> None:
+    def _add_high_fan_in_out_issues(self: VariablesAnalyzer) -> None:
         _add_high_fan_in_out_issues(self)
 
-    def _add_global_scope_minimization_issues(self: Any) -> None:
+    def _add_global_scope_minimization_issues(self: VariablesAnalyzer) -> None:
         _add_global_scope_minimization_issues(self)
 
     def _add_magic_number_issue(
-        self: Any,
+        self: VariablesAnalyzer,
         path: list[str],
         value: int | float,
         span: SourceSpan | None,
@@ -893,7 +893,7 @@ class VariablesIssueCollectionMixin:
         _add_magic_number_issue(self, path, value, span)
 
     def _collect_issues_from_module(
-        self: Any,
+        self: VariablesAnalyzer,
         mod: SingleModule | FrameModule | ModuleTypeInstance,
         path: list[str],
         current_library: str | None = None,

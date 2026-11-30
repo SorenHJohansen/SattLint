@@ -1,16 +1,21 @@
+# pyright: reportPrivateUsage=false
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from ...resolution.scope import ScopeContext
 from ...utils.casefolding import identifier_key
 from ..shared._dedupe import remember_once
 from ._dataflow_common import PendingWrite, ResolvedRef, ScalarValue, StateMap
 
+if TYPE_CHECKING:
+    from . import DataflowAnalyzer
 
-class DataflowIssueReportingMixin:
+
+# A Protocol base lets each method annotate ``self`` with the concrete analyzer.
+class DataflowIssueReportingMixin(Protocol):
     def _report_conflicting_constants(
-        self: Any,
+        self: DataflowAnalyzer,
         resolved: ResolvedRef,
         value: ScalarValue,
         previous_value: ScalarValue,
@@ -36,7 +41,7 @@ class DataflowIssueReportingMixin:
         )
 
     def _report_dead_overwrite(
-        self: Any,
+        self: DataflowAnalyzer,
         pending: PendingWrite,
         resolved: ResolvedRef,
         module_path: list[str],
@@ -62,7 +67,7 @@ class DataflowIssueReportingMixin:
         )
 
     def _report_scan_cycle_stale_read(
-        self: Any,
+        self: DataflowAnalyzer,
         resolved: ResolvedRef,
         module_path: list[str],
     ) -> None:
@@ -85,7 +90,7 @@ class DataflowIssueReportingMixin:
         )
 
     def _report_scan_cycle_implicit_new(
-        self: Any,
+        self: DataflowAnalyzer,
         resolved: ResolvedRef,
         module_path: list[str],
     ) -> None:
@@ -108,7 +113,7 @@ class DataflowIssueReportingMixin:
         )
 
     def _report_expression_temporal_hazards(
-        self: Any,
+        self: DataflowAnalyzer,
         expr: Any,
         context: ScopeContext,
         module_path: list[str],

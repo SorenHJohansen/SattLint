@@ -300,8 +300,8 @@ class EffectFlowTracker:
         if array_spec is not None:
             if len(args) <= max(array_spec.array_index, array_spec.element_index):
                 return
-            array_ref = _var_ref_text(cast(object, args[array_spec.array_index]))
-            element_ref = _var_ref_text(cast(object, args[array_spec.element_index]))
+            array_ref = _var_ref_text(args[array_spec.array_index])
+            element_ref = _var_ref_text(args[array_spec.element_index])
             if array_ref is None or element_ref is None:
                 return
             if array_spec.effect_source == "element":
@@ -316,8 +316,8 @@ class EffectFlowTracker:
         if fn_key in _COPY_BUILTINS:
             if len(args) < 2:
                 return
-            source_ref = _var_ref_text(cast(object, args[0]))
-            target_ref = _var_ref_text(cast(object, args[1]))
+            source_ref = _var_ref_text(args[0])
+            target_ref = _var_ref_text(args[1])
             if source_ref is None or target_ref is None:
                 return
             source_key = self.resolve_effect_key(source_ref, context)
@@ -328,8 +328,8 @@ class EffectFlowTracker:
         if fn_key == _INIT_VARIABLE:
             if len(args) < 2:
                 return
-            source_ref = _var_ref_text(cast(object, args[1]))
-            target_ref = _var_ref_text(cast(object, args[0]))
+            source_ref = _var_ref_text(args[1])
+            target_ref = _var_ref_text(args[0])
             if source_ref is None or target_ref is None:
                 return
             source_key = self.resolve_effect_key(source_ref, context)
@@ -350,7 +350,7 @@ class EffectFlowTracker:
                 input_keys.update(self.collect_expression_effect_sources(arg, context))
 
             if parameter is not None and parameter.is_output:
-                arg_ref = _var_ref_text(cast(object, arg))
+                arg_ref = _var_ref_text(arg)
                 key = self.resolve_effect_key(arg_ref, context) if arg_ref is not None else None
                 if key is not None:
                     output_keys.add(key)

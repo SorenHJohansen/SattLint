@@ -55,8 +55,8 @@
   },
   "src/sattlint/analyzers/comment_code.py": {
     "any": 1,
-    "cast": 3,
-    "object": 3,
+    "cast": 2,
+    "object": 2,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/cyclomatic_complexity.py": {
@@ -84,43 +84,43 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/dataflow/_dataflow_condition_facts.py": {
-    "any": 3,
+    "any": 0,
     "cast": 4,
     "object": 1,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/dataflow/_dataflow_conditions.py": {
-    "any": 16,
+    "any": 5,
     "cast": 3,
     "object": 10,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/dataflow/_dataflow_issue_reporting.py": {
-    "any": 6,
+    "any": 1,
     "cast": 0,
     "object": 0,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/dataflow/_dataflow_non_state_sites.py": {
-    "any": 17,
-    "cast": 1,
+    "any": 1,
+    "cast": 0,
     "object": 9,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/dataflow/_dataflow_scope_support.py": {
-    "any": 8,
+    "any": 0,
     "cast": 3,
     "object": 0,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/dataflow/_dataflow_state.py": {
-    "any": 18,
+    "any": 0,
     "cast": 2,
     "object": 3,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/dataflow/_dataflow_traversal.py": {
-    "any": 19,
+    "any": 4,
     "cast": 0,
     "object": 3,
     "type_ignore": 0
@@ -247,8 +247,8 @@
   },
   "src/sattlint/analyzers/sfc/_sfc_guard_logic.py": {
     "any": 0,
-    "cast": 6,
-    "object": 26,
+    "cast": 3,
+    "object": 23,
     "type_ignore": 4
   },
   "src/sattlint/analyzers/shared/_dependency_usage_facts.py": {
@@ -265,8 +265,8 @@
   },
   "src/sattlint/analyzers/shared/ast_node_helpers.py": {
     "any": 0,
-    "cast": 2,
-    "object": 9,
+    "cast": 1,
+    "object": 8,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/shared/dependency_write_sites.py": {
@@ -297,12 +297,6 @@
     "any": 0,
     "cast": 2,
     "object": 1,
-    "type_ignore": 0
-  },
-  "src/sattlint/analyzers/shared/variable_utils.py": {
-    "any": 1,
-    "cast": 0,
-    "object": 0,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/string_contexts.py": {
@@ -342,13 +336,13 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variable_issue_collection.py": {
-    "any": 10,
+    "any": 0,
     "cast": 4,
     "object": 1,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variable_traversal.py": {
-    "any": 34,
+    "any": 17,
     "cast": 0,
     "object": 1,
     "type_ignore": 0
@@ -366,7 +360,7 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variables_access.py": {
-    "any": 33,
+    "any": 8,
     "cast": 0,
     "object": 2,
     "type_ignore": 0
@@ -378,15 +372,15 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variables_contracts.py": {
-    "any": 4,
+    "any": 0,
     "cast": 2,
     "object": 3,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variables_effect_flow.py": {
     "any": 6,
-    "cast": 8,
-    "object": 9,
+    "cast": 1,
+    "object": 2,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variables_effect_sources.py": {
@@ -396,7 +390,7 @@
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variables_execution.py": {
-    "any": 15,
+    "any": 2,
     "cast": 9,
     "object": 11,
     "type_ignore": 0
@@ -419,28 +413,16 @@
     "object": 1,
     "type_ignore": 0
   },
-  "src/sattlint/analyzers/variables/_variables_shadowing.py": {
-    "any": 6,
-    "cast": 1,
-    "object": 0,
-    "type_ignore": 0
-  },
   "src/sattlint/analyzers/variables/_variables_status.py": {
-    "any": 13,
+    "any": 4,
     "cast": 0,
     "object": 0,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variables_submodules.py": {
-    "any": 12,
+    "any": 2,
     "cast": 4,
     "object": 3,
-    "type_ignore": 0
-  },
-  "src/sattlint/analyzers/variables/_variables_unsafe_defaults.py": {
-    "any": 3,
-    "cast": 1,
-    "object": 0,
     "type_ignore": 0
   },
   "src/sattlint/application/analyze.py": {
@@ -469,13 +451,13 @@
   },
   "src/sattlint/application/checks_execution.py": {
     "any": 2,
-    "cast": 11,
+    "cast": 10,
     "object": 14,
     "type_ignore": 0
   },
   "src/sattlint/application/checks_records.py": {
     "any": 0,
-    "cast": 6,
+    "cast": 3,
     "object": 6,
     "type_ignore": 0
   },
@@ -607,13 +589,13 @@
   },
   "src/sattlint/config/io.py": {
     "any": 1,
-    "cast": 23,
+    "cast": 21,
     "object": 7,
     "type_ignore": 0
   },
   "src/sattlint/config/review_paths.py": {
     "any": 0,
-    "cast": 2,
+    "cast": 1,
     "object": 3,
     "type_ignore": 0
   },
@@ -631,8 +613,8 @@
   },
   "src/sattlint/config/validation.py": {
     "any": 1,
-    "cast": 11,
-    "object": 15,
+    "cast": 10,
+    "object": 14,
     "type_ignore": 0
   },
   "src/sattlint/console.py": {
@@ -781,7 +763,7 @@
   },
   "src/sattlint/project/targets.py": {
     "any": 0,
-    "cast": 2,
+    "cast": 1,
     "object": 2,
     "type_ignore": 0
   },
@@ -835,8 +817,8 @@
   },
   "src/sattlint/runs/baseline.py": {
     "any": 0,
-    "cast": 13,
-    "object": 23,
+    "cast": 6,
+    "object": 17,
     "type_ignore": 0
   },
   "src/sattlint/runs/io.py": {
@@ -859,8 +841,8 @@
   },
   "src/sattlint/ui/_app_textual_analyze.py": {
     "any": 53,
-    "cast": 4,
-    "object": 5,
+    "cast": 2,
+    "object": 3,
     "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_app.py": {
@@ -883,8 +865,8 @@
   },
   "src/sattlint/ui/_app_textual_settings.py": {
     "any": 19,
-    "cast": 13,
-    "object": 27,
+    "cast": 8,
+    "object": 22,
     "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_setup.py": {
@@ -895,26 +877,26 @@
   },
   "src/sattlint/ui/_app_textual_setup_actions.py": {
     "any": 3,
-    "cast": 3,
-    "object": 3,
+    "cast": 2,
+    "object": 2,
     "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_setup_display.py": {
     "any": 10,
-    "cast": 2,
-    "object": 8,
+    "cast": 1,
+    "object": 7,
     "type_ignore": 1
   },
   "src/sattlint/ui/_app_textual_setup_targets.py": {
     "any": 26,
-    "cast": 9,
-    "object": 12,
+    "cast": 2,
+    "object": 5,
     "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_shared.py": {
     "any": 32,
-    "cast": 4,
-    "object": 14,
+    "cast": 2,
+    "object": 12,
     "type_ignore": 21
   },
   "src/sattlint/ui/_app_textual_widgets.py": {

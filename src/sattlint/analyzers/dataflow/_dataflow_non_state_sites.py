@@ -20,17 +20,18 @@ warning is about sites that run independently. They describe the same site pair
 from different angles, so do not read the pair as two separate defects.
 """
 
+# pyright: reportPrivateUsage=false
+
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable
 from collections.abc import Sequence as SequenceABC
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any
 
 from sattlint.parser_api import (
     Assignment,
-    BasePicture,
     FrameModule,
     FuncCall,
     FuncCallStmt,
@@ -63,6 +64,9 @@ from ..shared.dependency_moduletype_usage import (
 )
 from ..shared.guard_constraints import GuardConstraint, extract_guard_constraints, guard_sets_are_exclusive
 from ..shared.instance_paths import typedefs_to_walk_from_root
+
+if TYPE_CHECKING:
+    from . import DataflowAnalyzer
 
 _READ = "read"
 _WRITE = "write"
@@ -249,11 +253,11 @@ def _conflicting_write_sites(
     return _ordered_site_keys(participating)
 
 
-def collect_non_state_multi_site_issues(self: Any) -> None:
+def collect_non_state_multi_site_issues(self: DataflowAnalyzer) -> None:
     """Append ``dataflow.non_state_multi_site`` issues for write conflicts."""
     accesses: list[_SiteAccess] = []
     _walk_root_scope(self, accesses)
-    for moduletype in typedefs_to_walk_from_root(_typed_bp(self), self._iter_root_typedefs()):
+    for moduletype in typedefs_to_walk_from_root(self.bp, self._iter_root_typedefs()):
         _walk_typedef(self, moduletype, accesses)
 
     for group in _group_site_accesses(accesses):
@@ -303,12 +307,8 @@ def _format_site_summary(site_key: _SiteKey, kinds: set[str]) -> str:
     return f"{location} [{site_label}] ({'/'.join(sorted(kinds))})"
 
 
-def _typed_bp(self: Any) -> BasePicture:
-    return cast(BasePicture, self.bp)
-
-
-def _walk_root_scope(self: Any, accesses: list[_SiteAccess]) -> None:
-    bp = _typed_bp(self)
+def _walk_root_scope(self: DataflowAnalyzer, accesses: list[_SiteAccess]) -> None:
+    bp = self.bp
     root_path = [bp.header.name]
     root_variables = list(bp.localvariables or [])
     context = self._build_scope_context(
@@ -322,8 +322,8 @@ def _walk_root_scope(self: Any, accesses: list[_SiteAccess]) -> None:
     _walk_modules(self, bp.submodules or [], context, root_path, accesses)
 
 
-def _walk_typedef(self: Any, moduletype: ModuleTypeDef, accesses: list[_SiteAccess]) -> None:
-    bp = _typed_bp(self)
+def _walk_typedef(self: DataflowAnalyzer, moduletype: ModuleTypeDef, accesses: list[_SiteAccess]) -> None:
+    bp = self.bp
     path = [bp.header.name, f"TypeDef:{moduletype.name}"]
     typedef_key = identifier_key(moduletype.name)
     self._active_typedefs.add(typedef_key)
@@ -336,7 +336,7 @@ def _walk_typedef(self: Any, moduletype: ModuleTypeDef, accesses: list[_SiteAcce
 
 
 def _walk_modules(
-    self: Any,
+    self: DataflowAnalyzer,
     children: list[SingleModule | FrameModule | ModuleTypeInstance],
     parent_context: ScopeContext,
     parent_path: list[str],
@@ -358,7 +358,7 @@ def _walk_modules(
 
 
 def _walk_moduletype_instance(
-    self: Any,
+    self: DataflowAnalyzer,
     instance: ModuleTypeInstance,
     parent_context: ScopeContext,
     child_path: list[str],
@@ -366,7 +366,7 @@ def _walk_moduletype_instance(
 ) -> None:
     try:
         moduletype = resolve_moduletype_def_strict(
-            _typed_bp(self),
+            self.bp,
             instance.moduletype_name,
             current_library=parent_context.current_library,
             unavailable_libraries=getattr(self, "_unavailable_libraries", None) or set(),
@@ -392,7 +392,7 @@ def _walk_moduletype_instance(
 
 
 def _record_dependency_mapping_accesses(
-    self: Any,
+    self: DataflowAnalyzer,
     instance: ModuleTypeInstance,
     moduletype: ModuleTypeDef,
     parent_context: ScopeContext,
@@ -408,7 +408,7 @@ def _record_dependency_mapping_accesses(
     site could not be bounded stays an unconditional ``INSTANCE`` site.
     """
     usage = dependency_parameter_usage(
-        _typed_bp(self),
+        self.bp,
         moduletype,
         cache=self._dependency_usage_cache,
         shared_artifacts=self._shared_artifacts,
@@ -444,7 +444,7 @@ def _record_dependency_mapping_accesses(
 
 
 def _walk_module_code(
-    self: Any,
+    self: DataflowAnalyzer,
     modulecode: ModuleCode | None,
     context: ScopeContext,
     module_path: list[str],
@@ -463,7 +463,7 @@ def _walk_module_code(
 
 
 def _walk_sequence(
-    self: Any,
+    self: DataflowAnalyzer,
     sequence: Sequence,
     context: ScopeContext,
     module_path: list[str],
@@ -474,7 +474,7 @@ def _walk_sequence(
 
 
 def _walk_sequence_nodes(
-    self: Any,
+    self: DataflowAnalyzer,
     nodes: SequenceABC[object],
     context: ScopeContext,
     module_path: list[str],
@@ -525,7 +525,7 @@ def _walk_sequence_nodes(
 
 
 def _walk_step(
-    self: Any,
+    self: DataflowAnalyzer,
     step: SFCStep,
     context: ScopeContext,
     module_path: list[str],
@@ -582,7 +582,7 @@ def _transition_loop_step_name(nodes: SequenceABC[object], index: int) -> str | 
 
 
 def _record_statement(
-    self: Any,
+    self: DataflowAnalyzer,
     statement: object,
     context: ScopeContext,
     module_path: list[str],
@@ -683,7 +683,7 @@ def _record_statement(
 
 
 def _condition_guard_facts(
-    self: Any,
+    self: DataflowAnalyzer,
     condition: object,
     context: ScopeContext,
     *,
@@ -699,7 +699,7 @@ def _condition_guard_facts(
 
 
 def _record_call_arguments(
-    self: Any,
+    self: DataflowAnalyzer,
     function_name: str | None,
     args: list[Any],
     context: ScopeContext,
@@ -738,7 +738,7 @@ def _record_call_arguments(
 
 
 def _record_expression(
-    self: Any,
+    self: DataflowAnalyzer,
     node: object,
     context: ScopeContext,
     module_path: list[str],
@@ -777,7 +777,7 @@ def _record_expression(
 
 
 def _record_ref(
-    self: Any,
+    self: DataflowAnalyzer,
     ref: object,
     kind: str,
     context: ScopeContext,

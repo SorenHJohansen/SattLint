@@ -794,21 +794,21 @@ CACHE_MODEL_VERSION = 2
 #: version 2 added the diagnostic-free probe for callers that test prefixes.
 CACHE_FOUNDATION_VERSION = 2
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
-    "comment-code": "2026-11-29-unit-ast-resolution",
-    "cyclomatic-complexity": "2026-11-30-scope-rewrite",
-    "sfc": "2026-11-30-scope-rewrite",
-    "variables": "2026-11-30-scope-rewrite",
-    "datatype-fields": "2026-11-30-scope-rewrite",
-    "moduletype-usage": "2026-11-30-scope-rewrite",
-    "module-layout": "2026-11-30-scope-rewrite",
+    "comment-code": "2026-11-30-typing-mixins",
+    "cyclomatic-complexity": "2026-11-30-typing-mixins",
+    "sfc": "2026-11-30-typing-mixins",
+    "variables": "2026-11-30-typing-mixins",
+    "datatype-fields": "2026-11-30-typing-mixins",
+    "moduletype-usage": "2026-11-30-typing-mixins",
+    "module-layout": "2026-11-30-typing-mixins",
     "picture-display-paths": "2026-11-29-finding-spans",
     "icf": "2026-11-30-icf-scope-and-path-cache",
-    "dataflow": "2026-11-30-scope-rewrite",
-    "same-cycle": "2026-11-30-scope-rewrite",
-    "alarm-integrity": "2026-11-30-scope-rewrite",
+    "dataflow": "2026-11-30-typing-mixins",
+    "same-cycle": "2026-11-30-typing-mixins",
+    "alarm-integrity": "2026-11-30-typing-mixins",
     "library-contracts": "2026-11-29-finding-spans",
-    "string-capacity": "2026-11-30-scope-rewrite",
-    "string-style": "2026-11-30-scope-rewrite",
+    "string-capacity": "2026-11-30-typing-mixins",
+    "string-style": "2026-11-30-typing-mixins",
 }
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol
