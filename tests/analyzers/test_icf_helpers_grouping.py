@@ -75,6 +75,7 @@ def test_icf_helper_remaining_resolution_branches(monkeypatch: pytest.MonkeyPatc
         _bp: BasePicture,
         path: str,
         moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
+        **_kwargs: object,
     ) -> ResolvedModulePath:
         del moduletype_index
         path_calls[path] = path_calls.get(path, 0) + 1
@@ -124,6 +125,7 @@ def test_icf_helper_final_path_branches(monkeypatch: pytest.MonkeyPatch):
         _bp: BasePicture,
         path: str,
         moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
+        **_kwargs: object,
     ) -> SimpleNamespace:
         del moduletype_index
         if path == "Program.Unit":
@@ -139,6 +141,7 @@ def test_icf_helper_final_path_branches(monkeypatch: pytest.MonkeyPatch):
         _bp: BasePicture,
         path: str,
         moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
+        **_kwargs: object,
     ) -> SimpleNamespace:
         del moduletype_index
         path_calls[path] = path_calls.get(path, 0) + 1

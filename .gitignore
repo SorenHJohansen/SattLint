@@ -27,6 +27,9 @@
 *.icf
 *.cfg
 
+# The ICF analyzer corpus keeps its channel configuration in the repository.
+!tests/fixtures/corpus/semantic/analyzer/icf/channels/*.icf
+
 # Windows NTFS Zone.Identifier markers (browser/download ADS) — never commit
 *:Zone.Identifier
 

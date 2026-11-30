@@ -1,0 +1,48 @@
+; ICF corpus fixture.
+; In-scope lines reference IcfProgram, the configured target. Their paths end
+; in variables and record fields declared by MiddleLib and InnerLib, so the
+; paths resolve only when the whole library chain was parsed with the program.
+; ExternalProgram is out of scope and must never be loaded.
+
+[Unit Unit10]
+[Journal JournalA]
+[Group JournalData_DCStoMES]
+OPR_ID=F::IcfProgram:Unit10.Inner.T.OPR_ID
+CR_ID=F::IcfProgram:Unit10.Inner.T.CR_ID
+CYCLE=F::IcfProgram:Unit10.Inner.T.CYCLE
+SEQ=F::IcfProgram:Unit10.Inner.T.SEQ
+TRY=F::IcfProgram:Unit10.Inner.T.TRY
+TIME=F::IcfProgram:Unit10.Inner.T.TIME
+
+[Unit Unit20]
+[Journal JournalA]
+[Group JournalData_DCStoMES]
+OPR_ID=F::IcfProgram:Unit20.Inner.T.OPR_ID
+CR_ID=F::IcfProgram:Unit20.Inner.T.CR_ID
+CYCLE=F::IcfProgram:Unit20.Inner.T.CYCLE
+SEQ=F::IcfProgram:Unit20.Inner.T.SEQ
+TRY=F::IcfProgram:Unit20.Inner.T.TRY
+TIME=F::IcfProgram:Unit20.Inner.T.TIME
+
+[Unit Unit30]
+[Journal JournalA]
+Simple=F::IcfProgram:Unit30.Inner.Output
+MISSING=F::IcfProgram:Unit30.Inner.T.NotAField
+
+[Unit Unit10]
+[Group Plain]
+OUTPUT=A::IcfProgram:Unit10.Inner.Output
+
+[Unit Unit20]
+[Group Plain]
+OUTPUT=A::IcfProgram:Unit20.Inner.Output
+
+[Unit ExternalUnit]
+[Journal JournalB]
+[Group JournalData_DCStoMES]
+OPR_ID=F::ExternalProgram:ExternalUnit.T.OPR_ID
+
+[Unit WrongTag]
+[Journal JournalC]
+[Group JournalData_MEStoDCS]
+RESULT_CODE=F::ExternalProgram:ExternalUnit.T.RESULT_CODE

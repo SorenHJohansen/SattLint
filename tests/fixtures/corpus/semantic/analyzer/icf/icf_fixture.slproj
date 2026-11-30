@@ -1,0 +1,15 @@
+slproj_version = 2
+analyzed_programs_and_libraries = ["IcfProgram", "MiddleLib", "InnerLib"]
+analyzers = ["icf"]
+mode = "draft"
+program_dir = "programs"
+ABB_lib_dir = ""
+icf_dir = "channels"
+other_lib_dirs = ["libraries"]
+
+[string_capacities]
+identstring = 15
+tagstring = 30
+string = 40
+linestring = 80
+maxstring = 140

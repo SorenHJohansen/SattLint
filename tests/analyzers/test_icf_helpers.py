@@ -186,6 +186,7 @@ def test_icf_helper_resolve_unit_type_and_signature_diff(monkeypatch: pytest.Mon
         _bp: BasePicture,
         path: str,
         moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
+        **_kwargs: object,
     ) -> ResolvedModulePath:
         del moduletype_index
         if path == "Unit221A":
@@ -284,6 +285,7 @@ def test_icf_helper_find_variable_and_path_description_edges(monkeypatch: pytest
         _bp: BasePicture,
         path: str,
         moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
+        **_kwargs: object,
     ) -> ResolvedModulePath:
         del moduletype_index
         path_calls[path] = path_calls.get(path, 0) + 1
@@ -322,6 +324,7 @@ def test_icf_helper_find_variable_and_path_description_edges(monkeypatch: pytest
         _bp: BasePicture,
         path: str,
         moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
+        **_kwargs: object,
     ) -> ResolvedModulePath:
         del moduletype_index
         if path == "Program":
@@ -496,6 +499,7 @@ def test_icf_helper_additional_summary_and_parse_branches(tmp_path: Path, monkey
         _base_picture: BasePicture,
         _path: str,
         moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
+        **_kwargs: object,
     ) -> ResolvedModulePath:
         del moduletype_index
         raise ValueError("missing")
@@ -594,6 +598,7 @@ def test_icf_helper_additional_path_and_field_validation_branches(monkeypatch: p
         _bp: BasePicture,
         path: str,
         moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
+        **_kwargs: object,
     ) -> ResolvedModulePath:
         del moduletype_index
         if path == "Program.Unit":

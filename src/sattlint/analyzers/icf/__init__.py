@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from sattlint.parser_api import (
@@ -153,6 +153,8 @@ def _resolve_unit_type_label(
     unit_name: str,
     entries: list[ICFEntry],
     moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
+    *,
+    path_cache: ModulePathCache | None = None,
 ) -> tuple[str, str]:
     family = _unit_family(unit_name)
     fallback = (f"family:{identifier_key(family)}", f"family {family}")
@@ -166,10 +168,13 @@ def _resolve_unit_type_label(
             if not identifier_equal(segment, unit_name):
                 continue
             try:
-                resolved = resolve_module_by_strict_path(
+                resolved = _resolve_module_path(
                     base_picture,
                     ".".join(path_segments[: index + 1]),
-                    moduletype_index=moduletype_index,
+                    moduletype_index,
+                    None,
+                    path_cache=path_cache,
+                    detailed=False,
                 )
             except ValueError:
                 continue
@@ -186,6 +191,16 @@ def _resolve_unit_type_label(
 _DRIFT_PREVIEW_LIMIT = 3
 type _SignatureEntry = tuple[str, str, str, str, str]
 type _Signature = tuple[_SignatureEntry, ...]
+
+#: One module-path resolution attempt, keyed by folded path and detail level.
+#: The error is kept so a repeated probe of the same missing prefix is free.
+type ModulePathCacheEntry = tuple[ResolvedModulePath | None, ValueError | None]
+type ModulePathCache = dict[tuple[str, bool], ModulePathCacheEntry]
+
+
+def new_module_path_cache() -> ModulePathCache:
+    """An empty per-program module-path cache."""
+    return {}
 
 
 def _drift_entry(entry: _SignatureEntry) -> ICFDriftEntry:
@@ -319,16 +334,42 @@ def _resolve_module_path(
     module_path: str,
     moduletype_index: dict[str, list[ModuleTypeDef]] | None,
     resolution_cache: ModuleTypeResolutionCache | None,
+    *,
+    path_cache: ModulePathCache | None = None,
+    detailed: bool = True,
 ) -> ResolvedModulePath:
-    """Resolve a path, sharing the module-type lookup cache when one is supplied."""
-    if resolution_cache is None:
-        return resolve_module_by_strict_path(base_picture, module_path, moduletype_index=moduletype_index)
-    return resolve_module_by_strict_path(
-        base_picture,
-        module_path,
-        moduletype_index=moduletype_index,
-        resolution_cache=resolution_cache,
-    )
+    """Resolve a path, sharing the module-type and path caches when supplied.
+
+    ``path_cache`` memoizes both successes and failures. The detail level is
+    part of the key, so a quiet probe never answers a reporting lookup with a
+    short message.
+    """
+    cache_key = (identifier_key(module_path), detailed)
+    if path_cache is not None:
+        cached = path_cache.get(cache_key)
+        if cached is not None:
+            cached_path, cached_error = cached
+            if cached_error is not None:
+                raise cached_error
+            if cached_path is not None:
+                return cached_path
+
+    try:
+        resolved = resolve_module_by_strict_path(
+            base_picture,
+            module_path,
+            moduletype_index=moduletype_index,
+            resolution_cache=resolution_cache,
+            detailed=detailed,
+        )
+    except ValueError as exc:
+        if path_cache is not None:
+            path_cache[cache_key] = (None, exc)
+        raise
+
+    if path_cache is not None:
+        path_cache[cache_key] = (resolved, None)
+    return resolved
 
 
 def _resolve_icf_path(
@@ -336,16 +377,27 @@ def _resolve_icf_path(
     path: str,
     moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
     resolution_cache: ModuleTypeResolutionCache | None = None,
+    *,
+    path_cache: ModulePathCache | None = None,
 ) -> tuple[ResolvedModulePath | None, Variable | None, list[str]]:
     segments = [s for s in path.split(".") if s]
     if not segments:
         return None, None, []
 
-    for i in range(len(segments), 0, -1):
+    # The whole path can never be the module prefix: the last segment is a
+    # variable. Start one below it instead of resolving and discarding it.
+    for i in range(len(segments) - 1, 0, -1):
         module_path = ".".join(segments[:i])
         resolved: ResolvedModulePath | None
         try:
-            resolved = _resolve_module_path(base_picture, module_path, moduletype_index, resolution_cache)
+            resolved = _resolve_module_path(
+                base_picture,
+                module_path,
+                moduletype_index,
+                resolution_cache,
+                path_cache=path_cache,
+                detailed=False,
+            )
         except ValueError:
             resolved = None
 
@@ -382,6 +434,8 @@ def _describe_unresolved_icf_path(
     path: str,
     moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
     resolution_cache: ModuleTypeResolutionCache | None = None,
+    *,
+    path_cache: ModulePathCache | None = None,
 ) -> str:
     path_segments = _split_path(path)
     if not path_segments:
@@ -390,7 +444,14 @@ def _describe_unresolved_icf_path(
     for prefix_length in range(len(path_segments), 0, -1):
         module_prefix = ".".join(path_segments[:prefix_length])
         try:
-            resolved = _resolve_module_path(base_picture, module_prefix, moduletype_index, resolution_cache)
+            resolved = _resolve_module_path(
+                base_picture,
+                module_prefix,
+                moduletype_index,
+                resolution_cache,
+                path_cache=path_cache,
+                detailed=True,
+            )
         except ValueError:
             continue
 
@@ -414,6 +475,8 @@ def _describe_unresolved_icf_path(
                     ".".join(path_segments[: prefix_length + 1]),
                     moduletype_index,
                     resolution_cache,
+                    path_cache=path_cache,
+                    detailed=True,
                 )
             except ValueError as exc:
                 return f"{marked_path}; {exc}"
@@ -432,6 +495,8 @@ def _describe_unresolved_icf_path(
                 ".".join(path_segments[:prefix_length]),
                 moduletype_index,
                 resolution_cache,
+                path_cache=path_cache,
+                detailed=True,
             )
         except ValueError as exc:
             return f"{_mark_path_segment(path_segments, prefix_length - 1)}; {exc}"
@@ -623,6 +688,8 @@ def _validate_unit_structure(
     base_picture: BasePicture,
     entries: list[ICFEntry],
     moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
+    *,
+    path_cache: ModulePathCache | None = None,
 ) -> list[ICFValidationIssue]:
     issues: list[ICFValidationIssue] = []
     unit_entries: dict[str, list[ICFEntry]] = {}
@@ -637,6 +704,7 @@ def _validate_unit_structure(
             unit_name,
             unit_specific_entries,
             moduletype_index=moduletype_index,
+            path_cache=path_cache,
         )
         typed_units.setdefault(type_key, _UnitTypeBucket(label=type_label, units=[])).units.append(unit_name)
 
@@ -691,10 +759,16 @@ def _validate_unit_structure(
 
 
 __all__ = [
+    "ModulePathCache",
+    "ModulePathCacheEntry",
+    "new_module_path_cache",
     "parse_icf_file",
     "resolve_leaf_datatype",
     "resolve_record_datatype",
     "validate_icf_entries_against_program",
+    "validate_icf_entries_without_program",
+    "validate_icf_file_context",
+    "validate_icf_program_entries",
 ]
 
 
@@ -703,15 +777,56 @@ def _unavailable_dependency_detail(libraries: AbstractSet[str]) -> str:
     return f"could not validate because these libraries are unavailable: {names}"
 
 
-def validate_icf_entries_against_program(  # noqa: PLR0915
+def validate_icf_file_context(entries: list[ICFEntry]) -> list[ICFValidationIssue]:
+    """File-local checks that never need the SattLine AST.
+
+    A value prefix disagreement and an incomplete journal identity group are
+    facts about the file itself, so they cover in-scope and out-of-scope lines
+    alike. They are evaluated once per file, not once per referenced program.
+    """
+    issues = _validate_journal_identity_groups(entries)
+    prefix_consistency_issue = _validate_value_prefix_consistency(entries)
+    if prefix_consistency_issue is not None:
+        issues.append(prefix_consistency_issue)
+    return issues
+
+
+def validate_icf_entries_without_program(entries: list[ICFEntry]) -> list[ICFValidationIssue]:
+    """Checks that hold for entries whose referenced program is out of scope.
+
+    The unit and group tags live in the ICF line, so they are checked without
+    loading anything. Path resolution, datatype validation, and unit structure
+    need the program's AST and are deliberately absent.
+    """
+    issues: list[ICFValidationIssue] = []
+    for entry in entries:
+        if _is_placeholder_icf_value(entry.value):
+            continue
+        _program, path = _extract_icf_sattline_ref(entry.value)
+        if path is None:
+            continue
+        issues.extend(_validate_entry_context(entry, path))
+    return issues
+
+
+def validate_icf_program_entries(  # noqa: PLR0915
     base_picture: BasePicture,
     entries: list[ICFEntry],
     expected_program: str,
     debug: bool = False,
     moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
     unavailable_libraries: AbstractSet[str] | None = None,
+    *,
+    path_cache: ModulePathCache | None = None,
+    type_graph: TypeGraph | None = None,
 ) -> ICFValidationReport:
-    type_graph = TypeGraph.from_basepicture(base_picture)
+    """Validate one program's entries, excluding file-local checks.
+
+    ``path_cache`` and ``type_graph`` let a caller reuse work across the files
+    that reference the same program. The file-local checks are added by
+    :func:`validate_icf_entries_against_program`.
+    """
+    graph = TypeGraph.from_basepicture(base_picture) if type_graph is None else type_graph
     resolution_cache: ModuleTypeResolutionCache = {}
     issues: list[ICFValidationIssue] = []
     resolved_entries: list[ICFResolvedEntry] = []
@@ -762,6 +877,7 @@ def validate_icf_entries_against_program(  # noqa: PLR0915
             path,
             moduletype_index=moduletype_index,
             resolution_cache=resolution_cache,
+            path_cache=path_cache,
         )
         if resolved is None or var is None:
             if unavailable_libraries:
@@ -783,12 +899,13 @@ def validate_icf_entries_against_program(  # noqa: PLR0915
                         path,
                         moduletype_index=moduletype_index,
                         resolution_cache=resolution_cache,
+                        path_cache=path_cache,
                     ),
                 )
             )
             continue
 
-        ok, detail = _validate_field_path(type_graph, var, field_segments, library=resolved.current_library)
+        ok, detail = _validate_field_path(graph, var, field_segments, library=resolved.current_library)
         if not ok:
             issues.append(
                 ICFValidationIssue(
@@ -800,7 +917,7 @@ def validate_icf_entries_against_program(  # noqa: PLR0915
             continue
 
         leaf_datatype = resolve_leaf_datatype(
-            type_graph,
+            graph,
             var,
             field_segments,
             library=resolved.current_library,
@@ -826,7 +943,7 @@ def validate_icf_entries_against_program(  # noqa: PLR0915
             continue
 
         resolved_leaf_name = _resolve_canonical_leaf_name(
-            type_graph,
+            graph,
             var,
             field_segments,
             library=resolved.current_library,
@@ -846,7 +963,7 @@ def validate_icf_entries_against_program(  # noqa: PLR0915
 
         key_case_issue = _validate_entry_reference_case(
             entry,
-            type_graph=type_graph,
+            type_graph=graph,
             root_var=var,
             variable_name=var.name,
             field_segments=field_segments,
@@ -858,11 +975,14 @@ def validate_icf_entries_against_program(  # noqa: PLR0915
 
         valid += 1
 
-    issues.extend(_validate_journal_identity_groups(entries))
-    issues.extend(_validate_unit_structure(base_picture, entries, moduletype_index=moduletype_index))
-    prefix_consistency_issue = _validate_value_prefix_consistency(entries)
-    if prefix_consistency_issue is not None:
-        issues.append(prefix_consistency_issue)
+    issues.extend(
+        _validate_unit_structure(
+            base_picture,
+            entries,
+            moduletype_index=moduletype_index,
+            path_cache=path_cache,
+        )
+    )
 
     return ICFValidationReport(
         icf_file=entries[0].file_path if entries else Path(""),
@@ -875,3 +995,36 @@ def validate_icf_entries_against_program(  # noqa: PLR0915
         resolved_entries=resolved_entries,
         skipped_details=skipped_details,
     )
+
+
+def validate_icf_entries_against_program(
+    base_picture: BasePicture,
+    entries: list[ICFEntry],
+    expected_program: str,
+    debug: bool = False,
+    moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
+    unavailable_libraries: AbstractSet[str] | None = None,
+    *,
+    path_cache: ModulePathCache | None = None,
+    type_graph: TypeGraph | None = None,
+) -> ICFValidationReport:
+    """Validate one program's entries and add the file-local checks.
+
+    This is the single-call seam for callers that own a whole program group or
+    a whole file. The analyzer uses :func:`validate_icf_program_entries` so the
+    file-local checks can run once over every entry in a file.
+    """
+    report = validate_icf_program_entries(
+        base_picture,
+        entries,
+        expected_program,
+        debug,
+        moduletype_index,
+        unavailable_libraries,
+        path_cache=path_cache,
+        type_graph=type_graph,
+    )
+    context_issues = validate_icf_file_context(entries)
+    if context_issues:
+        report = replace(report, issues=[*report.issues, *context_issues])
+    return report

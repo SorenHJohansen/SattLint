@@ -290,8 +290,21 @@ The analyzer reports:
 - a referenced program that could not be loaded.
 
 A file name is configuration, not program identity. A channel configuration can
-reference several programs and share its name with none of them. Each referenced
-program is loaded once per analysis session and reused when possible.
+reference several programs and share its name with none of them. The program a
+line belongs to comes from its value, never from the file name.
+
+Only programs listed in `analyzed_programs_and_libraries` are in scope. A line
+that references any other program is never loaded and never produces a path,
+field, or structure finding. The checks that read only the ICF line still run
+for it: unit tag, group tag, journal identity completeness, and value prefix
+consistency. This keeps a configuration file that mentions programs outside the
+current project from forcing those programs to be parsed.
+
+An in-scope program is loaded once per analysis session and reused when
+possible. Loading uses the parser's dependency closure, so a module type a
+program instances from a library, and any library that library depends on, is
+parsed with it. The ICF paths resolve across that whole chain, and a path fails
+only when a hop is missing.
 
 This analyzer runs once per run, not once per target.
 

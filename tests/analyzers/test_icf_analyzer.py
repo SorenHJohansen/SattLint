@@ -24,9 +24,16 @@ from sattlint.models.project_graph import ProjectGraph
 from sattlint.reporting.icf_report import ICFEntry, ICFValidationIssue, ICFValidationReport
 from sattlint.utils.casefolding import identifier_key
 
+_DEFAULT_TARGETS = ["ProgramA", "ProgramB", "ProgramC", "AlphaUnitA", "AlphaUnitB", "Program", "Missing"]
+
 
 def _config(**overrides: object) -> ConfigDict:
-    return cast(ConfigDict, {"icf_dir": "icf", **overrides})
+    config: dict[str, object] = {
+        "icf_dir": "icf",
+        "analyzed_programs_and_libraries": list(_DEFAULT_TARGETS),
+    }
+    config.update(overrides)
+    return cast(ConfigDict, config)
 
 
 def _entry(line: int = 3, value: str = "Program:Module.Var") -> ICFEntry:
@@ -121,13 +128,14 @@ def _patch_validation(
         debug: bool = False,
         moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
         unavailable_libraries: object = None,
+        **_kwargs: object,
     ) -> ICFValidationReport:
         del debug, moduletype_index, unavailable_libraries
         if seen is not None:
             seen.append((expected_program, [entry.value for entry in entries]))
         return report
 
-    monkeypatch.setattr(analyzer_module, "validate_icf_entries_against_program", _validate)
+    monkeypatch.setattr(analyzer_module, "validate_icf_program_entries", _validate)
 
 
 @pytest.mark.parametrize(
@@ -635,12 +643,13 @@ def test_loaded_graph_moduletypes_reach_validation(monkeypatch: pytest.MonkeyPat
         debug: bool = False,
         moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
         unavailable_libraries: object = None,
+        **_kwargs: object,
     ) -> ICFValidationReport:
         del expected_program, debug, unavailable_libraries
         seen_indexes.append(moduletype_index)
         return _report()
 
-    monkeypatch.setattr(analyzer_module, "validate_icf_entries_against_program", _validate)
+    monkeypatch.setattr(analyzer_module, "validate_icf_program_entries", _validate)
 
     analyzer_module.analyze_icf_configuration(
         None,
@@ -742,12 +751,13 @@ def test_batch_loader_carries_unavailable_libraries(monkeypatch: pytest.MonkeyPa
         debug: bool = False,
         moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
         unavailable_libraries: frozenset[str] | None = None,
+        **_kwargs: object,
     ) -> ICFValidationReport:
         del expected_program, debug, moduletype_index
         captured.append(frozenset(unavailable_libraries or ()))
         return _report()
 
-    monkeypatch.setattr(analyzer_module, "validate_icf_entries_against_program", _validate)
+    monkeypatch.setattr(analyzer_module, "validate_icf_program_entries", _validate)
 
     def _batch_loader(cfg: ConfigDict, program_names: Sequence[str]) -> tuple[dict[str, BasePicture], ProjectGraph]:
         del cfg

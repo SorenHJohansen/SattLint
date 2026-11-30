@@ -21,7 +21,7 @@ objects.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
@@ -30,12 +30,20 @@ from sattlint.parser_api import BasePicture, ModuleTypeDef, ProjectLoadError
 from ...config.analysis import icf_byte_limit, icf_file_limit, icf_project_byte_limit
 from ...config.types import ConfigDict
 from ...models.project_graph import ProjectGraph, merge_project_basepicture, program_identity
-from ...project.support import configured_icf_files
+from ...project.support import configured_icf_files, get_analyzed_targets
 from ...reporting.icf_report import ICFEntry, ICFValidationIssue
 from ...resolution.moduletype_index import build_moduletype_index
+from ...resolution.type_graph import TypeGraph
 from ...utils.casefolding import identifier_equal, identifier_key
 from ..framework import AnalysisContext, Issue, ProgramAstBatchLoader, ProgramAstLoader, SimpleReport
-from . import parse_icf_file, validate_icf_entries_against_program
+from . import (
+    ModulePathCache,
+    new_module_path_cache,
+    parse_icf_file,
+    validate_icf_entries_without_program,
+    validate_icf_file_context,
+    validate_icf_program_entries,
+)
 from ._icf_file_io import IcfFileTooLargeError, extract_icf_sattline_ref, is_placeholder_icf_value
 
 _REASON_TO_KIND: dict[str, str] = {
@@ -98,23 +106,58 @@ def _moduletype_index_for(graph: ProjectGraph) -> dict[str, list[ModuleTypeDef]]
     )
 
 
-@dataclass(frozen=True)
+@dataclass
 class _LoadedProgram:
-    """One referenced program, loaded once per analysis session."""
+    """One referenced program, loaded once per analysis session.
+
+    ``type_graph`` and ``module_path_cache`` are filled lazily and reused by
+    every file that references the program, so the record index is built once
+    and a repeated module path is resolved once.
+    """
 
     base_picture: BasePicture
     moduletype_index: dict[str, list[ModuleTypeDef]] | None
     unavailable_libraries: frozenset[str] = frozenset()
+    type_graph: TypeGraph | None = None
+    module_path_cache: ModulePathCache = field(default_factory=new_module_path_cache)
 
 
-def _entries_by_program(entries: list[ICFEntry]) -> dict[str, list[ICFEntry]]:
-    """Group parsed entries by the program each one references.
+@dataclass(frozen=True)
+class _ParsedIcfFile:
+    """One parsed ICF file split by whether its programs are in scope."""
+
+    path: Path
+    entries: list[ICFEntry]
+    in_scope: dict[str, list[ICFEntry]]
+    out_of_scope: dict[str, list[ICFEntry]]
+
+    @property
+    def label(self) -> str:
+        """The program a file-level issue is attributed to."""
+        if self.in_scope:
+            return next(iter(self.in_scope))
+        if self.out_of_scope:
+            return next(iter(self.out_of_scope))
+        return self.path.stem
+
+
+def _in_scope_program_keys(config: ConfigDict) -> frozenset[str]:
+    """The folded names of the units configured as analysis targets."""
+    return frozenset(identifier_key(name) for name in get_analyzed_targets(config))
+
+
+def _partition_icf_entries(
+    entries: list[ICFEntry],
+    in_scope: frozenset[str],
+) -> tuple[dict[str, list[ICFEntry]], dict[str, list[ICFEntry]]]:
+    """Group parsed entries by referenced program and by scope.
 
     The program a file validates against comes from the entry values, never
     from the file name. Entries with no parseable ``Program:Path`` reference
     validate nothing, so they belong to no group and produce no finding.
     """
     grouped: dict[str, list[ICFEntry]] = {}
+    out_of_scope: dict[str, list[ICFEntry]] = {}
     display_names: dict[str, str] = {}
     for entry in entries:
         if is_placeholder_icf_value(entry.value):
@@ -124,8 +167,12 @@ def _entries_by_program(entries: list[ICFEntry]) -> dict[str, list[ICFEntry]]:
             continue
         key = identifier_key(program)
         display_names.setdefault(key, program)
-        grouped.setdefault(key, []).append(entry)
-    return {display_names[key]: program_entries for key, program_entries in grouped.items()}
+        target = grouped if key in in_scope else out_of_scope
+        target.setdefault(key, []).append(entry)
+    return (
+        {display_names[key]: program_entries for key, program_entries in grouped.items()},
+        {display_names[key]: program_entries for key, program_entries in out_of_scope.items()},
+    )
 
 
 def _load_referenced_program(
@@ -199,31 +246,43 @@ def _validate_icf_program(
             )
         ]
 
-    report = validate_icf_entries_against_program(
+    if loaded.type_graph is None:
+        loaded.type_graph = TypeGraph.from_basepicture(loaded.base_picture)
+
+    report = validate_icf_program_entries(
         loaded.base_picture,
         entries,
         expected_program=program_name,
         debug=debug,
         moduletype_index=loaded.moduletype_index,
         unavailable_libraries=loaded.unavailable_libraries,
+        path_cache=loaded.module_path_cache,
+        type_graph=loaded.type_graph,
     )
-    return [
-        Issue(
-            kind=_kind_for_reason(issue.reason),
-            message=_issue_message(issue),
-            module_path=[program_name],
-            data=_issue_data(issue, program_name),
-        )
-        for issue in report.issues
-    ]
+    return [_issue_for_program(issue, program_name) for issue in report.issues]
 
 
-def _referenced_program_names(file_entries: list[tuple[Path, list[ICFEntry]]]) -> list[str]:
-    """Every program the configured files reference, in first-seen order."""
+def _issue_for_program(issue: ICFValidationIssue, program_name: str) -> Issue:
+    return Issue(
+        kind=_kind_for_reason(issue.reason),
+        message=_issue_message(issue),
+        module_path=[program_name],
+        data=_issue_data(issue, program_name),
+    )
+
+
+def _issue_label(issue: ICFValidationIssue, fallback: str) -> str:
+    """The program an entry names, so a file-level issue lands on its own line."""
+    program, _path = extract_icf_sattline_ref(issue.entry.value)
+    return program or fallback
+
+
+def _referenced_program_names(file_entries: list[_ParsedIcfFile]) -> list[str]:
+    """Every in-scope program the configured files reference, in first-seen order."""
     seen: set[str] = set()
     names: list[str] = []
-    for _icf_file, entries in file_entries:
-        for program_name in _entries_by_program(entries):
+    for parsed in file_entries:
+        for program_name in parsed.in_scope:
             key = identifier_key(program_name)
             if key in seen:
                 continue
@@ -341,6 +400,11 @@ def analyze_icf_configuration(
     dependency closure once per program; the analyzer layer never imports the
     project package. The analyzer is delivered as a once-per-session whole-run
     check.
+
+    Only programs listed in ``analyzed_programs_and_libraries`` are loaded and
+    resolved. A line that references any other program is out of scope: it is
+    never loaded, but its unit tag, group tag, journal wiring, and value prefix
+    are still checked because those do not need the program's AST.
     """
     if config is None:
         return SimpleReport(name="ICF configuration", issues=[])
@@ -388,7 +452,8 @@ def analyze_icf_configuration(
         issues.append(_icf_total_issue(directory, total_bytes=total_bytes, file_count=len(candidates), limit=budget))
         return SimpleReport(name="ICF configuration", issues=issues)
 
-    file_entries: list[tuple[Path, list[ICFEntry]]] = []
+    in_scope_keys = _in_scope_program_keys(config)
+    parsed_files: list[_ParsedIcfFile] = []
     for icf_file in candidates:
         try:
             entries = parse_icf_file(icf_file, max_bytes=limit)
@@ -396,30 +461,37 @@ def analyze_icf_configuration(
             # A file that grew after the stat pass keeps the per-file behavior.
             issues.append(_oversized_file_issue(icf_file, exc))
             continue
-        file_entries.append((icf_file, entries))
+        in_scope, out_of_scope = _partition_icf_entries(entries, in_scope_keys)
+        parsed_files.append(_ParsedIcfFile(icf_file, entries, in_scope, out_of_scope))
 
-    if not file_entries:
+    if not parsed_files:
         return SimpleReport(name="ICF configuration", issues=issues)
 
-    if program_ast_loader is None and program_ast_batch_loader is None:
+    referenced_programs = _referenced_program_names(parsed_files)
+    if referenced_programs and program_ast_loader is None and program_ast_batch_loader is None:
         raise RuntimeError("ICF analysis needs a program loader to load the programs an .icf file references.")
 
     program_cache: dict[str, _LoadedProgram] = {}
     _preload_referenced_programs(
-        _referenced_program_names(file_entries),
+        referenced_programs,
         config,
         base_picture=base_picture,
         program_ast_batch_loader=program_ast_batch_loader,
         program_cache=program_cache,
     )
 
-    for icf_file, entries in file_entries:
-        if not entries:
-            continue
-        for program_name, program_entries in _entries_by_program(entries).items():
+    for parsed in parsed_files:
+        # An out-of-scope program is never loaded, but the tag checks in its
+        # lines do not need an AST, so they still run.
+        for program_name, program_entries in parsed.out_of_scope.items():
+            issues.extend(
+                _issue_for_program(issue, program_name)
+                for issue in validate_icf_entries_without_program(program_entries)
+            )
+        for program_name, program_entries in parsed.in_scope.items():
             issues.extend(
                 _validate_icf_program(
-                    icf_file,
+                    parsed.path,
                     program_name,
                     program_entries,
                     config,
@@ -429,6 +501,12 @@ def analyze_icf_configuration(
                     program_cache=program_cache,
                 )
             )
+        # Journal completeness and value-prefix consistency describe the file,
+        # so they are evaluated once over every line, in scope or not.
+        issues.extend(
+            _issue_for_program(issue, _issue_label(issue, parsed.label))
+            for issue in validate_icf_file_context(parsed.entries)
+        )
     return SimpleReport(name="ICF configuration", issues=issues)
 
 

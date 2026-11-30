@@ -73,8 +73,8 @@ PINS: dict[str, tuple[str, str]] = {
         "dec83c977369620e26be8ba407be3088e910ea902d6b832f4f9a1752763ba67c",
     ),
     "icf": (
-        "2026-11-29-finding-spans",
-        "205c9ad763dfa38c7ecec23dab5825143a0de4ba040ad3b01fb74109a96eacfa",
+        "2026-11-30-icf-scope-and-path-cache",
+        "3c705b402880234a64f97dc78f1ec970d97eecaf710b9186c50102214d9b7ddb",
     ),
     "library-contracts": (
         "2026-11-29-finding-spans",

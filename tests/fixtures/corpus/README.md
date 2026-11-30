@@ -60,7 +60,12 @@ Execution:
 - `tests/corpus/test_analyzer_family_files.py` runs one real `.s` fixture per
   file-driven analyzer family, plus a shared clean control, and pins the exact
   family findings. The `icf` family is configuration-driven and is recorded as
-  such instead of being given an `.s` fixture.
+  such instead of being given an `.s` fixture. Its own project fixture lives in
+  `semantic/analyzer/icf/`: a program, two libraries that declare the module
+  types and record the ICF paths resolve through, and a channel file with
+  in-scope and out-of-scope lines. `tests/analyzers/test_icf_corpus.py` loads
+  that fixture through the production loader and pins the dependency chain and
+  the findings.
 - `tests/corpus/test_manifest_schema.py` validates every manifest under
   `manifests/`: it parses (rejecting duplicate JSON keys), declares the
   required fields, names an existing target, resolves every analyzer key it

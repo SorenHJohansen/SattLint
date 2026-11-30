@@ -790,8 +790,9 @@ CACHE_MODEL_VERSION = 2
 #: findings without changing the shape of a cached record, so it needs its own
 #: version rather than a model bump. Bump this when the modules under
 #: ``sattlint/resolution`` change behavior; ``tests/cache/test_resolution_cache_versions.py``
-#: pins their digest and fails until this is bumped. Version 1 introduced it.
-CACHE_FOUNDATION_VERSION = 1
+#: pins their digest and fails until this is bumped. Version 1 introduced it;
+#: version 2 added the diagnostic-free probe for callers that test prefixes.
+CACHE_FOUNDATION_VERSION = 2
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "comment-code": "2026-11-29-unit-ast-resolution",
     "cyclomatic-complexity": "2026-11-30-scope-rewrite",
@@ -801,7 +802,7 @@ _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "moduletype-usage": "2026-11-30-scope-rewrite",
     "module-layout": "2026-11-30-scope-rewrite",
     "picture-display-paths": "2026-11-29-finding-spans",
-    "icf": "2026-11-29-finding-spans",
+    "icf": "2026-11-30-icf-scope-and-path-cache",
     "dataflow": "2026-11-30-scope-rewrite",
     "same-cycle": "2026-11-30-scope-rewrite",
     "alarm-integrity": "2026-11-30-scope-rewrite",

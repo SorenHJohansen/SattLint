@@ -211,6 +211,8 @@ def resolve_module_by_strict_path(  # noqa: PLR0915
     module_path: str,
     moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
     resolution_cache: ModuleTypeResolutionCache | None = None,
+    *,
+    detailed: bool = True,
 ) -> ResolvedModulePath:
     """Resolve a strict dotted module path relative to the BasePicture.
 
@@ -222,6 +224,10 @@ def resolve_module_by_strict_path(  # noqa: PLR0915
     ModuleTypeInstance nodes have no `submodules`; if the path continues past a
     ModuleTypeInstance, subsequent segments are resolved within its referenced
     ModuleTypeDef's `submodules`.
+
+    ``detailed`` controls only the missing-segment message. Callers that probe
+    many candidate prefixes for an expected failure pass ``False`` so the probe
+    does not pay for close-match search and candidate labelling.
     """
     raw = (module_path or "").strip()
     if not raw:
@@ -295,6 +301,9 @@ def resolve_module_by_strict_path(  # noqa: PLR0915
         ]
 
         if not matches:
+            if not detailed:
+                raise ValueError(f"Unknown module path segment {wanted!r} under {'.'.join(resolved_path)!r}.")
+
             names = [module.header.name for module in candidates]
             close = difflib.get_close_matches(wanted, names, n=5, cutoff=0.6)
 
