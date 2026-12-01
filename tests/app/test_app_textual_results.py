@@ -3,10 +3,11 @@ import os
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from rich.style import Style
+from textual.widgets import ListView
 
 from sattlint.application.findings import AnalysisFinding
 from sattlint.runs import (
@@ -468,11 +469,18 @@ def _settings_app(cfg: object) -> SimpleNamespace:
     return app_instance
 
 
+def _settings_host(app_instance: SimpleNamespace) -> settings_module._SettingsHost:
+    """The duck-typed settings double, as the host protocol the helpers take."""
+    return cast(settings_module._SettingsHost, app_instance)
+
+
 def test_toggle_app_section_flag_updates_nested_config() -> None:
     cfg = {"run_history": {"enabled": True, "limit": 50}}
     app_instance = _settings_app(cfg)
 
-    settings_module._toggle_app_section_flag(app_instance, "run_history", "enabled", label="run history")
+    settings_module._toggle_app_section_flag(
+        _settings_host(app_instance), "run_history", "enabled", label="run history"
+    )
 
     assert cfg["run_history"]["enabled"] is False
 
@@ -481,7 +489,7 @@ def test_toggle_app_debug_updates_config() -> None:
     cfg = {"debug": False}
     app_instance = _settings_app(cfg)
 
-    settings_module._toggle_app_debug(app_instance)
+    settings_module._toggle_app_debug(_settings_host(app_instance))
 
     assert cfg["debug"] is True
 
@@ -496,7 +504,7 @@ def test_prompt_app_int_applies_valid_response() -> None:
 
     app_instance.present_request = _fake_present
 
-    settings_module._prompt_app_int(app_instance, "output", "retention_lines", label="retention")
+    settings_module._prompt_app_int(_settings_host(app_instance), "output", "retention_lines", label="retention")
 
     assert cfg["output"]["retention_lines"] == 8000
 
@@ -511,7 +519,7 @@ def test_prompt_app_int_rejects_invalid_response() -> None:
 
     app_instance.present_request = _fake_present
 
-    settings_module._prompt_app_int(app_instance, "output", "retention_lines", label="retention")
+    settings_module._prompt_app_int(_settings_host(app_instance), "output", "retention_lines", label="retention")
 
     assert cfg["output"]["retention_lines"] == 4000
     assert any("positive integer" in message for message in app_instance._seen_messages)
@@ -602,12 +610,12 @@ def test_results_highlight_defers_and_coalesces_run_loads(monkeypatch: pytest.Mo
         lambda run_id: loaded.append(run_id) or SimpleNamespace(run_id=run_id),
     )
 
-    app_textual_setup_targets_module.on_results_runs_list_highlighted(
-        app_instance, SimpleNamespace(list_view=SimpleNamespace(index=0))
-    )
-    app_textual_setup_targets_module.on_results_runs_list_highlighted(
-        app_instance, SimpleNamespace(list_view=SimpleNamespace(index=1))
-    )
+    setup_host = cast(app_textual_setup_targets_module._SetupTargetsHost, app_instance)
+    for index in (0, 1):
+        app_textual_setup_targets_module.on_results_runs_list_highlighted(
+            setup_host,
+            cast(ListView.Highlighted, SimpleNamespace(list_view=SimpleNamespace(index=index))),
+        )
 
     assert loaded == []
     assert len(deferred) == 2

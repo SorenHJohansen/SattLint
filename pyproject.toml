@@ -155,8 +155,6 @@ ignore = [
     "src/sattlint/ui/_app_textual_analyze.py",
     "src/sattlint/ui/_app_textual_app.py",
     "src/sattlint/ui/_app_textual_results.py",
-    "src/sattlint/ui/_app_textual_settings.py",
-    "src/sattlint/ui/_app_textual_setup_targets.py",
 ]
 
 [tool.setuptools.packages.find]

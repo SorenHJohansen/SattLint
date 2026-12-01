@@ -1,15 +1,24 @@
+# pyright: reportPrivateUsage=false, reportUnusedFunction=false
+# The UI modules share private setup helpers and _TEXTUAL_* widget aliases by
+# design, and the Setup mixin assigns these module-level functions as class
+# attributes instead of calling them.
+
+"""Setup target selection, directory linking, and help entry points."""
+
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Protocol, TypeVar
 
 from ..__version__ import __version__ as _sattlint_version
 from ..assets import sqhj_banner
+from ..config.types import ConfigDict
 from ..core.syntax import CodeMode, code_ext_candidates, deps_ext_candidates, normalize_code_mode
+from ..runs import RunSummary
 from ..utils.casefolding import identifier_key
 from ._app_textual_setup_display import (
-    _configured_target_names,
     _setup_mode_text,
     _setup_other_dirs_text,
     _setup_path_text,
@@ -23,24 +32,79 @@ from ._app_textual_shared import (
     _TEXTUAL_STATIC,
     APP_SHELL_BINDINGS,
     _config_directory_paths,
+    _SetupTargetCandidate,
     _stringify_list_values,
     _stringify_value,
 )
 from ._app_textual_widgets import _FileBrowserScreen, _HelpScreen
 
+if TYPE_CHECKING:
+    from textual.widgets import ListView
 
-def _is_target_configured(self: Any, target_name: str) -> bool:
+_QueryResult = TypeVar("_QueryResult")
+
+
+class _SetupTargetsHost(Protocol):
+    """The app state and seams the Setup target helpers act on."""
+
+    _cfg: ConfigDict
+    _dirty: bool
+    _setup_candidate_index: int
+    _setup_target_names_list: list[str]
+    _selected_configured_target: str | None
+    _results_run_summaries: Sequence[RunSummary]
+    _results_tree_run_id: str | None
+    _get_help_text_fn: Callable[[ConfigDict], object] | None
+
+    def _configured_target_names(self) -> tuple[str, ...]: ...
+    def _setup_candidates(self) -> tuple[_SetupTargetCandidate, ...]: ...
+    def _selected_setup_candidate(self) -> _SetupTargetCandidate | None: ...
+    def _persist_project(self) -> bool: ...
+    def _refresh_summary(self) -> None: ...
+    def _refresh_view(self) -> None: ...
+    def _set_active_action(self, action_id: str | None) -> None: ...
+    def _refresh_shell_state(self) -> None: ...
+    def _write_output(self, text: str) -> None: ...
+    def _set_setup_candidate_by_name(self, target_name: str) -> None: ...
+    def _mark_setup_changed(self, message: str, *, reset_candidate_selection: bool = False) -> None: ...
+    def _replace_setup_list_value(
+        self,
+        field_key: str,
+        values: list[str],
+        *,
+        message: str,
+        reset_candidate_selection: bool = False,
+    ) -> None: ...
+    def _add_target_from_path(self, selected_path: Path) -> None: ...
+    def _prompt_setup_value(self, field_key: str, *, label: str, is_list: bool = False) -> None: ...
+    def _apply_setup_dir_choice(
+        self,
+        field_key: str,
+        selected_path: Path,
+        *,
+        label: str,
+        is_list: bool,
+    ) -> None: ...
+    def _open_raw_file_browser(self) -> None: ...
+    def _show_help_modal(self, help_text: str) -> None: ...
+    def _request_results_run_selection(self, run_id: str) -> None: ...
+    def _setup_has_targets(self) -> bool: ...
+    def query_one(self, selector: str, expect_type: type[_QueryResult]) -> _QueryResult: ...
+    def push_screen(self, screen: object, callback: Callable[[object], None] | None = None) -> None: ...
+
+
+def _is_target_configured(self: _SetupTargetsHost, target_name: str) -> bool:
     return any(identifier_key(existing) == identifier_key(target_name) for existing in self._configured_target_names())
 
 
-def _set_setup_candidate_by_name(self: Any, target_name: str) -> None:
+def _set_setup_candidate_by_name(self: _SetupTargetsHost, target_name: str) -> None:
     for index, candidate in enumerate(self._setup_candidates()):
         if identifier_key(candidate.name) == identifier_key(target_name):
             self._setup_candidate_index = index
             return
 
 
-def _mark_setup_changed(self: Any, message: str, *, reset_candidate_selection: bool = False) -> None:
+def _mark_setup_changed(self: _SetupTargetsHost, message: str, *, reset_candidate_selection: bool = False) -> None:
     persisted = bool(self._persist_project())
     if reset_candidate_selection:
         self._setup_candidate_index = 0
@@ -53,7 +117,7 @@ def _mark_setup_changed(self: Any, message: str, *, reset_candidate_selection: b
 
 
 def _replace_setup_list_value(
-    self: Any,
+    self: _SetupTargetsHost,
     field_key: str,
     values: list[str],
     *,
@@ -66,20 +130,20 @@ def _replace_setup_list_value(
     self._mark_setup_changed(message, reset_candidate_selection=reset_candidate_selection)
 
 
-def _setup_note_text(self: Any) -> str:
+def _setup_note_text(self: _SetupTargetsHost) -> str:
     return (
         "Click a target in the list to select it, then use Remove to delete it. "
         "Use Add to browse for a new target. Settings on the right update immediately."
     )
 
 
-def _refresh_setup_target_list(self: Any) -> None:
+def _refresh_setup_target_list(self: _SetupTargetsHost) -> None:
     try:
-        lv = self.query_one("#setup-target-listview", _TEXTUAL_LIST_VIEW)
+        lv: ListView = self.query_one("#setup-target-listview", _TEXTUAL_LIST_VIEW)
     except _TEXTUAL_QUERY_ERRORS:
         return
 
-    configured_targets = list(_configured_target_names(self))
+    configured_targets = list(self._configured_target_names())
     if self._selected_configured_target is not None and not any(
         identifier_key(t) == identifier_key(self._selected_configured_target) for t in configured_targets
     ):
@@ -118,9 +182,9 @@ def _refresh_setup_target_list(self: Any) -> None:
         self.query_one("#setup-target-remove", _TEXTUAL_BUTTON).disabled = not has_selection
 
 
-def _apply_setup_target_index(self: Any, list_view: Any, index: int) -> None:
+def _apply_setup_target_index(self: _SetupTargetsHost, list_view: ListView, index: int) -> None:
     """Restore the highlight after a rebuilt list has mounted its items."""
-    if not (0 <= index < len(getattr(list_view, "children", ()))):
+    if not (0 <= index < len(list_view.children)):
         return
     list_view.index = index
     if index < len(self._setup_target_names_list):
@@ -129,7 +193,7 @@ def _apply_setup_target_index(self: Any, list_view: Any, index: int) -> None:
         self.query_one("#setup-target-remove", _TEXTUAL_BUTTON).disabled = False
 
 
-def _selected_setup_target_index(self: Any) -> int | None:
+def _selected_setup_target_index(self: _SetupTargetsHost) -> int | None:
     if self._selected_configured_target is None:
         return None
     for index, name in enumerate(self._setup_target_names_list):
@@ -138,7 +202,7 @@ def _selected_setup_target_index(self: Any) -> int | None:
     return None
 
 
-def _refresh_setup_settings_labels(self: Any) -> None:
+def _refresh_setup_settings_labels(self: _SetupTargetsHost) -> None:
     program_dir = _stringify_value(self._cfg.get("program_dir", ""))
     abb_dir = _stringify_value(self._cfg.get("ABB_lib_dir", ""))
     other_dirs = self._cfg.get("other_lib_dirs", [])
@@ -156,20 +220,17 @@ def _refresh_setup_settings_labels(self: Any) -> None:
     _safe_update("setup-label-mode", _setup_mode_text(mode))
 
 
-def on_list_view_highlighted(self: Any, event: Any) -> None:
-    lv = getattr(event, "list_view", None)
-    if lv is None:
-        return
-    list_id = getattr(lv, "id", None)
-    if list_id == "results-runs-list":
+def on_list_view_highlighted(self: _SetupTargetsHost, event: ListView.Highlighted) -> None:
+    lv = event.list_view
+    if lv.id == "results-runs-list":
         on_results_runs_list_highlighted(self, event)
         return
-    if list_id != "setup-target-listview":
+    if lv.id != "setup-target-listview":
         return
-    index = getattr(lv, "index", None)
+    index = lv.index
     if index is not None and 0 <= index < len(self._setup_target_names_list):
         self._selected_configured_target = self._setup_target_names_list[index]
-    elif len(getattr(lv, "children", ())):
+    elif len(lv.children):
         # An empty highlight while items are mounted is the queued reset that
         # ``ListView.clear`` posts during a rebuild. Restore the selected row
         # instead of treating it as a real deselection.
@@ -182,22 +243,22 @@ def on_list_view_highlighted(self: Any, event: Any) -> None:
     has_selection = self._selected_configured_target is not None
     with suppress(*_TEXTUAL_QUERY_ERRORS):
         self.query_one("#setup-target-remove", _TEXTUAL_BUTTON).disabled = not has_selection or not bool(
-            _configured_target_names(self)
+            self._configured_target_names()
         )
 
 
-def on_results_runs_list_highlighted(self: Any, event: Any) -> None:
-    index = getattr(getattr(event, "list_view", None), "index", None)
-    summaries = getattr(self, "_results_run_summaries", [])
+def on_results_runs_list_highlighted(self: _SetupTargetsHost, event: ListView.Highlighted) -> None:
+    index = event.list_view.index
+    summaries = self._results_run_summaries
     if not isinstance(index, int) or not (0 <= index < len(summaries)):
         return
     summary = summaries[index]
-    if summary.run_id == getattr(self, "_results_tree_run_id", None):
+    if summary.run_id == self._results_tree_run_id:
         return
     self._request_results_run_selection(summary.run_id)
 
 
-def _add_selected_setup_target(self: Any, target_name: str | None = None) -> None:
+def _add_selected_setup_target(self: _SetupTargetsHost, target_name: str | None = None) -> None:
     if target_name is not None:
         self._set_setup_candidate_by_name(target_name)
     candidate = self._selected_setup_candidate()
@@ -225,7 +286,7 @@ def _add_selected_setup_target(self: Any, target_name: str | None = None) -> Non
     )
 
 
-def _remove_selected_setup_target(self: Any, target_name: str | None = None) -> None:
+def _remove_selected_setup_target(self: _SetupTargetsHost, target_name: str | None = None) -> None:
     candidate = self._selected_setup_candidate()
     selected_name = target_name or (candidate.name if candidate is not None else None)
     if selected_name is None:
@@ -259,7 +320,7 @@ def _remove_selected_setup_target(self: Any, target_name: str | None = None) -> 
     )
 
 
-def _add_target_from_path(self: Any, selected_path: Path) -> None:
+def _add_target_from_path(self: _SetupTargetsHost, selected_path: Path) -> None:
     if selected_path.is_dir():
         target_dir = selected_path
         stem: str | None = None
@@ -291,11 +352,11 @@ def _add_target_from_path(self: Any, selected_path: Path) -> None:
     self._write_output(f"'{target_dir}' is already one of the configured folders.")
 
 
-def _open_file_browser(self: Any) -> None:
+def _open_file_browser(self: _SetupTargetsHost) -> None:
     self._open_raw_file_browser()
 
 
-def _open_raw_file_browser(self: Any) -> None:
+def _open_raw_file_browser(self: _SetupTargetsHost) -> None:
     if _TEXTUAL_DIRECTORY_TREE is None:
         self._prompt_setup_value("other_lib_dirs", label="other_lib_dirs", is_list=True)
         return
@@ -308,15 +369,13 @@ def _open_raw_file_browser(self: Any) -> None:
         if p.exists() and p not in seen:
             start_paths.append(p)
             seen.add(p)
-    other_lib_dirs = self._cfg.get("other_lib_dirs", [])
-    if isinstance(other_lib_dirs, list):
-        for d in cast(list[object], other_lib_dirs):
-            ds = _stringify_value(d).strip()
-            if ds:
-                p = Path(ds)
-                if p.exists() and p not in seen:
-                    start_paths.append(p)
-                    seen.add(p)
+    for raw_dir in self._cfg.get("other_lib_dirs", []):
+        ds = _stringify_value(raw_dir).strip()
+        if ds:
+            p = Path(ds)
+            if p.exists() and p not in seen:
+                start_paths.append(p)
+                seen.add(p)
     if not start_paths:
         start_paths = [Path.home()]
 
@@ -333,19 +392,17 @@ def _open_raw_file_browser(self: Any) -> None:
     )
 
 
-def _open_dir_picker(self: Any, field_key: str, *, label: str, is_list: bool = False) -> None:
+def _open_dir_picker(self: _SetupTargetsHost, field_key: str, *, label: str, is_list: bool = False) -> None:
     if _TEXTUAL_DIRECTORY_TREE is None:
         self._prompt_setup_value(field_key, label=label, is_list=is_list)
         return
 
     start_paths: list[Path] = []
     if is_list:
-        for raw_dir in cast(list[object], self._cfg.get(field_key, [])):
-            text = _stringify_value(raw_dir).strip()
-            if text:
-                p = Path(text)
-                if p.exists() and p.is_dir():
-                    start_paths.append(p)
+        for text in _stringify_list_values(self._cfg.get(field_key)):
+            p = Path(text)
+            if p.exists() and p.is_dir():
+                start_paths.append(p)
     else:
         current = _stringify_value(self._cfg.get(field_key, "")).strip()
         if current:
@@ -362,7 +419,14 @@ def _open_dir_picker(self: Any, field_key: str, *, label: str, is_list: bool = F
     self.push_screen(_FileBrowserScreen(start_paths=start_paths, directory_only=True), _on_dir_result)
 
 
-def _apply_setup_dir_choice(self: Any, field_key: str, selected_path: Path, *, label: str, is_list: bool) -> None:
+def _apply_setup_dir_choice(
+    self: _SetupTargetsHost,
+    field_key: str,
+    selected_path: Path,
+    *,
+    label: str,
+    is_list: bool,
+) -> None:
     if is_list:
         values = list(_stringify_list_values(self._cfg.get(field_key)))
         new_values = [*values, str(selected_path)]
@@ -384,7 +448,7 @@ def _apply_setup_dir_choice(self: Any, field_key: str, selected_path: Path, *, l
     self._write_output(f"Updated {label} from the Setup view.")
 
 
-def _open_help_popup(self: Any) -> None:
+def _open_help_popup(self: _SetupTargetsHost) -> None:
     get_help_text_fn = getattr(self, "_get_help_text_fn", None)
     if not callable(get_help_text_fn):
         help_text = "No help content available."
@@ -418,21 +482,21 @@ def _open_help_popup(self: Any) -> None:
     self._show_help_modal(help_text)
 
 
-def _show_help_modal(self: Any, help_text: str) -> None:
+def _show_help_modal(self: _SetupTargetsHost, help_text: str) -> None:
     self.push_screen(_HelpScreen(help_text=help_text))
 
 
-def _toggle_setup_mode(self: Any) -> None:
+def _toggle_setup_mode(self: _SetupTargetsHost) -> None:
     current_mode = _stringify_value(self._cfg.get("mode", "official")).strip().casefold()
     self._cfg["mode"] = "draft" if current_mode == "official" else "official"
     self._mark_setup_changed("Updated mode from the Setup view.", reset_candidate_selection=True)
 
 
-def _setup_has_targets(self: Any) -> bool:
-    return bool(_configured_target_names(self))
+def _setup_has_targets(self: _SetupTargetsHost) -> bool:
+    return bool(self._configured_target_names())
 
 
-def _targets_action_allowed(self: Any, action_text: str) -> bool:
+def _targets_action_allowed(self: _SetupTargetsHost, action_text: str) -> bool:
     if self._setup_has_targets():
         return True
     self._write_output(f"No configured analysis targets are available for {action_text}.")
