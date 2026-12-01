@@ -1057,10 +1057,10 @@
     "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_progress.py": {
-    "any": 5,
+    "any": 0,
     "cast": 0,
     "object": 0,
-    "pyright": 0,
+    "pyright": 1,
     "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_results.py": {

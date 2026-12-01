@@ -1,3 +1,7 @@
+# pyright: reportPrivateUsage=false, reportUnusedClass=false
+# The UI modules share private helpers by design, and the conditional mixin is
+# imported by the app module rather than used inside this file.
+
 """Live analysis progress for the Textual status bar.
 
 The shell receives one typed event per observable analysis step from the
@@ -11,8 +15,9 @@ target's analyzers when no target has completed yet.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol
 
 from ..core.progress import AnalysisProgressEvent, ProgressPhase
 from ._app_textual_shared import _TEXTUAL_QUERY_ERRORS, _TEXTUAL_STATIC
@@ -37,6 +42,31 @@ class _AnalysisProgressState:
     project_wide: bool = False
     target_started_at: float = 0.0
     completed_target_seconds: tuple[float, ...] = ()
+
+
+class _UpdatableWidget(Protocol):
+    def update(self, text: str) -> None: ...
+
+
+class _ProgressHost(Protocol):
+    """The app state and seams the progress helpers read."""
+
+    _busy: bool
+    _analysis_progress: _AnalysisProgressState | None
+    _active_job_started_at: float | None
+    _status_progress_rendered: str | None
+
+    def _active_job_text(self) -> str: ...
+    def _active_job_elapsed_text(self) -> str | None: ...
+    def _analysis_progress_text(self) -> str: ...
+    def _apply_analysis_progress(self, event: AnalysisProgressEvent) -> None: ...
+    def _refresh_summary(self) -> None: ...
+    def _call_on_ui(
+        self,
+        callback: Callable[[AnalysisProgressEvent], None],
+        event: AnalysisProgressEvent,
+    ) -> None: ...
+    def query_one(self, selector: str, expect_type: type[_UpdatableWidget]) -> _UpdatableWidget: ...
 
 
 def _analysis_progress_steps(state: _AnalysisProgressState) -> tuple[int, int]:
@@ -112,7 +142,7 @@ def _analysis_phase_text(state: _AnalysisProgressState) -> str:
     return "Starting analysis"
 
 
-def _analysis_progress_text(self: Any) -> str:
+def _analysis_progress_text(self: _ProgressHost) -> str:
     if not self._busy:
         return ""
     state = getattr(self, "_analysis_progress", None)
@@ -140,7 +170,7 @@ def _analysis_progress_text(self: Any) -> str:
     return _STATUS_PROGRESS_SEPARATOR.join(parts)
 
 
-def _apply_analysis_progress(self: Any, event: AnalysisProgressEvent) -> None:
+def _apply_analysis_progress(self: _ProgressHost, event: AnalysisProgressEvent) -> None:
     """Merge one worker-thread event into the UI state on the UI thread."""
     now = time.monotonic()
     current: _AnalysisProgressState | None = getattr(self, "_analysis_progress", None)
@@ -200,16 +230,16 @@ def _apply_analysis_progress(self: Any, event: AnalysisProgressEvent) -> None:
     self._refresh_summary()
 
 
-def _reset_analysis_progress(self: Any) -> None:
+def _reset_analysis_progress(self: _ProgressHost) -> None:
     self._analysis_progress = None
 
 
-def _receive_analysis_progress(self: Any, event: AnalysisProgressEvent) -> None:
+def _receive_analysis_progress(self: _ProgressHost, event: AnalysisProgressEvent) -> None:
     """Worker-thread entry point: marshal the event onto the UI thread."""
     self._call_on_ui(self._apply_analysis_progress, event)
 
 
-def _refresh_status_progress(self: Any) -> None:
+def _refresh_status_progress(self: _ProgressHost) -> None:
     try:
         widget = self.query_one("#status-progress", _TEXTUAL_STATIC)
     except _TEXTUAL_QUERY_ERRORS:
