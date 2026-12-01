@@ -92,14 +92,20 @@ except ImportError:  # pragma: no cover - optional dependency path
 else:
 
     class _CompatStatic(_ImportedStatic):
-        def __init__(self, content: VisualType = "", **kwargs: Any) -> None:
+        def __init__(
+            self,
+            content: VisualType = "",
+            *,
+            id: str | None = None,
+            classes: str | None = None,
+            markup: bool = False,
+        ) -> None:
             # Static parses Rich markup by default, and the UI feeds it
             # untrusted text such as exception messages, project paths, and file
             # names. A bracketed message would lose text or raise MarkupError
             # exactly when the error dialog is needed, so plain text is the
             # default here. Callers that want markup pass ``markup=True``.
-            kwargs.setdefault("markup", False)
-            super().__init__(content, **kwargs)
+            super().__init__(content, id=id, classes=classes, markup=markup)
 
         @property
         def renderable(self) -> object:

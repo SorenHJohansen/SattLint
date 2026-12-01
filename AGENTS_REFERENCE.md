@@ -297,9 +297,10 @@ Prefer the strictest sound typing the codebase supports.
   `scripts/typing_budget.py --update` in the same commit.
 - Ruff `ANN401` rejects a bare `Any` in a function parameter or return
   annotation outside the ctypes boundaries in `core/terminal.py`,
-  `core/memory.py`, and `application/cancellation.py`, the Textual shell, and
-  test fixtures. Nested `Any`, variable annotations, and type aliases are
-  caught by the budget instead.
+  `core/memory.py`, and `application/cancellation.py`, and test fixtures.
+  Nested `Any`, variable annotations, and type aliases are caught by the budget
+  instead. The Textual shell is under strict analysis; only its
+  optional-dependency fallback block keeps documented `Any`.
 - JSON and TOML payloads decode once into `JsonValue`, `JsonObject`, or a
   TypedDict, then narrow with `isinstance` or a `TypeIs` guard instead of a
   cast. A value a project document cannot represent, such as a TOML date, is

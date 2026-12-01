@@ -127,7 +127,6 @@ ignore = [
 # typing-budget.json and fails tests/test_typing_budget.py when it grows.
 "tests/*.py" = ["S101", "ANN401"]
 "tests/**/*.py" = ["S101", "ANN401"]
-"src/sattlint/ui/**" = ["ANN401"]
 "src/sattlint/core/terminal.py" = ["ANN401"]
 "src/sattlint/core/memory.py" = ["ANN401"]
 "src/sattlint/application/cancellation.py" = ["ANN401"]
@@ -144,14 +143,8 @@ venv = ".venv"
 extraPaths = ["src"]
 reportMissingTypeStubs = false
 
-# src/sattlint/ui/ is being brought under strict analysis one module at a time.
-# Each entry here is a module that is not yet typed; remove a file from this
-# list only when it is strict-clean. `ignore` suppresses diagnostics for these
-# files while keeping them in the module graph for importers. The shell is
-# exercised by the full pytest suite as well. See ARCHITECTURE.md.
-ignore = [
-    "src/sattlint/ui/__init__.py",
-]
+# Every module under src/sattlint, including the Textual shell, is under strict
+# analysis. There is no ignore list; keep it that way.
 
 [tool.setuptools.packages.find]
 where = ["src"]

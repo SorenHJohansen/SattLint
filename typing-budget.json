@@ -1106,7 +1106,7 @@
     "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_shared.py": {
-    "any": 21,
+    "any": 20,
     "cast": 0,
     "object": 15,
     "pyright": 1,
