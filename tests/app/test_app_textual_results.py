@@ -7,7 +7,9 @@ from typing import Any, cast
 
 import pytest
 from rich.style import Style
-from textual.widgets import ListView
+from rich.text import Text
+from textual.widgets import ListView, Tree
+from textual.widgets._tree import TreeNode
 
 from sattlint.application.findings import AnalysisFinding
 from sattlint.runs import (
@@ -21,6 +23,25 @@ from sattlint.ui import _app_textual_results as results_module
 from sattlint.ui import _app_textual_settings as settings_module
 from sattlint.ui import _app_textual_setup_targets as app_textual_setup_targets_module
 from sattlint.utils.casefolding import identifier_key
+
+
+def _label_text[NodeData](node: TreeNode[NodeData]) -> Text:
+    """The node label as Rich text, which is how the Results view sets it."""
+    label = node.label
+    assert isinstance(label, Text)
+    return label
+
+
+def _selection[NodeData](node: TreeNode[NodeData]) -> results_module._ModuleSelection:
+    """The module selection a Results tree node carries."""
+    data = node.data
+    assert isinstance(data, results_module._ModuleSelection)
+    return data
+
+
+def _results_host(app_instance: SimpleNamespace) -> results_module._ResultsHost:
+    """The duck-typed Results double, as the host protocol the helpers take."""
+    return cast(results_module._ResultsHost, app_instance)
 
 
 def _record() -> RunRecord:
@@ -85,7 +106,7 @@ def test_module_navigation_includes_project_level_analyzers() -> None:
 
     assert selection is not None
     assert selection.target.target_name == "Project"
-    assert tree.root.children[0].label.plain == "Project"
+    assert _label_text(tree.root.children[0]).plain == "Project"
 
 
 def test_module_navigation_merges_single_child_chains_but_keeps_findings_selectable() -> None:
@@ -95,15 +116,16 @@ def test_module_navigation_merges_single_child_chains_but_keeps_findings_selecta
 
     assert selection is not None
     root = tree.root.children[0]
-    assert root.label.plain == "Root"
+    assert _label_text(root).plain == "Root"
     assert len(root.children) == 1
     intermediate = root.children[0]
-    assert intermediate.label.plain == "InlineLager.L1"
-    assert intermediate.data.path == ("Root", "InlineLager", "L1")
+    assert _label_text(intermediate).plain == "InlineLager.L1"
+    assert _selection(intermediate).path == ("Root", "InlineLager", "L1")
     assert list(intermediate.children) == []
 
     assert (
-        "Variable issues" in results_module._module_findings_report(intermediate.data, show_empty_analyzers=False).plain
+        "Variable issues"
+        in results_module._module_findings_report(_selection(intermediate), show_empty_analyzers=False).plain
     )
     empty_record = replace(record, targets=(replace(record.targets[0], analyzers=()),))
     assert results_module._populate_module_navigation(tree, empty_record).first_selection is None
@@ -126,7 +148,7 @@ def test_module_findings_keep_sites_duplicates_and_details() -> None:
     tree = results_module._new_results_tree()
     results_module._populate_module_navigation(tree, record)
     selected_module = tree.root.children[0].children[0]
-    report = results_module._module_findings_report(selected_module.data, show_empty_analyzers=False)
+    report = results_module._module_findings_report(_selection(selected_module), show_empty_analyzers=False)
     assert report.spans
     assert any(span.style == "bold #001ba3" for span in report.spans)
     assert any(span.style == "bold #674600" for span in report.spans)
@@ -138,7 +160,7 @@ def test_module_findings_keep_sites_duplicates_and_details() -> None:
     assert "Equation Control" in report
     assert "never read" not in report
     expanded = results_module._module_findings_report(
-        selected_module.data, show_empty_analyzers=False, expanded_details=frozenset({0})
+        _selection(selected_module), show_empty_analyzers=False, expanded_details=frozenset({0})
     ).plain
     assert "never read" in expanded
     assert "Why it matters:" not in report
@@ -203,8 +225,8 @@ def test_module_labels_strip_analyzer_kind_suffixes() -> None:
     results_module._populate_module_navigation(tree, record)
 
     root = tree.root.children[0]
-    assert root.label.plain == "Lib"
-    assert [child.label.plain for child in root.children] == ["L1.Step"]
+    assert _label_text(root).plain == "Lib"
+    assert [_label_text(child).plain for child in root.children] == ["L1.Step"]
 
 
 def test_results_report_shows_error_severity_only() -> None:
@@ -253,9 +275,12 @@ def test_module_navigation_prunes_empty_subtrees_before_merging_paths() -> None:
 
     branches = list(tree.root.children[0].children)
     assert len(branches) == 1
-    assert branches[0].label.plain == "Parent.Active.Leaf"
+    assert _label_text(branches[0]).plain == "Parent.Active.Leaf"
     assert list(branches[0].children) == []
-    assert "unused field" in results_module._module_findings_report(branches[0].data, show_empty_analyzers=False).plain
+    assert (
+        "unused field"
+        in results_module._module_findings_report(_selection(branches[0]), show_empty_analyzers=False).plain
+    )
 
 
 def test_datatype_field_findings_show_each_field_and_omit_completed_status() -> None:
@@ -276,7 +301,9 @@ def test_datatype_field_findings_show_each_field_and_omit_completed_status() -> 
     results_module._populate_module_navigation(
         tree, RunRecord(run_id="r1", started_at="s", finished_at="f", project_tag="", targets=(target,))
     )
-    report = results_module._module_findings_report(tree.root.children[0].children[0].data, show_empty_analyzers=False)
+    report = results_module._module_findings_report(
+        _selection(tree.root.children[0].children[0]), show_empty_analyzers=False
+    )
     report = report.plain
     assert report.startswith("Variable issues\nUnused datatype field (3)")
     assert "  DeliveryFail" in report
@@ -337,17 +364,17 @@ def test_module_navigation_shows_only_invoked_type_and_keeps_its_findings() -> N
     results_module._populate_module_navigation(tree, record)
 
     start_master = tree.root.children[0].children[0]
-    assert start_master.label.plain == "StartMaster.InlineLager.L1.L2"
+    assert _label_text(start_master).plain == "StartMaster.InlineLager.L1.L2"
     assert len(tree.root.children[0].children) == 1
     inline = start_master
-    report = results_module._module_findings_report(inline.data, show_empty_analyzers=False)
+    report = results_module._module_findings_report(_selection(inline), show_empty_analyzers=False)
     assert "  a" in report.plain.splitlines()
     assert "  b" in report.plain.splitlines()
 
     legacy = replace(record, targets=(replace(target, module=None),))
     results_module._populate_module_navigation(tree, legacy)
-    assert [child.label.plain for child in tree.root.children[0].children] == ["StartMaster.InlineLager.L1.L2"]
-    assert tree.root.children[0].children[0].data.path == inline.data.path
+    assert [_label_text(child).plain for child in tree.root.children[0].children] == ["StartMaster.InlineLager.L1.L2"]
+    assert _selection(tree.root.children[0].children[0]).path == _selection(inline).path
 
 
 def test_legacy_run_builds_navigation_from_finding_paths() -> None:
@@ -370,11 +397,11 @@ def test_legacy_run_builds_navigation_from_finding_paths() -> None:
     tree = results_module._new_results_tree()
     results_module._populate_module_navigation(tree, record)
     root = tree.root.children[0]
-    assert root.label.plain == "Root"
-    assert root.children[0].data.path == ("Root", "A", "B")
+    assert _label_text(root).plain == "Root"
+    assert _selection(root.children[0]).path == ("Root", "A", "B")
 
     assert "Variable issues" in results_module._module_findings_report(
-        root.children[0].data, show_empty_analyzers=False
+        _selection(root.children[0]), show_empty_analyzers=False
     )
 
 
@@ -570,17 +597,17 @@ def test_results_tree_announces_shown_results_only_when_the_run_changes(
     monkeypatch.setattr(results_module, "_populate_module_navigation", record_populated)
     announcement = "Select a module to inspect its findings."
 
-    results_module._render_results_tree(app_instance, _run_record("r1"))
+    results_module._render_results_tree(_results_host(app_instance), _run_record("r1"))
 
     assert populated == ["r1"]
     assert messages == [announcement]
 
-    results_module._render_results_tree(app_instance, _run_record("r1"))
+    results_module._render_results_tree(_results_host(app_instance), _run_record("r1"))
 
     assert populated == ["r1"]
     assert messages == [announcement]
 
-    results_module._render_results_tree(app_instance, _run_record("r2"))
+    results_module._render_results_tree(_results_host(app_instance), _run_record("r2"))
 
     assert populated == ["r1", "r2"]
     assert messages == [announcement, announcement]
@@ -599,10 +626,10 @@ def test_results_highlight_defers_and_coalesces_run_loads(monkeypatch: pytest.Mo
     app_instance.call_after_refresh = lambda callback: deferred.append(callback)
     app_instance._render_selected_run = lambda: rendered.append(app_instance._selected_run_record.run_id)
     app_instance._apply_pending_results_run_selection = lambda: results_module._apply_pending_results_run_selection(
-        app_instance
+        _results_host(app_instance)
     )
     app_instance._request_results_run_selection = lambda run_id: results_module._request_results_run_selection(
-        app_instance, run_id
+        _results_host(app_instance), run_id
     )
     monkeypatch.setattr(
         results_module,
@@ -646,7 +673,7 @@ def test_delete_selected_run_asks_before_removing_the_run(monkeypatch: pytest.Mo
         lambda run_id: deleted.append(run_id) or True,
     )
 
-    results_module._delete_selected_run(app_instance)
+    results_module._delete_selected_run(_results_host(app_instance))
 
     assert deleted == []
     assert len(presented) == 1
@@ -681,14 +708,14 @@ def test_results_run_summaries_match_the_project_path_and_drop_legacy_runs(
         _cfg={"analyzed_programs_and_libraries": ["RootProgram"]},
         _project_path=Path("/p/a.slproj"),
     )
-    app_instance._current_project_path = lambda: results_module._current_project_path(app_instance)
+    app_instance._current_project_path = lambda: results_module._current_project_path(_results_host(app_instance))
 
-    assert [summary.run_id for summary in results_module._results_run_summaries(app_instance)] == [
+    assert [summary.run_id for summary in results_module._results_run_summaries(_results_host(app_instance))] == [
         "same-path",
     ]
 
     app_instance._project_path = None
-    assert results_module._results_run_summaries(app_instance) == ()
+    assert results_module._results_run_summaries(_results_host(app_instance)) == ()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX path rules keep case-different names distinct")
@@ -703,9 +730,9 @@ def test_results_run_summaries_keep_case_different_project_paths_apart(
         _cfg={"analyzed_programs_and_libraries": ["RootProgram"]},
         _project_path=Path("/p/a.slproj"),
     )
-    app_instance._current_project_path = lambda: results_module._current_project_path(app_instance)
+    app_instance._current_project_path = lambda: results_module._current_project_path(_results_host(app_instance))
 
-    assert results_module._results_run_summaries(app_instance) == ()
+    assert results_module._results_run_summaries(_results_host(app_instance)) == ()
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows path rules fold case")
@@ -720,9 +747,9 @@ def test_results_run_summaries_match_a_case_variant_on_a_case_insensitive_platfo
         _cfg={"analyzed_programs_and_libraries": ["RootProgram"]},
         _project_path=Path(r"C:\work\a.slproj"),
     )
-    app_instance._current_project_path = lambda: results_module._current_project_path(app_instance)
+    app_instance._current_project_path = lambda: results_module._current_project_path(_results_host(app_instance))
 
-    assert [summary.run_id for summary in results_module._results_run_summaries(app_instance)] == [
+    assert [summary.run_id for summary in results_module._results_run_summaries(_results_host(app_instance))] == [
         "different-case",
     ]
 
@@ -742,12 +769,14 @@ def test_results_empty_state_is_reported_once_per_open_project(monkeypatch: pyte
         _selected_results_module=None,
         _results_tree_run_id=None,
         _results_tree_render_key=None,
+        _results_tree_widget=None,
+        _results_findings_widget=None,
     )
     app_instance._refresh_results_runs_list = lambda: None
     app_instance._write_output = lambda text: messages.append(str(text))
 
-    results_module._refresh_results_view(app_instance)
-    results_module._refresh_results_view(app_instance)
+    results_module._refresh_results_view(_results_host(app_instance))
+    results_module._refresh_results_view(_results_host(app_instance))
 
     assert messages == ["No saved runs for this configuration. Run analyses from the Analyze view."]
 
@@ -759,11 +788,11 @@ def test_results_tree_expand_and_collapse_use_public_node_state() -> None:
 
     app_instance = SimpleNamespace(_results_tree_widget=tree, _write_output=lambda _text: None)
 
-    results_module._expand_all_results(app_instance)
+    results_module._expand_all_results(_results_host(app_instance))
     assert child.is_expanded is True
     assert grandchild.is_expanded is True
 
-    results_module._collapse_all_results(app_instance)
+    results_module._collapse_all_results(_results_host(app_instance))
     assert child.is_expanded is False
     assert grandchild.is_expanded is False
     assert tree.root.is_expanded is True
@@ -787,7 +816,8 @@ def test_results_tree_does_not_toggle_expansion_when_selecting_a_node() -> None:
     parent.expand()
 
     assert tree.auto_expand is False
-    tree._expand_node_on_select(SimpleNamespace(node=parent))  # pyright: ignore[reportPrivateUsage]
+    event = cast("Tree.NodeSelected[results_module._ResultsNodeData]", SimpleNamespace(node=parent))
+    tree._expand_node_on_select(event)  # pyright: ignore[reportPrivateUsage]
     assert parent.is_expanded is True
 
 
@@ -798,8 +828,8 @@ def test_results_tree_accents_nodes_that_own_findings() -> None:
     root = tree.root.children[0]
     intermediate = root.children[0]
 
-    assert root.label.style == ""
-    assert intermediate.label.style == "bold #674600"
+    assert _label_text(root).style == ""
+    assert _label_text(intermediate).style == "bold #674600"
 
 
 def test_results_tree_disallows_expanding_childless_nodes() -> None:
@@ -953,8 +983,10 @@ def test_results_tree_marks_a_module_green_when_all_its_findings_are_acknowledge
     navigation = results_module._populate_module_navigation(tree, record, acknowledged=frozenset({key}))
 
     module_key = (identifier_key("Root"), results_module._module_path_key(("Root", "InlineLager", "L1")))
-    assert navigation.nodes[module_key].label.style == "bold #1b7f3a"
-    assert navigation.nodes[(identifier_key("Root"), results_module._module_path_key(("Root",)))].label.style == ""
+    assert _label_text(navigation.nodes[module_key]).style == "bold #1b7f3a"
+    assert (
+        _label_text(navigation.nodes[(identifier_key("Root"), results_module._module_path_key(("Root",)))]).style == ""
+    )
 
 
 def test_refresh_results_module_colors_recolors_after_acknowledgement() -> None:
@@ -966,11 +998,11 @@ def test_refresh_results_module_colors_recolors_after_acknowledgement() -> None:
     app_instance = SimpleNamespace(_results_navigation=navigation, _selected_run_record=record)
 
     module_key = (identifier_key("Root"), results_module._module_path_key(("Root", "InlineLager", "L1")))
-    results_module._refresh_results_module_colors(app_instance, frozenset({key}))
-    assert navigation.nodes[module_key].label.style == "bold #1b7f3a"
+    results_module._refresh_results_module_colors(_results_host(app_instance), frozenset({key}))
+    assert _label_text(navigation.nodes[module_key]).style == "bold #1b7f3a"
 
-    results_module._refresh_results_module_colors(app_instance, frozenset())
-    assert navigation.nodes[module_key].label.style == "bold #674600"
+    results_module._refresh_results_module_colors(_results_host(app_instance), frozenset())
+    assert _label_text(navigation.nodes[module_key]).style == "bold #674600"
 
 
 def test_acknowledgement_colours_do_not_leak_between_targets() -> None:
@@ -1004,16 +1036,16 @@ def test_acknowledgement_colours_do_not_leak_between_targets() -> None:
     path_key = results_module._module_path_key(("BasePicture",))
     first = navigation.nodes[(identifier_key("First"), path_key)]
     second = navigation.nodes[(identifier_key("Second"), path_key)]
-    assert first.label.style == "bold #674600"
-    assert second.label.style == "bold #674600"
+    assert _label_text(first).style == "bold #674600"
+    assert _label_text(second).style == "bold #674600"
 
     results_module._refresh_results_module_colors(
-        SimpleNamespace(_results_navigation=navigation, _selected_run_record=record),
+        _results_host(SimpleNamespace(_results_navigation=navigation, _selected_run_record=record)),
         frozenset({key}),
     )
 
-    assert first.label.style == "bold #1b7f3a"
-    assert second.label.style == "bold #674600"
+    assert _label_text(first).style == "bold #1b7f3a"
+    assert _label_text(second).style == "bold #674600"
 
 
 def test_toggle_results_acknowledgement_persists_the_new_set(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1033,13 +1065,13 @@ def test_toggle_results_acknowledgement_persists_the_new_set(monkeypatch: pytest
     )
     app_instance._write_output = lambda text: messages.append(str(text))
 
-    results_module._toggle_results_acknowledgement(app_instance, "r1", "key-a")
+    results_module._toggle_results_acknowledgement(_results_host(app_instance), "r1", "key-a")
 
     assert app_instance._results_acknowledged == frozenset({"key-a"})
     assert saved == [("r1", {"key-a"})]
     assert messages == ["Acknowledged finding."]
 
-    results_module._toggle_results_acknowledgement(app_instance, "r1", "key-a")
+    results_module._toggle_results_acknowledgement(_results_host(app_instance), "r1", "key-a")
 
     assert app_instance._results_acknowledged == frozenset()
     assert saved[-1] == ("r1", set())

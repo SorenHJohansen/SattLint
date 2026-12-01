@@ -1064,11 +1064,11 @@
     "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_results.py": {
-    "any": 36,
+    "any": 0,
     "cast": 0,
-    "object": 1,
+    "object": 3,
     "pyright": 1,
-    "type_ignore": 1
+    "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_settings.py": {
     "any": 0,
@@ -1737,7 +1737,7 @@
   },
   "tests/app/test_app_textual_results.py": {
     "any": 6,
-    "cast": 3,
+    "cast": 5,
     "object": 7,
     "pyright": 2,
     "type_ignore": 0

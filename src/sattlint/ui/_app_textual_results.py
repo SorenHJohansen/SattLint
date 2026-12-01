@@ -1,3 +1,11 @@
+# pyright: reportPrivateUsage=false, reportUnusedFunction=false, reportUnusedClass=false
+# The UI modules share the private _TEXTUAL_* widget aliases, the query helper,
+# and the _QueryHost protocol by design. The Results mixin assigns the
+# module-level helpers below as class attributes instead of calling them, the
+# findings report builder is reached only from the test suite, and
+# _TextualResultsMixin exists only in the type-checking branch, so the per-file
+# unused checks cannot see these uses.
+
 from __future__ import annotations
 
 import os
@@ -6,8 +14,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol
+from weakref import WeakKeyDictionary
 
+from rich.cells import cell_len as _cell_len
 from rich.style import Style
 from rich.text import Text
 
@@ -43,16 +53,58 @@ from ._app_textual_shared import (
     _TEXTUAL_VERTICAL,
     InteractionRequest,
     _query_required,
+    _QueryHost,
 )
 
-if _TEXTUAL_TREE is not None:
-    from rich.cells import cell_len as _cell_len  # type: ignore[import-untyped]
+if TYPE_CHECKING:
+    from textual.containers import Vertical as _VerticalBase
+    from textual.widgets import ListItem as _ListItemBase
+    from textual.widgets import ListView as _ListViewBase
+    from textual.widgets import Static as _StaticBase
+    from textual.widgets import Tree as _TreeBase
+    from textual.widgets._tree import TreeNode as _TreeNode
+else:
+    _VerticalBase = _TEXTUAL_VERTICAL
+    _ListItemBase = _TEXTUAL_LIST_ITEM
+    _ListViewBase = _TEXTUAL_LIST_VIEW
+    _StaticBase = _TEXTUAL_STATIC
+    _TreeBase = _TEXTUAL_TREE
 
-    _TREE_TOGGLE_WIDTH = _cell_len(str(_TEXTUAL_TREE.ICON_NODE))
+
+@dataclass(frozen=True, slots=True)
+class _ModuleSelection:
+    target: RunTargetRecord
+    path: tuple[str, ...]
+    aliases: dict[str, tuple[str, ...]]
+
+
+#: The data a results tree node carries: the module it opens, or ``None`` for
+#: the hidden root and for nodes the view builds without a selection.
+_ResultsNodeData = _ModuleSelection | None
+
+#: Label widths memoized per node, invalidated when the label or the expand
+#: affordance changes.
+_LABEL_WIDTH_CACHE: WeakKeyDictionary[_TreeNode[_ResultsNodeData], tuple[tuple[str, bool], int]] = WeakKeyDictionary()
+
+
+def _new_navigation_nodes() -> dict[tuple[str, tuple[str, ...]], _TreeNode[_ResultsNodeData]]:
+    return {}
+
+
+def _new_navigation_labels() -> dict[tuple[str, tuple[str, ...]], str]:
+    return {}
+
+
+def _new_finding_paths() -> set[tuple[str, ...]]:
+    return set()
+
+
+if TYPE_CHECKING or _TEXTUAL_TREE is not None:
+    _TREE_TOGGLE_WIDTH = _cell_len(str(_TreeBase.ICON_NODE))
     _TREE_LEAF_ICON = "\u2022 "
     _TREE_LEAF_WIDTH = _cell_len(_TREE_LEAF_ICON)
 
-    class _ResultsTree(_TEXTUAL_TREE):  # pyright: ignore[reportUntypedBaseClass]
+    class _ResultsTreeImpl(_TreeBase[_ResultsNodeData]):
         """Results tree that marks leaves and measures labels cheaply.
 
         A leaf node carries a dot instead of the expand triangle, so it is
@@ -64,26 +116,28 @@ if _TEXTUAL_TREE is not None:
         changes.
         """
 
-        def render_label(self, node: Any, base_style: Style, style: Style) -> Text:
+        def render_label(self, node: _TreeNode[_ResultsNodeData], base_style: Style, style: Style) -> Text:
             rendered = super().render_label(node, base_style, style)
             if node.allow_expand:
                 return rendered
             return Text.assemble((_TREE_LEAF_ICON, base_style), rendered)
 
-        def get_label_width(self, node: Any) -> int:
+        def get_label_width(self, node: _TreeNode[_ResultsNodeData]) -> int:
             label = node.label
             text = label.plain if isinstance(label, Text) else str(label)
             allow_expand = bool(node.allow_expand)
             cache_key = (text, allow_expand)
-            cached = getattr(node, "_sattlint_label_width", None)
+            cached = _LABEL_WIDTH_CACHE.get(node)
             if cached is not None and cached[0] == cache_key:
-                return int(cached[1])
+                return cached[1]
             width = _cell_len(text) + (_TREE_TOGGLE_WIDTH if allow_expand else _TREE_LEAF_WIDTH)
-            node._sattlint_label_width = (cache_key, width)
+            _LABEL_WIDTH_CACHE[node] = (cache_key, width)
             return width
 
+    _ResultsTree = _ResultsTreeImpl
+
 else:  # pragma: no cover - optional dependency path
-    _ResultsTree: Any = None
+    _ResultsTree = None
 
 
 _DECLARATION_ROLE_LABELS: dict[str, str] = {
@@ -118,19 +172,12 @@ def _severity_tag(severity: Severity) -> Text:
     return Text(f"[{severity}] ", style=_SEVERITY_STYLES.get(severity, ""))
 
 
-def _new_results_tree() -> Any:
+def _new_results_tree() -> _ResultsTree:
     tree = _ResultsTree("", id="results-tree")
     # Selecting a node reveals its findings; only the expand affordance (or
     # space) changes the tree shape. Textual's default also toggles on select.
     tree.auto_expand = False
     return tree
-
-
-@dataclass(frozen=True, slots=True)
-class _ModuleSelection:
-    target: RunTargetRecord
-    path: tuple[str, ...]
-    aliases: dict[str, tuple[str, ...]]
 
 
 @dataclass(slots=True)
@@ -144,9 +191,9 @@ class _ModuleNavigation:
     """
 
     first_selection: _ModuleSelection | None = None
-    nodes: dict[tuple[str, tuple[str, ...]], Any] = field(default_factory=dict)
-    labels: dict[tuple[str, tuple[str, ...]], str] = field(default_factory=dict)
-    finding_paths: set[tuple[str, ...]] = field(default_factory=set)
+    nodes: dict[tuple[str, tuple[str, ...]], _TreeNode[_ResultsNodeData]] = field(default_factory=_new_navigation_nodes)
+    labels: dict[tuple[str, tuple[str, ...]], str] = field(default_factory=_new_navigation_labels)
+    finding_paths: set[tuple[str, ...]] = field(default_factory=_new_finding_paths)
 
 
 def _format_run_timestamp(iso_text: str) -> str:
@@ -360,7 +407,7 @@ def _analyzer_label(analyzer: RunAnalyzerRecord) -> str:
     return label if analyzer.status == "completed" else f"{label} — {analyzer.status}"
 
 
-def _mark_leaf_nodes(root: Any) -> None:
+def _mark_leaf_nodes(root: _TreeNode[_ResultsNodeData]) -> None:
     """Disallow expansion on nodes without children after the tree is built.
 
     Nodes are created before their children are attached, so the final child
@@ -370,7 +417,7 @@ def _mark_leaf_nodes(root: Any) -> None:
         node.allow_expand = bool(node.children)
 
 
-def _auto_expand_single_child_chains(root: Any) -> None:
+def _auto_expand_single_child_chains(root: _TreeNode[_ResultsNodeData]) -> None:
     """Expand every descendant that has exactly one child.
 
     Chains of single-child branch nodes (common for nested module paths and
@@ -421,7 +468,9 @@ def _module_path_aliases(target: RunTargetRecord, root_name: str) -> dict[str, t
     candidates: dict[str, dict[tuple[str, ...], tuple[str, ...]]] = {}
     if target.module is not None:
         actual_roots = {identifier_key(child.name) for child in target.module.children}
-        pending = [(child, (root_name, child.name)) for child in target.module.children]
+        pending: list[tuple[RunModuleRecord, tuple[str, ...]]] = [
+            (child, (root_name, child.name)) for child in target.module.children
+        ]
         while pending:
             module, path = pending.pop()
             name = identifier_key(module.name)
@@ -440,12 +489,12 @@ def _module_path_aliases(target: RunTargetRecord, root_name: str) -> dict[str, t
 
 
 def _add_module_children(
-    parent: Any,
+    parent: _TreeNode[_ResultsNodeData],
     children: tuple[RunModuleRecord, ...],
     path: tuple[str, ...],
     target: RunTargetRecord,
     target_key: str,
-    branches: dict[tuple[str, ...], Any],
+    branches: dict[tuple[str, ...], _TreeNode[_ResultsNodeData]],
     finding_paths: set[tuple[str, ...]],
     finding_prefixes: set[tuple[str, ...]],
     aliases: dict[str, tuple[str, ...]],
@@ -456,9 +505,9 @@ def _add_module_children(
         child_path = (*path, child.name)
         if _module_path_key(child_path) not in finding_prefixes:
             continue
-        merged_paths = [child_path]
-        final = child
-        retained_children = tuple(
+        merged_paths: list[tuple[str, ...]] = [child_path]
+        final: RunModuleRecord = child
+        retained_children: tuple[RunModuleRecord, ...] = tuple(
             descendant
             for descendant in final.children
             if _module_path_key((*child_path, descendant.name)) in finding_prefixes
@@ -567,7 +616,7 @@ def _fully_acknowledged_paths(
                         key=analyzer.key,
                         name=analyzer.name,
                         status=analyzer.status,
-                        findings=findings,
+                        findings=tuple(findings),
                     )
                 )
                 for _kind, declaration_role, items in groups:
@@ -586,7 +635,7 @@ def _fully_acknowledged_paths(
 
 
 def _populate_module_navigation(
-    tree: Any,
+    tree: _ResultsTree,
     record: RunRecord,
     *,
     acknowledged: frozenset[str] = frozenset(),
@@ -627,7 +676,7 @@ def _populate_module_navigation(
         )
         navigation.nodes[root_node_key] = root_node
         navigation.labels[root_node_key] = root_label
-        branches = {root_key: root_node}
+        branches: dict[tuple[str, ...], _TreeNode[_ResultsNodeData]] = {root_key: root_node}
 
         if module is not None:
             _add_module_children(
@@ -872,9 +921,9 @@ def _module_findings_report(
     return model.render(expanded_details)
 
 
-if _TEXTUAL_STATIC is not None:
+if TYPE_CHECKING or _TEXTUAL_STATIC is not None:
 
-    class _FindingsReport(_TEXTUAL_STATIC):
+    class _FindingsReportImpl(_StaticBase):
         def __init__(
             self,
             content: str = "",
@@ -945,43 +994,79 @@ if _TEXTUAL_STATIC is not None:
             if self._model is not None and 0 <= index < len(self._model.acknowledgement_keys):
                 self._on_toggle_ack(self._run_id, self._model.acknowledgement_keys[index])
 
-else:
+    _FindingsReport = _FindingsReportImpl
+
+else:  # pragma: no cover - optional dependency path
     _FindingsReport = None
 
 
-def on_tree_node_selected(self: Any, event: Any) -> None:
-    node = getattr(event, "node", None)
-    data = getattr(node, "data", None)
+class _ResultsHost(_QueryHost, Protocol):
+    """The app state and seams the Results helpers act on."""
+
+    _project_path: Path | None
+    _active_request: InteractionRequest | None
+    _selected_run_record: RunRecord | None
+    _results_run_summaries: list[RunSummary]
+    _results_empty_state_written: bool
+    _results_tree_widget: _ResultsTree | None
+    _results_tree_render_key: str | None
+    _results_tree_run_id: str | None
+    _results_pending_run_id: str | None
+    _results_findings_widget: _FindingsReport | None
+    _results_navigation: _ModuleNavigation | None
+    _results_acknowledged: frozenset[str]
+    _selected_results_module: _ModuleSelection | None
+    _results_show_empty_analyzers_flag: bool
+
+    def call_after_refresh(self, callback: Callable[[], object]) -> None: ...
+    def present_request(
+        self, request: InteractionRequest, on_response_fn: Callable[[object], None] | None = None
+    ) -> None: ...
+    def _write_output(self, text: str) -> None: ...
+    def _report_error(self, title: str, message: str) -> None: ...
+    def _refresh_shell_state(self) -> None: ...
+    def _current_project_path(self) -> str: ...
+    def _results_show_empty_analyzers(self) -> bool: ...
+    def _render_results_tree(self, record: RunRecord) -> None: ...
+    def _render_selected_run(self) -> None: ...
+    def _refresh_results_runs_list(self) -> None: ...
+    def _refresh_results_view(self) -> None: ...
+    def _apply_pending_results_run_selection(self) -> None: ...
+    def _toggle_results_acknowledgement(self, run_id: str, key: str) -> None: ...
+
+
+def on_tree_node_selected(self: _ResultsHost, event: _TreeBase.NodeSelected[_ResultsNodeData]) -> None:
+    data = event.node.data
     if isinstance(data, _ModuleSelection):
         _select_results_module(self, data)
 
 
-def on_tree_node_highlighted(self: Any, event: Any) -> None:
-    data = getattr(getattr(event, "node", None), "data", None)
+def on_tree_node_highlighted(self: _ResultsHost, event: _TreeBase.NodeHighlighted[_ResultsNodeData]) -> None:
+    data = event.node.data
     if isinstance(data, _ModuleSelection):
         _select_results_module(self, data)
 
 
-def _select_results_module(self: Any, selection: _ModuleSelection) -> None:
-    current = getattr(self, "_selected_results_module", None)
+def _select_results_module(self: _ResultsHost, selection: _ModuleSelection) -> None:
+    current = self._selected_results_module
     if current is not None and current.target is selection.target and current.path == selection.path:
         return
     self._selected_results_module = selection
-    findings_report = getattr(self, "_results_findings_widget", None)
+    findings_report = self._results_findings_widget
     if findings_report is not None:
         findings_report.set_selection(
             selection,
             show_empty_analyzers=self._results_show_empty_analyzers(),
-            run_id=getattr(self, "_results_tree_run_id", ""),
-            acknowledged=getattr(self, "_results_acknowledged", frozenset()),
+            run_id=self._results_tree_run_id or "",
+            acknowledged=self._results_acknowledged,
         )
 
 
-def _refresh_results_module_colors(self: Any, acknowledged: frozenset[str]) -> None:
+def _refresh_results_module_colors(self: _ResultsHost, acknowledged: frozenset[str]) -> None:
     """Recolor module nodes after an acknowledgement toggle."""
-    navigation = getattr(self, "_results_navigation", None)
-    record = getattr(self, "_selected_run_record", None)
-    if not isinstance(navigation, _ModuleNavigation) or record is None:
+    navigation = self._results_navigation
+    record = self._selected_run_record
+    if navigation is None or record is None:
         return
     fully_acknowledged = _fully_acknowledged_paths(record, acknowledged)
     for node_key, node in navigation.nodes.items():
@@ -991,16 +1076,14 @@ def _refresh_results_module_colors(self: Any, acknowledged: frozenset[str]) -> N
             has_findings=path_key in navigation.finding_paths,
             fully_acknowledged=node_key in fully_acknowledged,
         )
-        refresh = getattr(node, "refresh", None)
-        if callable(refresh):
-            refresh()
+        node.refresh()
 
 
-def _toggle_results_acknowledgement(self: Any, run_id: str, key: str) -> None:
+def _toggle_results_acknowledgement(self: _ResultsHost, run_id: str, key: str) -> None:
     """Toggle one acknowledged finding on the selected run and persist it."""
     if not run_id or run_id != getattr(self, "_results_tree_run_id", None):
         return
-    acknowledged = set(getattr(self, "_results_acknowledged", frozenset()))
+    acknowledged = set(self._results_acknowledged)
     if key in acknowledged:
         acknowledged.remove(key)
         message = "Acknowledgement cleared."
@@ -1011,21 +1094,21 @@ def _toggle_results_acknowledgement(self: Any, run_id: str, key: str) -> None:
     self._results_acknowledged = updated
     if not save_run_acknowledgements(run_id, updated):
         message = f"{message} It could not be saved to the cache."
-    findings_report = getattr(self, "_results_findings_widget", None)
+    findings_report = self._results_findings_widget
     if findings_report is not None:
         findings_report.set_acknowledged(updated, run_id=run_id)
     _refresh_results_module_colors(self, updated)
     self._write_output(message)
 
 
-def _current_project_path(self: Any) -> str:
+def _current_project_path(self: _ResultsHost) -> str:
     """The open project file, or an empty string when no project is open.
 
     Only the project path can identify a stored run. The user config file is
     never a run's project, so runs started before a project is opened are not
     attributed to it.
     """
-    raw_path = getattr(self, "_project_path", None)
+    raw_path = self._project_path
     return "" if raw_path is None else str(raw_path)
 
 
@@ -1049,7 +1132,7 @@ def _project_path_key(path_text: str) -> str:
     return os.path.normcase(str(resolved))
 
 
-def _results_run_summaries(self: Any) -> tuple[RunSummary, ...]:
+def _results_run_summaries(self: _ResultsHost) -> tuple[RunSummary, ...]:
     """Stored runs that belong to the open project file.
 
     A run stored before the project path was recorded cannot be attributed to a
@@ -1062,7 +1145,7 @@ def _results_run_summaries(self: Any) -> tuple[RunSummary, ...]:
     return tuple(summary for summary in list_runs() if _project_path_key(summary.project_path) == project_key)
 
 
-def _apply_results_list_index(list_view: Any, index: int) -> None:
+def _apply_results_list_index(list_view: _ListViewBase, index: int) -> None:
     """Sync the ListView index once the rebuilt items are mounted.
 
     ``ListView.append`` mounts items asynchronously, so assigning ``index``
@@ -1075,15 +1158,16 @@ def _apply_results_list_index(list_view: Any, index: int) -> None:
         list_view.index = index
 
 
-def _refresh_results_runs_list(self: Any) -> None:
+def _refresh_results_runs_list(self: _ResultsHost) -> None:
     try:
-        list_view = self.query_one("#results-runs-list", _TEXTUAL_LIST_VIEW)
+        list_view = _query_required(self, "#results-runs-list", _ListViewBase)
     except _TEXTUAL_QUERY_ERRORS:
         return
 
     summaries = _results_run_summaries(self)
     self._results_run_summaries = list(summaries)
-    selected_id = getattr(self._selected_run_record, "run_id", None) if self._selected_run_record is not None else None
+    record = self._selected_run_record
+    selected_id = None if record is None else record.run_id
     highlight_index = None
     if selected_id is not None:
         for index, summary in enumerate(summaries):
@@ -1096,7 +1180,7 @@ def _refresh_results_runs_list(self: Any) -> None:
     # Keep the already-mounted items when the content is unchanged so the
     # selected run stays highlighted; only rebuild when the labels differ.
     existing_labels = [
-        str(getattr(next(iter(child.children), _TEXTUAL_STATIC("")), "renderable", "")) for child in list_view.children
+        str(getattr(next(iter(child.children), _StaticBase("")), "renderable", "")) for child in list_view.children
     ]
     new_labels = [_run_summary_label(summary) for summary in summaries]
     if existing_labels != new_labels:
@@ -1106,7 +1190,7 @@ def _refresh_results_runs_list(self: Any) -> None:
         # when the index assignment runs before the items are mounted.
         list_view.clear()
         for index, summary in enumerate(summaries):
-            item = _TEXTUAL_LIST_ITEM(_TEXTUAL_STATIC(_run_summary_label(summary)))
+            item = _ListItemBase(_StaticBase(_run_summary_label(summary)))
             if index == highlight_index:
                 item.set_class(True, "-highlight")
             list_view.append(item)
@@ -1116,28 +1200,28 @@ def _refresh_results_runs_list(self: Any) -> None:
         list_view.index = highlight_index
 
 
-def _render_selected_run(self: Any) -> None:
-    record = getattr(self, "_selected_run_record", None)
+def _render_selected_run(self: _ResultsHost) -> None:
+    record = self._selected_run_record
     if record is None:
         return
     self._render_results_tree(record)
 
 
-def _render_results_tree(self: Any, record: RunRecord) -> None:
+def _render_results_tree(self: _ResultsHost, record: RunRecord) -> None:
     if _TEXTUAL_TREE is None:
         self._write_output("Results tree is unavailable in the current Textual session.")
         return
     previous_run_id = getattr(self, "_results_tree_run_id", None)
     self._selected_run_record = record
-    tree = getattr(self, "_results_tree_widget", None)
+    tree = self._results_tree_widget
     if tree is None:
         tree = _new_results_tree()
-        tree_host = _query_required(self, "#results-tree-host", _TEXTUAL_VERTICAL)
+        tree_host = _query_required(self, "#results-tree-host", _VerticalBase)
         tree_host.mount(tree)
         self._results_tree_widget = tree
         self._results_tree_render_key = None
         self._results_tree_run_id = None
-    findings_report = getattr(self, "_results_findings_widget", None)
+    findings_report = self._results_findings_widget
     if findings_report is None:
         findings_report = _FindingsReport(
             "",
@@ -1145,7 +1229,7 @@ def _render_results_tree(self: Any, record: RunRecord) -> None:
             markup=False,
             on_toggle_ack=self._toggle_results_acknowledgement,
         )
-        _query_required(self, "#results-findings-host", _TEXTUAL_VERTICAL).mount(findings_report)
+        _query_required(self, "#results-findings-host", _VerticalBase).mount(findings_report)
         self._results_findings_widget = findings_report
     render_key = record.run_id
     if getattr(self, "_results_tree_render_key", None) != render_key:
@@ -1165,14 +1249,14 @@ def _render_results_tree(self: Any, record: RunRecord) -> None:
             self._selected_results_module,
             show_empty_analyzers=self._results_show_empty_analyzers(),
             run_id=record.run_id,
-            acknowledged=getattr(self, "_results_acknowledged", frozenset()),
+            acknowledged=self._results_acknowledged,
         )
     self._refresh_shell_state()
     if record.run_id != previous_run_id:
         self._write_output("Select a module to inspect its findings.")
 
 
-def _request_results_run_selection(self: Any, run_id: str) -> None:
+def _request_results_run_selection(self: _ResultsHost, run_id: str) -> None:
     """Load the run the user highlighted in the runs list, deferred.
 
     A highlight used to read the run from disk and rebuild the tree inline, so
@@ -1188,7 +1272,7 @@ def _request_results_run_selection(self: Any, run_id: str) -> None:
     self.call_after_refresh(self._apply_pending_results_run_selection)
 
 
-def _apply_pending_results_run_selection(self: Any) -> None:
+def _apply_pending_results_run_selection(self: _ResultsHost) -> None:
     run_id = self._results_pending_run_id
     self._results_pending_run_id = None
     if run_id is None or run_id == getattr(self, "_results_tree_run_id", None):
@@ -1201,11 +1285,11 @@ def _apply_pending_results_run_selection(self: Any) -> None:
     self._render_selected_run()
 
 
-def _results_show_empty_analyzers(self: Any) -> bool:
-    return bool(getattr(self, "_results_show_empty_analyzers_flag", False))
+def _results_show_empty_analyzers(self: _ResultsHost) -> bool:
+    return self._results_show_empty_analyzers_flag
 
 
-def _toggle_results_show_empty_analyzers(self: Any) -> None:
+def _toggle_results_show_empty_analyzers(self: _ResultsHost) -> None:
     self._results_show_empty_analyzers_flag = not self._results_show_empty_analyzers()
     self._write_output(
         "Now showing analyzers with no findings."
@@ -1215,8 +1299,8 @@ def _toggle_results_show_empty_analyzers(self: Any) -> None:
     self._render_selected_run()
 
 
-def _expand_all_results(self: Any) -> None:
-    tree = getattr(self, "_results_tree_widget", None)
+def _expand_all_results(self: _ResultsHost) -> None:
+    tree = self._results_tree_widget
     if tree is None:
         self._write_output("No analysis results are available yet.")
         return
@@ -1225,8 +1309,8 @@ def _expand_all_results(self: Any) -> None:
     self._write_output("Expanded all results.")
 
 
-def _collapse_all_results(self: Any) -> None:
-    tree = getattr(self, "_results_tree_widget", None)
+def _collapse_all_results(self: _ResultsHost) -> None:
+    tree = self._results_tree_widget
     if tree is None:
         self._write_output("No analysis results are available yet.")
         return
@@ -1236,34 +1320,37 @@ def _collapse_all_results(self: Any) -> None:
     self._write_output("Collapsed all results.")
 
 
-def _walk_tree_nodes(node: Any, *, include_root: bool = False) -> list[Any]:
-    nodes: list[Any] = [node] if include_root else []
-    for child in getattr(node, "children", ()):
+def _walk_tree_nodes(
+    node: _TreeNode[_ResultsNodeData], *, include_root: bool = False
+) -> list[_TreeNode[_ResultsNodeData]]:
+    nodes: list[_TreeNode[_ResultsNodeData]] = [node] if include_root else []
+    for child in node.children:
         nodes.append(child)
         nodes.extend(_walk_tree_nodes(child))
     return nodes
 
 
-def _refresh_results_view(self: Any) -> None:
+def _refresh_results_view(self: _ResultsHost) -> None:
     self._refresh_results_runs_list()
-    summaries = getattr(self, "_results_run_summaries", [])
+    summaries = self._results_run_summaries
     if not summaries:
         self._selected_run_record = None
         self._selected_results_module = None
         self._results_tree_run_id = None
         self._results_tree_render_key = None
-        tree = getattr(self, "_results_tree_widget", None)
+        tree = self._results_tree_widget
         if tree is not None:
             tree.reset("No matching runs", data=None)
-        findings_report = getattr(self, "_results_findings_widget", None)
+        findings_report = self._results_findings_widget
         if findings_report is not None:
             findings_report.update("No findings")
-        if not bool(getattr(self, "_results_empty_state_written", False)):
+        if not self._results_empty_state_written:
             self._results_empty_state_written = True
             self._write_output("No saved runs for this configuration. Run analyses from the Analyze view.")
         return
     self._results_empty_state_written = False
-    current_id = getattr(self._selected_run_record, "run_id", None)
+    selected_record = self._selected_run_record
+    current_id = None if selected_record is None else selected_record.run_id
     if current_id is None or not any(summary.run_id == current_id for summary in summaries):
         summary = summaries[0]
         record = load_run(summary.run_id)
@@ -1274,8 +1361,8 @@ def _refresh_results_view(self: Any) -> None:
     self._render_selected_run()
 
 
-def _delete_selected_run(self: Any) -> None:
-    record = getattr(self, "_selected_run_record", None)
+def _delete_selected_run(self: _ResultsHost) -> None:
+    record = self._selected_run_record
     if record is None:
         self._write_output("No run is selected.")
         return
@@ -1310,8 +1397,8 @@ def _delete_selected_run(self: Any) -> None:
 if TYPE_CHECKING:
 
     class _TextualResultsMixin:
-        def on_tree_node_selected(self, event: Any) -> None: ...
-        def on_tree_node_highlighted(self, event: Any) -> None: ...
+        def on_tree_node_selected(self, event: _TreeBase.NodeSelected[_ResultsNodeData]) -> None: ...
+        def on_tree_node_highlighted(self, event: _TreeBase.NodeHighlighted[_ResultsNodeData]) -> None: ...
         def _current_project_path(self) -> str: ...
         def _refresh_results_runs_list(self) -> None: ...
         def _render_results_tree(self, record: RunRecord) -> None: ...
