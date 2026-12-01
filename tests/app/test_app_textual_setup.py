@@ -22,6 +22,7 @@ from tests.helpers.app_textual_support import (
     isolate_textual_projects,
     make_textual_app,
     query_any_screen,
+    typed_cfg,
 )
 
 # Re-export the autouse fixtures so pytest registers them for this module.
@@ -75,7 +76,7 @@ def test_textual_setup_view_shows_selected_target_preview(tmp_path: Path) -> Non
             "mode": "draft",
         }
         app_instance = app_textual.SattLintTextualApp(
-            cfg=cfg,
+            cfg=typed_cfg(cfg),
             summarize_targets_fn=lambda _cfg: "targets",
             save_config_fn=lambda _path, _cfg: None,
             config_path=None,
@@ -97,20 +98,27 @@ def test_textual_setup_view_shows_selected_target_preview(tmp_path: Path) -> Non
             settings_col = app_instance.query_one("#setup-settings-col")
             assert app_instance._active_view == "setup"
             assert workspace_host.has_class("no-output")
-            assert str(view_title.renderable) == "Configuration Settings"
+            assert str(getattr(view_title, "renderable", "")) == "Configuration Settings"
             assert output_pane.has_class("is-hidden") is True
             assert app_instance.query_one("#setup-browser").has_class("is-hidden") is False
             assert str(getattr(browse_button, "label", "")) == "Add"
             assert str(getattr(program_button, "label", "")) == "Change folder"
             assert targets_col is not None
             assert settings_col is not None
-            assert str(app_instance.query_one("#setup-label-program-dir").renderable) == (
+            assert str(getattr(app_instance.query_one("#setup-label-program-dir"), "renderable", "")) == (
                 f"{program_dir.name}\n{program_dir}"
             )
-            assert str(app_instance.query_one("#setup-label-abb-dir").renderable) == f"{abb_dir.name}\n{abb_dir}"
-            assert str(app_instance.query_one("#setup-label-other-dirs").renderable) == "No extra libraries"
-            assert str(app_instance.query_one("#setup-label-icf-dir").renderable) == "Not configured"
-            assert str(app_instance.query_one("#setup-label-mode").renderable) == "Draft mode\n.s and .l files"
+            assert (
+                str(getattr(app_instance.query_one("#setup-label-abb-dir"), "renderable", ""))
+                == f"{abb_dir.name}\n{abb_dir}"
+            )
+            assert str(getattr(app_instance.query_one("#setup-label-other-dirs"), "renderable", "")) == (
+                "No extra libraries"
+            )
+            assert str(getattr(app_instance.query_one("#setup-label-icf-dir"), "renderable", "")) == "Not configured"
+            assert str(getattr(app_instance.query_one("#setup-label-mode"), "renderable", "")) == (
+                "Draft mode\n.s and .l files"
+            )
 
             targets_section = app_instance.query_one("#setup-targets-section")
             settings_section = app_instance.query_one("#setup-settings-section")
@@ -216,7 +224,7 @@ def test_textual_setup_hides_project_settings_when_no_configuration_is_open() ->
             "mode": "official",
         }
         app_instance = app_textual.SattLintTextualApp(
-            cfg=cfg,
+            cfg=typed_cfg(cfg),
             summarize_targets_fn=lambda _cfg: "targets",
             save_config_fn=lambda _path, _cfg: None,
             config_path=None,
@@ -236,7 +244,7 @@ def test_textual_setup_hides_project_settings_when_no_configuration_is_open() ->
                 "setup-label-other-dirs",
                 "setup-label-icf-dir",
             ):
-                assert str(app_instance.query_one(f"#{label_id}").renderable) == ""
+                assert str(getattr(app_instance.query_one(f"#{label_id}"), "renderable", "")) == ""
 
     asyncio.run(_run())
 
@@ -324,7 +332,7 @@ def test_textual_setup_target_button_click_adds_and_removes_target(tmp_path: Pat
             "mode": "draft",
         }
         app_instance = app_textual.SattLintTextualApp(
-            cfg=cfg,
+            cfg=typed_cfg(cfg),
             summarize_targets_fn=lambda _cfg: "targets",
             save_config_fn=lambda _path, _cfg: None,
             config_path=None,
@@ -348,8 +356,8 @@ def test_textual_setup_target_button_click_adds_and_removes_target(tmp_path: Pat
             assert app_instance._selected_configured_target == "TargetA"
 
             # Click remove to remove the selected target
-            remove_button = app_instance.query_one("#setup-target-remove")
-            app_instance.on_button_pressed(SimpleNamespace(button=remove_button))
+            remove_button = app_instance.query_one("#setup-target-remove", app_textual_widgets_module._ButtonBase)
+            app_instance.on_button_pressed(app_textual_widgets_module._ButtonBase.Pressed(remove_button))
             await pilot.pause()
 
             assert cfg["analyzed_programs_and_libraries"] == []
@@ -371,7 +379,7 @@ def test_textual_setup_add_selected_target_marks_dirty(tmp_path: Path, monkeypat
         "mode": "draft",
     }
     app_instance = app_textual.SattLintTextualApp(
-        cfg=cfg,
+        cfg=typed_cfg(cfg),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -387,7 +395,7 @@ def test_textual_setup_add_selected_target_marks_dirty(tmp_path: Path, monkeypat
     app_instance._active_view = "setup"
     original_targets = cfg["analyzed_programs_and_libraries"]
 
-    app_instance._add_selected_setup_target()
+    app_instance._add_selected_setup_target(None)
 
     assert cfg["analyzed_programs_and_libraries"] == ["TargetA"]
     assert cfg["analyzed_programs_and_libraries"] is not original_targets
@@ -408,7 +416,7 @@ def test_textual_setup_remove_selected_target_marks_dirty(tmp_path: Path, monkey
         "mode": "draft",
     }
     app_instance = app_textual.SattLintTextualApp(
-        cfg=cfg,
+        cfg=typed_cfg(cfg),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,

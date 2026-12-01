@@ -30,6 +30,7 @@ from tests.helpers.app_textual_support import (
     make_textual_app,
     query_any_screen,
     screen_row_bgcolors,
+    typed_cfg,
 )
 
 # Re-export the autouse fixtures so pytest registers them for this module.
@@ -45,7 +46,7 @@ def test_textual_top_chrome_removes_banner_and_mounts_summary_strip() -> None:
 
     async def _run() -> None:
         app_instance = app_textual.SattLintTextualApp(
-            cfg={},
+            cfg=typed_cfg({}),
             summarize_targets_fn=lambda _cfg: "targets",
             save_config_fn=lambda _path, _cfg: None,
             config_path=None,
@@ -70,7 +71,7 @@ def test_textual_toolbar_is_available_with_summary_strip() -> None:
 
     async def _run() -> None:
         app_instance = app_textual.SattLintTextualApp(
-            cfg={"analyzed_programs_and_libraries": ["Target1", "Target2"]},
+            cfg=typed_cfg({"analyzed_programs_and_libraries": ["Target1", "Target2"]}),
             summarize_targets_fn=lambda _cfg: "targets",
             save_config_fn=lambda _path, _cfg: None,
             config_path=None,
@@ -80,9 +81,9 @@ def test_textual_toolbar_is_available_with_summary_strip() -> None:
         async with app_instance.run_test() as pilot:
             await pilot.pause()
 
-            summary_text = str(app_instance.query_one("#status-summary").renderable)
+            summary_text = str(getattr(app_instance.query_one("#status-summary"), "renderable", ""))
             assert "No configuration open" in summary_text
-            assert str(app_instance.query_one("#status-project").renderable) == "No configuration"
+            assert str(getattr(app_instance.query_one("#status-project"), "renderable", "")) == "No configuration"
             assert app_instance.query_one("#nav-tabs") is not None
             assert app_instance.query_one("#nav-tab-analyze") is not None
             output_pane = app_instance.query_one("#output-pane")
@@ -98,7 +99,7 @@ def test_textual_quit_keybinding_does_not_crash() -> None:
 
     async def _run() -> None:
         app_instance = app_textual.SattLintTextualApp(
-            cfg={},
+            cfg=typed_cfg({}),
             summarize_targets_fn=lambda _cfg: "targets",
             save_config_fn=lambda _path, _cfg: None,
             config_path=None,
@@ -119,7 +120,7 @@ def test_textual_ctrl_c_copy_binding_copies_session_output() -> None:
     async def _run() -> None:
         copied: list[str] = []
         app_instance = app_textual.SattLintTextualApp(
-            cfg={},
+            cfg=typed_cfg({}),
             summarize_targets_fn=lambda _cfg: "targets",
             save_config_fn=lambda _path, _cfg: None,
             config_path=None,
@@ -211,7 +212,7 @@ def test_textual_session_output_preserves_manual_scroll_position_on_new_output()
 
     async def _run() -> None:
         app_instance = app_textual.SattLintTextualApp(
-            cfg={},
+            cfg=typed_cfg({}),
             summarize_targets_fn=lambda _cfg: "targets",
             save_config_fn=lambda _path, _cfg: None,
             config_path=None,
@@ -245,7 +246,7 @@ def test_textual_session_output_keeps_following_when_already_at_bottom() -> None
 
     async def _run() -> None:
         app_instance = app_textual.SattLintTextualApp(
-            cfg={},
+            cfg=typed_cfg({}),
             summarize_targets_fn=lambda _cfg: "targets",
             save_config_fn=lambda _path, _cfg: None,
             config_path=None,
@@ -273,7 +274,7 @@ def test_textual_session_output_keeps_following_when_already_at_bottom() -> None
 
 def test_textual_toolbar_navigation_switches_view_without_starting_action(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = app_textual.SattLintTextualApp(
-        cfg={},
+        cfg=typed_cfg({}),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -292,7 +293,7 @@ def test_textual_toolbar_navigation_switches_view_without_starting_action(monkey
 
 def test_textual_menu_file_actions_respect_the_busy_guard(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = app_textual.SattLintTextualApp(
-        cfg={},
+        cfg=typed_cfg({}),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -320,7 +321,7 @@ def test_textual_menu_file_actions_respect_the_busy_guard(monkeypatch: pytest.Mo
 
 def test_textual_toolbar_help_action_opens_help_popup(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = app_textual.SattLintTextualApp(
-        cfg={},
+        cfg=typed_cfg({}),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -359,7 +360,7 @@ def test_textual_toolbar_key_switches_routed_view() -> None:
 
     async def _run() -> None:
         app_instance = app_textual.SattLintTextualApp(
-            cfg={},
+            cfg=typed_cfg({}),
             summarize_targets_fn=lambda _cfg: "targets",
             save_config_fn=lambda _path, _cfg: None,
             config_path=None,
@@ -367,13 +368,13 @@ def test_textual_toolbar_key_switches_routed_view() -> None:
         )
 
         async with app_instance.run_test() as pilot:
-            assert str(app_instance.query_one("#view-title").renderable) == "Analyze"
+            assert str(getattr(app_instance.query_one("#view-title"), "renderable", "")) == "Analyze"
 
             await pilot.press("ctrl+3")
             await pilot.pause()
 
             assert app_instance._active_view == "setup"
-            assert str(app_instance.query_one("#view-title").renderable) == "Configuration Settings"
+            assert str(getattr(app_instance.query_one("#view-title"), "renderable", "")) == "Configuration Settings"
             assert app_instance.query_one("#nav-tab-setup").has_class("nav-tab-active") is True
 
     asyncio.run(_run())
@@ -385,7 +386,7 @@ def test_textual_toolbar_keys_respect_busy_guard() -> None:
 
     async def _run() -> None:
         app_instance = app_textual.SattLintTextualApp(
-            cfg={},
+            cfg=typed_cfg({}),
             summarize_targets_fn=lambda _cfg: "targets",
             save_config_fn=lambda _path, _cfg: None,
             config_path=None,
@@ -442,7 +443,7 @@ def test_textual_app_uses_explicit_mixins() -> None:
 
 def test_textual_toolbar_actions_are_ignored_while_interaction_screen_is_open(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = app_textual.SattLintTextualApp(
-        cfg={},
+        cfg=typed_cfg({}),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,

@@ -1,5 +1,9 @@
-# pyright: reportUnknownLambdaType=false, reportUnknownArgumentType=false
-"""Managed actions, view activation, and session output retention."""
+# pyright: reportPrivateUsage=false, reportUnknownLambdaType=false, reportUnknownArgumentType=false
+"""Managed actions, view activation, and session output retention.
+
+These tests drive the shell's internal action handlers and retention state
+directly, so its private members are part of the surface under test.
+"""
 
 from __future__ import annotations
 
@@ -18,6 +22,7 @@ from tests.helpers.app_textual_support import (
     isolate_app_config_path,
     isolate_textual_projects,
     make_textual_app,
+    typed_cfg,
 )
 
 # Re-export the autouse fixtures so pytest registers them for this module.
@@ -30,12 +35,12 @@ __all__ = [
 def test_textual_start_action_starts_a_daemon_thread(monkeypatch: pytest.MonkeyPatch) -> None:
     created_threads: list[object] = []
 
-    class FakeThread:
+    class FakeThread(threading.Thread):
         def start(self) -> None:
             return None
 
     class FakeTextualApp(app_textual.SattLintTextualApp):
-        def _start_action_thread(self, _work: Any, *, label: str, action_id: str) -> object:
+        def _start_action_thread(self, work: Any, *, label: str, action_id: str) -> threading.Thread:
             assert label == "Run selected analyses"
             assert action_id == "action-analyze"
             thread = FakeThread()
@@ -43,7 +48,7 @@ def test_textual_start_action_starts_a_daemon_thread(monkeypatch: pytest.MonkeyP
             return thread
 
     app_instance = FakeTextualApp(
-        cfg={"analyzed_programs_and_libraries": ["TargetA"]},
+        cfg=typed_cfg({"analyzed_programs_and_libraries": ["TargetA"]}),
         summarize_targets_fn=lambda _cfg: "targets",
         get_help_text_fn=lambda _cfg: "Help text",
         save_config_fn=lambda _path, _cfg: None,
@@ -113,14 +118,14 @@ def test_textual_schedule_ui_coroutine_tracks_pending_task(monkeypatch: pytest.M
 
 def test_textual_start_action_reports_type_errors_from_action(monkeypatch: pytest.MonkeyPatch) -> None:
     class FakeTextualApp(app_textual.SattLintTextualApp):
-        def _start_action_thread(self, work: Any, *, label: str, action_id: str) -> object:
+        def _start_action_thread(self, work: Any, *, label: str, action_id: str) -> threading.Thread:
             assert label == "Run selected analyses"
             assert action_id == "action-analyze"
             work()
-            return SimpleNamespace(start=lambda: None)
+            return threading.Thread(target=lambda: None)
 
     app_instance = FakeTextualApp(
-        cfg={"analyzed_programs_and_libraries": ["TargetA"]},
+        cfg=typed_cfg({"analyzed_programs_and_libraries": ["TargetA"]}),
         summarize_targets_fn=lambda _cfg: "targets",
         get_help_text_fn=lambda _cfg: "Help text",
         save_config_fn=lambda _path, _cfg: None,
@@ -176,7 +181,7 @@ def test_textual_activate_view_leaves_dirty_setup_changes_unsaved(monkeypatch: p
 
 def test_textual_finish_action_clears_dirty_after_success() -> None:
     app_instance = app_textual.SattLintTextualApp(
-        cfg={},
+        cfg=typed_cfg({}),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -193,7 +198,7 @@ def test_textual_finish_action_clears_dirty_after_success() -> None:
 
 def test_textual_quit_action_leaves_while_an_action_is_running(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = app_textual.SattLintTextualApp(
-        cfg={},
+        cfg=typed_cfg({}),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -212,7 +217,7 @@ def test_textual_quit_action_leaves_while_an_action_is_running(monkeypatch: pyte
 
 def test_textual_quit_action_forces_cancellation_before_exiting(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = app_textual.SattLintTextualApp(
-        cfg={},
+        cfg=typed_cfg({}),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -221,7 +226,9 @@ def test_textual_quit_action_forces_cancellation_before_exiting(monkeypatch: pyt
     cancelled: list[dict[str, object]] = []
     exited: list[str] = []
     app_instance._busy = True
-    app_instance._active_cancellation = SimpleNamespace(cancel=lambda **kwargs: cancelled.append(kwargs))
+    monkeypatch.setattr(
+        app_instance, "_active_cancellation", SimpleNamespace(cancel=lambda **kwargs: cancelled.append(kwargs))
+    )
 
     monkeypatch.setattr(app_instance, "exit", lambda: exited.append("exit"))
 
@@ -348,7 +355,7 @@ def test_textual_quit_does_not_wait_for_a_running_action() -> None:
 
 def test_textual_write_output_preserves_blank_lines(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = app_textual.SattLintTextualApp(
-        cfg={},
+        cfg=typed_cfg({}),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -381,7 +388,7 @@ def test_textual_write_output_preserves_blank_lines(monkeypatch: pytest.MonkeyPa
 
 def test_textual_write_output_inserts_spacing_before_target_headers(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = app_textual.SattLintTextualApp(
-        cfg={},
+        cfg=typed_cfg({}),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -419,7 +426,7 @@ def test_textual_write_output_inserts_spacing_before_target_headers(monkeypatch:
 
 def test_textual_write_output_caps_retained_lines(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = app_textual.SattLintTextualApp(
-        cfg={},
+        cfg=typed_cfg({}),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -506,7 +513,7 @@ def test_textual_write_output_promotes_target_load_error_to_popup(monkeypatch: p
         pytest.skip("Textual not installed")
 
     app_instance = app_textual.SattLintTextualApp(
-        cfg={},
+        cfg=typed_cfg({}),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -552,7 +559,7 @@ def test_textual_write_output_ignores_plain_target_headers(monkeypatch: pytest.M
         pytest.skip("Textual not installed")
 
     app_instance = app_textual.SattLintTextualApp(
-        cfg={},
+        cfg=typed_cfg({}),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,

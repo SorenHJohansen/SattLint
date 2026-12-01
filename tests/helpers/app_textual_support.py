@@ -133,7 +133,7 @@ def make_textual_app(
         return None
 
     app_instance = app_textual.SattLintTextualApp(
-        cfg=cfg if cfg is not None else {"analyzed_programs_and_libraries": ["TargetA"]},
+        cfg=typed_cfg(cfg if cfg is not None else {"analyzed_programs_and_libraries": ["TargetA"]}),
         summarize_targets_fn=_summarize_targets,
         get_help_text_fn=_help_text,
         save_config_fn=save_config_fn or _save_config,

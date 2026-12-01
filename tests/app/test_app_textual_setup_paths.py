@@ -35,7 +35,7 @@ def test_textual_setup_remove_other_lib_dir_presents_menu(monkeypatch: pytest.Mo
         "mode": "draft",
     }
     app_instance = app_textual.SattLintTextualApp(
-        cfg=cfg,
+        cfg=typed_cfg(cfg),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -85,7 +85,7 @@ def test_textual_setup_remove_other_lib_dir_ignores_invalid_choice(
         "mode": "draft",
     }
     app_instance = app_textual.SattLintTextualApp(
-        cfg=cfg,
+        cfg=typed_cfg(cfg),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -127,7 +127,7 @@ def test_textual_setup_remove_other_lib_dir_empty_writes_message(monkeypatch: py
         "mode": "draft",
     }
     app_instance = app_textual.SattLintTextualApp(
-        cfg=cfg,
+        cfg=typed_cfg(cfg),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -200,7 +200,7 @@ def test_textual_setup_prompt_updates_program_dir(tmp_path: Path, monkeypatch: p
         "mode": "draft",
     }
     app_instance = app_textual.SattLintTextualApp(
-        cfg=cfg,
+        cfg=typed_cfg(cfg),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -255,7 +255,7 @@ def test_textual_setup_prompt_replaces_whole_other_lib_dirs_list(
         "mode": "draft",
     }
     app_instance = app_textual.SattLintTextualApp(
-        cfg=cfg,
+        cfg=typed_cfg(cfg),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -311,7 +311,7 @@ def test_textual_setup_dir_picker_pushes_browser_and_applies_program_dir(
         "mode": "draft",
     }
     app_instance = app_textual.SattLintTextualApp(
-        cfg=cfg,
+        cfg=typed_cfg(cfg),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -352,7 +352,7 @@ def test_textual_setup_dir_picker_ignores_non_path_result(tmp_path: Path, monkey
         "mode": "draft",
     }
     app_instance = app_textual.SattLintTextualApp(
-        cfg=cfg,
+        cfg=typed_cfg(cfg),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -380,7 +380,7 @@ def test_textual_setup_dir_picker_appends_to_other_lib_dirs(tmp_path: Path, monk
         "mode": "draft",
     }
     app_instance = app_textual.SattLintTextualApp(
-        cfg=cfg,
+        cfg=typed_cfg(cfg),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,

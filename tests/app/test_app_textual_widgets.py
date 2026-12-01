@@ -21,6 +21,7 @@ from tests.helpers.app_textual_support import (
     isolate_textual_projects,
     make_textual_app,
     query_any_screen,
+    typed_cfg,
 )
 
 # Re-export the autouse fixtures so pytest registers them for this module.
@@ -59,7 +60,7 @@ def test_textual_ast_refresh_modal_keeps_a_large_failure_report_on_screen() -> N
 
     async def _run() -> None:
         app_instance = app_textual.SattLintTextualApp(
-            cfg={},
+            cfg=typed_cfg({}),
             summarize_targets_fn=lambda _cfg: "targets",
             save_config_fn=lambda _path, _cfg: None,
             config_path=None,
@@ -213,7 +214,7 @@ def test_textual_show_error_modal_pushes_error_screen(monkeypatch: pytest.Monkey
         pytest.skip("Textual not installed")
 
     app_instance = app_textual.SattLintTextualApp(
-        cfg={},
+        cfg=typed_cfg({}),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,

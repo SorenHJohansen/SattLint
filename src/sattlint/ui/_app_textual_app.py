@@ -1,15 +1,28 @@
+# pyright: reportPrivateUsage=false, reportIncompatibleMethodOverride=false
+# The shell assembles the UI's private mixins and shared Textual aliases by design,
+# and its synchronous quit/back actions intentionally override Textual's async ones.
+
 from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
+from ..analyzers.framework import AnalyzerSpec
+from ..cli.interaction import MenuInteraction
 from ..config.types import ConfigDict
-from ._app_textual_actions import _TextualActionsMixin
+from ..project import SattLintProjectFile
+from ._app_textual_actions import (
+    _FocusTarget,
+    _InteractionPane,
+    _PendingInteraction,
+    _ResponseCallback,
+    _TextualActionsMixin,
+)
 from ._app_textual_analyze import _TextualAnalyzeMixin
-from ._app_textual_progress import _TextualProgressMixin
+from ._app_textual_progress import _AnalysisProgressState, _TextualProgressMixin
 from ._app_textual_results import _TextualResultsMixin
 from ._app_textual_settings import _TextualSettingsMixin
 from ._app_textual_setup import _TextualSetupMixin
@@ -26,11 +39,22 @@ from ._app_textual_shared import (
     DEFAULT_SHELL_TITLE,
     MENU_DEFINITIONS,
     TEXTUAL_SHELL_CSS,
+    InteractionRequest,
     TextualInteractionBridge,
     _SessionOutputLog,
     _ShellViewState,
 )
 from ._app_textual_widgets import _MenubarWidget
+
+if TYPE_CHECKING:
+    from textual.app import App as _AppBase
+    from textual.app import ComposeResult as _ComposeResult
+    from textual.binding import BindingType
+    from textual.widgets import RichLog as _SessionOutputWidget
+else:
+    _AppBase = _TEXTUAL_APP
+    _ComposeResult = _TEXTUAL_COMPOSE_RESULT
+    _SessionOutputWidget = _SessionOutputLog
 
 _DEFAULT_VIEW_REGISTRY: dict[str, _ShellViewState] = {
     "analyze": _ShellViewState(
@@ -66,8 +90,7 @@ _DEFAULT_VIEW_REGISTRY: dict[str, _ShellViewState] = {
 }
 
 
-if _TEXTUAL_APP is not None:
-    _SessionOutputWidget: Any = _SessionOutputLog
+if TYPE_CHECKING or _TEXTUAL_APP is not None:
 
     class SattLintTextualAppImpl(
         _TextualSetupMixin,
@@ -76,13 +99,13 @@ if _TEXTUAL_APP is not None:
         _TextualProgressMixin,
         _TextualSettingsMixin,
         _TextualResultsMixin,
-        _TEXTUAL_APP,
+        _AppBase[object],
     ):
         """Owns the main Textual shell by composing the setup, actions, analyze, settings, and results mixins."""
 
         TITLE = DEFAULT_SHELL_TITLE
 
-        BINDINGS: ClassVar[list[tuple[str, str, str]]] = APP_SHELL_BINDINGS
+        BINDINGS: ClassVar[list[BindingType]] = [*APP_SHELL_BINDINGS]
 
         _VIEW_REGISTRY: ClassVar[dict[str, _ShellViewState]] = _DEFAULT_VIEW_REGISTRY
         _VIEW_ACTIONS: ClassVar[dict[str, str]] = {
@@ -106,14 +129,14 @@ if _TEXTUAL_APP is not None:
             self,
             *,
             cfg: ConfigDict,
-            summarize_targets_fn: Any,
-            get_help_text_fn: Any | None = None,
-            save_config_fn: Any,
-            config_path: Any,
+            summarize_targets_fn: Callable[[ConfigDict], object],
+            get_help_text_fn: Callable[[ConfigDict], object] | None = None,
+            save_config_fn: Callable[[Path, ConfigDict], None],
+            config_path: Path | None,
             quit_app_error: type[BaseException],
-            analysis_handlers: dict[str, Callable[..., Any]] | None = None,
-            get_enabled_analyzers_fn: Any | None = None,
-            ensure_ast_cache_fn: Any | None = None,
+            analysis_handlers: dict[str, Callable[..., object]] | None = None,
+            get_enabled_analyzers_fn: Callable[[], Sequence[AnalyzerSpec]] | None = None,
+            ensure_ast_cache_fn: Callable[..., bool] | None = None,
         ) -> None:
             super().__init__()
             self._analysis_handlers = analysis_handlers or {}
@@ -143,7 +166,7 @@ if _TEXTUAL_APP is not None:
             self._active_job_action_id: str | None = None
             self._active_job_label: str | None = None
             self._active_job_started_at: float | None = None
-            self._project: Any | None = None
+            self._project: SattLintProjectFile | None = None
             self._ast_refresh_pending = False
             self._analyze_focused_entry_id: str | None = None
             self._analyze_selected_entry_ids: set[str] = set()
@@ -160,21 +183,21 @@ if _TEXTUAL_APP is not None:
             self._setup_candidate_index = 0
             self._setup_target_names_list: list[str] = []
             self._selected_configured_target: str | None = None
-            self._active_request = None
-            self._active_request_callback: Any = None
-            self._interaction_pane: Any = None
-            self._interaction_previous_focus: Any = None
+            self._active_request: InteractionRequest | None = None
+            self._active_request_callback: _ResponseCallback | None = None
+            self._interaction_pane: _InteractionPane | None = None
+            self._interaction_previous_focus: _FocusTarget | None = None
             self._error_modal_active = False
-            self._pending_interactions: deque[tuple[Any, Any | None]] = deque()
-            self._pending_ui_tasks: set[asyncio.Task[Any]] = set()
+            self._pending_interactions: deque[_PendingInteraction] = deque()
+            self._pending_ui_tasks: set[asyncio.Task[object]] = set()
             self._last_output_line: str | None = None
             self._session_output_lines: list[str] = []
             self._session_output_dropped_line_count = 0
             self._pending_error_target_name: str | None = None
             self._last_output_target_name: str | None = None
-            self._analysis_progress: Any | None = None
+            self._analysis_progress: _AnalysisProgressState | None = None
 
-        def compose(self) -> _TEXTUAL_COMPOSE_RESULT:  # noqa: PLR0915
+        def compose(self) -> _ComposeResult:  # noqa: PLR0915
             with _TEXTUAL_VERTICAL(id="top-bar"):
                 yield _MenubarWidget(menus=MENU_DEFINITIONS)
                 with _TEXTUAL_HORIZONTAL(id="nav-tabs"):
@@ -438,23 +461,23 @@ if _TEXTUAL_APP is not None:
     SattLintTextualAppImpl.__qualname__ = "SattLintTextualApp"
     SattLintTextualApp = SattLintTextualAppImpl
 else:  # pragma: no cover - optional dependency path
-    SattLintTextualApp: Any = None
+    SattLintTextualApp = None
 
 
 def run_textual_shell(
     cfg: ConfigDict,
     *,
-    summarize_targets_fn: Any,
-    get_help_text_fn: Any | None = None,
-    save_config_fn: Any,
-    config_path: Any,
+    summarize_targets_fn: Callable[[ConfigDict], object],
+    get_help_text_fn: Callable[[ConfigDict], object] | None = None,
+    save_config_fn: Callable[[Path, ConfigDict], None],
+    config_path: Path | None,
     quit_app_error: type[BaseException],
-    analysis_handlers: dict[str, Callable[..., Any]] | None = None,
-    get_enabled_analyzers_fn: Any | None = None,
-    has_analyzed_targets_fn: Any | None = None,
-    ensure_ast_cache_fn: Any | None = None,
-    set_textual_menu_interaction_fn: Any | None = None,
-    clear_textual_menu_interaction_fn: Any | None = None,
+    analysis_handlers: dict[str, Callable[..., object]] | None = None,
+    get_enabled_analyzers_fn: Callable[[], Sequence[AnalyzerSpec]] | None = None,
+    has_analyzed_targets_fn: Callable[[ConfigDict], bool] | None = None,
+    ensure_ast_cache_fn: Callable[..., bool] | None = None,
+    set_textual_menu_interaction_fn: Callable[[MenuInteraction | None], None] | None = None,
+    clear_textual_menu_interaction_fn: Callable[[], None] | None = None,
 ) -> None:
     if _TEXTUAL_APP is None:
         raise RuntimeError("Textual UI requested, but textual is not installed")

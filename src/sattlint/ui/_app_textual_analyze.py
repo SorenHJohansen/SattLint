@@ -1,11 +1,25 @@
+# pyright: reportPrivateUsage=false, reportUnusedClass=false
+# The Analyze mixin shares the private _TEXTUAL_* widget aliases, the analyzer
+# list id prefix, the shared query protocol and helpers (_QueryHost,
+# _query_required, _stringify_value), and the label/value renderable
+# (_label_value_renderable) with its sibling UI modules by design.
+# _TextualAnalyzeMixin exists only in the type-checking branch and is imported by
+# the app module rather than used inside this file, so the per-file unused check
+# cannot see that use.
+
 from __future__ import annotations
 
 import inspect
+from collections.abc import Callable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol, overload
 
 from ..application.analyze import no_analyzer_selection_message
+from ..application.cancellation import AnalysisCancellation
+from ..config.types import ConfigDict
+from ..core.progress import AnalysisProgressEvent
 from ._app_textual_actions import _label_value_renderable
 from ._app_textual_shared import (
     _ANALYZER_LIST_ID_PREFIX,
@@ -16,8 +30,41 @@ from ._app_textual_shared import (
     _TEXTUAL_VERTICAL,
     NO_PROJECT_NOTICE,
     _query_required,
+    _QueryHost,
     _stringify_value,
 )
+
+if TYPE_CHECKING:
+    from textual.widgets import SelectionList as _SelectionListBase
+
+    _AnalyzerSelectionList = _SelectionListBase[object]
+else:
+    _AnalyzerSelectionList = _TEXTUAL_SELECTION_LIST
+
+
+class _AnalyzerSpecLike(Protocol):
+    """The analyzer metadata the Select view reads from the registry."""
+
+    key: str
+    name: str
+    description: str
+    category: str
+
+
+class _SessionOutputWidget(Protocol):
+    """The session log surface the focused-analyzer help text is written to."""
+
+    def write(self, content: object, *, scroll_end: bool | None = None) -> object: ...
+    def append_plain_text(self, text: str) -> None: ...
+
+
+@dataclass(frozen=True)
+class _AnalyzerSectionSpec:
+    """The single section the analyzer list shows."""
+
+    section_id: str
+    label: str
+    description: str
 
 
 @dataclass(frozen=True)
@@ -30,12 +77,97 @@ class _AnalyzerItem:
     category: str
 
 
-def on_selection_list_selection_toggled(self: Any, event: Any) -> None:
+#: Fallback for the run-result collections the Analyze view reads by duck
+#: typing. The annotation keeps the fallback typed instead of collapsing to the
+#: empty-tuple type, which would make the loop bodies unreachable.
+_NO_RUN_ITEMS: tuple[object, ...] = ()
+
+
+class _AnalyzeHost(_QueryHost, Protocol):
+    """The app state and seams the Analyze helpers act on."""
+
+    _cfg: ConfigDict
+    _project_path: Path | None
+    _analysis_handlers: dict[str, Callable[..., object]]
+    _get_enabled_analyzers_fn: Callable[[], Sequence[_AnalyzerSpecLike]] | None
+    _analyze_focused_entry_id: str | None
+    _analyze_selected_entry_ids: set[str]
+    _analyze_help_shown: bool
+    _analyze_help_entry_id: str | None
+    _suppress_analyze_events: bool
+    _session_output_lines: list[str]
+
+    @overload
+    def query_one(self, selector: str) -> _SessionOutputWidget: ...
+
+    @overload
+    def query_one[WidgetT](self, selector: str, expect_type: type[WidgetT]) -> WidgetT: ...
+
+    def call_after_refresh(self, callback: Callable[..., object], *args: object) -> None: ...
+    def set_focus(self, widget: object | None = None) -> None: ...
+
+    def _write_output(self, text: str) -> None: ...
+    def _emit_output_from_thread(self, text: str) -> None: ...
+    def _call_on_ui(self, callback: Callable[..., object], *args: object, **kwargs: object) -> None: ...
+    def _clear_session_output(self) -> None: ...
+    def _refresh_view(self) -> None: ...
+    def _refresh_shell_state(self) -> None: ...
+    def _activate_view(self, view_name: str) -> None: ...
+    def _project_loaded(self) -> bool: ...
+    def _setup_has_targets(self) -> bool: ...
+    def _configured_target_names(self) -> Sequence[str]: ...
+    def _targets_action_allowed(self, action_text: str) -> bool: ...
+    def _receive_analysis_progress(self, event: AnalysisProgressEvent) -> None: ...
+    def _start_action(
+        self,
+        label: str,
+        action_fn: Callable[..., object],
+        *,
+        action_id: str,
+        marks_dirty: bool = False,
+        clear_dirty_on_success: bool = False,
+        cancellable: bool = False,
+    ) -> None: ...
+
+    # The helpers below live in this module; they are part of the host surface
+    # because the other helpers call them through ``self``.
+    def _sync_analyze_selection_from_selection_list(self, selection_list: _AnalyzerSelectionList) -> bool: ...
+    def _selection_list_highlighted_entry_id(self, selection_list: _AnalyzerSelectionList) -> str | None: ...
+    def _write_focused_entry_to_output(self) -> None: ...
+    def _available_analyzer_items(self) -> tuple[_AnalyzerItem, ...]: ...
+    def _analyzer_items(self) -> tuple[_AnalyzerItem, ...]: ...
+    def _analyzer_section_groups(self) -> tuple[tuple[_AnalyzerSectionSpec, tuple[_AnalyzerItem, ...]], ...]: ...
+    def _analyzer_entry_ids(self) -> tuple[str, ...]: ...
+    def _ordered_analyzer_entry_ids(self) -> tuple[str, ...]: ...
+    def _analyzer_entry(self, entry_id: str | None) -> _AnalyzerItem | None: ...
+    def _normalize_analyze_state(self) -> None: ...
+    def _ordered_selected_analyze_entry_ids(self) -> tuple[str, ...]: ...
+    def _selected_analyzer_keys(self) -> tuple[str, ...]: ...
+    def _analyze_section_list_id(self, section_id: str) -> str: ...
+    def _analyze_section_id_from_list(self, selection_list: _AnalyzerSelectionList) -> str | None: ...
+    def _update_analyze_selection_list(
+        self, selection_list: _AnalyzerSelectionList, items: tuple[_AnalyzerItem, ...]
+    ) -> None: ...
+    def _refresh_analyze_list(self) -> None: ...
+    def _analyzer_entry_description(self, item: _AnalyzerItem | None) -> str: ...
+    def _execute_analyzers(
+        self,
+        selected_keys: tuple[str, ...],
+        *,
+        cfg: ConfigDict | None = None,
+        project_path: str | None = None,
+        cancellation: AnalysisCancellation | None = None,
+    ) -> None: ...
+    def _finish_analysis_run(self, result: object) -> None: ...
+    def _execute_generate_change_review(
+        self, cfg: ConfigDict | None = None, targets: Sequence[str] | None = None
+    ) -> None: ...
+
+
+def on_selection_list_selection_toggled(self: _AnalyzeHost, event: _SelectionListBase.SelectionToggled[object]) -> None:
     if self._suppress_analyze_events:
         return
-    selection_list = getattr(event, "selection_list", None)
-    if selection_list is None:
-        return
+    selection_list = event.selection_list
     if not self._sync_analyze_selection_from_selection_list(selection_list):
         return
     highlighted_entry_id = self._selection_list_highlighted_entry_id(selection_list)
@@ -45,12 +177,12 @@ def on_selection_list_selection_toggled(self: Any, event: Any) -> None:
     self._refresh_shell_state()
 
 
-def on_selection_list_selection_highlighted(self: Any, event: Any) -> None:
+def on_selection_list_selection_highlighted(
+    self: _AnalyzeHost, event: _SelectionListBase.SelectionHighlighted[object]
+) -> None:
     if self._suppress_analyze_events:
         return
-    selection_list = getattr(event, "selection_list", None)
-    if selection_list is None:
-        return
+    selection_list = event.selection_list
     if not bool(getattr(selection_list, "has_focus", False)):
         return
     highlighted_entry_id = self._selection_list_highlighted_entry_id(selection_list)
@@ -61,7 +193,7 @@ def on_selection_list_selection_highlighted(self: Any, event: Any) -> None:
     self._refresh_shell_state()
 
 
-def _focus_startup_control(self: Any) -> None:
+def _focus_startup_control(self: _AnalyzeHost) -> None:
     try:
         selection_list = self.query_one(f"#{_ANALYZER_LIST_ID_PREFIX}analyzers", _TEXTUAL_SELECTION_LIST)
     except _TEXTUAL_QUERY_ERRORS:
@@ -76,12 +208,12 @@ def _focus_startup_control(self: Any) -> None:
         self._suppress_analyze_events = False
 
 
-def _available_analyzer_items(self: Any) -> tuple[_AnalyzerItem, ...]:
-    get_analyzers_fn = getattr(self, "_get_enabled_analyzers_fn", None)
-    if get_analyzers_fn is None or not callable(get_analyzers_fn):
+def _available_analyzer_items(self: _AnalyzeHost) -> tuple[_AnalyzerItem, ...]:
+    get_analyzers_fn = self._get_enabled_analyzers_fn
+    if get_analyzers_fn is None:
         return ()
     analyzers_obj = get_analyzers_fn()
-    raw_items: list[object]
+    raw_items: list[_AnalyzerSpecLike]
     if isinstance(analyzers_obj, list):
         raw_items = analyzers_obj
     elif isinstance(analyzers_obj, tuple):
@@ -90,12 +222,12 @@ def _available_analyzer_items(self: Any) -> tuple[_AnalyzerItem, ...]:
         return ()
     items: list[_AnalyzerItem] = []
     for raw in raw_items:
-        key = str(getattr(raw, "key", "") or "").strip()
+        key = _stringify_value(getattr(raw, "key", "")).strip()
         if not key:
             continue
-        name = str(getattr(raw, "name", "") or "").strip() or _pretty_analyzer_key(key)
-        description = str(getattr(raw, "description", "") or "").strip()
-        category = str(getattr(raw, "category", "") or "correctness").strip()
+        name = _stringify_value(getattr(raw, "name", "")).strip() or _pretty_analyzer_key(key)
+        description = _stringify_value(getattr(raw, "description", "")).strip()
+        category = _stringify_value(getattr(raw, "category", "")).strip() or "correctness"
         items.append(_AnalyzerItem(key, name, description, category))
     return tuple(items)
 
@@ -104,13 +236,13 @@ def _pretty_analyzer_key(key: str) -> str:
     return key.replace("-", " ").title()
 
 
-def _analyzer_items(self: Any) -> tuple[_AnalyzerItem, ...]:
+def _analyzer_items(self: _AnalyzeHost) -> tuple[_AnalyzerItem, ...]:
     return self._available_analyzer_items()
 
 
 def _analyzer_section_groups(
-    self: Any,
-) -> tuple[tuple[Any, tuple[_AnalyzerItem, ...]], ...]:
+    self: _AnalyzeHost,
+) -> tuple[tuple[_AnalyzerSectionSpec, tuple[_AnalyzerItem, ...]], ...]:
     items = self._analyzer_items()
     if not items:
         return ()
@@ -119,33 +251,29 @@ def _analyzer_section_groups(
     return ((_analyzers_section_spec(), tuple(ordered)),)
 
 
-def _analyzers_section_spec() -> Any:
-    return type(
-        "SectionSpec",
-        (),
-        {
-            "section_id": "analyzers",
-            "label": "Analyzers",
-            "description": (
-                "Select one or more analyzers to run. Opening a configuration preselects the "
-                "analyzers from its project file, and a run needs at least one selection."
-            ),
-        },
-    )()
+def _analyzers_section_spec() -> _AnalyzerSectionSpec:
+    return _AnalyzerSectionSpec(
+        section_id="analyzers",
+        label="Analyzers",
+        description=(
+            "Select one or more analyzers to run. Opening a configuration preselects the "
+            "analyzers from its project file, and a run needs at least one selection."
+        ),
+    )
 
 
-def _analyzer_entry_ids(self: Any) -> tuple[str, ...]:
+def _analyzer_entry_ids(self: _AnalyzeHost) -> tuple[str, ...]:
     return tuple(item.entry_id for _section, items in self._analyzer_section_groups() for item in items)
 
 
-def _ordered_analyzer_entry_ids(self: Any) -> tuple[str, ...]:
+def _ordered_analyzer_entry_ids(self: _AnalyzeHost) -> tuple[str, ...]:
     """Every available analyzer, in the order the analyzer list shows."""
     items = list(self._available_analyzer_items())
     items.sort(key=lambda item: (item.category, item.label.casefold(), item.entry_id))
     return tuple(item.entry_id for item in items)
 
 
-def _analyzer_entry(self: Any, entry_id: str | None) -> _AnalyzerItem | None:
+def _analyzer_entry(self: _AnalyzeHost, entry_id: str | None) -> _AnalyzerItem | None:
     if entry_id is None:
         return None
     for item in self._available_analyzer_items():
@@ -154,65 +282,63 @@ def _analyzer_entry(self: Any, entry_id: str | None) -> _AnalyzerItem | None:
     return None
 
 
-def _normalize_analyze_state(self: Any) -> None:
+def _normalize_analyze_state(self: _AnalyzeHost) -> None:
     self._analyze_selected_entry_ids.intersection_update(self._ordered_analyzer_entry_ids())
     visible_entry_ids = self._analyzer_entry_ids()
     if self._analyze_focused_entry_id not in visible_entry_ids:
         self._analyze_focused_entry_id = visible_entry_ids[0] if visible_entry_ids else None
 
 
-def _seed_analyze_selection(self: Any, keys: tuple[str, ...]) -> None:
+def _seed_analyze_selection(self: _AnalyzeHost, keys: Sequence[str]) -> None:
     """Preselect the analyzers a configuration names, dropping unknown keys."""
     available = set(self._ordered_analyzer_entry_ids())
     self._analyze_selected_entry_ids.clear()
     self._analyze_selected_entry_ids.update(key for key in keys if key in available)
 
 
-def _ordered_selected_analyze_entry_ids(self: Any) -> tuple[str, ...]:
+def _ordered_selected_analyze_entry_ids(self: _AnalyzeHost) -> tuple[str, ...]:
     self._normalize_analyze_state()
     return tuple(
         entry_id for entry_id in self._ordered_analyzer_entry_ids() if entry_id in self._analyze_selected_entry_ids
     )
 
 
-def _selected_analyzer_keys(self: Any) -> tuple[str, ...]:
+def _selected_analyzer_keys(self: _AnalyzeHost) -> tuple[str, ...]:
     return tuple(self._ordered_selected_analyze_entry_ids())
 
 
-def _analyze_section_list_id(self: Any, section_id: str) -> str:
+def _analyze_section_list_id(self: _AnalyzeHost, section_id: str) -> str:
     return f"{_ANALYZER_LIST_ID_PREFIX}{section_id}"
 
 
-def _analyze_section_id_from_list(self: Any, selection_list: Any) -> str | None:
-    widget_id = str(getattr(selection_list, "id", "") or "")
+def _analyze_section_id_from_list(self: _AnalyzeHost, selection_list: _AnalyzerSelectionList) -> str | None:
+    widget_id = _stringify_value(selection_list.id)
     if not widget_id.startswith(_ANALYZER_LIST_ID_PREFIX):
         return None
     return widget_id[len(_ANALYZER_LIST_ID_PREFIX) :]
 
 
-def _selection_list_highlighted_entry_id(self: Any, selection_list: Any) -> str | None:
+def _selection_list_highlighted_entry_id(self: _AnalyzeHost, selection_list: _AnalyzerSelectionList) -> str | None:
     section_id = self._analyze_section_id_from_list(selection_list)
     if section_id is None:
         return None
-    highlighted_index = getattr(selection_list, "highlighted", None)
-    if not isinstance(highlighted_index, int) or highlighted_index < 0:
+    highlighted_index = selection_list.highlighted
+    if highlighted_index is None or highlighted_index < 0:
         return None
     try:
         option = selection_list.get_option_at_index(highlighted_index)
     except _TEXTUAL_OPTION_LIST_ERRORS:
         return None
-    value = _stringify_value(getattr(option, "value", None)).strip()
+    value = _stringify_value(option.value).strip()
     return value or None
 
 
-def _sync_analyze_selection_from_selection_list(self: Any, selection_list: Any) -> bool:
+def _sync_analyze_selection_from_selection_list(self: _AnalyzeHost, selection_list: _AnalyzerSelectionList) -> bool:
     section_id = self._analyze_section_id_from_list(selection_list)
     if section_id is None:
         return False
     section_entry_ids = {item.entry_id for item in self._analyzer_items()}
-    selected_ids = {
-        _stringify_value(value).strip() for value in cast(list[object], getattr(selection_list, "selected", []))
-    }
+    selected_ids = {_stringify_value(value).strip() for value in selection_list.selected}
     selected_ids.discard("")
     self._analyze_selected_entry_ids.difference_update(section_entry_ids)
     self._analyze_selected_entry_ids.update(selected_ids)
@@ -220,8 +346,8 @@ def _sync_analyze_selection_from_selection_list(self: Any, selection_list: Any) 
 
 
 def _update_analyze_selection_list(
-    self: Any,
-    selection_list: Any,
+    self: _AnalyzeHost,
+    selection_list: _AnalyzerSelectionList,
     items: tuple[_AnalyzerItem, ...],
 ) -> None:
     options = [(item.label, item.entry_id, item.entry_id in self._analyze_selected_entry_ids) for item in items]
@@ -230,7 +356,10 @@ def _update_analyze_selection_list(
         return
     selection_list.clear_options()
     selection_list.add_options(options)
-    selection_list._sattlint_analyze_options = options
+    # The marker records the options the widget was last built from. It is set
+    # on the widget so it disappears with the widget itself, and no Textual class
+    # declares it, so it cannot be a typed attribute access.
+    setattr(selection_list, "_sattlint_analyze_options", options)  # noqa: B010
     if items:
         highlighted_index = 0
         if self._analyze_focused_entry_id is not None:
@@ -241,11 +370,11 @@ def _update_analyze_selection_list(
         selection_list.highlighted = highlighted_index
 
 
-def _refresh_analyze_list(self: Any) -> None:
+def _refresh_analyze_list(self: _AnalyzeHost) -> None:
     container = _query_required(self, "#analyze-list-host", _TEXTUAL_VERTICAL)
 
     if not self._project_loaded():
-        for child in list(getattr(container, "children", [])):
+        for child in list(container.children):
             child.remove()
         container.mount(_TEXTUAL_STATIC(NO_PROJECT_NOTICE, classes="browser-empty-state"))
         return
@@ -255,7 +384,7 @@ def _refresh_analyze_list(self: Any) -> None:
         self._normalize_analyze_state()
         section_groups = self._analyzer_section_groups()
         if not section_groups:
-            for child in list(getattr(container, "children", [])):
+            for child in list(container.children):
                 child.remove()
             container.mount(
                 _TEXTUAL_STATIC(
@@ -267,9 +396,7 @@ def _refresh_analyze_list(self: Any) -> None:
 
         section, items = section_groups[0]
         expected_list_id = self._analyze_section_list_id(section.section_id)
-        children = tuple(cast(tuple[Any, ...], getattr(container, "children", ())))
-        existing_matching = [child for child in children if str(getattr(child, "id", "") or "") == expected_list_id]
-        selection_list: Any = None
+        existing_matching = [child for child in container.children if _stringify_value(child.id) == expected_list_id]
         if existing_matching:
             selection_list = _query_required(self, f"#{expected_list_id}", _TEXTUAL_SELECTION_LIST)
             title_text = section.label
@@ -286,10 +413,10 @@ def _refresh_analyze_list(self: Any) -> None:
                 title_widget.update(title_text)
             self._update_analyze_selection_list(selection_list, items)
         else:
-            for child in list(getattr(container, "children", [])):
+            for child in list(container.children):
                 child.remove()
             container.mount(_TEXTUAL_STATIC(section.label, id="analyze-section-title", classes="browser-section-title"))
-            if getattr(section, "description", ""):
+            if section.description:
                 container.mount(_TEXTUAL_STATIC(section.description, classes="analyze-section-note"))
             selection_list = _TEXTUAL_SELECTION_LIST(
                 *[(item.label, item.entry_id, item.entry_id in self._analyze_selected_entry_ids) for item in items],
@@ -309,18 +436,18 @@ def _refresh_analyze_list(self: Any) -> None:
         self._suppress_analyze_events = False
 
 
-def _analyzer_entry_description(self: Any, item: _AnalyzerItem | None) -> str:
+def _analyzer_entry_description(self: _AnalyzeHost, item: _AnalyzerItem | None) -> str:
     if item is None:
         return "Select an analyzer on the left to see what it reports."
     return item.description or "No description available."
 
 
-def _write_focused_entry_to_output(self: Any) -> None:
+def _write_focused_entry_to_output(self: _AnalyzeHost) -> None:
     self._normalize_analyze_state()
     focused_entry = self._analyzer_entry(self._analyze_focused_entry_id)
     self._analyze_help_shown = True
     focused_entry_id = None if focused_entry is None else focused_entry.entry_id
-    if focused_entry_id is not None and focused_entry_id == getattr(self, "_analyze_help_entry_id", None):
+    if focused_entry_id is not None and focused_entry_id == self._analyze_help_entry_id:
         return
     if focused_entry is None:
         self._write_output("Select an analyzer on the left to see what it reports.")
@@ -335,7 +462,7 @@ def _write_focused_entry_to_output(self: Any) -> None:
     if description:
         segments.append(("", ""))
         segments.append(("Description", description))
-    plain_lines = []
+    plain_lines: list[str] = []
     for label, value in segments:
         if not label:
             plain_lines.append("")
@@ -374,7 +501,7 @@ def _write_focused_entry_to_output(self: Any) -> None:
                 output_widget.write(f"  {line}", scroll_end=False)
 
 
-def _run_selected_analyzers(self: Any) -> None:
+def _run_selected_analyzers(self: _AnalyzeHost) -> None:
     if not self._targets_action_allowed("analysis"):
         return
     selected_keys = self._selected_analyzer_keys()
@@ -386,42 +513,51 @@ def _run_selected_analyzers(self: Any) -> None:
     # the result to a different project than the one that was analyzed.
     cfg = deepcopy(self._cfg)
     project_path = "" if self._project_path is None else str(self._project_path)
+
+    def _run_analysis(
+        cancellation: AnalysisCancellation | None = None,
+        keys: tuple[str, ...] = selected_keys,
+        snapshot_cfg: ConfigDict = cfg,
+        snapshot_project_path: str = project_path,
+    ) -> None:
+        self._execute_analyzers(keys, cfg=snapshot_cfg, project_path=snapshot_project_path, cancellation=cancellation)
+
     self._start_action(
         "Run selected analyzers",
-        lambda cancellation, keys=selected_keys, cfg=cfg, project_path=project_path: self._execute_analyzers(
-            keys, cfg=cfg, project_path=project_path, cancellation=cancellation
-        ),
+        _run_analysis,
         action_id="action-analyze",
         cancellable=True,
     )
 
 
 def _execute_analyzers(
-    self: Any,
+    self: _AnalyzeHost,
     selected_keys: tuple[str, ...],
     *,
-    cfg: Any | None = None,
+    cfg: ConfigDict | None = None,
     project_path: str | None = None,
-    cancellation: Any | None = None,
+    cancellation: AnalysisCancellation | None = None,
 ) -> None:
     if cfg is None:
         cfg = self._cfg
     if project_path is None:
         project_path = "" if self._project_path is None else str(self._project_path)
     self._emit_output_from_thread(f"Running {len(selected_keys)} selected analyzer(s).")
-    handler = None
-    if isinstance(getattr(self, "_analysis_handlers", None), dict):
-        handler = self._analysis_handlers.get("run_checks_result")
-        if not callable(handler):
-            handler = self._analysis_handlers.get("_run_checks")
-    if not callable(handler):
+    handlers = self._analysis_handlers
+    runner: Callable[..., object] | None = handlers.get("run_checks_result")
+    if runner is None or not callable(runner):
+        runner = handlers.get("_run_checks")
+    if runner is None or not callable(runner):
         self._emit_output_from_thread("The analyzer runner is unavailable in the current Textual session.")
         return
+    # ``callable`` narrows a declared callable to an untyped one, which would
+    # turn the run result into an unknown; the annotation keeps the return type.
+    analyze_runner: Callable[..., object] = runner
     if not self._configured_target_names():
         self._emit_output_from_thread("No configured analysis targets are available.")
         return
     handler_kwargs: dict[str, object] = {}
-    handler_parameters = inspect.signature(handler).parameters
+    handler_parameters = inspect.signature(analyze_runner).parameters
     if "project_path" in handler_parameters:
         handler_kwargs["project_path"] = project_path
     if "emit_output" in handler_parameters:
@@ -434,9 +570,9 @@ def _execute_analyzers(
         handler_kwargs["progress"] = self._receive_analysis_progress
     if cancellation is not None and "cancellation" in handler_parameters:
         handler_kwargs["cancellation"] = cancellation
-    result = handler(cfg, list(selected_keys), **handler_kwargs)
-    failures = tuple(getattr(result, "failures", ())) if result is not None else ()
-    analyzer_failures = tuple(getattr(result, "analyzer_failures", ())) if result is not None else ()
+    result = analyze_runner(cfg, list(selected_keys), **handler_kwargs)
+    failures = tuple(getattr(result, "failures", _NO_RUN_ITEMS)) if result is not None else ()
+    analyzer_failures = tuple(getattr(result, "analyzer_failures", _NO_RUN_ITEMS)) if result is not None else ()
     cancelled = bool(getattr(result, "cancelled", False)) if result is not None else False
     if cancelled:
         self._emit_output_from_thread("Analysis cancelled.")
@@ -458,15 +594,15 @@ def _execute_analyzers(
         self._call_on_ui(self._finish_analysis_run, result)
 
 
-def _finish_analysis_run(self: Any, result: Any) -> None:
-    run_id = str(getattr(result, "run_id", "") or "").strip()
+def _finish_analysis_run(self: _AnalyzeHost, result: object) -> None:
+    run_id = _stringify_value(getattr(result, "run_id", "")).strip()
     if not run_id:
         self._write_output("This run was not saved to run history, so the Results view still shows earlier runs.")
         return
     self._activate_view("results")
 
 
-def _clear_selected_analyzers(self: Any) -> None:
+def _clear_selected_analyzers(self: _AnalyzeHost) -> None:
     self._clear_session_output()
     if not self._analyze_selected_entry_ids:
         return
@@ -476,7 +612,7 @@ def _clear_selected_analyzers(self: Any) -> None:
     self._write_output("Cleared the analyzer selection and session output.")
 
 
-def _select_all_analyzers(self: Any) -> None:
+def _select_all_analyzers(self: _AnalyzeHost) -> None:
     entry_ids = self._analyzer_entry_ids()
     if not entry_ids:
         self._write_output("No analyzers are available to select.")
@@ -489,7 +625,7 @@ def _select_all_analyzers(self: Any) -> None:
     self._write_output(f"Selected all {count} {label}.")
 
 
-def _run_generate_change_review(self: Any) -> None:
+def _run_generate_change_review(self: _AnalyzeHost) -> None:
     if not self._targets_action_allowed("analysis"):
         return
     if not self._setup_has_targets():
@@ -497,22 +633,26 @@ def _run_generate_change_review(self: Any) -> None:
         return
     cfg = deepcopy(self._cfg)
     targets = list(self._configured_target_names())
+
+    def _run_review(snapshot_cfg: ConfigDict = cfg, snapshot_targets: list[str] = targets) -> None:
+        self._execute_generate_change_review(snapshot_cfg, snapshot_targets)
+
     self._start_action(
         "Generate Change Review",
-        lambda cfg=cfg, targets=targets: self._execute_generate_change_review(cfg, targets),
+        _run_review,
         action_id="action-change-review",
     )
 
 
-def _execute_generate_change_review(self: Any, cfg: Any | None = None, targets: list[str] | None = None) -> None:
+def _execute_generate_change_review(
+    self: _AnalyzeHost, cfg: ConfigDict | None = None, targets: Sequence[str] | None = None
+) -> None:
     if cfg is None:
         cfg = self._cfg
     if targets is None:
         targets = list(self._configured_target_names())
     self._emit_output_from_thread("Generating Change Review for the configured project...")
-    handler = None
-    if isinstance(getattr(self, "_analysis_handlers", None), dict):
-        handler = self._analysis_handlers.get("generate_change_review")
+    handler = self._analysis_handlers.get("generate_change_review")
     if not callable(handler):
         self._emit_output_from_thread("The Change Review generator is unavailable in the current Textual session.")
         return
@@ -527,24 +667,28 @@ def _execute_generate_change_review(self: Any, cfg: Any | None = None, targets: 
 if TYPE_CHECKING:
 
     class _TextualAnalyzeMixin:
-        def on_selection_list_selection_toggled(self, event: Any) -> None: ...
-        def on_selection_list_selection_highlighted(self, event: Any) -> None: ...
+        def on_selection_list_selection_toggled(self, event: _SelectionListBase.SelectionToggled[object]) -> None: ...
+        def on_selection_list_selection_highlighted(
+            self, event: _SelectionListBase.SelectionHighlighted[object]
+        ) -> None: ...
         def _focus_startup_control(self) -> None: ...
         def _available_analyzer_items(self) -> tuple[_AnalyzerItem, ...]: ...
         def _analyzer_items(self) -> tuple[_AnalyzerItem, ...]: ...
-        def _analyzer_section_groups(self) -> tuple[tuple[Any, tuple[_AnalyzerItem, ...]], ...]: ...
+        def _analyzer_section_groups(self) -> tuple[tuple[_AnalyzerSectionSpec, tuple[_AnalyzerItem, ...]], ...]: ...
         def _analyzer_entry_ids(self) -> tuple[str, ...]: ...
         def _ordered_analyzer_entry_ids(self) -> tuple[str, ...]: ...
         def _analyzer_entry(self, entry_id: str | None) -> _AnalyzerItem | None: ...
         def _normalize_analyze_state(self) -> None: ...
-        def _seed_analyze_selection(self, keys: tuple[str, ...]) -> None: ...
+        def _seed_analyze_selection(self, keys: Sequence[str]) -> None: ...
         def _ordered_selected_analyze_entry_ids(self) -> tuple[str, ...]: ...
         def _selected_analyzer_keys(self) -> tuple[str, ...]: ...
         def _analyze_section_list_id(self, section_id: str) -> str: ...
-        def _analyze_section_id_from_list(self, selection_list: Any) -> str | None: ...
-        def _selection_list_highlighted_entry_id(self, selection_list: Any) -> str | None: ...
-        def _sync_analyze_selection_from_selection_list(self, selection_list: Any) -> bool: ...
-        def _update_analyze_selection_list(self, selection_list: Any, items: tuple[_AnalyzerItem, ...]) -> None: ...
+        def _analyze_section_id_from_list(self, selection_list: _AnalyzerSelectionList) -> str | None: ...
+        def _selection_list_highlighted_entry_id(self, selection_list: _AnalyzerSelectionList) -> str | None: ...
+        def _sync_analyze_selection_from_selection_list(self, selection_list: _AnalyzerSelectionList) -> bool: ...
+        def _update_analyze_selection_list(
+            self, selection_list: _AnalyzerSelectionList, items: tuple[_AnalyzerItem, ...]
+        ) -> None: ...
         def _refresh_analyze_list(self) -> None: ...
         def _analyzer_entry_description(self, item: _AnalyzerItem | None) -> str: ...
         def _write_focused_entry_to_output(self) -> None: ...
@@ -553,15 +697,17 @@ if TYPE_CHECKING:
             self,
             selected_keys: tuple[str, ...],
             *,
-            cfg: Any | None = None,
+            cfg: ConfigDict | None = None,
             project_path: str | None = None,
-            cancellation: Any | None = None,
+            cancellation: AnalysisCancellation | None = None,
         ) -> None: ...
-        def _finish_analysis_run(self, result: Any) -> None: ...
+        def _finish_analysis_run(self, result: object) -> None: ...
         def _clear_selected_analyzers(self) -> None: ...
         def _select_all_analyzers(self) -> None: ...
         def _run_generate_change_review(self) -> None: ...
-        def _execute_generate_change_review(self, cfg: Any | None = None, targets: list[str] | None = None) -> None: ...
+        def _execute_generate_change_review(
+            self, cfg: ConfigDict | None = None, targets: Sequence[str] | None = None
+        ) -> None: ...
 else:
 
     class _TextualAnalyzeMixin:

@@ -14,6 +14,7 @@ from tests.helpers.app_textual_support import (
     isolate_app_config_path,
     isolate_textual_projects,
     make_textual_app,
+    typed_cfg,
 )
 
 # Re-export the autouse fixtures so pytest registers them for this module.
@@ -29,7 +30,7 @@ def test_textual_present_request_uses_inline_host_and_preserves_shell_chrome() -
 
     async def _run() -> None:
         app_instance = app_textual.SattLintTextualApp(
-            cfg={},
+            cfg=typed_cfg({}),
             summarize_targets_fn=lambda _cfg: "targets",
             save_config_fn=lambda _path, _cfg: None,
             config_path=None,

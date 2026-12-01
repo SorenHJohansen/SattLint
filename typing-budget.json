@@ -1043,17 +1043,17 @@
     "type_ignore": 2
   },
   "src/sattlint/ui/_app_textual_analyze.py": {
-    "any": 53,
-    "cast": 2,
-    "object": 3,
-    "pyright": 0,
+    "any": 0,
+    "cast": 0,
+    "object": 22,
+    "pyright": 1,
     "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_app.py": {
-    "any": 27,
+    "any": 0,
     "cast": 0,
-    "object": 1,
-    "pyright": 0,
+    "object": 9,
+    "pyright": 1,
     "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_progress.py": {
@@ -1689,7 +1689,7 @@
   "tests/app/test_app_textual_actions.py": {
     "any": 13,
     "cast": 0,
-    "object": 18,
+    "object": 16,
     "pyright": 1,
     "type_ignore": 4
   },

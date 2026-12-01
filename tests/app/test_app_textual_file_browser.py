@@ -17,6 +17,7 @@ from tests.helpers.app_textual_support import (
     isolate_app_config_path,
     isolate_textual_projects,
     make_textual_app,
+    typed_cfg,
 )
 
 # Re-export the autouse fixtures so pytest registers them for this module.
@@ -308,7 +309,7 @@ def test_textual_setup_dir_buttons_push_directory_only_picker(
         "mode": "draft",
     }
     app_instance = app_textual.SattLintTextualApp(
-        cfg=cfg,
+        cfg=typed_cfg(cfg),
         summarize_targets_fn=lambda _cfg: "targets",
         save_config_fn=lambda _path, _cfg: None,
         config_path=None,
@@ -317,7 +318,7 @@ def test_textual_setup_dir_buttons_push_directory_only_picker(
     pushed: list[tuple[Any, Any]] = []
     monkeypatch.setattr(app_instance, "push_screen", lambda screen, callback=None: pushed.append((screen, callback)))
 
-    app_instance.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id=button_id)))
+    app_instance.on_button_pressed(_button_pressed(button_id))
 
     assert len(pushed) == 1
     screen, _callback = pushed[0]
