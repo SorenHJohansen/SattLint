@@ -1,26 +1,35 @@
 {
-  "case_id": "valid-submodule-params",
-  "target_file": "../valid/SubmoduleParams.s",
-  "mode": "workspace",
-  "expectation": {
-    "expected_finding_ids": [],
-    "artifact_fragments": {
-      "status.json": {
-        "execution_status": "ok",
-        "missing_dependency_count": 0
-      },
-      "summary.json": {
-        "missing_dependencies": []
-      }
+    "case_id": "valid-submodule-params",
+    "target_file": "../valid/SubmoduleParams.s",
+    "mode": "workspace",
+    "expectation": {
+        "expected_finding_ids": [],
+        "artifact_fragments": {
+            "status.json": {
+                "missing_dependency_count": 0
+            },
+            "summary.json": {
+                "missing_dependencies": [],
+                "finding_count": 14,
+                "rule_counts": {
+                    "semantic.condition-always-false": 2,
+                    "semantic.condition-always-true": 1,
+                    "semantic.unreachable-branch": 2,
+                    "semantic.global-scope-minimization": 3,
+                    "module.unused_type": 1,
+                    "semantic.read-only-non-const": 3,
+                    "write_without_effect": 2
+                }
+            }
+        },
+        "forbidden_finding_ids": [
+            "corpus.execution-error",
+            "syntax.parse"
+        ]
     },
-    "forbidden_finding_ids": [
-      "corpus.execution-error",
-      "syntax.parse"
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
     ]
-  },
-  "required_artifacts": [
-    "findings.json",
-    "status.json",
-    "summary.json"
-  ]
 }

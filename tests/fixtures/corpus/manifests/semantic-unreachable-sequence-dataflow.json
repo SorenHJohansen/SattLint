@@ -13,7 +13,6 @@
         ],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
@@ -24,7 +23,8 @@
                     "semantic.unreachable-transition": 1,
                     "spec.sequence_step_prefix": 3,
                     "spec.transition_prefix": 3
-                }
+                },
+                "finding_count": 13
             }
         },
         "forbidden_finding_ids": [

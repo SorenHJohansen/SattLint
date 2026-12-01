@@ -1,0 +1,35 @@
+{
+    "case_id": "analyzer-alarm-composite-tags",
+    "target_file": "../semantic/analyzer/AlarmCompositeTags.s",
+    "mode": "analyzer-alarm-integrity",
+    "expectation": {
+        "expected_finding_ids": [
+            "alarm.duplicate_event_tag",
+            "alarm.duplicate_message_tag"
+        ],
+        "artifact_fragments": {
+            "status.json": {
+                "execution_status": "ok",
+                "missing_dependency_count": 0,
+                "analyzer_key": "alarm-integrity"
+            },
+            "summary.json": {
+                "analyzer_key": "alarm-integrity",
+                "finding_count": 6,
+                "rule_counts": {
+                    "alarm.duplicate_event_tag": 2,
+                    "alarm.duplicate_message_tag": 4
+                }
+            }
+        },
+        "forbidden_finding_ids": [
+            "corpus.execution-error",
+            "syntax.parse"
+        ]
+    },
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
+    ]
+}

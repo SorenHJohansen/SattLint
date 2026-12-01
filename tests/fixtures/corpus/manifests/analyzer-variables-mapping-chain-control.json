@@ -1,0 +1,33 @@
+{
+    "case_id": "analyzer-variables-mapping-chain-control",
+    "target_file": "../semantic/analyzer/ParameterMappingChainControl.s",
+    "mode": "analyzer-variables",
+    "expectation": {
+        "expected_finding_ids": [
+            "unused"
+        ],
+        "artifact_fragments": {
+            "status.json": {
+                "execution_status": "ok",
+                "missing_dependency_count": 0,
+                "analyzer_key": "variables"
+            },
+            "summary.json": {
+                "analyzer_key": "variables",
+                "finding_count": 1,
+                "rule_counts": {
+                    "unused": 1
+                }
+            }
+        },
+        "forbidden_finding_ids": [
+            "corpus.execution-error",
+            "syntax.parse"
+        ]
+    },
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
+    ]
+}

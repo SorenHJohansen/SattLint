@@ -4,19 +4,17 @@
     "mode": "workspace",
     "expectation": {
         "expected_finding_ids": [
-            "semantic.condition-always-false",
             "semantic.duplicate-transition-guard"
         ],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
-                "finding_count": 3,
+                "finding_count": 5,
                 "rule_counts": {
-                    "semantic.condition-always-false": 2,
-                    "semantic.duplicate-transition-guard": 1
+                    "semantic.duplicate-transition-guard": 1,
+                    "magic_number": 4
                 }
             }
         },

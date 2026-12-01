@@ -4,23 +4,25 @@
     "mode": "workspace",
     "expectation": {
         "expected_finding_ids": [
-            "semantic.global-scope-minimization",
-            "semantic.read-only-non-const",
-            "semantic.same-cycle-shared-access",
-            "semantic.unsafe-default-true"
+            "hidden_global_coupling"
         ],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
-                "finding_count": 6,
+                "finding_count": 12,
                 "rule_counts": {
-                    "semantic.global-scope-minimization": 2,
+                    "hidden_global_coupling": 1,
+                    "semantic.global-scope-minimization": 1,
                     "semantic.read-only-non-const": 2,
-                    "semantic.same-cycle-shared-access": 1,
-                    "semantic.unsafe-default-true": 1
+                    "semantic.unsafe-default-true": 1,
+                    "semantic.condition-always-false": 1,
+                    "semantic.condition-always-true": 1,
+                    "semantic.unreachable-branch": 1,
+                    "write_without_effect": 2,
+                    "module.unused_type": 1,
+                    "magic_number": 1
                 }
             }
         },

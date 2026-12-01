@@ -25,7 +25,7 @@ from sattlint.parser_api import (
 )
 
 from ...models.project_graph import ProjectGraph
-from ...utils.casefolding import identifier_key
+from ...utils.casefolding import identifier_key, unit_key
 from .ast_node_helpers import is_object_mapping, is_object_sequence
 from .target_origin import build_target_origin_filter_for_basepicture
 
@@ -35,6 +35,9 @@ _TYPEDEF_TOKEN_RE = re.compile(r"TypeDef:([A-Za-z_][A-Za-z0-9_]*)", re.IGNORECAS
 
 #: The module kinds a tree walk can descend into.
 type ModuleTree = SingleModule | FrameModule | ModuleTypeInstance
+
+#: The module-type definition identity the project graph also uses.
+type DefinitionIdentity = tuple[str, str, str]
 
 
 def is_typedef_segment(segment: str) -> bool:
@@ -171,6 +174,15 @@ def _reachable_keys(start: Iterable[str], edges: Mapping[str, set[str]]) -> set[
     return reached
 
 
+def _definition_identity(moduletype: ModuleTypeDef) -> DefinitionIdentity:
+    """The identity a definition keeps across libraries and source files."""
+    return (
+        unit_key(moduletype.origin_lib or ""),
+        unit_key(moduletype.origin_file or ""),
+        identifier_key(moduletype.name),
+    )
+
+
 def scoped_analysis_basepicture(
     base_picture: BasePicture,
     *,
@@ -185,6 +197,13 @@ def scoped_analysis_basepicture(
     target's own definitions plus the transitive closure of module types
     instantiated from its module tree. The full graph remains available for
     resolution, graphics, and reverse lookup.
+
+    Definitions are kept by identity, not by name. When an invoked name has
+    several definitions in the merged picture, every one of them is kept so
+    :func:`select_moduletype_def_strict` can apply the privacy filter and
+    report ambiguity. Collapsing them by name here would decide the lookup
+    before the resolver sees the candidates. The identity also merges a
+    definition that appears twice with the same library, file, and name.
 
     ``build_analysis_context`` fills a missing ``origin_file``/``origin_lib``
     from the graph. The scope is decided before that context exists, so the same
@@ -207,28 +226,39 @@ def scoped_analysis_basepicture(
         resolved,
         analyzed_target_is_library=analyzed_target_is_library,
     )
-    definitions: dict[str, ModuleTypeDef] = {}
+    definitions: dict[DefinitionIdentity, ModuleTypeDef] = {}
     for moduletype in raw_definitions:
-        key = identifier_key(moduletype.name)
+        key = _definition_identity(moduletype)
         existing = definitions.get(key)
         if existing is None or (is_root(moduletype) and not is_root(existing)):
             definitions[key] = moduletype
 
-    included: dict[str, ModuleTypeDef] = {}
+    by_name: dict[str, list[ModuleTypeDef]] = {}
+    for moduletype in definitions.values():
+        by_name.setdefault(identifier_key(moduletype.name), []).append(moduletype)
+
+    included: dict[DefinitionIdentity, ModuleTypeDef] = {}
     queue: list[ModuleTypeDef] = []
+
+    def include(moduletype: ModuleTypeDef) -> None:
+        key = _definition_identity(moduletype)
+        if key in included:
+            return
+        included[key] = moduletype
+        queue.append(moduletype)
+
     for moduletype in definitions.values():
         if is_root(moduletype):
-            included[identifier_key(moduletype.name)] = moduletype
-            queue.append(moduletype)
+            include(moduletype)
 
     def visit_modules(modules: Iterable[ModuleTree]) -> None:
         for module in modules or ():
             if isinstance(module, ModuleTypeInstance):
                 name = identifier_key(getattr(module, "moduletype_name", "") or "")
-                target = definitions.get(name)
-                if target is not None and name not in included:
-                    included[name] = target
-                    queue.append(target)
+                # Keep every candidate for the name so resolution can still see
+                # the privacy and ambiguity the merged picture declares.
+                for target in by_name.get(name, ()):
+                    include(target)
             visit_modules(getattr(module, "submodules", None) or ())
 
     visit_modules(getattr(resolved, "submodules", None) or ())

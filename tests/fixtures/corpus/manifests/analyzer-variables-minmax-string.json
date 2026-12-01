@@ -5,13 +5,23 @@
     "expectation": {
         "expected_finding_ids": [
             "min_max_mapping_mismatch",
-            "string_mapping_mismatch"
+            "string_mapping_mismatch",
+            "unused"
         ],
         "artifact_fragments": {
             "status.json": {
                 "execution_status": "ok",
                 "missing_dependency_count": 0,
                 "analyzer_key": "variables"
+            },
+            "summary.json": {
+                "analyzer_key": "variables",
+                "finding_count": 7,
+                "rule_counts": {
+                    "min_max_mapping_mismatch": 1,
+                    "string_mapping_mismatch": 1,
+                    "unused": 5
+                }
             }
         },
         "forbidden_finding_ids": [
@@ -19,5 +29,9 @@
             "syntax.parse"
         ]
     },
-    "required_artifacts": ["findings.json", "status.json", "summary.json"]
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
+    ]
 }

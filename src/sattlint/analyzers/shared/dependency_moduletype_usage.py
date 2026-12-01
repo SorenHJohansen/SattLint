@@ -32,9 +32,10 @@ from .variable_utils import mapping_target_name
 if TYPE_CHECKING:
     from ..framework import AnalysisSharedArtifacts
 
-#: A module type is only unique inside its library, so the library is part of
-#: the cache key. Root-owned types carry the empty string.
-type DependencyUsageKey = tuple[str, str]
+#: A module type is only unique inside its library and source file, so both are
+#: part of the cache key. Root-owned types carry the empty library; a definition
+#: without a source file carries the empty file.
+type DependencyUsageKey = tuple[str, str, str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,7 +221,11 @@ def _write_site_order(site: DependencyWriteSite) -> _WriteSiteOrder:
 
 
 def _cache_key(moduletype: ModuleTypeDef) -> DependencyUsageKey:
-    return (identifier_key(moduletype.origin_lib or ""), identifier_key(moduletype.name))
+    return (
+        identifier_key(moduletype.origin_lib or ""),
+        identifier_key(moduletype.name),
+        identifier_key(moduletype.origin_file or ""),
+    )
 
 
 def _published_usage(

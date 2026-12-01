@@ -6,8 +6,10 @@
    - SEQFORK after a SEQSTEP, with SEQBREAK
    - SEQFORK after a SEQSTEP, without SEQBREAK
    - SEQFORK with a cross-sequence target in the same module
-   SEQBREAK is optional after SEQFORK.
-   Expected: strict syntax-check passes. *)
+   SEQBREAK is optional after SEQFORK. A step-level fork targets a transition
+   and each alternative branch closes with a transition, so the file loads.
+   The cross-sequence fork is reported by the sfc analyzer; the manifest pins
+   that finding rather than claiming a clean run. *)
 
 BasePicture Invocation
    ( 0.0 , 0.0 , 0.0 , 1.0 , 1.0
@@ -45,7 +47,8 @@ ModuleCode
                RetryCount = RetryCount + 1;
                Output = 0;
                RestartCmd = False;
-         SEQFORK Working SEQBREAK
+            SEQFORK TrBegin SEQBREAK
+         SEQTRANSITION TrRetryDone WAIT_FOR True
       ALTERNATIVEBRANCH
          SEQTRANSITION TrAbort WAIT_FOR AbortCmd
          SEQSTEP Abort

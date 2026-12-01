@@ -2,7 +2,9 @@
 "Original file date: ---"
 "Program date: 2026-06-19-12:00:00.000, name: SeqParEdge"
 (* Edge case: parallel branch with two simultaneous steps.
-   Grammar rules: seqparallel / PARALLELBRANCH. *)
+   Grammar rules: seqparallel / PARALLELBRANCH.
+   The sequence closes with a transition after the sync step so the block
+   loads; the parallel region itself is unchanged. *)
 
 BasePicture Invocation
    ( 0.0 , 0.0 , 0.0 , 1.0 , 1.0
@@ -25,6 +27,7 @@ ModuleCode
       ENDPARALLEL
       SEQTRANSITION TrSync WAIT_FOR DoneA AND DoneB
       SEQSTEP Sync
+      SEQTRANSITION TrEnd WAIT_FOR DoneA OR DoneB
    ENDSEQUENCE
 
 ENDDEF (*BasePicture*);

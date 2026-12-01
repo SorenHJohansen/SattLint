@@ -8,13 +8,14 @@
         ],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
                 "rule_counts": {
-                    "semantic.unused-variable": 1
-                }
+                    "semantic.unused-variable": 1,
+                    "magic_number": 1
+                },
+                "finding_count": 2
             }
         },
         "forbidden_finding_ids": [

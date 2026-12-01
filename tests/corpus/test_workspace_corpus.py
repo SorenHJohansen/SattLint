@@ -11,22 +11,29 @@ For every executable case the runner:
 - runs every selectable analyzer over the loaded project,
 - asserts the expected corpus rule labels are emitted,
 - asserts no forbidden label is emitted,
-- asserts the exact per-rule counts and the summary finding count,
-- asserts the run's status and exit code match the manifest,
+- asserts the exact per-rule counts and the full run finding count,
 - asserts the loader reported no missing dependency.
 
+The rule comparison is exact: every finding the run emits must be named in
+``rule_counts`` or listed in ``unpinned_finding_ids``. The unpinned list is a
+documented subset decision, not a loophole. Every id it names must actually be
+emitted, so a stale entry fails, and its count is still asserted through the
+finding total.
+
 A manifest whose fixture cannot yet meet its expectation is listed in
-:data:`SCHEMA_ONLY_WORKSPACE_CASES` with the reason. The list is pinned and
-every entry is re-checked, so a case that becomes executable fails the suite
-and must be removed instead of silently staying excluded.
+:data:`SCHEMA_ONLY_WORKSPACE_CASES` with a blocked category and a reason. The
+list is pinned and every entry is re-checked against the observed failure
+category, so a case that becomes executable or fails for a different reason
+fails the suite instead of silently staying excluded.
 """
 
 from __future__ import annotations
 
 import json
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import pytest
 
@@ -46,80 +53,92 @@ from tests.helpers.project_loading import load_target_project
 
 MANIFESTS_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "corpus" / "manifests"
 
+#: The observed failure classes a parked case can report. A parked case names
+#: the class it is blocked by, and the suite fails if the real run reports a
+#: different class.
+FailureCategory = Literal["load", "missing-dependency", "finding-expectation"]
+
+
+@dataclass(frozen=True)
+class ManifestFailure:
+    """One way a manifest's expectation and a real run disagree."""
+
+    category: FailureCategory
+    detail: str
+
+
+@dataclass(frozen=True)
+class SchemaOnlyCase:
+    """A workspace manifest that cannot execute yet, and why it is blocked."""
+
+    blocked_by: FailureCategory
+    reason: str
+
+
 #: Workspace manifests whose fixture cannot meet its expectation yet. Each
 #: reason names the blocker; none of these is a preference. A case leaves this
 #: list only when its fixture and the analyzers agree.
-SCHEMA_ONLY_WORKSPACE_CASES: dict[str, str] = {
-    "edge-bare-duration-zero": (
-        "the pinned parser rejects duration equality, so the fixture does not load; "
-        "it needs a supported consumer for the duration values"
+SCHEMA_ONLY_WORKSPACE_CASES: dict[str, SchemaOnlyCase] = {
+    "edge-op-save-and-state-combined": SchemaOnlyCase(
+        blocked_by="load",
+        reason=(
+            "the parser rejects the OpSave plus State variable combination, so the "
+            "fixture does not load; the language question belongs to the parser project"
+        ),
     ),
-    "edge-duration-various-formats": (
-        "the pinned parser rejects duration equality, so the fixture does not load; "
-        "it needs a supported consumer for the duration values"
+    "edge-terminal-seq-step": SchemaOnlyCase(
+        blocked_by="load",
+        reason=(
+            "the grammar requires a sequence to close with a transition, so a "
+            "terminal SEQSTEP does not load; the terminal step is the edge and "
+            "cannot be replaced without losing it"
+        ),
     ),
-    "edge-negative-duration-value": (
-        "the pinned parser rejects duration equality, so the fixture does not load; "
-        "it needs a supported consumer for the duration values"
+    "semantic-unreachable-sequence-dataflow": SchemaOnlyCase(
+        blocked_by="load",
+        reason=(
+            "the sequence grammar requires steps and transitions to alternate, so the "
+            "fixture does not load before any finding is produced"
+        ),
     ),
-    "edge-op-save-and-state-combined": (
-        "the pinned parser rejects the OpSave plus State combination, so the fixture "
-        "does not load; the language question belongs to the parser project"
+    "edge-global-parameter-mapping": SchemaOnlyCase(
+        blocked_by="finding-expectation",
+        reason=(
+            "no selectable analyzer distinguishes a GLOBAL-mapped source from a normal "
+            "mapping, so the intended hidden-global-coupling finding is absent and "
+            "removing the GLOBAL keyword changes no finding"
+        ),
     ),
-    "edge-seq-break": (
-        "the fixture does not satisfy the current sequence grammar, and its expected "
-        "spec naming rules are not emitted by any selectable analyzer"
+    "semantic-code-quality": SchemaOnlyCase(
+        blocked_by="finding-expectation",
+        reason=(
+            "the fixture produces no always-false condition, and its "
+            "condition-always-true count is 1 rather than the expected 2"
+        ),
     ),
-    "edge-sequence-alternative": (
-        "the fixture does not satisfy the current sequence grammar, and its expected "
-        "spec naming rules are not emitted by any selectable analyzer"
+    "semantic-duplicate-sibling-name": SchemaOnlyCase(
+        blocked_by="finding-expectation",
+        reason=(
+            "the parser suppresses its duplicate-sibling diagnostic on the contract that "
+            "an analyzer reports it, and no selectable analyzer currently owns that rule"
+        ),
     ),
-    "edge-sequence-parallel": (
-        "the fixture does not satisfy the current sequence grammar, and its expected "
-        "spec naming rules are not emitted by any selectable analyzer"
-    ),
-    "edge-sub-sequence-definition": (
-        "the fixture does not satisfy the current sequence grammar, and its expected "
-        "spec naming rules are not emitted by any selectable analyzer"
-    ),
-    "edge-terminal-seq-step": (
-        "the fixture does not satisfy the current sequence grammar, and its expected "
-        "spec naming rules are not emitted by any selectable analyzer"
-    ),
-    "semantic-unreachable-sequence-dataflow": (
-        "the fixture does not satisfy the current sequence grammar, and its expected "
-        "spec naming rules are not emitted by any selectable analyzer"
-    ),
-    "valid-open-sequence-seq-fork": (
-        "the pinned parser rejects an alternative branch that ends with a SEQFORK step, so the fixture does not load"
-    ),
-    "edge-empty-code-blocks": ("the fixture contains no dead overwrite, so the manifest overstates the run"),
-    "edge-global-parameter-mapping": (
-        "the fixture has no same-cycle shared access, so the manifest overstates the run"
-    ),
-    "edge-old-new-on-dotted-state-field": (
-        "the manifest expects a retired per-instance read-only field verdict and "
-        "read-before-write sites the fixture does not contain"
-    ),
-    "edge-seq-fork-multiple-targets": ("the expected spec naming rules are not emitted by any selectable analyzer"),
-    "edge-simple-module-type-invocation": (
-        "the fixture has no read-before-write site, so the manifest overstates the run"
-    ),
-    "edge-sub-sequence-transition": (
-        "the fixture has no duplicate transition guard, so the manifest overstates the run"
-    ),
-    "semantic-code-quality": (
-        "the fixture does not produce an always-false condition, so the manifest overstates the run"
-    ),
-    "semantic-duplicate-sibling-name": (
-        "the parser suppresses its duplicate-sibling diagnostic on the contract that an "
-        "analyzer reports it, and no selectable analyzer currently owns that rule"
-    ),
-    "workspace-common-quality-issues": (
-        "the manifest expects the retired per-instance read-only field verdict; the "
-        "analyzer now reports unused datatype fields globally"
+    "workspace-common-quality-issues": SchemaOnlyCase(
+        blocked_by="finding-expectation",
+        reason=(
+            "the manifest expects the retired per-instance read-only field verdict, "
+            "while the analyzer now reports unused datatype fields globally"
+        ),
     ),
 }
+
+
+@dataclass(frozen=True)
+class WorkspaceRun:
+    """What one completed workspace run observed."""
+
+    counts: Counter[str]
+    missing_dependency_count: int
 
 
 def _load_workspace_manifests() -> list[tuple[str, dict[str, Any]]]:
@@ -156,12 +175,17 @@ def _summary(manifest: dict[str, Any]) -> dict[str, Any]:
     return cast("dict[str, Any]", fragments.get("summary.json", {}))
 
 
-def _run_workspace(manifest: dict[str, Any]) -> tuple[Counter[str], int, int]:
-    """Run every selectable analyzer and return counts, missing, exit code.
+def _unpinned_labels(manifest: dict[str, Any]) -> list[str]:
+    expectation = cast("dict[str, Any]", manifest["expectation"])
+    return [str(label) for label in expectation.get("unpinned_finding_ids", [])]
 
-    The returned counter is keyed by analyzer finding id. ``missing`` is the
-    number of dependencies the loader could not resolve. A load failure raises,
-    which the caller treats as a non-zero exit instead of a clean run.
+
+def _run_workspace(manifest: dict[str, Any]) -> WorkspaceRun:
+    """Run every selectable analyzer and return the observed result.
+
+    The returned counter is keyed by analyzer finding id. A load failure raises,
+    which the caller reports as a load failure instead of a clean run, so the
+    runner never claims a status it did not observe.
     """
     target_path = _target_path(manifest)
     assert target_path.is_file(), f"{manifest['case_id']}: target fixture missing: {target_path}"
@@ -191,59 +215,153 @@ def _run_workspace(manifest: dict[str, Any]) -> tuple[Counter[str], int, int]:
         counted, _emitted = report_finding_ids(report)
         counts.update(counted)
 
-    missing = len(graph.missing)
-    exit_code = 0
-    return counts, missing, exit_code
+    return WorkspaceRun(counts=counts, missing_dependency_count=len(graph.missing))
 
 
-def _manifest_failures(manifest: dict[str, Any]) -> list[str]:
-    """Every way the manifest's expectation and a real run disagree."""
+def _declared_counts(
+    manifest: dict[str, Any],
+    failures: list[ManifestFailure],
+) -> tuple[Counter[str], dict[str, str]]:
+    """Resolve the manifest's rule labels to one expected count per finding id."""
+    case_id = str(manifest["case_id"])
+    rule_counts = _summary(manifest).get("rule_counts")
+    declared: Counter[str] = Counter()
+    labels: dict[str, str] = {}
+    if not isinstance(rule_counts, dict):
+        return declared, labels
+
+    for label, expected_count in cast("dict[str, object]", rule_counts).items():
+        if not isinstance(expected_count, int) or isinstance(expected_count, bool):
+            failures.append(
+                ManifestFailure("finding-expectation", f"{case_id}: corpus rule {label!r} count is not an integer")
+            )
+            continue
+        finding_id = analyzer_id_for_label(label)
+        if finding_id in declared:
+            failures.append(
+                ManifestFailure(
+                    "finding-expectation",
+                    f"{case_id}: corpus rules {labels[finding_id]!r} and {label!r} both resolve to {finding_id!r}",
+                )
+            )
+            continue
+        declared[finding_id] = expected_count
+        labels[finding_id] = label
+    return declared, labels
+
+
+def _finding_failures(manifest: dict[str, Any], run: WorkspaceRun) -> list[ManifestFailure]:
+    """Every finding expectation the run disagrees with."""
     case_id = str(manifest["case_id"])
     expectation = cast("dict[str, Any]", manifest["expectation"])
-    try:
-        counts, missing, exit_code = _run_workspace(manifest)
-    except Exception as exc:  # noqa: BLE001 - a load failure is a failed expectation
-        return [f"{case_id}: target did not load: {type(exc).__name__}: {exc}"]
+    failures: list[ManifestFailure] = []
 
-    failures: list[str] = []
-    status = _status(manifest)
-    expected_status = str(status.get("execution_status", "ok"))
-    actual_status = "ok" if exit_code == 0 else "execution-error"
-    if actual_status != expected_status:
-        failures.append(f"{case_id}: execution status {actual_status} != expected {expected_status}")
-    expected_missing = status.get("missing_dependency_count")
-    if isinstance(expected_missing, int) and missing != expected_missing:
-        failures.append(f"{case_id}: missing dependency count {missing} != expected {expected_missing}")
-
-    expected_labels = [str(label) for label in expectation.get("expected_finding_ids", [])]
-    for label in expected_labels:
-        if counts[analyzer_id_for_label(label)] == 0:
-            failures.append(f"{case_id}: expected corpus rule {label!r} was not emitted")
+    for label in (str(label) for label in expectation.get("expected_finding_ids", [])):
+        if run.counts[analyzer_id_for_label(label)] == 0:
+            failures.append(
+                ManifestFailure("finding-expectation", f"{case_id}: expected corpus rule {label!r} was not emitted")
+            )
 
     for label in (str(label) for label in expectation.get("forbidden_finding_ids", [])):
-        analyzer_id = analyzer_id_for_label(label)
-        if counts[analyzer_id]:
-            failures.append(f"{case_id}: forbidden corpus rule {label!r} was emitted {counts[analyzer_id]} times")
+        finding_id = analyzer_id_for_label(label)
+        if run.counts[finding_id]:
+            failures.append(
+                ManifestFailure(
+                    "finding-expectation",
+                    f"{case_id}: forbidden corpus rule {label!r} was emitted {run.counts[finding_id]} times",
+                )
+            )
+
+    unpinned_ids = [analyzer_id_for_label(label) for label in _unpinned_labels(manifest)]
+    if not isinstance(_summary(manifest).get("rule_counts"), dict) and not unpinned_ids:
+        failures.append(
+            ManifestFailure(
+                "finding-expectation",
+                f"{case_id}: manifest names no rule counts and no unpinned findings",
+            )
+        )
+        return failures
+
+    declared, labels = _declared_counts(manifest, failures)
+
+    for finding_id in unpinned_ids:
+        if finding_id in declared:
+            failures.append(
+                ManifestFailure(
+                    "finding-expectation",
+                    f"{case_id}: unpinned finding {finding_id!r} is also named in rule_counts",
+                )
+            )
+        if run.counts[finding_id] == 0:
+            failures.append(
+                ManifestFailure(
+                    "finding-expectation",
+                    f"{case_id}: unpinned finding {finding_id!r} was not emitted, remove the stale entry",
+                )
+            )
+
+    allowed = set(declared) | set(unpinned_ids)
+    for finding_id, actual_count in sorted(run.counts.items()):
+        if finding_id not in allowed:
+            failures.append(
+                ManifestFailure(
+                    "finding-expectation",
+                    f"{case_id}: unexpected finding {finding_id!r} was emitted {actual_count} times; "
+                    "name it in rule_counts or unpinned_finding_ids",
+                )
+            )
+
+    for finding_id, expected_count in declared.items():
+        actual_count = run.counts[finding_id]
+        if actual_count != expected_count:
+            failures.append(
+                ManifestFailure(
+                    "finding-expectation",
+                    f"{case_id}: corpus rule {labels[finding_id]!r} count {actual_count} != expected {expected_count}",
+                )
+            )
 
     summary = _summary(manifest)
-    rule_counts = summary.get("rule_counts")
-    if isinstance(rule_counts, dict):
-        actual_counts: dict[str, int] = {}
-        for label, expected_count in cast("dict[str, object]", rule_counts).items():
-            assert isinstance(expected_count, int)
-            actual_counts[label] = counts[analyzer_id_for_label(label)]
-            if actual_counts[label] != expected_count:
-                failures.append(
-                    f"{case_id}: corpus rule {label!r} count {actual_counts[label]} != expected {expected_count}"
+    finding_count = summary.get("finding_count")
+    if finding_count is None:
+        failures.append(ManifestFailure("finding-expectation", f"{case_id}: manifest declares no finding_count"))
+    elif not isinstance(finding_count, int) or isinstance(finding_count, bool):
+        failures.append(ManifestFailure("finding-expectation", f"{case_id}: finding_count is not an integer"))
+    else:
+        expected_total = sum(declared.values()) + sum(run.counts[finding_id] for finding_id in set(unpinned_ids))
+        if expected_total != finding_count:
+            failures.append(
+                ManifestFailure(
+                    "finding-expectation",
+                    f"{case_id}: finding count {expected_total} != expected {finding_count}",
                 )
-        finding_count = summary.get("finding_count")
-        if isinstance(finding_count, int):
-            total = sum(actual_counts.values())
-            if total != finding_count:
-                failures.append(
-                    f"{case_id}: finding count {total} != expected {finding_count} over {sorted(actual_counts)}"
-                )
+            )
+    return failures
 
+
+def _manifest_failures(manifest: dict[str, Any]) -> list[ManifestFailure]:
+    """Every way the manifest's expectation and a real run disagree."""
+    case_id = str(manifest["case_id"])
+    try:
+        run = _run_workspace(manifest)
+    except Exception as exc:  # noqa: BLE001 - a load failure is a failed expectation
+        return [ManifestFailure("load", f"{case_id}: target did not load: {type(exc).__name__}: {exc}")]
+
+    failures: list[ManifestFailure] = []
+    expected_missing = _status(manifest).get("missing_dependency_count")
+    if (
+        isinstance(expected_missing, int)
+        and not isinstance(expected_missing, bool)
+        and run.missing_dependency_count != expected_missing
+    ):
+        failures.append(
+            ManifestFailure(
+                "missing-dependency",
+                f"{case_id}: missing dependency count {run.missing_dependency_count} != expected {expected_missing}",
+            )
+        )
+
+    failures.extend(_finding_failures(manifest, run))
     return failures
 
 
@@ -252,9 +370,9 @@ def _manifest_failures(manifest: dict[str, Any]) -> list[str]:
     [pytest.param(case_id, manifest, id=case_id) for case_id, manifest in _executable_manifests()],
 )
 def test_workspace_manifest_run(case_id: str, manifest: dict[str, Any]) -> None:
-    """A workspace fixture matches its expected rules, counts, status, and exit code."""
+    """A workspace fixture matches its exact rule counts, total, and dependencies."""
     failures = _manifest_failures(manifest)
-    assert not failures, "\n".join(failures)
+    assert not failures, "\n".join(failure.detail for failure in failures)
 
 
 def test_workspace_manifest_inventory_is_complete() -> None:
@@ -265,21 +383,27 @@ def test_workspace_manifest_inventory_is_complete() -> None:
     assert executable_ids
     assert executable_ids.isdisjoint(SCHEMA_ONLY_IDS)
     assert executable_ids | SCHEMA_ONLY_IDS == workspace_ids
-    assert all(reason.strip() for reason in SCHEMA_ONLY_WORKSPACE_CASES.values())
+    assert all(case.reason.strip() for case in SCHEMA_ONLY_WORKSPACE_CASES.values())
 
 
 def test_schema_only_exception_list_is_pinned_and_still_needed() -> None:
-    """The exception list is exact, and every entry still fails its manifest.
+    """The exception list is exact, and every entry still fails for its named reason.
 
     Pinning the size keeps the list shrinking deliberately: removing an entry is
     a code change, and a fixture that starts passing fails here instead of
-    quietly remaining excluded.
+    quietly remaining excluded. A case that starts failing in a different class
+    also fails here, so a new regression cannot hide behind a stale reason.
     """
-    assert len(SCHEMA_ONLY_WORKSPACE_CASES) == 20
+    assert len(SCHEMA_ONLY_WORKSPACE_CASES) == 7
 
     by_id = dict(_WORKSPACE_MANIFESTS)
-    for case_id, reason in SCHEMA_ONLY_WORKSPACE_CASES.items():
+    for case_id, schema_case in SCHEMA_ONLY_WORKSPACE_CASES.items():
         assert case_id in by_id, f"{case_id}: schema-only entry is not a workspace manifest"
-        assert reason.strip(), f"{case_id}: schema-only entry needs a reason"
+        assert schema_case.reason.strip(), f"{case_id}: schema-only entry needs a reason"
         failures = _manifest_failures(by_id[case_id])
         assert failures, f"{case_id}: no longer fails its manifest, remove it from the schema-only list"
+        observed = {failure.category for failure in failures}
+        assert observed == {schema_case.blocked_by}, (
+            f"{case_id}: blocked by {sorted(observed)}, expected {schema_case.blocked_by!r}:\n"
+            + "\n".join(failure.detail for failure in failures)
+        )

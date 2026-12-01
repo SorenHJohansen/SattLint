@@ -1,0 +1,37 @@
+{
+    "case_id": "analyzer-dataflow-condition-defects",
+    "target_file": "../semantic/analyzer/DataflowConditionDefects.s",
+    "mode": "analyzer-dataflow",
+    "expectation": {
+        "expected_finding_ids": [
+            "dataflow.condition_always_true",
+            "dataflow.conflicting_constants",
+            "dataflow.self_compare_condition"
+        ],
+        "artifact_fragments": {
+            "status.json": {
+                "execution_status": "ok",
+                "missing_dependency_count": 0,
+                "analyzer_key": "dataflow"
+            },
+            "summary.json": {
+                "analyzer_key": "dataflow",
+                "finding_count": 3,
+                "rule_counts": {
+                    "dataflow.condition_always_true": 1,
+                    "dataflow.conflicting_constants": 1,
+                    "dataflow.self_compare_condition": 1
+                }
+            }
+        },
+        "forbidden_finding_ids": [
+            "corpus.execution-error",
+            "syntax.parse"
+        ]
+    },
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
+    ]
+}

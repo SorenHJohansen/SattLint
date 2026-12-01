@@ -1,0 +1,35 @@
+{
+    "case_id": "analyzer-dataflow-non-state-sites",
+    "target_file": "../semantic/analyzer/DataflowNonStateSites.s",
+    "mode": "analyzer-dataflow",
+    "expectation": {
+        "expected_finding_ids": [
+            "dataflow.dead_overwrite",
+            "dataflow.non_state_multi_site"
+        ],
+        "artifact_fragments": {
+            "status.json": {
+                "execution_status": "ok",
+                "missing_dependency_count": 0,
+                "analyzer_key": "dataflow"
+            },
+            "summary.json": {
+                "analyzer_key": "dataflow",
+                "finding_count": 2,
+                "rule_counts": {
+                    "dataflow.dead_overwrite": 1,
+                    "dataflow.non_state_multi_site": 1
+                }
+            }
+        },
+        "forbidden_finding_ids": [
+            "corpus.execution-error",
+            "syntax.parse"
+        ]
+    },
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
+    ]
+}

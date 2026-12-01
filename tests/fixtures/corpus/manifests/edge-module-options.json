@@ -6,12 +6,15 @@
         "expected_finding_ids": [],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
-                "finding_count": 0,
-                "rule_counts": {}
+                "finding_count": 3,
+                "rule_counts": {
+                    "module.unused_type": 1,
+                    "module_layout.size_off_grid": 1,
+                    "semantic.unused-variable": 1
+                }
             }
         },
         "forbidden_finding_ids": [

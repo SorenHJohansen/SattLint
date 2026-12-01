@@ -36,23 +36,34 @@ from sattlint.reporting.icf_report import ICFEntry
 from sattlint.utils.casefolding import identifier_key, unit_key
 
 FIXTURE_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "corpus" / "semantic" / "analyzer" / "icf"
+GAP_FIXTURE_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "corpus" / "semantic" / "analyzer" / "icf_cases"
 
 _IN_SCOPE_TARGETS = ["IcfProgram", "MiddleLib", "InnerLib"]
+_GAP_TARGETS = ["GapProgram", "GapLib"]
 
 
-def _config(*, targets: list[str], include_library_root: bool = True) -> ConfigDict:
+def _config_for(
+    fixture_dir: Path,
+    *,
+    targets: list[str],
+    include_library_root: bool = True,
+) -> ConfigDict:
     return cast(
         ConfigDict,
         {
-            "program_dir": str(FIXTURE_DIR / "programs"),
-            "other_lib_dirs": [str(FIXTURE_DIR / "libraries")] if include_library_root else [],
+            "program_dir": str(fixture_dir / "programs"),
+            "other_lib_dirs": [str(fixture_dir / "libraries")] if include_library_root else [],
             "ABB_lib_dir": "",
             "mode": "draft",
             "debug": False,
             "analyzed_programs_and_libraries": targets,
-            "icf_dir": str(FIXTURE_DIR / "channels"),
+            "icf_dir": str(fixture_dir / "channels"),
         },
     )
+
+
+def _config(*, targets: list[str], include_library_root: bool = True) -> ConfigDict:
+    return _config_for(FIXTURE_DIR, targets=targets, include_library_root=include_library_root)
 
 
 def _analyze_with_recording(
@@ -164,6 +175,34 @@ def test_fixture_project_file_matches_the_test_layout() -> None:
     project = load_project_file(FIXTURE_DIR / "icf_fixture.slproj")
 
     assert project.data["analyzed_programs_and_libraries"] == _IN_SCOPE_TARGETS
+    assert project.data["program_dir"] == "programs"
+    assert project.data["icf_dir"] == "channels"
+    assert project.data["other_lib_dirs"] == ["libraries"]
+    assert project.data["analyzers"] == ["icf"]
+
+
+def test_gap_fixture_reports_unresolved_path_and_reference_case_mismatch() -> None:
+    report, requested, graph = _analyze_with_recording(_config_for(GAP_FIXTURE_DIR, targets=_GAP_TARGETS))
+
+    assert requested == ["GapProgram"]
+    assert graph is not None
+    assert {"GapProgram", "GapLib"} <= set(graph.ast_by_name)
+
+    assert Counter(issue.kind for issue in report.issues) == Counter(
+        {
+            "icf.unresolved_path": 1,
+            "icf.reference_case_mismatch": 1,
+        }
+    )
+    mismatch = next(issue for issue in report.issues if issue.kind == "icf.reference_case_mismatch")
+    assert "OPR_ID" in mismatch.message
+    assert "opr_id" in mismatch.message
+
+
+def test_gap_fixture_project_file_matches_the_test_layout() -> None:
+    project = load_project_file(GAP_FIXTURE_DIR / "icf_cases.slproj")
+
+    assert project.data["analyzed_programs_and_libraries"] == _GAP_TARGETS
     assert project.data["program_dir"] == "programs"
     assert project.data["icf_dir"] == "channels"
     assert project.data["other_lib_dirs"] == ["libraries"]

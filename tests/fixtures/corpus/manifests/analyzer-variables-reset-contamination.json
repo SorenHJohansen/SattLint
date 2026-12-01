@@ -4,13 +4,26 @@
     "mode": "analyzer-variables",
     "expectation": {
         "expected_finding_ids": [
-            "reset_contamination"
+            "reset_contamination",
+            "never_read",
+            "read_only_non_const",
+            "write_without_effect"
         ],
         "artifact_fragments": {
             "status.json": {
                 "execution_status": "ok",
                 "missing_dependency_count": 0,
                 "analyzer_key": "variables"
+            },
+            "summary.json": {
+                "analyzer_key": "variables",
+                "finding_count": 5,
+                "rule_counts": {
+                    "reset_contamination": 1,
+                    "never_read": 2,
+                    "read_only_non_const": 1,
+                    "write_without_effect": 1
+                }
             }
         },
         "forbidden_finding_ids": [
@@ -18,5 +31,9 @@
             "syntax.parse"
         ]
     },
-    "required_artifacts": ["findings.json", "status.json", "summary.json"]
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
+    ]
 }

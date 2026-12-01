@@ -6,13 +6,28 @@
         "expected_finding_ids": [
             "datatype_duplication",
             "hidden_global_coupling",
-            "high_fan_in_out"
+            "high_fan_in_out",
+            "magic_number",
+            "unused",
+            "never_read"
         ],
         "artifact_fragments": {
             "status.json": {
                 "execution_status": "ok",
                 "missing_dependency_count": 0,
                 "analyzer_key": "variables"
+            },
+            "summary.json": {
+                "analyzer_key": "variables",
+                "finding_count": 12,
+                "rule_counts": {
+                    "magic_number": 2,
+                    "datatype_duplication": 1,
+                    "unused": 4,
+                    "never_read": 3,
+                    "hidden_global_coupling": 1,
+                    "high_fan_in_out": 1
+                }
             }
         },
         "forbidden_finding_ids": [
@@ -20,5 +35,9 @@
             "syntax.parse"
         ]
     },
-    "required_artifacts": ["findings.json", "status.json", "summary.json"]
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
+    ]
 }

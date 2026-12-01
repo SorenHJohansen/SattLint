@@ -12,6 +12,7 @@ from sattlint.analyzers.shared.instance_paths import (
 )
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.reporting.comment_code_report import CommentCodeHit
+from sattlint.resolution.common import resolve_moduletype_def_strict
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers import AnalysisGraphStub
 
@@ -268,6 +269,147 @@ def test_scoped_analysis_follows_invocations_inside_invoked_types() -> None:
     scoped = scoped_analysis_basepicture(bp)
 
     assert {moduletype.name for moduletype in scoped.moduletype_defs} == {"Outer", "Inner"}
+
+
+def test_scoped_analysis_keeps_every_definition_of_an_invoked_name() -> None:
+    first = ModuleTypeDef(
+        name="Shared",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="LibA.s",
+        origin_lib="LibA",
+    )
+    second = ModuleTypeDef(
+        name="Shared",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="LibB.s",
+        origin_lib="LibB",
+    )
+    bp = BasePicture(
+        header=_header("Root"),
+        origin_file="Root.s",
+        origin_lib="RootLib",
+        moduletype_defs=[first, second],
+        submodules=[_instance("Inst", "Shared")],
+    )
+
+    scoped = scoped_analysis_basepicture(bp)
+
+    assert [(moduletype.origin_lib, moduletype.origin_file) for moduletype in scoped.moduletype_defs] == [
+        ("LibA", "LibA.s"),
+        ("LibB", "LibB.s"),
+    ]
+
+
+def test_scoped_analysis_keeps_two_same_library_definitions_by_file() -> None:
+    first = ModuleTypeDef(
+        name="Shared",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="UnitA.s",
+        origin_lib="SharedLib",
+    )
+    second = ModuleTypeDef(
+        name="Shared",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="UnitB.s",
+        origin_lib="SharedLib",
+    )
+    bp = BasePicture(
+        header=_header("Root"),
+        origin_file="Root.s",
+        origin_lib="RootLib",
+        moduletype_defs=[first, second],
+        submodules=[_instance("Inst", "Shared")],
+    )
+
+    scoped = scoped_analysis_basepicture(bp)
+
+    assert [moduletype.origin_file for moduletype in scoped.moduletype_defs] == ["UnitA.s", "UnitB.s"]
+
+
+def test_scoped_analysis_keeps_a_root_definition_beside_a_dependency_twin() -> None:
+    dependency = ModuleTypeDef(
+        name="Shared",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Dep.s",
+        origin_lib="DepLib",
+    )
+    root = ModuleTypeDef(
+        name="Shared",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Root.s",
+        origin_lib="RootLib",
+    )
+    bp = BasePicture(
+        header=_header("Root"),
+        origin_file="Root.s",
+        origin_lib="RootLib",
+        moduletype_defs=[dependency, root],
+        submodules=[_instance("Inst", "Shared")],
+    )
+
+    scoped = scoped_analysis_basepicture(bp)
+
+    assert {moduletype.origin_file for moduletype in scoped.moduletype_defs} == {"Root.s", "Dep.s"}
+    resolved = resolve_moduletype_def_strict(scoped, "Shared", current_library="RootLib", current_file="Root.s")
+    assert resolved is root
+
+
+def test_scoped_analysis_merges_one_identity_declared_twice() -> None:
+    first = ModuleTypeDef(
+        name="Worker",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Dep.s",
+        origin_lib="DepLib",
+    )
+    duplicate = ModuleTypeDef(
+        name="Worker",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Dep.s",
+        origin_lib="DepLib",
+    )
+    bp = BasePicture(
+        header=_header("Root"),
+        origin_file="Root.s",
+        origin_lib="RootLib",
+        moduletype_defs=[first, duplicate],
+        submodules=[_instance("Inst", "Worker")],
+    )
+
+    scoped = scoped_analysis_basepicture(bp)
+
+    assert scoped.moduletype_defs == [first]
 
 
 def test_scoped_analysis_resolves_a_missing_origin_from_the_graph() -> None:

@@ -4,13 +4,17 @@
     "mode": "workspace",
     "expectation": {
         "expected_finding_ids": [],
+        "unpinned_finding_ids": [
+            "semantic.never-read-write",
+            "semantic.read-only-non-const"
+        ],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
-                "rule_counts": {}
+                "rule_counts": {},
+                "finding_count": 2
             }
         },
         "forbidden_finding_ids": [

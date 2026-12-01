@@ -4,13 +4,24 @@
     "mode": "analyzer-variables",
     "expectation": {
         "expected_finding_ids": [
-            "write_without_effect"
+            "write_without_effect",
+            "magic_number",
+            "never_read"
         ],
         "artifact_fragments": {
             "status.json": {
                 "execution_status": "ok",
                 "missing_dependency_count": 0,
                 "analyzer_key": "variables"
+            },
+            "summary.json": {
+                "analyzer_key": "variables",
+                "finding_count": 8,
+                "rule_counts": {
+                    "magic_number": 5,
+                    "never_read": 2,
+                    "write_without_effect": 1
+                }
             }
         },
         "forbidden_finding_ids": [

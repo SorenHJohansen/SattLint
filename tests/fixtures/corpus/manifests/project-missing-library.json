@@ -1,0 +1,22 @@
+{
+  "case_id": "project-missing-library",
+  "mode": "project",
+  "project_file": "../project/missing-library/project.slproj",
+  "expectation": {
+    "exit_status": 2,
+    "selected_analyzers": ["variables", "moduletype-usage"],
+    "targets": [],
+    "total_finding_count": 0,
+    "forbidden_finding_ids": [],
+    "forbidden_paths": [],
+    "failures": [
+      {
+        "target": "App",
+        "kind": "load",
+        "line": null,
+        "column": null,
+        "message_contains": "missing code file for 'GhostLib'"
+      }
+    ]
+  }
+}

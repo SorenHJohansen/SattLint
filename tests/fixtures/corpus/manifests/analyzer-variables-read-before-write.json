@@ -1,0 +1,35 @@
+{
+    "case_id": "analyzer-variables-read-before-write",
+    "target_file": "../semantic/analyzer/VariableReadBeforeWrite.s",
+    "mode": "analyzer-variables",
+    "expectation": {
+        "expected_finding_ids": [
+            "implicit_latch",
+            "read_before_write"
+        ],
+        "artifact_fragments": {
+            "status.json": {
+                "execution_status": "ok",
+                "missing_dependency_count": 0,
+                "analyzer_key": "variables"
+            },
+            "summary.json": {
+                "analyzer_key": "variables",
+                "finding_count": 2,
+                "rule_counts": {
+                    "implicit_latch": 1,
+                    "read_before_write": 1
+                }
+            }
+        },
+        "forbidden_finding_ids": [
+            "corpus.execution-error",
+            "syntax.parse"
+        ]
+    },
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
+    ]
+}

@@ -11,7 +11,6 @@
         ],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
@@ -20,7 +19,8 @@
                     "semantic.condition-always-false": 1,
                     "semantic.unreachable-branch": 1,
                     "semantic.self-compare-condition": 1
-                }
+                },
+                "finding_count": 5
             }
         },
         "forbidden_finding_ids": [

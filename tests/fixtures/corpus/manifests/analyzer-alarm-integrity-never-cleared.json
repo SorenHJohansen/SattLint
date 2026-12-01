@@ -11,6 +11,13 @@
                 "execution_status": "ok",
                 "missing_dependency_count": 0,
                 "analyzer_key": "alarm-integrity"
+            },
+            "summary.json": {
+                "analyzer_key": "alarm-integrity",
+                "finding_count": 1,
+                "rule_counts": {
+                    "alarm.never_cleared": 1
+                }
             }
         },
         "forbidden_finding_ids": [
@@ -18,5 +25,9 @@
             "syntax.parse"
         ]
     },
-    "required_artifacts": ["findings.json", "status.json", "summary.json"]
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
+    ]
 }

@@ -9,14 +9,19 @@
         ],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
                 "rule_counts": {
                     "semantic.duplicate-alarm-tag": 4,
-                    "semantic.duplicate-alarm-condition": 4
-                }
+                    "semantic.duplicate-alarm-condition": 4,
+                    "alarm.never_cleared": 1,
+                    "module.unused_type": 1,
+                    "semantic.never-read-write": 1,
+                    "semantic.read-only-non-const": 1,
+                    "semantic.unused-variable": 4
+                },
+                "finding_count": 16
             }
         },
         "forbidden_finding_ids": [

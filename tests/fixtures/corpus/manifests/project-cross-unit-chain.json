@@ -1,0 +1,44 @@
+{
+  "case_id": "project-cross-unit-chain",
+  "mode": "project",
+  "project_file": "../project/cross-unit/chain/project.slproj",
+  "expectation": {
+    "exit_status": 0,
+    "selected_analyzers": ["variables", "datatype-fields", "moduletype-usage"],
+    "targets": [
+      {
+        "name": "App",
+        "is_library": false,
+        "loaded_units": ["App", "LeafLib", "MiddleLib"],
+        "missing_dependencies": [],
+        "rule_counts": {},
+        "finding_count": 0
+      },
+      {
+        "name": "MiddleLib",
+        "is_library": true,
+        "loaded_units": ["App", "LeafLib", "MiddleLib"],
+        "missing_dependencies": [],
+        "rule_counts": {
+          "unused": 2
+        },
+        "finding_count": 2
+      },
+      {
+        "name": "LeafLib",
+        "is_library": true,
+        "loaded_units": ["App", "LeafLib", "MiddleLib"],
+        "missing_dependencies": [],
+        "rule_counts": {
+          "unused": 1,
+          "unused_datatype": 2
+        },
+        "finding_count": 3
+      }
+    ],
+    "total_finding_count": 5,
+    "forbidden_finding_ids": [],
+    "forbidden_paths": [],
+    "failures": []
+  }
+}

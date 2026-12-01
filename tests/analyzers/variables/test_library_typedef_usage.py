@@ -729,8 +729,12 @@ ENDDEF (*BasePicture*);
     analyzer._analyze_typedef(reader_type, ["Root", "TypeDef:SharedType"])
     analyzer._analyze_typedef(writer_type, ["Root", "TypeDef:SharedType"])
 
-    reader_key = TypedefUsageKey(identifier_key("ReaderLib"), identifier_key("SharedType"))
-    writer_key = TypedefUsageKey(identifier_key("WriterLib"), identifier_key("SharedType"))
+    reader_key = TypedefUsageKey(
+        identifier_key("ReaderLib"), identifier_key("SharedType"), identifier_key("ReaderLib.s")
+    )
+    writer_key = TypedefUsageKey(
+        identifier_key("WriterLib"), identifier_key("SharedType"), identifier_key("WriterLib.s")
+    )
     assert analyzer.param_reads_by_typedef[reader_key] == {identifier_key("Value")}
     assert analyzer.param_writes_by_typedef[reader_key] == set()
     assert analyzer.param_writes_by_typedef[writer_key] == {identifier_key("Value")}

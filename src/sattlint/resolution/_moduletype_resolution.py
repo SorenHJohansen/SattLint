@@ -114,8 +114,15 @@ def select_moduletype_def_strict(  # noqa: PLR0915
 
         # ``PRIVATE_`` types are visible only inside their declaring unit.
         visible = [mt for mt in matches if not mt.is_private or unit_key(mt.origin_file or "") == current_file_key]
-        if visible:
-            matches = visible
+        if not visible:
+            # Every candidate is private to another unit, so this lookup has no
+            # definition the current unit may use. Reporting one would expose a
+            # type the language keeps private to its declaring file.
+            labels = sorted(format_moduletype_label(mt) for mt in matches)
+            raise ValueError(
+                f"Moduletype {moduletype_name!r} is private to another unit (no public definition): {labels}"
+            )
+        matches = visible
 
         # The dependency sidecar names the units this file may use, which is
         # more precise than the library folder several units can share.

@@ -40,21 +40,25 @@ _PARAM_MAPPING_CHECK_ISSUE_KINDS: frozenset[IssueKind] = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class TypedefUsageKey:
-    """Per-library identity for a module type's usage facts.
+    """Per-file identity for a module type's usage facts.
 
-    A module type name is only unique inside its library, so the library has to
-    participate in the key. Root-owned types carry no library and share the
-    empty string.
+    A module type name is only unique inside its library, and one library can
+    hold several files that declare the same name. The library and the file
+    therefore both participate, so usage facts never merge across definitions.
+    Root-owned types carry no library and share the empty string; a definition
+    without a source file shares the empty file.
     """
 
     library: str
     name: str
+    file: str = ""
 
 
 def typedef_usage_key(moduletype: ModuleTypeDef) -> TypedefUsageKey:
     return TypedefUsageKey(
         library=identifier_key(moduletype.origin_lib or ""),
         name=identifier_key(moduletype.name),
+        file=identifier_key(moduletype.origin_file or ""),
     )
 
 

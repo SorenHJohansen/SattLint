@@ -6,6 +6,9 @@
    RECORD types, followed by an optional second TYPEDEFINITIONS block containing
    only MODULEDEFINITION types (base_module_body = datatype_typedefinitions?
    moduletype_definitions? module_body). Both can be present simultaneously.
+   This file is a valid load but not finding-clean: 'SensorDisplayType' is
+   invoked only inside its declaring unit, so moduletype-usage reports it as an
+   unused type. The manifest pins that finding instead of claiming cleanliness.
    Expected: strict syntax-check passes. *)
 
 BasePicture Invocation

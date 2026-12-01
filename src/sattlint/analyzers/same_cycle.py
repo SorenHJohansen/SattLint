@@ -32,6 +32,7 @@ from .framework import AnalysisContext, AnalysisSharedArtifacts, Issue, empty_is
 from .sfc._sfc_guard_logic import conflict_rep, paths_conflict
 from .shared.dependency_moduletype_usage import (
     DependencyParameterUsage,
+    DependencyUsageKey,
     dependency_mapping_accesses,
     dependency_parameter_usage,
 )
@@ -111,7 +112,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         self._parallel_counter = 0
         self._current_seq_name = "<unnamed>"
         self._active_typedefs: set[str] = set()
-        self._dependency_param_usage_cache: dict[tuple[str, str], DependencyParameterUsage] = {}
+        self._dependency_param_usage_cache: dict[DependencyUsageKey, DependencyParameterUsage] = {}
 
     # pyright: ignore[reportIncompatibleMethodOverride]
     def run(  # type: ignore[override]

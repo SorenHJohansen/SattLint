@@ -4,17 +4,16 @@
     "mode": "workspace",
     "expectation": {
         "expected_finding_ids": [
-            "semantic.never-read-write"
+            "semantic.unused-variable"
         ],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
-                "finding_count": 1,
+                "finding_count": 3,
                 "rule_counts": {
-                    "semantic.never-read-write": 1
+                    "semantic.unused-variable": 3
                 }
             }
         },

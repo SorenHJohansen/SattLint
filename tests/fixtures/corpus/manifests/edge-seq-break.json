@@ -1,30 +1,24 @@
 {
     "case_id": "edge-seq-break",
+    "description": "Load-only for SEQBREAK itself: no selectable analyzer reads the SEQBREAK marker. The pinned findings come from the SEQFORK that makes the intermediate step and transition unreachable.",
     "target_file": "../edge_cases/SeqBreak.s",
     "mode": "workspace",
     "expectation": {
         "expected_finding_ids": [
             "semantic.condition-always-false",
-            "semantic.condition-always-true",
             "semantic.unreachable-sequence-node",
-            "semantic.unreachable-transition",
-            "spec.sequence_step_prefix",
-            "spec.transition_prefix"
+            "semantic.unreachable-transition"
         ],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
-                "finding_count": 11,
+                "finding_count": 3,
                 "rule_counts": {
                     "semantic.condition-always-false": 1,
-                    "semantic.condition-always-true": 1,
-                    "semantic.unreachable-sequence-node": 2,
-                    "semantic.unreachable-transition": 1,
-                    "spec.sequence_step_prefix": 3,
-                    "spec.transition_prefix": 3
+                    "semantic.unreachable-sequence-node": 1,
+                    "semantic.unreachable-transition": 1
                 }
             }
         },

@@ -1,37 +1,37 @@
 {
-  "case_id": "workspace-common-quality-issues",
-  "target_file": "../semantic/workspace/CommonQualityIssues.s",
-  "mode": "workspace",
-  "expectation": {
-    "expected_finding_ids": [
-      "never_read",
-      "field_read_only",
-      "read_only_non_const",
-      "unused"
-    ],
-    "artifact_fragments": {
-      "status.json": {
-        "execution_status": "ok",
-        "missing_dependency_count": 0
-      },
-      "summary.json": {
-        "rule_counts": {
-          "never_read": 1,
-          "field_read_only": 1,
-          "read_only_non_const": 1,
-          "unused": 1
-        }
-      }
+    "case_id": "workspace-common-quality-issues",
+    "target_file": "../semantic/workspace/CommonQualityIssues.s",
+    "mode": "workspace",
+    "expectation": {
+        "expected_finding_ids": [
+            "never_read",
+            "field_read_only",
+            "read_only_non_const",
+            "unused"
+        ],
+        "artifact_fragments": {
+            "status.json": {
+                "missing_dependency_count": 0
+            },
+            "summary.json": {
+                "rule_counts": {
+                    "never_read": 1,
+                    "field_read_only": 1,
+                    "read_only_non_const": 1,
+                    "unused": 1
+                },
+                "finding_count": 4
+            }
+        },
+        "forbidden_finding_ids": [
+            "read_before_write",
+            "corpus.execution-error",
+            "syntax.parse"
+        ]
     },
-    "forbidden_finding_ids": [
-      "read_before_write",
-      "corpus.execution-error",
-      "syntax.parse"
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
     ]
-  },
-  "required_artifacts": [
-    "findings.json",
-    "status.json",
-    "summary.json"
-  ]
 }

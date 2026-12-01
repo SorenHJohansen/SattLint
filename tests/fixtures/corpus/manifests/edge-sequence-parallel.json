@@ -5,24 +5,17 @@
     "expectation": {
         "expected_finding_ids": [
             "semantic.condition-always-false",
-            "semantic.condition-always-true",
-            "semantic.read-only-non-const",
-            "spec.sequence_step_prefix",
-            "spec.transition_prefix"
+            "semantic.read-only-non-const"
         ],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
-                "finding_count": 10,
+                "finding_count": 4,
                 "rule_counts": {
-                    "semantic.condition-always-false": 1,
-                    "semantic.condition-always-true": 1,
-                    "semantic.read-only-non-const": 2,
-                    "spec.sequence_step_prefix": 4,
-                    "spec.transition_prefix": 2
+                    "semantic.condition-always-false": 2,
+                    "semantic.read-only-non-const": 2
                 }
             }
         },

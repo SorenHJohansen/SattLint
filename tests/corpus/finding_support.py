@@ -3,13 +3,53 @@
 An analyzer report carries rule-backed issues, rule-less issues, and raw
 analyzer hits. The corpus harnesses assert and count under one identifier per
 finding, this module decides which identifier that is.
+
+The project family consumes normalized ``AnalysisFinding`` values rather than
+analyzer reports, so :class:`FindingRecord` is the same "one identifier, one
+site" view in the shape the checks pipeline produces.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
+from sattlint.application.findings import AnalysisFinding
 from sattlint.models._variable_issues import VariableIssueBase
+
+
+@dataclass(frozen=True, slots=True)
+class FindingRecord:
+    """One finding as the corpus asserts it.
+
+    ``finding_id`` is the rule identifier when the finding has one and the kind
+    otherwise, matching :func:`analyzer_finding_id`. ``module_path`` and
+    ``file`` identify the site a manifest pins.
+    """
+
+    finding_id: str
+    module_path: tuple[str, ...]
+    file: str | None
+
+
+def analysis_finding_id(finding: AnalysisFinding) -> str:
+    """The one identifier a normalized finding is asserted under."""
+    return finding.rule_id or finding.kind
+
+
+def analysis_finding_record(finding: AnalysisFinding) -> FindingRecord:
+    """Project one normalized finding onto the corpus assertion shape."""
+    return FindingRecord(
+        finding_id=analysis_finding_id(finding),
+        module_path=finding.module_path,
+        file=finding.file,
+    )
+
+
+def analysis_finding_records(findings: Iterable[AnalysisFinding]) -> tuple[FindingRecord, ...]:
+    """Project a finding sequence onto the corpus assertion shape."""
+    return tuple(analysis_finding_record(finding) for finding in findings)
 
 
 def analyzer_finding_id(issue: Any) -> str | None:
@@ -60,4 +100,11 @@ def report_finding_ids(report: Any) -> tuple[list[str], set[str]]:
     return counted, emitted
 
 
-__all__ = ["analyzer_finding_id", "report_finding_ids"]
+__all__ = [
+    "FindingRecord",
+    "analysis_finding_id",
+    "analysis_finding_record",
+    "analysis_finding_records",
+    "analyzer_finding_id",
+    "report_finding_ids",
+]

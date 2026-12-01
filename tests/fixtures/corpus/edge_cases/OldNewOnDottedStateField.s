@@ -2,11 +2,12 @@
 "Original file date: ---"
 "Program date: 2026-04-23-12:00:00.000, name: OldNewStateField"
 (* EDGE CASE: :Old accessed on a dotted record field that is declared State.
-   Validation must resolve the final field's state flag, not just the root
-   record variable. CMD.WaterPipeFull:Old is valid because the leaf field
+   Validation resolves the final field's state flag, not just the root record
+   variable. CMD.WaterPipeFull:Old is valid because the leaf field
    WaterPipeFull is declared with the State modifier.
-   CMD.Other:Old is invalid because Other is not a State field (see invalid fixture).
-   Expected: strict syntax-check passes. *)
+   The equation writes the field and then reads its :Old value in the same
+   scan, so the dataflow analyzer reports a stale :Old read. The finding only
+   exists when :Old is resolved on the dotted state field. *)
 
 BasePicture Invocation
    ( 0.0 , 0.0 , 0.0 , 1.0 , 1.0
@@ -27,7 +28,7 @@ ModuleDef
 ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )
 ModuleCode
    EQUATIONBLOCK Main COORD 0.0, 0.0 OBJSIZE 1.0, 1.0 :
-      (* Rising edge on a State field accessed through a record variable *)
-      PipeJustFull = CMD.WaterPipeFull:New AND NOT CMD.WaterPipeFull:Old;
+      CMD.WaterPipeFull = True;
+      PipeJustFull = CMD.WaterPipeFull:Old;
 
 ENDDEF (*BasePicture*);

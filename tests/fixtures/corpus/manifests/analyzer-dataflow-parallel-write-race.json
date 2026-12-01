@@ -1,0 +1,37 @@
+{
+    "case_id": "analyzer-dataflow-parallel-write-race",
+    "target_file": "../semantic/workspace/ParallelWriteRace.s",
+    "mode": "analyzer-dataflow",
+    "expectation": {
+        "expected_finding_ids": [
+            "dataflow.condition_always_false",
+            "dataflow.condition_always_true",
+            "dataflow.non_state_multi_site"
+        ],
+        "artifact_fragments": {
+            "status.json": {
+                "execution_status": "ok",
+                "missing_dependency_count": 0,
+                "analyzer_key": "dataflow"
+            },
+            "summary.json": {
+                "analyzer_key": "dataflow",
+                "finding_count": 3,
+                "rule_counts": {
+                    "dataflow.condition_always_false": 1,
+                    "dataflow.condition_always_true": 1,
+                    "dataflow.non_state_multi_site": 1
+                }
+            }
+        },
+        "forbidden_finding_ids": [
+            "corpus.execution-error",
+            "syntax.parse"
+        ]
+    },
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
+    ]
+}

@@ -1,0 +1,31 @@
+{
+  "case_id": "project-smoke",
+  "mode": "project",
+  "project_file": "../project/smoke/project.slproj",
+  "expectation": {
+    "exit_status": 0,
+    "selected_analyzers": ["variables", "moduletype-usage"],
+    "targets": [
+      {
+        "name": "App",
+        "is_library": false,
+        "loaded_units": ["App", "LibA", "LibB"],
+        "missing_dependencies": [],
+        "rule_counts": {},
+        "finding_count": 0
+      },
+      {
+        "name": "LibA",
+        "is_library": true,
+        "loaded_units": ["App", "LibA", "LibB"],
+        "missing_dependencies": [],
+        "rule_counts": {},
+        "finding_count": 0
+      }
+    ],
+    "total_finding_count": 0,
+    "forbidden_finding_ids": [],
+    "forbidden_paths": [],
+    "failures": []
+  }
+}

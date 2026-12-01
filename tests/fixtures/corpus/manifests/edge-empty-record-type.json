@@ -1,5 +1,6 @@
 {
     "case_id": "edge-empty-record-type",
+    "description": "Load-only edge: no selectable analyzer inspects a record's field count, so the pinned findings cover the unused variable and the unused non-empty record, not empty-record-ness.",
     "target_file": "../edge_cases/EmptyRecordType.s",
     "mode": "workspace",
     "expectation": {
@@ -8,13 +9,13 @@
         ],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
-                "finding_count": 1,
+                "finding_count": 2,
                 "rule_counts": {
-                    "semantic.unused-variable": 1
+                    "semantic.unused-variable": 1,
+                    "unused_datatype": 1
                 }
             }
         },
