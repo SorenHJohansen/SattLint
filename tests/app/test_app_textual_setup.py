@@ -179,7 +179,7 @@ def test_textual_project_picker_selects_the_first_project_after_mount(tmp_path: 
             assert screen._selected_path == tmp_path / "Alpha.slproj"
             assert screen.query_one("#project-picker-open").disabled is False
             assert screen.query_one("#project-picker-delete").disabled is False
-            assert screen.query_one("#project-picker-list").index == 0
+            assert screen.query_one("#project-picker-list", app_textual_widgets_module._ListViewBase).index == 0
 
     asyncio.run(_run())
 

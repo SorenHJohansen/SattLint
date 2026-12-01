@@ -104,14 +104,14 @@ def test_textual_ast_refresh_modal_keeps_a_large_failure_report_on_screen() -> N
     asyncio.run(_run())
 
 
-def test_textual_ast_refresh_modal_ignores_a_result_after_close() -> None:
+def test_textual_ast_refresh_modal_ignores_a_result_after_close(monkeypatch: pytest.MonkeyPatch) -> None:
     if not app_textual.has_textual():
         pytest.skip("Textual not installed")
 
     dismissed: list[object] = []
     modal = app_textual_widgets_module._AstRefreshModalScreen(refresh_fn=lambda _emit_status: True)
-    modal.query_one = lambda *_args, **_kwargs: SimpleNamespace(update=lambda _text: None)
-    modal.dismiss = lambda result: dismissed.append(result)
+    monkeypatch.setattr(modal, "query_one", lambda *_args, **_kwargs: SimpleNamespace(update=lambda _text: None))
+    monkeypatch.setattr(modal, "dismiss", lambda result: dismissed.append(result))
 
     modal.action_close()
     modal._update_status("late line")
@@ -182,18 +182,14 @@ def test_textual_ast_refresh_modal_skips_ui_callback_without_running_app(
     if not app_textual.has_textual():
         pytest.skip("Textual not installed")
 
-    class _NoRunningApp:
-        def call_from_thread(self, *_args: object, **_kwargs: object) -> None:
-            raise RuntimeError("no running app")
-
     invoked: list[str] = []
+    modal = app_textual_widgets_module._AstRefreshModalScreen(refresh_fn=lambda _emit_status: True)
+    # A constructed but unstarted app is what the worker thread sees here:
+    # dispatching onto it raises RuntimeError, exactly like a vanished app.
+    modal._parent = app_textual_shared_module._TEXTUAL_APP()
 
     with caplog.at_level(logging.DEBUG, logger=app_textual_widgets_module.__name__):
-        app_textual_widgets_module._AstRefreshModalScreen._call_on_ui(
-            SimpleNamespace(app=_NoRunningApp()),
-            invoked.append,
-            "ignored",
-        )
+        modal._call_on_ui(invoked.append, "ignored")
 
     assert invoked == []
     assert any("Skipping UI callback" in record.getMessage() for record in caplog.records)

@@ -32,6 +32,11 @@ _V2_SLPROJ = (
 )
 
 
+def _button_pressed(button_id: str) -> app_textual_widgets_module._ButtonBase.Pressed:
+    """Build a real pressed event whose button carries the given id."""
+    return app_textual_widgets_module._ButtonBase.Pressed(app_textual_widgets_module._ButtonBase(id=button_id))
+
+
 def test_textual_file_browser_selection_raises_when_required_widgets_are_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -100,10 +105,10 @@ def test_textual_file_browser_select_navigates_into_folder_when_filtering_files(
         "_query_required",
         lambda _owner, selector, _expected_type=None: widgets[selector],
     )
-    browser.dismiss = lambda result: dismissed.append(result)
+    monkeypatch.setattr(browser, "dismiss", lambda result: dismissed.append(result))
 
     browser._current_path = folder
-    browser.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="file-browser-select")))
+    browser.on_button_pressed(_button_pressed("file-browser-select"))
 
     assert dismissed == []
     assert tree.path == folder
@@ -130,10 +135,10 @@ def test_textual_file_browser_select_dismisses_file_when_filtering_files(
         "_query_required",
         lambda _owner, selector, _expected_type=None: widgets[selector],
     )
-    browser.dismiss = lambda result: dismissed.append(result)
+    monkeypatch.setattr(browser, "dismiss", lambda result: dismissed.append(result))
 
     browser._current_path = project_file
-    browser.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="file-browser-select")))
+    browser.on_button_pressed(_button_pressed("file-browser-select"))
 
     assert dismissed == [project_file]
 
@@ -176,12 +181,18 @@ def test_textual_file_browser_directory_only_ignores_file_selection(
     file_path = tmp_path / "Program.s"
     file_path.write_text("draft")
     dismissed: list[object] = []
-    browser.dismiss = lambda result: dismissed.append(result)
+    monkeypatch.setattr(browser, "dismiss", lambda result: dismissed.append(result))
 
-    browser.on_directory_tree_file_selected(SimpleNamespace(path=file_path))
+    class _FileSelected(app_textual_widgets_module._DirectoryTreeBase.FileSelected):
+        """Selection event for a handler that only reads ``path``."""
+
+        def __init__(self, path: Path) -> None:
+            self.path = path
+
+    browser.on_directory_tree_file_selected(_FileSelected(file_path))
     assert dismissed == []
 
-    browser.on_directory_tree_file_selected(SimpleNamespace(path=tmp_path))
+    browser.on_directory_tree_file_selected(_FileSelected(tmp_path))
     assert dismissed == [tmp_path]
 
 
@@ -234,7 +245,7 @@ def test_textual_file_browser_directory_only_go_up_navigates_to_parent(
         lambda _owner, selector, _expected_type=None: widgets[selector],
     )
 
-    browser.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="file-browser-up")))
+    browser.on_button_pressed(_button_pressed("file-browser-up"))
 
     assert Path(tree.path) == tmp_path
     assert browser._current_path == tmp_path
@@ -268,7 +279,7 @@ def test_textual_file_browser_directory_only_up_button_disabled_at_root(
     browser._refresh_up_button(filesystem_root)
     assert up_button.disabled is True
 
-    browser.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="file-browser-up")))
+    browser.on_button_pressed(_button_pressed("file-browser-up"))
     assert tree.path == str(filesystem_root)
     assert browser._current_path is None
 

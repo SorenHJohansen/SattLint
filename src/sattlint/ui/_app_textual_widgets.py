@@ -1,21 +1,14 @@
+# pyright: reportPrivateUsage=false
+# The UI package shares the _TEXTUAL_* aliases and query helpers by design.
+
 from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar
-
-try:
-    from textual._context import NoActiveAppError as _NoActiveAppError  # type: ignore[import-untyped]
-except ImportError:  # pragma: no cover - optional dependency path
-    _NoActiveAppError = RuntimeError
-
-try:
-    from textual.widgets._directory_tree import DirEntry as _DirEntry  # type: ignore[import-untyped]
-except ImportError:  # pragma: no cover - optional dependency path
-    _DirEntry = None
+from typing import TYPE_CHECKING, ClassVar, TypeIs, overload
 
 from ..project.io import SLPROJ_FILENAME as _SLPROJ_FILENAME
 from ..utils.casefolding import casefold_key, identifier_key
@@ -35,11 +28,70 @@ from ._app_textual_shared import (
     InteractionRequest,
     _menu_option_keys,
     _query_required,
+    _QueryHost,
     advance_menu_choice_buffer,
     interaction_ledger_text,
 )
 
+if TYPE_CHECKING:
+    from textual.app import App as _App
+    from textual.app import ComposeResult as _ComposeResult
+    from textual.binding import BindingType
+    from textual.containers import Horizontal as _HorizontalBase
+    from textual.containers import Vertical as _VerticalBase
+    from textual.containers import VerticalScroll as _VerticalScrollBase
+    from textual.events import Key as _KeyEvent
+    from textual.screen import ModalScreen as _ModalScreenBase
+    from textual.widget import Widget as _Widget
+    from textual.widgets import Button as _ButtonBase
+    from textual.widgets import DirectoryTree as _DirectoryTreeBase
+    from textual.widgets import Input as _InputBase
+    from textual.widgets import ListItem as _ListItemBase
+    from textual.widgets import ListView as _ListViewBase
+    from textual.widgets import Static as _StaticBase
+    from textual.widgets import Tree as _TreeBase
+else:
+    _ComposeResult = _TEXTUAL_COMPOSE_RESULT
+    _HorizontalBase = _TEXTUAL_HORIZONTAL
+    _VerticalBase = _TEXTUAL_VERTICAL
+    _VerticalScrollBase = _TEXTUAL_VERTICAL_SCROLL
+    _ModalScreenBase = _TEXTUAL_MODAL_SCREEN
+    _ButtonBase = _TEXTUAL_BUTTON
+    _DirectoryTreeBase = _TEXTUAL_DIRECTORY_TREE
+    _InputBase = _TEXTUAL_INPUT
+    _ListItemBase = _TEXTUAL_LIST_ITEM
+    _ListViewBase = _TEXTUAL_LIST_VIEW
+    _StaticBase = _TEXTUAL_STATIC
+
+try:
+    from textual._context import NoActiveAppError as _NoActiveAppError
+except ImportError:  # pragma: no cover - optional dependency path
+    _NoActiveAppError = RuntimeError
+
 _LOGGER = logging.getLogger(__name__)
+
+
+def _is_query_host(widget_owner: object) -> TypeIs[_QueryHost]:
+    return hasattr(widget_owner, "query_exactly_one")
+
+
+@overload
+def _require_widget(widget_owner: object, selector: str) -> _Widget: ...
+
+
+@overload
+def _require_widget[WidgetT](widget_owner: object, selector: str, expected_type: type[WidgetT]) -> WidgetT: ...
+
+
+def _require_widget[WidgetT](
+    widget_owner: object, selector: str, expected_type: type[WidgetT] | None = None
+) -> _Widget | WidgetT:
+    """Look up a child widget from a host that owns a query surface."""
+    if not _is_query_host(widget_owner):
+        raise TypeError("widget owner cannot query children")
+    if expected_type is None:
+        return _query_required(widget_owner, selector)
+    return _query_required(widget_owner, selector, expected_type)
 
 
 def _configuration_file_sort_key(path: Path) -> str:
@@ -58,10 +110,15 @@ class _AstRefreshModalResult:
     output: str
 
 
-if _TEXTUAL_APP is not None:
+if TYPE_CHECKING or _TEXTUAL_APP is not None:
+    from textual.widgets._directory_tree import DirEntry as _DirEntry
+    from textual.widgets._tree import TreeNode as _TreeNode
 
-    class _InteractionPaneImpl(_TEXTUAL_VERTICAL):
-        BINDINGS: ClassVar[list[tuple[str, str, str]]] = [
+    class _InteractionPaneImpl(_VerticalBase):
+        if TYPE_CHECKING:
+            app: _App[object]
+
+        BINDINGS: ClassVar[list[BindingType]] = [
             ("enter", "submit_or_activate", "Select"),
             ("escape", "cancel_or_back", "Back"),
             ("backspace", "erase_choice", "Erase"),
@@ -69,68 +126,67 @@ if _TEXTUAL_APP is not None:
             ("shift+tab", "focus_previous_control", "Prev"),
         ]
 
-        def __init__(self, request: InteractionRequest, *, submit_response_fn: Any) -> None:
+        def __init__(self, request: InteractionRequest, *, submit_response_fn: Callable[[object], None]) -> None:
             super().__init__()
             self._request = request
             self._submit_response_fn = submit_response_fn
             self._choice_buffer = ""
 
-        def compose(self) -> _TEXTUAL_COMPOSE_RESULT:
-            with _TEXTUAL_VERTICAL(id="interaction-screen"), _TEXTUAL_VERTICAL(id="interaction-dialog"):
+        def compose(self) -> _ComposeResult:
+            with _VerticalBase(id="interaction-screen"), _VerticalBase(id="interaction-dialog"):
                 if self._request.title:
-                    yield _TEXTUAL_STATIC(self._request.title, id="interaction-title")
+                    yield _StaticBase(self._request.title, id="interaction-title")
                 if self._request.intro:
-                    yield _TEXTUAL_STATIC(self._request.intro, id="interaction-intro")
+                    yield _StaticBase(self._request.intro, id="interaction-intro")
                 if self._request.note:
-                    yield _TEXTUAL_STATIC(self._request.note, id="interaction-note")
+                    yield _StaticBase(self._request.note, id="interaction-note")
                 if self._request.message:
-                    yield _TEXTUAL_STATIC(self._request.message, id="interaction-message")
-                yield _TEXTUAL_STATIC("", id="interaction-ledger")
+                    yield _StaticBase(self._request.message, id="interaction-message")
+                yield _StaticBase("", id="interaction-ledger")
 
                 if self._request.kind == "menu":
                     if self._request.options:
-                        with _TEXTUAL_VERTICAL(id="interaction-options"):
+                        with _VerticalBase(id="interaction-options"):
                             for option in self._request.options:
-                                label = f"{getattr(option, 'key', '')}) {getattr(option, 'label', '')}".strip()
-                                description = getattr(option, "description", "")
-                                if description:
-                                    label = f"{label} - {description}"
-                                yield _TEXTUAL_BUTTON(
+                                label = f"{option.key}) {option.label}".strip()
+                                if option.description:
+                                    label = f"{label} - {option.description}"
+                                yield _ButtonBase(
                                     label,
-                                    id=f"option-{getattr(option, 'key', '')}",
+                                    id=f"option-{option.key}",
                                     classes="raised-button menu-button",
                                 )
                     else:
                         # A menu with nothing to choose still needs a control to
                         # leave, or the pane cannot mount.
-                        yield _TEXTUAL_STATIC("No options are available.", id="interaction-empty")
-                        yield _TEXTUAL_BUTTON("Continue", id="continue", classes="raised-button dialog-button")
+                        yield _StaticBase("No options are available.", id="interaction-empty")
+                        yield _ButtonBase("Continue", id="continue", classes="raised-button dialog-button")
                 elif self._request.kind == "prompt":
-                    yield _TEXTUAL_INPUT(value=self._request.default or "", id="interaction-input")
-                    with _TEXTUAL_HORIZONTAL(id="interaction-actions"):
-                        yield _TEXTUAL_BUTTON("Submit", id="submit", classes="raised-button dialog-button")
-                        yield _TEXTUAL_BUTTON("Cancel", id="cancel", classes="raised-button dialog-button")
+                    yield _InputBase(value=self._request.default or "", id="interaction-input")
+                    with _HorizontalBase(id="interaction-actions"):
+                        yield _ButtonBase("Submit", id="submit", classes="raised-button dialog-button")
+                        yield _ButtonBase("Cancel", id="cancel", classes="raised-button dialog-button")
                 elif self._request.kind == "confirm":
-                    with _TEXTUAL_HORIZONTAL(id="interaction-actions"):
-                        yield _TEXTUAL_BUTTON("Yes", id="yes", classes="raised-button dialog-button")
-                        yield _TEXTUAL_BUTTON("No", id="no", classes="raised-button dialog-button")
+                    with _HorizontalBase(id="interaction-actions"):
+                        yield _ButtonBase("Yes", id="yes", classes="raised-button dialog-button")
+                        yield _ButtonBase("No", id="no", classes="raised-button dialog-button")
                 else:
-                    yield _TEXTUAL_BUTTON("Continue", id="continue", classes="raised-button dialog-button")
+                    yield _ButtonBase("Continue", id="continue", classes="raised-button dialog-button")
 
         def on_mount(self) -> None:
             self._refresh_ledger()
             if self._request.kind == "prompt":
-                self.query_one("#interaction-input", _TEXTUAL_INPUT).focus()
+                self.query_one("#interaction-input", _InputBase).focus()
                 return
             if self._request.kind == "menu" and self._request.options:
-                first_key = getattr(self._request.options[0], "key", "")
-                self.query_one(f"#option-{first_key}", _TEXTUAL_BUTTON).focus()
+                first_key = self._request.options[0].key
+                self.query_one(f"#option-{first_key}", _ButtonBase).focus()
                 return
             default_button_id = "yes" if self._request.kind == "confirm" else "continue"
-            self.query_one(f"#{default_button_id}", _TEXTUAL_BUTTON).focus()
+            self.query_one(f"#{default_button_id}", _ButtonBase).focus()
 
         def _refresh_ledger(self) -> None:
-            self.query_one("#interaction-ledger", _TEXTUAL_STATIC).update(
+            self.query_one("#interaction-ledger", _StaticBase).update(
                 interaction_ledger_text(self._request, self._choice_buffer)
             )
 
@@ -139,12 +195,12 @@ if _TEXTUAL_APP is not None:
                 return
             for option_key in _menu_option_keys(self._request.options):
                 if option_key.startswith(choice_prefix):
-                    self.query_one(f"#option-{option_key}", _TEXTUAL_BUTTON).focus()
+                    self.query_one(f"#option-{option_key}", _ButtonBase).focus()
                     return
 
         def _focused_menu_choice(self) -> str | None:
-            focused = getattr(getattr(self, "app", None), "focused", None)
-            focused_id = getattr(focused, "id", None)
+            focused = self.app.focused
+            focused_id = focused.id if focused is not None else None
             if isinstance(focused_id, str) and focused_id.startswith("option-"):
                 return focused_id.removeprefix("option-")
             return None
@@ -164,11 +220,11 @@ if _TEXTUAL_APP is not None:
                     self._submit_response(focused_choice)
                 return
             if self._request.kind == "prompt":
-                self._submit_response(self.query_one("#interaction-input", _TEXTUAL_INPUT).value)
+                self._submit_response(self.query_one("#interaction-input", _InputBase).value)
                 return
             if self._request.kind == "confirm":
-                focused = getattr(getattr(self, "app", None), "focused", None)
-                focused_id = getattr(focused, "id", None)
+                focused = self.app.focused
+                focused_id = focused.id if focused is not None else None
                 self._submit_response(focused_id == "yes")
                 return
             self._submit_response(None)
@@ -203,15 +259,15 @@ if _TEXTUAL_APP is not None:
             self._refresh_ledger()
 
         def action_focus_next_control(self) -> None:
-            self.focus_next()
+            self.screen.focus_next()
 
         def action_focus_previous_control(self) -> None:
-            self.focus_previous()
+            self.screen.focus_previous()
 
-        def on_key(self, event: Any) -> None:
+        def on_key(self, event: _KeyEvent) -> None:
             if self._request.kind == "menu":
-                key = getattr(event, "key", "")
-                if isinstance(key, str) and len(key) == 1 and key.isprintable():
+                key = event.key
+                if len(key) == 1 and key.isprintable():
                     self._choice_buffer, resolved_choice = advance_menu_choice_buffer(
                         self._choice_buffer,
                         key,
@@ -225,7 +281,7 @@ if _TEXTUAL_APP is not None:
                     return
 
             if self._request.kind == "confirm":
-                key = getattr(event, "key", "")
+                key = event.key
                 if key in {"y", "Y"}:
                     self._submit_response(True)
                     event.stop()
@@ -233,14 +289,14 @@ if _TEXTUAL_APP is not None:
                     self._submit_response(False)
                     event.stop()
 
-        def on_button_pressed(self, event: Any) -> None:
+        def on_button_pressed(self, event: _ButtonBase.Pressed) -> None:
             button_id = event.button.id or ""
             if self._request.kind == "menu" and button_id.startswith("option-"):
                 self._submit_response(button_id.removeprefix("option-"))
                 return
             if self._request.kind == "prompt":
                 if button_id == "submit":
-                    self._submit_response(self.query_one("#interaction-input", _TEXTUAL_INPUT).value)
+                    self._submit_response(self.query_one("#interaction-input", _InputBase).value)
                     return
                 if button_id == "cancel":
                     self._submit_response(self._request.default)
@@ -250,58 +306,58 @@ if _TEXTUAL_APP is not None:
                 return
             self._submit_response(None)
 
-        def on_input_submitted(self, event: Any) -> None:
+        def on_input_submitted(self, event: _InputBase.Submitted) -> None:
             if self._request.kind == "prompt":
                 self._submit_response(event.value)
 
-    class _HelpScreenImpl(_TEXTUAL_MODAL_SCREEN):
-        BINDINGS: ClassVar[list[tuple[str, str, str]]] = [("escape", "dismiss_help", "Close")]
+    class _HelpScreenImpl(_ModalScreenBase[object]):
+        BINDINGS: ClassVar[list[BindingType]] = [("escape", "dismiss_help", "Close")]
 
         def __init__(self, *, help_text: str) -> None:
             super().__init__()
             self._help_text = help_text
 
-        def compose(self) -> _TEXTUAL_COMPOSE_RESULT:
-            with _TEXTUAL_VERTICAL(id="help-dialog"):
-                yield _TEXTUAL_STATIC("Help & Guide", id="help-dialog-title")
-                with _TEXTUAL_VERTICAL(id="help-dialog-body"):
-                    yield _TEXTUAL_STATIC(self._help_text, id="help-dialog-body-text")
-                with _TEXTUAL_HORIZONTAL(id="help-dialog-actions"):
-                    yield _TEXTUAL_BUTTON("Close guide", id="help-dialog-close", classes="raised-button")
+        def compose(self) -> _ComposeResult:
+            with _VerticalBase(id="help-dialog"):
+                yield _StaticBase("Help & Guide", id="help-dialog-title")
+                with _VerticalBase(id="help-dialog-body"):
+                    yield _StaticBase(self._help_text, id="help-dialog-body-text")
+                with _HorizontalBase(id="help-dialog-actions"):
+                    yield _ButtonBase("Close guide", id="help-dialog-close", classes="raised-button")
 
-        def on_button_pressed(self, event: Any) -> None:
-            button_id = getattr(event.button, "id", "") or ""
+        def on_button_pressed(self, event: _ButtonBase.Pressed) -> None:
+            button_id = event.button.id or ""
             if button_id == "help-dialog-close":
                 self.dismiss(None)
 
         def action_dismiss_help(self) -> None:
             self.dismiss(None)
 
-    class _ErrorScreenImpl(_TEXTUAL_MODAL_SCREEN):
-        BINDINGS: ClassVar[list[tuple[str, str, str]]] = [("escape", "dismiss_error", "Close")]
+    class _ErrorScreenImpl(_ModalScreenBase[object]):
+        BINDINGS: ClassVar[list[BindingType]] = [("escape", "dismiss_error", "Close")]
 
         def __init__(self, *, title: str = "Error", message: str) -> None:
             super().__init__()
             self._error_title = title
             self._error_message = message
 
-        def compose(self) -> _TEXTUAL_COMPOSE_RESULT:
-            with _TEXTUAL_VERTICAL(id="error-dialog"):
-                yield _TEXTUAL_STATIC(self._error_title, id="error-dialog-title")
-                with _TEXTUAL_VERTICAL(id="error-dialog-body"):
-                    yield _TEXTUAL_STATIC(self._error_message, id="error-dialog-body-text")
-                with _TEXTUAL_HORIZONTAL(id="error-dialog-actions"):
-                    yield _TEXTUAL_BUTTON("Close", id="error-dialog-close", classes="raised-button")
+        def compose(self) -> _ComposeResult:
+            with _VerticalBase(id="error-dialog"):
+                yield _StaticBase(self._error_title, id="error-dialog-title")
+                with _VerticalBase(id="error-dialog-body"):
+                    yield _StaticBase(self._error_message, id="error-dialog-body-text")
+                with _HorizontalBase(id="error-dialog-actions"):
+                    yield _ButtonBase("Close", id="error-dialog-close", classes="raised-button")
 
-        def on_button_pressed(self, event: Any) -> None:
-            button_id = getattr(event.button, "id", "") or ""
+        def on_button_pressed(self, event: _ButtonBase.Pressed) -> None:
+            button_id = event.button.id or ""
             if button_id == "error-dialog-close":
                 self.dismiss(None)
 
         def action_dismiss_error(self) -> None:
             self.dismiss(None)
 
-    class _FilteredDirectoryTree(_TEXTUAL_DIRECTORY_TREE):
+    class _FilteredDirectoryTree(_DirectoryTreeBase):
         def __init__(
             self,
             path: str,
@@ -310,9 +366,12 @@ if _TEXTUAL_APP is not None:
             file_suffixes: Iterable[str] | None = None,
             directory_only: bool = False,
             show_stem: bool = False,
-            **kwargs: Any,
+            name: str | None = None,
+            id: str | None = None,
+            classes: str | None = None,
+            disabled: bool = False,
         ) -> None:
-            super().__init__(path, **kwargs)
+            super().__init__(path, name=name, id=id, classes=classes, disabled=disabled)
             self._file_suffix = file_suffix.lower() if file_suffix else None
             self._file_suffixes = tuple(suffix.lower() for suffix in (file_suffixes or ())) if file_suffixes else None
             self._directory_only = directory_only
@@ -327,7 +386,7 @@ if _TEXTUAL_APP is not None:
                 return paths
             return (p for p in paths if not p.is_file() or p.suffix.lower() == self._file_suffix)
 
-        def _populate_node(self: Any, node: Any, content: Iterable[Path]) -> None:
+        def _populate_node(self, node: _TreeNode[_DirEntry], content: Iterable[Path]) -> None:
             node.remove_children()
             seen_stems: set[str] = set()
             for path in content:
@@ -340,8 +399,11 @@ if _TEXTUAL_APP is not None:
                 node.add(label, data=_DirEntry(path), allow_expand=self._safe_is_dir(path))
             node.expand()
 
-    class _FileBrowserScreenImpl(_TEXTUAL_MODAL_SCREEN):
-        BINDINGS: ClassVar[list[tuple[str, str, str]]] = [("escape", "dismiss_cancel", "Cancel")]
+    class _FileBrowserScreenImpl(_ModalScreenBase[object]):
+        BINDINGS: ClassVar[list[BindingType]] = [("escape", "dismiss_cancel", "Cancel")]
+
+        if TYPE_CHECKING:
+            app: _App[object]
 
         def __init__(
             self,
@@ -364,23 +426,23 @@ if _TEXTUAL_APP is not None:
             self._directory_only = directory_only
             self._show_stem = show_stem
 
-        def compose(self) -> _TEXTUAL_COMPOSE_RESULT:
-            with _TEXTUAL_VERTICAL(id="file-browser-dialog"):
-                yield _TEXTUAL_STATIC(
+        def compose(self) -> _ComposeResult:
+            with _VerticalBase(id="file-browser-dialog"):
+                yield _StaticBase(
                     "Select Folder" if self._directory_only else "Select Target File or Folder",
                     id="file-browser-title",
                 )
                 if len(self._start_paths) > 1 and not self._show_candidate_list:
-                    with _TEXTUAL_HORIZONTAL(id="file-browser-dirs"):
+                    with _HorizontalBase(id="file-browser-dirs"):
                         for i, p in enumerate(self._start_paths):
-                            yield _TEXTUAL_BUTTON(p.name or str(p), id=f"file-browser-dir-{i}", classes="raised-button")
-                yield _TEXTUAL_STATIC("Highlighted: (none)", id="file-browser-selection")
+                            yield _ButtonBase(p.name or str(p), id=f"file-browser-dir-{i}", classes="raised-button")
+                yield _StaticBase("Highlighted: (none)", id="file-browser-selection")
                 if self._show_candidate_list:
-                    yield _TEXTUAL_STATIC(
+                    yield _StaticBase(
                         "Discovered targets are grouped by base name so sibling files appear once.",
                         id="file-browser-intro",
                     )
-                    yield _TEXTUAL_LIST_VIEW(id="file-browser-targets")
+                    yield _ListViewBase(id="file-browser-targets")
                 else:
                     yield _FilteredDirectoryTree(
                         str(self._start_paths[0]),
@@ -390,30 +452,30 @@ if _TEXTUAL_APP is not None:
                         directory_only=self._directory_only,
                         show_stem=self._show_stem,
                     )
-                with _TEXTUAL_HORIZONTAL(id="file-browser-actions"):
+                with _HorizontalBase(id="file-browser-actions"):
                     if self._directory_only:
-                        yield _TEXTUAL_BUTTON("Go up", id="file-browser-up", classes="raised-button", disabled=True)
-                    yield _TEXTUAL_BUTTON("Select", id="file-browser-select", classes="raised-button", disabled=True)
+                        yield _ButtonBase("Go up", id="file-browser-up", classes="raised-button", disabled=True)
+                    yield _ButtonBase("Select", id="file-browser-select", classes="raised-button", disabled=True)
                     if self._candidates:
-                        yield _TEXTUAL_BUTTON(
+                        yield _ButtonBase(
                             "Browse filesystem",
                             id="file-browser-browse-filesystem",
                             classes="raised-button",
                         )
-                    yield _TEXTUAL_BUTTON("Cancel", id="file-browser-cancel", classes="raised-button")
+                    yield _ButtonBase("Cancel", id="file-browser-cancel", classes="raised-button")
 
         def on_mount(self) -> None:
             if self._show_candidate_list:
-                list_view = _query_required(self, "#file-browser-targets", _TEXTUAL_LIST_VIEW)
+                list_view = _require_widget(self, "#file-browser-targets", _ListViewBase)
                 list_view.clear()
                 for name, _paths in self._candidates:
-                    list_view.append(_TEXTUAL_LIST_ITEM(_TEXTUAL_STATIC(name)))
+                    list_view.append(_ListItemBase(_StaticBase(name)))
                 if self._candidates:
                     list_view.index = 0
                 list_view.focus()
                 self._set_candidate_selection(0)
                 return
-            _query_required(self, "#file-browser-tree").focus()
+            _require_widget(self, "#file-browser-tree").focus()
             if self._directory_only:
                 self._refresh_up_button(self._start_paths[0])
 
@@ -426,17 +488,17 @@ if _TEXTUAL_APP is not None:
         def _set_candidate_selection(self, index: int | None) -> None:
             if index is None or not (0 <= index < len(self._candidates)):
                 self._candidate_name = None
-                _query_required(self, "#file-browser-selection", _TEXTUAL_STATIC).update("Highlighted: (none)")
-                _query_required(self, "#file-browser-select", _TEXTUAL_BUTTON).disabled = True
+                _require_widget(self, "#file-browser-selection", _StaticBase).update("Highlighted: (none)")
+                _require_widget(self, "#file-browser-select", _ButtonBase).disabled = True
                 return
             self._candidate_name = self._candidates[index][0]
-            _query_required(self, "#file-browser-selection", _TEXTUAL_STATIC).update(self._candidate_summary(index))
-            _query_required(self, "#file-browser-select", _TEXTUAL_BUTTON).disabled = False
+            _require_widget(self, "#file-browser-selection", _StaticBase).update(self._candidate_summary(index))
+            _require_widget(self, "#file-browser-select", _ButtonBase).disabled = False
 
         def _update_selection(self, path: Path) -> None:
             self._current_path = path
-            _query_required(self, "#file-browser-selection", _TEXTUAL_STATIC).update(f"Highlighted: {path}")
-            select_button = _query_required(self, "#file-browser-select", _TEXTUAL_BUTTON)
+            _require_widget(self, "#file-browser-selection", _StaticBase).update(f"Highlighted: {path}")
+            select_button = _require_widget(self, "#file-browser-select", _ButtonBase)
             if self._directory_only:
                 select_button.label = "Select folder"
                 select_button.disabled = not path.is_dir()
@@ -450,60 +512,56 @@ if _TEXTUAL_APP is not None:
         def _refresh_up_button(self, path: Path) -> None:
             if not self._directory_only:
                 return
-            _query_required(self, "#file-browser-up", _TEXTUAL_BUTTON).disabled = path.parent == path
+            _require_widget(self, "#file-browser-up", _ButtonBase).disabled = path.parent == path
 
         def _navigate_up(self) -> None:
             if not self._directory_only:
                 return
-            tree = _query_required(self, "#file-browser-tree", _TEXTUAL_DIRECTORY_TREE)
+            tree = _require_widget(self, "#file-browser-tree", _DirectoryTreeBase)
             current = Path(tree.path)
             parent = current.parent
             if parent == current:
                 return
             tree.path = parent
             self._current_path = parent
-            _query_required(self, "#file-browser-selection", _TEXTUAL_STATIC).update(f"Highlighted: {parent}")
-            select_button = _query_required(self, "#file-browser-select", _TEXTUAL_BUTTON)
+            _require_widget(self, "#file-browser-selection", _StaticBase).update(f"Highlighted: {parent}")
+            select_button = _require_widget(self, "#file-browser-select", _ButtonBase)
             select_button.label = "Select folder"
             select_button.disabled = False
             self._refresh_up_button(parent)
 
-        def on_list_view_highlighted(self, event: Any) -> None:
+        def on_list_view_highlighted(self, event: _ListViewBase.Highlighted) -> None:
             if not self._show_candidate_list:
                 return
-            list_view = getattr(event, "list_view", None)
-            if list_view is None or getattr(list_view, "id", None) != "file-browser-targets":
+            list_view = event.list_view
+            if list_view.id != "file-browser-targets":
                 return
-            index = getattr(list_view, "index", None)
+            index = list_view.index
             self._set_candidate_selection(index if isinstance(index, int) else None)
 
-        def on_list_view_selected(self, event: Any) -> None:
+        def on_list_view_selected(self, event: _ListViewBase.Selected) -> None:
             if not self._show_candidate_list:
                 return
-            list_view = getattr(event, "list_view", None)
-            if list_view is None or getattr(list_view, "id", None) != "file-browser-targets":
+            list_view = event.list_view
+            if list_view.id != "file-browser-targets":
                 return
-            index = getattr(list_view, "index", None)
+            index = list_view.index
             if isinstance(index, int) and 0 <= index < len(self._candidates):
                 self.dismiss(self._candidates[index][0])
 
-        def on_tree_node_highlighted(self, event: Any) -> None:
-            node_data = getattr(event.node, "data", None)
+        def on_tree_node_highlighted(self, event: _TreeBase.NodeHighlighted[_DirEntry]) -> None:
+            node_data = event.node.data
             if node_data is not None:
-                path = getattr(node_data, "path", None)
-                if isinstance(path, Path):
-                    self._update_selection(path)
+                self._update_selection(node_data.path)
 
-        def on_directory_tree_file_selected(self, event: Any) -> None:
-            path = getattr(event, "path", None)
-            if not isinstance(path, Path):
-                return
+        def on_directory_tree_file_selected(self, event: _DirectoryTreeBase.FileSelected) -> None:
+            path = event.path
             if self._directory_only and not path.is_dir():
                 return
             self.dismiss(path)
 
-        def on_button_pressed(self, event: Any) -> None:
-            button_id = getattr(event.button, "id", "") or ""
+        def on_button_pressed(self, event: _ButtonBase.Pressed) -> None:
+            button_id = event.button.id or ""
             if button_id == "file-browser-cancel":
                 self.dismiss(None)
             elif button_id == "file-browser-select":
@@ -512,11 +570,11 @@ if _TEXTUAL_APP is not None:
                         self.dismiss(self._candidate_name)
                 elif self._current_path is not None:
                     if self._file_suffix is not None and self._current_path.is_dir():
-                        tree = _query_required(self, "#file-browser-tree", _TEXTUAL_DIRECTORY_TREE)
+                        tree = _require_widget(self, "#file-browser-tree", _DirectoryTreeBase)
                         tree.path = self._current_path
                         self._current_path = None
-                        _query_required(self, "#file-browser-selection", _TEXTUAL_STATIC).update("Highlighted: (none)")
-                        _query_required(self, "#file-browser-select", _TEXTUAL_BUTTON).disabled = True
+                        _require_widget(self, "#file-browser-selection", _StaticBase).update("Highlighted: (none)")
+                        _require_widget(self, "#file-browser-select", _ButtonBase).disabled = True
                         return
                     self.dismiss(self._current_path)
             elif button_id == "file-browser-up":
@@ -524,19 +582,19 @@ if _TEXTUAL_APP is not None:
             elif button_id == "file-browser-browse-filesystem":
                 self._show_candidate_list = False
                 self.app.pop_screen()
-                self.app.push_screen(_FileBrowserScreen(start_paths=self._start_paths))
+                self.app.push_screen(_FileBrowserScreenImpl(start_paths=self._start_paths))
             elif button_id.startswith("file-browser-dir-"):
                 index = int(button_id[len("file-browser-dir-") :])
                 new_path = self._start_paths[index]
-                _query_required(self, "#file-browser-tree", _TEXTUAL_DIRECTORY_TREE).path = new_path
+                _require_widget(self, "#file-browser-tree", _DirectoryTreeBase).path = new_path
                 self._current_path = None
-                _query_required(self, "#file-browser-selection", _TEXTUAL_STATIC).update("Highlighted: (none)")
-                _query_required(self, "#file-browser-select", _TEXTUAL_BUTTON).disabled = True
+                _require_widget(self, "#file-browser-selection", _StaticBase).update("Highlighted: (none)")
+                _require_widget(self, "#file-browser-select", _ButtonBase).disabled = True
 
         def action_dismiss_cancel(self) -> None:
             self.dismiss(None)
 
-    class _ProjectPickerScreenImpl(_TEXTUAL_MODAL_SCREEN):
+    class _ProjectPickerScreenImpl(_ModalScreenBase[object]):
         """Modal to pick a ``.slproj`` configuration and Open/Delete it.
 
         Lists only ``.slproj`` files (never folders). Highlighting a file never
@@ -544,7 +602,10 @@ if _TEXTUAL_APP is not None:
         remove it after confirmation.
         """
 
-        BINDINGS: ClassVar[list[tuple[str, str, str]]] = [("escape", "dismiss_cancel", "Cancel")]
+        BINDINGS: ClassVar[list[BindingType]] = [("escape", "dismiss_cancel", "Cancel")]
+
+        if TYPE_CHECKING:
+            app: _App[object]
 
         def __init__(self, *, projects_dir: Path) -> None:
             super().__init__()
@@ -552,19 +613,19 @@ if _TEXTUAL_APP is not None:
             self._project_paths: list[Path] = []
             self._selected_path: Path | None = None
 
-        def compose(self) -> _TEXTUAL_COMPOSE_RESULT:
-            with _TEXTUAL_VERTICAL(id="project-picker-dialog"):
-                yield _TEXTUAL_STATIC("Open Configuration", id="project-picker-title")
-                yield _TEXTUAL_STATIC(
+        def compose(self) -> _ComposeResult:
+            with _VerticalBase(id="project-picker-dialog"):
+                yield _StaticBase("Open Configuration", id="project-picker-title")
+                yield _StaticBase(
                     "Select a configuration or choose Browse.",
                     id="project-picker-intro",
                 )
-                yield _TEXTUAL_LIST_VIEW(id="project-picker-list")
-                with _TEXTUAL_HORIZONTAL(id="project-picker-actions"):
-                    yield _TEXTUAL_BUTTON("Open", id="project-picker-open", classes="raised-button", disabled=True)
-                    yield _TEXTUAL_BUTTON("Browse", id="project-picker-browse", classes="raised-button")
-                    yield _TEXTUAL_BUTTON("Delete", id="project-picker-delete", classes="raised-button", disabled=True)
-                    yield _TEXTUAL_BUTTON("Cancel", id="project-picker-cancel", classes="raised-button")
+                yield _ListViewBase(id="project-picker-list")
+                with _HorizontalBase(id="project-picker-actions"):
+                    yield _ButtonBase("Open", id="project-picker-open", classes="raised-button", disabled=True)
+                    yield _ButtonBase("Browse", id="project-picker-browse", classes="raised-button")
+                    yield _ButtonBase("Delete", id="project-picker-delete", classes="raised-button", disabled=True)
+                    yield _ButtonBase("Cancel", id="project-picker-cancel", classes="raised-button")
 
         def on_mount(self) -> None:
             self._refresh_list()
@@ -574,10 +635,10 @@ if _TEXTUAL_APP is not None:
                 (p for p in self._projects_dir.glob("*.slproj") if p.is_file()),
                 key=_configuration_file_sort_key,
             )
-            list_view = _query_required(self, "#project-picker-list", _TEXTUAL_LIST_VIEW)
+            list_view = _require_widget(self, "#project-picker-list", _ListViewBase)
             list_view.clear()
             for index, path in enumerate(self._project_paths):
-                item = _TEXTUAL_LIST_ITEM(_TEXTUAL_STATIC(path.stem))
+                item = _ListItemBase(_StaticBase(path.stem))
                 if index == 0:
                     # Marking the item keeps it visible while ``clear`` queues
                     # its highlight reset; the index is restored after mount.
@@ -593,26 +654,26 @@ if _TEXTUAL_APP is not None:
             """Select the first project once the rebuilt list has mounted."""
             if not self._project_paths:
                 return
-            list_view = _query_required(self, "#project-picker-list", _TEXTUAL_LIST_VIEW)
-            if len(getattr(list_view, "children", ())):
+            list_view = _require_widget(self, "#project-picker-list", _ListViewBase)
+            if len(list_view.children):
                 list_view.index = 0
             self._set_selection(self._project_paths[0])
 
         def _set_selection(self, path: Path | None) -> None:
             self._selected_path = path
             self._refresh_open_state()
-            _query_required(self, "#project-picker-delete", _TEXTUAL_BUTTON).disabled = path is None
+            _require_widget(self, "#project-picker-delete", _ButtonBase).disabled = path is None
 
         def _open_target(self) -> Path | None:
             return self._selected_path
 
         def _refresh_open_state(self) -> None:
-            _query_required(self, "#project-picker-open", _TEXTUAL_BUTTON).disabled = self._open_target() is None
+            _require_widget(self, "#project-picker-open", _ButtonBase).disabled = self._open_target() is None
 
         def _browse_for_project(self) -> None:
             start = self._projects_dir if self._projects_dir.is_dir() else Path.cwd()
             self.app.push_screen(
-                _FileBrowserScreen(start_paths=[start], file_suffix=_SLPROJ_FILENAME),
+                _FileBrowserScreenImpl(start_paths=[start], file_suffix=_SLPROJ_FILENAME),
                 self._on_browse_result,
             )
 
@@ -620,14 +681,14 @@ if _TEXTUAL_APP is not None:
             if isinstance(result, Path):
                 self.dismiss(result)
 
-        def on_list_view_highlighted(self, event: Any) -> None:
-            list_view = getattr(event, "list_view", None)
-            if list_view is None or getattr(list_view, "id", None) != "project-picker-list":
+        def on_list_view_highlighted(self, event: _ListViewBase.Highlighted) -> None:
+            list_view = event.list_view
+            if list_view.id != "project-picker-list":
                 return
-            index = getattr(list_view, "index", None)
+            index = list_view.index
             if isinstance(index, int) and 0 <= index < len(self._project_paths):
                 self._set_selection(self._project_paths[index])
-            elif len(getattr(list_view, "children", ())) and self._project_paths:
+            elif len(list_view.children) and self._project_paths:
                 # ``clear`` posts a highlight reset during a rebuild. Restore
                 # the first row instead of leaving Open and Delete disabled.
                 list_view.index = 0
@@ -635,8 +696,8 @@ if _TEXTUAL_APP is not None:
             else:
                 self._set_selection(None)
 
-        def on_button_pressed(self, event: Any) -> None:
-            button_id = getattr(event.button, "id", "") or ""
+        def on_button_pressed(self, event: _ButtonBase.Pressed) -> None:
+            button_id = event.button.id or ""
             if button_id == "project-picker-open":
                 target = self._open_target()
                 if target is not None:
@@ -652,7 +713,7 @@ if _TEXTUAL_APP is not None:
         def action_dismiss_cancel(self) -> None:
             self.dismiss(None)
 
-    class _AstRefreshModalScreenImpl(_TEXTUAL_MODAL_SCREEN):
+    class _AstRefreshModalScreenImpl(_ModalScreenBase[object]):
         """Blocking modal that checks/rebuilds the opened project's cached ASTs.
 
         Pushed on top of the main shell right after a project is opened, so the
@@ -666,13 +727,16 @@ if _TEXTUAL_APP is not None:
         an oversized report can never leave the shell unreachable.
         """
 
-        BINDINGS: ClassVar[list[tuple[str, str, str]]] = [("escape", "close", "Close")]
+        BINDINGS: ClassVar[list[BindingType]] = [("escape", "close", "Close")]
+
+        if TYPE_CHECKING:
+            app: _App[object]
 
         #: Tail of the status log rendered inside the dialog. The complete log
         #: still travels in the result, so the Output pane keeps every line.
         _RENDERED_STATUS_TAIL = 200
 
-        def __init__(self, *, refresh_fn: Any) -> None:
+        def __init__(self, *, refresh_fn: Callable[[Callable[..., None]], bool]) -> None:
             super().__init__()
             self._refresh_fn = refresh_fn
             self._status_lines: list[str] = ["Starting cached AST refresh..."]
@@ -681,25 +745,25 @@ if _TEXTUAL_APP is not None:
             self._refresh_exception: BaseException | None = None
             self._dismissed = False
 
-        def compose(self) -> _TEXTUAL_COMPOSE_RESULT:
-            with _TEXTUAL_VERTICAL(id="ast-refresh-dialog"):
-                yield _TEXTUAL_STATIC("Refreshing cached ASTs", id="ast-refresh-title")
-                yield _TEXTUAL_STATIC(
+        def compose(self) -> _ComposeResult:
+            with _VerticalBase(id="ast-refresh-dialog"):
+                yield _StaticBase("Refreshing cached ASTs", id="ast-refresh-title")
+                yield _StaticBase(
                     "Checking the cached project graphs for the opened configuration before you can select analyses.",
                     id="ast-refresh-body",
                 )
-                with _TEXTUAL_VERTICAL_SCROLL(id="ast-refresh-log"):
-                    yield _TEXTUAL_STATIC("\n".join(self._status_lines), id="ast-refresh-status")
-                    yield _TEXTUAL_STATIC("", id="ast-refresh-activity")
-                with _TEXTUAL_HORIZONTAL(id="ast-refresh-actions"):
-                    yield _TEXTUAL_BUTTON("Close", id="ast-refresh-close", classes="raised-button dialog-button")
+                with _VerticalScrollBase(id="ast-refresh-log"):
+                    yield _StaticBase("\n".join(self._status_lines), id="ast-refresh-status")
+                    yield _StaticBase("", id="ast-refresh-activity")
+                with _HorizontalBase(id="ast-refresh-actions"):
+                    yield _ButtonBase("Close", id="ast-refresh-close", classes="raised-button dialog-button")
 
         def on_mount(self) -> None:
-            self.query_one("#ast-refresh-close", _TEXTUAL_BUTTON).focus()
+            self.query_one("#ast-refresh-close", _ButtonBase).focus()
             threading.Thread(target=self._run_refresh, daemon=True).start()
 
-        def on_button_pressed(self, event: Any) -> None:
-            if getattr(event.button, "id", "") == "ast-refresh-close":
+        def on_button_pressed(self, event: _ButtonBase.Pressed) -> None:
+            if event.button.id == "ast-refresh-close":
                 self.action_close()
 
         def action_close(self) -> None:
@@ -735,16 +799,16 @@ if _TEXTUAL_APP is not None:
             for part in parts:
                 if part.startswith("Loading "):
                     self._activity_line = part
-                    self.query_one("#ast-refresh-activity", _TEXTUAL_STATIC).update(part)
+                    self.query_one("#ast-refresh-activity", _StaticBase).update(part)
                 elif part == "":
                     self._status_lines.append("")
                 else:
                     self._status_lines.append(part)
                     self._activity_line = None
-                    self.query_one("#ast-refresh-activity", _TEXTUAL_STATIC).update("")
-            self.query_one("#ast-refresh-status", _TEXTUAL_STATIC).update(self._render_status_text())
+                    self.query_one("#ast-refresh-activity", _StaticBase).update("")
+            self.query_one("#ast-refresh-status", _StaticBase).update(self._render_status_text())
 
-        def _call_on_ui(self, callback: Any, *args: object, **kwargs: object) -> None:
+        def _call_on_ui(self, callback: Callable[..., object], *args: object, **kwargs: object) -> None:
             try:
                 self.app.call_from_thread(callback, *args, **kwargs)
             except (AttributeError, RuntimeError, _NoActiveAppError):
@@ -789,7 +853,7 @@ if _TEXTUAL_APP is not None:
             finally:
                 self._call_on_ui(self._finish_refresh, ok=refresh_ok, exc=refresh_exception)
 
-    class _MenubarWidgetImpl(_TEXTUAL_VERTICAL):
+    class _MenubarWidgetImpl(_VerticalBase):
         """A flat horizontal bar of action buttons (no dropdowns)."""
 
         def __init__(
@@ -799,10 +863,10 @@ if _TEXTUAL_APP is not None:
             super().__init__(id="menubar")
             self._menu_items = menus or []
 
-        def compose(self) -> _TEXTUAL_COMPOSE_RESULT:
-            with _TEXTUAL_HORIZONTAL(id="menubar-actions"):
+        def compose(self) -> _ComposeResult:
+            with _HorizontalBase(id="menubar-actions"):
                 for label, action_id in self._menu_items:
-                    yield _TEXTUAL_BUTTON(label, id=action_id, classes="menubar-button")
+                    yield _ButtonBase(label, id=action_id, classes="menubar-button")
 
     _InteractionPane = _InteractionPaneImpl
     _HelpScreen = _HelpScreenImpl
@@ -812,10 +876,10 @@ if _TEXTUAL_APP is not None:
     _AstRefreshModalScreen = _AstRefreshModalScreenImpl
     _MenubarWidget = _MenubarWidgetImpl
 else:  # pragma: no cover - optional dependency path
-    _InteractionPane: Any = None
-    _HelpScreen: Any = None
-    _ErrorScreen: Any = None
-    _FileBrowserScreen: Any = None
-    _ProjectPickerScreen: Any = None
-    _AstRefreshModalScreen: Any = None
-    _MenubarWidget: Any = None
+    _InteractionPane = None
+    _HelpScreen = None
+    _ErrorScreen = None
+    _FileBrowserScreen = None
+    _ProjectPickerScreen = None
+    _AstRefreshModalScreen = None
+    _MenubarWidget = None

@@ -1,6 +1,12 @@
+# pyright: reportPrivateUsage=false, reportUnusedClass=false
+# The setup leaves expose their private helpers and shared _TEXTUAL_* names for
+# the UI to share by design, and the app imports the conditional mixin rather
+# than this module using it.
+
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Protocol
 
 from ._app_textual_setup_actions import (
     _activate_view,
@@ -45,15 +51,53 @@ from ._app_textual_setup_targets import (
 )
 from ._app_textual_shared import _TEXTUAL_QUERY_ERRORS, _TEXTUAL_STATIC, _SetupTargetCandidate
 
+if TYPE_CHECKING:
+    from textual.widgets import ListView
 
-def _output_title_spinner_frame(self: Any) -> str | None:
+
+class _UpdatableWidget(Protocol):
+    def update(self, text: str) -> None: ...
+
+
+class _IntervalTimer(Protocol):
+    def pause(self) -> None: ...
+    def resume(self) -> None: ...
+
+
+class _SetupOutputHost(Protocol):
+    """The app state and seams the session output title helpers act on."""
+
+    _busy: bool
+    _active_job_action_id: str | None
+    _output_title_spinner_frame_index: int
+    _output_title_spinner_timer: _IntervalTimer | None
+    _output_title_spinner_running: bool
+
+    def _active_job_text(self) -> str | None: ...
+    def _active_job_elapsed_text(self) -> str | None: ...
+    def _output_retention_note(self) -> str: ...
+    def _refresh_status_progress(self) -> None: ...
+    def _output_title_spinner_frame(self) -> str | None: ...
+    def _output_title_text(self) -> str: ...
+    def _advance_output_title_spinner(self) -> None: ...
+    def query_one(self, selector: str, expect_type: type[_UpdatableWidget]) -> _UpdatableWidget: ...
+    def set_interval(
+        self,
+        interval: float,
+        callback: Callable[[], None],
+        *,
+        pause: bool = False,
+    ) -> _IntervalTimer: ...
+
+
+def _output_title_spinner_frame(self: _SetupOutputHost) -> str | None:
     if not self._busy or self._active_job_action_id != "action-analyze":
         return None
     frame_index = int(getattr(self, "_output_title_spinner_frame_index", 0))
     return _OUTPUT_TITLE_SPINNER_FRAMES[frame_index % len(_OUTPUT_TITLE_SPINNER_FRAMES)]
 
 
-def _output_title_text(self: Any) -> str:
+def _output_title_text(self: _SetupOutputHost) -> str:
     active_job_text = self._active_job_text()
     if active_job_text is None:
         return f"Session output{self._output_retention_note()}"
@@ -67,7 +111,7 @@ def _output_title_text(self: Any) -> str:
     )
 
 
-def _advance_output_title_spinner(self: Any) -> None:
+def _advance_output_title_spinner(self: _SetupOutputHost) -> None:
     if not self._busy or self._active_job_action_id != "action-analyze":
         return
     frame_index = int(getattr(self, "_output_title_spinner_frame_index", 0)) + 1
@@ -79,7 +123,7 @@ def _advance_output_title_spinner(self: Any) -> None:
         return
 
 
-def _sync_output_title_spinner(self: Any) -> None:
+def _sync_output_title_spinner(self: _SetupOutputHost) -> None:
     spinner_timer = getattr(self, "_output_title_spinner_timer", None)
     animate_spinner = self._busy and self._active_job_action_id == "action-analyze"
     created_timer = spinner_timer is None
@@ -135,7 +179,7 @@ if TYPE_CHECKING:
         def _setup_note_text(self) -> str: ...
         def _refresh_setup_target_list(self) -> None: ...
         def _refresh_setup_settings_labels(self) -> None: ...
-        def on_list_view_highlighted(self, event: Any) -> None: ...
+        def on_list_view_highlighted(self, event: ListView.Highlighted) -> None: ...
         def _add_selected_setup_target(self, target_name: str | None) -> None: ...
         def _remove_selected_setup_target(self, target_name: str | None) -> None: ...
         def _add_target_from_path(self, _selected_path: object) -> None: ...
