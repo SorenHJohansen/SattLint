@@ -1,3 +1,10 @@
+# pyright: reportPrivateUsage=false, reportUnusedClass=false
+# The UI modules share the private _TEXTUAL_* widget aliases, the analyzer list
+# id prefix, the query helpers, and the config narrowing guards by design. The
+# actions mixin assigns the module-level helpers below as class attributes
+# instead of calling them, and _TextualActionsMixin exists only in the
+# type-checking branch, so the per-file unused checks cannot see these uses.
+
 from __future__ import annotations
 
 import asyncio
@@ -6,11 +13,11 @@ import re
 import threading
 import time
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from concurrent.futures import CancelledError as _FutureCancelledError
 from contextlib import redirect_stderr, redirect_stdout, suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Protocol, TypeGuard, overload
 
 try:
     from rich.rule import Rule as _RichRule  # type: ignore[import-untyped]
@@ -21,12 +28,15 @@ except ImportError:  # pragma: no cover - optional dependency path
 
 from .. import config as config_module
 from ..application.cancellation import AnalysisCancellation
+from ..config._narrow import is_object_list, is_object_mapping, is_object_sequence
 from ..config.string_capacities import (
     STRING_CAPACITY_KEYS,
     StringCapacitiesDict,
     standard_string_capacities_dict,
     validate_string_capacities,
 )
+from ..config.types import ConfigDict, ConfigMode
+from ..project import SattLintProjectFile
 from ..project import load_project as _load_project_fn
 from ..project.io import (
     SLPROJ_FILENAME as _SLPROJ_FILENAME,
@@ -41,6 +51,8 @@ from ..project.io import (
     save_project as _save_slproj,
 )
 from ..project.types import ProjectDict
+from ..runs import RunRecord, RunSummary
+from ..types import JsonObject, JsonValue
 from ..utils.casefolding import casefold_key
 from ..utils.terminal_text import sanitize_terminal_text
 from ._app_textual_shared import (
@@ -56,15 +68,24 @@ from ._app_textual_shared import (
     NO_PROJECT_NOTICE,
     InteractionRequest,
     _query_required,
+    _QueryHost,
+    _ShellViewState,
     _stringify_list_values,
     _TextualOutput,
 )
 from ._app_textual_widgets import (
+    _AstRefreshModalResult,
     _AstRefreshModalScreen,
     _ErrorScreen,
     _InteractionPane,
     _ProjectPickerScreen,
 )
+
+if TYPE_CHECKING:
+    from rich.rule import Rule as _RichRuleType
+    from rich.text import Text as _RichTextType
+    from textual.events import Click
+    from textual.widgets import Button as _TextualButton
 
 _TARGET_HEADER_RE = re.compile(r"^===\s*Target:\s*(?P<name>.+?)\s*===\s*$")
 _PHASE_HEADER_RE = re.compile(r"^\[(?P<index>\d+)/(?P<total>\d+)\]\s+(?P<label>.+)$")
@@ -82,10 +103,235 @@ _OUTPUT_RULE = "#0077b3"
 _OUTPUT_WARNING = "#8a5a00"
 _OUTPUT_SUCCESS = "#236d36"
 _OUTPUT_DANGER = "#8a3b12"
-_SESSION_OUTPUT_MAX_LINES = 4000
+
+type _ResponseCallback = Callable[[object], None]
+type _PendingInteraction = tuple[InteractionRequest, _ResponseCallback | None]
 
 
-def _styled_output_text(*segments: tuple[str, str]) -> object:
+class _FocusTarget(Protocol):
+    """A mounted control the shell can hand focus back to."""
+
+    is_mounted: bool
+
+    def focus(self) -> None: ...
+
+
+class _WidgetHandle(Protocol):
+    """The widget surface the shell reaches through a bare selector query.
+
+    ``query_one`` without an expected type returns a mounted widget whose exact
+    class varies by id: a session log for ``#output``, a nav-tab label for a
+    ``.nav-tab`` query. This protocol names the members those helpers use so the
+    helpers do not fall back to ``Any`` for every one of them.
+    """
+
+    id: str | None
+    disabled: bool
+    text: str
+    selected_text: str
+    is_vertical_scroll_end: bool
+    scroll_y: int
+
+    def set_class(self, add: bool, *class_names: str) -> None: ...
+    def clear(self) -> None: ...
+    def write(self, content: object, *, scroll_end: bool | None = None) -> object: ...
+    def scroll_to(self, *, y: int | float, animate: bool) -> None: ...
+    def scroll_end(self, *, animate: bool) -> None: ...
+    def append_plain_text(self, text: str) -> None: ...
+    def update(self, content: object) -> None: ...
+
+
+class _ResultsTreeHandle(Protocol):
+    """The results tree surface the no-configuration placeholder resets."""
+
+    def reset(self, label: str, *, data: object | None = None) -> None: ...
+
+
+class _FindingsWidgetHandle(Protocol):
+    """The findings report surface the no-configuration placeholder updates."""
+
+    def update(self, content: object) -> None: ...
+
+
+class _ActionsHost(_QueryHost, Protocol):
+    """The app state and seams the shared action helpers act on."""
+
+    _cfg: ConfigDict
+    _app_only_cfg: ConfigDict
+    _project: SattLintProjectFile | None
+    _project_path: Path | None
+    _config_path: Path | None
+    _save_config_fn: Callable[[Path, ConfigDict], None]
+    _ensure_ast_cache_fn: Callable[..., bool] | None
+    _quit_app_error: type[BaseException]
+    _startup_output: str
+
+    children: Sequence[object]
+    focused: _FocusTarget | None
+
+    _active_view: str
+    _busy: bool
+    _dirty: bool
+    _quitting: bool
+    _cancel_requested: bool
+    _error_modal_active: bool
+    _ast_refresh_pending: bool
+    _app_settings_unsaved: bool
+    _active_cancellation: AnalysisCancellation | None
+    _active_job_action_id: str | None
+    _active_job_label: str | None
+    _active_job_started_at: float | None
+    _selected_configured_target: str | None
+    _setup_target_names_list: list[str]
+    _analyze_help_entry_id: str | None
+    _analyze_selected_entry_ids: set[str]
+
+    _active_request: InteractionRequest | None
+    _active_request_callback: _ResponseCallback | None
+    _interaction_pane: _InteractionPane | None
+    _interaction_previous_focus: _FocusTarget | None
+    _pending_interactions: deque[_PendingInteraction] | None
+    _pending_ui_tasks: set[asyncio.Task[object]] | None
+
+    _last_output_line: str | None
+    _session_output_lines: list[str]
+    _session_output_dropped_line_count: int
+    _pending_error_target_name: str | None
+    _last_output_target_name: str | None
+
+    _selected_run_record: RunRecord | None
+    _results_run_summaries: list[RunSummary]
+    _results_empty_state_written: bool
+    _results_tree_widget: _ResultsTreeHandle | None
+    _results_findings_widget: _FindingsWidgetHandle | None
+    _results_tree_run_id: str | None
+    _results_tree_render_key: str | None
+    _results_acknowledged: frozenset[str]
+    _results_navigation: object | None
+    _selected_results_module: object | None
+
+    _VIEW_ACTIONS: dict[str, str]
+
+    @overload
+    def query_one(self, selector: str) -> _WidgetHandle: ...
+
+    @overload
+    def query_one[WidgetT](self, selector: str, expect_type: type[WidgetT]) -> WidgetT: ...
+
+    def query(self, selector: object) -> Iterable[_WidgetHandle]: ...
+    def call_after_refresh(self, callback: Callable[[], object]) -> None: ...
+    def call_from_thread(self, callback: Callable[..., object], *args: object, **kwargs: object) -> object: ...
+    def push_screen(self, screen: object, callback: Callable[[object], None] | None = None) -> None: ...
+    def set_focus(self, widget: object | None) -> None: ...
+    def focus_next(self) -> None: ...
+    def focus_previous(self) -> None: ...
+    def copy_to_clipboard(self, text: str) -> None: ...
+    def exit(self, result: object | None = None) -> None: ...
+
+    def _activate_view(self, view_name: str) -> None: ...
+    def _view_state(self, view_name: str) -> _ShellViewState: ...
+    def _status_text(self) -> str: ...
+    def _refresh_status_progress(self) -> None: ...
+    def _reset_analysis_progress(self) -> None: ...
+    def _focus_startup_control(self) -> None: ...
+    def _output_title_text(self) -> str: ...
+    def _sync_output_title_spinner(self) -> None: ...
+    def _output_retention_lines(self) -> int: ...
+    def _setup_has_targets(self) -> bool: ...
+    def _configured_target_names(self) -> tuple[str, ...]: ...
+    def _selected_analyzer_keys(self) -> tuple[str, ...]: ...
+    def _analyzer_entry_ids(self) -> tuple[str, ...]: ...
+    def _seed_analyze_selection(self, analyzers: Sequence[str]) -> None: ...
+    def _refresh_analyze_list(self) -> None: ...
+    def _analyze_note_text(self) -> str: ...
+    def _select_all_analyzers(self) -> None: ...
+    def _clear_selected_analyzers(self) -> None: ...
+    def _run_selected_analyzers(self) -> None: ...
+    def _run_generate_change_review(self) -> None: ...
+    def _refresh_setup_target_list(self) -> None: ...
+    def _refresh_setup_settings_labels(self) -> None: ...
+    def _ensure_string_capacity_editor(self) -> None: ...
+    def _setup_note_text(self) -> str: ...
+    def _remove_selected_setup_target(self, target_name: str | None = None) -> None: ...
+    def _open_dir_picker(self, field_key: str, *, label: str, is_list: bool = False) -> None: ...
+    def _remove_other_lib_dir(self) -> None: ...
+    def _toggle_setup_mode(self) -> None: ...
+    def _open_file_browser(self) -> None: ...
+    def _open_help_popup(self) -> None: ...
+    def _handle_string_capacity_button(self, button_id: str) -> bool: ...
+    def _refresh_settings_labels(self) -> None: ...
+    def _settings_note_text(self) -> str: ...
+    def _toggle_app_section_flag(self, key: str, subkey: str, *, label: str) -> None: ...
+    def _queue_app_int_prompt(self, key: str, subkey: str, *, label: str) -> None: ...
+    def _toggle_app_debug(self) -> None: ...
+    def _open_review_output_dir_picker(self) -> None: ...
+    def _refresh_results_view(self) -> None: ...
+    def _toggle_results_show_empty_analyzers(self) -> None: ...
+    def _expand_all_results(self) -> None: ...
+    def _collapse_all_results(self) -> None: ...
+    def _delete_selected_run(self) -> None: ...
+
+    # The helpers below live in this module; they are part of the host surface
+    # because the other helpers call them through ``self``.
+    def present_request(self, request: InteractionRequest, on_response_fn: _ResponseCallback | None = None) -> None: ...
+    async def present_request_async(self, request: InteractionRequest) -> object: ...
+    def _schedule_ui_coroutine(
+        self,
+        coroutine_factory: Callable[[], Coroutine[object, object, object]],
+        *,
+        fallback_fn: Callable[[], None] | None = None,
+    ) -> None: ...
+    def _complete_request(self, request: InteractionRequest, response: object) -> None: ...
+    def _resolve_request(self, request: InteractionRequest, response: object) -> None: ...
+    def _refresh_summary(self) -> None: ...
+    def _set_active_action(self, action_id: str | None) -> None: ...
+    def _clear_output_widget(self, output_widget: _WidgetHandle) -> None: ...
+    def _append_output_line_to_widget(
+        self, output_widget: _WidgetHandle, line_text: str, *, previous_line: str | None
+    ) -> str: ...
+    def _trim_session_output_lines(self) -> int: ...
+    def _rebuild_output_widget(self, output_widget: _WidgetHandle) -> None: ...
+    def _capture_error_modal_output(self, text: str) -> str | None: ...
+    def _show_error_modal(self, title: str, message: str) -> None: ...
+    def _on_error_modal_closed(self, _result: object | None = None) -> None: ...
+    def _report_error(self, title: str, message: str) -> None: ...
+    def _write_output(self, text: str) -> None: ...
+    def _call_on_ui(self, callback: Callable[..., object], *args: object, **kwargs: object) -> None: ...
+    def _emit_output_from_thread(self, text: str) -> None: ...
+    def _clear_session_output(self) -> None: ...
+    def _clear_output_and_refocus(self) -> None: ...
+    def _finish_action(self, dirty: bool = False, *, clear_dirty_on_success: bool = False) -> None: ...
+    def _handle_toolbar_action(self, button_id: str) -> None: ...
+    def _interaction_screen_active(self) -> bool: ...
+    def _project_loaded(self) -> bool: ...
+    def _interaction_locked(self) -> bool: ...
+    def _load_project_object(self, project: SattLintProjectFile) -> None: ...
+    def _start_project_ast_refresh(self) -> None: ...
+    def _finish_project_ast_refresh(self, result: object | None) -> None: ...
+    def _open_project_browser(self) -> None: ...
+    def _confirm_delete_configuration(self, path: Path) -> None: ...
+    def _new_project(self) -> None: ...
+    def _persist_project(self) -> bool: ...
+    def _show_setup_no_project(self) -> None: ...
+    def _show_results_no_project(self) -> None: ...
+    def _request_quit_shell(self) -> None: ...
+    def _request_cancel_active_action(self) -> None: ...
+    def _start_action_thread(self, work: Callable[[], object], *, label: str, action_id: str) -> threading.Thread: ...
+    def _start_action(
+        self,
+        label: str,
+        action_fn: Callable[..., object],
+        *,
+        action_id: str,
+        marks_dirty: bool = False,
+        clear_dirty_on_success: bool = False,
+        cancellable: bool = False,
+    ) -> None: ...
+    def _refresh_view(self) -> None: ...
+    def _refresh_shell_state(self) -> None: ...
+
+
+def _styled_output_text(*segments: tuple[str, str]) -> _RichTextType | str:
     if _RichText is None:
         return "".join(text for text, _style in segments)
     text = _RichText()
@@ -94,11 +340,11 @@ def _styled_output_text(*segments: tuple[str, str]) -> object:
     return text
 
 
-def _label_value_renderable(label: str, value: str, *, value_style: str = _OUTPUT_ACCENT) -> object:
+def _label_value_renderable(label: str, value: str, *, value_style: str = _OUTPUT_ACCENT) -> _RichTextType | str:
     return _styled_output_text((f"{label}: ", f"bold {_OUTPUT_MUTED}"), (value, value_style))
 
 
-def _render_output_line(line_text: str) -> object:
+def _render_output_line(line_text: str) -> _RichRuleType | _RichTextType | str:
     stripped = line_text.strip()
     if not stripped:
         return ""
@@ -109,9 +355,7 @@ def _render_output_line(line_text: str) -> object:
         if _RichRule is None:
             return f"Target: {target_name}"
         return _RichRule(
-            cast(
-                Any, _styled_output_text(("Library ", f"bold {_OUTPUT_MUTED}"), (target_name, f"bold {_OUTPUT_ACCENT}"))
-            ),
+            _styled_output_text(("Library ", f"bold {_OUTPUT_MUTED}"), (target_name, f"bold {_OUTPUT_ACCENT}")),
             style=_OUTPUT_RULE,
         )
 
@@ -120,15 +364,12 @@ def _render_output_line(line_text: str) -> object:
         if _RichRule is None:
             return stripped
         return _RichRule(
-            cast(
-                Any,
-                _styled_output_text(
-                    (
-                        f"[{phase_match.group('index')}/{phase_match.group('total')}] ",
-                        f"bold {_OUTPUT_MUTED}",
-                    ),
-                    (phase_match.group("label"), f"bold {_OUTPUT_ACCENT}"),
+            _styled_output_text(
+                (
+                    f"[{phase_match.group('index')}/{phase_match.group('total')}] ",
+                    f"bold {_OUTPUT_MUTED}",
                 ),
+                (phase_match.group("label"), f"bold {_OUTPUT_ACCENT}"),
             ),
             style=_OUTPUT_MUTED,
         )
@@ -197,20 +438,24 @@ def _output_line_needs_gap(line_text: str) -> bool:
     return bool(_TARGET_HEADER_RE.match(stripped) or _PHASE_HEADER_RE.match(stripped))
 
 
-def _pending_interaction_queue(self: Any) -> deque[tuple[InteractionRequest, Any | None]]:
+def _pending_interaction_queue(
+    self: _ActionsHost,
+) -> deque[_PendingInteraction]:
     """Requests raised while another interaction owns the screen.
 
     Completing a queued request with ``None`` made an unseen confirmation look
     like a denial, so requests wait here and are presented in arrival order.
     """
-    pending = getattr(self, "_pending_interactions", None)
+    pending: deque[_PendingInteraction] | None = self._pending_interactions
     if pending is None:
         pending = deque()
         self._pending_interactions = pending
     return pending
 
 
-def present_request(self: Any, request: InteractionRequest, on_response_fn: Any | None = None) -> None:
+def present_request(
+    self: _ActionsHost, request: InteractionRequest, on_response_fn: _ResponseCallback | None = None
+) -> None:
     if self._active_request is not None:
         _pending_interaction_queue(self).append((request, on_response_fn))
         return
@@ -221,7 +466,7 @@ def present_request(self: Any, request: InteractionRequest, on_response_fn: Any 
         self._resolve_request(request, response)
 
     pane = _InteractionPane(request, submit_response_fn=_resolve_response)
-    previous_focus = getattr(self, "focused", None)
+    previous_focus = self.focused
     # Mount before recording the request: a mount that raises must not leave
     # the shell locked behind a request that never reached the screen.
     interaction_host.mount(pane)
@@ -232,13 +477,13 @@ def present_request(self: Any, request: InteractionRequest, on_response_fn: Any 
     self._refresh_shell_state()
 
 
-async def present_request_async(self: Any, request: InteractionRequest) -> object:
+async def present_request_async(self: _ActionsHost, request: InteractionRequest) -> object:
     self.present_request(request)
     return await asyncio.wrap_future(request.result_future)
 
 
-def _track_ui_task(self: Any, task: asyncio.Task[object]) -> None:
-    pending_ui_tasks = getattr(self, "_pending_ui_tasks", None)
+def _track_ui_task(self: _ActionsHost, task: asyncio.Task[object]) -> None:
+    pending_ui_tasks: set[asyncio.Task[object]] | None = self._pending_ui_tasks
     if pending_ui_tasks is None:
         pending_ui_tasks = set()
         self._pending_ui_tasks = pending_ui_tasks
@@ -257,7 +502,12 @@ def _track_ui_task(self: Any, task: asyncio.Task[object]) -> None:
     task.add_done_callback(_on_task_done)
 
 
-def _schedule_ui_coroutine(self: Any, coroutine_factory: Any, *, fallback_fn: Any | None = None) -> None:
+def _schedule_ui_coroutine(
+    self: _ActionsHost,
+    coroutine_factory: Callable[[], Coroutine[object, object, object]],
+    *,
+    fallback_fn: Callable[[], None] | None = None,
+) -> None:
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -268,19 +518,19 @@ def _schedule_ui_coroutine(self: Any, coroutine_factory: Any, *, fallback_fn: An
     _track_ui_task(self, task)
 
 
-def _complete_request(self: Any, request: InteractionRequest, response: object) -> None:
+def _complete_request(self: _ActionsHost, request: InteractionRequest, response: object) -> None:
     request.response = response
     if not request.result_future.done():
         request.result_future.set_result(response)
 
 
-def _resolve_request(self: Any, request: InteractionRequest, response: object) -> None:
+def _resolve_request(self: _ActionsHost, request: InteractionRequest, response: object) -> None:
     if request is not self._active_request:
         return
 
     pane = self._interaction_pane
     request_callback = self._active_request_callback
-    previous_focus = getattr(self, "_interaction_previous_focus", None)
+    previous_focus = self._interaction_previous_focus
     self._active_request = None
     self._active_request_callback = None
     self._interaction_pane = None
@@ -295,39 +545,33 @@ def _resolve_request(self: Any, request: InteractionRequest, response: object) -
     if pending:
         next_request, next_callback = pending.popleft()
         self.present_request(next_request, next_callback)
-    elif (
-        self._active_request is None
-        and previous_focus is not None
-        and bool(getattr(previous_focus, "is_mounted", True))
-    ):
+    elif self._active_request is None and previous_focus is not None and bool(previous_focus.is_mounted):
         # Only take focus back when no other request or callback took the
         # screen; restoring it would otherwise steal focus from the new pane.
         self.call_after_refresh(previous_focus.focus)
 
 
-def _project_display_name(project: object) -> str:
+def _project_display_name(project: SattLintProjectFile) -> str:
     """The label the status bar shows for the open configuration.
 
     The project file's stem is a display label for a configuration file, not
     a SattLine name, so it folds as text when checked against the project
     suffix and falls back to the folder that holds the file.
     """
-    path = getattr(project, "path", None)
-    label = str(getattr(path, "stem", "") or "").strip()
+    label = project.path.stem.strip()
     if label and casefold_key(label) not in {casefold_key(_SLPROJ_FILENAME), ""}:
         return label
-    root = getattr(project, "root", None)
-    return str(getattr(root, "name", "") or "").strip()
+    return project.root.name.strip()
 
 
-def _refresh_summary(self: Any) -> None:
-    if not tuple(getattr(self, "children", ())):
+def _refresh_summary(self: _ActionsHost) -> None:
+    if not tuple(self.children):
         return
     try:
         project_widget = self.query_one("#status-project", _TEXTUAL_STATIC)
     except _TEXTUAL_QUERY_ERRORS:
         return
-    project = getattr(self, "_project", None)
+    project = self._project
     project_name = "" if project is None else _project_display_name(project)
     project_widget.update(project_name or "No configuration")
     self._refresh_status_progress()
@@ -338,18 +582,20 @@ def _refresh_summary(self: Any) -> None:
     summary_widget.update(self._status_text())
 
 
-def _set_active_action(self: Any, action_id: str | None) -> None:
+def _set_active_action(self: _ActionsHost, action_id: str | None) -> None:
     self._active_job_action_id = action_id
 
 
-def _clear_output_widget(self: Any, output_widget: Any) -> None:
+def _clear_output_widget(self: _ActionsHost, output_widget: _WidgetHandle) -> None:
     output_widget.clear()
     plain_text_parts = getattr(output_widget, "_plain_text_parts", None)
     if isinstance(plain_text_parts, list):
         plain_text_parts.clear()
 
 
-def _append_output_line_to_widget(self: Any, output_widget: Any, line_text: str, *, previous_line: str | None) -> str:
+def _append_output_line_to_widget(
+    self: _ActionsHost, output_widget: _WidgetHandle, line_text: str, *, previous_line: str | None
+) -> str:
     # The pane is a human sink even though the stored session output is a data
     # record. Only the rendered copy is sanitized, so a control character in a
     # project name cannot move the cursor while the run history stays intact.
@@ -363,12 +609,10 @@ def _append_output_line_to_widget(self: Any, output_widget: Any, line_text: str,
     return line_text
 
 
-def _trim_session_output_lines(self: Any) -> int:
+def _trim_session_output_lines(self: _ActionsHost) -> int:
     """Drop the oldest batch of lines and report how many were dropped."""
-    retained_lines = getattr(self, "_session_output_lines", None)
-    if not isinstance(retained_lines, list):
-        return 0
-    retention = getattr(self, "_output_retention_lines", lambda: _SESSION_OUTPUT_MAX_LINES)()
+    retained_lines = self._session_output_lines
+    retention = self._output_retention_lines()
     overflow = len(retained_lines) - retention
     if overflow <= 0:
         return 0
@@ -380,14 +624,14 @@ def _trim_session_output_lines(self: Any) -> int:
     if overflow < batch:
         return 0
     del retained_lines[:overflow]
-    self._session_output_dropped_line_count = int(getattr(self, "_session_output_dropped_line_count", 0)) + overflow
+    self._session_output_dropped_line_count = self._session_output_dropped_line_count + overflow
     return overflow
 
 
-def _rebuild_output_widget(self: Any, output_widget: Any) -> None:
+def _rebuild_output_widget(self: _ActionsHost, output_widget: _WidgetHandle) -> None:
     self._clear_output_widget(output_widget)
     previous_line: str | None = None
-    for line_text in getattr(self, "_session_output_lines", []):
+    for line_text in self._session_output_lines:
         previous_line = self._append_output_line_to_widget(output_widget, line_text, previous_line=previous_line)
     self._last_output_line = previous_line
 
@@ -399,7 +643,7 @@ def _looks_like_section_header(line_text: str) -> bool:
     return stripped.startswith("--- ")
 
 
-def _capture_error_modal_output(self: Any, text: str) -> str | None:
+def _capture_error_modal_output(self: _ActionsHost, text: str) -> str | None:
     """Return a user-facing error message to pop up for the given output chunk.
 
     The shared analysis pipeline prints ``? Failed to load target:`` immediately
@@ -410,7 +654,7 @@ def _capture_error_modal_output(self: Any, text: str) -> str | None:
     Returns the message to show, or ``None`` when the chunk is not the body of a
     pending target-load failure report.
     """
-    pending = getattr(self, "_pending_error_target_name", None)
+    pending = self._pending_error_target_name
     if pending is not None:
         self._pending_error_target_name = None
         stripped = text.strip()
@@ -423,12 +667,12 @@ def _capture_error_modal_output(self: Any, text: str) -> str | None:
         if header_match is not None:
             self._last_output_target_name = header_match.group("name").strip()
         if line.strip() == _TARGET_LOAD_ERROR_MARKER:
-            self._pending_error_target_name = getattr(self, "_last_output_target_name", None)
+            self._pending_error_target_name = self._last_output_target_name
     return None
 
 
-def _show_error_modal(self: Any, title: str, message: str) -> None:
-    if bool(getattr(self, "_error_modal_active", False)):
+def _show_error_modal(self: _ActionsHost, title: str, message: str) -> None:
+    if self._error_modal_active:
         # One modal is enough to report the failure; stacking a second makes the
         # first one impossible to dismiss without closing both.
         return
@@ -442,16 +686,16 @@ def _show_error_modal(self: Any, title: str, message: str) -> None:
     )
 
 
-def _on_error_modal_closed(self: Any, _result: object | None = None) -> None:
+def _on_error_modal_closed(self: _ActionsHost, _result: object | None = None) -> None:
     self._error_modal_active = False
 
 
-def _report_error(self: Any, title: str, message: str) -> None:
+def _report_error(self: _ActionsHost, title: str, message: str) -> None:
     self._write_output(message)
     self._show_error_modal(title, message)
 
 
-def _write_output(self: Any, text: str) -> None:
+def _write_output(self: _ActionsHost, text: str) -> None:
     output_widget = self.query_one("#output")
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     if not normalized:
@@ -472,7 +716,7 @@ def _write_output(self: Any, text: str) -> None:
             with suppress(AttributeError, TypeError):
                 output_widget.scroll_to(y=max(0, scroll_y - dropped_lines), animate=False)
     else:
-        previous_line = getattr(self, "_last_output_line", None)
+        previous_line = self._last_output_line
         for line_text in line_texts:
             previous_line = self._append_output_line_to_widget(output_widget, line_text, previous_line=previous_line)
         self._last_output_line = previous_line
@@ -482,7 +726,7 @@ def _write_output(self: Any, text: str) -> None:
         self._show_error_modal("Failed to load target", error_message)
 
 
-def _call_on_ui(self: Any, callback: Any, *args: object, **kwargs: object) -> None:
+def _call_on_ui(self: _ActionsHost, callback: Callable[..., object], *args: object, **kwargs: object) -> None:
     """Marshal a worker callback onto the UI thread, or drop it after the exit.
 
     The analysis runs on a daemon thread that the app does not join, so a quit
@@ -490,7 +734,7 @@ def _call_on_ui(self: Any, callback: Any, *args: object, **kwargs: object) -> No
     ``call_from_thread`` either raises or never runs the callback; in both cases
     the worker must keep going instead of blocking the process teardown.
     """
-    if bool(getattr(self, "_quitting", False)):
+    if self._quitting:
         return
     try:
         self.call_from_thread(callback, *args, **kwargs)
@@ -501,12 +745,12 @@ def _call_on_ui(self: Any, callback: Any, *args: object, **kwargs: object) -> No
         _LOGGER.debug("Dropped a UI callback from a worker thread", exc_info=True)
 
 
-def _emit_output_from_thread(self: Any, text: str) -> None:
+def _emit_output_from_thread(self: _ActionsHost, text: str) -> None:
     self._call_on_ui(self._write_output, text.rstrip("\n"))
 
 
-def _clear_session_output(self: Any) -> None:
-    output_widget = _query_required(self, "#output")
+def _clear_session_output(self: _ActionsHost) -> None:
+    output_widget = self.query_one("#output")
 
     self._clear_output_widget(output_widget)
     self._session_output_lines.clear()
@@ -521,7 +765,7 @@ def _clear_session_output(self: Any) -> None:
     _query_required(self, "#output-title", _TEXTUAL_STATIC).update(self._output_title_text())
 
 
-def _clear_output_and_refocus(self: Any) -> None:
+def _clear_output_and_refocus(self: _ActionsHost) -> None:
     self._clear_session_output()
     try:
         selection_list = self.query_one(f"#{_ANALYZER_LIST_ID_PREFIX}analyzers", _TEXTUAL_SELECTION_LIST)
@@ -530,7 +774,7 @@ def _clear_output_and_refocus(self: Any) -> None:
         self.set_focus(None)
 
 
-def _finish_action(self: Any, dirty: bool = False, *, clear_dirty_on_success: bool = False) -> None:
+def _finish_action(self: _ActionsHost, dirty: bool = False, *, clear_dirty_on_success: bool = False) -> None:
     self._busy = False
     self._active_cancellation = None
     self._cancel_requested = False
@@ -547,11 +791,11 @@ def _finish_action(self: Any, dirty: bool = False, *, clear_dirty_on_success: bo
     self._refresh_view()
 
 
-def _interaction_screen_active(self: Any) -> bool:
+def _interaction_screen_active(self: _ActionsHost) -> bool:
     return self._active_request is not None
 
 
-def _handle_toolbar_action(self: Any, button_id: str) -> None:
+def _handle_toolbar_action(self: _ActionsHost, button_id: str) -> None:
     if self._interaction_screen_active():
         return
     # Quit and Cancel stay available while an action runs: quitting cancels a
@@ -574,42 +818,42 @@ def _handle_toolbar_action(self: Any, button_id: str) -> None:
         self._new_project()
 
 
-def action_show_analyze(self: Any) -> None:
+def action_show_analyze(self: _ActionsHost) -> None:
     self._handle_toolbar_action("action-analyze")
 
 
-def action_show_setup(self: Any) -> None:
+def action_show_setup(self: _ActionsHost) -> None:
     self._handle_toolbar_action("action-setup")
 
 
-def action_show_settings(self: Any) -> None:
+def action_show_settings(self: _ActionsHost) -> None:
     self._handle_toolbar_action("action-settings")
 
 
-def action_show_results(self: Any) -> None:
+def action_show_results(self: _ActionsHost) -> None:
     self._handle_toolbar_action("action-results")
 
 
-def action_show_output(self: Any) -> None:
+def action_show_output(self: _ActionsHost) -> None:
     self._handle_toolbar_action("action-output")
 
 
-def action_show_help(self: Any) -> None:
+def action_show_help(self: _ActionsHost) -> None:
     self._handle_toolbar_action("action-help")
 
 
-def action_toggle_results_empty(self: Any) -> None:
+def action_toggle_results_empty(self: _ActionsHost) -> None:
     self._toggle_results_show_empty_analyzers()
 
 
-def action_copy_output(self: Any) -> None:
+def action_copy_output(self: _ActionsHost) -> None:
     try:
         output_widget = self.query_one("#output")
     except _TEXTUAL_QUERY_ERRORS:
         return
 
-    selected_text = str(getattr(output_widget, "selected_text", "") or "")
-    text_to_copy = selected_text or str(getattr(output_widget, "text", "") or "")
+    selected_text = output_widget.selected_text
+    text_to_copy = selected_text or output_widget.text
     if not text_to_copy:
         self._write_output("Nothing is available in Session output yet.")
         return
@@ -621,28 +865,28 @@ def action_copy_output(self: Any) -> None:
         self._write_output("Copied all Session output because no text was selected.")
 
 
-def action_quit_shell(self: Any) -> None:
+def action_quit_shell(self: _ActionsHost) -> None:
     self._handle_toolbar_action("action-quit")
 
 
-def action_quit(self: Any) -> None:
+def action_quit(self: _ActionsHost) -> None:
     """Override Textual's default Ctrl+Q action so quitting cancels first."""
     self._request_quit_shell()
 
 
-def action_cancel_run(self: Any) -> None:
+def action_cancel_run(self: _ActionsHost) -> None:
     self._request_cancel_active_action()
 
 
-def _request_cancel_active_action(self: Any) -> None:
+def _request_cancel_active_action(self: _ActionsHost) -> None:
     """Stop the running analysis without waiting for the current analyzer."""
-    if bool(getattr(self, "_quitting", False)):
+    if self._quitting:
         return
-    cancellation = getattr(self, "_active_cancellation", None)
+    cancellation = self._active_cancellation
     if cancellation is None:
         # Esc is global; keep it silent when there is nothing to stop.
         return
-    if bool(getattr(self, "_cancel_requested", False)):
+    if self._cancel_requested:
         return
     self._cancel_requested = True
     cancellation.cancel()
@@ -652,7 +896,7 @@ def _request_cancel_active_action(self: Any) -> None:
     self._refresh_shell_state()
 
 
-def action_clear_output(self: Any) -> None:
+def action_clear_output(self: _ActionsHost) -> None:
     self._clear_session_output()
 
 
@@ -666,7 +910,7 @@ def _make_project_relative(path: str, anchor: Path) -> str:
         return p.as_posix()
 
 
-def action_save_config(self: Any) -> None:
+def action_save_config(self: _ActionsHost) -> None:
     if self._active_view == "settings":
         try:
             config_module.save_app_settings(config_module.get_config_path(), self._app_only_cfg)
@@ -677,7 +921,7 @@ def action_save_config(self: Any) -> None:
         self._app_settings_unsaved = False
         self._write_output("App settings saved to your user config.")
         return
-    if getattr(self, "_project_path", None) is not None:
+    if self._project_path is not None:
         if self._persist_project():
             self._write_output("Configuration saved.")
         return
@@ -693,14 +937,14 @@ def action_save_config(self: Any) -> None:
     self._write_output("Configuration saved.")
 
 
-def action_back(self: Any) -> None:
+def action_back(self: _ActionsHost) -> None:
     if self._interaction_screen_active():
         return
     if self._active_view != "analyze":
         self._activate_view("analyze")
 
 
-def _request_quit_shell(self: Any) -> None:
+def _request_quit_shell(self: _ActionsHost) -> None:
     """Leave immediately, stopping a cancellable run first.
 
     The analysis runs in a daemon thread, so the app does not wait for it to
@@ -708,22 +952,24 @@ def _request_quit_shell(self: Any) -> None:
     analyzer outlives the shell.
     """
     self._quitting = True
-    cancellation = getattr(self, "_active_cancellation", None)
+    cancellation = self._active_cancellation
     if cancellation is not None:
         cancellation.cancel(force=True)
     self._set_active_action("action-quit")
     self.exit()
 
 
-def action_focus_next_control(self: Any) -> None:
+def action_focus_next_control(self: _ActionsHost) -> None:
     self.focus_next()
 
 
-def action_focus_previous_control(self: Any) -> None:
+def action_focus_previous_control(self: _ActionsHost) -> None:
     self.focus_previous()
 
 
-def _start_action_thread(self: Any, work: Any, *, label: str, action_id: str) -> threading.Thread:
+def _start_action_thread(
+    self: _ActionsHost, work: Callable[[], object], *, label: str, action_id: str
+) -> threading.Thread:
     """Run an action on a daemon thread the app never joins.
 
     Textual's thread workers live in the event loop's default executor, which
@@ -737,9 +983,9 @@ def _start_action_thread(self: Any, work: Any, *, label: str, action_id: str) ->
 
 
 def _start_action(
-    self: Any,
+    self: _ActionsHost,
     label: str,
-    action_fn: Any,
+    action_fn: Callable[..., object],
     *,
     action_id: str,
     marks_dirty: bool = False,
@@ -787,7 +1033,7 @@ def _start_action(
     self._start_action_thread(_run, label=label, action_id=action_id)
 
 
-def _show_setup_no_project(self: Any) -> None:
+def _show_setup_no_project(self: _ActionsHost) -> None:
     lv = _query_required(self, "#setup-target-listview", _TEXTUAL_LIST_VIEW)
     self._setup_target_names_list = []
     lv.clear()
@@ -806,7 +1052,7 @@ def _show_setup_no_project(self: Any) -> None:
             self.query_one(f"#setup-label-capacity-{capacity_key}", _TEXTUAL_STATIC).update("")
 
 
-def _show_results_no_project(self: Any) -> None:
+def _show_results_no_project(self: _ActionsHost) -> None:
     lv = _query_required(self, "#results-runs-list", _TEXTUAL_LIST_VIEW)
     self._results_run_summaries = []
     self._selected_run_record = None
@@ -815,18 +1061,18 @@ def _show_results_no_project(self: Any) -> None:
     self._results_tree_render_key = None
     self._results_acknowledged = frozenset()
     self._results_navigation = None
-    tree = getattr(self, "_results_tree_widget", None)
+    tree = self._results_tree_widget
     if tree is not None:
         tree.reset(NO_PROJECT_NOTICE, data=None)
-    findings_report = getattr(self, "_results_findings_widget", None)
+    findings_report = self._results_findings_widget
     if findings_report is not None:
         findings_report.update(NO_PROJECT_NOTICE)
     lv.clear()
     lv.append(_TEXTUAL_LIST_ITEM(_TEXTUAL_STATIC(NO_PROJECT_NOTICE)))
 
 
-def _refresh_view(self: Any) -> None:  # noqa: PLR0915
-    if not tuple(getattr(self, "children", ())):
+def _refresh_view(self: _ActionsHost) -> None:  # noqa: PLR0915
+    if not tuple(self.children):
         return
     workspace_host = _query_required(self, "#workspace-host", _TEXTUAL_VERTICAL)
     view_host = _query_required(self, "#view-host", _TEXTUAL_VERTICAL)
@@ -881,7 +1127,7 @@ def _refresh_view(self: Any) -> None:  # noqa: PLR0915
         pass
 
     for tab in self.query(".nav-tab"):
-        tab_id = str(getattr(tab, "id", "") or "")
+        tab_id = tab.id or ""
         tab_view = tab_id.removeprefix("nav-tab-")
         tab.set_class(tab_view == self._active_view, "nav-tab-active")
 
@@ -914,17 +1160,17 @@ def _refresh_view(self: Any) -> None:  # noqa: PLR0915
             self._refresh_results_view()
 
 
-def _project_loaded(self: Any) -> bool:
-    return getattr(self, "_project", None) is not None
+def _project_loaded(self: _ActionsHost) -> bool:
+    return self._project is not None
 
 
-def _interaction_locked(self: Any) -> bool:
-    return not self._project_loaded() or bool(getattr(self, "_ast_refresh_pending", False))
+def _interaction_locked(self: _ActionsHost) -> bool:
+    return not self._project_loaded() or self._ast_refresh_pending
 
 
-def _load_project_object(self: Any, project: Any) -> None:
+def _load_project_object(self: _ActionsHost, project: SattLintProjectFile) -> None:
     self._project = project
-    self._cfg = project.to_default_merged_config_dict(cast(dict[str, object], self._app_only_cfg))
+    self._cfg = project.to_default_merged_config_dict(self._app_only_cfg)
     self._project_path = project.path
     self._dirty = False
     self._startup_output = ""
@@ -937,23 +1183,23 @@ def _load_project_object(self: Any, project: Any) -> None:
     self._start_project_ast_refresh()
 
 
-def _start_project_ast_refresh(self: Any) -> None:
-    ensure_fn = getattr(self, "_ensure_ast_cache_fn", None)
-    if not callable(ensure_fn) or not self._setup_has_targets():
+def _start_project_ast_refresh(self: _ActionsHost) -> None:
+    ensure_fn = self._ensure_ast_cache_fn
+    if ensure_fn is None or not self._setup_has_targets():
         self._finish_project_ast_refresh(None)
         return
     screen = _AstRefreshModalScreen(refresh_fn=lambda emit_status: ensure_fn(self._cfg, emit_output_fn=emit_status))
     self.push_screen(screen, callback=self._finish_project_ast_refresh)
 
 
-def _finish_project_ast_refresh(self: Any, result: object | None) -> None:
+def _finish_project_ast_refresh(self: _ActionsHost, result: object | None) -> None:
     self._ast_refresh_pending = False
-    if result is not None:
-        output = str(getattr(result, "output", "") or "").strip("\n")
+    if isinstance(result, _AstRefreshModalResult):
+        output = result.output.strip("\n")
         if output:
             with suppress(*_TEXTUAL_QUERY_ERRORS):
                 self._write_output(output)
-        if not bool(getattr(result, "ok", True)):
+        if not result.ok:
             with suppress(*_TEXTUAL_QUERY_ERRORS):
                 self._write_output(
                     "AST cache refresh reported issues. You can continue; the cache will rebuild on demand."
@@ -964,7 +1210,7 @@ def _finish_project_ast_refresh(self: Any, result: object | None) -> None:
     self.call_after_refresh(self._focus_startup_control)
 
 
-def _open_project_browser(self: Any) -> None:
+def _open_project_browser(self: _ActionsHost) -> None:
     projects_dir = config_module.get_projects_dir()
     if not projects_dir.is_dir():
         projects_dir = Path.cwd().resolve()
@@ -979,15 +1225,13 @@ def _open_project_browser(self: Any) -> None:
             self._load_project_object(project)
             self._write_output(f"Opened configuration: {result.name}")
             return
-        if isinstance(result, tuple) and result and result[0] == "delete":
-            path = result[1]
-            if isinstance(path, Path):
-                self._confirm_delete_configuration(path)
+        if _is_delete_request(result):
+            self._confirm_delete_configuration(result[1])
 
     self.push_screen(_ProjectPickerScreen(projects_dir=projects_dir), _on_project_result)
 
 
-def _confirm_delete_configuration(self: Any, path: Path) -> None:
+def _confirm_delete_configuration(self: _ActionsHost, path: Path) -> None:
     def _do_delete(response: object) -> None:
         if not bool(response):
             self._write_output("Delete canceled.")
@@ -997,11 +1241,11 @@ def _confirm_delete_configuration(self: Any, path: Path) -> None:
         except OSError as exc:
             self._report_error("Failed to delete configuration", f"Failed to delete configuration: {exc}")
             return
-        project = getattr(self, "_project", None)
-        if project is not None and getattr(project, "path", None) == path:
+        project = self._project
+        if project is not None and project.path == path:
             self._project = None
             self._project_path = None
-            self._cfg = dict(cast(dict[str, object], getattr(self, "_app_only_cfg", {})))
+            self._cfg = self._app_only_cfg.copy()
             self._dirty = False
             self._analyze_selected_entry_ids.clear()
             self._clear_session_output()
@@ -1022,7 +1266,7 @@ def _confirm_delete_configuration(self: Any, path: Path) -> None:
     )
 
 
-def _new_project(self: Any) -> None:
+def _new_project(self: _ActionsHost) -> None:
     if self._active_request is not None:
         return
     default_path = Path.cwd() / f"project{_SLPROJ_FILENAME}"
@@ -1064,7 +1308,57 @@ def _new_project(self: Any) -> None:
     self.present_request(request, on_response_fn=_apply_response)
 
 
-def _project_string_capacities(cfg_raw: Mapping[str, object], project: object) -> StringCapacitiesDict:
+def _is_delete_request(value: object) -> TypeGuard[tuple[str, Path]]:
+    """Whether a project-picker result asks to delete the named configuration."""
+    if not is_object_sequence(value) or len(value) != 2:
+        return False
+    return value[0] == "delete" and isinstance(value[1], Path)
+
+
+def _json_value_copy(value: object) -> JsonValue:
+    """Copy a configuration value into the JSON shape a project file holds."""
+    if value is None or isinstance(value, bool | int | float | str):
+        return value
+    if is_object_list(value):
+        return [_json_value_copy(item) for item in value]
+    if is_object_mapping(value):
+        return {str(key): _json_value_copy(item) for key, item in value.items()}
+    raise ValueError(f"{type(value).__name__} is not a value a project file can hold.")
+
+
+def _json_object_copy(value: object) -> JsonObject:
+    """The ``[analysis]`` table as a JSON object, or an empty one when unset."""
+    if not is_object_mapping(value):
+        return {}
+    return {str(key): _json_value_copy(item) for key, item in value.items()}
+
+
+def _string_list_config_value(cfg_raw: Mapping[str, object], key: str) -> list[str]:
+    """One configured string list, or an empty list when the key is missing.
+
+    Configured directory lists may hold ``Path`` values as well as strings, so
+    every entry is stringified the way the older single-use code did.
+    """
+    value = cfg_raw.get(key)
+    if not is_object_list(value):
+        return []
+    return [str(item) for item in value]
+
+
+def _config_mode(cfg_raw: Mapping[str, object]) -> ConfigMode:
+    """The declared analysis mode, defaulting to official for an unusable value."""
+    raw_mode = str(cfg_raw.get("mode", "official")).strip().casefold()
+    return "draft" if raw_mode == "draft" else "official"
+
+
+def _project_capacity_table(project: SattLintProjectFile) -> object:
+    """The project file's capacity table, or the standard values when it has none."""
+    project_data: dict[str, object] = dict(project.data)
+    table = project_data.get("string_capacities")
+    return standard_string_capacities_dict() if table is None else table
+
+
+def _project_string_capacities(cfg_raw: Mapping[str, object], project: SattLintProjectFile) -> StringCapacitiesDict:
     """The capacities to write, falling back to the project file and standards.
 
     A UI-only cfg built from a bare dictionary may not carry the table yet, but
@@ -1072,26 +1366,22 @@ def _project_string_capacities(cfg_raw: Mapping[str, object], project: object) -
     missing or non-positive value out of the saved file.
     """
     table = cfg_raw.get("string_capacities")
-    if not isinstance(table, Mapping):
-        project_data = getattr(project, "data", None)
-        if isinstance(project_data, Mapping):
-            table = cast(Mapping[str, object], project_data).get("string_capacities")
-    if table is None:
-        table = standard_string_capacities_dict()
+    if not is_object_mapping(table):
+        table = _project_capacity_table(project)
     return validate_string_capacities(table, location="the configuration").as_dict()
 
 
-def _persist_project(self: Any) -> bool:
+def _persist_project(self: _ActionsHost) -> bool:
     """Save the in-memory configuration to its project file.
 
     Returns whether the configuration is now on disk. A missing project has
     nothing to save, so it reports failure and the caller keeps the shell in the
     unsaved state.
     """
-    project = getattr(self, "_project", None)
+    project = self._project
     if project is None:
         return False
-    cfg_raw: dict[str, object] = self._cfg
+    cfg_raw: Mapping[str, object] = self._cfg
     root = project.root
     try:
         capacities = _project_string_capacities(cfg_raw, project)
@@ -1102,21 +1392,21 @@ def _persist_project(self: Any) -> bool:
     abb_lib_dir = _make_project_relative(str(cfg_raw.get("ABB_lib_dir", "")), root)
     icf_dir = _make_project_relative(str(cfg_raw.get("icf_dir", "")), root)
     other_lib_dirs = [
-        _make_project_relative(str(p), root) for p in cast(list[str], cfg_raw.get("other_lib_dirs") or [])
+        _make_project_relative(path_text, root) for path_text in _string_list_config_value(cfg_raw, "other_lib_dirs")
     ]
-    project_data: ProjectDict = {
-        "slproj_version": _SLPROJ_VERSION,
-        "analyzed_programs_and_libraries": list(cast(list[str], cfg_raw.get("analyzed_programs_and_libraries") or [])),
-        "analyzers": list(getattr(project, "analyzers", ())),
-        "string_capacities": capacities,
-        "mode": str(cfg_raw.get("mode", "official")),
-        "program_dir": program_dir,
-        "ABB_lib_dir": abb_lib_dir,
-        "icf_dir": icf_dir,
-        "other_lib_dirs": other_lib_dirs,
-        "analysis": dict(cast(dict[str, object], cfg_raw.get("analysis") or {})),
-    }
     try:
+        project_data: ProjectDict = {
+            "slproj_version": _SLPROJ_VERSION,
+            "analyzed_programs_and_libraries": _string_list_config_value(cfg_raw, "analyzed_programs_and_libraries"),
+            "analyzers": list(project.analyzers),
+            "string_capacities": capacities,
+            "mode": _config_mode(cfg_raw),
+            "program_dir": program_dir,
+            "ABB_lib_dir": abb_lib_dir,
+            "icf_dir": icf_dir,
+            "other_lib_dirs": other_lib_dirs,
+            "analysis": _json_object_copy(cfg_raw.get("analysis")),
+        }
         _save_slproj(project.path, project_data)
     except (ValueError, OSError) as exc:
         self._report_error("Failed to save configuration", f"Failed to save configuration: {exc}")
@@ -1125,11 +1415,11 @@ def _persist_project(self: Any) -> bool:
     return True
 
 
-def _refresh_shell_state(self: Any) -> None:  # noqa: PLR0915
-    if not tuple(getattr(self, "children", ())):
+def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
+    if not tuple(self.children):
         return
     output_title_widget = _query_required(self, "#output-title", _TEXTUAL_STATIC)
-    output_widget = _query_required(self, "#output")
+    output_widget = self.query_one("#output")
     interaction_host = _query_required(self, "#interaction-host", _TEXTUAL_VERTICAL)
     analyze_run_selected_button = _query_required(self, "#analyze-run-selected", _TEXTUAL_BUTTON)
     analyze_cancel_run_button = _query_required(self, "#analyze-cancel-run", _TEXTUAL_BUTTON)
@@ -1155,10 +1445,8 @@ def _refresh_shell_state(self: Any) -> None:  # noqa: PLR0915
     analyze_run_selected_button.disabled = (
         toolbar_disabled or not analyze_view or interaction_locked or not self._setup_has_targets() or not selected_keys
     )
-    cancellable_active = self._busy and getattr(self, "_active_cancellation", None) is not None
-    analyze_cancel_run_button.disabled = (
-        not cancellable_active or bool(getattr(self, "_cancel_requested", False)) or not analyze_view
-    )
+    cancellable_active = self._busy and self._active_cancellation is not None
+    analyze_cancel_run_button.disabled = not cancellable_active or self._cancel_requested or not analyze_view
     analyze_select_all_button.disabled = (
         toolbar_disabled or not analyze_view or interaction_locked or not bool(self._analyzer_entry_ids())
     )
@@ -1176,10 +1464,7 @@ def _refresh_shell_state(self: Any) -> None:  # noqa: PLR0915
     try:
         results_delete_run_button = self.query_one("#results-delete-run", _TEXTUAL_BUTTON)
         results_delete_run_button.disabled = (
-            toolbar_disabled
-            or not results_view
-            or interaction_locked
-            or getattr(self, "_selected_run_record", None) is None
+            toolbar_disabled or not results_view or interaction_locked or self._selected_run_record is None
         )
     except _TEXTUAL_QUERY_ERRORS:
         pass
@@ -1189,7 +1474,7 @@ def _refresh_shell_state(self: Any) -> None:  # noqa: PLR0915
     except _TEXTUAL_QUERY_ERRORS:
         pass
     for selection_list in self.query(_TEXTUAL_SELECTION_LIST):
-        widget_id = str(getattr(selection_list, "id", "") or "")
+        widget_id = selection_list.id or ""
         if widget_id.startswith(_ANALYZER_LIST_ID_PREFIX):
             selection_list.disabled = toolbar_disabled or not analyze_view or interaction_locked
 
@@ -1236,29 +1521,29 @@ def _refresh_shell_state(self: Any) -> None:  # noqa: PLR0915
         self._refresh_settings_labels()
 
 
-def on_click(self: Any, event: Any) -> None:
+def on_click(self: _ActionsHost, event: Click) -> None:
     _on_nav_tab_click(self, event)
 
 
-def _on_nav_tab_click(self: Any, event: Any) -> None:
+def _on_nav_tab_click(self: _ActionsHost, event: Click) -> None:
     if self._interaction_screen_active():
         return
     if self._busy:
         return
-    widget = getattr(event, "widget", None)
+    widget = event.widget
     if widget is None:
         return
-    widget_id = str(getattr(widget, "id", "") or "")
+    widget_id = widget.id or ""
     if widget_id.startswith("nav-tab-"):
         view_name = widget_id.removeprefix("nav-tab-")
         self._activate_view(view_name)
 
 
-def on_button_pressed(self: Any, event: Any) -> None:
+def on_button_pressed(self: _ActionsHost, event: _TextualButton.Pressed) -> None:
     button_id = event.button.id or ""
     if self._handle_string_capacity_button(button_id):
         return
-    button_actions: dict[str, Any] = {
+    button_actions: dict[str, Callable[[], object]] = {
         "setup-target-remove": lambda: self._remove_selected_setup_target(self._selected_configured_target),
         "setup-target-browse": self._open_file_browser,
         "analyze-run-selected": self._run_selected_analyzers,
@@ -1301,35 +1586,42 @@ def on_button_pressed(self: Any, event: Any) -> None:
 if TYPE_CHECKING:
 
     class _TextualActionsMixin:
-        def present_request(self, request: InteractionRequest, on_response_fn: Any | None = None) -> None: ...
+        def present_request(
+            self, request: InteractionRequest, on_response_fn: Callable[[object], None] | None = None
+        ) -> None: ...
         async def present_request_async(self, request: InteractionRequest) -> object: ...
-        def _schedule_ui_coroutine(self, coroutine_factory: Any, *, fallback_fn: Any | None = None) -> None: ...
+        def _schedule_ui_coroutine(
+            self,
+            coroutine_factory: Callable[[], Coroutine[object, object, object]],
+            *,
+            fallback_fn: Callable[[], None] | None = None,
+        ) -> None: ...
         def _complete_request(self, request: InteractionRequest, response: object) -> None: ...
         def _resolve_request(self, request: InteractionRequest, response: object) -> None: ...
         def _refresh_summary(self) -> None: ...
         def _set_active_action(self, action_id: str | None) -> None: ...
-        def _clear_output_widget(self, output_widget: Any) -> None: ...
+        def _clear_output_widget(self, output_widget: _WidgetHandle) -> None: ...
         def _append_output_line_to_widget(
-            self, output_widget: Any, line_text: str, *, previous_line: str | None
+            self, output_widget: _WidgetHandle, line_text: str, *, previous_line: str | None
         ) -> str: ...
         def _trim_session_output_lines(self) -> int: ...
-        def _rebuild_output_widget(self, output_widget: Any) -> None: ...
+        def _rebuild_output_widget(self, output_widget: _WidgetHandle) -> None: ...
         def _capture_error_modal_output(self, text: str) -> str | None: ...
         def _show_error_modal(self, title: str, message: str) -> None: ...
         def _on_error_modal_closed(self, _result: object | None = None) -> None: ...
         def _report_error(self, title: str, message: str) -> None: ...
         def _write_output(self, text: str) -> None: ...
-        def _call_on_ui(self, callback: Any, *args: object, **kwargs: object) -> None: ...
+        def _call_on_ui(self, callback: Callable[..., object], *args: object, **kwargs: object) -> None: ...
         def _emit_output_from_thread(self, text: str) -> None: ...
         def _clear_session_output(self) -> None: ...
         def _clear_output_and_refocus(self) -> None: ...
         def _finish_action(self, dirty: bool = False, *, clear_dirty_on_success: bool = False) -> None: ...
         def _interaction_screen_active(self) -> bool: ...
         def _handle_toolbar_action(self, button_id: str) -> None: ...
-        def on_click(self, event: Any) -> None: ...
+        def on_click(self, event: Click) -> None: ...
         def _project_loaded(self) -> bool: ...
         def _interaction_locked(self) -> bool: ...
-        def _load_project_object(self, project: Any) -> None: ...
+        def _load_project_object(self, project: SattLintProjectFile) -> None: ...
         def _start_project_ast_refresh(self) -> None: ...
         def _finish_project_ast_refresh(self, result: object | None) -> None: ...
         def _open_project_browser(self) -> None: ...
@@ -1356,11 +1648,13 @@ if TYPE_CHECKING:
         def _request_cancel_active_action(self) -> None: ...
         def action_focus_next_control(self) -> None: ...
         def action_focus_previous_control(self) -> None: ...
-        def _start_action_thread(self, work: Any, *, label: str, action_id: str) -> threading.Thread: ...
+        def _start_action_thread(
+            self, work: Callable[[], object], *, label: str, action_id: str
+        ) -> threading.Thread: ...
         def _start_action(
             self,
             label: str,
-            action_fn: Any,
+            action_fn: Callable[..., object],
             *,
             action_id: str,
             marks_dirty: bool = False,
@@ -1369,7 +1663,7 @@ if TYPE_CHECKING:
         ) -> None: ...
         def _refresh_view(self) -> None: ...
         def _refresh_shell_state(self) -> None: ...
-        def on_button_pressed(self, event: Any) -> None: ...
+        def on_button_pressed(self, event: _TextualButton.Pressed) -> None: ...
 else:
 
     class _TextualActionsMixin:

@@ -151,7 +151,6 @@ reportMissingTypeStubs = false
 # exercised by the full pytest suite as well. See ARCHITECTURE.md.
 ignore = [
     "src/sattlint/ui/__init__.py",
-    "src/sattlint/ui/_app_textual_actions.py",
     "src/sattlint/ui/_app_textual_analyze.py",
     "src/sattlint/ui/_app_textual_app.py",
 ]
