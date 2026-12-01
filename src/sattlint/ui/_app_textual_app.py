@@ -14,6 +14,7 @@ from ..analyzers.framework import AnalyzerSpec
 from ..cli.interaction import MenuInteraction
 from ..config.types import ConfigDict
 from ..project import SattLintProjectFile
+from ..runs import RunSummary
 from ._app_textual_actions import (
     _FocusTarget,
     _InteractionPane,
@@ -173,13 +174,17 @@ if TYPE_CHECKING or _TEXTUAL_APP is not None:
             self._analyze_help_shown = False
             self._suppress_analyze_events = False
             self._selected_run_record = None
-            self._results_run_summaries: list[object] = []
+            self._results_run_summaries: list[RunSummary] = []
             self._results_empty_state_written = False
             self._results_tree_widget = None
             self._results_pending_run_id: str | None = None
             self._results_findings_widget = None
             self._selected_results_module = None
             self._results_show_empty_analyzers_flag = False
+            self._results_acknowledged: frozenset[str] = frozenset()
+            self._results_navigation: object | None = None
+            self._results_tree_render_key: str | None = None
+            self._results_tree_run_id: str | None = None
             self._setup_candidate_index = 0
             self._setup_target_names_list: list[str] = []
             self._selected_configured_target: str | None = None

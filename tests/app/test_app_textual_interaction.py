@@ -54,6 +54,9 @@ def test_textual_present_request_uses_inline_host_and_preserves_shell_chrome() -
             assert app_instance.query_one("#interaction-host").has_class("active")
             assert app_instance.query_one("#output").has_class("interaction-active")
 
+            app_instance.action_focus_next_control()
+            app_instance.action_focus_previous_control()
+
             await pilot.press("escape")
             await pilot.pause()
 

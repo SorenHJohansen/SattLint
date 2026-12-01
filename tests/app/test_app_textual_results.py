@@ -806,6 +806,9 @@ def test_results_tree_label_width_is_cached_per_label() -> None:
     second = tree.get_label_width(node)
 
     assert first == second
+
+    node.label = "A considerably longer module label"
+    assert tree.get_label_width(node) > first
     assert first >= len("A module label")
 
 

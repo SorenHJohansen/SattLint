@@ -369,8 +369,8 @@ def _open_raw_file_browser(self: _SetupTargetsHost) -> None:
         if p.exists() and p not in seen:
             start_paths.append(p)
             seen.add(p)
-    for raw_dir in self._cfg.get("other_lib_dirs", []):
-        ds = _stringify_value(raw_dir).strip()
+    for raw_dir in _stringify_list_values(self._cfg.get("other_lib_dirs")):
+        ds = raw_dir.strip()
         if ds:
             p = Path(ds)
             if p.exists() and p not in seen:

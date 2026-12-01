@@ -89,6 +89,9 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Fixed
 
+- Tab and Shift+Tab move focus at the app level and inside an open interaction
+  pane. The pane actions previously called focus methods that do not exist on a
+  widget, so pressing them raised `AttributeError`.
 - A chained comparison in a dataflow condition evaluates every link against
   the previous operand instead of comparing the first operand with each right
   side.

@@ -69,7 +69,7 @@ patching a caller. Widen only when the local check passes.
 
 ### Types and data shapes
 
-- Production code outside `src/sattlint/ui/` is Pyright strict-clean.
+- Production code, including the Textual shell, is Pyright strict-clean.
 - Prefer typed records and dataclasses over dictionaries and tuples.
 - Use named attribute access, never positional indexing of a data shape.
 - Return typed result objects instead of multi-value tuples.
@@ -77,9 +77,9 @@ patching a caller. Widen only when the local check passes.
 - Dispatch with typed callables, not reflection or attribute-name strings.
 - Make invalid states unrepresentable at construction.
 
-The Textual shell is a deliberate Pyright carve-out. It drives dynamic widget
-APIs that are not practical under strict typing; the full test suite exercises
-it instead.
+The Textual shell is under strict analysis. Only the optional-dependency
+fallback block in `_app_textual_shared.py` keeps documented `Any` names, for the
+case where Textual is missing at import time.
 
 ### Case-insensitive identifiers
 

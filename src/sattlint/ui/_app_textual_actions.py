@@ -116,6 +116,13 @@ class _FocusTarget(Protocol):
     def focus(self) -> None: ...
 
 
+class _ScreenFocus(Protocol):
+    """The screen focus API the Tab and Shift+Tab actions use."""
+
+    def focus_next(self) -> None: ...
+    def focus_previous(self) -> None: ...
+
+
 class _WidgetHandle(Protocol):
     """The widget surface the shell reaches through a bare selector query.
 
@@ -223,8 +230,9 @@ class _ActionsHost(_QueryHost, Protocol):
     def call_from_thread(self, callback: Callable[..., object], *args: object, **kwargs: object) -> object: ...
     def push_screen(self, screen: object, callback: Callable[[object], None] | None = None) -> None: ...
     def set_focus(self, widget: object | None) -> None: ...
-    def focus_next(self) -> None: ...
-    def focus_previous(self) -> None: ...
+
+    screen: _ScreenFocus
+
     def copy_to_clipboard(self, text: str) -> None: ...
     def exit(self, result: object | None = None) -> None: ...
 
@@ -960,11 +968,11 @@ def _request_quit_shell(self: _ActionsHost) -> None:
 
 
 def action_focus_next_control(self: _ActionsHost) -> None:
-    self.focus_next()
+    self.screen.focus_next()
 
 
 def action_focus_previous_control(self: _ActionsHost) -> None:
-    self.focus_previous()
+    self.screen.focus_previous()
 
 
 def _start_action_thread(

@@ -244,7 +244,10 @@ def test_textual_setup_hides_project_settings_when_no_configuration_is_open() ->
                 "setup-label-other-dirs",
                 "setup-label-icf-dir",
             ):
-                assert str(getattr(app_instance.query_one(f"#{label_id}"), "renderable", "")) == ""
+                assert (
+                    str(app_instance.query_one(f"#{label_id}", app_textual_shared_module._TEXTUAL_STATIC).renderable)
+                    == ""
+                )
 
     asyncio.run(_run())
 

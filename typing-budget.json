@@ -1080,7 +1080,7 @@
   "src/sattlint/ui/_app_textual_setup.py": {
     "any": 0,
     "cast": 0,
-    "object": 2,
+    "object": 0,
     "pyright": 1,
     "type_ignore": 0
   },

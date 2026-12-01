@@ -96,16 +96,29 @@ else:
             self,
             content: VisualType = "",
             *,
+            expand: bool = False,
+            shrink: bool = False,
+            markup: bool = False,
+            name: str | None = None,
             id: str | None = None,
             classes: str | None = None,
-            markup: bool = False,
+            disabled: bool = False,
         ) -> None:
             # Static parses Rich markup by default, and the UI feeds it
             # untrusted text such as exception messages, project paths, and file
             # names. A bracketed message would lose text or raise MarkupError
             # exactly when the error dialog is needed, so plain text is the
             # default here. Callers that want markup pass ``markup=True``.
-            super().__init__(content, id=id, classes=classes, markup=markup)
+            super().__init__(
+                content,
+                expand=expand,
+                shrink=shrink,
+                markup=markup,
+                name=name,
+                id=id,
+                classes=classes,
+                disabled=disabled,
+            )
 
         @property
         def renderable(self) -> object:

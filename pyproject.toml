@@ -122,9 +122,9 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# An unconstrained type is honest only at an FFI boundary and in the Textual
-# shell, which Pyright does not analyze. Every other exception lives in
-# typing-budget.json and fails tests/test_typing_budget.py when it grows.
+# An unconstrained type is honest only at an FFI boundary and in test fixtures.
+# Every other exception lives in typing-budget.json and fails
+# tests/test_typing_budget.py when it grows.
 "tests/*.py" = ["S101", "ANN401"]
 "tests/**/*.py" = ["S101", "ANN401"]
 "src/sattlint/core/terminal.py" = ["ANN401"]

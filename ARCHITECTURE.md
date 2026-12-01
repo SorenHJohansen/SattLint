@@ -100,8 +100,8 @@ does not own analysis logic, and analyzers do not import the project loader.
 
 - Fast local gate: `python -m pre_commit run --all-files`, or `ruff check`,
   `pyright`, and focused `pytest`.
-- Pyright runs strict package-wide except `src/sattlint/ui/`, a deliberate
-  carve-out for Textual's dynamic runtime APIs; the shell is covered by the
-  test suite instead.
+- Pyright runs strict package-wide, including the Textual shell. The only
+  `Any` values are the optional-dependency fallback names in
+  `src/sattlint/ui/_app_textual_shared.py`.
 - Full suite: `python -m pytest -q`.
 - CI runs ruff, pyright, the full pytest suite, and wheel smokes.
