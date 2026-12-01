@@ -1,19 +1,30 @@
+# pyright: reportConstantRedefinition=false, reportUnusedFunction=false, reportUnusedClass=false
+# Every _TEXTUAL_* name is assigned once, in one of two exclusive try/except
+# branches, so only one assignment ever runs. The private helpers and
+# _TextualOutput are imported by sibling UI modules, which the per-file unused
+# checks cannot see.
+
 from __future__ import annotations
 
 import asyncio
 import io
 import logging
 import os
+from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, TypeGuard, overload
 
 from ..cli.interaction import MenuInteraction
 from ..config.types import ConfigDict
 from ..core.syntax import CodeMode, code_ext_candidates, normalize_code_mode
 from ..project.root_order import ordered_roots
 from ..utils.casefolding import identifier_key
+
+if TYPE_CHECKING:
+    from textual.visual import VisualType
+    from textual.widget import Widget
 
 log = logging.getLogger(__name__)
 
@@ -36,29 +47,27 @@ _TEXTUAL_COLOR_SYSTEM_ENV = "TEXTUAL_COLOR_SYSTEM"
 os.environ.setdefault(_TEXTUAL_COLOR_SYSTEM_ENV, "truecolor")
 
 try:
-    from textual.app import App as _ImportedTextualApp  # type: ignore[import-untyped]
-    from textual.app import ComposeResult as _ImportedComposeResult  # type: ignore[import-untyped]
-    from textual.containers import Horizontal as _ImportedHorizontal  # type: ignore[import-untyped]
-    from textual.containers import Vertical as _ImportedVertical  # type: ignore[import-untyped]
-    from textual.containers import VerticalScroll as _ImportedVerticalScroll  # type: ignore[import-untyped]
-    from textual.css.query import NoMatches as _ImportedNoMatches  # type: ignore[import-untyped]
-    from textual.css.query import WrongType as _ImportedWrongType  # type: ignore[import-untyped]
-    from textual.screen import ModalScreen as _ImportedModalScreen  # type: ignore[import-untyped]
-    from textual.widgets import Button as _ImportedButton  # type: ignore[import-untyped]
-    from textual.widgets import DirectoryTree as _ImportedDirectoryTree  # type: ignore[import-untyped]
-    from textual.widgets import Footer as _ImportedFooter  # type: ignore[import-untyped]
-    from textual.widgets import Input as _ImportedInput  # type: ignore[import-untyped]
-    from textual.widgets import ListItem as _ImportedListItem  # type: ignore[import-untyped]
-    from textual.widgets import ListView as _ImportedListView  # type: ignore[import-untyped]
-    from textual.widgets import Log as _ImportedLog  # type: ignore[import-untyped]
-    from textual.widgets import RichLog as _ImportedRichLog  # type: ignore[import-untyped]
-    from textual.widgets import SelectionList as _ImportedSelectionList  # type: ignore[import-untyped]
-    from textual.widgets import Static as _ImportedStatic  # type: ignore[import-untyped]
-    from textual.widgets import TextArea as _ImportedTextArea  # type: ignore[import-untyped]
-    from textual.widgets import Tree as _ImportedTree  # type: ignore[import-untyped]
-    from textual.widgets.option_list import (
-        OptionDoesNotExist as _ImportedOptionDoesNotExist,  # type: ignore[import-untyped]
-    )
+    from textual.app import App as _ImportedTextualApp
+    from textual.app import ComposeResult as _ImportedComposeResult
+    from textual.containers import Horizontal as _ImportedHorizontal
+    from textual.containers import Vertical as _ImportedVertical
+    from textual.containers import VerticalScroll as _ImportedVerticalScroll
+    from textual.css.query import NoMatches as _ImportedNoMatches
+    from textual.css.query import WrongType as _ImportedWrongType
+    from textual.screen import ModalScreen as _ImportedModalScreen
+    from textual.widgets import Button as _ImportedButton
+    from textual.widgets import DirectoryTree as _ImportedDirectoryTree
+    from textual.widgets import Footer as _ImportedFooter
+    from textual.widgets import Input as _ImportedInput
+    from textual.widgets import ListItem as _ImportedListItem
+    from textual.widgets import ListView as _ImportedListView
+    from textual.widgets import Log as _ImportedLog
+    from textual.widgets import RichLog as _ImportedRichLog
+    from textual.widgets import SelectionList as _ImportedSelectionList
+    from textual.widgets import Static as _ImportedStatic
+    from textual.widgets import TextArea as _ImportedTextArea
+    from textual.widgets import Tree as _ImportedTree
+    from textual.widgets.option_list import OptionDoesNotExist as _ImportedOptionDoesNotExist
 except ImportError:  # pragma: no cover - optional dependency path
     _TEXTUAL_APP: Any = None
     _TEXTUAL_COMPOSE_RESULT: Any = Any
@@ -82,8 +91,8 @@ except ImportError:  # pragma: no cover - optional dependency path
     _TEXTUAL_TREE: Any = None
 else:
 
-    class _CompatStatic(_ImportedStatic):  # pyright: ignore[reportUntypedBaseClass]
-        def __init__(self, content: object = "", **kwargs: Any) -> None:
+    class _CompatStatic(_ImportedStatic):
+        def __init__(self, content: VisualType = "", **kwargs: Any) -> None:
             # Static parses Rich markup by default, and the UI feeds it
             # untrusted text such as exception messages, project paths, and file
             # names. A bracketed message would lose text or raise MarkupError
@@ -95,6 +104,25 @@ else:
         @property
         def renderable(self) -> object:
             return self.content
+
+    class _RichSessionOutputLog(_ImportedRichLog):
+        def __init__(self, *, id: str | None = None, classes: str | None = None) -> None:
+            super().__init__(id=id, classes=classes, wrap=True, highlight=False, markup=False, auto_scroll=False)
+            self._plain_text_parts: list[str] = []
+            self.read_only = True
+            self.show_line_numbers = False
+
+        @property
+        def text(self) -> str:
+            return "".join(self._plain_text_parts)
+
+        @property
+        def selected_text(self) -> str:
+            return ""
+
+        def append_plain_text(self, text: str) -> None:
+            if text:
+                self._plain_text_parts.append(text)
 
     _TEXTUAL_APP = _ImportedTextualApp
     _TEXTUAL_COMPOSE_RESULT = _ImportedComposeResult
@@ -116,41 +144,34 @@ else:
     _TEXTUAL_STATIC = _CompatStatic
     _TEXTUAL_TEXT_AREA = _ImportedTextArea
     _TEXTUAL_TREE = _ImportedTree
-
-
-if _TEXTUAL_RICH_LOG is not None:
-
-    class _RichSessionOutputLog(_TEXTUAL_RICH_LOG):
-        def __init__(self, *, id: str | None = None, classes: str | None = None) -> None:
-            super().__init__(id=id, classes=classes, wrap=True, highlight=False, markup=False, auto_scroll=False)
-            self._plain_text_parts: list[str] = []
-            self.read_only = True
-            self.show_line_numbers = False
-
-        @property
-        def text(self) -> str:
-            return "".join(self._plain_text_parts)
-
-        @property
-        def selected_text(self) -> str:
-            return ""
-
-        def append_plain_text(self, text: str) -> None:
-            if text:
-                self._plain_text_parts.append(text)
-
     _SessionOutputLog = _RichSessionOutputLog
-
-
-else:
-    _SessionOutputLog = None
 
 
 def has_textual() -> bool:
     return _TEXTUAL_APP is not None
 
 
-def _query_required(widget_owner: Any, selector: str, expected_type: Any | None = None) -> Any:
+class _QueryHost(Protocol):
+    """The DOM-node surface this module relies on for widget lookups."""
+
+    @overload
+    def query_exactly_one(self, selector: str) -> Widget: ...
+
+    @overload
+    def query_exactly_one[WidgetT](self, selector: str, expect_type: type[WidgetT]) -> WidgetT: ...
+
+
+@overload
+def _query_required(widget_owner: _QueryHost, selector: str) -> Widget: ...
+
+
+@overload
+def _query_required[WidgetT](widget_owner: _QueryHost, selector: str, expected_type: type[WidgetT]) -> WidgetT: ...
+
+
+def _query_required[WidgetT](
+    widget_owner: _QueryHost, selector: str, expected_type: type[WidgetT] | None = None
+) -> object:
     if expected_type is None:
         return widget_owner.query_exactly_one(selector)
     return widget_owner.query_exactly_one(selector, expected_type)
@@ -227,20 +248,20 @@ class InteractionRequest:
 
     kind: str
     title: str | None = None
-    options: tuple[Any, ...] = ()
+    options: tuple[_MenuOption, ...] = ()
     message: str | None = None
     default: str | None = None
     intro: str | None = None
     note: str | None = None
     response: object | None = None
     cancelled: bool = False
-    result_future: Future[object | None] = field(default_factory=Future, repr=False)
+    result_future: Future[object | None] = field(default_factory=Future[object | None], repr=False)
 
 
 class TextualInteractionBridge:
     """Adapts the shared CLI interaction protocol onto the Textual request/response UI."""
 
-    def __init__(self, *, submit_request_fn: Any) -> None:
+    def __init__(self, *, submit_request_fn: Callable[[InteractionRequest], object]) -> None:
         self._submit_request_fn = submit_request_fn
 
     def _request(self, request: InteractionRequest) -> object:
@@ -272,7 +293,7 @@ class TextualInteractionBridge:
     def choose_menu_option(
         self,
         title: str,
-        options: list[Any] | tuple[Any, ...],
+        options: list[_MenuOption] | tuple[_MenuOption, ...],
         *,
         intro: str | None = None,
         note: str | None = None,
@@ -291,7 +312,7 @@ class TextualInteractionBridge:
     async def choose_menu_option_async(
         self,
         title: str,
-        options: list[Any] | tuple[Any, ...],
+        options: list[_MenuOption] | tuple[_MenuOption, ...],
         *,
         intro: str | None = None,
         note: str | None = None,
@@ -333,7 +354,7 @@ class TextualInteractionBridge:
 
 
 class _TextualOutput(io.TextIOBase):
-    def __init__(self, *, emit_text_fn: Any) -> None:
+    def __init__(self, *, emit_text_fn: Callable[[str], object]) -> None:
         self._emit_text_fn = emit_text_fn
 
     def write(self, text: str) -> int:
@@ -345,8 +366,8 @@ class _TextualOutput(io.TextIOBase):
         return None
 
 
-def _menu_option_keys(options: tuple[Any, ...]) -> tuple[str, ...]:
-    return tuple(str(getattr(option, "key", "")).strip().casefold() for option in options if getattr(option, "key", ""))
+def _menu_option_keys(options: tuple[_MenuOption, ...]) -> tuple[str, ...]:
+    return tuple(option.key.strip().casefold() for option in options if option.key)
 
 
 def advance_menu_choice_buffer(
@@ -403,11 +424,16 @@ def _stringify_value(value: object | None) -> str:
     return "" if value is None else str(value)
 
 
+def _is_object_list(value: object | None) -> TypeGuard[list[object]]:
+    """Narrow an untyped config value to a list whose elements are only read."""
+    return isinstance(value, list)
+
+
 def _stringify_list_values(values: object | None) -> tuple[str, ...]:
-    if not isinstance(values, list):
+    if not _is_object_list(values):
         return ()
     result: list[str] = []
-    for item in cast(list[object], values):
+    for item in values:
         text = _stringify_value(item).strip()
         if text:
             result.append(text)
@@ -415,7 +441,7 @@ def _stringify_list_values(values: object | None) -> tuple[str, ...]:
 
 
 def _config_directory_paths(cfg: ConfigDict) -> tuple[Path, ...]:
-    other_dirs = cast(list[object], cfg.get("other_lib_dirs", []))
+    other_dirs = cfg.get("other_lib_dirs", [])
     values = [
         _stringify_value(cfg.get("program_dir", "")),
         *(_stringify_value(value) for value in other_dirs),

@@ -1,12 +1,50 @@
+# pyright: reportPrivateUsage=false, reportUnusedFunction=false
+# The UI modules share private helpers by design, and the Setup mixin assigns
+# these free functions into the app class instead of calling them here.
+
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import Protocol
 
+from ..config.types import ConfigDict
 from ._app_textual_shared import InteractionRequest, _MenuOption, _stringify_list_values, _stringify_value
 
 
-def _prompt_setup_value(self: Any, field_key: str, *, label: str, is_list: bool = False) -> None:
+class _SetupActionHost(Protocol):
+    """The app state and seams the Setup inline-edit helpers act on."""
+
+    _active_request: InteractionRequest | None
+    _active_view: str
+    _cfg: ConfigDict
+    _dirty: bool
+    _setup_candidate_index: int
+
+    def present_request(
+        self,
+        request: InteractionRequest,
+        on_response_fn: Callable[[object], None] | None = None,
+    ) -> None: ...
+
+    def _persist_project(self) -> bool: ...
+    def _refresh_summary(self) -> None: ...
+    def _refresh_view(self) -> None: ...
+    def _set_active_action(self, action_id: str | None) -> None: ...
+    def _refresh_shell_state(self) -> None: ...
+    def _write_output(self, text: str) -> None: ...
+    def _report_error(self, title: str, message: str) -> None: ...
+    def _replace_setup_list_value(
+        self,
+        field_key: str,
+        values: list[str],
+        *,
+        message: str,
+        reset_candidate_selection: bool = False,
+    ) -> None: ...
+
+
+def _prompt_setup_value(self: _SetupActionHost, field_key: str, *, label: str, is_list: bool = False) -> None:
     if self._active_request is not None:
         return
 
@@ -21,11 +59,8 @@ def _prompt_setup_value(self: Any, field_key: str, *, label: str, is_list: bool 
 
     def _apply_response(response: object) -> None:
         raw_value = str(response or "")
-        new_value: list[str] | str = (
-            [part.strip() for part in raw_value.splitlines() if part.strip()] if is_list else raw_value.strip()
-        )
         if is_list:
-            updated_values = list(cast(list[str], new_value))
+            updated_values = [part.strip() for part in raw_value.splitlines() if part.strip()]
             if _stringify_list_values(self._cfg.get(field_key)) == tuple(updated_values):
                 return
             invalid = [value for value in updated_values if not Path(value).expanduser().is_dir()]
@@ -34,7 +69,7 @@ def _prompt_setup_value(self: Any, field_key: str, *, label: str, is_list: bool 
                 return
             self._cfg[field_key] = updated_values
         else:
-            updated_value = cast(str, new_value)
+            updated_value = raw_value.strip()
             if self._cfg.get(field_key) == updated_value:
                 return
             if updated_value and not Path(updated_value).expanduser().is_dir():
@@ -53,7 +88,7 @@ def _prompt_setup_value(self: Any, field_key: str, *, label: str, is_list: bool 
     self.present_request(request, on_response_fn=_apply_response)
 
 
-def _remove_other_lib_dir(self: Any) -> None:
+def _remove_other_lib_dir(self: _SetupActionHost) -> None:
     if self._active_request is not None:
         return
     entries = _stringify_list_values(self._cfg.get("other_lib_dirs"))
@@ -91,7 +126,7 @@ def _remove_other_lib_dir(self: Any) -> None:
     self.present_request(request, on_response_fn=_apply_response)
 
 
-def _activate_view(self: Any, view_name: str) -> None:
+def _activate_view(self: _SetupActionHost, view_name: str) -> None:
     self._active_view = view_name
     self._refresh_view()
     self._set_active_action(None)

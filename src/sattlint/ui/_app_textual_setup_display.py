@@ -1,8 +1,17 @@
+# pyright: reportPrivateUsage=false, reportUnusedFunction=false
+# The UI modules share private helpers by design, and the setup mixin assigns
+# these module-level functions as class attributes rather than calling them.
+
+"""Label and status text for the Setup view and the session output header."""
+
 from __future__ import annotations
 
 import re
 import time
-from typing import Any, cast
+from collections.abc import Callable, Mapping, Sequence
+from typing import Protocol
+
+from ..config.types import ConfigDict
 
 try:
     from rich.text import Text as _RichText  # type: ignore[import-untyped]
@@ -20,6 +29,28 @@ _OUTPUT_TITLE_SPINNER_INTERVAL_SECONDS = 0.1
 _DEFAULT_SESSION_OUTPUT_RETENTION_LINES = 4000
 _SETUP_VALUE_STYLE = "bold #001ba3"
 _SETUP_DETAIL_STYLE = "#58787e"
+
+
+class _SetupDisplayHost(Protocol):
+    """The app state and seams the setup display helpers read."""
+
+    _cfg: ConfigDict
+    _setup_candidate_index: int
+    _summarize_targets_fn: Callable[[ConfigDict], object]
+    _busy: bool
+    _active_job_label: str | None
+    _active_job_action_id: str | None
+    _active_job_started_at: float | None
+    _dirty: bool
+    _session_output_dropped_line_count: int
+    _cancel_requested: bool
+
+    def _setup_candidates(self) -> tuple[_SetupTargetCandidate, ...]: ...
+    def _configured_target_names(self) -> tuple[str, ...]: ...
+    def _output_retention_lines(self) -> int: ...
+    def _project_loaded(self) -> bool: ...
+    def _setup_has_targets(self) -> bool: ...
+    def _ordered_selected_analyze_entry_ids(self) -> Sequence[str]: ...
 
 
 def _setup_value_text(primary: str, secondary: str | None = None) -> object:
@@ -67,11 +98,11 @@ def _setup_toggle_text(enabled: bool, *, enabled_detail: str, disabled_detail: s
     )
 
 
-def _setup_candidates(self: Any) -> tuple[_SetupTargetCandidate, ...]:
+def _setup_candidates(self: _SetupDisplayHost) -> tuple[_SetupTargetCandidate, ...]:
     return discover_setup_target_candidates(self._cfg)
 
 
-def _selected_setup_candidate(self: Any) -> _SetupTargetCandidate | None:
+def _selected_setup_candidate(self: _SetupDisplayHost) -> _SetupTargetCandidate | None:
     candidates = self._setup_candidates()
     if not candidates:
         self._setup_candidate_index = 0
@@ -80,18 +111,18 @@ def _selected_setup_candidate(self: Any) -> _SetupTargetCandidate | None:
     return candidates[self._setup_candidate_index]
 
 
-def _configured_target_names(self: Any) -> tuple[str, ...]:
+def _configured_target_names(self: _SetupDisplayHost) -> tuple[str, ...]:
     return _stringify_list_values(self._cfg.get("analyzed_programs_and_libraries", []))
 
 
-def _summary_text(self: Any) -> str:
+def _summary_text(self: _SetupDisplayHost) -> str:
     configured_targets = self._configured_target_names()
     if not configured_targets:
         return str(self._summarize_targets_fn(self._cfg))
     return "\n".join(configured_targets)
 
 
-def _status_text(self: Any) -> str:
+def _status_text(self: _SetupDisplayHost) -> str:
     parts: list[str] = []
     if not self._project_loaded():
         parts.append("No configuration open")
@@ -106,14 +137,14 @@ def _status_text(self: Any) -> str:
     return "   ·   ".join(parts)
 
 
-def _active_job_text(self: Any) -> str | None:
+def _active_job_text(self: _SetupDisplayHost) -> str | None:
     if not self._busy:
         return None
     label = (self._active_job_label or "").strip()
     return label or None
 
 
-def _active_job_elapsed_text(self: Any) -> str | None:
+def _active_job_elapsed_text(self: _SetupDisplayHost) -> str | None:
     started_at = getattr(self, "_active_job_started_at", None)
     if started_at is None:
         return None
@@ -125,24 +156,28 @@ def _active_job_elapsed_text(self: Any) -> str | None:
     return f"{minutes}:{seconds:02d}"
 
 
-def _output_retention_lines(self: Any) -> int:
-    output = self._cfg.get("output")
-    if isinstance(output, dict):
-        mapping = cast(dict[str, object], output)
-        value = mapping.get("retention_lines", _DEFAULT_SESSION_OUTPUT_RETENTION_LINES)
-        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-            return value
+def _retention_lines_from_table(table: Mapping[str, object] | None) -> int:
+    """Read the session output cap, defaulting for a missing or malformed table."""
+    if not isinstance(table, dict):
+        return _DEFAULT_SESSION_OUTPUT_RETENTION_LINES
+    value = table.get("retention_lines", _DEFAULT_SESSION_OUTPUT_RETENTION_LINES)
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
     return _DEFAULT_SESSION_OUTPUT_RETENTION_LINES
 
 
-def _output_retention_note(self: Any) -> str:
+def _output_retention_lines(self: _SetupDisplayHost) -> int:
+    return _retention_lines_from_table(self._cfg.get("output"))
+
+
+def _output_retention_note(self: _SetupDisplayHost) -> str:
     dropped_line_count = int(getattr(self, "_session_output_dropped_line_count", 0) or 0)
     if dropped_line_count <= 0:
         return ""
     return f" - retaining last {self._output_retention_lines()} lines"
 
 
-def _analyze_note_text(self: Any) -> str:
+def _analyze_note_text(self: _SetupDisplayHost) -> str:
     if self._busy and self._active_job_action_id == "action-analyze":
         if bool(getattr(self, "_cancel_requested", False)):
             return (

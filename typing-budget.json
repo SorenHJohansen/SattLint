@@ -1085,17 +1085,17 @@
     "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_setup_actions.py": {
-    "any": 3,
-    "cast": 2,
-    "object": 2,
-    "pyright": 0,
+    "any": 0,
+    "cast": 0,
+    "object": 3,
+    "pyright": 1,
     "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_setup_display.py": {
-    "any": 10,
-    "cast": 1,
-    "object": 7,
-    "pyright": 0,
+    "any": 0,
+    "cast": 0,
+    "object": 8,
+    "pyright": 1,
     "type_ignore": 1
   },
   "src/sattlint/ui/_app_textual_setup_targets.py": {
@@ -1106,11 +1106,11 @@
     "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_shared.py": {
-    "any": 32,
-    "cast": 2,
-    "object": 12,
+    "any": 21,
+    "cast": 0,
+    "object": 15,
     "pyright": 1,
-    "type_ignore": 21
+    "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_widgets.py": {
     "any": 26,

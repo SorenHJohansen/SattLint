@@ -467,7 +467,7 @@ def test_interaction_ledger_text_mentions_multi_digit_entry() -> None:
     request = app_textual_shared_module.InteractionRequest(
         kind="menu",
         title="Variable issues",
-        options=(SimpleNamespace(key="23", label="Datatype usage analysis", description=""),),
+        options=(app_textual_shared_module._MenuOption(key="23", label="Datatype usage analysis", description=""),),
     )
 
     ledger = app_textual.interaction_ledger_text(request, "2")

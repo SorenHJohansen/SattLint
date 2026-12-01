@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 
@@ -40,8 +39,8 @@ def test_textual_present_request_uses_inline_host_and_preserves_shell_chrome() -
             kind="menu",
             title="Analyze",
             options=(
-                SimpleNamespace(key="1", label="Run analysis", description=""),
-                SimpleNamespace(key="b", label="Back", description=""),
+                app_textual_shared_module._MenuOption(key="1", label="Run analysis", description=""),
+                app_textual_shared_module._MenuOption(key="b", label="Back", description=""),
             ),
         )
 

@@ -157,10 +157,7 @@ ignore = [
     "src/sattlint/ui/_app_textual_results.py",
     "src/sattlint/ui/_app_textual_settings.py",
     "src/sattlint/ui/_app_textual_setup.py",
-    "src/sattlint/ui/_app_textual_setup_actions.py",
-    "src/sattlint/ui/_app_textual_setup_display.py",
     "src/sattlint/ui/_app_textual_setup_targets.py",
-    "src/sattlint/ui/_app_textual_shared.py",
     "src/sattlint/ui/_app_textual_widgets.py",
 ]
 
