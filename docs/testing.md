@@ -58,7 +58,7 @@ Markers are strict: an unregistered marker is a configuration error.
 | `tests/cache/` | Cache keys, integrity, resilience, payload classes. |
 | `tests/change_review/` | Semantic diff, normalization, review generation. |
 | `tests/core/` | Semantic snapshot, symbol table, type graph, call signatures, syntax, profiling, origin matching. |
-| `tests/corpus/` | Corpus manifests, crash sweeps, production imports. |
+| `tests/corpus/` | Analyzer, workspace, and project corpus families, crash sweeps, production imports. |
 | `tests/graphics/` | Graphics companion paths, PictureDisplay assets and runtime. |
 | `tests/models/` | Issue model records. |
 | `tests/project/` | Project I/O, parser adapter, graph invariants, migration, string capacities, failure state. |
@@ -72,7 +72,13 @@ Cross-cutting guard suites:
 
 - `tests/test_dependency_guard.py` checks layering and parser import boundaries.
 - `tests/test_casefolding_guard.py` checks case-insensitive comparison rules.
-- `tests/test_corpus_analyzers.py` exercises analyzers over the corpus.
+- `tests/test_corpus_analyzers.py` exercises one analyzer over one corpus target.
+- `tests/corpus/test_workspace_corpus.py` runs every selectable analyzer over a
+  single-file workspace fixture and asserts exact counts.
+- `tests/corpus/test_project_corpus.py` loads a multi-unit `.slproj` through the
+  production pipeline and asserts exact counts per target.
+- `tests/analyzers/test_cross_unit_resolution.py` checks module-type selection
+  across library boundaries, including private and ambiguous names.
 
 ## Choosing the first check
 
@@ -91,6 +97,7 @@ Start with the owning suite:
 | Cache keys or cache integrity | `tests/cache/` |
 | Change Review | `tests/change_review/` |
 | Semantic snapshot or resolution | `tests/core/` |
+| Corpus analyzer or cross-unit resolution | `tests/corpus/` and `tests/analyzers/test_cross_unit_resolution.py` |
 | Run store | `tests/runs/` |
 
 Then widen to Ruff, Pyright, and the full suite.
@@ -112,7 +119,8 @@ Useful fixture groups:
   libraries;
 - `tests/fixtures/projects/` for `.slproj` variants such as standard and custom
   string capacities;
-- `tests/fixtures/corpus/` for corpus inputs and manifests;
+- `tests/fixtures/corpus/` for corpus inputs and manifests, including the
+  `project/` tree of multi-unit `.slproj` fixtures;
 - `tests/fixtures/analyzer_guardrails/` for analyzer invariant cases;
 - `tests/fixtures/parser_surface/` for parser API shape checks.
 
@@ -132,10 +140,10 @@ between test modules.
 
 ## Coverage
 
-CI enforces an aggregate line-and-branch coverage floor on the Linux gate that
-ratchets upward as coverage work lands; the suite currently covers 100% of
-lines and branches. The broader project target is 100 percent focused coverage
-for the touched slice. Coverage is necessary but not sufficient: a test that
+CI enforces 100% line and branch coverage on the Linux gate. There is no
+rounded floor: the gate fails on a single missed line or branch. Code that
+cannot run in the measured environment must be in the coverage exclusion
+register with a reason. Coverage is necessary but not sufficient: a test that
 executes a line without asserting behavior does not prove the contract.
 
 ## Fuzzing

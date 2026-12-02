@@ -10,6 +10,14 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Added
 
+- The analyzer corpus asserts exact finding counts for every family. A finding
+  that is not named in the manifest fails the case instead of widening what the
+  suite accepts.
+- A project corpus family loads multi-unit `.slproj` files through the
+  production pipeline and pins exact counts per target. It covers a library
+  that depends on another library that a program depends on, library targets
+  with reverse consumers, missing dependencies, private types, and two roots
+  that declare one name.
 - Shared analyzer findings carry a line and column when the analyzer knows
   the statement, so text output and `sattlint show` print a position. A
   module-level finding with no single site stays null.
@@ -25,6 +33,8 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Changed
 
+- Workspace corpus cases declare the full finding count and may name an explicit
+  set of unpinned findings. A case with no rule counts is no longer accepted.
 - Stored run records hold what the Results view renders plus the small fields
   the CLI reports: run identity, status, targets, analyzers, findings and their
   details, failure detail, selected analyzer keys, per-analyzer counts and
@@ -89,6 +99,10 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Fixed
 
+- Cross-unit module-type resolution keeps same-named definitions from different
+  units separate. A private type invoked outside its declaring unit is refused,
+  and two libraries that declare one name report ambiguity instead of silently
+  selecting one. Analysis report and resolution cache generations are bumped.
 - Tab and Shift+Tab move focus at the app level and inside an open interaction
   pane. The pane actions previously called focus methods that do not exist on a
   widget, so pressing them raised `AttributeError`.

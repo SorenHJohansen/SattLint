@@ -2,13 +2,14 @@
 
 The fixture is a small project: a program instances a module type declared in
 ``MiddleLib``, which itself holds an instance of a type declared in
-``InnerLib``. The ICF paths cross both libraries before they reach a variable,
-so a path can only resolve when the parser loaded the whole chain.
+``InnerLib``. Both units sit in one library root, and the ICF paths cross both
+of them before they reach a variable, so a path can only resolve when the
+parser loaded the whole chain.
 
 The tests cover three things the fixture exists for:
 
 - the analyzer asks for the ICF-referenced program only, and the parser's
-  dependency closure brings both libraries;
+  dependency closure brings both units;
 - an in-scope program is validated against its full path;
 - a program that is not an analysis target is never loaded, while the checks
   that do not need the AST still run.
@@ -91,7 +92,7 @@ def test_icf_fixture_loads_the_referenced_program_and_its_library_chain() -> Non
     report, requested, graph = _analyze_with_recording(_config(targets=_IN_SCOPE_TARGETS))
 
     # The analyzer names only the program the ICF lines reference. Both
-    # libraries are dependencies, not extra requested programs.
+    # units are dependencies, not extra requested programs.
     assert requested == ["IcfProgram"]
     assert graph is not None
     assert {"IcfProgram", "MiddleLib", "InnerLib"} <= set(graph.ast_by_name)
