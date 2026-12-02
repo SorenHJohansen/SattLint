@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from sattlint.parser_api import BasePicture, ParameterMapping, Variable
+from sattlint.parser_api import BasePicture, ParameterMapping, SLExpression, Variable
 from sattlint.resolution import AccessKind, decorate_segment
 from sattlint.resolution.common import varname_base
 from sattlint.resolution.scope import ScopeContext, find_nearest_declaration
@@ -226,7 +226,9 @@ class EffectFlowTracker:
         self._effect_flow_edges[source_key].add(target_key)
 
     @contextmanager
-    def conditional_effects(self, conditions: object, context: ScopeContext) -> Generator[None]:
+    def conditional_effects(
+        self, conditions: SLExpression | Sequence[SLExpression | None], context: ScopeContext
+    ) -> Generator[None]:
         if not self.enabled:
             yield
             return

@@ -17,11 +17,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
-from sattlint.parser_api import BoolOp, Compare, NotOp, VarRef
+from sattlint.parser_api import BoolOp, Compare, NotOp, SLExpression, VarRef
 
 type GuardOperator = Literal["==", "!=", "<", "<=", ">", ">="]
 type GuardValue = bool | int | float | str
-type GuardSymbolResolver = Callable[[object], tuple[str, ...] | None]
+type GuardSymbolResolver = Callable[[SLExpression], tuple[str, ...] | None]
 
 _OPERATOR_ALIASES: dict[str, GuardOperator] = {
     "=": "==",
@@ -66,7 +66,7 @@ class GuardConstraint:
 
 
 def extract_guard_constraints(
-    condition: object,
+    condition: SLExpression,
     resolve_symbol: GuardSymbolResolver,
     *,
     negated: bool = False,
@@ -145,7 +145,7 @@ def _compare_constraint(
     return GuardConstraint(symbol=symbol, operator=operator, value=value)
 
 
-def _guard_symbol(expr: object, resolve_symbol: GuardSymbolResolver) -> tuple[str, ...] | None:
+def _guard_symbol(expr: SLExpression, resolve_symbol: GuardSymbolResolver) -> tuple[str, ...] | None:
     # A state-qualified read observes the previous scan, so a guard on it says
     # nothing about the current value the branch would act on.
     if isinstance(expr, VarRef) and expr.state is not None:
@@ -153,7 +153,7 @@ def _guard_symbol(expr: object, resolve_symbol: GuardSymbolResolver) -> tuple[st
     return resolve_symbol(expr)
 
 
-def _literal_value(expr: object) -> GuardValue | None:
+def _literal_value(expr: SLExpression) -> GuardValue | None:
     # bool is an int subclass, so it has to be recognized before the numeric
     # literals to keep True and 1 distinguishable where that matters.
     if isinstance(expr, bool):

@@ -18,8 +18,9 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal, TypedDict
 from uuid import uuid4
 
-from ..cache.decoding import as_int, as_mapping, as_sequence, as_str, known_value
+from ..cache.decoding import as_int, as_json_array, as_json_object, as_str, known_value
 from ..models.severity import SEVERITIES, Severity
+from ..types import JsonObject, JsonValue
 
 BASELINE_SCHEMA_VERSION = 1
 BASELINE_FILENAME = ".sattlint-baseline.json"
@@ -64,21 +65,21 @@ def _is_absolute_path_text(value: str) -> bool:
     return PurePosixPath(value).is_absolute() or PureWindowsPath(value).is_absolute()
 
 
-def _required_text(payload: Mapping[str, object], key: str) -> str:
+def _required_text(payload: Mapping[str, JsonValue], key: str) -> str:
     value = payload.get(key)
     if not as_str(value):
         raise ValueError(f"{key!r} must be a string")
     return value
 
 
-def _non_empty_text(payload: Mapping[str, object], key: str) -> str:
+def _non_empty_text(payload: Mapping[str, JsonValue], key: str) -> str:
     value = _required_text(payload, key)
     if not value:
         raise ValueError(f"{key!r} must not be empty")
     return value
 
 
-def _optional_text(payload: Mapping[str, object], key: str) -> str | None:
+def _optional_text(payload: Mapping[str, JsonValue], key: str) -> str | None:
     value = payload.get(key)
     if value is None:
         return None
@@ -88,7 +89,7 @@ def _optional_text(payload: Mapping[str, object], key: str) -> str | None:
     return text or None
 
 
-def _optional_file(payload: Mapping[str, object]) -> str | None:
+def _optional_file(payload: Mapping[str, JsonValue]) -> str | None:
     value = payload.get("file")
     if value is None:
         return None
@@ -99,7 +100,7 @@ def _optional_file(payload: Mapping[str, object]) -> str | None:
     return value
 
 
-def _optional_positive_int(payload: Mapping[str, object], key: str) -> int | None:
+def _optional_positive_int(payload: Mapping[str, JsonValue], key: str) -> int | None:
     value = payload.get(key)
     if value is None:
         return None
@@ -108,16 +109,16 @@ def _optional_positive_int(payload: Mapping[str, object], key: str) -> int | Non
     return value
 
 
-def _severity_field(payload: Mapping[str, object]) -> Severity:
+def _severity_field(payload: Mapping[str, JsonValue]) -> Severity:
     value = payload.get("severity")
     if not as_str(value):
         raise ValueError("'severity' must be 'error', 'warning', or 'info'")
     return known_value(value, _SEVERITY_VALUES, error="'severity' must be 'error', 'warning', or 'info'")
 
 
-def _module_path_field(payload: Mapping[str, object]) -> list[str]:
+def _module_path_field(payload: Mapping[str, JsonValue]) -> list[str]:
     value = payload.get("module_path")
-    if not as_sequence(value):
+    if not as_json_array(value):
         raise ValueError("'module_path' must be a list of strings")
     segments: list[str] = []
     for segment in value:
@@ -157,7 +158,7 @@ class BaselineDocument(TypedDict):
     entries: Sequence[BaselineEntryPayload]
 
 
-def _decode_entry_payload(payload: Mapping[str, object]) -> BaselineEntryPayload:
+def _decode_entry_payload(payload: Mapping[str, JsonValue]) -> BaselineEntryPayload:
     """One accepted finding, validated once into its stored shape."""
     return BaselineEntryPayload(
         identity=_non_empty_text(payload, "identity"),
@@ -215,23 +216,23 @@ class BaselineEntry:
     def module(self) -> str:
         return ".".join(self.module_path)
 
-    def to_dict(self) -> BaselineEntryPayload:
-        return BaselineEntryPayload(
-            identity=self.identity,
-            analyzer=self.analyzer,
-            kind=self.kind,
-            severity=self.severity,
-            module_path=list(self.module_path),
-            file=self.file,
-            line=self.line,
-            message=self.message,
-            rule_id=self.rule_id,
-            symbol=self.symbol,
-            context=self.context,
-        )
+    def to_dict(self) -> JsonObject:
+        return {
+            "identity": self.identity,
+            "analyzer": self.analyzer,
+            "kind": self.kind,
+            "severity": self.severity,
+            "module_path": list(self.module_path),
+            "file": self.file,
+            "line": self.line,
+            "message": self.message,
+            "rule_id": self.rule_id,
+            "symbol": self.symbol,
+            "context": self.context,
+        }
 
     @classmethod
-    def from_dict(cls, payload: Mapping[str, object]) -> BaselineEntry:
+    def from_dict(cls, payload: Mapping[str, JsonValue]) -> BaselineEntry:
         return _entry(_decode_entry_payload(payload))
 
 
@@ -249,7 +250,7 @@ def _validate_entry(entry: BaselineEntry) -> None:
     # through a typed mapping to get an untyped view. Reading them directly
     # narrows each field back to its declared type and makes the checks below
     # unreachable as far as Pyright is concerned.
-    fields: Mapping[str, object] = {
+    fields: Mapping[str, JsonValue] = {
         "identity": entry.identity,
         "severity": entry.severity,
         "line": entry.line,
@@ -299,13 +300,13 @@ class Baseline:
         _reject_duplicate_identities(ordered)
         return cls(generated_by=generated_by, created=created, entries=ordered)
 
-    def to_dict(self) -> BaselineDocument:
-        return BaselineDocument(
-            schema_version=self.schema_version,
-            generated_by=self.generated_by,
-            created=self.created,
-            entries=[entry.to_dict() for entry in self.entries],
-        )
+    def to_dict(self) -> JsonObject:
+        return {
+            "schema_version": self.schema_version,
+            "generated_by": self.generated_by,
+            "created": self.created,
+            "entries": [entry.to_dict() for entry in self.entries],
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -528,9 +529,9 @@ def relative_source_file(file: str | None, project_root: Path) -> str | None:
     return relative.as_posix()
 
 
-def _decode_document(payload: object, *, path: Path) -> BaselineDocument:
+def _decode_document(payload: JsonValue, *, path: Path) -> BaselineDocument:
     """A baseline document, validated once into its stored shape."""
-    if not as_mapping(payload):
+    if not as_json_object(payload):
         raise BaselineInvalidError(f"Baseline {path} must contain a JSON object.")
 
     version = payload.get("schema_version")
@@ -540,12 +541,12 @@ def _decode_document(payload: object, *, path: Path) -> BaselineDocument:
             f"{BASELINE_SCHEMA_VERSION}. Remove or replace the file with a baseline written by this version."
         )
     raw_entries = payload.get("entries")
-    if not as_sequence(raw_entries):
+    if not as_json_array(raw_entries):
         raise BaselineInvalidError(f"Baseline {path}: 'entries' must be a list.")
 
     entries: list[BaselineEntryPayload] = []
     for index, item in enumerate(raw_entries):
-        if not as_mapping(item):
+        if not as_json_object(item):
             raise BaselineInvalidError(f"Baseline {path}: entry {index} must be an object.")
         try:
             entries.append(_decode_entry_payload(item))
@@ -596,14 +597,14 @@ def load_baseline(path: str | Path) -> Baseline:
     )
 
 
-def _document_text(document: Mapping[str, object], key: str, *, path: Path) -> str:
+def _document_text(document: Mapping[str, JsonValue], key: str, *, path: Path) -> str:
     value = document.get(key)
     if not as_str(value) or not value.strip():
         raise BaselineInvalidError(f"Baseline {path}: {key!r} must be a non-empty string.")
     return value
 
 
-def _atomic_write_json(path: Path, payload: BaselineDocument) -> None:
+def _atomic_write_json(path: Path, payload: JsonObject) -> None:
     """Write through a unique temp file in the same directory, then replace."""
     temp_path = path.with_name(f"{path.name}.{os.getpid()}.{uuid4().hex}.tmp")
     try:

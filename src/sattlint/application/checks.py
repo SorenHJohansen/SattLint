@@ -20,6 +20,7 @@ from .. import config as config_module
 from ..analyzers import registry as analysis_dispatch_module
 from ..analyzers.framework import AnalyzerSpec
 from ..cache import AnalysisReportCache, compute_analysis_report_cache_key, get_cache_dir_or_none
+from ..cache.decoding import as_object_mapping
 from ..config.types import ConfigDict
 from ..config.validation import target_exists
 from ..core import profiling as profiling_module
@@ -253,7 +254,7 @@ def _load_completeness_record(
     if report_cache is None:
         return None
     payload = report_cache.load(_completeness_cache_key(report_cache_key, project_key))
-    payload_map = cast(Mapping[str, object], payload) if isinstance(payload, Mapping) else None
+    payload_map = payload if as_object_mapping(payload) else None
     if payload_map is None:
         return None
     record = payload_map.get("report")

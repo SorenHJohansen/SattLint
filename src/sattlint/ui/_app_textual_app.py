@@ -91,7 +91,7 @@ class SattLintTextualAppImpl(
     _TextualProgressMixin,
     _TextualSettingsMixin,
     _TextualResultsMixin,
-    App[object],
+    App[None],
 ):
     """Owns the main Textual shell by composing the setup, actions, analyze, settings, and results mixins."""
 
@@ -121,8 +121,8 @@ class SattLintTextualAppImpl(
         self,
         *,
         cfg: ConfigDict,
-        summarize_targets_fn: Callable[[ConfigDict], object],
-        get_help_text_fn: Callable[[ConfigDict], object] | None = None,
+        summarize_targets_fn: Callable[[ConfigDict], str],
+        get_help_text_fn: Callable[[ConfigDict], str] | None = None,
         save_config_fn: Callable[[Path, ConfigDict], None],
         config_path: Path | None,
         quit_app_error: type[BaseException],
@@ -185,7 +185,7 @@ class SattLintTextualAppImpl(
         self._interaction_previous_focus: _FocusTarget | None = None
         self._error_modal_active = False
         self._pending_interactions: deque[_PendingInteraction] = deque()
-        self._pending_ui_tasks: set[asyncio.Task[object]] = set()
+        self._pending_ui_tasks: set[asyncio.Task[None]] = set()
         self._last_output_line: str | None = None
         self._session_output_lines: list[str] = []
         self._session_output_dropped_line_count = 0
@@ -448,8 +448,8 @@ SattLintTextualApp = SattLintTextualAppImpl
 def run_textual_shell(
     cfg: ConfigDict,
     *,
-    summarize_targets_fn: Callable[[ConfigDict], object],
-    get_help_text_fn: Callable[[ConfigDict], object] | None = None,
+    summarize_targets_fn: Callable[[ConfigDict], str],
+    get_help_text_fn: Callable[[ConfigDict], str] | None = None,
     save_config_fn: Callable[[Path, ConfigDict], None],
     config_path: Path | None,
     quit_app_error: type[BaseException],

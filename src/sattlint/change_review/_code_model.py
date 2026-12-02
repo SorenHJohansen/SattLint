@@ -50,7 +50,7 @@ from ..core.ast_tools import iter_variable_refs
 from ..core.origin import is_root_origin
 from ..models.project_graph import program_identity
 from ..utils.casefolding import identifier_key
-from ._ast_normalize import normalize_ast_value
+from ._ast_normalize import AstFragment, normalize_ast_value
 
 _StatementKey = tuple[str | int, ...]
 _DefinitionKey = tuple[str, ...]
@@ -84,7 +84,7 @@ class StatementModel:
 
     key: _StatementKey
     node_type: str
-    fingerprint: object
+    fingerprint: AstFragment
     span: SourceSpan | None
     source_file: str | None
     referenced_keys: tuple[_DefinitionKey, ...] = ()

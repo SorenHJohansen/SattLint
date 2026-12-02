@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol, cast
 
+from sattlint.parser_api import SLExpression
+
 from ...resolution.scope import ScopeContext
 from ._dataflow_common import ConditionFact, ScalarValue
 from ._dataflow_condition_expr import compare_left, compare_parts, is_compare
@@ -77,7 +79,7 @@ class _DataflowConditionFactsMixin(Protocol):
 
     def _self_compare_truth(
         self: DataflowAnalyzer,
-        condition: object,
+        condition: SLExpression | None,
         context: ScopeContext,
     ) -> bool | None:
         if is_compare(condition):

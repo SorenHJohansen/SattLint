@@ -13,7 +13,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from .. import cache as cache_module
-from ..cache.decoding import as_int, as_mapping, as_sequence, as_str
+from ..cache.decoding import as_int, as_json_array, as_json_object, as_mapping, as_str
+from ..types import JsonObject, JsonValue
 from .types import (
     RUN_RECORD_SCHEMA_VERSION,
     RunAnalyzerRecord,
@@ -531,7 +532,7 @@ def delete_run(run_id: str, *, runs_dir: Path | None = None) -> bool:
     return True
 
 
-def _lenient_text(payload: Mapping[str, object], key: str) -> str:
+def _lenient_text(payload: Mapping[str, JsonValue], key: str) -> str:
     """A text field from a record this build may not be able to parse."""
     value = payload.get(key)
     return value if as_str(value) else ""
@@ -558,7 +559,7 @@ def _read_summary_sidecar(runs_dir: Path, run_id: str) -> RunSummary | None:
             payload = json.load(handle)
     except (OSError, json.JSONDecodeError):
         return None
-    if not as_mapping(payload):
+    if not as_json_object(payload):
         return None
     version = payload.get("schema_version")
     if version is not None and version != RUN_RECORD_SCHEMA_VERSION:
@@ -598,7 +599,7 @@ def _atomic_write_json(path: Path, payload: object) -> None:
 
 
 def _write_summary(runs_dir: Path, summary: RunSummary) -> None:
-    payload: dict[str, object] = {"schema_version": RUN_RECORD_SCHEMA_VERSION, **summary.to_dict()}
+    payload: JsonObject = {"schema_version": RUN_RECORD_SCHEMA_VERSION, **summary.to_dict()}
     try:
         _atomic_write_json(_summary_path(runs_dir, summary.run_id), payload)
     except (OSError, TypeError, ValueError):
@@ -657,7 +658,7 @@ def _load_acknowledged_file(path: Path) -> frozenset[str]:
             payload = json.load(handle)
     except (OSError, json.JSONDecodeError):
         return frozenset()
-    if not as_sequence(payload):
+    if not as_json_array(payload):
         return frozenset()
     return frozenset(item for item in payload if as_str(item))
 
@@ -675,7 +676,7 @@ def _read_run_file(path: Path, run_id: str) -> RunRecord | SkippedRun | None:
             payload = json.load(handle)
     except (OSError, json.JSONDecodeError):
         return SkippedRun(run_id, "unreadable", "the file is not valid JSON")
-    if not as_mapping(payload):
+    if not as_json_object(payload):
         return SkippedRun(run_id, "unreadable", "the file is not a JSON object")
     version = payload.get("schema_version")
     if version not in _READABLE_SCHEMA_VERSIONS:
@@ -698,7 +699,7 @@ def _read_run_file(path: Path, run_id: str) -> RunRecord | SkippedRun | None:
         return SkippedRun(run_id, "unreadable", str(exc))
 
 
-def _nested_bucket_problems(payload: Mapping[str, object], *, path: str, depth: int = 0) -> list[str]:
+def _nested_bucket_problems(payload: Mapping[str, JsonValue], *, path: str, depth: int = 0) -> list[str]:
     """Describe a nested object bucket whose elements or shape were lost."""
     if depth > _MAX_BUCKET_DEPTH:
         return [f"field {path!r} is nested too deeply"]
@@ -708,22 +709,22 @@ def _nested_bucket_problems(payload: Mapping[str, object], *, path: str, depth: 
             continue
         label = f"{path}{key}"
         value = payload.get(key)
-        if not as_sequence(value):
+        if not as_json_array(value):
             problems.append(f"field {label!r} must be a list")
             continue
         for index, item in enumerate(value):
-            if not as_mapping(item):
+            if not as_json_object(item):
                 problems.append(f"field {label!r} must contain only objects")
                 break
             problems.extend(_nested_bucket_problems(item, path=f"{label}[{index}].", depth=depth + 1))
     for key in _RUN_MAPPING_FIELDS:
         value = payload.get(key)
-        if as_mapping(value):
+        if as_json_object(value):
             problems.extend(_nested_bucket_problems(value, path=f"{path}{key}.", depth=depth + 1))
     return problems
 
 
-def _missing_required_run_fields(payload: Mapping[str, object]) -> str:
+def _missing_required_run_fields(payload: Mapping[str, JsonValue]) -> str:
     """Describe the required fields a stored record does not carry.
 
     A record with no ``run_id``, ``started_at``, ``finished_at``, or
@@ -753,13 +754,13 @@ def _missing_required_run_fields(payload: Mapping[str, object]) -> str:
             continue
         value = payload.get(key)
         label = "required field" if key == "targets" else "field"
-        if not as_sequence(value):
+        if not as_json_array(value):
             problems.append(f"{label} {key!r} must be a list")
-        elif not all(as_mapping(item) for item in value):
+        elif not all(as_json_object(item) for item in value):
             problems.append(f"{label} {key!r} must contain only objects")
         else:
             for index, item in enumerate(value):
-                if as_mapping(item):  # pragma: no branch - the preceding check guarantees mappings
+                if as_json_object(item):  # pragma: no branch - the preceding check guarantees mappings
                     problems.extend(_nested_bucket_problems(item, path=f"{key}[{index}]."))
     return "; ".join(problems)
 

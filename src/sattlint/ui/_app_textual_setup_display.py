@@ -13,7 +13,7 @@ from typing import Protocol
 
 from rich.text import Text
 
-from ..config.types import ConfigDict
+from ..config.types import ConfigDict, ConfigPathValue
 from ._app_textual_shared import (
     _SetupTargetCandidate,
     _stringify_list_values,
@@ -32,7 +32,7 @@ class _SetupDisplayHost(Protocol):
 
     _cfg: ConfigDict
     _setup_candidate_index: int
-    _summarize_targets_fn: Callable[[ConfigDict], object]
+    _summarize_targets_fn: Callable[[ConfigDict], str]
     _busy: bool
     _active_job_label: str | None
     _active_job_action_id: str | None
@@ -68,7 +68,7 @@ def _setup_path_text(value: str, *, empty_label: str = "Not configured") -> Text
     return _setup_value_text(folder_name or stripped, stripped)
 
 
-def _setup_other_dirs_text(values: object) -> Text | str:
+def _setup_other_dirs_text(values: Sequence[ConfigPathValue]) -> Text | str:
     entries = _stringify_list_values(values)
     if not entries:
         return "No extra libraries"

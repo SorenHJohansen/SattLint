@@ -102,7 +102,7 @@ def _prepare() -> tuple[DataflowAnalyzer, ScopeContext, list[Variable]]:
     return analyzer, context, variables
 
 
-def _evaluate(condition: SLExpression, *, setup: Sequence[CodeItem] = ()) -> bool | None:
+def _evaluate(condition: SLExpression | None, *, setup: Sequence[CodeItem] = ()) -> bool | None:
     analyzer, context, variables = _prepare()
     state = analyzer.seed_state({}, ["Root"], variables)
     if setup:
@@ -283,6 +283,11 @@ def test_unary_minus_needs_a_numeric_operand() -> None:
 # ---------------------------------------------------------------------------
 # Ternary values
 # ---------------------------------------------------------------------------
+
+
+def test_a_missing_condition_has_no_value() -> None:
+    """A transition or equation without a condition evaluates to no value."""
+    assert _evaluate(None) is None
 
 
 def test_a_ternary_without_an_else_branch_uses_the_taken_branch_value() -> None:

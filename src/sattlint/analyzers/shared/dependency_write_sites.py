@@ -21,17 +21,20 @@ from dataclasses import dataclass
 
 from sattlint.parser_api import (
     Assignment,
+    CodeItem,
     FuncCall,
     FuncCallStmt,
     IfStmt,
     ModuleTypeDef,
     ParameterMapping,
     SFCAlternative,
+    SFCBodyItem,
     SFCParallel,
     SFCStep,
     SFCSubsequence,
     SFCTransition,
     SFCTransitionSub,
+    SLExpression,
     Variable,
     VarRef,
     walk,
@@ -132,7 +135,7 @@ def _typedef_context(moduletype: ModuleTypeDef) -> ScopeContext:
 
 
 def _walk_sequence_nodes(
-    nodes: Sequence[object],
+    nodes: Sequence[SFCBodyItem],
     context: ScopeContext,
     parameters: dict[int, str],
     sequence_key: tuple[str, ...],
@@ -167,7 +170,7 @@ def _walk_sequence_nodes(
 
 
 def _walk_statement(
-    statement: object,
+    statement: CodeItem,
     context: ScopeContext,
     parameters: dict[int, str],
     continuous_site: str | None,
@@ -295,7 +298,7 @@ def _record_call_writes(
 
 
 def _record_parameter_write(
-    ref: object,
+    ref: SLExpression,
     context: ScopeContext,
     parameters: dict[int, str],
     continuous_site: str | None,
@@ -326,7 +329,7 @@ def _record_parameter_write(
 
 
 def _parameter_key(
-    ref: object,
+    ref: SLExpression,
     context: ScopeContext,
     parameters: dict[int, str],
 ) -> str | None:
@@ -339,13 +342,13 @@ def _parameter_key(
 
 
 def _condition_guard_facts(
-    condition: object,
+    condition: SLExpression,
     context: ScopeContext,
     parameters: dict[int, str],
     *,
     negated: bool = False,
 ) -> frozenset[GuardConstraint]:
-    def resolve_symbol(expr: object) -> tuple[str, ...] | None:
+    def resolve_symbol(expr: SLExpression) -> tuple[str, ...] | None:
         if not isinstance(expr, VarRef):
             return None
         variable, field_path, _decl_path, _display = context.resolve_variable(expr.name)

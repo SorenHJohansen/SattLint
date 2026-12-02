@@ -53,64 +53,64 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-12-02-coverage-wave5",
-        "c9c4f1a5ba432cfde34630d800984d00e75dce3cefd88e4b24bb61ecce5c780f",
+        "2026-12-02-object-narrowing",
+        "354a31200b41683755d0aecf72b6765747ce414bc7cb8e6f98a581c8c807c3f9",
     ),
     "comment-code": (
-        "2026-12-02-coverage-wave5",
-        "1b0fd63b5f92ede8b43abbfe885e52d6bc1d4c2fa9ece0927b0a858ecff5ad9a",
+        "2026-12-02-object-narrowing",
+        "7a1b09ec6a6c90fa72adbfbeb9eda5722f9b72ce0ec2dd613417ca3c0aa0b1b7",
     ),
     "cyclomatic-complexity": (
-        "2026-12-02-coverage-wave5",
-        "43b483d76895f4806529db22dee7ab95c854dd8eed50c500ca61ccfc8c871101",
+        "2026-12-02-object-narrowing",
+        "a3b1242b4f6ed6753c93e530af2b9d0f4547c75716e54c481effb7d206433e8d",
     ),
     "dataflow": (
-        "2026-12-02-coverage-wave5",
-        "1280196889891372c5f6ea03ff64221616c5d26dc6b94077bb576bd86a353d7b",
+        "2026-12-02-object-narrowing",
+        "3bde6f3009f79531f71f54913642f4e8dafc892d10ec9d03d948ad9df104738d",
     ),
     "datatype-fields": (
-        "2026-12-02-coverage-wave5",
-        "289900575777832333d7fcde1888c8b00cadd319c3d97193b10277858cec4ace",
+        "2026-12-02-object-narrowing",
+        "aca4cc46ea2bd5ad355ac5b9d5e2ae50117986720dbd15096abda0c9a2aecd1e",
     ),
     "icf": (
-        "2026-12-02-coverage-wave5",
-        "eaeece40e1f1dcd3eaac7d6209538e6a870c303fc5597b9da285b1093e42ce83",
+        "2026-12-02-object-narrowing",
+        "45a0980c61adef535390e0f42c5e70ab144c8e3c24f69850af4fb4210dad433c",
     ),
     "library-contracts": (
-        "2026-12-02-coverage-wave5",
-        "7e284de63d0899c7d37b4f6f652df6f5325242d4be9189ddf4579a4cddfebe19",
+        "2026-12-02-object-narrowing",
+        "4aebf7f8143901e42cede369d4c301e2a5b7d2271035635757fefbc0a14b6883",
     ),
     "module-layout": (
-        "2026-12-02-coverage-wave5",
-        "e49159039690edbd63e582a3d95df847e4fa90d7de9705130fd39ca0a13aa4fe",
+        "2026-12-02-object-narrowing",
+        "b0171ee1050ee911c5e6d8cd6d96d0cf4eb854c6bbaa68be68642d4efc8a9523",
     ),
     "moduletype-usage": (
-        "2026-12-02-coverage-wave5",
-        "ea9673989bd11571ac11b797d2f4cfd7d5aa1b8e4ae4f43551ff200ef01a5835",
+        "2026-12-02-object-narrowing",
+        "6a1d47319d894cb6f5afd3b505e3306b14259df6265b1fb52285521118582871",
     ),
     "picture-display-paths": (
-        "2026-12-02-coverage-wave5",
-        "92505899aed59aefa78229eb5fe7d14e3fe9df7dbeab33cc567617f20f2e2fca",
+        "2026-12-02-object-narrowing",
+        "98bee06441c883cb0583f033adef9e28e3374152fa07b8a72b5203dd0f650b49",
     ),
     "same-cycle": (
-        "2026-12-02-coverage-wave5",
-        "313931d37bb77845ccc63dc168090f9e23ee7a742dffdc1243e900ca1447087b",
+        "2026-12-02-object-narrowing",
+        "1eb333f73eaa01c92cf42a7fd3f108e0279e75d9667b4de48de1905b5dd7719c",
     ),
     "sfc": (
-        "2026-12-02-coverage-wave5",
-        "4c88ce42237b8a7be883ab7a2a3e4e09a79199c1e2ccd1e941c88b66dd2412ec",
+        "2026-12-02-object-narrowing",
+        "990191cdbf7ed22fb4e105c177e4bbd56edc7648151bef6c632173f9ca02ff76",
     ),
     "string-capacity": (
-        "2026-12-02-coverage-wave5",
-        "8f57c78cb3b6668924dbcae2aa69bf02cf7a5d93fdc7902f64fdef3e5ef73f02",
+        "2026-12-02-object-narrowing",
+        "7a2a16e54aea45d81f3c6770625cf73eadc575c48c9fd2d75173cb3ebd5d7e4a",
     ),
     "string-style": (
-        "2026-12-02-coverage-wave5",
-        "8f57c78cb3b6668924dbcae2aa69bf02cf7a5d93fdc7902f64fdef3e5ef73f02",
+        "2026-12-02-object-narrowing",
+        "7a2a16e54aea45d81f3c6770625cf73eadc575c48c9fd2d75173cb3ebd5d7e4a",
     ),
     "variables": (
-        "2026-12-02-coverage-wave5",
-        "05876df097101f2adbfca8d21176725210d49fc1a904b563735cc853dce4ff3b",
+        "2026-12-02-object-narrowing",
+        "b0b0df3a44106af8c373775b038609a0f1df6ff27b872541da4a3a027281eae8",
     ),
 }
 

@@ -5,11 +5,13 @@ from dataclasses import dataclass
 from sattlint.parser_api import (
     Assignment,
     BasePicture,
+    CodeItem,
     FuncCall,
     FuncCallStmt,
     IfStmt,
     ModuleCode,
     ModuleTypeDef,
+    SLExpression,
     VarRef,
     walk,
 )
@@ -122,7 +124,7 @@ class DependencyUsageFactCollector(DependencyUsageScopeSupportMixin):
 
     def _append_statement_fact(
         self,
-        node: object,
+        node: CodeItem | SLExpression,
         context: ScopeContext,
         module_path: list[str],
         site: str,

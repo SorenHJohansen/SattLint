@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from sattlint.parser_api import (
     BasePicture,
     CodeItem,
@@ -259,7 +261,7 @@ class DataflowAnalyzer(
             return UNKNOWN
         return value
 
-    def _resolve_ref(self, expr: object, context: ScopeContext) -> ResolvedRef | None:
+    def _resolve_ref(self, expr: SLExpression | str, context: ScopeContext) -> ResolvedRef | None:
         if isinstance(expr, VarRef):
             full_name = expr.name
             raw_state_access = expr.state
@@ -373,7 +375,7 @@ class DataflowAnalyzer(
             return left / right
         return UNKNOWN
 
-    def _static_literal(self, value: object) -> ScalarValue | object:
+    def _static_literal(self, value: SLExpression | Mapping[str, str | None] | None) -> ScalarValue | object:
         if isinstance(value, IntLiteral):
             return int(value)
         if isinstance(value, FloatLiteral):
@@ -409,7 +411,7 @@ class DataflowAnalyzer(
     def _is_pending_state_key(self, key: tuple[str, ...]) -> bool:
         return key[: len(PENDING_PREFIX)] == PENDING_PREFIX
 
-    def _expr_text(self, expr: object) -> str:
+    def _expr_text(self, expr: SLExpression | None) -> str:
         return str(_format_expr(expr)).replace("\n", " ").strip()
 
     def _sequence_node_label(self, node: object) -> str:

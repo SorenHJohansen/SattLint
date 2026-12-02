@@ -18,8 +18,17 @@ from itertools import chain
 from typing import Literal, NotRequired, TypedDict
 
 from ..application.findings import AnalysisFinding, optional_text
-from ..cache.decoding import as_bool, as_int, as_mapping, as_number, as_sequence, as_str, known_value
+from ..cache.decoding import (
+    as_bool,
+    as_int,
+    as_json_array,
+    as_json_object,
+    as_number,
+    as_str,
+    known_value,
+)
 from ..core.timings import NamedTimings, PhaseTiming
+from ..types import JsonObject, JsonValue
 from .finding_identity import FindingIdentity, finding_identity_key
 
 RUN_RECORD_SCHEMA_VERSION = 2
@@ -41,19 +50,19 @@ _RUN_STATUS_VALUES: tuple[RunStatus, ...] = (RUN_STATUS_OK, RUN_STATUS_FAILED, R
 _RUN_FAILURE_KIND_VALUES: tuple[RunFailureKind, ...] = ("target", "analyzer", "preflight")
 
 
-def _status_field(payload: Mapping[str, object], key: str, *, default: RunStatus = RUN_STATUS_OK) -> RunStatus:
+def _status_field(payload: Mapping[str, JsonValue], key: str, *, default: RunStatus = RUN_STATUS_OK) -> RunStatus:
     """A run status, proven by membership in the known values."""
     value = _text_field(payload, key, default=default) or default
     return known_value(value, _RUN_STATUS_VALUES, error=f"run field {key!r} has an unsupported status {value!r}")
 
 
-def _failure_kind_field(payload: Mapping[str, object]) -> RunFailureKind:
+def _failure_kind_field(payload: Mapping[str, JsonValue]) -> RunFailureKind:
     """What a stored failure belongs to, proven by membership in the known kinds."""
     value = _text_field(payload, "kind", default="preflight") or "preflight"
     return known_value(value, _RUN_FAILURE_KIND_VALUES, error=f"run failure has an unsupported kind {value!r}")
 
 
-def _text_field(payload: Mapping[str, object], key: str, *, default: str = "") -> str:
+def _text_field(payload: Mapping[str, JsonValue], key: str, *, default: str = "") -> str:
     """A required text field; a corrupt value rejects the record."""
     value = payload.get(key)
     if value is None:
@@ -63,7 +72,7 @@ def _text_field(payload: Mapping[str, object], key: str, *, default: str = "") -
     return value
 
 
-def _bool_field(payload: Mapping[str, object], key: str, *, default: bool = False) -> bool:
+def _bool_field(payload: Mapping[str, JsonValue], key: str, *, default: bool = False) -> bool:
     value = payload.get(key)
     if value is None:
         return default
@@ -72,7 +81,7 @@ def _bool_field(payload: Mapping[str, object], key: str, *, default: bool = Fals
     return value
 
 
-def _int_field(payload: Mapping[str, object], key: str, *, default: int = 0) -> int:
+def _int_field(payload: Mapping[str, JsonValue], key: str, *, default: int = 0) -> int:
     value = payload.get(key)
     if value is None:
         return default
@@ -81,7 +90,7 @@ def _int_field(payload: Mapping[str, object], key: str, *, default: int = 0) -> 
     return value
 
 
-def _optional_int_field(payload: Mapping[str, object], key: str) -> int | None:
+def _optional_int_field(payload: Mapping[str, JsonValue], key: str) -> int | None:
     value = payload.get(key)
     if value is None:
         return None
@@ -90,7 +99,7 @@ def _optional_int_field(payload: Mapping[str, object], key: str) -> int | None:
     return value
 
 
-def _optional_float_field(payload: Mapping[str, object], key: str) -> float | None:
+def _optional_float_field(payload: Mapping[str, JsonValue], key: str) -> float | None:
     value = payload.get(key)
     if value is None:
         return None
@@ -99,11 +108,11 @@ def _optional_float_field(payload: Mapping[str, object], key: str) -> float | No
     return float(value)
 
 
-def _text_sequence(value: object) -> list[str]:
+def _text_sequence(value: JsonValue) -> list[str]:
     """The text values of a decoded list; a corrupt value rejects the record."""
     if value is None:
         return []
-    if not as_sequence(value):
+    if not as_json_array(value):
         raise ValueError("run field must be a list of strings")
     texts: list[str] = []
     for item in value:
@@ -113,19 +122,19 @@ def _text_sequence(value: object) -> list[str]:
     return texts
 
 
-def _mapping_field(value: object) -> Mapping[str, object] | None:
+def _mapping_field(value: JsonValue) -> Mapping[str, JsonValue] | None:
     """A decoded object field, or ``None`` when the value is not one."""
-    return value if as_mapping(value) else None
+    return value if as_json_object(value) else None
 
 
-def _mapping_sequence(value: object) -> list[Mapping[str, object]]:
+def _mapping_sequence(value: JsonValue) -> list[dict[str, JsonValue]]:
     """The objects of a decoded list, with every other value dropped."""
-    if not as_sequence(value):
+    if not as_json_array(value):
         return []
-    return [item for item in value if as_mapping(item)]
+    return [item for item in value if as_json_object(item)]
 
 
-def _phase_timings(values: Sequence[Mapping[str, object]]) -> tuple[PhaseTiming, ...]:
+def _phase_timings(values: Sequence[Mapping[str, JsonValue]]) -> tuple[PhaseTiming, ...]:
     """The readable phase timings of a decoded list; an unusable entry is skipped."""
     result: list[PhaseTiming] = []
     for item in values:
@@ -137,7 +146,7 @@ def _phase_timings(values: Sequence[Mapping[str, object]]) -> tuple[PhaseTiming,
     return tuple(result)
 
 
-def _timings_value(value: Mapping[str, object] | None) -> NamedTimings | None:
+def _timings_value(value: Mapping[str, JsonValue] | None) -> NamedTimings | None:
     """The millisecond values of a decoded timing object, or ``None`` when it has none."""
     if value is None:
         return None
@@ -164,10 +173,10 @@ class AnalyzerPayload(TypedDict):
     skip_reason: str | None
     issue_count: int | None
     duration_ms: float | None
-    findings: Sequence[Mapping[str, object]]
+    findings: Sequence[Mapping[str, JsonValue]]
     summary: NotRequired[str | None]
     report_kind: NotRequired[str | None]
-    phase_timings_ms: NotRequired[Sequence[Mapping[str, object]]]
+    phase_timings_ms: NotRequired[Sequence[Mapping[str, JsonValue]]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,27 +192,27 @@ class RunAnalyzerRecord:
     phase_timings_ms: tuple[PhaseTiming, ...] = ()
     skip_reason: str | None = None
 
-    def to_dict(self) -> AnalyzerPayload:
-        payload = AnalyzerPayload(
-            key=self.key,
-            name=self.name,
-            status=self.status,
-            skip_reason=self.skip_reason,
-            issue_count=self.issue_count,
-            duration_ms=self.duration_ms,
-            findings=[finding.to_dict() for finding in self.findings],
-            report_kind=self.report_kind,
-        )
+    def to_dict(self) -> JsonObject:
+        payload: JsonObject = {
+            "key": self.key,
+            "name": self.name,
+            "status": self.status,
+            "skip_reason": self.skip_reason,
+            "issue_count": self.issue_count,
+            "duration_ms": self.duration_ms,
+            "findings": [finding.to_dict() for finding in self.findings],
+            "report_kind": self.report_kind,
+        }
         if self.status == "failed" and self.summary:
             payload["summary"] = self.summary
         return payload
 
     @classmethod
-    def from_dict(cls, payload: Mapping[str, object]) -> RunAnalyzerRecord:
+    def from_dict(cls, payload: Mapping[str, JsonValue]) -> RunAnalyzerRecord:
         return _analyzer_record(_decode_analyzer_payload(payload))
 
 
-def _decode_analyzer_payload(payload: Mapping[str, object]) -> AnalyzerPayload:
+def _decode_analyzer_payload(payload: Mapping[str, JsonValue]) -> AnalyzerPayload:
     return AnalyzerPayload(
         key=_text_field(payload, "key"),
         name=_text_field(payload, "name"),
@@ -249,20 +258,20 @@ class RunModuleRecord:
     moduletype_name: str | None = None
     children: tuple[RunModuleRecord, ...] = ()
 
-    def to_dict(self) -> ModulePayload:
-        return ModulePayload(
-            name=self.name,
-            kind=self.kind,
-            moduletype_name=self.moduletype_name,
-            children=[child.to_dict() for child in self.children],
-        )
+    def to_dict(self) -> JsonObject:
+        return {
+            "name": self.name,
+            "kind": self.kind,
+            "moduletype_name": self.moduletype_name,
+            "children": [child.to_dict() for child in self.children],
+        }
 
     @classmethod
-    def from_dict(cls, payload: Mapping[str, object]) -> RunModuleRecord:
+    def from_dict(cls, payload: Mapping[str, JsonValue]) -> RunModuleRecord:
         return _module_record(_decode_module_payload(payload))
 
 
-def _decode_module_payload(payload: Mapping[str, object]) -> ModulePayload:
+def _decode_module_payload(payload: Mapping[str, JsonValue]) -> ModulePayload:
     return ModulePayload(
         name=_text_field(payload, "name"),
         kind=_text_field(payload, "kind"),
@@ -291,8 +300,8 @@ class TargetPayload(TypedDict):
     target_name: str
     is_library: bool
     analyzers: Sequence[AnalyzerPayload]
-    stage_timings_ms: NotRequired[Mapping[str, object] | None]
-    graphics_timings_ms: NotRequired[Mapping[str, object] | None]
+    stage_timings_ms: NotRequired[Mapping[str, JsonValue] | None]
+    graphics_timings_ms: NotRequired[Mapping[str, JsonValue] | None]
     module: NotRequired[ModulePayload | None]
     load_duration_ms: NotRequired[float | None]
 
@@ -307,19 +316,19 @@ class RunTargetRecord:
     module: RunModuleRecord | None = None
     load_duration_ms: float | None = None
 
-    def to_dict(self) -> TargetPayload:
-        return TargetPayload(
-            target_name=self.target_name,
-            is_library=self.is_library,
-            analyzers=[analyzer.to_dict() for analyzer in self.analyzers],
-        )
+    def to_dict(self) -> JsonObject:
+        return {
+            "target_name": self.target_name,
+            "is_library": self.is_library,
+            "analyzers": [analyzer.to_dict() for analyzer in self.analyzers],
+        }
 
     @classmethod
-    def from_dict(cls, payload: Mapping[str, object]) -> RunTargetRecord:
+    def from_dict(cls, payload: Mapping[str, JsonValue]) -> RunTargetRecord:
         return _target_record(_decode_target_payload(payload))
 
 
-def _decode_target_payload(payload: Mapping[str, object]) -> TargetPayload:
+def _decode_target_payload(payload: Mapping[str, JsonValue]) -> TargetPayload:
     raw_module = payload.get("module")
     return TargetPayload(
         target_name=_text_field(payload, "target_name"),
@@ -327,7 +336,7 @@ def _decode_target_payload(payload: Mapping[str, object]) -> TargetPayload:
         analyzers=[_decode_analyzer_payload(item) for item in _mapping_sequence(payload.get("analyzers"))],
         stage_timings_ms=_mapping_field(payload.get("stage_timings_ms")),
         graphics_timings_ms=_mapping_field(payload.get("graphics_timings_ms")),
-        module=_decode_module_payload(raw_module) if as_mapping(raw_module) else None,
+        module=_decode_module_payload(raw_module) if as_json_object(raw_module) else None,
         # Records written before target load timing was recorded have no value.
         load_duration_ms=_optional_float_field(payload, "load_duration_ms"),
     )
@@ -370,23 +379,23 @@ class RunFailure:
     line: int | None = None
     column: int | None = None
 
-    def to_dict(self) -> FailurePayload:
-        return FailurePayload(
-            kind=self.kind,
-            message=self.message,
-            target=self.target,
-            analyzer=self.analyzer,
-            path=self.path,
-            line=self.line,
-            column=self.column,
-        )
+    def to_dict(self) -> JsonObject:
+        return {
+            "kind": self.kind,
+            "message": self.message,
+            "target": self.target,
+            "analyzer": self.analyzer,
+            "path": self.path,
+            "line": self.line,
+            "column": self.column,
+        }
 
     @classmethod
-    def from_dict(cls, payload: Mapping[str, object]) -> RunFailure:
+    def from_dict(cls, payload: Mapping[str, JsonValue]) -> RunFailure:
         return _failure_record(_decode_failure_payload(payload))
 
 
-def _decode_failure_payload(payload: Mapping[str, object]) -> FailurePayload:
+def _decode_failure_payload(payload: Mapping[str, JsonValue]) -> FailurePayload:
     return FailurePayload(
         kind=_failure_kind_field(payload),
         message=_text_field(payload, "message"),
@@ -524,13 +533,12 @@ class RunRecord:
             return RUN_STATUS_FAILED
         return RUN_STATUS_OK
 
-    def to_dict(self) -> dict[str, object]:
+    def to_dict(self) -> JsonObject:
         # A stored record carries the run identity and status, the targets and
         # findings the Results view renders, the failure detail that explains an
         # incomplete run, and the small counts the CLI reports. Session output
-        # text, module trees, and per-stage timings stay in the live run. The
-        # nested values are typed payloads; RecordPayload names the same keys
-        # for a reader.
+        # text, module trees, and per-stage timings stay in the live run. Each
+        # nested record serializes through its own ``to_dict``.
         return {
             "schema_version": RUN_RECORD_SCHEMA_VERSION,
             "run_id": self.run_id,
@@ -551,7 +559,7 @@ class RunRecord:
         }
 
     @classmethod
-    def from_v1(cls, payload: Mapping[str, object]) -> RunRecord:
+    def from_v1(cls, payload: Mapping[str, JsonValue]) -> RunRecord:
         """Read a schema-1 record.
 
         Schema 1 predates the project-level analyzer bucket and every later
@@ -563,11 +571,11 @@ class RunRecord:
         return cls.from_dict(payload)
 
     @classmethod
-    def from_dict(cls, payload: Mapping[str, object]) -> RunRecord:
+    def from_dict(cls, payload: Mapping[str, JsonValue]) -> RunRecord:
         return _record(_decode_record_payload(payload))
 
 
-def _decode_record_payload(payload: Mapping[str, object]) -> RecordPayload:
+def _decode_record_payload(payload: Mapping[str, JsonValue]) -> RecordPayload:
     return RecordPayload(
         run_id=_text_field(payload, "run_id"),
         started_at=_text_field(payload, "started_at"),
@@ -694,31 +702,31 @@ class RunSummary:
             finding_count=record.finding_count,
         )
 
-    def to_dict(self) -> SummaryPayload:
-        return SummaryPayload(
-            run_id=self.run_id,
-            started_at=self.started_at,
-            finished_at=self.finished_at,
-            project_tag=self.project_tag,
-            target_count=self.target_count,
-            analyzer_count=self.analyzer_count,
-            finding_count=self.finding_count,
-            occurrences=self.issue_count,
+    def to_dict(self) -> JsonObject:
+        return {
+            "run_id": self.run_id,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
+            "project_tag": self.project_tag,
+            "target_count": self.target_count,
+            "analyzer_count": self.analyzer_count,
+            "finding_count": self.finding_count,
+            "occurrences": self.issue_count,
             # Kept as an alias for one release; new readers use "occurrences".
-            issue_count=self.issue_count,
-            cancelled=self.cancelled,
-            project_path=self.project_path,
-            status=self.status,
-            failure_count=self.failure_count,
-            truncated=self.truncated,
-        )
+            "issue_count": self.issue_count,
+            "cancelled": self.cancelled,
+            "project_path": self.project_path,
+            "status": self.status,
+            "failure_count": self.failure_count,
+            "truncated": self.truncated,
+        }
 
     @classmethod
-    def from_dict(cls, payload: Mapping[str, object]) -> RunSummary:
+    def from_dict(cls, payload: Mapping[str, JsonValue]) -> RunSummary:
         return _summary(_decode_summary_payload(payload))
 
 
-def _decode_summary_payload(payload: Mapping[str, object]) -> SummaryPayload:
+def _decode_summary_payload(payload: Mapping[str, JsonValue]) -> SummaryPayload:
     occurrences = _int_field(payload, "occurrences") if "occurrences" in payload else _int_field(payload, "issue_count")
     return SummaryPayload(
         run_id=_text_field(payload, "run_id"),

@@ -393,7 +393,7 @@ def test_guard_signature_covers_every_expression_shape(expr: object, expected: o
     ],
 )
 def test_leading_transition_skips_comments_and_stops_at_the_first_node(
-    branch: list[object],
+    branch: list[SFCBodyItem],
     expected_name: str | None,
 ) -> None:
     transition = _leading_transition(branch)

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from ..__version__ import __version__
 from ..application.findings import kind_human_label
+from ..types import JsonObject, JsonValue
 from ._findings import FlatFinding
 
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
@@ -41,11 +42,11 @@ def _artifact_uri(path: str, project_root: Path | None) -> str:
     return artifact.as_posix()
 
 
-def _region(finding: FlatFinding) -> dict[str, object] | None:
+def _region(finding: FlatFinding) -> JsonObject | None:
     line = finding.finding.line
     if line is None or line < 1:
         return None
-    region: dict[str, object] = {"startLine": line}
+    region: JsonObject = {"startLine": line}
     column = finding.finding.column
     if column is not None and column > 0:
         region["startColumn"] = column
@@ -55,11 +56,11 @@ def _region(finding: FlatFinding) -> dict[str, object] | None:
     return region
 
 
-def _location(finding: FlatFinding, project_root: Path | None) -> list[dict[str, object]] | None:
+def _location(finding: FlatFinding, project_root: Path | None) -> list[JsonValue] | None:
     file = finding.finding.file
     if not file:
         return None
-    physical_location: dict[str, object] = {
+    physical_location: JsonObject = {
         "artifactLocation": {"uri": _artifact_uri(file, project_root)},
     }
     region = _region(finding)
@@ -73,10 +74,10 @@ def build_sarif(
     *,
     run_id: str | None = None,
     project_root: Path | None = None,
-) -> dict[str, object]:
+) -> JsonObject:
     """Build a SARIF 2.1.0 document for the selected findings."""
-    rules: dict[str, dict[str, object]] = {}
-    results: list[dict[str, object]] = []
+    rules: dict[str, JsonObject] = {}
+    results: list[JsonValue] = []
     for finding in findings:
         rule_id = _rule_id(finding)
         level = _LEVEL_BY_SEVERITY.get(finding.severity, "warning")
@@ -93,7 +94,7 @@ def build_sarif(
                 },
             },
         )
-        result: dict[str, object] = {
+        result: JsonObject = {
             "ruleId": rule_id,
             "level": level,
             "message": {"text": finding.finding.message or kind_human_label(finding.finding.kind)},
@@ -111,13 +112,13 @@ def build_sarif(
             result["locations"] = locations
         results.append(result)
 
-    driver: dict[str, object] = {
+    driver: JsonObject = {
         "name": "SattLint",
         "version": __version__,
         "informationUri": "https://github.com/SorenHJohansen/SattLint",
         "rules": [rules[rule_id] for rule_id in sorted(rules)],
     }
-    run: dict[str, object] = {
+    run: JsonObject = {
         "tool": {"driver": driver},
         "results": results,
     }

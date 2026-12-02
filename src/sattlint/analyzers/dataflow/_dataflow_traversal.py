@@ -472,10 +472,10 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin, Protocol):
         return self._invalidate_symbols(state, external_keys)
 
     def _active_write_roots(
-        self: DataflowAnalyzer, statements: SequenceABC[object], context: ScopeContext
+        self: DataflowAnalyzer, statements: SequenceABC[CodeItem], context: ScopeContext
     ) -> set[tuple[str, ...]]:
         roots: set[tuple[str, ...]] = set()
-        pending: list[object] = list(statements)
+        pending: list[CodeItem] = list(statements)
         while pending:
             statement = pending.pop()
             if isinstance(statement, IfStmt):

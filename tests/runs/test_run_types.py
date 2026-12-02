@@ -17,6 +17,7 @@ from sattlint.runs import (
     RunSummary,
     RunTargetRecord,
 )
+from sattlint.types import JsonValue
 
 
 def _record() -> RunRecord:
@@ -28,11 +29,11 @@ def _record() -> RunRecord:
     )
 
 
-def _record_payload() -> dict[str, object]:
+def _record_payload() -> dict[str, JsonValue]:
     return dict(_record().to_dict())
 
 
-def _summary_payload() -> dict[str, object]:
+def _summary_payload() -> dict[str, JsonValue]:
     return dict(
         RunSummary(
             run_id="run-1",
@@ -57,7 +58,7 @@ def _summary_payload() -> dict[str, object]:
         ("selected_analyzers", ["variables", 5], "run field must be a list of strings"),
     ],
 )
-def test_a_corrupt_record_field_rejects_the_record(field: str, value: object, message: str) -> None:
+def test_a_corrupt_record_field_rejects_the_record(field: str, value: JsonValue, message: str) -> None:
     payload = _record_payload()
     payload[field] = value
 
@@ -163,7 +164,7 @@ def test_module_records_round_trip_their_children() -> None:
 
 
 def test_a_target_record_reads_a_legacy_module_tree() -> None:
-    payload: dict[str, object] = {
+    payload: dict[str, JsonValue] = {
         "target_name": "Demo",
         "is_library": True,
         "analyzers": [],

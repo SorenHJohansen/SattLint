@@ -7,7 +7,7 @@ from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from time import perf_counter
-from typing import Protocol, TypeIs, cast, runtime_checkable
+from typing import Protocol, cast, runtime_checkable
 
 from sattlint.parser_api import BasePicture
 
@@ -23,6 +23,7 @@ from ..analyzers.shared.instance_paths import (
     scoped_analysis_basepicture,
 )
 from ..cache import AnalysisReportCache, CacheManifest
+from ..cache.decoding import as_object_mapping, as_sequence
 from ..config.types import ConfigDict
 from ..core import profiling as profiling_module
 from ..core.debug import debug_enabled
@@ -401,7 +402,7 @@ class _PresentedReportCache:
     ) -> bool:
         for attribute in ("issues", "hits"):
             records = getattr(report, attribute, None)
-            if not _is_object_sequence(records) or not isinstance(records, list):
+            if not as_sequence(records) or not isinstance(records, list):
                 continue
             setattr(
                 report,
@@ -628,11 +629,11 @@ def _report_needs_instance_path_rewrite(report: object) -> bool:
     """Whether a cached report names a definition path a load would rewrite."""
     for attribute in ("issues", "hits"):
         records = getattr(report, attribute, None)
-        if not _is_object_sequence(records) or not isinstance(records, list):
+        if not as_sequence(records) or not isinstance(records, list):
             continue
         for record in records:
             module_path = getattr(record, "module_path", None)
-            if not _is_object_sequence(module_path):
+            if not as_sequence(module_path):
                 continue
             if any(isinstance(segment, str) and is_typedef_segment(segment) for segment in module_path):
                 return True
@@ -657,20 +658,10 @@ def _probe_module_tree(
     unchanged, so a returned tree describes the bytes this run would parse.
     """
     payload = report_cache.load(presentation_key)
-    payload_map = payload if _is_object_mapping(payload) else None
+    payload_map = payload if as_object_mapping(payload) else None
     if payload_map is None or "report" not in payload_map:
         return None
     return _load_target_presentation(payload_map)
-
-
-def _is_object_mapping(value: object) -> TypeIs[Mapping[object, object]]:
-    """Whether a value is a mapping, with ``object`` keys and values."""
-    return isinstance(value, Mapping)
-
-
-def _is_object_sequence(value: object) -> TypeIs[list[object] | tuple[object, ...]]:
-    """Whether a value is a list or tuple, with ``object`` elements."""
-    return isinstance(value, list | tuple)
 
 
 @runtime_checkable
@@ -738,7 +729,7 @@ def _probe_target(
     for spec, cache_key in cache_keys:
         started_at = perf_counter()
         loaded_payload = report_cache.load(cache_key)
-        payload_map = loaded_payload if _is_object_mapping(loaded_payload) else None
+        payload_map = loaded_payload if as_object_mapping(loaded_payload) else None
         if payload_map is None or "report" not in payload_map:
             return None
 

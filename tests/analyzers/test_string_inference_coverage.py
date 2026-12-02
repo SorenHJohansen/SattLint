@@ -383,7 +383,9 @@ def test_literal_mappings_bind_an_integer_before_a_later_string_binding() -> Non
 
 
 @pytest.mark.parametrize("container", [list, tuple], ids=["list", "tuple"])
-def test_a_nested_statement_list_runs_its_statements(container: type[list[object]] | type[tuple[object, ...]]) -> None:
+def test_a_nested_statement_list_runs_its_statements(
+    container: type[list[CodeItem]] | type[tuple[CodeItem, ...]],
+) -> None:
     bp = _base_picture(variables=[Variable(name="Tag", datatype=ScalarDatatype.STRING, init_value="start")])
     engine = _engine(bp)
     slot = resolve_string_slot(engine._root_context.scope, "Tag")

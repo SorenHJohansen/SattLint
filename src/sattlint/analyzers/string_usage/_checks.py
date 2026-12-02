@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from sattlint.parser_api import Assignment, FuncCallStmt, ScalarDatatype
+from sattlint.parser_api import Assignment, CodeItem, FuncCallStmt, ScalarDatatype, SLExpression
 
 from ...config.string_capacities import StringCapacities
 from ...models.finding_span import FindingSpan, span_from_parser
@@ -76,7 +76,7 @@ def collect_declarations(
     return declarations
 
 
-def iter_statement_sites(context: StringModuleContext) -> Iterator[tuple[object, str]]:
+def iter_statement_sites(context: StringModuleContext) -> Iterator[tuple[CodeItem | SLExpression, str]]:
     """Yield every statement with a human-readable location."""
     code = module_code(context.node)
     if code is None:

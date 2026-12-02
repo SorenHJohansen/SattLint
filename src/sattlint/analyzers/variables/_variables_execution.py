@@ -11,6 +11,8 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol, cast
 
 from sattlint.parser_api import (
+    BasePicture,
+    DataType,
     FrameModule,
     ModuleCode,
     ModuleDef,
@@ -37,6 +39,7 @@ from ...reporting.variables_report import (
 from ...resolution.scope import ScopeContext
 from ...utils.casefolding import identifier_key
 from ..reset_contamination import detect_implicit_latching, detect_reset_contamination
+from ..shared._walk_utils import NestedModule
 from ..shared.variable_utils import mapping_target_name
 from ._usage_tracker import UsageTracker
 from ._variable_traversal_support import _IGNORED_GRAPHICS_TAIL_BASENAMES
@@ -391,7 +394,7 @@ def _run_post_traversal_analyses(self: VariablesAnalyzer) -> None:
         )
 
 
-def _declared_datatype_names(node: object) -> set[str]:
+def _declared_datatype_names(node: BasePicture | DataType | ModuleTypeDef) -> set[str]:
     names: set[str] = set()
     for variable in [
         *cast(list[Variable], getattr(node, "moduleparameters", None) or []),
@@ -403,10 +406,10 @@ def _declared_datatype_names(node: object) -> set[str]:
     return names
 
 
-def _instantiated_moduletype_names(node: object) -> set[str]:
+def _instantiated_moduletype_names(node: BasePicture | ModuleTypeDef) -> set[str]:
     return {
         identifier_key(child.moduletype_name)
-        for child in cast(list[object], getattr(node, "submodules", None) or [])
+        for child in cast(list[NestedModule], getattr(node, "submodules", None) or [])
         if isinstance(child, ModuleTypeInstance)
     }
 
@@ -418,7 +421,7 @@ def _has_sequences(self: VariablesAnalyzer, node: object, seen: set[str] | None 
     if getattr(code, "sequences", None):
         return True
     index = cast(dict[str, tuple[ModuleTypeDef, ...]], getattr(self, "typedef_index", None) or {})
-    for child in cast(list[object], getattr(node, "submodules", None) or []):
+    for child in cast(list[NestedModule], getattr(node, "submodules", None) or []):
         if isinstance(child, ModuleTypeInstance):
             key = identifier_key(child.moduletype_name)
             if key in visited:
@@ -444,7 +447,7 @@ def _consumer_moduletype_names(self: VariablesAnalyzer) -> set[str] | None:
     or another consumer it instantiates. ``None`` means the view declares
     nothing to reach, so the sweep keeps its exhaustive behaviour.
     """
-    datatype_defs = cast(list[object], getattr(self.bp, "datatype_defs", None) or [])
+    datatype_defs = cast(list[DataType], getattr(self.bp, "datatype_defs", None) or [])
     moduletype_defs = self.bp.moduletype_defs or []
     root_datatypes = {
         identifier_key(str(getattr(datatype, "name", "")))

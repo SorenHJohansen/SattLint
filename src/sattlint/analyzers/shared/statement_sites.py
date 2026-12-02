@@ -15,6 +15,7 @@ from sattlint.parser_api import (
     CodeItem,
     ModuleCode,
     SFCAlternative,
+    SFCBodyItem,
     SFCParallel,
     SFCStep,
     SFCSubsequence,
@@ -73,7 +74,7 @@ def iter_statement_sites(modulecode: ModuleCode) -> Iterator[StatementSite]:
         yield from _sequence_sites(sequence.code or [], sequence.name or "")
 
 
-def _sequence_sites(nodes: Sequence[object], sequence_name: str) -> Iterator[StatementSite]:
+def _sequence_sites(nodes: Sequence[SFCBodyItem], sequence_name: str) -> Iterator[StatementSite]:
     for node in nodes:
         if isinstance(node, SFCStep):
             for phase, statements in (

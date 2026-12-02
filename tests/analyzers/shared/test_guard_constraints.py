@@ -14,7 +14,7 @@ from sattlint.analyzers.shared.guard_constraints import (
 from sattlint.utils.casefolding import identifier_key
 
 
-def _resolve(expr: object) -> tuple[str, ...] | None:
+def _resolve(expr: SLExpression) -> tuple[str, ...] | None:
     if isinstance(expr, VarRef) and expr.state is None:
         return tuple(identifier_key(segment) for segment in expr.name.split("."))
     return None
@@ -24,7 +24,7 @@ def _key(name: str) -> str:
     return identifier_key(name)
 
 
-def _facts(condition: object, *, negated: bool = False) -> frozenset[GuardConstraint]:
+def _facts(condition: SLExpression, *, negated: bool = False) -> frozenset[GuardConstraint]:
     return extract_guard_constraints(condition, _resolve, negated=negated)
 
 
@@ -119,7 +119,7 @@ def test_a_negated_conjunction_contributes_nothing() -> None:
         1,
     ],
 )
-def test_an_unsupported_condition_contributes_nothing(condition: object) -> None:
+def test_an_unsupported_condition_contributes_nothing(condition: SLExpression) -> None:
     assert _facts(condition) == frozenset()
 
 

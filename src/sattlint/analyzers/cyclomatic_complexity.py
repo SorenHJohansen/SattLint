@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from typing import cast
+from collections.abc import Sequence
 
 from sattlint.parser_api import (
     Assignment,
     BasePicture,
     BinOp,
     BoolOp,
+    CodeItem,
     Compare,
     FrameModule,
     FuncCall,
@@ -17,11 +18,13 @@ from sattlint.parser_api import (
     ModuleTypeInstance,
     NotOp,
     SFCAlternative,
+    SFCBodyItem,
     SFCParallel,
     SFCStep,
     SFCSubsequence,
     SFCTransitionSub,
     SingleModule,
+    SLExpression,
     TernaryOp,
     UnaryOp,
     VarRef,
@@ -52,6 +55,8 @@ __all__ = [
     "CyclomaticComplexityAnalyzer",
     "analyze_cyclomatic_complexity",
 ]
+
+type ComplexityNode = CodeItem | SLExpression | list[ComplexityNode] | tuple[ComplexityNode, ...] | None
 
 
 class CyclomaticComplexityAnalyzer:
@@ -167,7 +172,7 @@ class CyclomaticComplexityAnalyzer:
         complexity = 1
         for equation in modulecode.equationblocks or []:
             equation_name = getattr(equation, "name", "") or "<unnamed>"
-            equation_complexity = 1 + self._count_statement_list(cast(list[object], equation.code or []))
+            equation_complexity = 1 + self._count_statement_list(equation.code or [])
             self._record_equation_block_complexity_issue(
                 module_path=module_path,
                 equation_name=equation_name,
@@ -180,7 +185,7 @@ class CyclomaticComplexityAnalyzer:
                 self._record_step_complexity_issues(
                     module_path=module_path,
                     sequence_name=sequence.name or "",
-                    nodes=cast(list[object], sequence.code or []),
+                    nodes=sequence.code or [],
                 ),
             )
         return complexity
@@ -218,7 +223,7 @@ class CyclomaticComplexityAnalyzer:
         *,
         module_path: list[str],
         sequence_name: str,
-        nodes: list[object],
+        nodes: Sequence[SFCBodyItem],
     ) -> int:
         """Report over-threshold steps and return the worst step complexity in the nodes."""
         max_step_complexity = 0
@@ -256,7 +261,7 @@ class CyclomaticComplexityAnalyzer:
                         self._record_step_complexity_issues(
                             module_path=module_path,
                             sequence_name=sequence_name,
-                            nodes=cast(list[object], branch),
+                            nodes=branch,
                         ),
                     )
                 continue
@@ -266,15 +271,15 @@ class CyclomaticComplexityAnalyzer:
                     self._record_step_complexity_issues(
                         module_path=module_path,
                         sequence_name=sequence_name,
-                        nodes=cast(list[object], node.body or []),
+                        nodes=node.body or [],
                     ),
                 )
         return max_step_complexity
 
-    def _count_statement_list(self, statements: list[object]) -> int:
+    def _count_statement_list(self, statements: Sequence[CodeItem]) -> int:
         return sum(self._count_node(statement) for statement in statements)
 
-    def _count_node(self, node: object) -> int:
+    def _count_node(self, node: ComplexityNode) -> int:
         if node is None:
             return 0
         if isinstance(node, IfStmt):
@@ -308,8 +313,8 @@ class CyclomaticComplexityAnalyzer:
             return self._count_node(node.operand)
         if isinstance(node, VarRef):
             return 0
-        if isinstance(node, (list, tuple)):
-            return sum(self._count_node(item) for item in cast(list[object] | tuple[object, ...], node))
+        if isinstance(node, list | tuple):
+            return sum(self._count_node(item) for item in node)
         return 0
 
 

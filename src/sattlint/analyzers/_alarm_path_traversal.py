@@ -6,15 +6,18 @@ from dataclasses import dataclass, field
 
 from sattlint.parser_api import (
     Assignment,
+    CodeItem,
     FuncCallStmt,
     IfStmt,
     ModuleCode,
     Sequence,
     SFCAlternative,
+    SFCBodyItem,
     SFCParallel,
     SFCStep,
     SFCSubsequence,
     SFCTransitionSub,
+    SLExpression,
     Variable,
 )
 
@@ -57,8 +60,8 @@ def collect_boolean_literal_writes(
     return writes
 
 
-def iter_modulecode_statements(modulecode: ModuleCode) -> list[object]:
-    statements: list[object] = []
+def iter_modulecode_statements(modulecode: ModuleCode) -> list[CodeItem]:
+    statements: list[CodeItem] = []
     for equation in modulecode.equationblocks or []:
         statements.extend(equation.code or [])
     for sequence in modulecode.sequences or []:
@@ -66,24 +69,24 @@ def iter_modulecode_statements(modulecode: ModuleCode) -> list[object]:
     return statements
 
 
-def iter_sequence_statements(sequence: Sequence) -> list[object]:
-    statements: list[object] = []
+def iter_sequence_statements(sequence: Sequence) -> list[CodeItem]:
+    statements: list[CodeItem] = []
     for node in sequence.code or []:
         statements.extend(iter_sequence_node_statements(node))
     return statements
 
 
-def iter_sequence_node_statements(node: object) -> list[object]:
+def iter_sequence_node_statements(node: SFCBodyItem) -> list[CodeItem]:
     if isinstance(node, SFCStep):
         return [*(node.code.enter or []), *(node.code.active or []), *(node.code.exit or [])]
     if isinstance(node, SFCAlternative | SFCParallel):
-        branch_statements: list[object] = []
+        branch_statements: list[CodeItem] = []
         for branch in node.branches or []:
             for child in branch:
                 branch_statements.extend(iter_sequence_node_statements(child))
         return branch_statements
     if isinstance(node, SFCSubsequence | SFCTransitionSub):
-        nested_statements: list[object] = []
+        nested_statements: list[CodeItem] = []
         for child in node.body or []:
             nested_statements.extend(iter_sequence_node_statements(child))
         return nested_statements
@@ -91,7 +94,7 @@ def iter_sequence_node_statements(node: object) -> list[object]:
 
 
 def collect_boolean_writes(
-    obj: object,
+    obj: CodeItem | SLExpression | None,
     env: dict[str, Variable],
     writes: dict[str, AlarmBooleanWriteSummary],
     *,
@@ -123,8 +126,8 @@ def collect_boolean_writes(
 
 
 def record_boolean_write(
-    target: object,
-    expr: object,
+    target: SLExpression,
+    expr: SLExpression,
     env: dict[str, Variable],
     writes: dict[str, AlarmBooleanWriteSummary],
     *,
@@ -160,7 +163,7 @@ def looks_like_alarm_reference(
     return _ALARM_TOKEN in identifier_key(target_ref)
 
 
-def as_bool_literal(expr: object) -> bool | None:
+def as_bool_literal(expr: SLExpression) -> bool | None:
     if isinstance(expr, bool):
         return expr
     return None

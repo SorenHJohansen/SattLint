@@ -52,7 +52,7 @@ def _collect_stmt_block_paths(
 
 
 def _collect_paths_from_items(
-    items: Sequence[object],
+    items: Sequence[CodeItem | SLExpression],
     env: dict[str, Variable],
     reset_ref_cf: str,
     reset_old_vars_cf: set[str],
@@ -75,7 +75,7 @@ def _collect_paths_from_items(
 
 
 def _collect_if_stmt_paths(
-    branches: Sequence[tuple[object, Sequence[CodeItem]]],
+    branches: Sequence[tuple[SLExpression, Sequence[CodeItem]]],
     else_block: Sequence[CodeItem] | None,
     env: dict[str, Variable],
     reset_ref_cf: str,

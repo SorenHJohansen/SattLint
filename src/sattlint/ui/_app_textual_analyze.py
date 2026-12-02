@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, overload
+from typing import TYPE_CHECKING, Protocol, Self, overload
 from weakref import WeakKeyDictionary
 
 from textual.containers import Vertical
@@ -34,6 +34,9 @@ from ._app_textual_shared import (
     _QueryHost,
     _stringify_value,
 )
+
+if TYPE_CHECKING:
+    from textual.widget import Widget
 
 _AnalyzerSelectionList = SelectionList[str]
 _SELECTION_LIST_TYPE: type[SelectionList[str]] = SelectionList
@@ -57,7 +60,7 @@ class _AnalyzerSpecLike(Protocol):
 class _SessionOutputWidget(Protocol):
     """The session log surface the focused-analyzer help text is written to."""
 
-    def write(self, content: object, *, scroll_end: bool | None = None) -> object: ...
+    def write(self, content: object, *, scroll_end: bool | None = None) -> Self: ...
     def append_plain_text(self, text: str) -> None: ...
 
 
@@ -106,12 +109,12 @@ class _AnalyzeHost(_QueryHost, Protocol):
     @overload
     def query_one[WidgetT](self, selector: str, expect_type: type[WidgetT]) -> WidgetT: ...
 
-    def call_after_refresh(self, callback: Callable[..., object], *args: object) -> None: ...
-    def set_focus(self, widget: object | None = None) -> None: ...
+    def call_after_refresh(self, callback: Callable[..., None], *args: object) -> None: ...
+    def set_focus(self, widget: Widget | None = None) -> None: ...
 
     def _write_output(self, text: str) -> None: ...
     def _emit_output_from_thread(self, text: str) -> None: ...
-    def _call_on_ui(self, callback: Callable[..., object], *args: object, **kwargs: object) -> None: ...
+    def _call_on_ui[ReturnT](self, callback: Callable[..., ReturnT], *args: object, **kwargs: object) -> None: ...
     def _clear_session_output(self) -> None: ...
     def _refresh_view(self) -> None: ...
     def _refresh_shell_state(self) -> None: ...
@@ -124,7 +127,7 @@ class _AnalyzeHost(_QueryHost, Protocol):
     def _start_action(
         self,
         label: str,
-        action_fn: Callable[..., object],
+        action_fn: Callable[..., None],
         *,
         action_id: str,
         marks_dirty: bool = False,

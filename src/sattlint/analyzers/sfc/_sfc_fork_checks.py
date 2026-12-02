@@ -349,7 +349,7 @@ def _host_label(host: SFCStep | SFCTransition, host_type: SfcHostType) -> str:
 
 
 def _dedupe(findings: list[SfcForkFinding]) -> list[SfcForkFinding]:
-    unique: dict[tuple[object, ...], SfcForkFinding] = {}
+    unique: dict[tuple[str | tuple[str, ...] | int | None, ...], SfcForkFinding] = {}
     for finding in findings:
         key = (
             finding.kind,

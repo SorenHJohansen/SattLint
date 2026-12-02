@@ -14,6 +14,7 @@ from typing import TypeIs
 
 import tomli_w
 
+from ..cache.decoding import as_object_dict, as_sequence
 from ..config.string_capacities import (
     STANDARD_STRING_CAPACITIES,
     StringCapacities,
@@ -203,18 +204,8 @@ def _missing_capacities_error(path: Path) -> ValueError:
     )
 
 
-def _is_object_mapping(value: object) -> TypeIs[dict[object, object]]:
-    """Whether a value is a dict, with ``object`` keys and values."""
-    return isinstance(value, dict)
-
-
-def _is_object_sequence(value: object) -> TypeIs[list[object] | tuple[object, ...]]:
-    """Whether a value is a list or tuple, with ``object`` elements."""
-    return isinstance(value, list | tuple)
-
-
 def _is_str_list(value: object) -> TypeIs[list[str]]:
-    return _is_object_sequence(value) and isinstance(value, list) and all(isinstance(item, str) for item in value)
+    return as_sequence(value) and isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
 def _string_list(key: str, value: object, path: Path) -> list[str]:
@@ -253,15 +244,15 @@ def _json_value(key: str, value: object, path: Path) -> JsonValue:
     """Decode a TOML value, rejecting what a project document cannot hold."""
     if value is None or isinstance(value, bool | int | float | str):
         return value
-    if _is_object_sequence(value):
+    if as_sequence(value):
         return [_json_value(key, item, path) for item in value]
-    if _is_object_mapping(value):
+    if as_object_dict(value):
         return {str(item_key): _json_value(str(item_key), item, path) for item_key, item in value.items()}
     raise _type_error(key, "a JSON value", path)
 
 
 def _json_object(value: object, path: Path) -> JsonObject:
-    if not _is_object_mapping(value):
+    if not as_object_dict(value):
         raise _type_error("analysis", "a table", path)
     return {str(key): _json_value(str(key), item, path) for key, item in value.items()}
 
@@ -420,9 +411,9 @@ def _normalize(value: object) -> object:
     """Convert Path objects to strings and recursive containers."""
     if isinstance(value, Path):
         return str(value)
-    if _is_object_sequence(value):
+    if as_sequence(value):
         return [_normalize(item) for item in value]
-    if _is_object_mapping(value):
+    if as_object_dict(value):
         return {str(key): _normalize(item) for key, item in value.items()}
     return value
 

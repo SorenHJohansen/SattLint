@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from collections.abc import Sequence as SequenceABC
-from typing import cast
 
 from sattlint.parser_api import (
     BasePicture,
@@ -13,7 +12,7 @@ from sattlint.parser_api import (
     SingleModule,
 )
 
-from ._walk_utils import iter_nested_modules
+from ._walk_utils import NestedModule, iter_nested_modules
 from .target_origin import TargetOriginFilter
 
 
@@ -38,12 +37,10 @@ def iter_modulecodes(
 
 
 def _iter_nested_modulecodes(
-    modules: SequenceABC[object] | None,
+    modules: SequenceABC[NestedModule] | None,
     module_path: list[str],
 ) -> Iterator[tuple[list[str], ModuleCode | None]]:
-    for module, child_path in iter_nested_modules(
-        cast(SequenceABC[SingleModule | FrameModule], modules), parent_path=module_path
-    ):
+    for module, child_path in iter_nested_modules(modules, parent_path=module_path):
         if isinstance(module, SingleModule):
             yield child_path, module.modulecode
         elif isinstance(module, FrameModule):

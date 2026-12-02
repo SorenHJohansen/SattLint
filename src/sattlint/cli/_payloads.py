@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
 from ..analyzers.registry import AnalyzerMetadataDict
+from ..types import JsonObject
 
 if TYPE_CHECKING:
     from ..application.findings import Severity
@@ -100,7 +101,7 @@ class FindingPayload(TypedDict):
     column: int | None
     end_line: int | None
     occurrence_count: int
-    data: dict[str, object]
+    data: JsonObject
 
 
 class RunPayload(TypedDict):

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from typing import TYPE_CHECKING, Protocol, cast
 
-from sattlint.parser_api import Variable, VarRef, walk
+from sattlint.parser_api import CodeComment, SLExpression, Variable, VarRef, walk
 
 from ...resolution.scope import ScopeContext
 from ._dataflow_common import (
@@ -52,7 +52,7 @@ class _DataflowStatePure(Protocol):
 class _DataflowStateSurface(_DataflowStatePure, Protocol):
     def _collect_stateful_refs(
         self: DataflowAnalyzer,
-        expr: object,
+        expr: SLExpression | CodeComment | None,
         context: ScopeContext,
     ) -> list[ResolvedRef]:
         collected: list[ResolvedRef] = []

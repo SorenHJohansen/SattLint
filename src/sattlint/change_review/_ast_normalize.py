@@ -15,7 +15,12 @@ from __future__ import annotations
 
 from dataclasses import Field, fields, is_dataclass
 from enum import Enum
-from typing import TypeIs
+
+from ..cache.decoding import as_object_dict, as_object_set, as_sequence
+
+#: One span-normalized node of a fingerprint: a primitive leaf, ``None`` for a
+#: field a shape could not resolve, or a nested tuple.
+type AstFragment = str | int | float | bool | tuple[AstFragment, ...] | None
 
 #: Fields the parser does not mark as layout, but Change Review treats as
 #: presentation-only. Comment streams are the product policy; ``span`` and
@@ -31,26 +36,11 @@ _SATTLINT_IGNORED_FIELDS = frozenset(
 )
 
 
-def _is_object_sequence(value: object) -> TypeIs[list[object] | tuple[object, ...]]:
-    """Whether a value is a list or tuple, with ``object`` elements."""
-    return isinstance(value, list | tuple)
-
-
-def _is_object_set(value: object) -> TypeIs[set[object] | frozenset[object]]:
-    """Whether a value is a set, with ``object`` elements."""
-    return isinstance(value, (set, frozenset))
-
-
-def _is_object_mapping(value: object) -> TypeIs[dict[object, object]]:
-    """Whether a value is a dict, with ``object`` keys and values."""
-    return isinstance(value, dict)
-
-
 def _field_is_ignored(field: Field[object]) -> bool:
     return bool(field.metadata.get("layout")) or field.name in _SATTLINT_IGNORED_FIELDS
 
 
-def normalize_ast_value(value: object) -> object:
+def normalize_ast_value(value: object) -> AstFragment:
     """Return a canonical, hashable fingerprint with spans/layout stripped."""
     if value is None:
         # Tagged so every normalized value is a tuple: dict keys and values are
@@ -66,16 +56,16 @@ def normalize_ast_value(value: object) -> object:
     if isinstance(value, (bool, int, float, str)):
         return ("prim", type(value).__name__, value)
 
-    if _is_object_sequence(value):
+    if as_sequence(value):
         tag = "tuple" if isinstance(value, tuple) else "list"
         return (tag, tuple(normalize_ast_value(item) for item in value))
 
-    if _is_object_set(value):
+    if as_object_set(value):
         # Set iteration order is arbitrary, so sort the normalized members.
         normalized_set = tuple(normalize_ast_value(item) for item in value)
         return ("set", tuple(sorted(normalized_set, key=repr)))
 
-    if _is_object_mapping(value):
+    if as_object_dict(value):
         normalized_items = tuple(
             sorted((normalize_ast_value(key), normalize_ast_value(item)) for key, item in value.items())
         )
@@ -94,29 +84,29 @@ def normalize_ast_value(value: object) -> object:
     return ("other", type(value).__name__, repr(value))
 
 
-def _field_pairs(fields_value: object) -> list[tuple[object, object]]:
+def _field_pairs(fields_value: AstFragment) -> list[tuple[AstFragment, AstFragment]]:
     """The two-element entries of a normalized field list, ignoring malformed ones."""
-    if not _is_object_sequence(fields_value):
+    if not as_sequence(fields_value):
         return []
-    pairs: list[tuple[object, object]] = []
+    pairs: list[tuple[AstFragment, AstFragment]] = []
     for entry in fields_value:
-        if _is_object_sequence(entry) and len(entry) == 2:
+        if as_sequence(entry) and len(entry) == 2:
             pairs.append((entry[0], entry[1]))
     return pairs
 
 
-def _field_value(fields_value: object, name: str) -> object | None:
+def _field_value(fields_value: AstFragment, name: str) -> AstFragment:
     for field_name, value in _field_pairs(fields_value):
         if field_name == name:
             return value
     return None
 
 
-def _primitive_shape(value: object) -> object:
+def _primitive_shape(value: AstFragment) -> AstFragment:
     return ("value", type(value).__name__)
 
 
-def statement_shape(fingerprint: object) -> object:
+def statement_shape(fingerprint: AstFragment) -> AstFragment:
     """Coarse structural shape of a statement fingerprint.
 
     Leaf expression values are collapsed to their type so that two statements
@@ -124,7 +114,7 @@ def statement_shape(fingerprint: object) -> object:
     shape. Equal shapes classify a change as expression-level; differing shapes
     classify it as a statement-level change.
     """
-    if not _is_object_sequence(fingerprint) or not isinstance(fingerprint, tuple):
+    if not isinstance(fingerprint, tuple):
         return _primitive_shape(fingerprint)
     if not fingerprint:
         return ("value", "tuple")
@@ -151,7 +141,7 @@ def statement_shape(fingerprint: object) -> object:
             )
         if node_kind == "FuncCall":
             raw_args = _field_value(field_items, "args")
-            args = raw_args if _is_object_sequence(raw_args) else ()
+            args = raw_args if as_sequence(raw_args) else ()
             return ("call", _field_value(field_items, "name"), len(args))
         if node_kind in {"BoolOp", "NotOp", "Compare", "BinOp", "UnaryOp", "TernaryOp"}:
             return ("expr", node_kind, statement_shape(_field_value(field_items, "op")))
@@ -159,7 +149,7 @@ def statement_shape(fingerprint: object) -> object:
 
     if kind in {"tuple", "list"} and len(fingerprint) == 2:
         raw_items = fingerprint[1]
-        items = raw_items if _is_object_sequence(raw_items) else ()
+        items = raw_items if as_sequence(raw_items) else ()
         return (kind, tuple(statement_shape(value) for value in items))
 
     if kind == "dict" and len(fingerprint) == 2:

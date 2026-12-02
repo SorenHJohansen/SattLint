@@ -28,6 +28,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+#: The value a modal hands back: a menu key or prompt text, a confirmation, or
+#: ``None`` when the request ended without a choice.
+type _InteractionResponse = str | bool | None
+
 APP_SHELL_BINDINGS: list[tuple[str, str, str]] = [
     ("ctrl+1", "show_analyze", "Analyze"),
     ("ctrl+2", "show_results", "Results"),
@@ -76,7 +80,7 @@ class _CompatStatic(Static):
         )
 
     @property
-    def renderable(self) -> object:
+    def renderable(self) -> VisualType:
         return self.content
 
 
@@ -115,12 +119,14 @@ def _query_required(widget_owner: _QueryHost, selector: str) -> Widget: ...
 
 
 @overload
-def _query_required[WidgetT](widget_owner: _QueryHost, selector: str, expected_type: type[WidgetT]) -> WidgetT: ...
+def _query_required[WidgetT: Widget](
+    widget_owner: _QueryHost, selector: str, expected_type: type[WidgetT]
+) -> WidgetT: ...
 
 
-def _query_required[WidgetT](
+def _query_required[WidgetT: Widget](
     widget_owner: _QueryHost, selector: str, expected_type: type[WidgetT] | None = None
-) -> object:
+) -> Widget:
     if expected_type is None:
         return widget_owner.query_exactly_one(selector)
     return widget_owner.query_exactly_one(selector, expected_type)
@@ -202,18 +208,18 @@ class InteractionRequest:
     default: str | None = None
     intro: str | None = None
     note: str | None = None
-    response: object | None = None
+    response: _InteractionResponse = None
     cancelled: bool = False
-    result_future: Future[object | None] = field(default_factory=Future[object | None], repr=False)
+    result_future: Future[_InteractionResponse] = field(default_factory=Future[_InteractionResponse], repr=False)
 
 
 class TextualInteractionBridge:
     """Adapts the shared CLI interaction protocol onto the Textual request/response UI."""
 
-    def __init__(self, *, submit_request_fn: Callable[[InteractionRequest], object]) -> None:
+    def __init__(self, *, submit_request_fn: Callable[[InteractionRequest], None]) -> None:
         self._submit_request_fn = submit_request_fn
 
-    def _request(self, request: InteractionRequest) -> object:
+    def _request(self, request: InteractionRequest) -> _InteractionResponse:
         try:
             self._submit_request_fn(request)
         except BaseException as exc:
@@ -222,7 +228,7 @@ class TextualInteractionBridge:
             raise
         return request.result_future.result()
 
-    async def _request_async(self, request: InteractionRequest) -> object:
+    async def _request_async(self, request: InteractionRequest) -> _InteractionResponse:
         try:
             self._submit_request_fn(request)
         except BaseException as exc:
@@ -303,7 +309,7 @@ class TextualInteractionBridge:
 
 
 class _TextualOutput(io.TextIOBase):
-    def __init__(self, *, emit_text_fn: Callable[[str], object]) -> None:
+    def __init__(self, *, emit_text_fn: Callable[[str], None]) -> None:
         self._emit_text_fn = emit_text_fn
 
     def write(self, text: str) -> int:

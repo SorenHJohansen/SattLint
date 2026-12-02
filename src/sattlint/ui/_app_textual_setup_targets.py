@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from pathlib import Path
-from typing import Protocol, TypeVar
+from typing import TYPE_CHECKING, Protocol, TypeVar
 
 from rich.text import Text
 from textual.css.query import NoMatches, WrongType
@@ -39,6 +39,9 @@ from ._app_textual_widgets import _FileBrowserScreen, _HelpScreen
 
 _QueryResult = TypeVar("_QueryResult")
 
+if TYPE_CHECKING:
+    from textual.screen import Screen
+
 
 class _SetupTargetsHost(Protocol):
     """The app state and seams the Setup target helpers act on."""
@@ -50,7 +53,7 @@ class _SetupTargetsHost(Protocol):
     _selected_configured_target: str | None
     _results_run_summaries: Sequence[RunSummary]
     _results_tree_run_id: str | None
-    _get_help_text_fn: Callable[[ConfigDict], object] | None
+    _get_help_text_fn: Callable[[ConfigDict], str] | None
 
     def _configured_target_names(self) -> tuple[str, ...]: ...
     def _setup_candidates(self) -> tuple[_SetupTargetCandidate, ...]: ...
@@ -86,7 +89,9 @@ class _SetupTargetsHost(Protocol):
     def _request_results_run_selection(self, run_id: str) -> None: ...
     def _setup_has_targets(self) -> bool: ...
     def query_one(self, selector: str, expect_type: type[_QueryResult]) -> _QueryResult: ...
-    def push_screen(self, screen: object, callback: Callable[[object], None] | None = None) -> None: ...
+    def push_screen[ScreenResultT](
+        self, screen: Screen[ScreenResultT], callback: Callable[[ScreenResultT | None], None] | None = None
+    ) -> None: ...
 
 
 def _is_target_configured(self: _SetupTargetsHost, target_name: str) -> bool:
@@ -374,7 +379,7 @@ def _open_raw_file_browser(self: _SetupTargetsHost) -> None:
     mode = normalize_code_mode(str(self._cfg.get("mode", "official")).strip().casefold()) or CodeMode.OFFICIAL
     suffixes = (*code_ext_candidates(mode), *deps_ext_candidates(mode))
 
-    def _on_browser_result(result: object) -> None:
+    def _on_browser_result(result: Path | str | None) -> None:
         if isinstance(result, Path):
             self._add_target_from_path(result)
 
@@ -400,7 +405,7 @@ def _open_dir_picker(self: _SetupTargetsHost, field_key: str, *, label: str, is_
     if not start_paths:
         start_paths = [Path.home()]
 
-    def _on_dir_result(result: object) -> None:
+    def _on_dir_result(result: Path | str | None) -> None:
         if isinstance(result, Path):
             self._apply_setup_dir_choice(field_key, result, label=label, is_list=is_list)
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol, cast
 
-from sattlint.parser_api import BinOp, FloatLiteral, FuncCall, IntLiteral, SLExpression
+from sattlint.parser_api import BinOp, CodeComment, FloatLiteral, FuncCall, IntLiteral, SLExpression
 
 from ...resolution.scope import ScopeContext
 from ._dataflow_common import (
@@ -28,9 +28,7 @@ from ._dataflow_condition_expr import (
     is_ternary,
     is_unary_op,
     is_var_ref,
-    not_op_operand,
     ternary_parts,
-    unary_op_operand,
     unary_op_operator,
 )
 from ._dataflow_condition_facts import _DataflowConditionFactsMixin
@@ -101,11 +99,11 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
 
     def _logical_shortcut_truth(
         self: DataflowAnalyzer,
-        condition: object,
+        condition: SLExpression | None,
         context: ScopeContext,
     ) -> bool | None:
         if is_not_op(condition):
-            truth = self._logical_shortcut_truth(not_op_operand(condition), context)
+            truth = self._logical_shortcut_truth(condition.operand, context)
             return None if truth is None else not truth
 
         if is_bool_op(condition):
@@ -123,7 +121,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
 
     def _condition_fact(
         self: DataflowAnalyzer,
-        expr: object,
+        expr: SLExpression | None,
         context: ScopeContext,
     ) -> ConditionFact | None:
         if is_var_ref(expr):
@@ -133,7 +131,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
             return ("bool", resolved.key, True)
 
         if is_not_op(expr):
-            inner = self._condition_fact(not_op_operand(expr), context)
+            inner = self._condition_fact(expr.operand, context)
             return self._negate_condition_fact(inner)
 
         if is_compare(expr):
@@ -209,11 +207,14 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
 
     def _evaluate_expression(  # noqa: PLR0915
         self: DataflowAnalyzer,
-        expr: object,
+        expr: SLExpression | CodeComment | None,
         context: ScopeContext,
         module_path: list[str],
         state: StateMap,
     ) -> ScalarValue | object:
+        if isinstance(expr, CodeComment):
+            return UNKNOWN
+
         if isinstance(expr, IntLiteral):
             return int(expr)
         if isinstance(expr, FloatLiteral):
@@ -249,7 +250,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
             return UNKNOWN
 
         if is_not_op(expr):
-            value = self._evaluate_expression(not_op_operand(expr), context, module_path, state)
+            value = self._evaluate_expression(expr.operand, context, module_path, state)
             return (not value) if isinstance(value, bool) else UNKNOWN
 
         if is_compare(expr):
@@ -291,7 +292,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
             return scalar_value
 
         if is_unary_op(expr):
-            inner = self._evaluate_expression(unary_op_operand(expr), context, module_path, state)
+            inner = self._evaluate_expression(expr.operand, context, module_path, state)
             operator = unary_op_operator(expr)
             if not isinstance(inner, int | float) or isinstance(inner, bool):
                 return UNKNOWN
@@ -334,7 +335,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
 
     def _assume(
         self: DataflowAnalyzer,
-        condition: object,
+        condition: SLExpression,
         truth: bool,
         state: StateMap,
         context: ScopeContext,
@@ -349,7 +350,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
             return next_state
 
         if is_not_op(condition):
-            return self._assume(not_op_operand(condition), not truth, next_state, context, module_path)
+            return self._assume(condition.operand, not truth, next_state, context, module_path)
 
         if is_bool_op(condition):
             operator = bool_op_operator(condition)

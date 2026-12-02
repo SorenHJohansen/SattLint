@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sattlint.parser_api import BoolOp, NotOp, VarRef
+from sattlint.parser_api import BoolOp, NotOp, SLExpression, VarRef
 
 from ...utils.casefolding import identifier_key
 from ._reset_path_state import PathState as _PathState
@@ -32,13 +32,13 @@ def _varref_casefold(node: object) -> str | None:
     return None
 
 
-def _is_exact_run_condition(cond: object, reset_ref_cf: str) -> bool:
+def _is_exact_run_condition(cond: SLExpression, reset_ref_cf: str) -> bool:
     if isinstance(cond, NotOp):
         return _varref_casefold(cond.operand) == reset_ref_cf
     return False
 
 
-def _is_exact_reset_condition(cond: object, reset_ref_cf: str, reset_old_vars_cf: set[str]) -> bool:
+def _is_exact_reset_condition(cond: SLExpression, reset_ref_cf: str, reset_old_vars_cf: set[str]) -> bool:
     if isinstance(cond, NotOp):
         return _varref_casefold(cond.operand) in reset_old_vars_cf
     return _varref_casefold(cond) == reset_ref_cf
@@ -57,7 +57,7 @@ def _atomic_guarantees(
 
 
 def _condition_guarantees(
-    cond: object,
+    cond: SLExpression,
     reset_ref_cf: str,
     reset_old_vars_cf: set[str],
     *,
@@ -84,7 +84,7 @@ def _condition_guarantees(
 
 
 def _classify_reset_condition(
-    cond: object,
+    cond: SLExpression,
     reset_ref_cf: str,
     reset_old_vars_cf: set[str],
 ) -> ResetConditionFlags:

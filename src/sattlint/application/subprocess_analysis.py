@@ -26,8 +26,9 @@ from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypedDict, TypeIs
+from typing import TypedDict
 
+from ..cache.decoding import as_json_array, as_json_object, as_object_dict, as_sequence
 from ..config.string_capacities import StringCapacitiesDict, standard_string_capacities_dict
 from ..config.types import ConfigDict
 from ..core.progress import ProgressCallback, parse_progress_line
@@ -57,18 +58,8 @@ def _absolute_path(value: object) -> str:
     return str(Path(text).expanduser().resolve())
 
 
-def _is_object_mapping(value: object) -> TypeIs[dict[object, object]]:
-    """Whether a value is a dict, with ``object`` keys and values."""
-    return isinstance(value, dict)
-
-
-def _is_object_sequence(value: object) -> TypeIs[list[object] | tuple[object, ...]]:
-    """Whether a value is a list or tuple, with ``object`` elements."""
-    return isinstance(value, list | tuple)
-
-
 def _string_list(value: object) -> list[str]:
-    if not _is_object_sequence(value):
+    if not as_sequence(value):
         return []
     return [str(item) for item in value if str(item).strip()]
 
@@ -94,9 +85,9 @@ def _json_value(key: str, value: object) -> JsonValue:
     """Decode a config value, rejecting what a project document cannot hold."""
     if value is None or isinstance(value, bool | int | float | str):
         return value
-    if _is_object_sequence(value):
+    if as_sequence(value):
         return [_json_value(key, item) for item in value]
-    if _is_object_mapping(value):
+    if as_object_dict(value):
         return {str(item_key): _json_value(str(item_key), item) for item_key, item in value.items()}
     raise ValueError(f"Analysis setting {key!r} is not a JSON value; dates and times are not supported.")
 
@@ -147,10 +138,10 @@ def _analyze_command(
     return command
 
 
-def _json_payload(text: str) -> object:
+def _json_payload(text: str) -> JsonValue:
     """Decode one JSON document, or ``None`` when the text is not JSON."""
     try:
-        payload: object = json.loads(text)
+        payload: JsonValue = json.loads(text)
     except json.JSONDecodeError:
         return None
     return payload
@@ -177,22 +168,22 @@ def _read_run_id(output_path: Path) -> str | None:
 _FAILURE_KINDS: tuple[LoadFailureKind, ...] = ("load", "read", "parse")
 
 
-def _failure_kind(value: object) -> LoadFailureKind:
+def _failure_kind(value: JsonValue) -> LoadFailureKind:
     if isinstance(value, str) and value in _FAILURE_KINDS:
         return value
     return "load"
 
 
-def _optional_int(value: object) -> int | None:
+def _optional_int(value: JsonValue) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _optional_str(value: object) -> str | None:
+def _optional_str(value: JsonValue) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
-def _target_failure_from_record(record: object) -> TargetLoadFailure | None:
-    if not _is_object_mapping(record):
+def _target_failure_from_record(record: JsonValue) -> TargetLoadFailure | None:
+    if not as_json_object(record):
         return None
     target = record.get("target")
     message = record.get("message")
@@ -217,8 +208,8 @@ class _RunEnvelope(TypedDict):
     failed_targets: int | None
 
 
-def _run_envelope(value: object) -> _RunEnvelope | None:
-    if not _is_object_mapping(value):
+def _run_envelope(value: JsonValue) -> _RunEnvelope | None:
+    if not as_json_object(value):
         return None
     record_type = value.get("record_type")
     if not isinstance(record_type, str):
@@ -226,7 +217,7 @@ def _run_envelope(value: object) -> _RunEnvelope | None:
     raw_failures = value.get("failures")
     failures = (
         tuple(failure for record in raw_failures if (failure := _target_failure_from_record(record)) is not None)
-        if _is_object_sequence(raw_failures) and isinstance(raw_failures, list)
+        if as_json_array(raw_failures)
         else ()
     )
     return {
@@ -244,15 +235,15 @@ class _ErrorEnvelope(TypedDict):
     details: dict[str, str]
 
 
-def _error_envelope(value: object) -> _ErrorEnvelope | None:
-    if not _is_object_mapping(value):
+def _error_envelope(value: JsonValue) -> _ErrorEnvelope | None:
+    if not as_json_object(value):
         return None
     command = value.get("command")
     error = value.get("error")
-    if not isinstance(command, str) or not _is_object_mapping(error):
+    if not isinstance(command, str) or not as_json_object(error):
         return None
     raw_details = error.get("details")
-    if not _is_object_mapping(raw_details):
+    if not as_json_object(raw_details):
         return None
     return {
         "command": command,

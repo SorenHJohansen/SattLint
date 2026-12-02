@@ -18,6 +18,7 @@ from typing import Protocol, TypeIs, runtime_checkable
 
 from ..analyzers.framework.finding_kinds import FINDING_KINDS
 from ..analyzers.framework.issue import ReportIssue
+from ..cache.decoding import as_json_array, as_json_object
 from ..models._variable_issues import (
     DECLARATION_ROLE_LOCAL_VARIABLE,
     DECLARATION_ROLE_MODULE_PARAMETER,
@@ -33,16 +34,6 @@ from ..types import JsonValue
 from ..utils.casefolding import identifier_key
 
 type FindingDataValue = JsonValue
-
-
-def _is_object_mapping(value: object) -> TypeIs[Mapping[object, object]]:
-    """Whether a value is a mapping, with ``object`` keys and values."""
-    return isinstance(value, Mapping)
-
-
-def _is_object_sequence(value: object) -> TypeIs[list[object] | tuple[object, ...]]:
-    """Whether a value is a list or tuple, with ``object`` elements."""
-    return isinstance(value, list | tuple)
 
 
 def _empty_data() -> dict[str, FindingDataValue]:
@@ -64,7 +55,7 @@ class AnalysisFinding:
     end_line: int | None = None
     data: Mapping[str, FindingDataValue] = field(default_factory=_empty_data)
 
-    def to_dict(self) -> dict[str, object]:
+    def to_dict(self) -> dict[str, JsonValue]:
         return {
             "kind": self.kind,
             "message": self.message,
@@ -81,7 +72,7 @@ class AnalysisFinding:
         }
 
     @classmethod
-    def from_dict(cls, payload: Mapping[str, object]) -> AnalysisFinding:
+    def from_dict(cls, payload: Mapping[str, JsonValue]) -> AnalysisFinding:
         raw_module_path = payload.get("module_path")
         module_path = _module_path_value(raw_module_path)
         return cls(
@@ -119,7 +110,7 @@ def finding_data_key(finding: AnalysisFinding) -> str:
         return repr(finding.data)
 
 
-def optional_text(value: object) -> str | None:
+def optional_text(value: JsonValue) -> str | None:
     """A stripped string, or ``None`` when the value carries no text."""
     if value is None:
         return None
@@ -127,18 +118,18 @@ def optional_text(value: object) -> str | None:
     return text or None
 
 
-def _positive_int(value: object) -> int | None:
+def _positive_int(value: JsonValue) -> int | None:
     """A one-based position, or ``None`` when the value is absent or unusable."""
     if isinstance(value, bool) or not isinstance(value, int):
         return None
     return value if value > 0 else None
 
 
-def _is_severity(value: object) -> TypeIs[Severity]:
+def _is_severity(value: JsonValue) -> TypeIs[Severity]:
     return isinstance(value, str) and value in SEVERITIES
 
 
-def _severity_value(value: object) -> Severity | None:
+def _severity_value(value: JsonValue) -> Severity | None:
     """A known severity, or ``None`` when the stored value is absent or unusable."""
     return value if _is_severity(value) else None
 
@@ -308,19 +299,19 @@ def _issue_metadata_value(item: ReportIssue, attr_name: str) -> str | None:
     return text or None
 
 
-def _sanitize_data_value(value: object) -> FindingDataValue:
+def _sanitize_data_value(value: JsonValue) -> FindingDataValue:
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
-    if _is_object_mapping(value):
+    if as_json_object(value):
         return {str(key): _sanitize_data_value(item) for key, item in value.items()}
-    if _is_object_sequence(value):
+    if as_json_array(value):
         return [_sanitize_data_value(item) for item in value]
     return str(value)
 
 
-def _data_mapping(value: object) -> dict[str, FindingDataValue]:
+def _data_mapping(value: JsonValue) -> dict[str, FindingDataValue]:
     """Decode a stored ``data`` mapping into the JSON-safe finding payload."""
-    if not _is_object_mapping(value):
+    if not as_json_object(value):
         return {}
     return {str(key): _sanitize_data_value(item) for key, item in value.items()}
 
@@ -487,11 +478,11 @@ class _IssuesReport(Protocol):
     def issues(self) -> Sequence[ReportIssue]: ...
 
 
-def _module_path_value(value: object) -> tuple[str, ...]:
+def _module_path_value(value: JsonValue) -> tuple[str, ...]:
     """A stored module path; a bare string is corruption, recovered as one segment."""
     if isinstance(value, str):
         return (value,)
-    if _is_object_sequence(value):
+    if as_json_array(value):
         return tuple(str(segment) for segment in value)
     return ()
 

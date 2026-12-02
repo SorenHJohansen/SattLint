@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import TypeIs
+
 from sattlint.parser_api import BinOp, BoolOp, Compare, NotOp, SLExpression, TernaryOp, UnaryOp, VarRef
 
 type ExprNode = SLExpression
@@ -8,41 +10,41 @@ type TernaryBranch = tuple[ExprNode, ExprNode]
 type BinaryOpPart = tuple[str, ExprNode]
 
 
-def is_var_ref(node: object) -> bool:
+def is_var_ref(node: SLExpression | None) -> TypeIs[VarRef]:
     return isinstance(node, VarRef)
 
 
-def is_bool_op(node: object) -> bool:
+def is_bool_op(node: SLExpression | None) -> TypeIs[BoolOp]:
     return isinstance(node, BoolOp)
 
 
-def bool_op_operator(node: object) -> str | None:
+def bool_op_operator(node: SLExpression | None) -> str | None:
     if isinstance(node, BoolOp):
         return node.op
     return None
 
 
-def bool_op_operands(node: object) -> list[SLExpression]:
+def bool_op_operands(node: SLExpression | None) -> list[SLExpression]:
     if isinstance(node, BoolOp):
         return list(node.operands)
     return []
 
 
-def is_not_op(node: object) -> bool:
+def is_not_op(node: SLExpression | None) -> TypeIs[NotOp]:
     return isinstance(node, NotOp)
 
 
-def not_op_operand(node: object) -> SLExpression | None:
+def not_op_operand(node: SLExpression | None) -> SLExpression | None:
     if isinstance(node, NotOp):
         return node.operand
     return None
 
 
-def is_compare(node: object) -> bool:
+def is_compare(node: SLExpression | None) -> TypeIs[Compare]:
     return isinstance(node, Compare)
 
 
-def compare_parts(node: object) -> list[ComparePair] | None:
+def compare_parts(node: SLExpression | None) -> list[ComparePair] | None:
     """Return [(operator, right_expr), ...] in source order for a chained Compare.
 
     A chain ``a < b < c`` nests as ``Compare(Compare(a, "<", b), "<", c)``, so
@@ -63,7 +65,7 @@ def compare_parts(node: object) -> list[ComparePair] | None:
     return parts or None
 
 
-def compare_left(node: object) -> SLExpression | None:
+def compare_left(node: SLExpression | None) -> SLExpression | None:
     """Return the leftmost operand of a (possibly chained) Compare."""
     if not isinstance(node, Compare):
         return None
@@ -73,7 +75,7 @@ def compare_left(node: object) -> SLExpression | None:
     return current
 
 
-def bin_op_parts(node: object) -> list[BinaryOpPart] | None:
+def bin_op_parts(node: SLExpression | None) -> list[BinaryOpPart] | None:
     """Return [(operator, right_expr), ...] for a (possibly chained) BinOp."""
     parts: list[BinaryOpPart] = []
     current = node
@@ -83,27 +85,27 @@ def bin_op_parts(node: object) -> list[BinaryOpPart] | None:
     return parts or None
 
 
-def is_unary_op(node: object) -> bool:
+def is_unary_op(node: SLExpression | None) -> TypeIs[UnaryOp]:
     return isinstance(node, UnaryOp)
 
 
-def unary_op_operator(node: object) -> str | None:
+def unary_op_operator(node: SLExpression | None) -> str | None:
     if isinstance(node, UnaryOp):
         return node.op
     return None
 
 
-def unary_op_operand(node: object) -> SLExpression | None:
+def unary_op_operand(node: SLExpression | None) -> SLExpression | None:
     if isinstance(node, UnaryOp):
         return node.operand
     return None
 
 
-def is_ternary(node: object) -> bool:
+def is_ternary(node: SLExpression | None) -> TypeIs[TernaryOp]:
     return isinstance(node, TernaryOp)
 
 
-def ternary_parts(node: object) -> tuple[list[TernaryBranch], ExprNode | None] | None:
+def ternary_parts(node: SLExpression | None) -> tuple[list[TernaryBranch], ExprNode | None] | None:
     if isinstance(node, TernaryOp):
         return list(node.branches), node.else_expr
     return None

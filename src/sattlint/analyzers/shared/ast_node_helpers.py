@@ -26,13 +26,13 @@ def is_object_mapping(value: object) -> TypeIs[dict[object, object]]:
     return isinstance(value, dict)
 
 
-def if_branches(node: object) -> list[tuple[SLExpression, list[CodeItem]]]:
+def if_branches(node: CodeItem | SLExpression) -> list[tuple[SLExpression, list[CodeItem]]]:
     if isinstance(node, IfStmt):
         return [(cond, list(body)) for cond, body in node.branches]
     return []
 
 
-def if_else_block(node: object) -> list[CodeItem] | None:
+def if_else_block(node: CodeItem | SLExpression) -> list[CodeItem] | None:
     if isinstance(node, IfStmt):
         return list(node.else_block) if node.else_block is not None else None
     return None

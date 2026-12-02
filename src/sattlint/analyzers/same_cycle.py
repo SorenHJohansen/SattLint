@@ -12,6 +12,7 @@ from sattlint.parser_api import (
     ModuleTypeInstance,
     Sequence,
     SFCAlternative,
+    SFCBodyItem,
     SFCParallel,
     SFCStep,
     SFCSubsequence,
@@ -404,7 +405,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
 
     def _walk_sequence_nodes(
         self,
-        nodes: SequenceABC[object],
+        nodes: SequenceABC[SFCBodyItem],
         context: ScopeContext,
         path: list[str],
     ) -> None:

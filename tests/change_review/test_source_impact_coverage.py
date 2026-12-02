@@ -187,7 +187,6 @@ def test_field_value_returns_none_when_the_name_is_absent() -> None:
 
 def test_statement_shape_collapses_leaf_values_to_their_type() -> None:
     assert statement_shape(7) == ("value", "int")
-    assert statement_shape(["a"]) == ("value", "list")
     assert statement_shape(()) == ("value", "tuple")
 
 

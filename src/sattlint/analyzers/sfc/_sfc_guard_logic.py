@@ -11,6 +11,7 @@ from sattlint.parser_api import (
     BasePicture,
     CodeComment,
     SFCAlternative,
+    SFCBodyItem,
     SFCParallel,
     SFCSubsequence,
     SFCTransition,
@@ -243,7 +244,7 @@ def _normalize_guard_signature(expr: object) -> object:
     return ("text", _expr_text(expr).casefold())
 
 
-def _leading_transition(branch: SequenceABC[object]) -> SFCTransition | None:
+def _leading_transition(branch: SequenceABC[SFCBodyItem]) -> SFCTransition | None:
     """The entry transition of an alternative branch, if it starts with one."""
     for node in branch:
         if isinstance(node, CodeComment):
@@ -305,7 +306,7 @@ def _collect_transition_logic_issues(
             )
 
     def inspect_nodes(
-        nodes: SequenceABC[object] | None,
+        nodes: SequenceABC[SFCBodyItem] | None,
         module_path: list[str],
         sequence_name: str,
         branch_path: tuple[int, ...] = (),

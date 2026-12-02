@@ -32,8 +32,15 @@ from ._app_textual_setup_display import (
 from ._app_textual_shared import (
     InteractionRequest,
     _CompatStatic,
+    _InteractionResponse,
 )
 from ._app_textual_widgets import _FileBrowserScreen
+
+if TYPE_CHECKING:
+    from textual.screen import Screen
+    from textual.widget import Widget
+
+    from ._app_textual_actions import _WidgetHandle
 
 _DEFAULT_RUN_HISTORY_LIMIT = 50
 _DEFAULT_OUTPUT_RETENTION_LINES = 4000
@@ -50,22 +57,24 @@ class _SettingsHost(Protocol):
     _app_only_cfg: ConfigObjectMap
     _active_request: InteractionRequest | None
     _app_settings_unsaved: bool
-    children: Sequence[object]
+    children: Sequence[Widget]
 
     @overload
-    def query_one(self, selector: str) -> object: ...
+    def query_one(self, selector: str) -> _WidgetHandle: ...
 
     @overload
     def query_one[WidgetT](self, selector: str, expect_type: type[WidgetT]) -> WidgetT: ...
 
-    def call_after_refresh(self, callback: Callable[[], object]) -> None: ...
-    def push_screen(self, screen: object, callback: Callable[[object], None]) -> None: ...
+    def call_after_refresh(self, callback: Callable[[], None]) -> None: ...
+    def push_screen[ScreenResultT](
+        self, screen: Screen[ScreenResultT], callback: Callable[[ScreenResultT | None], None]
+    ) -> None: ...
     def present_request(
         self,
         request: InteractionRequest,
-        on_response_fn: Callable[[object], None] | None = None,
+        on_response_fn: Callable[[_InteractionResponse], None] | None = None,
     ) -> None: ...
-    async def present_request_async(self, request: InteractionRequest) -> object: ...
+    async def present_request_async(self, request: InteractionRequest) -> _InteractionResponse: ...
     def _schedule_ui_coroutine(
         self,
         coroutine_factory: Callable[[], Awaitable[None]],
@@ -77,7 +86,7 @@ class _SettingsHost(Protocol):
     def _interaction_locked(self) -> bool: ...
     def _mark_setup_changed(self, message: str, *, reset_candidate_selection: bool = False) -> None: ...
     def _trim_session_output_lines(self) -> int: ...
-    def _rebuild_output_widget(self, output_widget: object) -> None: ...
+    def _rebuild_output_widget(self, output_widget: _WidgetHandle) -> None: ...
     def _report_error(self, title: str, message: str) -> None: ...
     def _apply_output_retention(self) -> None: ...
     def _refresh_summary(self) -> None: ...
@@ -185,7 +194,7 @@ def _prompt_string_capacity(self: _SettingsHost, key: str, *, label: str) -> Non
         default="" if current is None else str(current),
     )
 
-    def _apply_response(response: object) -> None:
+    def _apply_response(response: _InteractionResponse) -> None:
         raw_value = str(response or "").strip()
         try:
             value = int(raw_value)
@@ -299,7 +308,7 @@ def _open_review_output_dir_picker(self: _SettingsHost) -> None:
     current = resolve_review_output_dir(self._cfg)
     start_paths = [current] if current.is_dir() else [Path.home()]
 
-    def _on_dir_result(result: object) -> None:
+    def _on_dir_result(result: Path | str | None) -> None:
         if not isinstance(result, Path):
             return
         _section_table(self._cfg, "review")["output_dir"] = str(result)
@@ -330,7 +339,7 @@ def _prompt_app_int(self: _SettingsHost, key: str, subkey: str, *, label: str) -
         default="" if current is None else str(current),
     )
 
-    def _apply_response(response: object) -> None:
+    def _apply_response(response: _InteractionResponse) -> None:
         raw_value = str(response or "").strip()
         try:
             value = int(raw_value)
@@ -389,7 +398,7 @@ def _prompt_app_text(self: _SettingsHost, key: str, subkey: str, *, label: str, 
         default="" if current is None else str(current),
     )
 
-    def _apply_response(response: object) -> None:
+    def _apply_response(response: _InteractionResponse) -> None:
         value = str(response or "").strip()
         _section_table(self._cfg, key)[subkey] = value
         self._mark_settings_changed(f"Updated {label}.")

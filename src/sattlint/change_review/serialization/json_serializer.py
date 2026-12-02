@@ -12,22 +12,13 @@ import dataclasses
 import json
 from enum import Enum
 from pathlib import Path
-from typing import TypedDict, TypeIs
+from typing import TypedDict
 
+from ...cache.decoding import as_object_dict, as_sequence
 from ...types import JsonValue
 from ..facts import BlockContext, ChangeSemanticContext, SymbolFact
 from ..review import ChangeReview, ReviewContextBlock
 from ..semantic_diff import SourceLocation
-
-
-def _is_sequence(value: object) -> TypeIs[list[object] | tuple[object, ...]]:
-    """Whether a value is a list or tuple, with ``object`` elements."""
-    return isinstance(value, list | tuple)
-
-
-def _is_mapping(value: object) -> TypeIs[dict[object, object]]:
-    """Whether a value is a dict, with ``object`` keys and values."""
-    return isinstance(value, dict)
 
 
 def _jsonable(value: object) -> JsonValue:
@@ -37,9 +28,9 @@ def _jsonable(value: object) -> JsonValue:
         return str(value.value)
     if isinstance(value, Path):
         return str(value)
-    if _is_sequence(value):
+    if as_sequence(value):
         return [_jsonable(item) for item in value]
-    if _is_mapping(value):
+    if as_object_dict(value):
         return {str(key): _jsonable(item) for key, item in value.items()}
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return {field.name: _jsonable(getattr(value, field.name)) for field in dataclasses.fields(value) if field.repr}

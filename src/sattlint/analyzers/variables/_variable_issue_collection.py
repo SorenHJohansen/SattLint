@@ -34,7 +34,7 @@ from ...reporting.variables_report import (
 )
 from ...resolution import AccessEvent, AccessKind, AmbiguousRecordError, resolve_record
 from ...resolution.common import resolve_moduletype_def_strict
-from ...resolution.type_graph import LeafExpansionIssue, LeafExpansionPolicy
+from ...resolution.type_graph import LeafExpansionIssue, LeafExpansionPolicy, TypeGraph
 from ...utils.casefolding import identifier_key
 from ._datatype_leaf_index import LeafPathIndex
 from ._variable_module_issue_scan import collect_issues_from_module
@@ -287,7 +287,9 @@ def _leaf_index(
     name. An undecidable name has no known layout, so the index stays empty
     and the ambiguity is reported once per type.
     """
-    cache: dict[tuple[str, str], tuple[object, LeafPathIndex]] | None = getattr(self, "datatype_leaf_index_cache", None)
+    cache: dict[tuple[str, str], tuple[TypeGraph, LeafPathIndex]] | None = getattr(
+        self, "datatype_leaf_index_cache", None
+    )
     if cache is None:
         cache = {}
         self.datatype_leaf_index_cache = cache

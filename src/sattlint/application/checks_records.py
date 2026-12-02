@@ -7,10 +7,10 @@ from collections.abc import Mapping
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TypeIs
 
 from sattlint.parser_api import BasePicture, FrameModule, ModuleTypeDef, ModuleTypeInstance, SingleModule
 
+from ..cache.decoding import as_object_list, as_object_mapping
 from ..config.types import ConfigDict
 from ..models.project_graph import ProjectGraph
 from ..resolution.common import resolve_moduletype_def_strict
@@ -34,26 +34,16 @@ def utc_now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def _is_object_mapping(value: object) -> TypeIs[dict[object, object]]:
-    """Whether a value is a dict, with ``object`` keys and values."""
-    return isinstance(value, dict)
-
-
-def _is_object_list(value: object) -> TypeIs[list[object]]:
-    """Whether a value is a list, with ``object`` elements."""
-    return isinstance(value, list)
-
-
 def _run_history_enabled(cfg: Mapping[str, object]) -> bool:
     run_history = cfg.get("run_history")
-    if _is_object_mapping(run_history):
+    if as_object_mapping(run_history):
         return bool(run_history.get("enabled", True))
     return True
 
 
 def _run_history_limit(cfg: Mapping[str, object]) -> int:
     run_history = cfg.get("run_history")
-    if _is_object_mapping(run_history):
+    if as_object_mapping(run_history):
         limit = run_history.get("limit", DEFAULT_RUN_HISTORY_LIMIT)
         if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
             return limit
@@ -62,7 +52,7 @@ def _run_history_limit(cfg: Mapping[str, object]) -> int:
 
 def _project_tag(cfg: Mapping[str, object]) -> str:
     targets = cfg.get("analyzed_programs_and_libraries", [])
-    if _is_object_list(targets):
+    if as_object_list(targets):
         return ", ".join(str(target) for target in targets if str(target).strip())
     return ""
 

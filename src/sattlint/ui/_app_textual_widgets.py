@@ -32,6 +32,7 @@ from ..utils.casefolding import casefold_key, identifier_key
 from ._app_textual_shared import (
     InteractionRequest,
     _CompatStatic,
+    _InteractionResponse,
     _menu_option_keys,
     _query_required,
     _QueryHost,
@@ -62,12 +63,12 @@ def _require_widget(widget_owner: object, selector: str) -> _Widget: ...
 
 
 @overload
-def _require_widget[WidgetT](widget_owner: object, selector: str, expected_type: type[WidgetT]) -> WidgetT: ...
+def _require_widget[WidgetT: _Widget](widget_owner: object, selector: str, expected_type: type[WidgetT]) -> WidgetT: ...
 
 
-def _require_widget[WidgetT](
+def _require_widget[WidgetT: _Widget](
     widget_owner: object, selector: str, expected_type: type[WidgetT] | None = None
-) -> _Widget | WidgetT:
+) -> _Widget:
     """Look up a child widget from a host that owns a query surface."""
     if not _is_query_host(widget_owner):
         raise TypeError("widget owner cannot query children")
@@ -104,7 +105,9 @@ class _InteractionPaneImpl(_VerticalBase):
         ("shift+tab", "focus_previous_control", "Prev"),
     ]
 
-    def __init__(self, request: InteractionRequest, *, submit_response_fn: Callable[[object], None]) -> None:
+    def __init__(
+        self, request: InteractionRequest, *, submit_response_fn: Callable[[_InteractionResponse], None]
+    ) -> None:
         super().__init__()
         self._request = request
         self._submit_response_fn = submit_response_fn
@@ -183,7 +186,7 @@ class _InteractionPaneImpl(_VerticalBase):
             return focused_id.removeprefix("option-")
         return None
 
-    def _submit_response(self, response: object, *, cancelled: bool = False) -> None:
+    def _submit_response(self, response: _InteractionResponse, *, cancelled: bool = False) -> None:
         self._request.cancelled = cancelled
         self._submit_response_fn(response)
 
@@ -289,7 +292,7 @@ class _InteractionPaneImpl(_VerticalBase):
             self._submit_response(event.value)
 
 
-class _HelpScreenImpl(_ModalScreenBase[object]):
+class _HelpScreenImpl(_ModalScreenBase[None]):
     BINDINGS: ClassVar[list[BindingType]] = [("escape", "dismiss_help", "Close")]
 
     def __init__(self, *, help_text: str) -> None:
@@ -313,7 +316,7 @@ class _HelpScreenImpl(_ModalScreenBase[object]):
         self.dismiss(None)
 
 
-class _ErrorScreenImpl(_ModalScreenBase[object]):
+class _ErrorScreenImpl(_ModalScreenBase[None]):
     BINDINGS: ClassVar[list[BindingType]] = [("escape", "dismiss_error", "Close")]
 
     def __init__(self, *, title: str = "Error", message: str) -> None:
@@ -381,7 +384,7 @@ class _FilteredDirectoryTree(_DirectoryTreeBase):
         node.expand()
 
 
-class _FileBrowserScreenImpl(_ModalScreenBase[object]):
+class _FileBrowserScreenImpl(_ModalScreenBase[Path | str | None]):
     BINDINGS: ClassVar[list[BindingType]] = [("escape", "dismiss_cancel", "Cancel")]
 
     if TYPE_CHECKING:
@@ -577,7 +580,7 @@ class _FileBrowserScreenImpl(_ModalScreenBase[object]):
         self.dismiss(None)
 
 
-class _ProjectPickerScreenImpl(_ModalScreenBase[object]):
+class _ProjectPickerScreenImpl(_ModalScreenBase[Path | tuple[str, Path] | None]):
     """Modal to pick a ``.slproj`` configuration and Open/Delete it.
 
     Lists only ``.slproj`` files (never folders). Highlighting a file never
@@ -660,7 +663,7 @@ class _ProjectPickerScreenImpl(_ModalScreenBase[object]):
             self._on_browse_result,
         )
 
-    def _on_browse_result(self, result: object | None) -> None:
+    def _on_browse_result(self, result: Path | str | None) -> None:
         if isinstance(result, Path):
             self.dismiss(result)
 
@@ -697,7 +700,7 @@ class _ProjectPickerScreenImpl(_ModalScreenBase[object]):
         self.dismiss(None)
 
 
-class _AstRefreshModalScreenImpl(_ModalScreenBase[object]):
+class _AstRefreshModalScreenImpl(_ModalScreenBase[_AstRefreshModalResult | None]):
     """Blocking modal that checks/rebuilds the opened project's cached ASTs.
 
     Pushed on top of the main shell right after a project is opened, so the
@@ -792,7 +795,7 @@ class _AstRefreshModalScreenImpl(_ModalScreenBase[object]):
                 self.query_one("#ast-refresh-activity", _CompatStatic).update("")
         self.query_one("#ast-refresh-status", _CompatStatic).update(self._render_status_text())
 
-    def _call_on_ui(self, callback: Callable[..., object], *args: object, **kwargs: object) -> None:
+    def _call_on_ui[ReturnT](self, callback: Callable[..., ReturnT], *args: object, **kwargs: object) -> None:
         try:
             self.app.call_from_thread(callback, *args, **kwargs)
         except (AttributeError, RuntimeError, _NoActiveAppError):
@@ -801,7 +804,7 @@ class _AstRefreshModalScreenImpl(_ModalScreenBase[object]):
             # the UI thread, which is what this hop exists to prevent.
             _LOGGER.debug("Skipping UI callback %r: no running app to dispatch to", callback)
 
-    def _emit_status(self, *parts: object) -> None:
+    def _emit_status(self, *parts: str | None) -> None:
         rendered_parts = [str(part) for part in parts if part is not None]
         if not rendered_parts:
             return

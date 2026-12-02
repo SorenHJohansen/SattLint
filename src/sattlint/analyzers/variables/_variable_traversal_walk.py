@@ -10,6 +10,7 @@ from sattlint.parser_api import (
     Assignment,
     BinOp,
     BoolOp,
+    CodeItem,
     Compare,
     FloatLiteral,
     FuncCall,
@@ -27,6 +28,7 @@ from sattlint.parser_api import (
     SFCSubsequence,
     SFCTransition,
     SFCTransitionSub,
+    SLExpression,
     TernaryOp,
     UnaryOp,
     Variable,
@@ -62,7 +64,7 @@ def _record_secure_unconditional_equation_write(
         facts.record_unconditional_equation_write(variable)
 
 
-def _set_current_statement(self: VariablesAnalyzer, obj: object) -> None:
+def _set_current_statement(self: VariablesAnalyzer, obj: CodeItem | SLExpression | None) -> None:
     try:
         text = " ".join(_format_expr(obj).split())
     except Exception:  # noqa: BLE001 - formatting is best-effort context enrichment
@@ -114,7 +116,7 @@ def _walk_sequence(
 def _walk_step_code(
     self: VariablesAnalyzer,
     node: SFCStep,
-    conditions: list[object],
+    conditions: list[SLExpression | None],
     context: ScopeContext,
     path: list[str],
 ) -> None:
@@ -146,9 +148,9 @@ def _walk_seq_nodes(
     env: dict[str, Variable],
     path: list[str],
     context: ScopeContext,
-) -> list[object]:
+) -> list[SLExpression | None]:
     """Return the transition guards of paths that fall through this container."""
-    conditions: list[object] = []
+    conditions: list[SLExpression | None] = []
     for node in nodes or []:
         if isinstance(node, SFCStep):
             previous_in_step = getattr(self, "_secure_in_step", False)
@@ -178,7 +180,7 @@ def _walk_seq_nodes(
                 return []
             continue
         if isinstance(node, SFCAlternative | SFCParallel):
-            joined_conditions: list[object] = []
+            joined_conditions: list[SLExpression | None] = []
             with self.effect_flow_tracker.conditional_effects(conditions, context):
                 for branch in node.branches or []:
                     joined_conditions.extend(self._walk_seq_nodes(branch or [], env, path, context))
@@ -213,7 +215,7 @@ def _walk_stmt_or_expr(  # noqa: PLR0915
         return
 
     if isinstance(obj, IfStmt):
-        conditions: list[object] = []
+        conditions: list[SLExpression | None] = []
         for cond, stmts in obj.branches or []:
             self._walk_stmt_or_expr(cond, context, path, is_ui_read=is_ui_read)
             conditions.append(cond)

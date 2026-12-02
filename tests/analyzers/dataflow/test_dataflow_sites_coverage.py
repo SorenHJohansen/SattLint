@@ -341,7 +341,7 @@ def test_an_out_interact_tail_invalidates_its_bound_variable() -> None:
 def test_active_write_roots_skips_unresolved_targets_and_unknown_calls() -> None:
     analyzer = _analyzer(_picture([], variables=[_variable("Array", datatype="ArrayObject"), _variable("Status")]))
     context = _root_context(analyzer)
-    statements: list[object] = [
+    statements: list[CodeItem] = [
         _assign("Missing", 1),
         FuncCallStmt(call=FuncCall(name="NoSuchFunction", args=())),
         FuncCallStmt(
@@ -384,6 +384,11 @@ def test_a_comment_node_in_a_sequence_contributes_no_site() -> None:
     )
 
     assert analyze_dataflow(_picture([], sequences=[sequence])).issues == []
+
+
+def test_a_comment_node_in_an_equation_block_contributes_no_site() -> None:
+    """An equation comment reaches the expression walk and evaluates to unknown."""
+    assert analyze_dataflow(_picture([CodeComment("note")])).issues == []
 
 
 def test_a_subsequence_is_walked_with_its_owning_sequence_key() -> None:

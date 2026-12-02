@@ -106,7 +106,7 @@ def _collect_module_vars(
             index.setdefault(identifier_key(variable.name), []).append(variable)
 
 
-def _mapping_source_ref(mapping: ParameterMapping) -> object:
+def _mapping_source_ref(mapping: ParameterMapping) -> str | VarRef | None:
     source = getattr(mapping, "source", None)
     if isinstance(source, VarRef):
         return source.name

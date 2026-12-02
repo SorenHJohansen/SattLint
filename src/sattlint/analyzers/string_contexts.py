@@ -16,6 +16,7 @@ from sattlint.parser_api import (
     ModuleTypeDef,
     ModuleTypeInstance,
     SingleModule,
+    SLExpression,
     Variable,
 )
 
@@ -117,7 +118,7 @@ def resolve_string_slot(scope: ScopeContext, ref_name: str) -> StringSlot | None
     return StringSlot(key=slot_key, display_name=display_name, decl_module_path=tuple(decl_path), variable=variable)
 
 
-def resolve_string_target(scope: ScopeContext, arg: object) -> StringSlot | None:
+def resolve_string_target(scope: ScopeContext, arg: SLExpression | str) -> StringSlot | None:
     """Resolve a call argument or assignment target to its declaration slot."""
     ref_name = varname_full(arg)
     if not ref_name:

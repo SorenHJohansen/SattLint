@@ -17,6 +17,7 @@ from sattlint.parser_api import (
     IntLiteral,
     LitStringTail,
     NotOp,
+    ScalarDatatype,
     SLExpression,
     Tail,
     TernaryOp,
@@ -122,7 +123,7 @@ def _repath_context(
 
 def _handle_status_argument(
     self: VariablesAnalyzer,
-    status: object,
+    status: Tail,
     context: ScopeContext,
     path: list[str],
     *,
@@ -174,7 +175,7 @@ def _record_component_field_name(
     if component_index <= 0:
         return None
 
-    current_type: object = variable.datatype
+    current_type: ScalarDatatype | str = variable.datatype
     if field_path:
         try:
             current_type = self._strict_datatype_at_field_prefix(
@@ -486,7 +487,7 @@ def _handle_function_call(  # noqa: PLR0915
     self._record_function_call_effect_flow(fn_name, args or [], context)
 
 
-def _is_expression_tail(tail: object) -> TypeGuard[SLExpression]:
+def _is_expression_tail(tail: Tail | None) -> TypeGuard[SLExpression]:
     """True for a computed expression tail rather than a literal leaf."""
     return isinstance(tail, BinOp | BoolOp | Compare | FuncCall | NotOp | TernaryOp | UnaryOp | VarRef)
 

@@ -9,7 +9,13 @@ from pathlib import Path
 from typing import Protocol
 
 from ..config.types import ConfigDict
-from ._app_textual_shared import InteractionRequest, _MenuOption, _stringify_list_values, _stringify_value
+from ._app_textual_shared import (
+    InteractionRequest,
+    _InteractionResponse,
+    _MenuOption,
+    _stringify_list_values,
+    _stringify_value,
+)
 
 
 class _SetupActionHost(Protocol):
@@ -24,7 +30,7 @@ class _SetupActionHost(Protocol):
     def present_request(
         self,
         request: InteractionRequest,
-        on_response_fn: Callable[[object], None] | None = None,
+        on_response_fn: Callable[[_InteractionResponse], None] | None = None,
     ) -> None: ...
 
     def _persist_project(self) -> bool: ...
@@ -57,7 +63,7 @@ def _prompt_setup_value(self: _SetupActionHost, field_key: str, *, label: str, i
     )
     request = InteractionRequest(kind="prompt", message=message, default=default_text)
 
-    def _apply_response(response: object) -> None:
+    def _apply_response(response: _InteractionResponse) -> None:
         raw_value = str(response or "")
         if is_list:
             updated_values = [part.strip() for part in raw_value.splitlines() if part.strip()]
@@ -105,7 +111,7 @@ def _remove_other_lib_dir(self: _SetupActionHost) -> None:
         options=options,
     )
 
-    def _apply_response(response: object) -> None:
+    def _apply_response(response: _InteractionResponse) -> None:
         if response is None:
             return
         try:

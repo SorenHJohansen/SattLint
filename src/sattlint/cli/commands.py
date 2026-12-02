@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, TypedDict, cast
 
 from ..__version__ import __version__
 from ..application.findings import format_source_location, kind_human_label, optional_text
+from ..cache.decoding import as_mapping, as_object_mapping, as_sequence
 from ..config.analysis import limit_override_notices
 from ..config.string_capacities import STRING_CAPACITY_KEYS
 from ..config.types import ConfigDict
@@ -313,13 +314,13 @@ def _emit_document(options: _OutputOptions, *, payload: Mapping[str, object], te
 
 def _sarif_project_root(payload: Mapping[str, object]) -> Path | None:
     project = payload.get("project")
-    if isinstance(project, Mapping):
-        raw = cast(Mapping[str, object], project).get("path")
+    if as_object_mapping(project):
+        raw = project.get("path")
         if isinstance(raw, str) and raw:
             return Path(raw).parent
     run = payload.get("run")
-    if isinstance(run, Mapping):
-        raw = cast(Mapping[str, object], run).get("project_path")
+    if as_object_mapping(run):
+        raw = run.get("project_path")
         if isinstance(raw, str) and raw:
             return Path(raw).parent
     return None
@@ -449,11 +450,10 @@ def _analysis_text(analysis: Mapping[str, object]) -> list[str]:
 
 
 def _display_value(value: object) -> str:
-    if isinstance(value, Mapping):
-        nested = cast(Mapping[str, object], value)
-        return ", ".join(f"{key}={_display_value(nested[key])}" for key in sorted(nested))
-    if isinstance(value, (list, tuple)):
-        return ", ".join(_display_value(item) for item in cast(list[object] | tuple[object, ...], value))
+    if as_mapping(value):
+        return ", ".join(f"{key}={_display_value(value[key])}" for key in sorted(value))
+    if as_sequence(value):
+        return ", ".join(_display_value(item) for item in value)
     return str(value)
 
 
@@ -766,7 +766,7 @@ def _selection_requires_targets(keys: Iterable[str]) -> bool:
 def _apply_target_filter(cfg: ConfigDict, requested: tuple[str, ...]) -> ConfigDict:
     if not requested:
         return cfg
-    configured = [str(value) for value in cast(list[object], cfg.get("analyzed_programs_and_libraries", []))]
+    configured = [str(value) for value in cfg.get("analyzed_programs_and_libraries", [])]
     by_key = {value.casefold(): value for value in configured}
     selected: list[str] = []
     missing: list[str] = []
@@ -789,7 +789,7 @@ def _apply_target_filter(cfg: ConfigDict, requested: tuple[str, ...]) -> ConfigD
 
 
 def _require_configured_targets(cfg: ConfigDict) -> None:
-    configured = [str(value).strip() for value in cast(list[object], cfg.get("analyzed_programs_and_libraries", []))]
+    configured = [str(value).strip() for value in cfg.get("analyzed_programs_and_libraries", [])]
     if not any(configured):
         raise CliError(
             "No analysis targets are configured.",
@@ -799,7 +799,7 @@ def _require_configured_targets(cfg: ConfigDict) -> None:
 
 
 def _project_tag(cfg: ConfigDict) -> str:
-    targets = cast(list[object], cfg.get("analyzed_programs_and_libraries", []))
+    targets = cfg.get("analyzed_programs_and_libraries", [])
     return ", ".join(str(target) for target in targets if str(target).strip())
 
 

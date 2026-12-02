@@ -45,6 +45,7 @@ from sattlint.runs import (
     RunTargetRecord,
     SkippedRun,
 )
+from sattlint.types import JsonObject
 
 pytestmark = pytest.mark.unit
 
@@ -489,7 +490,7 @@ def test_help_text_reports_the_current_target_status() -> None:
 # --- SARIF fields ------------------------------------------------------------------
 
 
-def _sarif_run(findings: Sequence[FlatFinding], *, run_id: str | None) -> dict[str, object]:
+def _sarif_run(findings: Sequence[FlatFinding], *, run_id: str | None) -> JsonObject:
     return build_sarif(findings, run_id=run_id)
 
 

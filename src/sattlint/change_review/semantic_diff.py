@@ -14,11 +14,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from enum import StrEnum
-from typing import TypeIs
 
 from ..core._semantic_snapshot import SymbolDefinition
 from ..utils.casefolding import identifier_key
-from ._ast_normalize import normalize_ast_value, statement_shape
+from ._ast_normalize import AstFragment, normalize_ast_value, statement_shape
 from ._code_model import ConnectionModel, ModuleModel, StatementModel
 from .facts import ChangeSemanticContext
 from .loader import VersionSnapshot
@@ -168,7 +167,7 @@ def _to_location(source_file: str | None, span: object) -> SourceLocation | None
     )
 
 
-def _declaration_signature(definition: SymbolDefinition) -> tuple[object, ...]:
+def _declaration_signature(definition: SymbolDefinition) -> tuple[str | tuple[str, ...] | None, ...]:
     """Case-insensitive declaration identity.
 
     Keywords, datatypes, field names, and modifiers are SattLine identifiers or
@@ -304,7 +303,7 @@ def _step_names(module: ModuleModel) -> dict[tuple[str, str], tuple[str, str]]:
 def _snippet(
     snippet_fn: SnippetProvider | None,
     statement: StatementModel,
-) -> object | None:
+) -> str | None:
     if snippet_fn is None:
         return None
     return snippet_fn(statement.source_file, statement.source_library, statement.span)
@@ -326,18 +325,13 @@ def _container_key(key: tuple[str | int, ...]) -> tuple[str | int, ...]:
     return key[:-1] if key and isinstance(key[-1], int) else key
 
 
-def _is_object_tuple(value: object) -> TypeIs[tuple[object, ...]]:
-    """Whether a value is a tuple, with ``object`` elements."""
-    return isinstance(value, tuple)
-
-
-def _as_tuple(value: object) -> tuple[object, ...] | None:
-    if _is_object_tuple(value):  # pragma: no cover - callers pass tuple shapes
+def _as_tuple(value: AstFragment) -> tuple[AstFragment, ...] | None:
+    if isinstance(value, tuple):  # pragma: no cover - callers pass tuple shapes
         return value
     return None  # pragma: no cover - callers pass tuple shapes
 
 
-def _statement_identity(statement: StatementModel) -> tuple[str, object]:
+def _statement_identity(statement: StatementModel) -> tuple[str, AstFragment]:
     """Identity used to align replacement runs without pairing unrelated statements."""
     if statement.node_type in {"transition", "fork"}:
         return ("transition", statement.node_type)

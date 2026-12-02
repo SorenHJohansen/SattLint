@@ -17,7 +17,7 @@ from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from concurrent.futures import CancelledError as _FutureCancelledError
 from contextlib import redirect_stderr, redirect_stdout, suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, TypeGuard, overload
+from typing import TYPE_CHECKING, Protocol, Self, TypeGuard, overload
 
 from rich.rule import Rule
 from rich.text import Text
@@ -31,7 +31,6 @@ from ..config._narrow import is_object_list, is_object_mapping, is_object_sequen
 from ..config.string_capacities import (
     STRING_CAPACITY_KEYS,
     StringCapacitiesDict,
-    standard_string_capacities_dict,
     validate_string_capacities,
 )
 from ..config.types import ConfigDict, ConfigMode
@@ -59,6 +58,7 @@ from ._app_textual_shared import (
     NO_PROJECT_NOTICE,
     InteractionRequest,
     _CompatStatic,
+    _InteractionResponse,
     _query_required,
     _QueryHost,
     _ShellViewState,
@@ -75,6 +75,11 @@ from ._app_textual_widgets import (
 
 if TYPE_CHECKING:
     from textual.events import Click
+    from textual.screen import Screen
+    from textual.visual import VisualType
+    from textual.widget import Widget
+
+    from ._app_textual_results import _ModuleNavigation, _ModuleSelection
 
 _SELECTION_LIST_TYPE: type[SelectionList[str]] = SelectionList
 
@@ -95,7 +100,7 @@ _OUTPUT_WARNING = "#8a5a00"
 _OUTPUT_SUCCESS = "#236d36"
 _OUTPUT_DANGER = "#8a3b12"
 
-type _ResponseCallback = Callable[[object], None]
+type _ResponseCallback = Callable[[_InteractionResponse], None]
 type _PendingInteraction = tuple[InteractionRequest, _ResponseCallback | None]
 
 
@@ -132,23 +137,23 @@ class _WidgetHandle(Protocol):
 
     def set_class(self, add: bool, *class_names: str) -> None: ...
     def clear(self) -> None: ...
-    def write(self, content: object, *, scroll_end: bool | None = None) -> object: ...
+    def write(self, content: object, *, scroll_end: bool | None = None) -> Self: ...
     def scroll_to(self, *, y: int | float, animate: bool) -> None: ...
     def scroll_end(self, *, animate: bool) -> None: ...
     def append_plain_text(self, text: str) -> None: ...
-    def update(self, content: object) -> None: ...
+    def update(self, content: VisualType) -> None: ...
 
 
 class _ResultsTreeHandle(Protocol):
     """The results tree surface the no-configuration placeholder resets."""
 
-    def reset(self, label: str, *, data: object | None = None) -> None: ...
+    def reset(self, label: str, *, data: None = None) -> None: ...
 
 
 class _FindingsWidgetHandle(Protocol):
     """The findings report surface the no-configuration placeholder updates."""
 
-    def update(self, content: object) -> None: ...
+    def update(self, content: VisualType) -> None: ...
 
 
 class _ActionsHost(_QueryHost, Protocol):
@@ -164,7 +169,7 @@ class _ActionsHost(_QueryHost, Protocol):
     _quit_app_error: type[BaseException]
     _startup_output: str
 
-    children: Sequence[object]
+    children: Sequence[Widget]
     focused: _FocusTarget | None
 
     _active_view: str
@@ -189,7 +194,7 @@ class _ActionsHost(_QueryHost, Protocol):
     _interaction_pane: _InteractionPane | None
     _interaction_previous_focus: _FocusTarget | None
     _pending_interactions: deque[_PendingInteraction] | None
-    _pending_ui_tasks: set[asyncio.Task[object]] | None
+    _pending_ui_tasks: set[asyncio.Task[None]] | None
 
     _last_output_line: str | None
     _session_output_lines: list[str]
@@ -205,8 +210,8 @@ class _ActionsHost(_QueryHost, Protocol):
     _results_tree_run_id: str | None
     _results_tree_render_key: str | None
     _results_acknowledged: frozenset[str]
-    _results_navigation: object | None
-    _selected_results_module: object | None
+    _results_navigation: _ModuleNavigation | None
+    _selected_results_module: _ModuleSelection | None
 
     _VIEW_ACTIONS: dict[str, str]
 
@@ -216,16 +221,27 @@ class _ActionsHost(_QueryHost, Protocol):
     @overload
     def query_one[WidgetT](self, selector: str, expect_type: type[WidgetT]) -> WidgetT: ...
 
-    def query(self, selector: object) -> Iterable[_WidgetHandle]: ...
-    def call_after_refresh(self, callback: Callable[[], object]) -> None: ...
-    def call_from_thread(self, callback: Callable[..., object], *args: object, **kwargs: object) -> object: ...
-    def push_screen(self, screen: object, callback: Callable[[object], None] | None = None) -> None: ...
-    def set_focus(self, widget: object | None) -> None: ...
+    @overload
+    def query(self, selector: str) -> Iterable[_WidgetHandle]: ...
+
+    @overload
+    def query[WidgetT: Widget](self, selector: type[WidgetT]) -> Iterable[WidgetT]: ...
+
+    def call_after_refresh(self, callback: Callable[[], None]) -> None: ...
+    def call_from_thread[ReturnT](
+        self, callback: Callable[..., ReturnT], *args: object, **kwargs: object
+    ) -> ReturnT: ...
+    def push_screen[ScreenResultT](
+        self,
+        screen: Screen[ScreenResultT],
+        callback: Callable[[ScreenResultT | None], None] | None = None,
+    ) -> None: ...
+    def set_focus(self, widget: Widget | None) -> None: ...
 
     screen: _ScreenFocus
 
     def copy_to_clipboard(self, text: str) -> None: ...
-    def exit(self, result: object | None = None) -> None: ...
+    def exit(self, result: None = None) -> None: ...
 
     def _activate_view(self, view_name: str) -> None: ...
     def _view_state(self, view_name: str) -> _ShellViewState: ...
@@ -273,15 +289,15 @@ class _ActionsHost(_QueryHost, Protocol):
     # The helpers below live in this module; they are part of the host surface
     # because the other helpers call them through ``self``.
     def present_request(self, request: InteractionRequest, on_response_fn: _ResponseCallback | None = None) -> None: ...
-    async def present_request_async(self, request: InteractionRequest) -> object: ...
+    async def present_request_async(self, request: InteractionRequest) -> _InteractionResponse: ...
     def _schedule_ui_coroutine(
         self,
-        coroutine_factory: Callable[[], Coroutine[object, object, object]],
+        coroutine_factory: Callable[[], Coroutine[object, object, None]],
         *,
         fallback_fn: Callable[[], None] | None = None,
     ) -> None: ...
-    def _complete_request(self, request: InteractionRequest, response: object) -> None: ...
-    def _resolve_request(self, request: InteractionRequest, response: object) -> None: ...
+    def _complete_request(self, request: InteractionRequest, response: _InteractionResponse) -> None: ...
+    def _resolve_request(self, request: InteractionRequest, response: _InteractionResponse) -> None: ...
     def _refresh_summary(self) -> None: ...
     def _set_active_action(self, action_id: str | None) -> None: ...
     def _clear_output_widget(self, output_widget: _WidgetHandle) -> None: ...
@@ -292,10 +308,10 @@ class _ActionsHost(_QueryHost, Protocol):
     def _rebuild_output_widget(self, output_widget: _WidgetHandle) -> None: ...
     def _capture_error_modal_output(self, text: str) -> str | None: ...
     def _show_error_modal(self, title: str, message: str) -> None: ...
-    def _on_error_modal_closed(self, _result: object | None = None) -> None: ...
+    def _on_error_modal_closed(self, _result: None = None) -> None: ...
     def _report_error(self, title: str, message: str) -> None: ...
     def _write_output(self, text: str) -> None: ...
-    def _call_on_ui(self, callback: Callable[..., object], *args: object, **kwargs: object) -> None: ...
+    def _call_on_ui[ReturnT](self, callback: Callable[..., ReturnT], *args: object, **kwargs: object) -> None: ...
     def _emit_output_from_thread(self, text: str) -> None: ...
     def _clear_session_output(self) -> None: ...
     def _clear_output_and_refocus(self) -> None: ...
@@ -306,7 +322,7 @@ class _ActionsHost(_QueryHost, Protocol):
     def _interaction_locked(self) -> bool: ...
     def _load_project_object(self, project: SattLintProjectFile) -> None: ...
     def _start_project_ast_refresh(self) -> None: ...
-    def _finish_project_ast_refresh(self, result: object | None) -> None: ...
+    def _finish_project_ast_refresh(self, result: _AstRefreshModalResult | None) -> None: ...
     def _open_project_browser(self) -> None: ...
     def _confirm_delete_configuration(self, path: Path) -> None: ...
     def _new_project(self) -> None: ...
@@ -315,11 +331,11 @@ class _ActionsHost(_QueryHost, Protocol):
     def _show_results_no_project(self) -> None: ...
     def _request_quit_shell(self) -> None: ...
     def _request_cancel_active_action(self) -> None: ...
-    def _start_action_thread(self, work: Callable[[], object], *, label: str, action_id: str) -> threading.Thread: ...
+    def _start_action_thread(self, work: Callable[[], None], *, label: str, action_id: str) -> threading.Thread: ...
     def _start_action(
         self,
         label: str,
-        action_fn: Callable[..., object],
+        action_fn: Callable[..., None],
         *,
         action_id: str,
         marks_dirty: bool = False,
@@ -455,7 +471,7 @@ def present_request(
 
     interaction_host = _query_required(self, "#interaction-host", Vertical)
 
-    def _resolve_response(response: object) -> None:
+    def _resolve_response(response: _InteractionResponse) -> None:
         self._resolve_request(request, response)
 
     pane = _InteractionPane(request, submit_response_fn=_resolve_response)
@@ -470,19 +486,19 @@ def present_request(
     self._refresh_shell_state()
 
 
-async def present_request_async(self: _ActionsHost, request: InteractionRequest) -> object:
+async def present_request_async(self: _ActionsHost, request: InteractionRequest) -> _InteractionResponse:
     self.present_request(request)
     return await asyncio.wrap_future(request.result_future)
 
 
-def _track_ui_task(self: _ActionsHost, task: asyncio.Task[object]) -> None:
-    pending_ui_tasks: set[asyncio.Task[object]] | None = self._pending_ui_tasks
+def _track_ui_task(self: _ActionsHost, task: asyncio.Task[None]) -> None:
+    pending_ui_tasks: set[asyncio.Task[None]] | None = self._pending_ui_tasks
     if pending_ui_tasks is None:
         pending_ui_tasks = set()
         self._pending_ui_tasks = pending_ui_tasks
     pending_ui_tasks.add(task)
 
-    def _on_task_done(done_task: asyncio.Task[object]) -> None:
+    def _on_task_done(done_task: asyncio.Task[None]) -> None:
         pending_ui_tasks.discard(done_task)
         if done_task.cancelled():
             return
@@ -497,7 +513,7 @@ def _track_ui_task(self: _ActionsHost, task: asyncio.Task[object]) -> None:
 
 def _schedule_ui_coroutine(
     self: _ActionsHost,
-    coroutine_factory: Callable[[], Coroutine[object, object, object]],
+    coroutine_factory: Callable[[], Coroutine[object, object, None]],
     *,
     fallback_fn: Callable[[], None] | None = None,
 ) -> None:
@@ -511,13 +527,13 @@ def _schedule_ui_coroutine(
     _track_ui_task(self, task)
 
 
-def _complete_request(self: _ActionsHost, request: InteractionRequest, response: object) -> None:
+def _complete_request(self: _ActionsHost, request: InteractionRequest, response: _InteractionResponse) -> None:
     request.response = response
     if not request.result_future.done():
         request.result_future.set_result(response)
 
 
-def _resolve_request(self: _ActionsHost, request: InteractionRequest, response: object) -> None:
+def _resolve_request(self: _ActionsHost, request: InteractionRequest, response: _InteractionResponse) -> None:
     if request is not self._active_request:
         return
 
@@ -679,7 +695,7 @@ def _show_error_modal(self: _ActionsHost, title: str, message: str) -> None:
     )
 
 
-def _on_error_modal_closed(self: _ActionsHost, _result: object | None = None) -> None:
+def _on_error_modal_closed(self: _ActionsHost, _result: None = None) -> None:
     self._error_modal_active = False
 
 
@@ -719,7 +735,7 @@ def _write_output(self: _ActionsHost, text: str) -> None:
         self._show_error_modal("Failed to load target", error_message)
 
 
-def _call_on_ui(self: _ActionsHost, callback: Callable[..., object], *args: object, **kwargs: object) -> None:
+def _call_on_ui[ReturnT](self: _ActionsHost, callback: Callable[..., ReturnT], *args: object, **kwargs: object) -> None:
     """Marshal a worker callback onto the UI thread, or drop it after the exit.
 
     The analysis runs on a daemon thread that the app does not join, so a quit
@@ -963,7 +979,7 @@ def action_focus_previous_control(self: _ActionsHost) -> None:
 
 
 def _start_action_thread(
-    self: _ActionsHost, work: Callable[[], object], *, label: str, action_id: str
+    self: _ActionsHost, work: Callable[[], None], *, label: str, action_id: str
 ) -> threading.Thread:
     """Run an action on a daemon thread the app never joins.
 
@@ -980,7 +996,7 @@ def _start_action_thread(
 def _start_action(
     self: _ActionsHost,
     label: str,
-    action_fn: Callable[..., object],
+    action_fn: Callable[..., None],
     *,
     action_id: str,
     marks_dirty: bool = False,
@@ -1187,7 +1203,7 @@ def _start_project_ast_refresh(self: _ActionsHost) -> None:
     self.push_screen(screen, callback=self._finish_project_ast_refresh)
 
 
-def _finish_project_ast_refresh(self: _ActionsHost, result: object | None) -> None:
+def _finish_project_ast_refresh(self: _ActionsHost, result: _AstRefreshModalResult | None) -> None:
     self._ast_refresh_pending = False
     if isinstance(result, _AstRefreshModalResult):
         output = result.output.strip("\n")
@@ -1210,7 +1226,7 @@ def _open_project_browser(self: _ActionsHost) -> None:
     if not projects_dir.is_dir():
         projects_dir = Path.cwd().resolve()
 
-    def _on_project_result(result: object) -> None:
+    def _on_project_result(result: Path | tuple[str, Path] | None) -> None:
         if isinstance(result, Path):
             try:
                 project = _load_project_fn(result)
@@ -1227,7 +1243,7 @@ def _open_project_browser(self: _ActionsHost) -> None:
 
 
 def _confirm_delete_configuration(self: _ActionsHost, path: Path) -> None:
-    def _do_delete(response: object) -> None:
+    def _do_delete(response: _InteractionResponse) -> None:
         if not bool(response):
             self._write_output("Delete canceled.")
             return
@@ -1283,7 +1299,7 @@ def _new_project(self: _ActionsHost) -> None:
             target = target.with_suffix(_SLPROJ_FILENAME)
         return target.resolve()
 
-    def _apply_response(response: object) -> None:
+    def _apply_response(response: _InteractionResponse) -> None:
         raw = str(response or "").strip()
         if not raw:
             self._write_output("Configuration path cannot be empty.")
@@ -1351,11 +1367,9 @@ def _config_mode(cfg_raw: Mapping[str, object]) -> ConfigMode:
     return "draft" if raw_mode == "draft" else "official"
 
 
-def _project_capacity_table(project: SattLintProjectFile) -> object:
-    """The project file's capacity table, or the standard values when it has none."""
-    project_data: dict[str, object] = dict(project.data)
-    table = project_data.get("string_capacities")
-    return standard_string_capacities_dict() if table is None else table
+def _project_capacity_table(project: SattLintProjectFile) -> StringCapacitiesDict:
+    """The project file's capacity table."""
+    return project.data["string_capacities"]
 
 
 def _project_string_capacities(cfg_raw: Mapping[str, object], project: SattLintProjectFile) -> StringCapacitiesDict:
@@ -1541,7 +1555,7 @@ def on_button_pressed(self: _ActionsHost, event: Button.Pressed) -> None:
     button_id = event.button.id or ""
     if self._handle_string_capacity_button(button_id):
         return
-    button_actions: dict[str, Callable[[], object]] = {
+    button_actions: dict[str, Callable[[], None]] = {
         "setup-target-remove": lambda: self._remove_selected_setup_target(self._selected_configured_target),
         "setup-target-browse": self._open_file_browser,
         "analyze-run-selected": self._run_selected_analyzers,
@@ -1585,17 +1599,17 @@ if TYPE_CHECKING:
 
     class _TextualActionsMixin:
         def present_request(
-            self, request: InteractionRequest, on_response_fn: Callable[[object], None] | None = None
+            self, request: InteractionRequest, on_response_fn: Callable[[_InteractionResponse], None] | None = None
         ) -> None: ...
-        async def present_request_async(self, request: InteractionRequest) -> object: ...
+        async def present_request_async(self, request: InteractionRequest) -> _InteractionResponse: ...
         def _schedule_ui_coroutine(
             self,
-            coroutine_factory: Callable[[], Coroutine[object, object, object]],
+            coroutine_factory: Callable[[], Coroutine[object, object, None]],
             *,
             fallback_fn: Callable[[], None] | None = None,
         ) -> None: ...
-        def _complete_request(self, request: InteractionRequest, response: object) -> None: ...
-        def _resolve_request(self, request: InteractionRequest, response: object) -> None: ...
+        def _complete_request(self, request: InteractionRequest, response: _InteractionResponse) -> None: ...
+        def _resolve_request(self, request: InteractionRequest, response: _InteractionResponse) -> None: ...
         def _refresh_summary(self) -> None: ...
         def _set_active_action(self, action_id: str | None) -> None: ...
         def _clear_output_widget(self, output_widget: _WidgetHandle) -> None: ...
@@ -1606,10 +1620,10 @@ if TYPE_CHECKING:
         def _rebuild_output_widget(self, output_widget: _WidgetHandle) -> None: ...
         def _capture_error_modal_output(self, text: str) -> str | None: ...
         def _show_error_modal(self, title: str, message: str) -> None: ...
-        def _on_error_modal_closed(self, _result: object | None = None) -> None: ...
+        def _on_error_modal_closed(self, _result: None = None) -> None: ...
         def _report_error(self, title: str, message: str) -> None: ...
         def _write_output(self, text: str) -> None: ...
-        def _call_on_ui(self, callback: Callable[..., object], *args: object, **kwargs: object) -> None: ...
+        def _call_on_ui[ReturnT](self, callback: Callable[..., ReturnT], *args: object, **kwargs: object) -> None: ...
         def _emit_output_from_thread(self, text: str) -> None: ...
         def _clear_session_output(self) -> None: ...
         def _clear_output_and_refocus(self) -> None: ...
@@ -1621,7 +1635,7 @@ if TYPE_CHECKING:
         def _interaction_locked(self) -> bool: ...
         def _load_project_object(self, project: SattLintProjectFile) -> None: ...
         def _start_project_ast_refresh(self) -> None: ...
-        def _finish_project_ast_refresh(self, result: object | None) -> None: ...
+        def _finish_project_ast_refresh(self, result: _AstRefreshModalResult | None) -> None: ...
         def _open_project_browser(self) -> None: ...
         def _confirm_delete_configuration(self, path: Path) -> None: ...
         def _new_project(self) -> None: ...
@@ -1646,13 +1660,11 @@ if TYPE_CHECKING:
         def _request_cancel_active_action(self) -> None: ...
         def action_focus_next_control(self) -> None: ...
         def action_focus_previous_control(self) -> None: ...
-        def _start_action_thread(
-            self, work: Callable[[], object], *, label: str, action_id: str
-        ) -> threading.Thread: ...
+        def _start_action_thread(self, work: Callable[[], None], *, label: str, action_id: str) -> threading.Thread: ...
         def _start_action(
             self,
             label: str,
-            action_fn: Callable[..., object],
+            action_fn: Callable[..., None],
             *,
             action_id: str,
             marks_dirty: bool = False,

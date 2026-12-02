@@ -11,13 +11,14 @@ the shared value/state models live in `_string_models.py`.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
 from sattlint.parser_api import (
     Assignment,
     BasePicture,
     BinOp,
+    CodeItem,
     FrameModule,
     FuncCall,
     FuncCallStmt,
@@ -27,6 +28,7 @@ from sattlint.parser_api import (
     ParameterMapping,
     ScalarDatatype,
     SingleModule,
+    SLExpression,
     TernaryOp,
     UnaryOp,
     Variable,
@@ -86,6 +88,8 @@ if TYPE_CHECKING:
     from ..models.project_graph import ProjectGraph
 
 __all__ = ["ExactStringInferenceEngine", "StringCandidate", "StringInferenceResult", "StringProvenanceSegment"]
+
+type _StatementTree = CodeItem | SLExpression | Sequence[_StatementTree]
 
 
 log = logging.getLogger("SattLint")
@@ -489,7 +493,7 @@ class ExactStringInferenceEngine:
 
     def _execute_statement_list(
         self,
-        statements: list[object] | tuple[object, ...],
+        statements: Sequence[_StatementTree],
         state: _AbstractState,
         scope: ScopeContext,
     ) -> _AbstractState:
@@ -498,7 +502,9 @@ class ExactStringInferenceEngine:
             current = self._execute_statement(statement, current, scope)
         return current
 
-    def _execute_statement(self, statement: object, state: _AbstractState, scope: ScopeContext) -> _AbstractState:
+    def _execute_statement(
+        self, statement: _StatementTree, state: _AbstractState, scope: ScopeContext
+    ) -> _AbstractState:
         if isinstance(statement, (list, tuple)):
             return self._execute_statement_list(statement, state, scope)
         if isinstance(statement, Assignment):
@@ -529,8 +535,8 @@ class ExactStringInferenceEngine:
 
     def _execute_assignment(
         self,
-        target_node: object,
-        value_node: object,
+        target_node: SLExpression,
+        value_node: SLExpression,
         state: _AbstractState,
         scope: ScopeContext,
     ) -> _AbstractState:
@@ -567,7 +573,7 @@ class ExactStringInferenceEngine:
     def _execute_builtin_call(
         self,
         raw_name: str,
-        args: list[object],
+        args: list[SLExpression],
         state: _AbstractState,
         scope: ScopeContext,
     ) -> _AbstractState:
@@ -588,7 +594,7 @@ class ExactStringInferenceEngine:
     def _execute_cursor_or_trim_builtin(
         self,
         name: str,
-        args: list[object],
+        args: list[SLExpression],
         state: _AbstractState,
         scope: ScopeContext,
         next_state: _AbstractState,
@@ -628,7 +634,7 @@ class ExactStringInferenceEngine:
     def _execute_copy_or_concatenate_builtin(
         self,
         name: str,
-        args: list[object],
+        args: list[SLExpression],
         state: _AbstractState,
         scope: ScopeContext,
         next_state: _AbstractState,
@@ -667,7 +673,7 @@ class ExactStringInferenceEngine:
     def _execute_length_transform_builtin(
         self,
         name: str,
-        args: list[object],
+        args: list[SLExpression],
         state: _AbstractState,
         scope: ScopeContext,
         next_state: _AbstractState,
@@ -722,7 +728,7 @@ class ExactStringInferenceEngine:
     def _execute_national_case_builtin(
         self,
         name: str,
-        args: list[object],
+        args: list[SLExpression],
         state: _AbstractState,
         scope: ScopeContext,
         next_state: _AbstractState,
@@ -752,7 +758,9 @@ class ExactStringInferenceEngine:
 
         return next_state
 
-    def _eval_string_expr(self, expr: object, state: _AbstractState, scope: ScopeContext) -> StringInferenceResult:
+    def _eval_string_expr(
+        self, expr: SLExpression, state: _AbstractState, scope: ScopeContext
+    ) -> StringInferenceResult:
         if isinstance(expr, str):
             return _result_for_literal(
                 expr,
@@ -781,7 +789,7 @@ class ExactStringInferenceEngine:
 
         return _unknown_string_result()
 
-    def _eval_int_expr(self, expr: object, state: _AbstractState, scope: ScopeContext) -> _IntResult:
+    def _eval_int_expr(self, expr: SLExpression, state: _AbstractState, scope: ScopeContext) -> _IntResult:
         if isinstance(expr, bool):
             return _IntResult()
         if isinstance(expr, int):

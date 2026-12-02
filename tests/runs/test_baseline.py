@@ -21,6 +21,7 @@ from sattlint.runs.baseline import (
     relative_source_file,
     save_baseline,
 )
+from sattlint.types import JsonValue
 
 
 def _entry(
@@ -60,8 +61,8 @@ def _baseline(*entries: BaselineEntry) -> Baseline:
     )
 
 
-def _entry_document(**overrides: object) -> dict[str, object]:
-    document: dict[str, object] = {
+def _entry_document(**overrides: JsonValue) -> dict[str, JsonValue]:
+    document: dict[str, JsonValue] = {
         "identity": "f_a",
         "analyzer": "variables",
         "kind": "unused",
@@ -192,7 +193,7 @@ def test_malformed_json_is_rejected(tmp_path: Path) -> None:
         ("message", 5),
     ],
 )
-def test_wrong_field_type_is_rejected(tmp_path: Path, field: str, value: object) -> None:
+def test_wrong_field_type_is_rejected(tmp_path: Path, field: str, value: JsonValue) -> None:
     path = tmp_path / "baseline.json"
     _write_document(path, entries=[_entry_document(**{field: value})])
 

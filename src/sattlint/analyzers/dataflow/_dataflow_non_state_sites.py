@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING
 
 from sattlint.parser_api import (
     Assignment,
+    CodeItem,
     FrameModule,
     FuncCall,
     FuncCallStmt,
@@ -42,6 +43,7 @@ from sattlint.parser_api import (
     ModuleTypeInstance,
     Sequence,
     SFCAlternative,
+    SFCBodyItem,
     SFCFork,
     SFCParallel,
     SFCStep,
@@ -460,7 +462,7 @@ def _walk_sequence(
 
 def _walk_sequence_nodes(
     self: DataflowAnalyzer,
-    nodes: SequenceABC[object],
+    nodes: SequenceABC[SFCBodyItem],
     context: ScopeContext,
     module_path: list[str],
     sequence_key: tuple[str, ...],
@@ -568,7 +570,7 @@ def _transition_loop_step_name(nodes: SequenceABC[object], index: int) -> str | 
 
 def _record_statement(
     self: DataflowAnalyzer,
-    statement: object,
+    statement: CodeItem,
     context: ScopeContext,
     module_path: list[str],
     continuous_site: str | None,
@@ -669,14 +671,14 @@ def _record_statement(
 
 def _condition_guard_facts(
     self: DataflowAnalyzer,
-    condition: object,
+    condition: SLExpression,
     context: ScopeContext,
     *,
     negated: bool = False,
 ) -> frozenset[GuardConstraint]:
     """Return the simple facts the condition proves, or none when unknown."""
 
-    def resolve_symbol(expr: object) -> tuple[str, ...] | None:
+    def resolve_symbol(expr: SLExpression) -> tuple[str, ...] | None:
         resolved = self._resolve_ref(expr, context)
         return None if resolved is None else resolved.symbol_key
 
@@ -763,7 +765,7 @@ def _record_expression(
 
 def _record_ref(
     self: DataflowAnalyzer,
-    ref: object,
+    ref: SLExpression,
     kind: str,
     context: ScopeContext,
     module_path: list[str],

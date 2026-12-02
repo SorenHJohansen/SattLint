@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Protocol
 
 from sattlint.parser_api import (
+    CodeItem,
     GraphObject,
     InteractObject,
     ModuleCode,
@@ -15,6 +16,7 @@ from sattlint.parser_api import (
     ModuleHeader,
     ModuleTypeDef,
     SFCBodyItem,
+    SLExpression,
     Tail,
     Variable,
 )
@@ -161,7 +163,7 @@ class VariablesTraversalMixin(Protocol):
         env: dict[str, Variable],
         path: list[str],
         context: ScopeContext,
-    ) -> list[object]:
+    ) -> list[SLExpression | None]:
         return _walk_seq_nodes(self, nodes, env, path, context)
 
     def _walk_stmt_or_expr(
@@ -174,7 +176,7 @@ class VariablesTraversalMixin(Protocol):
     ) -> None:
         _walk_stmt_or_expr(self, obj, context, path, is_ui_read=is_ui_read)
 
-    def _set_current_statement(self: VariablesAnalyzer, obj: object) -> None:
+    def _set_current_statement(self: VariablesAnalyzer, obj: CodeItem | SLExpression | None) -> None:
         _set_current_statement(self, obj)
 
 

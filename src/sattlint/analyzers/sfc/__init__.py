@@ -12,6 +12,7 @@ from sattlint.parser_api import (
     BasePicture,
     CodeComment,
     SFCAlternative,
+    SFCBodyItem,
     SFCFork,
     SFCParallel,
     SFCStep,
@@ -95,7 +96,7 @@ def _is_empty_step(node: object) -> bool:
 
 def _inspect_sfc_linear_nodes(
     findings: list[SfcReachabilityFinding],
-    nodes: SequenceABC[object] | None,
+    nodes: SequenceABC[SFCBodyItem] | None,
     module_path: list[str],
     sequence_name: str,
     branch_path: tuple[int, ...] = (),

@@ -37,6 +37,7 @@ from sattlint.runs import (
     scan_runs,
 )
 from sattlint.runs import io as runs_io
+from sattlint.types import JsonValue
 
 
 def _sample_record() -> RunRecord:
@@ -197,11 +198,11 @@ def test_run_stage_timings_are_not_stored(tmp_path: Path) -> None:
     assert target_payload["analyzers"][0]["duration_ms"] == 9.5
 
 
-def _object_list(value: object) -> TypeIs[list[object]]:
+def _object_list(value: JsonValue) -> TypeIs[list[JsonValue]]:
     return isinstance(value, list)
 
 
-def _object_map(value: object) -> TypeIs[dict[str, object]]:
+def _object_map(value: JsonValue) -> TypeIs[dict[str, JsonValue]]:
     return isinstance(value, dict)
 
 

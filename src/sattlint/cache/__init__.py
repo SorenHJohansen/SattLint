@@ -816,21 +816,21 @@ CACHE_MODEL_VERSION = 2
 #: version 3 keeps every same-named module-type definition visible to resolution.
 CACHE_FOUNDATION_VERSION = 3
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
-    "comment-code": "2026-12-02-coverage-wave5",
-    "cyclomatic-complexity": "2026-12-02-coverage-wave5",
-    "sfc": "2026-12-02-coverage-wave5",
-    "variables": "2026-12-02-coverage-wave5",
-    "datatype-fields": "2026-12-02-coverage-wave5",
-    "moduletype-usage": "2026-12-02-coverage-wave5",
-    "module-layout": "2026-12-02-coverage-wave5",
-    "picture-display-paths": "2026-12-02-coverage-wave5",
-    "icf": "2026-12-02-coverage-wave5",
-    "dataflow": "2026-12-02-coverage-wave5",
-    "same-cycle": "2026-12-02-coverage-wave5",
-    "alarm-integrity": "2026-12-02-coverage-wave5",
-    "library-contracts": "2026-12-02-coverage-wave5",
-    "string-capacity": "2026-12-02-coverage-wave5",
-    "string-style": "2026-12-02-coverage-wave5",
+    "comment-code": "2026-12-02-object-narrowing",
+    "cyclomatic-complexity": "2026-12-02-object-narrowing",
+    "sfc": "2026-12-02-object-narrowing",
+    "variables": "2026-12-02-object-narrowing",
+    "datatype-fields": "2026-12-02-object-narrowing",
+    "moduletype-usage": "2026-12-02-object-narrowing",
+    "module-layout": "2026-12-02-object-narrowing",
+    "picture-display-paths": "2026-12-02-object-narrowing",
+    "icf": "2026-12-02-object-narrowing",
+    "dataflow": "2026-12-02-object-narrowing",
+    "same-cycle": "2026-12-02-object-narrowing",
+    "alarm-integrity": "2026-12-02-object-narrowing",
+    "library-contracts": "2026-12-02-object-narrowing",
+    "string-capacity": "2026-12-02-object-narrowing",
+    "string-style": "2026-12-02-object-narrowing",
 }
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol

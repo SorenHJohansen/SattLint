@@ -84,7 +84,7 @@ def display_path(path: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def dedupe_findings(findings: Iterable[StringUsageFinding]) -> list[StringUsageFinding]:
-    unique: dict[tuple[object, ...], StringUsageFinding] = {}
+    unique: dict[tuple[str | tuple[str, ...], ...], StringUsageFinding] = {}
     for finding in findings:
         key = (finding.kind, finding.module_path, finding.site, finding.message)
         unique.setdefault(key, finding)

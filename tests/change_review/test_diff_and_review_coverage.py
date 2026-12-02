@@ -31,6 +31,7 @@ from sattlint.change_review import (
     build_change_review,
     compute_semantic_diff,
 )
+from sattlint.change_review._ast_normalize import AstFragment
 from sattlint.change_review._code_model import (
     BlockModel,
     CodeModel,
@@ -152,7 +153,7 @@ def _definition(
 def _statement(
     key: tuple[str | int, ...],
     *,
-    fingerprint: object = (),
+    fingerprint: AstFragment = (),
     span: SourceSpan | None = None,
     source_file: str | None = "Demo.s",
     produced_keys: tuple[tuple[str, ...], ...] = (),
@@ -427,7 +428,7 @@ def test_replacement_run_pairs_unknown_parser_nodes_of_one_type():
     assert added == []
 
 
-def _assignment_fingerprint(target_node: str) -> tuple[object, ...]:
+def _assignment_fingerprint(target_node: str) -> AstFragment:
     return (
         "dc",
         "Assignment",
@@ -449,7 +450,7 @@ def test_replacement_run_keeps_assignments_with_unknown_targets_apart():
     assert added == draft
 
 
-def _call_statement_fingerprint(call_node: str) -> tuple[object, ...]:
+def _call_statement_fingerprint(call_node: str) -> AstFragment:
     return ("dc", "FuncCallStmt", (("call", ("dc", call_node, ())),))
 
 

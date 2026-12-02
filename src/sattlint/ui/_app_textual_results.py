@@ -51,6 +51,7 @@ from ..utils.terminal_text import sanitize_terminal_label
 from ._app_textual_shared import (
     InteractionRequest,
     _CompatStatic,
+    _InteractionResponse,
     _query_required,
     _QueryHost,
 )
@@ -999,9 +1000,9 @@ class _ResultsHost(_QueryHost, Protocol):
     _selected_results_module: _ModuleSelection | None
     _results_show_empty_analyzers_flag: bool
 
-    def call_after_refresh(self, callback: Callable[[], object]) -> None: ...
+    def call_after_refresh(self, callback: Callable[[], None]) -> None: ...
     def present_request(
-        self, request: InteractionRequest, on_response_fn: Callable[[object], None] | None = None
+        self, request: InteractionRequest, on_response_fn: Callable[[_InteractionResponse], None] | None = None
     ) -> None: ...
     def _write_output(self, text: str) -> None: ...
     def _report_error(self, title: str, message: str) -> None: ...
@@ -1349,7 +1350,7 @@ def _delete_selected_run(self: _ResultsHost) -> None:
 
     run_label = _format_run_timestamp(record.finished_at)
 
-    def _do_delete(response: object) -> None:
+    def _do_delete(response: _InteractionResponse) -> None:
         if not bool(response):
             self._write_output("Delete canceled.")
             return

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeIs, overload
+from typing import TYPE_CHECKING, overload
 
+from ..cache.decoding import as_object_dict, as_object_set, as_sequence
 from ..parser_api import BasePicture, DataType, ModuleTypeDef
 from ..utils.casefolding import identifier_equal, unit_key
 from .cache_provenance import CacheProvenance
@@ -203,24 +204,9 @@ _LOAD_TIMING_FIELDS = (
 )
 
 
-def _is_object_mapping(value: object) -> TypeIs[dict[object, object]]:
-    """Whether a value is a dict, with ``object`` keys and values."""
-    return isinstance(value, dict)
-
-
-def _is_object_sequence(value: object) -> TypeIs[list[object] | tuple[object, ...]]:
-    """Whether a value is a list or tuple, with ``object`` elements."""
-    return isinstance(value, list | tuple)
-
-
-def _is_object_set(value: object) -> TypeIs[set[object] | frozenset[object]]:
-    """Whether a value is a set, with ``object`` elements."""
-    return isinstance(value, (set, frozenset))
-
-
 def _as_float_map(value: object) -> dict[str, float]:
     """A stored timing map, ignoring entries the pickled layout cannot express."""
-    if not _is_object_mapping(value):
+    if not as_object_dict(value):
         return {}
     return {
         name: float(seconds)
@@ -230,7 +216,7 @@ def _as_float_map(value: object) -> dict[str, float]:
 
 
 def _as_nested_float_map(value: object) -> dict[str, dict[str, float]]:
-    if not _is_object_mapping(value):
+    if not as_object_dict(value):
         return {}
     return {name: _as_float_map(inner) for name, inner in value.items() if isinstance(name, str)}
 
@@ -247,13 +233,13 @@ _LOAD_DIAGNOSTIC_FIELDS = (
 
 
 def _as_string_list(value: object) -> list[str]:
-    if not _is_object_sequence(value) or not isinstance(value, list):
+    if not as_sequence(value) or not isinstance(value, list):
         return []
     return [entry for entry in value if isinstance(entry, str)]
 
 
 def _as_failure_map(value: object) -> dict[str, ProjectFailure]:
-    if not _is_object_mapping(value):
+    if not as_object_dict(value):
         return {}
     return {
         name: failure
@@ -263,13 +249,13 @@ def _as_failure_map(value: object) -> dict[str, ProjectFailure]:
 
 
 def _as_string_set(value: object) -> set[str]:
-    if not _is_object_set(value):
+    if not as_object_set(value):
         return set()
     return {entry for entry in value if isinstance(entry, str)}
 
 
 def _as_count_map(value: object) -> dict[str, int]:
-    if not _is_object_mapping(value):
+    if not as_object_dict(value):
         return {}
     return {name: count for name, count in value.items() if isinstance(name, str) and isinstance(count, int)}
 
@@ -283,7 +269,7 @@ def _as_optional_str(value: object) -> str | None:
 
 
 def _as_path_frozenset(value: object) -> frozenset[Path]:
-    if not _is_object_set(value):
+    if not as_object_set(value):
         return frozenset()
     return frozenset(entry for entry in value if isinstance(entry, Path))
 

@@ -3,16 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
-from typing import Protocol, cast
 
 from sattlint.parser_api import ParameterMapping, Variable, VarRef
 
 type AliasLink = tuple[Variable, Variable, str]
-
-
-class _ParameterMappingPayloads(Protocol):
-    source: object
-    target: object
 
 
 def var_ref_text(value: object) -> str | None:
@@ -24,13 +18,11 @@ def var_ref_text(value: object) -> str | None:
 
 
 def mapping_source_ref(pm: ParameterMapping) -> str | None:
-    typed_pm = cast(_ParameterMappingPayloads, pm)
-    return var_ref_text(typed_pm.source)
+    return var_ref_text(pm.source)
 
 
 def mapping_target_ref(pm: ParameterMapping) -> str | None:
-    typed_pm = cast(_ParameterMappingPayloads, pm)
-    return var_ref_text(typed_pm.target)
+    return var_ref_text(pm.target)
 
 
 def ordered_alias_links(links: Sequence[AliasLink]) -> Iterator[AliasLink]:
