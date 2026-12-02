@@ -2080,14 +2080,14 @@
   },
   "tests/corpus/test_manifest_schema.py": {
     "any": 0,
-    "cast": 4,
-    "object": 12,
+    "cast": 6,
+    "object": 21,
     "pyright": 0,
     "type_ignore": 0
   },
   "tests/corpus/test_workspace_corpus.py": {
-    "any": 11,
-    "cast": 9,
+    "any": 14,
+    "cast": 10,
     "object": 0,
     "pyright": 0,
     "type_ignore": 0
