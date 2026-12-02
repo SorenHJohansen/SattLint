@@ -17,7 +17,7 @@ def test_print_output_preserves_print_semantics() -> None:
 
 def test_print_output_replaces_a_character_the_stream_cannot_encode() -> None:
     buffer = io.BytesIO()
-    stream = io.TextIOWrapper(buffer, encoding="cp1252", errors="strict")
+    stream = io.TextIOWrapper(buffer, encoding="cp1252", errors="strict", newline="")
 
     print_output("✔ done", file=stream)
     stream.flush()
