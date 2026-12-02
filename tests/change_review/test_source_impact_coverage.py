@@ -465,14 +465,11 @@ def test_a_source_file_that_cannot_be_measured_is_skipped(tmp_path: Path, monkey
     ghost = tmp_path / "ghost-stat.s"
     ghost.write_text("ghost", encoding="utf-8")
     real_stat = Path.stat
-    stat_calls = 0
 
     def _guarded_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
-        nonlocal stat_calls
+        # The loader checks existence with os.stat, which does not go through
+        # Path.stat, so the first Path.stat call for the ghost is the size read.
         if self == ghost:
-            stat_calls += 1
-            if stat_calls == 1:
-                return real_stat(self, follow_symlinks=follow_symlinks)
             raise OSError("stat refused")
         return real_stat(self, follow_symlinks=follow_symlinks)
 

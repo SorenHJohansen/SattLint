@@ -90,7 +90,7 @@ jobs:
       - name: Full pytest with coverage
         run: >-
           uv run --frozen python -m pytest -q --tb=short --cov=sattlint
-          --cov-branch --cov-report=term-missing --cov-fail-under=99.9
+          --cov-branch --cov-report=term-missing --cov-fail-under=100
 
       - name: Package smoke (clean wheel install)
         run: |

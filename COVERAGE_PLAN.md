@@ -19,19 +19,21 @@ Baseline (full suite, `--cov-branch`, 2026-12-02):
 
 Definition of done:
 
-1. Combined line+branch coverage **≥ 99.5%**, line **≥ 99.5%**, branch **≥ 99%**.
+1. Combined line+branch coverage **100.00%**, line **100.00%**, branch
+   **100.00%** on the measured set.
 2. Every remaining miss is either:
    - covered by a behavior test, or
    - in the exclusion register in section 7 with a reason, or
    - deleted as dead code.
-3. CI measures branches (`--cov-branch`) and the aggregate floor is ratcheted
-   to the achieved number so coverage cannot regress.
+3. CI measures branches (`--cov-branch`) and the aggregate floor is 100
+   percent, so coverage cannot regress at all.
 4. No test added solely to execute a line: each test asserts an observed
    result, finding, artifact, or documented exception contract.
 5. Full verification passes: Ruff, format check, Pyright, full pytest.
 
 **Achieved (2026-12-02):** 100.00% lines, 100.00% branches, 0 miss points,
-5,940 passed / 4 skipped. Every exclusion in section 7 names the validating
+5,940 passed / 4 skipped. The gate enforces 100 percent on both metrics. Every
+exclusion in section 7 names the validating
 seam that makes the branch unreachable; dead code found by the sweep was
 deleted rather than excluded.
 
@@ -265,7 +267,7 @@ at 100%.
 - Fix stragglers; delete dead code found during the sweep.
 - Audit all `# pragma: no cover` (old and new): remove stale exclusions, add
   reasons to the exclusion register.
-- Set the final CI floor to achieved combined minus 0.25, rounded down.
+- Set the final CI floor to 100 percent.
 - Update `docs/testing.md` coverage section and this plan's progress ledger.
 - Final `/verify`, reviewer pass, commit.
 
@@ -273,7 +275,7 @@ at 100%.
 test proves `python -m sattlint` exits 2, and the guard is registered because
 the parent coverage process cannot record the child. The final gate reports
 100.00% lines, 100.00% branches, 0 miss points, 5,940 passed / 4 skipped. CI
-floor is 99.9. Remaining decisions (SFC compare algebra, unused semantic
+floor is 100. Remaining decisions (SFC compare algebra, unused semantic
 helpers) are recorded as post-coverage cleanup, not coverage debt.
 
 ## 5. Subagent brief template
@@ -398,8 +400,8 @@ Pending candidates (not yet approved):
 | 4 | 95.05 | 96.32 | 91.44 | 2,158 | 24 | `98f79a49` |
 | 5 | 96.55 | 97.37 | 94.21 | 1,502 | 24 | `d364f5b8` |
 | 6 | 97.78 | 98.21 | 96.54 | 968 | 24 | `57996ce0` |
-| 7 | 100.00 | 100.00 | 100.00 | 0 | 4 | pending |
-| 8 | 100.00 | 100.00 | 100.00 | 0 | 0 | pending |
+| 7 | 100.00 | 100.00 | 100.00 | 0 | 4 | `8640e12b` |
+| 8 | 100.00 | 100.00 | 100.00 | 0 | 0 | `8640e12b` |
 
 ## 9. Triage table (filled in Wave 0)
 

@@ -89,8 +89,12 @@ markers = [
     "ui: Textual shell tests under tests/app (deselect with '-m \"not ui\"')",
 ]
 
+[tool.coverage.run]
+branch = true
+
 [tool.coverage.report]
 precision = 2
+fail_under = 100
 
 [project.scripts]
 sattlint = "sattlint.cli.startup:cli"

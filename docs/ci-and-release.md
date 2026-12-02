@@ -37,7 +37,7 @@ desktop platforms are Linux and Windows.
 ### Windows gate
 
 Runs the same lint, format, type, test, and clean-wheel smoke path on Windows.
-It does not run the coverage floor or the fuzz jobs.
+It does not run the 100 percent coverage gate or the fuzz jobs.
 
 ### Packaging matrix
 
