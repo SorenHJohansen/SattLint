@@ -224,7 +224,7 @@ def scan_project_targets(cfg: ConfigDict) -> TargetScan:
             path = paths[0]
             existing = seen.get(stem_key)
             if existing is not None:
-                if existing.path != path:
+                if existing.path != path:  # pragma: no branch - ordered roots drop duplicate real paths
                     scan.errors.append(
                         f"Target {path.stem!r} is provided by both {existing.path} and {path}. "
                         "Remove one file or correct program_dir, ABB_lib_dir, or other_lib_dirs."

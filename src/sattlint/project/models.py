@@ -105,7 +105,7 @@ class SattLintProjectFile:
             base_config = deep_merge_dict(base_config, dict(base))
         merged = deep_merge_dict(base_config, dict(self.to_config_dict()))
         merged_analysis = merged.get("analysis")
-        if _is_object_mapping(merged_analysis):
+        if _is_object_mapping(merged_analysis):  # pragma: no branch - to_config_dict always supplies analysis
             # The ceilings belong to the user configuration. Copying them over
             # the merged table keeps a project file from raising its own bound.
             for key, value in byte_limit_ceilings(base).items():

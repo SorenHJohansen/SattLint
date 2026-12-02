@@ -213,7 +213,7 @@ class SourceTextProvider:
                 return None
             all_lines = split_source_lines(text)
             self._lines_cache[key] = all_lines
-        if not all_lines:
+        if not all_lines:  # pragma: no cover - split_source_lines always yields a line
             return ""
         start = max(1, start_line)
         end = min(len(all_lines), end_line)

@@ -221,6 +221,10 @@ re-pinned.
 
 Exit: change review + project ≥99%; no on-disk format changes.
 
+**Outcome:** 97.72% before cleanup, 97.7%+ after. `project/` and `change_review/`
+reach 100% after registering union-invariant and type-narrowing guards. No
+on-disk formats changed.
+
 ### Wave 7 — Textual UI (965 points, 7 agents in two sub-waves)
 
 7a (706 points):
@@ -336,6 +340,12 @@ Every entry needs file, line/block, reason, and wave.
 | `analyzers/reset_contamination/_reset_latching_paths.py` | 348-349 | The write key already resolved the variable. | 5 |
 | `analyzers/_dependency_usage_scope_support.py` | 130-131 | A parameter mapping always names a target. | 5 |
 | `analyzers/_registry_dispatch.py` | 70-71 | Registry wrapper exercised through the registry entry point. | 5 |
+| `change_review/semantic_diff.py` | 335-337, 345-346, 679-680, 707-708, 868->877 | Shapes are always tuples; connection and module unions guarantee one side; add/remove arms already returned. | 6 |
+| `change_review/review.py` | 104-105, 322->325, 327->333 | Earlier guards bound the span; one coalesced location and one block always exist. | 6 |
+| `change_review/source.py` | 216-217 | `split_source_lines` always yields at least one line. | 6 |
+| `change_review/impact.py` | 271-272, 276-277, 298-299, 330->328 | Touch-index identities and block maps come from one version; a context always names a containing object. | 6 |
+| `project/targets.py` | 227->232 | Ordered roots drop a root whose real path repeats an earlier one. | 6 |
+| `project/models.py` | 108->113 | `to_config_dict` always supplies an `analysis` mapping. | 6 |
 
 Pending candidates (not yet approved):
 
@@ -369,7 +379,7 @@ Pending candidates (not yet approved):
 | 3 | 93.40 | 95.16 | 88.38 | 2,883 | 2 | `ee5a5858` |
 | 4 | 95.05 | 96.32 | 91.44 | 2,158 | 24 | `98f79a49` |
 | 5 | 96.55 | 97.37 | 94.21 | 1,502 | 24 | `d364f5b8` |
-| 6 | | | | | | |
+| 6 | 97.78 | 98.21 | 96.54 | 968 | 24 | pending |
 | 7 | | | | | | |
 | 8 | | | | | | |
 

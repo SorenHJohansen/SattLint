@@ -101,7 +101,7 @@ def _end_line_for_span(
     # The parser ends a line at CRLF, LF, or a lone CR, so counting only LF
     # collapses a CR-delimited block onto its first line.
     span_text = text[start:end]
-    if not span_text:
+    if not span_text:  # pragma: no cover - earlier guards bound the span
         return span_line
     return span_line + len(split_source_lines(span_text)) - 1
 
@@ -319,12 +319,12 @@ def _context_block_for(
                 line_end = draft_end
     else:
         preferred = draft_location if draft_location is not None else official_location
-        if preferred is not None:
+        if preferred is not None:  # pragma: no branch - one of the two locations exists
             source, file_name, line_start, line_end = preferred
 
     if file_name is None:
         fallback_block = draft_block if draft_block is not None else official_block
-        if fallback_block is not None:
+        if fallback_block is not None:  # pragma: no branch - file_name is set when a block exists
             file_name = fallback_block.source_file
             line_start = line_start if line_start is not None else fallback_block.line_start
             if line_end is None and fallback_block.last_span is not None:

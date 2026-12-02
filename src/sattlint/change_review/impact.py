@@ -268,12 +268,12 @@ class _RelevanceBuilder:
                     official_block = self._official_blocks.get(identity)
                     draft_block = self._draft_blocks.get(identity)
                     block = draft_block if draft_block is not None else official_block
-                    if block is None:
+                    if block is None:  # pragma: no cover - the identity comes from the same version
                         continue
                     official_reason = None if official_block is None else _touch_reason(official_block, key, symbol)
                     draft_reason = None if draft_block is None else _touch_reason(draft_block, key, symbol)
                     reason = _combined_touch_reason(official_reason, draft_reason)
-                    if reason is None:
+                    if reason is None:  # pragma: no cover - a touch-index key has at least one reason
                         continue
                     related_blocks.append(self._block_context(block, role="related", reasons=(reason,)))
 
@@ -295,7 +295,7 @@ class _RelevanceBuilder:
     def _register_variables_for_blocks(self) -> None:
         for block in self._block_registry.values():
             block_model = self._blocks.get((block.module_path, block.kind, block.name))
-            if block_model is None:
+            if block_model is None:  # pragma: no cover - registered blocks come from the same maps
                 continue
             for key in (*block_model.reads_keys, *block_model.writes_keys):
                 symbol = self._symbol_for_key(key)
@@ -327,7 +327,7 @@ class _RelevanceBuilder:
         change_contexts: list[tuple[int, ChangeSemanticContext]] = []
         for index, change in enumerate(changes, start=1):
             context = self._context_for_change(change, index)
-            if context != ChangeSemanticContext():
+            if context != ChangeSemanticContext():  # pragma: no branch - contexts always name a containing object
                 change_contexts.append((index - 1, context))
         self._register_variables_for_blocks()
 

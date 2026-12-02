@@ -2148,11 +2148,25 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/change_review/test_diff_and_review_coverage.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 4,
+    "pyright": 2,
+    "type_ignore": 0
+  },
   "tests/change_review/test_semantic_diff.py": {
     "any": 0,
     "cast": 0,
     "object": 1,
     "pyright": 0,
+    "type_ignore": 0
+  },
+  "tests/change_review/test_serialization_coverage.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 5,
+    "pyright": 1,
     "type_ignore": 0
   },
   "tests/change_review/test_settings.py": {
@@ -2161,6 +2175,13 @@
     "object": 0,
     "pyright": 0,
     "type_ignore": 1
+  },
+  "tests/change_review/test_source_impact_coverage.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 3,
+    "pyright": 1,
+    "type_ignore": 0
   },
   "tests/config/test_defaults.py": {
     "any": 0,
@@ -2449,6 +2470,13 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "tests/project/test_loading_coverage.py": {
+    "any": 6,
+    "cast": 28,
+    "object": 34,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/project/test_loading_memory.py": {
     "any": 0,
     "cast": 3,
@@ -2502,6 +2530,13 @@
     "any": 0,
     "cast": 2,
     "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/project/test_project_support_coverage.py": {
+    "any": 0,
+    "cast": 5,
+    "object": 9,
     "pyright": 1,
     "type_ignore": 0
   },
