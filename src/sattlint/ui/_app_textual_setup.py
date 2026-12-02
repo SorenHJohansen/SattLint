@@ -1,5 +1,5 @@
 # pyright: reportPrivateUsage=false, reportUnusedClass=false
-# The setup leaves expose their private helpers and shared _TEXTUAL_* names for
+# The setup leaves expose their private helpers and shared widget classes for
 # the UI to share by design, and the app imports the conditional mixin rather
 # than this module using it.
 
@@ -8,6 +8,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
+
+from textual.css.query import NoMatches, WrongType
 
 from ._app_textual_setup_actions import (
     _activate_view,
@@ -50,14 +52,15 @@ from ._app_textual_setup_targets import (
     _toggle_setup_mode,
     on_list_view_highlighted,
 )
-from ._app_textual_shared import _TEXTUAL_QUERY_ERRORS, _TEXTUAL_STATIC, _SetupTargetCandidate
+from ._app_textual_shared import _CompatStatic, _SetupTargetCandidate
 
 if TYPE_CHECKING:
+    from textual.visual import VisualType
     from textual.widgets import ListView
 
 
 class _UpdatableWidget(Protocol):
-    def update(self, text: str) -> None: ...
+    def update(self, content: VisualType, *, layout: bool = True) -> None: ...
 
 
 class _IntervalTimer(Protocol):
@@ -119,8 +122,8 @@ def _advance_output_title_spinner(self: _SetupOutputHost) -> None:
     self._output_title_spinner_frame_index = frame_index
     self._refresh_status_progress()
     try:
-        self.query_one("#output-title", _TEXTUAL_STATIC).update(self._output_title_text())
-    except _TEXTUAL_QUERY_ERRORS:
+        self.query_one("#output-title", _CompatStatic).update(self._output_title_text())
+    except (NoMatches, WrongType):
         return
 
 

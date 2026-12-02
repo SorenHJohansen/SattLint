@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import pytest
 from sattline_parser.models.ast_model import (
@@ -30,6 +29,7 @@ from sattline_parser.models.ast_model import (
 from sattline_parser.models.expressions import Assignment, BoolOp, FuncCall, FuncCallStmt, IfStmt, NotOp, VarRef
 
 from sattlint.analyzers.dataflow import analyze_dataflow
+from sattlint.analyzers.framework import Issue, SimpleReport
 from sattlint.parser_api import parse_source_file
 
 
@@ -41,7 +41,7 @@ def _varref(name: str) -> VarRef:
     return VarRef(name=name)
 
 
-def _report(code: list[CodeItem], variables: tuple[str, ...] = ("X", "Y", "Cond")):
+def _report(code: list[CodeItem], variables: tuple[str, ...] = ("X", "Y", "Cond")) -> SimpleReport:
     bp = BasePicture(
         header=_hdr("Root"),
         localvariables=[Variable(name=name, datatype=ScalarDatatype.INTEGER) for name in variables],
@@ -54,7 +54,7 @@ def _report(code: list[CodeItem], variables: tuple[str, ...] = ("X", "Y", "Cond"
     return analyze_dataflow(bp)
 
 
-def _record_report(code: list[CodeItem]):
+def _record_report(code: list[CodeItem]) -> SimpleReport:
     record_type = DataType(
         name="RecordType",
         description=None,
@@ -81,8 +81,18 @@ def _record_report(code: list[CodeItem]):
     return analyze_dataflow(bp)
 
 
-def _conflicting_kinds(report: Any) -> set[str]:
-    return {issue.kind for issue in report.issues if hasattr(issue, "kind")}
+def _conflicting_kinds(report: SimpleReport) -> set[str]:
+    return {issue.kind for issue in report.issues}
+
+
+def _condition_values(issues: list[Issue]) -> list[str]:
+    values: list[str] = []
+    for issue in issues:
+        assert issue.data is not None
+        condition = issue.data["condition"]
+        assert isinstance(condition, str)
+        values.append(condition)
+    return values
 
 
 def test_conflicting_constants_fires_when_constant_read_in_between() -> None:
@@ -363,7 +373,7 @@ def test_conflicting_constants_fires_after_read_in_branch_merge() -> None:
     assert "dataflow.conflicting_constants" in _conflicting_kinds(report)
 
 
-def _sequence_report(nodes: list[SFCBodyItem]) -> Any:
+def _sequence_report(nodes: list[SFCBodyItem]) -> SimpleReport:
     bp = BasePicture(
         header=_hdr("Root"),
         localvariables=[
@@ -691,7 +701,7 @@ def test_sfc_alternative_branch_transition_sees_the_pre_exit_guard() -> None:
     )
 
     issues = [issue for issue in report.issues if issue.kind == "dataflow.condition_always_false"]
-    assert [issue.data["condition"] for issue in issues] == ["NOT(Gate)"]
+    assert _condition_values(issues) == ["NOT(Gate)"]
 
 
 def test_sfc_alternative_branch_transition_does_not_see_the_exit_value() -> None:
@@ -717,7 +727,7 @@ def test_sfc_alternative_branch_transition_does_not_see_the_exit_value() -> None
     )
 
     issues = [issue for issue in report.issues if issue.kind == "dataflow.condition_always_false"]
-    assert [issue.data["condition"] for issue in issues] == ["Gate"]
+    assert _condition_values(issues) == ["Gate"]
 
 
 def test_equation_initializer_is_not_a_permanent_fact_across_scans() -> None:

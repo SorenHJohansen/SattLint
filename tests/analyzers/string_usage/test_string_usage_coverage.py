@@ -1,4 +1,3 @@
-# pyright: reportPrivateUsage=false
 """Behaviour of the string usage checks, literal flow, and their shared model.
 
 The checks read a synthetic module tree: declarations, literal writes, generic

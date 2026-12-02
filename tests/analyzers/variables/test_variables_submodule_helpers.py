@@ -1,8 +1,7 @@
 # pyright: reportPrivateUsage=false
 from __future__ import annotations
 
-from types import SimpleNamespace
-from typing import Any, cast
+from typing import cast
 
 import pytest
 from sattline_parser.ast import MappingSource, VarRef
@@ -23,10 +22,7 @@ from sattlint.analyzers.variables import VariableIssue
 from sattlint.analyzers.variables import _variables_submodules as variables_submodules_module
 from sattlint.analyzers.variables._variables_effect_flow import MappingPropagation
 from sattlint.utils.casefolding import identifier_key
-
-
-def _ns(**kwargs: Any) -> Any:
-    return SimpleNamespace(**kwargs)
+from tests.helpers.variable_test_support import ns as _ns
 
 
 def _ignore_call(*args: object, **kwargs: object) -> None:
@@ -119,7 +115,7 @@ def test_frame_module_subtree_walks_code_in_the_frame_scope(monkeypatch: pytest.
     def _walk_submodules(helper: object, children: object, context: object, path: list[str]) -> None:
         frame_calls.append(("subs", context, path))
 
-    frame_helper: Any = _ns(
+    frame_helper = _ns(
         walk_moduledef=_walk_moduledef,
         walk_module_code=_walk_module_code,
         contexts_by_module_path={},
@@ -182,7 +178,7 @@ def test_dependency_mapping_distinguishes_program_and_library_targets(monkeypatc
     def _not_root_origin(*args: object, **kwargs: object) -> bool:
         return False
 
-    def _empty_env(*args: object, **kwargs: object) -> Any:
+    def _empty_env(*args: object, **kwargs: object) -> object:
         return _ns(env={})
 
     def _resolve_dependency(*args: object, **kwargs: object) -> ModuleTypeDef:
@@ -202,7 +198,7 @@ def test_dependency_mapping_distinguishes_program_and_library_targets(monkeypatc
         assert resolved_path is not None
         checked.append((resolved_path, current_library))
 
-    helper: Any = _ns(
+    helper = _ns(
         is_external_typename=_no_external_type,
         bp=_ns(),
         unavailable_libraries=set(),
@@ -312,7 +308,7 @@ def test_walk_submodules_respects_limit_paths(monkeypatch: pytest.MonkeyPatch) -
         submodules=[],
     )
 
-    def _build_frame_context(*args: object, **kwargs: object) -> Any:
+    def _build_frame_context(*args: object, **kwargs: object) -> object:
         return _ns()
 
     def _skip_headers(*args: object, **kwargs: object) -> None:
@@ -327,7 +323,7 @@ def test_walk_submodules_respects_limit_paths(monkeypatch: pytest.MonkeyPatch) -
     def _walk_frame(*args: object, **kwargs: object) -> None:
         walked_calls.append("frame")
 
-    walker: Any = _ns(
+    walker = _ns(
         limit_to_module_path=["Elsewhere"],
         context_builder=_ns(build_for_frame=_build_frame_context),
     )
@@ -350,7 +346,7 @@ def test_missing_typedef_and_singlemodule_branch_gaps(monkeypatch: pytest.Monkey
     def _no_external_type(name: str) -> bool:
         return False
 
-    def _empty_env(*args: object, **kwargs: object) -> Any:
+    def _empty_env(*args: object, **kwargs: object) -> object:
         return _ns(env={})
 
     def _raise_missing_typedef(*args: object, **kwargs: object) -> ModuleTypeDef:
@@ -359,7 +355,7 @@ def test_missing_typedef_and_singlemodule_branch_gaps(monkeypatch: pytest.Monkey
     def _record_propagation(helper: object, request: MappingPropagation) -> None:
         propagate_calls.append(request.external_typename)
 
-    helper: Any = _ns(
+    helper = _ns(
         is_external_typename=_no_external_type,
         bp=_ns(),
         unavailable_libraries=set(),
@@ -405,13 +401,13 @@ def test_missing_typedef_and_singlemodule_branch_gaps(monkeypatch: pytest.Monkey
 
     alias_links: list[tuple[Variable, Variable, str]] = []
 
-    def _build_single_env(*args: object, **kwargs: object) -> Any:
+    def _build_single_env(*args: object, **kwargs: object) -> object:
         return _ns(env={"input": Variable(name="Input", datatype=ScalarDatatype.INTEGER)})
 
     def _single_usage(variable: Variable) -> _UsageStub:
         return _UsageStub()
 
-    single_helper: Any = _ns(
+    single_helper = _ns(
         context_builder=_ns(build_for_single=_build_single_env),
         walk_moduledef=_ignore_call,
         walk_module_code=_ignore_call,
@@ -470,13 +466,13 @@ def test_internal_typedef_and_frame_duplication_branch_gaps(monkeypatch: pytest.
     def _no_external_type(name: str) -> bool:
         return False
 
-    def _internal_env(*args: object, **kwargs: object) -> Any:
+    def _internal_env(*args: object, **kwargs: object) -> object:
         return _ns(env={identifier_key("signal"): Variable(name="signal", datatype=ScalarDatatype.INTEGER)})
 
     def _resolve_internal(*args: object, **kwargs: object) -> ModuleTypeDef:
         return internal_typedef
 
-    internal_helper: Any = _ns(
+    internal_helper = _ns(
         is_external_typename=_no_external_type,
         bp=_ns(),
         unavailable_libraries=set(),

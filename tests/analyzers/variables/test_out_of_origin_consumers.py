@@ -1,4 +1,3 @@
-# pyright: reportPrivateUsage=false
 """Variables mapped into a child outside the analyzed origin are consumed.
 
 The child's contract is real but its definition is not the analyzed origin, so the

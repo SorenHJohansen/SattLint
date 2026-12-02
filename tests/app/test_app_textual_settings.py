@@ -9,9 +9,9 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from textual.css.query import NoMatches
 
 from sattlint import config as config_module
-from sattlint import ui as app_textual
 from sattlint.ui import _app_textual_settings as app_textual_settings_module
 from sattlint.ui import _app_textual_shared as app_textual_shared_module
 from tests.helpers.app_textual_support import (
@@ -28,9 +28,6 @@ __all__ = [
 
 
 def test_textual_settings_layout_uses_vertical_cards() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -53,9 +50,6 @@ def test_textual_settings_layout_uses_vertical_cards() -> None:
 
 
 def test_textual_settings_view_shows_app_settings_and_edits_config() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         cfg = {
             "analyzed_programs_and_libraries": ["TargetA"],
@@ -90,9 +84,6 @@ def test_textual_settings_view_shows_app_settings_and_edits_config() -> None:
 
 
 def test_textual_settings_prompt_buttons_open_dialog_and_apply_values() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         cfg: dict[str, Any] = {
             "analyzed_programs_and_libraries": ["TargetA"],
@@ -123,9 +114,6 @@ def test_textual_settings_prompt_buttons_open_dialog_and_apply_values() -> None:
 
 
 def test_textual_review_output_dir_button_opens_folder_picker() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         async with app_instance.run_test() as pilot:
@@ -216,9 +204,6 @@ def test_textual_app_save_flag_clears_only_after_its_own_success(monkeypatch: py
 
 
 def test_textual_setup_capacity_card_shows_configured_values_and_stays_single() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     capacities = {"identstring": 12, "tagstring": 24, "string": 36, "linestring": 72, "maxstring": 120}
     cfg: dict[str, Any] = {
         "analyzed_programs_and_libraries": ["TargetA"],
@@ -251,15 +236,12 @@ def test_textual_setup_capacity_card_shows_configured_values_and_stays_single() 
 
 
 def test_textual_capacity_editor_does_nothing_without_the_settings_column() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     queried: list[str] = []
     after_refresh: list[object] = []
 
     def _missing(selector: str, *_args: object, **_kwargs: object) -> object:
         queried.append(selector)
-        raise app_textual_shared_module._TEXTUAL_QUERY_ERRORS[0](f"no widget {selector}")
+        raise NoMatches(f"no widget {selector}")
 
     host = SimpleNamespace(
         _cfg={},
@@ -319,13 +301,10 @@ def test_textual_capacity_button_consumes_press_when_nothing_can_be_edited(
 
 
 def test_textual_apply_output_retention_ignores_a_missing_output_widget() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     trimmed: list[bool] = []
 
     def _missing(selector: str, *_args: object, **_kwargs: object) -> object:
-        raise app_textual_shared_module._TEXTUAL_QUERY_ERRORS[0](f"no widget {selector}")
+        raise NoMatches(f"no widget {selector}")
 
     host = SimpleNamespace(
         children=[object()],
@@ -339,9 +318,6 @@ def test_textual_apply_output_retention_ignores_a_missing_output_widget() -> Non
 
 
 def test_textual_review_output_picker_cancel_keeps_the_configured_folder(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -364,9 +340,6 @@ def test_textual_review_output_picker_cancel_keeps_the_configured_folder(tmp_pat
 
 
 def test_textual_review_output_picker_stores_the_chosen_folder(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     target = tmp_path / "review output"
 
     async def _run() -> None:
@@ -388,41 +361,6 @@ def test_textual_review_output_picker_stores_the_chosen_folder(tmp_path: Path) -
             saved_cfg, _default_used = config_module.load_config(config_module.get_config_path())
             assert saved_cfg["review"]["output_dir"] == str(target)
             assert str(target) in str(app_instance.query_one("#settings-label-review-output-dir").renderable)
-
-    asyncio.run(_run())
-
-
-def test_textual_review_output_button_falls_back_to_a_text_prompt(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
-    monkeypatch.setattr(app_textual_settings_module, "_TEXTUAL_DIRECTORY_TREE", None)
-    target = tmp_path / "typed-review"
-
-    async def _run() -> None:
-        app_instance = make_textual_app()
-
-        async with app_instance.run_test() as pilot:
-            await pilot.press("ctrl+4")
-            await pilot.pause()
-            app_instance.query_one("#settings-edit-review-output-dir").press()
-            await pilot.pause()
-
-            request = app_instance._active_request
-            assert request is not None
-            assert request.title == "Set review output folder"
-            assert type(app_instance.screen).__name__ != "_FileBrowserScreenImpl"
-
-            app_instance.query_one("#interaction-input").value = str(target)
-            await pilot.click("#submit")
-            await pilot.pause()
-
-            assert app_instance._cfg["review"]["output_dir"] == str(target)
-            saved_cfg, _default_used = config_module.load_config(config_module.get_config_path())
-            assert saved_cfg["review"]["output_dir"] == str(target)
 
     asyncio.run(_run())
 

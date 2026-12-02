@@ -9,11 +9,11 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from textual.css.query import NoMatches, WrongType
 
 from sattlint import ui as app_textual
 from sattlint.config.types import ConfigDict
 from sattlint.project.io import init_project
-from sattlint.ui import _app_textual_shared as app_textual_shared_module
 
 
 def typed_cfg(value: dict[str, Any]) -> ConfigDict:
@@ -24,7 +24,7 @@ def query_any_screen(app_instance: Any, selector: str) -> Any:
     """Query a widget on the app or on any screen currently stacked above it."""
     try:
         return app_instance.query_one(selector)
-    except app_textual_shared_module._TEXTUAL_QUERY_ERRORS as exc:
+    except (NoMatches, WrongType) as exc:
         last_error: BaseException = exc
 
     screen_stack = getattr(app_instance, "screen_stack", None)
@@ -37,7 +37,7 @@ def query_any_screen(app_instance: Any, selector: str) -> Any:
             continue
         try:
             return query_one(selector)
-        except app_textual_shared_module._TEXTUAL_QUERY_ERRORS as exc:
+        except (NoMatches, WrongType) as exc:
             last_error = exc
 
     raise last_error
@@ -120,8 +120,6 @@ def make_textual_app(
     project: bool = True,
 ) -> Any:
     """Build the Textual shell with inert defaults for the collaborators it needs."""
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
 
     def _summarize_targets(_cfg: object) -> str:
         return "targets"

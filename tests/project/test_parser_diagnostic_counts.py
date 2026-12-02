@@ -1,4 +1,3 @@
-# pyright: reportPrivateUsage=false
 """Parser diagnostics SattLint accepts or stops on are counted, not dropped.
 
 The loader deliberately keeps some parser codes out of the load result, and a

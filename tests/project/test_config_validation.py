@@ -1,4 +1,3 @@
-# pyright: reportPrivateUsage=false
 """Conditional directory validation for the merged effective configuration."""
 
 from __future__ import annotations

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import logging
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
 from sattline_parser.models.ast_model import ScalarDatatype, SFCAlternative, SFCParallel, Variable
@@ -35,9 +34,9 @@ from sattlint.utils.casefolding import identifier_key
 
 def test_reset_contamination_helpers_cover_debug_and_parallel_edge_cases(caplog: pytest.LogCaptureFixture) -> None:
     debug = PathCollectionDebug(enabled=True)
-    trace_events: list[tuple[str, dict[str, Any]]] = []
+    trace_events: list[tuple[str, dict[str, object]]] = []
 
-    def _record_trace(action: str, **data: Any) -> None:
+    def _record_trace(action: str, **data: object) -> None:
         trace_events.append((action, data))
 
     with caplog.at_level(logging.DEBUG, logger="SattLint"):

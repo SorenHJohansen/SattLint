@@ -1,17 +1,19 @@
-# pyright: reportPrivateUsage=false, reportUnknownLambdaType=false, reportUnknownArgumentType=false
+# pyright: reportPrivateUsage=false
 """Parser discovery reuse across the targets of one load session."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, cast
 
 import pytest
 
 from sattlint.cache import ASTCache, compute_cache_key
+from sattlint.config import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
-from sattlint.core.progress import AnalysisProgressEvent, ProgressPhase
+from sattlint.core.progress import AnalysisProgressEvent, ProgressCallback, ProgressPhase
+from sattlint.models.project_graph import ProjectGraph
+from sattlint.parser_api import BasePicture, LoadMode
 from sattlint.project import loading as loading_module
 from sattlint.project import parser_adapter
 from sattlint.project.support import cache_key_for_target, require_analyzed_targets
@@ -48,18 +50,15 @@ def _write_project(root: Path, targets: Sequence[str]) -> None:
 
 
 def _config(root: Path, targets: Sequence[str]) -> ConfigDict:
-    return cast(
-        ConfigDict,
-        {
-            "program_dir": str(root / "programs"),
-            "ABB_lib_dir": str(root / "libs"),
-            "icf_dir": "",
-            "other_lib_dirs": [],
-            "mode": "draft",
-            "debug": False,
-            "analyzed_programs_and_libraries": list(targets),
-        },
-    )
+    cfg = ConfigDict(**DEFAULT_CONFIG)
+    cfg["program_dir"] = str(root / "programs")
+    cfg["ABB_lib_dir"] = str(root / "libs")
+    cfg["icf_dir"] = ""
+    cfg["other_lib_dirs"] = []
+    cfg["mode"] = "draft"
+    cfg["debug"] = False
+    cfg["analyzed_programs_and_libraries"] = list(targets)
+    return cfg
 
 
 def _load(
@@ -68,7 +67,7 @@ def _load(
     target_name: str,
     refresh_ast: bool,
     collect_stage_timings: bool,
-):
+) -> tuple[BasePicture, ProjectGraph]:
     return loading_module.load_project(
         cfg,
         target_name,
@@ -92,8 +91,8 @@ def _count_discovery_indexes(monkeypatch: pytest.MonkeyPatch) -> list[object]:
     created: list[object] = []
     real_lookup = parser_adapter.ProjectLookup
 
-    def factory(*args: object, **kwargs: object) -> object:
-        lookup = cast(Any, real_lookup)(*args, **kwargs)
+    def factory(roots: Sequence[Path], mode: LoadMode, *, debug: Callable[[str], None] | None = None) -> object:
+        lookup = real_lookup(roots, mode, debug=debug)
         created.append(lookup)
         return lookup
 
@@ -101,14 +100,14 @@ def _count_discovery_indexes(monkeypatch: pytest.MonkeyPatch) -> list[object]:
     return created
 
 
-def _iter(cfg: ConfigDict, **kwargs: Any):
+def _iter(cfg: ConfigDict, *, progress_fn: ProgressCallback | None = None):
     return loading_module.iter_loaded_projects(
         cfg,
         refresh_ast=False,
         require_analyzed_targets_fn=require_analyzed_targets,
         load_project_fn=_load,
         emit_output_fn=lambda *_args, **_kwargs: None,
-        **kwargs,
+        progress_fn=progress_fn,
     )
 
 

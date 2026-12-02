@@ -22,8 +22,9 @@ The shell always starts with no project loaded.
 If no project is open, analysis, results, settings, and review actions explain
 that a configuration is required instead of silently doing nothing.
 
-The shell requires Textual. Interactive startup fails with a clear message when
-Textual is unavailable; the headless commands still work.
+The shell requires Textual, which ships as a required dependency. It is imported
+directly, so a missing package fails at import instead of starting a degraded
+mode.
 
 ## Views
 

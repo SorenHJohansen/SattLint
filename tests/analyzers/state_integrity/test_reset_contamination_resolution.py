@@ -1,7 +1,6 @@
-# pyright: reportPrivateUsage=false
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Iterable, Mapping
 
 import pytest
 from sattline_parser.models.ast_model import (
@@ -20,12 +19,37 @@ def _header(name: str) -> ModuleHeader:
 
 
 def test_reset_contamination_passes_file_and_source_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[dict[str, Any]] = []
+    calls: list[dict[str, object]] = []
     real_resolve = reset_module.resolve_moduletype_def_strict
 
-    def record_call(*args: Any, **kwargs: Any) -> ModuleTypeDef:
-        calls.append(dict(kwargs))
-        return real_resolve(*args, **kwargs)
+    def record_call(
+        bp: BasePicture,
+        moduletype_name: str,
+        *,
+        current_library: str | None = None,
+        current_file: str | None = None,
+        unavailable_libraries: set[str] | None = None,
+        moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
+        library_dependencies: Mapping[str, Iterable[str]] | None = None,
+        source_dependencies: Mapping[str, Iterable[str]] | None = None,
+    ) -> ModuleTypeDef:
+        calls.append(
+            {
+                "current_file": current_file,
+                "current_library": current_library,
+                "source_dependencies": source_dependencies,
+            }
+        )
+        return real_resolve(
+            bp,
+            moduletype_name,
+            current_library=current_library,
+            current_file=current_file,
+            unavailable_libraries=unavailable_libraries,
+            moduletype_index=moduletype_index,
+            library_dependencies=library_dependencies,
+            source_dependencies=source_dependencies,
+        )
 
     monkeypatch.setattr(reset_module, "resolve_moduletype_def_strict", record_call)
 

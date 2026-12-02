@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from sattline_parser.models.ast_model import BasePicture, ModuleTypeDef, ScalarDatatype, SingleModule, Variable
@@ -20,7 +20,7 @@ from tests.helpers.variable_test_support import UsageStub as _UsageStub
 from tests.helpers.variable_test_support import hdr as _hdr
 from tests.helpers.variable_test_support import ns as _ns
 
-variables_execution_impl: Any = variables_execution_module
+variables_execution_impl = variables_execution_module
 
 _IssueTuple = tuple[IssueKind, tuple[str, ...], str, str, str | None]
 
@@ -104,7 +104,7 @@ def test_variables_execution_collect_basepicture_issues_covers_procedure_status_
     def _append_issue(issue: VariableIssue) -> None:
         _capture_issue(issues, issue)
 
-    helper: Any = _ns(
+    helper = _ns(
         bp=bp,
         _selected_issue_kinds=None,
         _get_usage=_get_usage,
@@ -140,7 +140,7 @@ def test_variables_execution_collect_basepicture_issues_covers_write_without_eff
     def _append_issue(issue: VariableIssue) -> None:
         _capture_issue(issues, issue)
 
-    helper: Any = _ns(
+    helper = _ns(
         bp=bp,
         _selected_issue_kinds=None,
         _get_usage=_get_usage,
@@ -192,7 +192,7 @@ def test_variables_execution_collect_typedef_issues_covers_moduleparameter_proce
     def _append_issue(issue: VariableIssue) -> None:
         _capture_issue(issues, issue)
 
-    helper: Any = _ns(
+    helper = _ns(
         bp=bp,
         _limit_to_module_path=None,
         _selected_issue_kinds=None,
@@ -223,7 +223,7 @@ def test_variables_execution_collect_typedef_issues_covers_moduleparameter_proce
 
 
 def test_variables_execution_collect_typedef_issues_returns_early_for_scoped_runs() -> None:
-    helper: Any = _ns(
+    helper = _ns(
         _limit_to_module_path=["Root", "Scoped"],
         bp=_ns(moduletype_defs=[object()]),
         _analyze_typedef=_raise_should_not_run,
@@ -233,7 +233,7 @@ def test_variables_execution_collect_typedef_issues_returns_early_for_scoped_run
 
 
 def test_variables_execution_dependency_and_typedef_early_returns_cover_remaining_paths() -> None:
-    dependency_helper: Any = _ns(
+    dependency_helper = _ns(
         _limit_to_module_path=["Root", "Scoped"],
         analyzed_target_is_library=True,
         include_dependency_moduletype_usage=True,
@@ -243,7 +243,7 @@ def test_variables_execution_dependency_and_typedef_early_returns_cover_remainin
 
     assert variables_execution_impl._analyze_library_dependency_typedef_usage(dependency_helper) is None
 
-    no_issue_helper: Any = _ns(
+    no_issue_helper = _ns(
         _limit_to_module_path=None,
         _selected_issue_kinds=frozenset(),
         bp=_ns(moduletype_defs=[object()]),
@@ -269,7 +269,7 @@ def test_variables_execution_dependency_and_typedef_early_returns_cover_remainin
     def _collect_issues_from_module(module: object, **_kwargs: object) -> None:
         collected_modules.append(module)
 
-    field_never_read_only_helper: Any = _ns(
+    field_never_read_only_helper = _ns(
         _limit_to_module_path=None,
         _selected_issue_kinds=frozenset({IssueKind.FIELD_NEVER_READ}),
         bp=BasePicture(
@@ -296,7 +296,7 @@ def test_variables_execution_dependency_and_typedef_early_returns_cover_remainin
 def test_variables_execution_run_records_phase_timings() -> None:
     phase_timings: list[PhaseTiming] = []
 
-    helper: Any = _ns(
+    helper = _ns(
         _issues=[],
         _param_mapping_issue_indexes={},
         context_builder=_ns(issues=[]),
@@ -354,7 +354,7 @@ def test_variables_execution_run_records_phase_timings() -> None:
 def test_variables_execution_run_skips_irrelevant_phases_for_unused_only() -> None:
     phase_timings: list[PhaseTiming] = []
 
-    helper: Any = _ns(
+    helper = _ns(
         _issues=[],
         _param_mapping_issue_indexes={},
         context_builder=_ns(issues=[]),
@@ -423,7 +423,7 @@ def test_analyze_variables_includes_phase_timings_from_analyzer(monkeypatch: pyt
     monkeypatch.setattr(variables_module, "VariablesAnalyzer", _FakeAnalyzer)
     perf_counter_values = iter([1.0, 1.025])
     monkeypatch.setattr(variables_module.time, "perf_counter", lambda: next(perf_counter_values))
-    base_picture = cast(BasePicture, SimpleNamespace(header=SimpleNamespace(name="Root")))
+    base_picture = BasePicture(header=_hdr("Root"))
 
     report = variables_module.analyze_variables(
         base_picture,
@@ -456,7 +456,7 @@ def test_analyze_variables_includes_access_and_effect_artifacts_from_analyzer(
     monkeypatch.setattr(variables_module, "VariablesAnalyzer", _FakeAnalyzer)
     perf_counter_values = iter([1.0, 1.0])
     monkeypatch.setattr(variables_module.time, "perf_counter", lambda: next(perf_counter_values))
-    base_picture = cast(BasePicture, SimpleNamespace(header=SimpleNamespace(name="Root")))
+    base_picture = BasePicture(header=_hdr("Root"))
 
     report = variables_module.analyze_variables(base_picture)
 
@@ -470,7 +470,7 @@ def test_variables_execution_run_debug_logs_phase_counts_and_aggregated_unresolv
 ) -> None:
     phase_timings: list[PhaseTiming] = []
 
-    helper: Any = _ns(
+    helper = _ns(
         _issues=[],
         _param_mapping_issue_indexes={},
         context_builder=_ns(issues=[]),

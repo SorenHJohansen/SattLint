@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import cast
 
 import pytest
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader, ModuleTypeDef
@@ -18,7 +17,8 @@ from sattlint.analyzers.registry import (
     get_selectable_analyzer_keys,
     get_selectable_analyzers,
 )
-from sattlint.config.types import ConfigDict
+from sattlint.config.io import _merged_effective_config
+from sattlint.config.types import AnalysisConfigOverride, ConfigDict, ConfigOverrideDict
 from sattlint.models.load_diagnostics import LoadDiagnostics
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.reporting.icf_report import ICFEntry, ICFValidationIssue, ICFValidationReport
@@ -27,13 +27,14 @@ from sattlint.utils.casefolding import identifier_key
 _DEFAULT_TARGETS = ["ProgramA", "ProgramB", "ProgramC", "AlphaUnitA", "AlphaUnitB", "Program", "Missing"]
 
 
-def _config(**overrides: object) -> ConfigDict:
-    config: dict[str, object] = {
-        "icf_dir": "icf",
+def _config(*, icf_dir: str, analysis: AnalysisConfigOverride | None = None) -> ConfigDict:
+    overrides: ConfigOverrideDict = {
+        "icf_dir": icf_dir,
         "analyzed_programs_and_libraries": list(_DEFAULT_TARGETS),
     }
-    config.update(overrides)
-    return cast(ConfigDict, config)
+    if analysis is not None:
+        overrides["analysis"] = analysis
+    return _merged_effective_config(overrides)
 
 
 def _entry(line: int = 3, value: str = "Program:Module.Var") -> ICFEntry:
@@ -587,7 +588,7 @@ def test_registry_passes_the_context_program_loader(monkeypatch: pytest.MonkeyPa
 
     spec = next(analyzer.spec for analyzer in get_default_analyzer_catalog().analyzers if analyzer.spec.key == "icf")
     context = build_analysis_context(
-        cast(BasePicture, None),
+        _base_picture(),
         config=_config(icf_dir=str(icf_dir)),
         program_ast_loader=fake_loader,
     )

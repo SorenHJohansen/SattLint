@@ -1,4 +1,3 @@
-# pyright: reportPrivateUsage=false
 """The cache keeps its working set and drops what it can never read again."""
 
 from __future__ import annotations

@@ -77,9 +77,9 @@ patching a caller. Widen only when the local check passes.
 - Dispatch with typed callables, not reflection or attribute-name strings.
 - Make invalid states unrepresentable at construction.
 
-The Textual shell is under strict analysis. Only the optional-dependency
-fallback block in `_app_textual_shared.py` keeps documented `Any` names, for the
-case where Textual is missing at import time.
+The Textual shell is under strict analysis. Textual and Rich are required
+dependencies, imported directly, so a missing package fails at import instead
+of selecting a degraded mode.
 
 ### Case-insensitive identifiers
 

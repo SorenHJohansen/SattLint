@@ -3,6 +3,7 @@
 
 from sattline_parser.models.ast_model import (
     BasePicture,
+    CodeItem,
     Equation,
     ModuleCode,
     ScalarDatatype,
@@ -54,6 +55,10 @@ from tests.helpers.variable_test_support import (
 )
 
 
+def _code(*items: CodeItem) -> list[CodeItem]:
+    return list(items)
+
+
 def test_reset_contamination_detected_for_missing_reset_write():
     seq = Sequence(
         name="OperationSequence",
@@ -67,8 +72,8 @@ def test_reset_contamination_detected_for_missing_reset_write():
         name="Main",
         position=(0.0, 0.0),
         size=(1.0, 1.0),
-        code=[
-            IfStmt(  # pyright: ignore[reportArgumentType]
+        code=_code(
+            IfStmt(
                 branches=(
                     (
                         NotOp(operand=_varref("OperationSequence.Reset")),
@@ -81,11 +86,11 @@ def test_reset_contamination_detected_for_missing_reset_write():
                 ),
                 else_block=(),
             ),
-            Assignment(  # pyright: ignore[reportArgumentType]
+            Assignment(
                 target=_varref("OprSeqResetOld"),
                 value=_varref("OperationSequence.Reset"),
             ),
-        ],
+        ),
     )
 
     mod = SingleModule(
@@ -133,8 +138,8 @@ def test_reset_contamination_cleared_when_reset_writes_present():
         name="Main",
         position=(0.0, 0.0),
         size=(1.0, 1.0),
-        code=[
-            IfStmt(  # pyright: ignore[reportArgumentType]
+        code=_code(
+            IfStmt(
                 branches=(
                     (
                         NotOp(operand=_varref("OperationSequence.Reset")),
@@ -147,11 +152,11 @@ def test_reset_contamination_cleared_when_reset_writes_present():
                 ),
                 else_block=(),
             ),
-            Assignment(  # pyright: ignore[reportArgumentType]
+            Assignment(
                 target=_varref("OprSeqResetOld"),
                 value=_varref("OperationSequence.Reset"),
             ),
-        ],
+        ),
     )
 
     mod = SingleModule(
@@ -197,8 +202,8 @@ def test_reset_contamination_helpers_collect_refs_and_reset_old_vars_from_nested
                         kind="step",
                         name="Start",
                         code=SFCCodeBlocks(
-                            enter=[Assignment(target=_varref("SeqResetOld"), value=_varref("OpSeq.Reset"))]
-                        ),  # pyright: ignore[reportArgumentType]
+                            enter=_code(Assignment(target=_varref("SeqResetOld"), value=_varref("OpSeq.Reset")))
+                        ),
                     ),
                     SFCTransition(name="Gate", condition=NotOp(operand=_varref("OpSeq.Reset"))),
                     SFCAlternative(
@@ -231,7 +236,7 @@ def test_reset_contamination_helpers_collect_refs_and_reset_old_vars_from_nested
                 name="Main",
                 position=(0.0, 0.0),
                 size=(1.0, 1.0),
-                code=[Assignment(target=_varref("EqResetOld"), value=_varref("OpSeq.Reset"))],  # pyright: ignore[reportArgumentType]
+                code=_code(Assignment(target=_varref("EqResetOld"), value=_varref("OpSeq.Reset"))),
             )
         ],
     )

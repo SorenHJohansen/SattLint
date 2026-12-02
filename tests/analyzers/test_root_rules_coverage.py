@@ -94,24 +94,22 @@ def _set_boolean(name: str, value: bool) -> FuncCallStmt:
     return FuncCallStmt(call=FuncCall(name="SetBooleanValue", args=(_varref(name), value)))
 
 
-def _equation(name: str, code: list[object]) -> Equation:
-    # The synthetic statement lists deliberately include non-statement nodes so
-    # the complexity counter's defensive handling is exercised.
+def _equation(name: str, code: list[CodeItem]) -> Equation:
     return Equation(
         name=name,
         position=(0.0, 0.0),
         size=(1.0, 1.0),
-        code=cast("list[CodeItem]", code),
+        code=code,
     )
 
 
-def _sequence(name: str, code: list[object]) -> Sequence:
+def _sequence(name: str, code: list[SFCBodyItem]) -> Sequence:
     return Sequence(
         name=name,
         type="sequence",
         position=(0.0, 0.0),
         size=(1.0, 1.0),
-        code=cast("list[SFCBodyItem]", code),
+        code=code,
     )
 
 
@@ -500,26 +498,31 @@ def _if_statement(condition: str, index: int) -> IfStmt:
     )
 
 
-def _counted_expression_code() -> list[object]:
-    return [
-        None,
-        _assign(
-            "Ternary",
-            TernaryOp(
-                branches=((_varref("C1"), IntLiteral(1)), (_varref("C2"), IntLiteral(2))),
-                else_expr=IntLiteral(3),
+def _counted_expression_code() -> list[CodeItem]:
+    # The synthetic statement list deliberately includes non-statement nodes so
+    # the complexity counter's defensive handling is exercised.
+    return cast(
+        "list[CodeItem]",
+        [
+            None,
+            _assign(
+                "Ternary",
+                TernaryOp(
+                    branches=((_varref("C1"), IntLiteral(1)), (_varref("C2"), IntLiteral(2))),
+                    else_expr=IntLiteral(3),
+                ),
             ),
-        ),
-        _assign("Boolean", BoolOp(op="AND", operands=(_varref("C3"), _varref("C4"), _varref("C5")))),
-        _assign("Negated", NotOp(operand=_varref("C6"))),
-        _assign("Signed", UnaryOp(op="-", operand=IntLiteral(4))),
-        _assign(
-            "Compared",
-            Compare(left=_varref("C7"), op="<", right=BinOp(left=_varref("C8"), op="+", right=IntLiteral(1))),
-        ),
-        (None, _varref("C9")),
-        FuncCallStmt(call=FuncCall(name="Register", args=(_varref("C10"), IntLiteral(5)))),
-    ]
+            _assign("Boolean", BoolOp(op="AND", operands=(_varref("C3"), _varref("C4"), _varref("C5")))),
+            _assign("Negated", NotOp(operand=_varref("C6"))),
+            _assign("Signed", UnaryOp(op="-", operand=IntLiteral(4))),
+            _assign(
+                "Compared",
+                Compare(left=_varref("C7"), op="<", right=BinOp(left=_varref("C8"), op="+", right=IntLiteral(1))),
+            ),
+            (None, _varref("C9")),
+            FuncCallStmt(call=FuncCall(name="Register", args=(_varref("C10"), IntLiteral(5)))),
+        ],
+    )
 
 
 def test_cyclomatic_complexity_counts_every_expression_node_shape() -> None:

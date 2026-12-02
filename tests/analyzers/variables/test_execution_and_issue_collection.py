@@ -1,9 +1,6 @@
 # pyright: reportPrivateUsage=false
 from types import SimpleNamespace
-from typing import (
-    Any,
-    cast,
-)
+from typing import Any
 
 import pytest
 from sattline_parser.ast import MappingSource
@@ -51,6 +48,9 @@ from tests.helpers.variable_test_support import (
 )
 from tests.helpers.variable_test_support import (
     hdr as _hdr,
+)
+from tests.helpers.variable_test_support import (
+    ns as _ns,
 )
 from tests.helpers.variable_test_support import (
     varref as _varref,
@@ -195,7 +195,7 @@ def test_variables_execution_run_logs_start_and_completion(
         SimpleNamespace(debug=_record_log),
     )
 
-    runner: Any = SimpleNamespace(
+    runner = _ns(
         _issues=[],
         context_builder=SimpleNamespace(issues=None),
         graphics_attachments=SimpleNamespace(
@@ -290,11 +290,11 @@ def test_variables_execution_typedef_analysis_skips_recursive_typedefs() -> None
 
 def test_variables_execution_external_typenames_and_single_module_contexts() -> None:
     assert variables_execution_module._is_external_typename(
-        cast(Any, SimpleNamespace(typedef_index={identifier_key("KnownType"): object()})),
+        _ns(typedef_index={identifier_key("KnownType"): object()}),
         "UnknownType",
     )
     assert not variables_execution_module._is_external_typename(
-        cast(Any, SimpleNamespace(typedef_index={identifier_key("KnownType"): object()})),
+        _ns(typedef_index={identifier_key("KnownType"): object()}),
         "KnownType",
     )
 
@@ -385,7 +385,7 @@ def test_variables_execution_apply_alias_back_propagation_covers_prefixed_and_di
     def _alias_usage(variable: Variable) -> _UsageStub:
         return usage_by_id[id(variable)]
 
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         _alias_links=[(parent, child, "Alias"), (root_parent, root_child, "")],
         _get_usage=_alias_usage,
     )
@@ -482,7 +482,7 @@ def test_program_target_dependency_mapping_marks_external_field_reads() -> None:
 
 def test_variable_issue_collection_datatype_field_helper_covers_remaining_branches():
     external_datatype = DataType(name="ExternalPayload", description=None, datecode=None, var_list=[])
-    cast(Any, external_datatype).origin_file = "external.s"
+    external_datatype.origin_file = "external.s"
     empty_datatype = DataType(name="EmptyPayload", description=None, datecode=None, var_list=[])
     library_datatype = DataType(
         name="LibraryPayload",
@@ -539,7 +539,7 @@ def test_variable_issue_collection_datatype_field_helper_covers_remaining_branch
     def _missing_record(name: str, library: str | None = None) -> None:
         return None
 
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         bp=BasePicture(
             header=_hdr("Root"),
             datatype_defs=[external_datatype, empty_datatype, library_datatype, no_access_datatype, partial_datatype],
@@ -623,7 +623,7 @@ def test_field_usage_asymmetry_detects_sibling_miswire_and_treats_whole_record_r
             else []
         )
 
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         bp=BasePicture(
             header=_hdr("Root"),
             datatype_defs=[],
@@ -661,7 +661,8 @@ def test_field_usage_asymmetry_detects_sibling_miswire_and_treats_whole_record_r
         (IssueKind.FIELD_NEVER_READ, "OutletConfig", "OutletProd_X_Def.Std"),
     }
 
-    usage.usage_locations = [cast(tuple[object, str], (["Root", "WholeAccess"], "read"))]
+    usage_locations: list[tuple[object, str]] = [(["Root", "WholeAccess"], "read")]
+    usage.usage_locations = usage_locations
     issues.clear()
 
     variable_issue_collection_module._add_field_usage_asymmetry_issues(helper)
@@ -731,7 +732,7 @@ def test_variable_issue_collection_direct_global_helpers_cover_remaining_branche
     def _record_issue(issue: VariableIssue) -> None:
         issues.append(issue)
 
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         bp=BasePicture(
             header=_hdr("Root"),
             datatype_defs=[],
@@ -950,7 +951,7 @@ def test_variable_issue_collection_collect_module_issue_helper_covers_remaining_
             return ("procedure-status", "Status")
         return None
 
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         append_issue=_record_module_issue,
         _selected_issue_kinds=None,
         get_usage=_module_usage,
@@ -1045,7 +1046,7 @@ def _nested_scope_state() -> Any:
             id(whole_access_var): _UsageStub(usage_locations=[("Root", "read")]),
         }.get(id(variable), _UsageStub())
 
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         bp=BasePicture(
             header=_hdr("Root"),
             datatype_defs=[

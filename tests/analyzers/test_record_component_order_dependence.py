@@ -5,6 +5,7 @@
 
 from sattline_parser.models.ast_model import (
     BasePicture,
+    CodeItem,
     DataType,
     Equation,
     ModuleCode,
@@ -14,7 +15,7 @@ from sattline_parser.models.ast_model import (
     SingleModule,
     Variable,
 )
-from sattline_parser.models.expressions import FuncCall, FuncCallStmt, VarRef
+from sattline_parser.models.expressions import FuncCall, FuncCallStmt, SLExpression, VarRef
 
 from sattlint.analyzers.variables import VariablesAnalyzer
 from sattlint.reporting.variables_report import IssueKind
@@ -28,12 +29,12 @@ def _varref(name: str) -> VarRef:
     return VarRef(name=name)
 
 
-def _eq(code: list[object]):
-    return Equation(name="E1", position=(0.0, 0.0), size=(1.0, 1.0), code=code)  # pyright: ignore[reportArgumentType]
+def _eq(code: list[CodeItem]):
+    return Equation(name="E1", position=(0.0, 0.0), size=(1.0, 1.0), code=code)
 
 
-def _func(name: str, *args: object) -> FuncCallStmt:
-    return FuncCallStmt(call=FuncCall(name=name, args=tuple(args)))  # pyright: ignore[reportArgumentType]
+def _func(name: str, *args: SLExpression) -> FuncCallStmt:
+    return FuncCallStmt(call=FuncCall(name=name, args=tuple(args)))
 
 
 def test_getrecordcomponent_reports_record_component_order_dependence():

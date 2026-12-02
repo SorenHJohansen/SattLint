@@ -72,30 +72,32 @@ def _varref(name: str) -> VarRef:
     return VarRef(name=name)
 
 
+def _active(*statements: CodeItem) -> SFCCodeBlocks:
+    return SFCCodeBlocks(active=list(statements))
+
+
 def _reset_equation(run_target: str, reset_target: str) -> Equation:
+    code: list[CodeItem] = [
+        IfStmt(
+            branches=(
+                (
+                    NotOp(operand=_varref("OpSeq.Reset")),
+                    (Assignment(target=_varref(run_target), value=_varref("ResetValue")),),
+                ),
+                (
+                    NotOp(operand=_varref("SeqResetOld")),
+                    (Assignment(target=_varref(reset_target), value=_varref("ResetValue")),),
+                ),
+            ),
+            else_block=(),
+        ),
+        Assignment(target=_varref("SeqResetOld"), value=_varref("OpSeq.Reset")),
+    ]
     return Equation(
         name="Main",
         position=(0.0, 0.0),
         size=(1.0, 1.0),
-        code=cast(
-            list[CodeItem],
-            [
-                IfStmt(
-                    branches=(
-                        (
-                            NotOp(operand=_varref("OpSeq.Reset")),
-                            (Assignment(target=_varref(run_target), value=_varref("ResetValue")),),
-                        ),
-                        (
-                            NotOp(operand=_varref("SeqResetOld")),
-                            (Assignment(target=_varref(reset_target), value=_varref("ResetValue")),),
-                        ),
-                    ),
-                    else_block=(),
-                ),
-                Assignment(target=_varref("SeqResetOld"), value=_varref("OpSeq.Reset")),
-            ],
-        ),
+        code=code,
     )
 
 
@@ -153,7 +155,7 @@ def test_reset_contamination_module_traversal_skips_code_free_modules() -> None:
         [],
         check_fn=lambda *_args: calls.append("single"),
     )
-    ResetContaminationAnalyzer(cast(BasePicture, None))._check_for_typedef(
+    ResetContaminationAnalyzer(BasePicture(header=_hdr("Root")))._check_for_typedef(
         ModuleTypeDef(
             name="NoCodeType",
             moduleparameters=[],
@@ -196,7 +198,7 @@ def test_reset_contamination_module_traversal_skips_code_free_modules() -> None:
     ) -> None:
         traversed_paths.append(path.copy())
 
-    ResetContaminationAnalyzer(cast(BasePicture, None))._collect_from_module(
+    ResetContaminationAnalyzer(BasePicture(header=_hdr("Root")))._collect_from_module(
         parent_module,
         ["Root"],
         [],
@@ -228,6 +230,12 @@ def test_reset_contamination_module_traversal_skips_code_free_modules() -> None:
         ["Root"],
         no_sequence_issues,
     )
+    guard_code: list[CodeItem] = [
+        IfStmt(
+            branches=((NotOp(operand=_varref("OpSeq.Reset")), ()),),
+            else_block=(),
+        )
+    ]
     ResetContaminationAnalyzer._check_for_modulecode(
         ModuleCode(
             equationblocks=[
@@ -235,15 +243,7 @@ def test_reset_contamination_module_traversal_skips_code_free_modules() -> None:
                     name="GuardOnly",
                     position=(0.0, 0.0),
                     size=(1.0, 1.0),
-                    code=cast(
-                        list[CodeItem],
-                        [
-                            IfStmt(
-                                branches=((NotOp(operand=_varref("OpSeq.Reset")), ()),),
-                                else_block=(),
-                            )
-                        ],
-                    ),
+                    code=guard_code,
                 )
             ],
             sequences=[Sequence(name="OpSeq", type="sequence", position=(0.0, 0.0), size=(1.0, 1.0), code=[])],
@@ -360,8 +360,8 @@ def test_reset_contamination_helpers_bound_duplicate_paths_and_emit_debug(caplog
                                     SFCStep(
                                         kind="step",
                                         name="LeftA",
-                                        code=SFCCodeBlocks(
-                                            active=[Assignment(target=_varref("Counter.Left"), value=_varref("Source"))]  # pyright: ignore[reportArgumentType]
+                                        code=_active(
+                                            Assignment(target=_varref("Counter.Left"), value=_varref("Source"))
                                         ),
                                     )
                                 ],
@@ -369,8 +369,8 @@ def test_reset_contamination_helpers_bound_duplicate_paths_and_emit_debug(caplog
                                     SFCStep(
                                         kind="step",
                                         name="LeftB",
-                                        code=SFCCodeBlocks(
-                                            active=[Assignment(target=_varref("Counter.Left"), value=_varref("Source"))]  # pyright: ignore[reportArgumentType]
+                                        code=_active(
+                                            Assignment(target=_varref("Counter.Left"), value=_varref("Source"))
                                         ),
                                     )
                                 ],
@@ -384,10 +384,8 @@ def test_reset_contamination_helpers_bound_duplicate_paths_and_emit_debug(caplog
                                     SFCStep(
                                         kind="step",
                                         name="RightA",
-                                        code=SFCCodeBlocks(
-                                            active=[
-                                                Assignment(target=_varref("Counter.Right"), value=_varref("Source"))
-                                            ]  # pyright: ignore[reportArgumentType]
+                                        code=_active(
+                                            Assignment(target=_varref("Counter.Right"), value=_varref("Source"))
                                         ),
                                     )
                                 ],
@@ -395,10 +393,8 @@ def test_reset_contamination_helpers_bound_duplicate_paths_and_emit_debug(caplog
                                     SFCStep(
                                         kind="step",
                                         name="RightB",
-                                        code=SFCCodeBlocks(
-                                            active=[
-                                                Assignment(target=_varref("Counter.Right"), value=_varref("Source"))
-                                            ]  # pyright: ignore[reportArgumentType]
+                                        code=_active(
+                                            Assignment(target=_varref("Counter.Right"), value=_varref("Source"))
                                         ),
                                     )
                                 ],

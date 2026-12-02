@@ -15,7 +15,6 @@ from ._app_textual_shared import (
     TextualInteractionBridge,
     advance_menu_choice_buffer,
     discover_setup_target_candidates,
-    has_textual,
     interaction_ledger_text,
     resolve_shell_title,
 )
@@ -28,7 +27,6 @@ __all__ = [
     "TextualInteractionBridge",
     "advance_menu_choice_buffer",
     "discover_setup_target_candidates",
-    "has_textual",
     "interaction_ledger_text",
     "resolve_shell_title",
     "run_textual_shell",

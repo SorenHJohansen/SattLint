@@ -146,9 +146,6 @@ def test_textual_setup_remove_other_lib_dir_empty_writes_message(monkeypatch: py
 
 
 def test_textual_setup_remove_other_lib_dir_button_state() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             cfg={
@@ -168,9 +165,6 @@ def test_textual_setup_remove_other_lib_dir_button_state() -> None:
 
 
 def test_textual_setup_remove_other_lib_dir_button_enabled_with_entries() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             cfg={
@@ -299,8 +293,6 @@ def test_textual_setup_prompt_replaces_whole_other_lib_dirs_list(
 def test_textual_setup_dir_picker_pushes_browser_and_applies_program_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
     program_dir = tmp_path / "programs"
     program_dir.mkdir()
     cfg: dict[str, Any] = {
@@ -342,8 +334,6 @@ def test_textual_setup_dir_picker_pushes_browser_and_applies_program_dir(
 
 
 def test_textual_setup_dir_picker_ignores_non_path_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
     cfg: dict[str, Any] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": "/existing",
@@ -368,8 +358,6 @@ def test_textual_setup_dir_picker_ignores_non_path_result(tmp_path: Path, monkey
 
 
 def test_textual_setup_dir_picker_appends_to_other_lib_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
     extra_dir = tmp_path / "extra"
     extra_dir.mkdir()
     cfg: dict[str, Any] = {

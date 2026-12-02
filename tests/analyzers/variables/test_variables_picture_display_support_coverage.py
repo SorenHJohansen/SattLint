@@ -2,8 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from types import SimpleNamespace
-from typing import Any
+from typing import Literal
 
 import pytest
 from sattline_parser.models.ast_model import (
@@ -102,7 +101,7 @@ def _row(
     *,
     index_token: str,
     index_value: int | None,
-    kind: str,
+    kind: Literal["literal", "variable", "variable_invalid"],
     raw_text: str,
     line: int,
 ) -> PictureDisplayPathRow:
@@ -110,7 +109,7 @@ def _row(
         record_index=1,
         index_token=index_token,
         index_value=index_value,
-        kind=kind,  # pyright: ignore[reportArgumentType] - parser-owned literal alias
+        kind=kind,
         raw_text=raw_text,
         span=_span(line),
     )
@@ -401,7 +400,7 @@ def test_record_picture_display_variable_occurrences_marks_index_rows_and_bindin
         marked_bindings.append(binding.raw_text)
         return 1
 
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         graphics_attachments=graphics_attachments(
             bindings=[
                 GraphicsBinding(kind="var", raw_text="NoSpan", value=varref("NoSpan"), span=None),
@@ -460,7 +459,7 @@ def test_record_picture_display_variable_occurrences_ignores_an_empty_attachment
     def _trace(action: str, **_data: object) -> None:
         traces.append(action)
 
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         graphics_attachments=graphics_attachments(),
         _trace=_trace,
     )
@@ -498,7 +497,7 @@ def test_record_graphics_binding_occurrences_reuses_matches_and_falls_back(
         marked.append((binding.raw_text, context))
         return 1
 
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         graphics_attachments=replace(
             attachments,
             composite_occurrences=(
@@ -555,7 +554,7 @@ def test_graphics_expr_fallback_skips_ignored_duplicate_and_call_candidates() ->
     ) -> None:
         marked.append((ref, kind, is_ui_read))
 
-    helper: Any = SimpleNamespace(_mark_ref_access=_mark_ref_access)
+    helper = _ns(_mark_ref_access=_mark_ref_access)
 
     count = picture_module._mark_graphics_expr_fallback_reads(
         helper,
@@ -582,7 +581,7 @@ def test_graphics_binding_marking_dispatches_on_binding_kind(monkeypatch: pytest
     def _fallback_reads(*_args: object) -> int:
         return 5
 
-    helper: Any = SimpleNamespace(_walk_stmt_or_expr=_walk_stmt_or_expr)
+    helper = _ns(_walk_stmt_or_expr=_walk_stmt_or_expr)
     context = _ns(name="context")
     monkeypatch.setattr(picture_module, "_mark_graphics_expr_fallback_reads", _fallback_reads)
 

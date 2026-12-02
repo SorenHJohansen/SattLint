@@ -1,4 +1,3 @@
-# pyright: reportPrivateUsage=false
 """Mapping actuals resolve through the scope chain, not only the immediate parent.
 
 A frame's environment holds only its own declarations, so a mapping declared inside

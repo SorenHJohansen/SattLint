@@ -8,11 +8,11 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence as AbstractSequence
 from pathlib import Path
-from typing import cast
 
 import pytest
 from sattline_parser.models.ast_model import (
     BasePicture,
+    CodeItem,
     Equation,
     ModuleCode,
     ModuleHeader,
@@ -83,6 +83,7 @@ from sattlint.analyzers.reset_contamination._reset_path_stmt_handlers import (
 from sattlint.analyzers.reset_contamination._reset_path_writes import (
     record_function_call_writes,
 )
+from sattlint.config.defaults import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.reporting.icf_report import ICFEntry, ICFValidationReport
@@ -102,16 +103,29 @@ def _assign(target: str, value: object) -> Assignment:
     return Assignment(target=_varref(target), value=value)  # pyright: ignore[reportArgumentType]
 
 
-def _step(name: str, statements: list[object]) -> SFCStep:
+def _step(name: str, *statements: CodeItem) -> SFCStep:
     return SFCStep(
         kind="step",
         name=name,
-        code=SFCCodeBlocks(active=list(statements)),  # pyright: ignore[reportArgumentType]
+        code=SFCCodeBlocks(active=list(statements)),
     )
 
 
 def _env(*variables: Variable) -> dict[str, Variable]:
     return {identifier_key(variable.name): variable for variable in variables}
+
+
+def _config(
+    *,
+    icf_dir: str = "",
+    analyzed_programs_and_libraries: list[str] | None = None,
+) -> ConfigDict:
+    config = ConfigDict(**DEFAULT_CONFIG)
+    config["icf_dir"] = icf_dir
+    config["analyzed_programs_and_libraries"] = (
+        [] if analyzed_programs_and_libraries is None else analyzed_programs_and_libraries
+    )
+    return config
 
 
 # ---------------------------------------------------------------------------
@@ -251,7 +265,7 @@ def test_parallel_node_without_debug_still_collects_branch_writes() -> None:
     reset_cf = identifier_key("OpSeq.Reset")
 
     states = collect_seq_node_paths(
-        SFCParallel(branches=[[_step("Only", [_assign("Counter", _varref("Source"))])]]),
+        SFCParallel(branches=[[_step("Only", _assign("Counter", _varref("Source")))]]),
         env,
         reset_cf,
         set(),
@@ -271,7 +285,7 @@ def test_debug_trace_names_subsequence_and_transition_sub_nodes(caplog: pytest.L
 
     with caplog.at_level(logging.DEBUG, logger="SattLint"):
         sub_states = collect_seq_node_paths(
-            SFCSubsequence(name="Sub", body=[_step("SubStep", [_assign("Counter", _varref("Source"))])]),
+            SFCSubsequence(name="Sub", body=[_step("SubStep", _assign("Counter", _varref("Source")))]),
             env,
             reset_cf,
             set(),
@@ -280,7 +294,7 @@ def test_debug_trace_names_subsequence_and_transition_sub_nodes(caplog: pytest.L
             path_debug=debug,
         )
         transition_states = collect_seq_node_paths(
-            SFCTransitionSub(name="Gate", body=[_step("GateStep", [_assign("Counter", _varref("Source"))])]),
+            SFCTransitionSub(name="Gate", body=[_step("GateStep", _assign("Counter", _varref("Source")))]),
             env,
             reset_cf,
             set(),
@@ -404,7 +418,7 @@ def _reset_sequence() -> Sequence:
         position=(0.0, 0.0),
         size=(1.0, 1.0),
         code=[
-            _step("Work", [_assign("Counter", 1)]),
+            _step("Work", _assign("Counter", 1)),
             SFCTransition(name="Done", condition=True),
         ],
     )
@@ -561,7 +575,7 @@ def test_parsed_icf_file_label_falls_back_to_the_file_stem() -> None:
 def test_loading_an_uncached_program_without_a_loader_reports_the_boundary() -> None:
     loaded, error = icf_analyzer._load_referenced_program(
         "ProgramA",
-        cast(ConfigDict, {}),
+        _config(),
         base_picture=None,
         program_ast_loader=None,
         program_cache={},
@@ -584,7 +598,7 @@ def test_batch_preload_with_no_pending_programs_does_not_call_the_loader() -> No
 
     icf_analyzer._preload_referenced_programs(
         [],
-        cast(ConfigDict, {}),
+        _config(),
         base_picture=None,
         program_ast_batch_loader=_batch_loader,
         program_cache={},
@@ -617,7 +631,7 @@ def test_placeholder_only_file_with_a_batch_loader_skips_preloading(
 
     report = icf_analyzer.analyze_icf_configuration(
         None,
-        config=cast(ConfigDict, {"icf_dir": str(icf_dir)}),
+        config=_config(icf_dir=str(icf_dir)),
         program_ast_batch_loader=_batch_loader,
     )
 
@@ -682,7 +696,7 @@ def test_file_that_grows_after_the_size_check_keeps_its_own_finding(
 
     report = icf_analyzer.analyze_icf_configuration(
         None,
-        config=cast(ConfigDict, {"icf_dir": str(icf_dir), "analyzed_programs_and_libraries": ["Program"]}),
+        config=_config(icf_dir=str(icf_dir), analyzed_programs_and_libraries=["Program"]),
         program_ast_loader=_loader,
     )
 

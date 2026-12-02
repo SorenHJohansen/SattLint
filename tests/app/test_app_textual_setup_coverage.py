@@ -17,6 +17,7 @@ from typing import Any, cast
 
 import pytest
 from rich.text import Text
+from textual.css.query import NoMatches
 from textual.widgets import ListView
 
 from sattlint import ui as app_textual
@@ -41,7 +42,7 @@ __all__ = [
 def _raise_missing_widget(selector: str, expect_type: object = None) -> object:
     """Stand in for ``query_one`` when the shell has no mounted widget to find."""
     del selector, expect_type
-    raise setup_shared_module._TEXTUAL_QUERY_ERRORS[0]("widget is not mounted")
+    raise NoMatches("widget is not mounted")
 
 
 class _FakeListView:
@@ -79,13 +80,6 @@ def _program_dir_with_target(tmp_path: Path) -> Path:
 # ---------------------------------------------------------------------------
 # Setup display text
 # ---------------------------------------------------------------------------
-
-
-def test_setup_value_text_plain_fallback_without_rich(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(setup_display_module, "_RichText", None)
-
-    assert setup_display_module._setup_value_text("value", "detail") == "value\ndetail"
-    assert setup_display_module._setup_value_text("  value  ") == "value"
 
 
 def test_setup_value_text_omits_an_absent_detail() -> None:
@@ -293,9 +287,6 @@ def test_refresh_setup_target_list_returns_when_the_list_is_absent(monkeypatch: 
 
 
 def test_refresh_setup_target_list_clears_a_stale_selection() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["TargetA"]})
 
@@ -501,23 +492,6 @@ def test_add_target_from_path_registers_a_new_directory(tmp_path: Path, monkeypa
 # ---------------------------------------------------------------------------
 
 
-def test_open_raw_file_browser_falls_back_to_a_prompt_without_a_tree(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    app_instance = make_textual_app(project=False)
-    prompted: list[tuple[str, str, bool]] = []
-    monkeypatch.setattr(setup_targets_module, "_TEXTUAL_DIRECTORY_TREE", None)
-    monkeypatch.setattr(
-        app_instance,
-        "_prompt_setup_value",
-        lambda field_key, *, label, is_list=False: prompted.append((field_key, label, is_list)),
-    )
-
-    app_instance._open_raw_file_browser()
-
-    assert prompted == [("other_lib_dirs", "other_lib_dirs", True)]
-
-
 def test_open_raw_file_browser_collects_existing_start_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     existing = tmp_path / "libs"
     existing.mkdir()
@@ -574,23 +548,6 @@ def test_open_raw_file_browser_uses_home_without_configured_folders(
 
     screen, _callback = pushed[0]
     assert getattr(screen, "_start_paths", None) == [Path.home()]
-
-
-def test_open_dir_picker_falls_back_to_a_prompt_without_a_tree(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    app_instance = make_textual_app(project=False)
-    prompted: list[tuple[str, str, bool]] = []
-    monkeypatch.setattr(setup_targets_module, "_TEXTUAL_DIRECTORY_TREE", None)
-    monkeypatch.setattr(
-        app_instance,
-        "_prompt_setup_value",
-        lambda field_key, *, label, is_list=False: prompted.append((field_key, label, is_list)),
-    )
-
-    app_instance._open_dir_picker("other_lib_dirs", label="other_lib_dirs", is_list=True)
-
-    assert prompted == [("other_lib_dirs", "other_lib_dirs", True)]
 
 
 def test_open_dir_picker_seeds_the_browser_from_existing_list_folders(

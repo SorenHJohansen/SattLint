@@ -6,7 +6,7 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
-from typing import cast
+from typing import TypeIs
 
 import pytest
 
@@ -197,12 +197,24 @@ def test_run_stage_timings_are_not_stored(tmp_path: Path) -> None:
     assert target_payload["analyzers"][0]["duration_ms"] == 9.5
 
 
+def _object_list(value: object) -> TypeIs[list[object]]:
+    return isinstance(value, list)
+
+
+def _object_map(value: object) -> TypeIs[dict[str, object]]:
+    return isinstance(value, dict)
+
+
 def test_dict_shaped_timing_payload_from_older_records_still_loads() -> None:
     payload = _sample_record().to_dict()
-    targets = cast(list[object], payload["targets"])
-    target_payload = cast(dict[str, object], targets[0])
-    analyzers = cast(list[object], target_payload["analyzers"])
-    analyzer_payload = cast(dict[str, object], analyzers[0])
+    targets = payload["targets"]
+    assert _object_list(targets)
+    target_payload = targets[0]
+    assert _object_map(target_payload)
+    analyzers = target_payload["analyzers"]
+    assert _object_list(analyzers)
+    analyzer_payload = analyzers[0]
+    assert _object_map(analyzer_payload)
     target_payload["stage_timings_ms"] = {"load_or_parse": 1.0}
     target_payload["graphics_timings_ms"] = None
     analyzer_payload["phase_timings_ms"] = [{"phase": "scan", "duration_ms": 2.5}]

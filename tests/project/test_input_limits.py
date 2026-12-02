@@ -178,19 +178,8 @@ def test_source_limit_fails_only_the_oversized_target(tmp_path: Path) -> None:
     (programs / "Good.s").write_text(_PROGRAM.format(name="Good"), encoding="utf-8")
     oversized = programs / "Huge.s"
     oversized.write_bytes(b"x" * 4096)
-    cfg = cast(
-        ConfigDict,
-        {
-            "analyzed_programs_and_libraries": ["Huge", "Good"],
-            "mode": "draft",
-            "debug": False,
-            "program_dir": str(programs),
-            "ABB_lib_dir": "",
-            "icf_dir": "",
-            "other_lib_dirs": [],
-            "analysis": {"source_byte_limit": 1024},
-        },
-    )
+    cfg = _config(programs, mode="draft", source_byte_limit=1024)
+    cfg["analyzed_programs_and_libraries"] = ["Huge", "Good"]
 
     def real_load_project(
         load_cfg: ConfigDict,
@@ -261,7 +250,7 @@ def test_analysis_limits_do_not_change_the_project_cache_key() -> None:
 @pytest.mark.parametrize("key", _LIMIT_KEYS)
 @pytest.mark.parametrize("value", [0, -1, True, 1.5, "8MiB"])
 def test_input_limits_reject_non_positive_or_wrong_typed_values(key: str, value: object) -> None:
-    result = validate_config(cast(ConfigDict, {"analysis": {key: value}}))
+    result = validate_config({"analysis": {key: value}})
 
     assert not result.passed
     assert any(error.key_path == f"analysis.{key}" for error in result.errors)
@@ -269,7 +258,7 @@ def test_input_limits_reject_non_positive_or_wrong_typed_values(key: str, value:
 
 @pytest.mark.parametrize("key", _LIMIT_KEYS)
 def test_input_limits_accept_one_or_more(key: str) -> None:
-    result = validate_config(cast(ConfigDict, {"analysis": {key: 1}}))
+    result = validate_config({"analysis": {key: 1}})
 
     assert result.passed
 
@@ -306,7 +295,7 @@ def test_input_limit_accessors_use_defaults_and_reject_invalid_values() -> None:
     assert icf_byte_limit(invalid) == DEFAULT_ICF_BYTE_LIMIT
     assert project_byte_limit(invalid) == DEFAULT_PROJECT_BYTE_LIMIT
 
-    above_ceiling = cast(ConfigDict, {"analysis": {"source_byte_limit": 2_000_000_000}})
+    above_ceiling = {"analysis": {"source_byte_limit": 2_000_000_000}}
     assert source_byte_limit(above_ceiling) == DEFAULT_SOURCE_BYTE_LIMIT_CEILING
 
 

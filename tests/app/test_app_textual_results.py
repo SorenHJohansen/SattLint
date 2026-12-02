@@ -9,10 +9,10 @@ from typing import Any, cast
 import pytest
 from rich.style import Style
 from rich.text import Text
+from textual.css.query import NoMatches
 from textual.widgets import ListView, Tree
 from textual.widgets._tree import TreeNode
 
-from sattlint import ui as app_textual
 from sattlint.application.findings import AnalysisFinding
 from sattlint.runs import (
     RunAnalyzerRecord,
@@ -1175,7 +1175,7 @@ def test_apply_results_list_index_ignores_an_out_of_range_index() -> None:
 
 
 def test_refresh_results_runs_list_returns_when_the_list_is_missing() -> None:
-    query_error = results_module._TEXTUAL_QUERY_ERRORS[0]
+    query_error = NoMatches
 
     def _raise_lookup_error(*_args: object, **_kwargs: object) -> object:
         raise query_error("no results list")
@@ -1349,17 +1349,6 @@ def test_render_selected_run_does_nothing_without_a_record() -> None:
     results_module._render_selected_run(_results_host(SimpleNamespace(_selected_run_record=None)))
 
 
-def test_render_results_tree_reports_when_textual_tree_is_unavailable(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    messages: list[str] = []
-    monkeypatch.setattr(results_module, "_TEXTUAL_TREE", None)
-
-    results_module._render_results_tree(_results_host(SimpleNamespace(_write_output=messages.append)), _record())
-
-    assert messages == ["Results tree is unavailable in the current Textual session."]
-
-
 def test_tree_selection_handler_ignores_nodes_without_a_module() -> None:
     event = cast(
         "Tree.NodeSelected[results_module._ResultsNodeData]",
@@ -1383,9 +1372,6 @@ def _project_record(run_id: str, project_path: str, *, finished_at: str) -> RunR
 
 
 def test_textual_results_run_list_tracks_the_selected_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     project_path = tmp_path / "w7d.slproj"
     first = _project_record("w7d-run-1", str(project_path), finished_at="2026-09-06T10:05:00Z")
     second = _project_record("w7d-run-2", str(project_path), finished_at="2026-09-06T11:05:00Z")
@@ -1440,9 +1426,6 @@ def test_textual_results_run_list_tracks_the_selected_run(monkeypatch: pytest.Mo
 
 
 def test_textual_results_rerender_and_acknowledgement_controls(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     project_path = tmp_path / "w7d.slproj"
     record = _project_record("w7d-run-1", str(project_path), finished_at="2026-09-06T10:05:00Z")
     summary = RunSummary.from_record(record)

@@ -11,7 +11,6 @@ divergent branch is visible in the result rather than only in execution.
 from __future__ import annotations
 
 import re
-from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -58,6 +57,7 @@ from sattlint.parser_api import (
     SFCSubsequence,
     SFCTransition,
     SFCTransitionSub,
+    Tail,
     TernaryOp,
     VarRef,
     VarTail,
@@ -211,11 +211,11 @@ def test_component_index_only_accepts_integer_literals(value: object, expected: 
         ),
     ],
 )
-def test_copyvariable_rejects_incomplete_or_literal_bindings(arguments: tuple[object, ...], message: str) -> None:
+def test_copyvariable_rejects_incomplete_or_literal_bindings(arguments: tuple[Tail, ...], message: str) -> None:
     analyzer = _analyzer()
 
     with pytest.raises(ValueError, match=re.escape(message)):
-        analyzer._handle_function_call(cast(Any, "CopyVariable"), cast(Any, arguments), _context(), ["Root"])
+        analyzer._handle_function_call("CopyVariable", arguments, _context(), ["Root"])
 
 
 def test_copyvariable_without_status_or_extras_only_credits_the_two_bindings() -> None:
@@ -269,11 +269,11 @@ def test_copyvariable_marks_source_read_destination_written_and_walks_the_tail_a
         ),
     ],
 )
-def test_initvariable_rejects_incomplete_or_literal_records(arguments: tuple[object, ...], message: str) -> None:
+def test_initvariable_rejects_incomplete_or_literal_records(arguments: tuple[Tail, ...], message: str) -> None:
     analyzer = _analyzer()
 
     with pytest.raises(ValueError, match=re.escape(message)):
-        analyzer._handle_function_call("InitVariable", cast(Any, arguments), _context(), ["Root"])
+        analyzer._handle_function_call("InitVariable", arguments, _context(), ["Root"])
 
 
 def test_initvariable_writes_the_record_and_reads_or_walks_the_initial_value() -> None:
@@ -365,12 +365,12 @@ def test_dynamic_array_builtin_walks_literal_positions_and_tolerates_missing_pos
 
 
 @pytest.mark.parametrize(("arguments", "expected_read"), [((VarRef("SignedArg"),), True), ((), False)])
-def test_call_without_a_signature_walks_arguments(arguments: tuple[object, ...], expected_read: bool) -> None:
+def test_call_without_a_signature_walks_arguments(arguments: tuple[Tail, ...], expected_read: bool) -> None:
     argument = Variable(name="SignedArg", datatype=ScalarDatatype.INTEGER)
     analyzer = _analyzer()
     context = _context(_env(argument))
 
-    analyzer._handle_function_call("ProcedureWithoutSignature", cast(Any, arguments), context, ["Root"])
+    analyzer._handle_function_call("ProcedureWithoutSignature", arguments, context, ["Root"])
 
     assert analyzer._get_usage(argument).read is expected_read
 
@@ -507,14 +507,14 @@ def test_record_component_issue_survives_a_strict_field_lookup_failure() -> None
 def test_record_component_issue_is_skipped_when_the_position_cannot_be_named(
     datatype: str,
     reference: str,
-    arguments: tuple[object, ...],
+    arguments: tuple[Tail, ...],
     bound: bool,
 ) -> None:
     record = Variable(name=reference, datatype=datatype)
     analyzer = _analyzer(datatype_defs=_record_types())
     context = _context(_env(record) if bound else {})
 
-    analyzer._handle_function_call("GetRecordComponent", cast(Any, arguments), context, ["Root"])
+    analyzer._handle_function_call("GetRecordComponent", arguments, context, ["Root"])
 
     assert _record_issues(analyzer) == []
 
@@ -628,7 +628,7 @@ def test_output_tail_rejects_an_unexpected_tail_shape() -> None:
     analyzer = _analyzer()
 
     with pytest.raises(ValueError, match="_walk_output_tail: unexpected tail type object"):
-        analyzer._walk_output_tail(cast(Any, object()), _context(), ["Root"])
+        analyzer._walk_output_tail(cast(Tail, object()), _context(), ["Root"])
 
 
 def test_input_tail_reads_a_resolved_field_and_falls_back_to_the_environment_base() -> None:
@@ -666,10 +666,10 @@ def test_input_tail_counts_an_unresolved_reference_without_credit() -> None:
         pytest.param("On", id="bare-string"),
     ],
 )
-def test_input_tail_ignores_values_that_bind_no_variable(tail: object) -> None:
+def test_input_tail_ignores_values_that_bind_no_variable(tail: Tail | None) -> None:
     analyzer = _analyzer()
 
-    analyzer._walk_tail(cast(Any, tail), _context(), ["Root"])
+    analyzer._walk_tail(tail, _context(), ["Root"])
 
     assert analyzer.access_graph.by_path_key == {}
 
@@ -683,7 +683,7 @@ def test_input_tail_walks_an_expression_and_rejects_an_unexpected_shape() -> Non
 
     assert analyzer._get_usage(operand).read is True
     with pytest.raises(ValueError, match="_walk_tail: unexpected tail type object"):
-        analyzer._walk_tail(cast(Any, object()), context, ["Root"])
+        analyzer._walk_tail(cast(Tail, object()), context, ["Root"])
 
 
 def test_mark_var_by_basename_skips_empty_and_graphics_only_names() -> None:
@@ -830,21 +830,24 @@ def test_header_groupconn_reads_a_local_or_mapped_group_variable() -> None:
     assert analyzer._get_usage(mapped).read is True
 
 
-def test_header_groupconn_falls_back_to_the_environment_base() -> None:
+def test_header_groupconn_falls_back_when_the_resolver_missed_the_base() -> None:
     base = Variable(name="Package", datatype=ScalarDatatype.INTEGER)
     analyzer = _analyzer()
 
-    def _unresolved(_name: str) -> tuple[None, str, list[str], list[str]]:
-        return (None, "", [], [])
-
-    stub_context = SimpleNamespace(env=_env(base), resolve_variable=_unresolved)
+    stub_context = _context()
     header = ModuleHeader(
         name="Child",
         invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0),
         groupconn=VarRef("Package.Member"),
     )
 
-    analyzer._walk_header_groupconn(header, cast(ScopeContext, stub_context), ["Root", "Child"])
+    # A reference resolved before the base entered the scope caches the miss.
+    # The dotted local lookup also misses, so only the base-name fallback sees
+    # the variable that is now in the environment.
+    assert stub_context.resolve_variable("Package.Member")[0] is None
+    stub_context.env[identifier_key("Package")] = base
+
+    analyzer._walk_header_groupconn(header, stub_context, ["Root", "Child"])
 
     assert analyzer._get_usage(base).read is True
 

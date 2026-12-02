@@ -31,18 +31,20 @@ def _fixed_locations(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize(
     ("cfg", "expected"),
     [
-        (cast(ConfigDict, {}), _DEFAULT_REVIEW_DIR),
-        (cast(ConfigDict, {"review": {}}), _DEFAULT_REVIEW_DIR),
-        (cast(ConfigDict, {"review": {"output_dir": "reviews"}}), _CONFIG_DIR / "reviews"),
-        (cast(ConfigDict, {"review": {"output_dir": "/absolute/reviews"}}), Path("/absolute/reviews")),
-        (cast(ConfigDict, {"review": {"output_dir": "~/reviews"}}), Path("~/reviews").expanduser()),
-        (cast(ConfigDict, {"review": None}), _DEFAULT_REVIEW_DIR),
-        (cast(ConfigDict, {"review": {"output_dir": 5}}), _DEFAULT_REVIEW_DIR),
+        ({}, _DEFAULT_REVIEW_DIR),
+        ({"review": {}}, _DEFAULT_REVIEW_DIR),
+        ({"review": {"output_dir": "reviews"}}, _CONFIG_DIR / "reviews"),
+        ({"review": {"output_dir": "/absolute/reviews"}}, Path("/absolute/reviews")),
+        ({"review": {"output_dir": "~/reviews"}}, Path("~/reviews").expanduser()),
+        ({"review": None}, _DEFAULT_REVIEW_DIR),
+        ({"review": {"output_dir": 5}}, _DEFAULT_REVIEW_DIR),
     ],
 )
-def test_review_output_dir_rules_resolve_identically(cfg: ConfigDict, expected: Path) -> None:
-    assert review_paths.review_output_dir_location(cfg) == expected
-    assert review_settings.review_output_dir_location(cfg) == expected
+def test_review_output_dir_rules_resolve_identically(cfg: dict[str, object], expected: Path) -> None:
+    # Each row is a deliberately partial or malformed configuration table.
+    config = cast(ConfigDict, cfg)
+    assert review_paths.review_output_dir_location(config) == expected
+    assert review_settings.review_output_dir_location(config) == expected
 
 
 def test_review_settings_re_exports_the_shared_rules() -> None:

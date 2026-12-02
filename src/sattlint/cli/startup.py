@@ -124,12 +124,7 @@ def resolve_interactive_ui_mode(cfg: ConfigDict, override_ui_mode: str | None = 
     requested_ui = override_ui_mode or os.environ.get("SATTLINT_UI")
     if requested_ui is not None and requested_ui.strip().casefold() not in {"", "textual"}:
         raise ValueError("SattLint interactive mode is Textual-only; SATTLINT_UI must be 'textual'.")
-
-    from ..ui import has_textual  # noqa: PLC0415
-
-    if has_textual():
-        return "textual"
-    raise RuntimeError("Textual is required for interactive startup, but it is unavailable in this environment.")
+    return "textual"
 
 
 def _run_checks_result_in_subprocess(

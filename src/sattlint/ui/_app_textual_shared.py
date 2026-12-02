@@ -1,8 +1,6 @@
-# pyright: reportConstantRedefinition=false, reportUnusedFunction=false, reportUnusedClass=false
-# Every _TEXTUAL_* name is assigned once, in one of two exclusive try/except
-# branches, so only one assignment ever runs. The private helpers and
-# _TextualOutput are imported by sibling UI modules, which the per-file unused
-# checks cannot see.
+# pyright: reportUnusedFunction=false, reportUnusedClass=false
+# The private helpers and widget classes here are imported by sibling UI
+# modules, which per-file analysis cannot see.
 
 from __future__ import annotations
 
@@ -14,7 +12,9 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, TypeGuard, overload
+from typing import TYPE_CHECKING, Protocol, TypeGuard, overload
+
+from textual.widgets import RichLog, Static
 
 from ..cli.interaction import MenuInteraction
 from ..config.types import ConfigDict
@@ -40,134 +40,64 @@ APP_SHELL_BINDINGS: list[tuple[str, str, str]] = [
     ("shift+tab", "focus_previous_control", "Prev"),
 ]
 
-_SessionOutputLog: type[Any] | None = None
-_TEXTUAL_COLOR_SYSTEM_ENV = "TEXTUAL_COLOR_SYSTEM"
+_COLOR_SYSTEM_ENV = "TEXTUAL_COLOR_SYSTEM"
 
 # Prefer 24-bit color for the Textual shell unless the caller explicitly overrides it.
-os.environ.setdefault(_TEXTUAL_COLOR_SYSTEM_ENV, "truecolor")
-
-try:
-    from textual.app import App as _ImportedTextualApp
-    from textual.app import ComposeResult as _ImportedComposeResult
-    from textual.containers import Horizontal as _ImportedHorizontal
-    from textual.containers import Vertical as _ImportedVertical
-    from textual.containers import VerticalScroll as _ImportedVerticalScroll
-    from textual.css.query import NoMatches as _ImportedNoMatches
-    from textual.css.query import WrongType as _ImportedWrongType
-    from textual.screen import ModalScreen as _ImportedModalScreen
-    from textual.widgets import Button as _ImportedButton
-    from textual.widgets import DirectoryTree as _ImportedDirectoryTree
-    from textual.widgets import Footer as _ImportedFooter
-    from textual.widgets import Input as _ImportedInput
-    from textual.widgets import ListItem as _ImportedListItem
-    from textual.widgets import ListView as _ImportedListView
-    from textual.widgets import Log as _ImportedLog
-    from textual.widgets import RichLog as _ImportedRichLog
-    from textual.widgets import SelectionList as _ImportedSelectionList
-    from textual.widgets import Static as _ImportedStatic
-    from textual.widgets import TextArea as _ImportedTextArea
-    from textual.widgets import Tree as _ImportedTree
-    from textual.widgets.option_list import OptionDoesNotExist as _ImportedOptionDoesNotExist
-except ImportError:  # pragma: no cover - optional dependency path
-    _TEXTUAL_APP: Any = None
-    _TEXTUAL_COMPOSE_RESULT: Any = Any
-    _TEXTUAL_QUERY_ERRORS: tuple[type[BaseException], ...] = (LookupError, AttributeError, TypeError)
-    _TEXTUAL_HORIZONTAL: Any = None
-    _TEXTUAL_VERTICAL: Any = None
-    _TEXTUAL_VERTICAL_SCROLL: Any = None
-    _TEXTUAL_MODAL_SCREEN: Any = object
-    _TEXTUAL_BUTTON: Any = None
-    _TEXTUAL_DIRECTORY_TREE: Any = None
-    _TEXTUAL_FOOTER: Any = None
-    _TEXTUAL_INPUT: Any = None
-    _TEXTUAL_LIST_ITEM: Any = None
-    _TEXTUAL_LIST_VIEW: Any = None
-    _TEXTUAL_LOG: Any = None
-    _TEXTUAL_OPTION_LIST_ERRORS: tuple[type[BaseException], ...] = (LookupError,)
-    _TEXTUAL_RICH_LOG: Any = None
-    _TEXTUAL_SELECTION_LIST: Any = None
-    _TEXTUAL_STATIC: Any = None
-    _TEXTUAL_TEXT_AREA: Any = None
-    _TEXTUAL_TREE: Any = None
-else:
-
-    class _CompatStatic(_ImportedStatic):
-        def __init__(
-            self,
-            content: VisualType = "",
-            *,
-            expand: bool = False,
-            shrink: bool = False,
-            markup: bool = False,
-            name: str | None = None,
-            id: str | None = None,
-            classes: str | None = None,
-            disabled: bool = False,
-        ) -> None:
-            # Static parses Rich markup by default, and the UI feeds it
-            # untrusted text such as exception messages, project paths, and file
-            # names. A bracketed message would lose text or raise MarkupError
-            # exactly when the error dialog is needed, so plain text is the
-            # default here. Callers that want markup pass ``markup=True``.
-            super().__init__(
-                content,
-                expand=expand,
-                shrink=shrink,
-                markup=markup,
-                name=name,
-                id=id,
-                classes=classes,
-                disabled=disabled,
-            )
-
-        @property
-        def renderable(self) -> object:
-            return self.content
-
-    class _RichSessionOutputLog(_ImportedRichLog):
-        def __init__(self, *, id: str | None = None, classes: str | None = None) -> None:
-            super().__init__(id=id, classes=classes, wrap=True, highlight=False, markup=False, auto_scroll=False)
-            self._plain_text_parts: list[str] = []
-            self.read_only = True
-            self.show_line_numbers = False
-
-        @property
-        def text(self) -> str:
-            return "".join(self._plain_text_parts)
-
-        @property
-        def selected_text(self) -> str:
-            return ""
-
-        def append_plain_text(self, text: str) -> None:
-            if text:
-                self._plain_text_parts.append(text)
-
-    _TEXTUAL_APP = _ImportedTextualApp
-    _TEXTUAL_COMPOSE_RESULT = _ImportedComposeResult
-    _TEXTUAL_QUERY_ERRORS = (_ImportedNoMatches, _ImportedWrongType)
-    _TEXTUAL_HORIZONTAL = _ImportedHorizontal
-    _TEXTUAL_VERTICAL = _ImportedVertical
-    _TEXTUAL_VERTICAL_SCROLL = _ImportedVerticalScroll
-    _TEXTUAL_MODAL_SCREEN = _ImportedModalScreen
-    _TEXTUAL_BUTTON = _ImportedButton
-    _TEXTUAL_DIRECTORY_TREE = _ImportedDirectoryTree
-    _TEXTUAL_FOOTER = _ImportedFooter
-    _TEXTUAL_INPUT = _ImportedInput
-    _TEXTUAL_LIST_ITEM = _ImportedListItem
-    _TEXTUAL_LIST_VIEW = _ImportedListView
-    _TEXTUAL_LOG = _ImportedLog
-    _TEXTUAL_OPTION_LIST_ERRORS = (_ImportedOptionDoesNotExist,)
-    _TEXTUAL_RICH_LOG = _ImportedRichLog
-    _TEXTUAL_SELECTION_LIST = _ImportedSelectionList
-    _TEXTUAL_STATIC = _CompatStatic
-    _TEXTUAL_TEXT_AREA = _ImportedTextArea
-    _TEXTUAL_TREE = _ImportedTree
-    _SessionOutputLog = _RichSessionOutputLog
+os.environ.setdefault(_COLOR_SYSTEM_ENV, "truecolor")
 
 
-def has_textual() -> bool:
-    return _TEXTUAL_APP is not None
+class _CompatStatic(Static):
+    def __init__(
+        self,
+        content: VisualType = "",
+        *,
+        expand: bool = False,
+        shrink: bool = False,
+        markup: bool = False,
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
+        disabled: bool = False,
+    ) -> None:
+        # Static parses Rich markup by default, and the UI feeds it
+        # untrusted text such as exception messages, project paths, and file
+        # names. A bracketed message would lose text or raise MarkupError
+        # exactly when the error dialog is needed, so plain text is the
+        # default here. Callers that want markup pass ``markup=True``.
+        super().__init__(
+            content,
+            expand=expand,
+            shrink=shrink,
+            markup=markup,
+            name=name,
+            id=id,
+            classes=classes,
+            disabled=disabled,
+        )
+
+    @property
+    def renderable(self) -> object:
+        return self.content
+
+
+class _SessionOutputLog(RichLog):
+    def __init__(self, *, id: str | None = None, classes: str | None = None) -> None:
+        super().__init__(id=id, classes=classes, wrap=True, highlight=False, markup=False, auto_scroll=False)
+        self._plain_text_parts: list[str] = []
+        self.read_only = True
+        self.show_line_numbers = False
+
+    @property
+    def text(self) -> str:
+        return "".join(self._plain_text_parts)
+
+    @property
+    def selected_text(self) -> str:
+        return ""
+
+    def append_plain_text(self, text: str) -> None:
+        if text:
+            self._plain_text_parts.append(text)
 
 
 class _QueryHost(Protocol):

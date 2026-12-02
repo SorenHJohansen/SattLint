@@ -1,7 +1,7 @@
 # pyright: reportPrivateUsage=false, reportUnusedFunction=false
-# The UI modules share private setup helpers and _TEXTUAL_* widget aliases by
-# design, and the Setup mixin assigns these module-level functions as class
-# attributes instead of calling them.
+# The UI modules share private setup helpers and widget classes by design, and
+# the Setup mixin assigns these module-level functions as class attributes
+# instead of calling them.
 
 """Setup target selection, directory linking, and help entry points."""
 
@@ -10,7 +10,11 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, TypeVar
+from typing import Protocol, TypeVar
+
+from rich.text import Text
+from textual.css.query import NoMatches, WrongType
+from textual.widgets import Button, ListItem, ListView
 
 from ..__version__ import __version__ as _sattlint_version
 from ..assets import sqhj_banner
@@ -24,22 +28,14 @@ from ._app_textual_setup_display import (
     _setup_path_text,
 )
 from ._app_textual_shared import (
-    _TEXTUAL_BUTTON,
-    _TEXTUAL_DIRECTORY_TREE,
-    _TEXTUAL_LIST_ITEM,
-    _TEXTUAL_LIST_VIEW,
-    _TEXTUAL_QUERY_ERRORS,
-    _TEXTUAL_STATIC,
     APP_SHELL_BINDINGS,
+    _CompatStatic,
     _config_directory_paths,
     _SetupTargetCandidate,
     _stringify_list_values,
     _stringify_value,
 )
 from ._app_textual_widgets import _FileBrowserScreen, _HelpScreen
-
-if TYPE_CHECKING:
-    from textual.widgets import ListView
 
 _QueryResult = TypeVar("_QueryResult")
 
@@ -139,8 +135,8 @@ def _setup_note_text(self: _SetupTargetsHost) -> str:
 
 def _refresh_setup_target_list(self: _SetupTargetsHost) -> None:
     try:
-        lv: ListView = self.query_one("#setup-target-listview", _TEXTUAL_LIST_VIEW)
-    except _TEXTUAL_QUERY_ERRORS:
+        lv: ListView = self.query_one("#setup-target-listview", ListView)
+    except (NoMatches, WrongType):
         return
 
     configured_targets = list(self._configured_target_names())
@@ -160,12 +156,12 @@ def _refresh_setup_target_list(self: _SetupTargetsHost) -> None:
         )
 
     existing_labels = [
-        str(getattr(next(iter(child.children), _TEXTUAL_STATIC("")), "renderable", "")) for child in lv.children
+        str(getattr(next(iter(child.children), _CompatStatic("")), "renderable", "")) for child in lv.children
     ]
     if existing_labels != configured_targets:
         lv.clear()
         for index, target in enumerate(configured_targets):
-            item = _TEXTUAL_LIST_ITEM(_TEXTUAL_STATIC(target))
+            item = ListItem(_CompatStatic(target))
             if index == highlight_index:
                 # ``ListView.clear`` posts a highlight reset; marking the item
                 # at creation keeps the selection visible even when the reset
@@ -179,8 +175,8 @@ def _refresh_setup_target_list(self: _SetupTargetsHost) -> None:
         lv.index = highlight_index
 
     has_selection = self._selected_configured_target is not None and bool(configured_targets)
-    with suppress(*_TEXTUAL_QUERY_ERRORS):
-        self.query_one("#setup-target-remove", _TEXTUAL_BUTTON).disabled = not has_selection
+    with suppress(NoMatches, WrongType):
+        self.query_one("#setup-target-remove", Button).disabled = not has_selection
 
 
 def _apply_setup_target_index(self: _SetupTargetsHost, list_view: ListView, index: int) -> None:
@@ -190,8 +186,8 @@ def _apply_setup_target_index(self: _SetupTargetsHost, list_view: ListView, inde
     list_view.index = index
     if index < len(self._setup_target_names_list):
         self._selected_configured_target = self._setup_target_names_list[index]
-    with suppress(*_TEXTUAL_QUERY_ERRORS):
-        self.query_one("#setup-target-remove", _TEXTUAL_BUTTON).disabled = False
+    with suppress(NoMatches, WrongType):
+        self.query_one("#setup-target-remove", Button).disabled = False
 
 
 def _selected_setup_target_index(self: _SetupTargetsHost) -> int | None:
@@ -210,9 +206,9 @@ def _refresh_setup_settings_labels(self: _SetupTargetsHost) -> None:
     icf_dir = _stringify_value(self._cfg.get("icf_dir", ""))
     mode = _stringify_value(self._cfg.get("mode", "official")) or "official"
 
-    def _safe_update(widget_id: str, text: object) -> None:
-        with suppress(*_TEXTUAL_QUERY_ERRORS):
-            self.query_one(f"#{widget_id}", _TEXTUAL_STATIC).update(text)
+    def _safe_update(widget_id: str, text: str | Text) -> None:
+        with suppress(NoMatches, WrongType):
+            self.query_one(f"#{widget_id}", _CompatStatic).update(text)
 
     _safe_update("setup-label-program-dir", _setup_path_text(program_dir))
     _safe_update("setup-label-abb-dir", _setup_path_text(abb_dir))
@@ -242,8 +238,8 @@ def on_list_view_highlighted(self: _SetupTargetsHost, event: ListView.Highlighte
     else:
         self._selected_configured_target = None
     has_selection = self._selected_configured_target is not None
-    with suppress(*_TEXTUAL_QUERY_ERRORS):
-        self.query_one("#setup-target-remove", _TEXTUAL_BUTTON).disabled = not has_selection or not bool(
+    with suppress(NoMatches, WrongType):
+        self.query_one("#setup-target-remove", Button).disabled = not has_selection or not bool(
             self._configured_target_names()
         )
 
@@ -358,10 +354,6 @@ def _open_file_browser(self: _SetupTargetsHost) -> None:
 
 
 def _open_raw_file_browser(self: _SetupTargetsHost) -> None:
-    if _TEXTUAL_DIRECTORY_TREE is None:
-        self._prompt_setup_value("other_lib_dirs", label="other_lib_dirs", is_list=True)
-        return
-
     start_paths: list[Path] = []
     seen: set[Path] = set()
     program_dir = _stringify_value(self._cfg.get("program_dir", "")).strip()
@@ -393,10 +385,6 @@ def _open_raw_file_browser(self: _SetupTargetsHost) -> None:
 
 
 def _open_dir_picker(self: _SetupTargetsHost, field_key: str, *, label: str, is_list: bool = False) -> None:
-    if _TEXTUAL_DIRECTORY_TREE is None:
-        self._prompt_setup_value(field_key, label=label, is_list=is_list)
-        return
-
     start_paths: list[Path] = []
     if is_list:
         for text in _stringify_list_values(self._cfg.get(field_key)):

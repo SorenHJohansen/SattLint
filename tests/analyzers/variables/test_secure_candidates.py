@@ -1,4 +1,3 @@
-# pyright: reportPrivateUsage=false
 """Secure-candidate detection for values that transitions depend on."""
 
 from __future__ import annotations

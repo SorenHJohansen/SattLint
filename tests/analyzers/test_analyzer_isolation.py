@@ -6,14 +6,13 @@ produces equivalent results regardless of execution order.
 
 from __future__ import annotations
 
-from typing import Any, cast
-
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader
 
 from sattlint.analyzers._registry_dispatch import run_registry_analyzer
 from sattlint.analyzers.framework import (
     AnalysisContext,
     AnalysisSharedArtifacts,
+    AnalyzerSpec,
     Report,
     build_analysis_context,
 )
@@ -46,15 +45,12 @@ def _make_context(
     )
 
 
-def _get_enabled_specs() -> list[Any]:
+def _get_enabled_specs() -> list[AnalyzerSpec]:
     return get_selectable_analyzers()
 
 
 def _issues_key(report: Report) -> tuple[str, ...]:
-    issues = getattr(report, "issues", None)
-    if not isinstance(issues, list):
-        return ()
-    return tuple(str(getattr(issue, "rule", getattr(issue, "kind", ""))) for issue in cast(list[Any], issues))
+    return tuple(str(issue.issue_kind) for issue in report.issues)
 
 
 # ---------------------------------------------------------------------------

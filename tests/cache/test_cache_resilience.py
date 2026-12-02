@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import cast
 
 import pytest
 
@@ -39,7 +38,7 @@ def test_create_analysis_report_cache_returns_none_for_unusable_directory(tmp_pa
     blocked = _blocked_cache_dir(tmp_path)
 
     cache = create_analysis_report_cache(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**DEFAULT_CONFIG),
         use_cache=True,
         debug_enabled_fn=lambda _cfg: False,
         analysis_report_cache_cls=AnalysisReportCache,

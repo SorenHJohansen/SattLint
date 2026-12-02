@@ -1,10 +1,8 @@
-# pyright: reportPrivateUsage=false
 """The required [string_capacities] table, version 2, and cache invalidation."""
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
 
 import pytest
 
@@ -15,14 +13,17 @@ from sattlint.config.string_capacities import (
     StringCapacities,
     resolve_string_capacities,
 )
-from sattlint.parser_api import BasePicture
+from sattlint.parser_api import BasePicture, ModuleHeader
 from sattlint.project.io import SLPROJ_FILENAME, SLPROJ_VERSION, load_project
-from tests.helpers import named_object
 
 STANDARD_TABLE = (
     "[string_capacities]\nidentstring = 15\ntagstring = 30\nstring = 40\nlinestring = 80\nmaxstring = 140\n"
 )
 CUSTOM_TABLE = "[string_capacities]\nidentstring = 10\ntagstring = 20\nstring = 25\nlinestring = 60\nmaxstring = 100\n"
+
+
+def _picture() -> BasePicture:
+    return BasePicture(header=ModuleHeader(name="Target", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)))
 
 
 def _write(path: Path, *, version: int = SLPROJ_VERSION, table: str = STANDARD_TABLE, body: str = "") -> None:
@@ -142,7 +143,7 @@ def test_analysis_context_carries_the_project_capacities(tmp_path: Path) -> None
     _write(path, table=CUSTOM_TABLE)
     cfg = load_project(path).to_config_dict()
 
-    context = build_analysis_context(cast(BasePicture, named_object("Target")), config=cfg)
+    context = build_analysis_context(_picture(), config=cfg)
 
     assert context.string_capacities == StringCapacities(
         identstring=10,
@@ -154,7 +155,7 @@ def test_analysis_context_carries_the_project_capacities(tmp_path: Path) -> None
 
 
 def test_analysis_context_uses_standard_values_without_a_project() -> None:
-    context = build_analysis_context(cast(BasePicture, named_object("Target")))
+    context = build_analysis_context(_picture())
 
     assert context.string_capacities == STANDARD_STRING_CAPACITIES
 

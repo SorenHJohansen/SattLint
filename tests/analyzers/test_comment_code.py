@@ -2,8 +2,6 @@
 # pyright: reportPrivateUsage=false
 
 from pathlib import Path
-from types import SimpleNamespace
-from typing import cast
 
 import pytest
 
@@ -173,12 +171,9 @@ def test_source_base_picture_prefers_unmerged_target_ast() -> None:
         moduletype_defs=[ModuleTypeDef(name="Dependency")],
         submodules=[],
     )
-    context = cast(
-        AnalysisContext,
-        SimpleNamespace(
-            base_picture=merged,
-            graph=ProjectGraph(ast_by_name={"Program": target}),
-        ),
+    context = AnalysisContext(
+        base_picture=merged,
+        graph=ProjectGraph(ast_by_name={"Program": target}),
     )
 
     assert comment_code_module._source_base_picture(context) is target
@@ -203,12 +198,9 @@ def test_source_base_picture_resolves_a_unit_whose_header_name_differs() -> None
         moduletype_defs=[ModuleTypeDef(name="Dependency")],
         submodules=[],
     )
-    context = cast(
-        AnalysisContext,
-        SimpleNamespace(
-            base_picture=merged,
-            graph=ProjectGraph(ast_by_name={"Alpha": target}),
-        ),
+    context = AnalysisContext(
+        base_picture=merged,
+        graph=ProjectGraph(ast_by_name={"Alpha": target}),
     )
 
     assert comment_code_module._source_base_picture(context) is target
@@ -242,12 +234,9 @@ def test_source_base_picture_does_not_follow_a_header_name_to_another_unit() -> 
         moduletype_defs=[ModuleTypeDef(name="Dependency")],
         submodules=[],
     )
-    context = cast(
-        AnalysisContext,
-        SimpleNamespace(
-            base_picture=merged,
-            graph=ProjectGraph(ast_by_name={"Alpha": alpha, "Beta": beta}),
-        ),
+    context = AnalysisContext(
+        base_picture=merged,
+        graph=ProjectGraph(ast_by_name={"Alpha": alpha, "Beta": beta}),
     )
 
     assert comment_code_module._source_base_picture(context) is alpha
@@ -381,17 +370,14 @@ def test_comment_code_format_line_range_handles_single_line_and_range() -> None:
 
 
 def test_analyze_comment_code_marks_a_missing_graph_as_not_computed() -> None:
-    context = cast(
-        AnalysisContext,
-        SimpleNamespace(
-            base_picture=SimpleNamespace(
-                header=SimpleNamespace(name="Program"),
-                moduletype_defs=[],
-                submodules=[],
-                modulecode=None,
-            ),
-            graph=None,
+    context = AnalysisContext(
+        base_picture=BasePicture(
+            header=_header("Program"),
+            moduletype_defs=[],
+            submodules=[],
+            modulecode=None,
         ),
+        graph=None,
     )
 
     report = comment_code_module.analyze_comment_code(context)

@@ -1,6 +1,4 @@
 # pyright: reportPrivateUsage=false
-from types import SimpleNamespace
-from typing import Any
 
 from sattline_parser.models.ast_model import (
     Assignment,
@@ -34,6 +32,7 @@ from tests.helpers.variable_test_support import (
 from tests.helpers.variable_test_support import (
     ignore_ambiguity as _ignore_ambiguity,
 )
+from tests.helpers.variable_test_support import ns as _ns
 from tests.helpers.variable_test_support import (
     varref as _varref,
 )
@@ -58,13 +57,13 @@ def test_iter_variables_for_datatype_field_analysis_includes_context_only_variab
         origin_file="DiluteLib.s",
         origin_lib="DiluteLib",
     )
-    fake_analyzer: Any = SimpleNamespace(
+    fake_analyzer = _ns(
         bp=bp,
         limit_to_module_path=None,
         analyzed_target_is_library=True,
         include_dependency_moduletype_usage=True,
         contexts_by_module_path={
-            ("BasePicture", "Nested", "Display"): SimpleNamespace(
+            ("BasePicture", "Nested", "Display"): _ns(
                 env={"steptext": context_var},
                 param_mappings={"steptext": (root_var, "", ["BasePicture"], ["BasePicture"])},
             )
@@ -123,19 +122,19 @@ def test_unused_datatype_fields_include_context_only_variable_usage():
         return usage_by_id[id(variable)]
 
     issues: list[VariableIssue] = []
-    fake_analyzer: Any = SimpleNamespace(
+    fake_analyzer = _ns(
         bp=bp,
         limit_to_module_path=None,
         analyzed_target_is_library=False,
         include_dependency_moduletype_usage=False,
         _selected_issue_kinds=None,
         contexts_by_module_path={
-            ("BasePicture", "Nested", "Display"): SimpleNamespace(
+            ("BasePicture", "Nested", "Display"): _ns(
                 env={"steptext": context_var},
                 param_mappings={"steptext": (root_var, "", ["BasePicture"], ["BasePicture"])},
             )
         },
-        type_graph=SimpleNamespace(
+        type_graph=_ns(
             iter_leaf_field_paths=_leaf_field_paths,
             expand_leaf_paths=_leaf_field_paths,
             record=_no_record,

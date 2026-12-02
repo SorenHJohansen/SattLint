@@ -1,7 +1,7 @@
 # These tests deliberately exercise private analyzer seams.
 # pyright: reportPrivateUsage=false
 
-from typing import cast
+from typing import TypeIs, cast
 
 import pytest
 from sattline_parser.ast import MappingSource
@@ -56,6 +56,16 @@ def _eq(name: str, code: list[CodeItem]) -> Equation:
     return Equation(name=name, position=(0.0, 0.0), size=(1.0, 1.0), code=code)
 
 
+def _malformed_code(*items: object) -> list[CodeItem]:
+    """Build a deliberately malformed statement list for defensive-walk tests."""
+    return cast("list[CodeItem]", list(items))
+
+
+def _malformed_body(*items: object) -> list[SFCBodyItem]:
+    """Build a deliberately malformed sequence body for defensive-walk tests."""
+    return cast("list[SFCBodyItem]", list(items))
+
+
 def _varref(name: str) -> VarRef:
     return VarRef(name=name)
 
@@ -86,11 +96,25 @@ def _multi_site_issues(bp: BasePicture) -> list[Issue]:
     return [issue for issue in analyze_dataflow(bp).issues if issue.kind == _MULTI_SITE_KIND]
 
 
+def _is_object_list(value: object) -> TypeIs[list[object]]:
+    """Whether a value is a list whose items are safe to read as plain objects."""
+    return isinstance(value, list)
+
+
+def _is_site_map(value: object) -> TypeIs[dict[str, object]]:
+    """Whether a value is one site record with the fields the helpers read."""
+    return isinstance(value, dict) and "site" in value and "kinds" in value
+
+
 def _continuous_sites(issue: Issue) -> list[dict[str, object]]:
     assert issue.data is not None
     sites = issue.data.get("continuous_sites")
-    assert isinstance(sites, list)
-    return [cast("dict[str, object]", site) for site in cast("list[object]", sites)]
+    assert _is_object_list(sites)
+    typed_sites: list[dict[str, object]] = []
+    for site in sites:
+        assert _is_site_map(site)
+        typed_sites.append(site)
+    return typed_sites
 
 
 def _site_labels(issue: Issue) -> list[str]:
@@ -101,8 +125,8 @@ def _kinds_by_site(issue: Issue) -> dict[str, list[str]]:
     kinds_by_site: dict[str, list[str]] = {}
     for site in _continuous_sites(issue):
         kinds = site["kinds"]
-        assert isinstance(kinds, list)
-        kinds_by_site[str(site["site"])] = [str(kind) for kind in cast("list[object]", kinds)]
+        assert _is_object_list(kinds)
+        kinds_by_site[str(site["site"])] = [str(kind) for kind in kinds]
     return kinds_by_site
 
 
@@ -1014,13 +1038,13 @@ def test_same_cycle_walks_transitions_alternatives_subsequences_and_transition_s
         "Writer",
         [_assign(name, 2) for name in ("Shared", *names)],
     )
-    branch = [
+    branch = _malformed_body(
         SFCTransition(name="Gate", condition=_varref("Shared")),
         FuncCallStmt(call=FuncCall(name="Observe", args=(_varref("AltVar"),))),
         SFCAlternative(branches=[[_step("AltBranch", [_assign("AltVar", 1)])]]),
         SFCSubsequence(name="Sub", body=[_step("SubStep", [_assign("SubVar", 1)])]),
         SFCTransitionSub(name="TransSub", body=[_step("TransSubStep", [_assign("TransSubVar", 1)])]),
-    ]
+    )
     bp = BasePicture(
         header=_hdr("Root"),
         localvariables=[
@@ -1034,10 +1058,7 @@ def test_same_cycle_walks_transitions_alternatives_subsequences_and_transition_s
                 _sequence(
                     [
                         SFCParallel(
-                            branches=cast(
-                                "list[list[SFCBodyItem]]",
-                                [branch, [writer]],
-                            )
+                            branches=[branch, [writer]],
                         )
                     ]
                 )
@@ -1123,8 +1144,7 @@ def test_same_cycle_preview_truncates_more_than_six_conflicts() -> None:
 
     assert len(issues) == 1
     assert issues[0].data is not None
-    conflicts = cast("list[object]", issues[0].data["conflicts"])
-    assert len(conflicts) == 8
+    assert len(issues[0].data["conflicts"]) == 8
     assert (
         issues[0].data["context"]
         == "Root.Value1, Root.Value2, Root.Value3, Root.Value4, Root.Value5, Root.Value6, ... (+2 more)"
@@ -1146,7 +1166,7 @@ def test_unresolved_reference_in_the_root_scope_stops_at_the_unknown_variable() 
         header=_hdr("Root"),
         localvariables=[Variable(name="Output", datatype=ScalarDatatype.INTEGER)],
         modulecode=ModuleCode(
-            equationblocks=[_eq("Main", cast("list[CodeItem]", [VarTail(direction="in", value="GhostValue")]))],
+            equationblocks=[_eq("Main", _malformed_code(VarTail(direction="in", value="GhostValue")))],
             sequences=[],
         ),
     )
@@ -1162,7 +1182,7 @@ def test_unresolved_reference_inside_a_synthetic_root_typedef_scope_is_ignored()
         submodules=[],
         moduledef=None,
         modulecode=ModuleCode(
-            equationblocks=[_eq("Read", cast("list[CodeItem]", [VarTail(direction="in", value="GhostValue")]))],
+            equationblocks=[_eq("Read", _malformed_code(VarTail(direction="in", value="GhostValue")))],
             sequences=[],
         ),
     )
@@ -1187,11 +1207,11 @@ def test_empty_reference_names_contribute_no_cycle_events() -> None:
             equationblocks=[
                 _eq(
                     "Main",
-                    [
+                    _malformed_code(
                         _assign("Output", VarRef(name="")),
                         _assign("Sink", VarRef(name=".GhostValue")),
-                        cast("CodeItem", VarTail(direction="in", value=".GhostValue")),
-                    ],
+                        VarTail(direction="in", value=".GhostValue"),
+                    ),
                 )
             ],
             sequences=[],

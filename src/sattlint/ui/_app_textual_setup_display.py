@@ -11,13 +11,9 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol
 
+from rich.text import Text
+
 from ..config.types import ConfigDict
-
-try:
-    from rich.text import Text as _RichText  # type: ignore[import-untyped]
-except ImportError:  # pragma: no cover - optional dependency path
-    _RichText = None
-
 from ._app_textual_shared import (
     _SetupTargetCandidate,
     _stringify_list_values,
@@ -53,19 +49,17 @@ class _SetupDisplayHost(Protocol):
     def _ordered_selected_analyze_entry_ids(self) -> Sequence[str]: ...
 
 
-def _setup_value_text(primary: str, secondary: str | None = None) -> object:
+def _setup_value_text(primary: str, secondary: str | None = None) -> Text | str:
     primary_text = primary.strip()
     secondary_text = secondary.strip() if secondary is not None else ""
-    if _RichText is None:
-        return f"{primary_text}\n{secondary_text}" if secondary_text else primary_text
-    text = _RichText()
+    text = Text()
     text.append(primary_text, style=_SETUP_VALUE_STYLE)
     if secondary_text:
         text.append(f"\n{secondary_text}", style=_SETUP_DETAIL_STYLE)
     return text
 
 
-def _setup_path_text(value: str, *, empty_label: str = "Not configured") -> object:
+def _setup_path_text(value: str, *, empty_label: str = "Not configured") -> Text | str:
     stripped = value.strip()
     if not stripped:
         return empty_label
@@ -74,7 +68,7 @@ def _setup_path_text(value: str, *, empty_label: str = "Not configured") -> obje
     return _setup_value_text(folder_name or stripped, stripped)
 
 
-def _setup_other_dirs_text(values: object) -> object:
+def _setup_other_dirs_text(values: object) -> Text | str:
     entries = _stringify_list_values(values)
     if not entries:
         return "No extra libraries"
@@ -82,7 +76,7 @@ def _setup_other_dirs_text(values: object) -> object:
     return _setup_value_text(f"{len(entries)} {folder_word} configured", ", ".join(entries))
 
 
-def _setup_mode_text(mode: str) -> object:
+def _setup_mode_text(mode: str) -> Text | str:
     normalized_mode = mode.strip().casefold()
     if normalized_mode == "draft":
         return _setup_value_text("Draft mode", ".s and .l files")
@@ -91,7 +85,7 @@ def _setup_mode_text(mode: str) -> object:
     return _setup_value_text(mode.strip().replace("_", " ").title(), "Custom mode")
 
 
-def _setup_toggle_text(enabled: bool, *, enabled_detail: str, disabled_detail: str) -> object:
+def _setup_toggle_text(enabled: bool, *, enabled_detail: str, disabled_detail: str) -> Text | str:
     return _setup_value_text(
         "Enabled" if enabled else "Disabled",
         enabled_detail if enabled else disabled_detail,

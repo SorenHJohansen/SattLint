@@ -7,11 +7,10 @@ import asyncio
 import time
 
 import pytest
+from textual.css.query import NoMatches
 
-from sattlint import ui as app_textual
 from sattlint.core.progress import AnalysisProgressEvent, ProgressPhase
 from sattlint.ui import _app_textual_progress as progress_module
-from sattlint.ui import _app_textual_shared as shared_module
 from tests.helpers.app_textual_support import (
     isolate_app_config_path,
     isolate_textual_projects,
@@ -140,9 +139,6 @@ def test_duration_formatting(seconds: float, expected: str) -> None:
 
 
 def test_status_bar_renders_the_live_analysis_phase() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             cfg={"analyzed_programs_and_libraries": ["TargetA", "TargetB"]},
@@ -191,9 +187,6 @@ def test_status_bar_renders_the_live_analysis_phase() -> None:
 
 
 def test_status_bar_shows_a_plain_job_label_outside_analysis() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -215,9 +208,6 @@ def test_status_bar_shows_a_plain_job_label_outside_analysis() -> None:
 
 
 def test_status_bar_progress_is_empty_when_idle() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -349,9 +339,6 @@ def test_phase_text_describes_each_analysis_step(state_kwargs: dict[str, object]
 
 
 def test_status_bar_omits_a_percent_until_the_run_reports_work() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -374,9 +361,6 @@ def test_status_bar_omits_a_percent_until_the_run_reports_work() -> None:
 
 
 def test_status_bar_shows_a_known_eta_once_the_last_target_finishes() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -423,9 +407,6 @@ def test_status_bar_shows_a_known_eta_once_the_last_target_finishes() -> None:
 
 
 def test_target_completion_without_a_started_target_keeps_the_run_percent() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -459,10 +440,7 @@ def test_target_completion_without_a_started_target_keeps_the_run_percent() -> N
 def test_status_bar_refresh_stops_when_the_progress_widget_is_absent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
-    query_error = shared_module._TEXTUAL_QUERY_ERRORS[0]
+    query_error = NoMatches
 
     async def _run() -> None:
         app_instance = make_textual_app()

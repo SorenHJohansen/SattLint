@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, ClassVar
 
 import pytest
 from sattline_parser.ast import VarRef
@@ -22,6 +22,7 @@ from sattlint.analyzers.variables import _variables_mapping_refs as mapping_refs
 from sattlint.analyzers.variables import _variables_status as variables_status_module
 from sattlint.analyzers.variables._variables_analyzer_facade import VariablesAnalyzerFacadeMixin
 from sattlint.analyzers.variables._variables_facade_properties import VariablesAnalyzerFacadePropertiesMixin
+from sattlint.models.usage import VariableUsage
 from sattlint.reporting.variables_report import (
     FieldPathVariableIssue,
     UnusedDatatypeFieldIssue,
@@ -33,11 +34,11 @@ from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import UsageStub as _UsageStub
 from tests.helpers.variable_test_support import ns as _ns
 
-variable_issue_collection_impl: Any = variable_issue_collection_module
-variables_access_impl: Any = variables_access_module
-variables_execution_impl: Any = variables_execution_module
-variables_status_impl: Any = variables_status_module
-VariablesAnalyzerType: Any = VariablesAnalyzer
+variable_issue_collection_impl = variable_issue_collection_module
+variables_access_impl = variables_access_module
+variables_execution_impl = variables_execution_module
+variables_status_impl = variables_status_module
+VariablesAnalyzerType = VariablesAnalyzer
 
 
 def _returns_false(*_args: object, **_kwargs: object) -> bool:
@@ -46,7 +47,7 @@ def _returns_false(*_args: object, **_kwargs: object) -> bool:
 
 def test_variables_status_cover_binding_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     variable = Variable(name="StatusVar", datatype=ScalarDatatype.INTEGER)
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         procedure_status_bindings=defaultdict(list),
         ignorable_output_variable_ids=set(),
     )
@@ -54,7 +55,7 @@ def test_variables_status_cover_binding_branches(monkeypatch: pytest.MonkeyPatch
     def _resolve_missing_variable(*_args: object) -> tuple[None, None, list[str], None]:
         return (None, None, [], None)
 
-    none_context: Any = _ns(resolve_variable=_resolve_missing_variable)
+    none_context = _ns(resolve_variable=_resolve_missing_variable)
     variables_status_impl._bind_procedure_status(
         helper,
         "StatusVar",
@@ -69,7 +70,7 @@ def test_variables_status_cover_binding_branches(monkeypatch: pytest.MonkeyPatch
     def _resolve_bound_variable(*_args: object) -> tuple[Variable, str, list[str], None]:
         return (variable, "Field", ["Root"], None)
 
-    good_context: Any = _ns(resolve_variable=_resolve_bound_variable)
+    good_context = _ns(resolve_variable=_resolve_bound_variable)
     variables_status_impl._bind_procedure_status(
         helper,
         "StatusVar",
@@ -104,7 +105,7 @@ def test_variables_status_cover_binding_branches(monkeypatch: pytest.MonkeyPatch
     def _bind_ignorable(full_ref: str, **_kwargs: object) -> None:
         ignorable_calls.append(full_ref)
 
-    recorder: Any = SimpleNamespace(
+    recorder = _ns(
         bind_procedure_status=_bind_status,
         bind_ignorable_output=_bind_ignorable,
     )
@@ -112,7 +113,7 @@ def test_variables_status_cover_binding_branches(monkeypatch: pytest.MonkeyPatch
     def _resolve_missing_signature(_fn_name: str) -> None:
         return None
 
-    def _resolve_signature(_fn_name: str) -> Any:
+    def _resolve_signature(_fn_name: str) -> object:
         return signature
 
     monkeypatch.setattr(variables_status_module, "resolve_call_signature", _resolve_missing_signature)
@@ -187,7 +188,7 @@ def test_variables_status_propagation_and_variables_helpers(monkeypatch: pytest.
         channel_kind="status",
         field_path=None,
     )
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         alias_links=[(source, target, "Mapped")],
         procedure_status_bindings=defaultdict(list, {id(target): [binding, root_binding], id(source): []}),
     )
@@ -207,7 +208,7 @@ def test_variables_status_propagation_and_variables_helpers(monkeypatch: pytest.
             field_path="Mapped",
         ),
     ]
-    no_binding_helper: Any = SimpleNamespace(
+    no_binding_helper = _ns(
         alias_links=[(source, target, "Mapped")],
         procedure_status_bindings=defaultdict(list),
     )
@@ -231,7 +232,7 @@ def test_variables_status_propagation_and_variables_helpers(monkeypatch: pytest.
     status_issue = variables_status_impl._procedure_status_issue(
         _ns(procedure_status_bindings={id(source): [binding]}),
         source,
-        cast(Any, _UsageStub(written=True, ui_read=True)),
+        VariableUsage(written=True, ui_read=True),
     )
     assert status_issue is not None
     status_role, field_path = status_issue
@@ -250,13 +251,13 @@ def test_variables_status_propagation_and_variables_helpers(monkeypatch: pytest.
     assert filtered.visible_kinds == frozenset({IssueKind.IMPLICIT_LATCH})
 
     warning_log: list[str] = []
-    traces: list[tuple[str, dict[str, str]]] = []
-    analyzer: Any = VariablesAnalyzer.__new__(VariablesAnalyzer)
+    traces: list[tuple[str, dict[str, object]]] = []
+    analyzer = VariablesAnalyzer.__new__(VariablesAnalyzer)
     analyzer._analysis_warnings = []
     analyzer.debug = True
 
-    def _trace(action: str, **kwargs: str) -> None:
-        traces.append((action, kwargs))
+    def _trace(action: str, **data: object) -> None:
+        traces.append((action, data))
 
     analyzer._trace = _trace
     monkeypatch.setattr(variables_module.log, "warning", warning_log.append)
@@ -274,14 +275,14 @@ def test_variables_status_procedure_status_issue_covers_remaining_branches() -> 
         channel_kind="status",
         field_path="Leaf",
     )
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         procedure_status_bindings={id(bound_var): [binding]},
     )
 
     assert variables_status_impl._procedure_status_issue(
         helper,
         bound_var,
-        cast(Any, _UsageStub(written=True, ui_read=False, non_ui_read=False)),
+        VariableUsage(written=True),
     ) == (
         "procedure status output from 'RunProc' parameter 'StatusOut' is ignored after the procedure writes it.",
         "Leaf",
@@ -290,7 +291,7 @@ def test_variables_status_procedure_status_issue_covers_remaining_branches() -> 
         variables_status_impl._procedure_status_issue(
             helper,
             bound_var,
-            cast(Any, _UsageStub(written=False)),
+            VariableUsage(),
         )
         is None
     )
@@ -298,7 +299,7 @@ def test_variables_status_procedure_status_issue_covers_remaining_branches() -> 
         variables_status_impl._procedure_status_issue(
             helper,
             bound_var,
-            cast(Any, _UsageStub(written=True, non_ui_read=True)),
+            VariableUsage(written=True, non_ui_read=True),
         )
         is None
     )
@@ -309,21 +310,24 @@ def test_variables_analyzer_warn_trace_and_status_helpers_cover_remaining_branch
     trace_events: list[tuple[str, str, dict[str, object]]] = []
     status_updates: list[str] = []
 
-    analyzer: Any = VariablesAnalyzer.__new__(VariablesAnalyzer)
+    analyzer = VariablesAnalyzer.__new__(VariablesAnalyzer)
     analyzer._analysis_warnings = []
     analyzer.debug = False
 
     def _record_trace_event(category: str, action: str, **data: object) -> None:
         trace_events.append((category, action, data))
 
-    analyzer._trace_recorder = SimpleNamespace(event=_record_trace_event)
+    analyzer._trace_recorder = _ns(event=_record_trace_event)
     analyzer._trace_namespace = "variables"
     analyzer._status_update_fn = status_updates.append
     analyzer._status_prefix = "Analyzing variable issues"
     analyzer._last_status_message = None
     analyzer.bp = _ns(header=_ns(name="Root"))
 
-    analyzer._warn = forwarded_warnings.append
+    def _forward_warning(message: str) -> None:
+        forwarded_warnings.append(message)
+
+    analyzer._warn = _forward_warning
     analyzer.warn("wrapped warning")
     assert forwarded_warnings == ["wrapped warning"]
 
@@ -350,7 +354,7 @@ def test_variables_facade_forwarders_and_properties_cover_remaining_branches() -
     forwarded_calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
 
     class FacadeProbe(VariablesAnalyzerFacadeMixin):
-        _OPAQUE_BUILTIN_TYPES = cast(set[str], frozenset({"OPAQUE"}))
+        _OPAQUE_BUILTIN_TYPES: ClassVar[set[str]] = {"OPAQUE"}
 
     def _get_usage(arg: Variable) -> tuple[str, Variable]:
         return ("usage", arg)
@@ -414,7 +418,7 @@ def test_variables_facade_forwarders_and_properties_cover_remaining_branches() -
         _ = facade.missing_attr
 
     class PropertiesProbe(VariablesAnalyzerFacadePropertiesMixin):
-        _OPAQUE_BUILTIN_TYPES = cast(set[str], frozenset({"OPAQUE", "OPAQUE2"}))
+        _OPAQUE_BUILTIN_TYPES: ClassVar[set[str]] = {"OPAQUE", "OPAQUE2"}
 
     properties_probe: Any = PropertiesProbe.__new__(PropertiesProbe)
     properties_probe.usage_tracker = SimpleNamespace(access_graph="graph")
@@ -448,7 +452,7 @@ def test_variables_facade_forwarders_and_properties_cover_remaining_branches() -
 
 
 def test_variable_utils_cover_mapping_and_origin_fallback_branches(monkeypatch: pytest.MonkeyPatch) -> None:
-    analyzer: Any = SimpleNamespace()
+    analyzer = _ns()
     assert (
         variable_utils_module.is_const_candidate(
             analyzer,
@@ -563,7 +567,7 @@ def test_variable_issue_collection_and_variables_cover_remaining_branches(monkey
             )
         )
 
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         bp=SimpleNamespace(),
         unavailable_libraries=set(),
         analyzed_target_is_library=False,
@@ -577,7 +581,7 @@ def test_variable_issue_collection_and_variables_cover_remaining_branches(monkey
         append_issue=_append_issue,
     )
 
-    def _resolve_moduletype_def_strict(*_args: object, **_kwargs: object) -> Any:
+    def _resolve_moduletype_def_strict(*_args: object, **_kwargs: object) -> object:
         return _ns(
             moduleparameters=[proc_var, ui_var, effect_var],
             localvariables=[],
@@ -591,7 +595,7 @@ def test_variable_issue_collection_and_variables_cover_remaining_branches(monkey
         "resolve_moduletype_def_strict",
         _resolve_moduletype_def_strict,
     )
-    mod: Any = _ns(header=_ns(name="Worker"), moduletype_name="WorkerType")
+    mod = _ns(header=_ns(name="Worker"), moduletype_name="WorkerType")
     variable_issue_collection_impl._collect_issues_from_module(helper, mod, ["Root"])
     assert issues == [
         (IssueKind.PROCEDURE_STATUS, "status-role", "Field"),
@@ -631,13 +635,14 @@ def test_alias_back_propagation_reaches_the_root_whatever_the_link_order() -> No
     middle = Variable(name="Middle", datatype=ScalarDatatype.INTEGER)
     leaf = Variable(name="Leaf", datatype=ScalarDatatype.INTEGER)
     usage_by_id: dict[int, _UsageStub] = {id(variable): _UsageStub() for variable in (root, middle, leaf)}
+    leaf_field_reads: dict[str, list[object]] = {"Value": [["Root", "LeafModule"]]}
     usage_by_id[id(leaf)].read = True
-    usage_by_id[id(leaf)].field_reads = cast(Any, {"Value": [["Root", "LeafModule"]]})
+    usage_by_id[id(leaf)].field_reads = leaf_field_reads
 
     def _get_usage(variable: Variable) -> _UsageStub:
         return usage_by_id[id(variable)]
 
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         _alias_links=[(root, middle, ""), (middle, leaf, "")],
         _get_usage=_get_usage,
     )
@@ -659,8 +664,10 @@ def test_procedure_status_bindings_reach_the_root_whatever_the_link_order() -> N
         channel_kind="status",
         field_path="Result",
     )
-    bindings: defaultdict[int, list[Any]] = defaultdict(list, {id(leaf): [binding]})
-    helper: Any = SimpleNamespace(
+    bindings: defaultdict[int, list[variables_status_module.ProcedureStatusBinding]] = defaultdict(
+        list, {id(leaf): [binding]}
+    )
+    helper = _ns(
         alias_links=[(root, middle, ""), (middle, leaf, "")],
         procedure_status_bindings=bindings,
     )
@@ -692,12 +699,12 @@ def test_procedure_status_message_names_every_call_that_shares_a_sink() -> None:
             ]
         },
     )
-    helper: Any = SimpleNamespace(procedure_status_bindings=bindings)
+    helper = _ns(procedure_status_bindings=bindings)
 
     issue = variables_status_impl._procedure_status_issue(
         helper,
         sink,
-        cast(Any, _UsageStub(written=True, ui_read=False, non_ui_read=False)),
+        VariableUsage(written=True),
     )
 
     assert issue is not None

@@ -10,7 +10,7 @@ next run would serve it indefinitely.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
+from typing import TypeIs
 
 from sattlint import cache as cache_module
 from sattlint.cache import AnalysisReportCache
@@ -26,8 +26,13 @@ def _source(tmp_path: Path, text: str = "x := 1;") -> Path:
     return source
 
 
+def _stored_payload(value: object) -> TypeIs[dict[str, object]]:
+    return isinstance(value, dict)
+
+
 def _payload(cache: ASTCache, key: str) -> dict[str, object] | None:
-    return cast("dict[str, object] | None", cache.load_validated(key))
+    payload = cache.load_validated(key)
+    return payload if _stored_payload(payload) else None
 
 
 def test_an_ast_entry_is_refused_when_a_source_changed_after_the_snapshot(tmp_path: Path) -> None:
@@ -80,7 +85,7 @@ def test_a_report_entry_is_refused_when_a_source_changed_after_the_snapshot(tmp_
     assert cache.save("key", report={"report": "new"}, files=[source], snapshot=current) is True
     payload = cache.load("key")
     assert payload is not None
-    assert cast("dict[str, object]", payload)["report"] == {"report": "new"}
+    assert _stored_payload(payload) and payload["report"] == {"report": "new"}
 
 
 def test_the_report_run_refuses_a_report_built_before_the_edit(tmp_path: Path) -> None:
@@ -126,7 +131,8 @@ def test_the_report_run_refuses_a_report_built_before_the_edit(tmp_path: Path) -
     ) == {"report": "new"}
     assert runs == ["first", "second"]
     payload = cache.load(key)
-    assert payload is not None and cast("dict[str, object]", payload)["report"] == {"report": "new"}
+    assert payload is not None
+    assert _stored_payload(payload) and payload["report"] == {"report": "new"}
 
     # The coherent entry is now served without running the analyzer again.
     assert run_with_analysis_report_cache(

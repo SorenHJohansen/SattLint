@@ -1,10 +1,9 @@
 # pyright: reportPrivateUsage=false, reportUnusedFunction=false, reportUnusedClass=false
-# The UI modules share the private _TEXTUAL_* widget aliases, the query helper,
-# and the _QueryHost protocol by design. The Results mixin assigns the
-# module-level helpers below as class attributes instead of calling them, the
-# findings report builder is reached only from the test suite, and
-# _TextualResultsMixin exists only in the type-checking branch, so the per-file
-# unused checks cannot see these uses.
+# The UI modules share the private query helper and the _QueryHost protocol by
+# design. The Results mixin assigns the module-level helpers below as class
+# attributes instead of calling them, the findings report builder is reached
+# only from the test suite, and _TextualResultsMixin exists only in the
+# type-checking branch, so the per-file unused checks cannot see these uses.
 
 from __future__ import annotations
 
@@ -20,6 +19,11 @@ from weakref import WeakKeyDictionary
 from rich.cells import cell_len as _cell_len
 from rich.style import Style
 from rich.text import Text
+from textual.containers import Vertical as _VerticalBase
+from textual.css.query import NoMatches, WrongType
+from textual.widgets import ListItem as _ListItemBase
+from textual.widgets import ListView as _ListViewBase
+from textual.widgets import Tree as _TreeBase
 
 from ..application.findings import AnalysisFinding, finding_data_key, kind_human_label
 from ..cli._findings import effective_finding_severity
@@ -45,30 +49,14 @@ from ..runs.finding_keys import finding_acknowledgement_key
 from ..utils.casefolding import identifier_key
 from ..utils.terminal_text import sanitize_terminal_label
 from ._app_textual_shared import (
-    _TEXTUAL_LIST_ITEM,
-    _TEXTUAL_LIST_VIEW,
-    _TEXTUAL_QUERY_ERRORS,
-    _TEXTUAL_STATIC,
-    _TEXTUAL_TREE,
-    _TEXTUAL_VERTICAL,
     InteractionRequest,
+    _CompatStatic,
     _query_required,
     _QueryHost,
 )
 
 if TYPE_CHECKING:
-    from textual.containers import Vertical as _VerticalBase
-    from textual.widgets import ListItem as _ListItemBase
-    from textual.widgets import ListView as _ListViewBase
-    from textual.widgets import Static as _StaticBase
-    from textual.widgets import Tree as _TreeBase
     from textual.widgets._tree import TreeNode as _TreeNode
-else:
-    _VerticalBase = _TEXTUAL_VERTICAL
-    _ListItemBase = _TEXTUAL_LIST_ITEM
-    _ListViewBase = _TEXTUAL_LIST_VIEW
-    _StaticBase = _TEXTUAL_STATIC
-    _TreeBase = _TEXTUAL_TREE
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,45 +87,43 @@ def _new_finding_paths() -> set[tuple[str, ...]]:
     return set()
 
 
-if TYPE_CHECKING or _TEXTUAL_TREE is not None:
-    _TREE_TOGGLE_WIDTH = _cell_len(str(_TreeBase.ICON_NODE))
-    _TREE_LEAF_ICON = "\u2022 "
-    _TREE_LEAF_WIDTH = _cell_len(_TREE_LEAF_ICON)
+_TREE_TOGGLE_WIDTH = _cell_len(str(_TreeBase.ICON_NODE))
+_TREE_LEAF_ICON = "\u2022 "
+_TREE_LEAF_WIDTH = _cell_len(_TREE_LEAF_ICON)
 
-    class _ResultsTreeImpl(_TreeBase[_ResultsNodeData]):
-        """Results tree that marks leaves and measures labels cheaply.
 
-        A leaf node carries a dot instead of the expand triangle, so it is
-        clear it has nothing to open. Textual's ``Tree._build`` re-measures
-        every expanded label on each expand/collapse through ``render_label``
-        (Rich ``Text`` copy/stylize/assemble). Overriding ``get_label_width``
-        to measure the plain label avoids that work; the width is memoized per
-        node and invalidated when the node's label or expand affordance
-        changes.
-        """
+class _ResultsTreeImpl(_TreeBase[_ResultsNodeData]):
+    """Results tree that marks leaves and measures labels cheaply.
 
-        def render_label(self, node: _TreeNode[_ResultsNodeData], base_style: Style, style: Style) -> Text:
-            rendered = super().render_label(node, base_style, style)
-            if node.allow_expand:
-                return rendered
-            return Text.assemble((_TREE_LEAF_ICON, base_style), rendered)
+    A leaf node carries a dot instead of the expand triangle, so it is
+    clear it has nothing to open. Textual's ``Tree._build`` re-measures
+    every expanded label on each expand/collapse through ``render_label``
+    (Rich ``Text`` copy/stylize/assemble). Overriding ``get_label_width``
+    to measure the plain label avoids that work; the width is memoized per
+    node and invalidated when the node's label or expand affordance
+    changes.
+    """
 
-        def get_label_width(self, node: _TreeNode[_ResultsNodeData]) -> int:
-            label = node.label
-            text = label.plain if isinstance(label, Text) else str(label)
-            allow_expand = bool(node.allow_expand)
-            cache_key = (text, allow_expand)
-            cached = _LABEL_WIDTH_CACHE.get(node)
-            if cached is not None and cached[0] == cache_key:
-                return cached[1]
-            width = _cell_len(text) + (_TREE_TOGGLE_WIDTH if allow_expand else _TREE_LEAF_WIDTH)
-            _LABEL_WIDTH_CACHE[node] = (cache_key, width)
-            return width
+    def render_label(self, node: _TreeNode[_ResultsNodeData], base_style: Style, style: Style) -> Text:
+        rendered = super().render_label(node, base_style, style)
+        if node.allow_expand:
+            return rendered
+        return Text.assemble((_TREE_LEAF_ICON, base_style), rendered)
 
-    _ResultsTree = _ResultsTreeImpl
+    def get_label_width(self, node: _TreeNode[_ResultsNodeData]) -> int:
+        label = node.label
+        text = label.plain if isinstance(label, Text) else str(label)
+        allow_expand = bool(node.allow_expand)
+        cache_key = (text, allow_expand)
+        cached = _LABEL_WIDTH_CACHE.get(node)
+        if cached is not None and cached[0] == cache_key:
+            return cached[1]
+        width = _cell_len(text) + (_TREE_TOGGLE_WIDTH if allow_expand else _TREE_LEAF_WIDTH)
+        _LABEL_WIDTH_CACHE[node] = (cache_key, width)
+        return width
 
-else:  # pragma: no cover - optional dependency path
-    _ResultsTree = None
+
+_ResultsTree = _ResultsTreeImpl
 
 
 _DECLARATION_ROLE_LABELS: dict[str, str] = {
@@ -920,83 +906,79 @@ def _module_findings_report(
     return model.render(expanded_details)
 
 
-if TYPE_CHECKING or _TEXTUAL_STATIC is not None:
+class _FindingsReportImpl(_CompatStatic):
+    def __init__(
+        self,
+        content: str = "",
+        *,
+        on_toggle_ack: Callable[[str, str], None],
+        id: str | None = None,
+        markup: bool = True,
+    ) -> None:
+        super().__init__(content, id=id, markup=markup)
+        self._on_toggle_ack = on_toggle_ack
+        self._selection: _ModuleSelection | None = None
+        self._show_empty = False
+        self._run_id = ""
+        self._acknowledged: frozenset[str] = frozenset()
+        self._model: _ReportModel | None = None
+        self._expanded_details: set[int] = set()
+        self._build_count = 0
 
-    class _FindingsReportImpl(_StaticBase):
-        def __init__(
-            self,
-            content: str = "",
-            *,
-            on_toggle_ack: Callable[[str, str], None],
-            id: str | None = None,
-            markup: bool = True,
-        ) -> None:
-            super().__init__(content, id=id, markup=markup)
-            self._on_toggle_ack = on_toggle_ack
-            self._selection: _ModuleSelection | None = None
-            self._show_empty = False
-            self._run_id = ""
-            self._acknowledged: frozenset[str] = frozenset()
-            self._model: _ReportModel | None = None
-            self._expanded_details: set[int] = set()
-            self._build_count = 0
+    @property
+    def build_count(self) -> int:
+        """How many times the pane's render model was built."""
+        return self._build_count
 
-        @property
-        def build_count(self) -> int:
-            """How many times the pane's render model was built."""
-            return self._build_count
+    def set_selection(
+        self,
+        selection: _ModuleSelection,
+        *,
+        show_empty_analyzers: bool,
+        run_id: str = "",
+        acknowledged: frozenset[str] = frozenset(),
+    ) -> None:
+        self._selection = selection
+        self._show_empty = show_empty_analyzers
+        self._run_id = run_id
+        self._acknowledged = acknowledged
+        self._expanded_details = set()
+        self._rebuild()
 
-        def set_selection(
-            self,
-            selection: _ModuleSelection,
-            *,
-            show_empty_analyzers: bool,
-            run_id: str = "",
-            acknowledged: frozenset[str] = frozenset(),
-        ) -> None:
-            self._selection = selection
-            self._show_empty = show_empty_analyzers
-            self._run_id = run_id
-            self._acknowledged = acknowledged
-            self._expanded_details = set()
-            self._rebuild()
+    def set_acknowledged(self, acknowledged: frozenset[str], *, run_id: str) -> None:
+        self._run_id = run_id
+        self._acknowledged = acknowledged
+        self._rebuild()
 
-        def set_acknowledged(self, acknowledged: frozenset[str], *, run_id: str) -> None:
-            self._run_id = run_id
-            self._acknowledged = acknowledged
-            self._rebuild()
+    def _rebuild(self) -> None:
+        if self._selection is None:
+            return
+        self._model = _build_report_model(
+            self._selection,
+            show_empty_analyzers=self._show_empty,
+            acknowledged=self._acknowledged,
+        )
+        self._build_count += 1
+        self._refresh_report()
 
-        def _rebuild(self) -> None:
-            if self._selection is None:
-                return
-            self._model = _build_report_model(
-                self._selection,
-                show_empty_analyzers=self._show_empty,
-                acknowledged=self._acknowledged,
-            )
-            self._build_count += 1
-            self._refresh_report()
+    def _refresh_report(self) -> None:
+        if self._model is not None:
+            self.update(self._model.render(frozenset(self._expanded_details)))
 
-        def _refresh_report(self) -> None:
-            if self._model is not None:
-                self.update(self._model.render(frozenset(self._expanded_details)))
+    def action_toggle_details(self, index: int) -> None:
+        if index in self._expanded_details:
+            self._expanded_details.remove(index)
+        else:
+            self._expanded_details.add(index)
+        # The model is reused: only the expanded lines are swapped in.
+        self._refresh_report()
 
-        def action_toggle_details(self, index: int) -> None:
-            if index in self._expanded_details:
-                self._expanded_details.remove(index)
-            else:
-                self._expanded_details.add(index)
-            # The model is reused: only the expanded lines are swapped in.
-            self._refresh_report()
+    def action_toggle_ack(self, index: int) -> None:
+        if self._model is not None and 0 <= index < len(self._model.acknowledgement_keys):
+            self._on_toggle_ack(self._run_id, self._model.acknowledgement_keys[index])
 
-        def action_toggle_ack(self, index: int) -> None:
-            if self._model is not None and 0 <= index < len(self._model.acknowledgement_keys):
-                self._on_toggle_ack(self._run_id, self._model.acknowledgement_keys[index])
 
-    _FindingsReport = _FindingsReportImpl
-
-else:  # pragma: no cover - optional dependency path
-    _FindingsReport = None
+_FindingsReport = _FindingsReportImpl
 
 
 class _ResultsHost(_QueryHost, Protocol):
@@ -1160,7 +1142,7 @@ def _apply_results_list_index(list_view: _ListViewBase, index: int) -> None:
 def _refresh_results_runs_list(self: _ResultsHost) -> None:
     try:
         list_view = _query_required(self, "#results-runs-list", _ListViewBase)
-    except _TEXTUAL_QUERY_ERRORS:
+    except (NoMatches, WrongType):
         return
 
     summaries = _results_run_summaries(self)
@@ -1179,7 +1161,7 @@ def _refresh_results_runs_list(self: _ResultsHost) -> None:
     # Keep the already-mounted items when the content is unchanged so the
     # selected run stays highlighted; only rebuild when the labels differ.
     existing_labels = [
-        str(getattr(next(iter(child.children), _StaticBase("")), "renderable", "")) for child in list_view.children
+        str(getattr(next(iter(child.children), _CompatStatic("")), "renderable", "")) for child in list_view.children
     ]
     new_labels = [_run_summary_label(summary) for summary in summaries]
     if existing_labels != new_labels:
@@ -1189,7 +1171,7 @@ def _refresh_results_runs_list(self: _ResultsHost) -> None:
         # when the index assignment runs before the items are mounted.
         list_view.clear()
         for index, summary in enumerate(summaries):
-            item = _ListItemBase(_StaticBase(_run_summary_label(summary)))
+            item = _ListItemBase(_CompatStatic(_run_summary_label(summary)))
             if index == highlight_index:
                 item.set_class(True, "-highlight")
             list_view.append(item)
@@ -1207,9 +1189,6 @@ def _render_selected_run(self: _ResultsHost) -> None:
 
 
 def _render_results_tree(self: _ResultsHost, record: RunRecord) -> None:
-    if _TEXTUAL_TREE is None:
-        self._write_output("Results tree is unavailable in the current Textual session.")
-        return
     previous_run_id = getattr(self, "_results_tree_run_id", None)
     self._selected_run_record = record
     tree = self._results_tree_widget

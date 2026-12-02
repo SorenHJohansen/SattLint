@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal
 
 import pytest
 from sattline_parser.models.ast_model import (
@@ -21,7 +21,7 @@ from sattlint.analyzers.framework import AnalysisContext
 from sattlint.analyzers.moduletype_usage import analyze_moduletype_usage
 from sattlint.analyzers.registry import get_selectable_analyzer_keys, get_selectable_analyzers
 from sattlint.application.findings import extract_report_findings, kind_human_label
-from sattlint.config import DEFAULT_CONFIG, ConfigDict
+from sattlint.config.io import _merged_effective_config
 from sattlint.models.load_diagnostics import LoadDiagnostics
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.project.loading_support import _include_reverse_library_consumers
@@ -398,7 +398,7 @@ def test_module_type_usage_loads_transitive_consumers_including_the_abb_root(
     library = _picture()
     graph = ProjectGraph(ast_by_name={"EquipmentLib": library})
     visits: list[tuple[str, Path]] = []
-    cfg = cast(ConfigDict, deepcopy(DEFAULT_CONFIG))
+    cfg = _merged_effective_config({})
     cfg["program_dir"] = str(programs)
     cfg["ABB_lib_dir"] = str(abb_lib)
     cfg["other_lib_dirs"] = []

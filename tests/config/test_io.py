@@ -8,11 +8,15 @@ from __future__ import annotations
 
 import tomllib
 from pathlib import Path
-from typing import cast
+from typing import TypeIs
 
 import pytest
 
 from sattlint.config import io as config_io
+
+
+def _mapping(value: object) -> TypeIs[dict[str, object]]:
+    return isinstance(value, dict)
 
 
 def _read_toml(path: Path) -> dict[str, object]:
@@ -57,7 +61,8 @@ def test_a_path_value_is_written_as_a_string(tmp_path: Path) -> None:
     config_io.save_config(path, {"review": {"output_dir": output_dir}})
 
     written = _read_toml(path)
-    review = cast(dict[str, object], written["review"])
+    review = written["review"]
+    assert _mapping(review)
     assert review["output_dir"] == str(output_dir)
 
     loaded, created = config_io.load_config(path, emit_fn=lambda _message: None)

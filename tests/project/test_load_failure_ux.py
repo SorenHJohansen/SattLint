@@ -1,4 +1,3 @@
-# pyright: reportPrivateUsage=false
 """Load-failure reporting: bounded messages, read errors, and partial results."""
 
 from __future__ import annotations
@@ -8,7 +7,7 @@ import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
-from typing import NoReturn, cast
+from typing import NoReturn, TypeIs, cast
 
 import pytest
 
@@ -156,6 +155,10 @@ def test_load_failure_logs_a_traceback_only_in_debug(caplog: pytest.LogCaptureFi
     assert [record.levelno for record in records] == [logging.DEBUG, logging.ERROR]
     assert records[0].exc_info is None
     assert records[1].exc_info is not None
+
+
+def _mapping(value: object) -> TypeIs[dict[str, object]]:
+    return isinstance(value, dict)
 
 
 def _fake_collect(result: ChecksRunResult) -> Callable[..., ChecksRunResult]:
@@ -368,10 +371,9 @@ def test_unreadable_target_is_reported_as_a_read_error(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    geteuid = cast(Callable[[], int] | None, getattr(os, "geteuid", None))
-    if geteuid is None:
+    if not hasattr(os, "geteuid"):
         pytest.skip("the platform does not expose file modes this way")
-    if geteuid() == 0:
+    if os.geteuid() == 0:
         pytest.skip("root can read a file with mode 000")
     programs = tmp_path / "programs"
     _write_program(programs, "Good")
@@ -394,7 +396,8 @@ def test_unreadable_target_is_reported_as_a_read_error(
         assert "Permission denied" in failure["message"]
         assert "was not parsed" not in failure["message"]
         assert "failed to parse" not in failure["message"]
-        assert cast(str, failure["path"]).endswith("Unreadable.s")
+        failure_path = failure["path"]
+        assert isinstance(failure_path, str) and failure_path.endswith("Unreadable.s")
     finally:
         unreadable.chmod(0o644)
 
@@ -446,7 +449,8 @@ def test_all_failed_error_caps_the_reported_targets(
     assert code == 2
     assert payload["error"]["code"] == "target_load_failed"
     assert "... and 8 more. Fix the reported problems, then rerun." in payload["error"]["message"]
-    details = cast(dict[str, object], payload["error"]["details"])
+    details = payload["error"]["details"]
+    assert _mapping(details)
     assert len(details) == TARGET_FAILURE_DETAIL_LIMIT + 1
     assert details["omitted"] == "8 more target(s)"
 

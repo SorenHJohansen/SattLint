@@ -1,9 +1,9 @@
-# pyright: reportUnknownLambdaType=false, reportUnknownArgumentType=false
 """Report metadata enrichment selects the analyzed source and version label."""
 
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,6 +19,21 @@ def _casefold_equal(left: str, right: str) -> bool:
     return left.casefold() == right.casefold()
 
 
+def _paths(*paths: Path) -> Callable[[object, object], set[Path]]:
+    def source_paths(_project_bp: object, _graph: object) -> set[Path]:
+        return set(paths)
+
+    return source_paths
+
+
+def _unavailable(_project_bp: object, _graph: object) -> set[Path]:
+    raise AttributeError("no graph")
+
+
+def _no_paths(_project_bp: object, _graph: object) -> set[Path]:
+    return set()
+
+
 def test_select_source_path_matches_path_origin_name_before_newer_files(tmp_path: Path) -> None:
     matching = tmp_path / "Root.s"
     matching.write_text("matching")
@@ -30,7 +45,7 @@ def test_select_source_path_matches_path_origin_name_before_newer_files(tmp_path
     selected = select_report_source_path(
         SimpleNamespace(origin_file=Path("Root.s")),
         SimpleNamespace(),
-        source_paths_for_current_target_fn=lambda *_args: {matching, newer},
+        source_paths_for_current_target_fn=_paths(matching, newer),
         unit_equal_fn=_casefold_equal,
     )
 
@@ -41,7 +56,7 @@ def test_select_source_path_returns_none_when_target_paths_are_unavailable() -> 
     selected = select_report_source_path(
         SimpleNamespace(origin_file="Root.s"),
         SimpleNamespace(),
-        source_paths_for_current_target_fn=lambda *_args: (_ for _ in ()).throw(AttributeError("no graph")),
+        source_paths_for_current_target_fn=_unavailable,
         unit_equal_fn=_casefold_equal,
     )
 
@@ -52,7 +67,7 @@ def test_select_source_path_returns_none_when_target_has_no_sources() -> None:
     selected = select_report_source_path(
         SimpleNamespace(origin_file="Root.s"),
         SimpleNamespace(),
-        source_paths_for_current_target_fn=lambda *_args: set(),
+        source_paths_for_current_target_fn=_no_paths,
         unit_equal_fn=_casefold_equal,
     )
 
@@ -67,7 +82,7 @@ def test_select_source_path_ignores_a_candidate_that_cannot_be_read(tmp_path: Pa
     selected = select_report_source_path(
         SimpleNamespace(origin_file=None),
         SimpleNamespace(),
-        source_paths_for_current_target_fn=lambda *_args: {readable, unreadable},
+        source_paths_for_current_target_fn=_paths(readable, unreadable),
         unit_equal_fn=_casefold_equal,
     )
 

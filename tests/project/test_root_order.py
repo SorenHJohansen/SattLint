@@ -1,4 +1,3 @@
-# pyright: reportPrivateUsage=false
 """The shared root ordering rule: real paths, one root per language name."""
 
 from __future__ import annotations

@@ -9,7 +9,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from sattlint import ui as app_textual
 from sattlint.application.findings import AnalysisFinding
 from sattlint.runs import RunAnalyzerRecord, RunModuleRecord, RunRecord, RunSummary, RunTargetRecord
 from sattlint.ui import _app_textual_results as app_textual_results_module
@@ -45,9 +44,6 @@ def test_run_summary_label_shows_findings_and_occurrences() -> None:
 
 
 def test_textual_results_view_lists_runs_and_renders_tree(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     record = RunRecord(
         run_id="run1",
         started_at="2026-09-06T10:00:00Z",
@@ -127,9 +123,6 @@ def test_textual_results_view_lists_runs_and_renders_tree(monkeypatch: pytest.Mo
 def test_textual_results_module_selection_updates_findings_pane(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     record = RunRecord(
         run_id="run1",
         started_at="2026-09-06T10:00:00Z",
@@ -224,9 +217,6 @@ def test_textual_results_module_selection_updates_findings_pane(
 
 
 def test_textual_analysis_completion_switches_to_results_view(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     record = RunRecord(
         run_id="run9",
         started_at="s",

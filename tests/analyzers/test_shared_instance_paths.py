@@ -1,5 +1,4 @@
 from pathlib import Path
-from typing import cast
 
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader, ModuleTypeDef, ModuleTypeInstance
 
@@ -14,7 +13,6 @@ from sattlint.models.project_graph import ProjectGraph
 from sattlint.reporting.comment_code_report import CommentCodeHit
 from sattlint.resolution.common import resolve_moduletype_def_strict
 from sattlint.utils.casefolding import identifier_key
-from tests.helpers import AnalysisGraphStub
 
 
 def _header(name: str) -> ModuleHeader:
@@ -425,10 +423,10 @@ def test_scoped_analysis_resolves_a_missing_origin_from_the_graph() -> None:
     )
     bp = BasePicture(header=_header("Root"), moduletype_defs=[worker], submodules=[])
 
-    graph = AnalysisGraphStub()
+    graph = ProjectGraph()
     graph.record_root_origin("Root", source_path=Path("Root.s"), library_name="RootLib")
 
-    scoped = scoped_analysis_basepicture(bp, graph=cast(ProjectGraph, graph))
+    scoped = scoped_analysis_basepicture(bp, graph=graph)
 
     assert {moduletype.name for moduletype in scoped.moduletype_defs} == {"Worker"}
     assert scoped.origin_file == "Root.s"

@@ -19,8 +19,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol
 
+from textual.css.query import NoMatches, WrongType
+
 from ..core.progress import AnalysisProgressEvent, ProgressPhase
-from ._app_textual_shared import _TEXTUAL_QUERY_ERRORS, _TEXTUAL_STATIC
+from ._app_textual_shared import _CompatStatic
+
+if TYPE_CHECKING:
+    from textual.visual import VisualType
 
 _STATUS_PROGRESS_SEPARATOR = "   ·   "
 _STATUS_PROGRESS_INNER_SEPARATOR = " · "
@@ -45,7 +50,7 @@ class _AnalysisProgressState:
 
 
 class _UpdatableWidget(Protocol):
-    def update(self, text: str) -> None: ...
+    def update(self, content: VisualType, *, layout: bool = True) -> None: ...
 
 
 class _ProgressHost(Protocol):
@@ -241,8 +246,8 @@ def _receive_analysis_progress(self: _ProgressHost, event: AnalysisProgressEvent
 
 def _refresh_status_progress(self: _ProgressHost) -> None:
     try:
-        widget = self.query_one("#status-progress", _TEXTUAL_STATIC)
-    except _TEXTUAL_QUERY_ERRORS:
+        widget = self.query_one("#status-progress", _CompatStatic)
+    except (NoMatches, WrongType):
         return
     text = self._analysis_progress_text()
     # The spinner ticks ten times a second; the text usually changes once per

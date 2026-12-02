@@ -1,9 +1,9 @@
 # pyright: reportPrivateUsage=false, reportUnusedClass=false
-# The UI modules share the private _TEXTUAL_* widget aliases, the analyzer list
-# id prefix, the query helpers, and the config narrowing guards by design. The
-# actions mixin assigns the module-level helpers below as class attributes
-# instead of calling them, and _TextualActionsMixin exists only in the
-# type-checking branch, so the per-file unused checks cannot see these uses.
+# The UI modules share the private widget classes, the analyzer list id prefix,
+# the query helpers, and the config narrowing guards by design. The actions
+# mixin assigns the module-level helpers below as class attributes instead of
+# calling them, and _TextualActionsMixin exists only in the type-checking
+# branch, so the per-file unused checks cannot see these uses.
 
 from __future__ import annotations
 
@@ -19,12 +19,11 @@ from contextlib import redirect_stderr, redirect_stdout, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypeGuard, overload
 
-try:
-    from rich.rule import Rule as _RichRule  # type: ignore[import-untyped]
-    from rich.text import Text as _RichText  # type: ignore[import-untyped]
-except ImportError:  # pragma: no cover - optional dependency path
-    _RichRule = None
-    _RichText = None
+from rich.rule import Rule
+from rich.text import Text
+from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches, WrongType
+from textual.widgets import Button, ListItem, ListView, SelectionList
 
 from .. import config as config_module
 from ..application.cancellation import AnalysisCancellation
@@ -57,16 +56,9 @@ from ..utils.casefolding import casefold_key
 from ..utils.terminal_text import sanitize_terminal_text
 from ._app_textual_shared import (
     _ANALYZER_LIST_ID_PREFIX,
-    _TEXTUAL_BUTTON,
-    _TEXTUAL_HORIZONTAL,
-    _TEXTUAL_LIST_ITEM,
-    _TEXTUAL_LIST_VIEW,
-    _TEXTUAL_QUERY_ERRORS,
-    _TEXTUAL_SELECTION_LIST,
-    _TEXTUAL_STATIC,
-    _TEXTUAL_VERTICAL,
     NO_PROJECT_NOTICE,
     InteractionRequest,
+    _CompatStatic,
     _query_required,
     _QueryHost,
     _ShellViewState,
@@ -82,10 +74,9 @@ from ._app_textual_widgets import (
 )
 
 if TYPE_CHECKING:
-    from rich.rule import Rule as _RichRuleType
-    from rich.text import Text as _RichTextType
     from textual.events import Click
-    from textual.widgets import Button as _TextualButton
+
+_SELECTION_LIST_TYPE: type[SelectionList[str]] = SelectionList
 
 _TARGET_HEADER_RE = re.compile(r"^===\s*Target:\s*(?P<name>.+?)\s*===\s*$")
 _PHASE_HEADER_RE = re.compile(r"^\[(?P<index>\d+)/(?P<total>\d+)\]\s+(?P<label>.+)$")
@@ -339,20 +330,18 @@ class _ActionsHost(_QueryHost, Protocol):
     def _refresh_shell_state(self) -> None: ...
 
 
-def _styled_output_text(*segments: tuple[str, str]) -> _RichTextType | str:
-    if _RichText is None:
-        return "".join(text for text, _style in segments)
-    text = _RichText()
+def _styled_output_text(*segments: tuple[str, str]) -> Text:
+    text = Text()
     for segment, style in segments:
         text.append(segment, style=style)
     return text
 
 
-def _label_value_renderable(label: str, value: str, *, value_style: str = _OUTPUT_ACCENT) -> _RichTextType | str:
+def _label_value_renderable(label: str, value: str, *, value_style: str = _OUTPUT_ACCENT) -> Text:
     return _styled_output_text((f"{label}: ", f"bold {_OUTPUT_MUTED}"), (value, value_style))
 
 
-def _render_output_line(line_text: str) -> _RichRuleType | _RichTextType | str:
+def _render_output_line(line_text: str) -> Text | Rule | str:
     stripped = line_text.strip()
     if not stripped:
         return ""
@@ -360,18 +349,14 @@ def _render_output_line(line_text: str) -> _RichRuleType | _RichTextType | str:
     target_match = _TARGET_HEADER_RE.match(stripped)
     if target_match is not None:
         target_name = target_match.group("name")
-        if _RichRule is None:
-            return f"Target: {target_name}"
-        return _RichRule(
+        return Rule(
             _styled_output_text(("Library ", f"bold {_OUTPUT_MUTED}"), (target_name, f"bold {_OUTPUT_ACCENT}")),
             style=_OUTPUT_RULE,
         )
 
     phase_match = _PHASE_HEADER_RE.match(stripped)
     if phase_match is not None:
-        if _RichRule is None:
-            return stripped
-        return _RichRule(
+        return Rule(
             _styled_output_text(
                 (
                     f"[{phase_match.group('index')}/{phase_match.group('total')}] ",
@@ -468,7 +453,7 @@ def present_request(
         _pending_interaction_queue(self).append((request, on_response_fn))
         return
 
-    interaction_host = _query_required(self, "#interaction-host", _TEXTUAL_VERTICAL)
+    interaction_host = _query_required(self, "#interaction-host", Vertical)
 
     def _resolve_response(response: object) -> None:
         self._resolve_request(request, response)
@@ -576,16 +561,16 @@ def _refresh_summary(self: _ActionsHost) -> None:
     if not tuple(self.children):
         return
     try:
-        project_widget = self.query_one("#status-project", _TEXTUAL_STATIC)
-    except _TEXTUAL_QUERY_ERRORS:
+        project_widget = self.query_one("#status-project", _CompatStatic)
+    except (NoMatches, WrongType):
         return
     project = self._project
     project_name = "" if project is None else _project_display_name(project)
     project_widget.update(project_name or "No configuration")
     self._refresh_status_progress()
     try:
-        summary_widget = self.query_one("#status-summary", _TEXTUAL_STATIC)
-    except _TEXTUAL_QUERY_ERRORS:
+        summary_widget = self.query_one("#status-summary", _CompatStatic)
+    except (NoMatches, WrongType):
         return
     summary_widget.update(self._status_text())
 
@@ -770,15 +755,17 @@ def _clear_session_output(self: _ActionsHost) -> None:
     self._last_output_target_name = None
     self._analyze_help_entry_id = None
     self._results_empty_state_written = False
-    _query_required(self, "#output-title", _TEXTUAL_STATIC).update(self._output_title_text())
+    _query_required(self, "#output-title", _CompatStatic).update(self._output_title_text())
 
 
 def _clear_output_and_refocus(self: _ActionsHost) -> None:
     self._clear_session_output()
     try:
-        selection_list = self.query_one(f"#{_ANALYZER_LIST_ID_PREFIX}analyzers", _TEXTUAL_SELECTION_LIST)
+        selection_list: SelectionList[str] = self.query_one(
+            f"#{_ANALYZER_LIST_ID_PREFIX}analyzers", _SELECTION_LIST_TYPE
+        )
         selection_list.focus()
-    except _TEXTUAL_QUERY_ERRORS:
+    except (NoMatches, WrongType):
         self.set_focus(None)
 
 
@@ -857,7 +844,7 @@ def action_toggle_results_empty(self: _ActionsHost) -> None:
 def action_copy_output(self: _ActionsHost) -> None:
     try:
         output_widget = self.query_one("#output")
-    except _TEXTUAL_QUERY_ERRORS:
+    except (NoMatches, WrongType):
         return
 
     selected_text = output_widget.selected_text
@@ -1042,10 +1029,10 @@ def _start_action(
 
 
 def _show_setup_no_project(self: _ActionsHost) -> None:
-    lv = _query_required(self, "#setup-target-listview", _TEXTUAL_LIST_VIEW)
+    lv = _query_required(self, "#setup-target-listview", ListView)
     self._setup_target_names_list = []
     lv.clear()
-    lv.append(_TEXTUAL_LIST_ITEM(_TEXTUAL_STATIC(NO_PROJECT_NOTICE)))
+    lv.append(ListItem(_CompatStatic(NO_PROJECT_NOTICE)))
     for label_id in (
         "setup-label-program-dir",
         "setup-label-abb-dir",
@@ -1053,15 +1040,15 @@ def _show_setup_no_project(self: _ActionsHost) -> None:
         "setup-label-icf-dir",
         "setup-label-mode",
     ):
-        with suppress(*_TEXTUAL_QUERY_ERRORS):
-            self.query_one(f"#{label_id}", _TEXTUAL_STATIC).update("")
+        with suppress(NoMatches, WrongType):
+            self.query_one(f"#{label_id}", _CompatStatic).update("")
     for capacity_key in STRING_CAPACITY_KEYS:
-        with suppress(*_TEXTUAL_QUERY_ERRORS):
-            self.query_one(f"#setup-label-capacity-{capacity_key}", _TEXTUAL_STATIC).update("")
+        with suppress(NoMatches, WrongType):
+            self.query_one(f"#setup-label-capacity-{capacity_key}", _CompatStatic).update("")
 
 
 def _show_results_no_project(self: _ActionsHost) -> None:
-    lv = _query_required(self, "#results-runs-list", _TEXTUAL_LIST_VIEW)
+    lv = _query_required(self, "#results-runs-list", ListView)
     self._results_run_summaries = []
     self._selected_run_record = None
     self._selected_results_module = None
@@ -1076,25 +1063,25 @@ def _show_results_no_project(self: _ActionsHost) -> None:
     if findings_report is not None:
         findings_report.update(NO_PROJECT_NOTICE)
     lv.clear()
-    lv.append(_TEXTUAL_LIST_ITEM(_TEXTUAL_STATIC(NO_PROJECT_NOTICE)))
+    lv.append(ListItem(_CompatStatic(NO_PROJECT_NOTICE)))
 
 
 def _refresh_view(self: _ActionsHost) -> None:  # noqa: PLR0915
     if not tuple(self.children):
         return
-    workspace_host = _query_required(self, "#workspace-host", _TEXTUAL_VERTICAL)
-    view_host = _query_required(self, "#view-host", _TEXTUAL_VERTICAL)
-    output_pane = _query_required(self, "#output-pane", _TEXTUAL_VERTICAL)
-    title_widget = _query_required(self, "#view-title", _TEXTUAL_STATIC)
-    description_widget = _query_required(self, "#view-description", _TEXTUAL_STATIC)
-    note_widget = _query_required(self, "#view-note", _TEXTUAL_STATIC)
-    analyze_actions_primary = _query_required(self, "#analyze-actions-primary", _TEXTUAL_HORIZONTAL)
-    analyze_browser = _query_required(self, "#analyze-browser", _TEXTUAL_VERTICAL)
-    analyze_split_body = _query_required(self, "#analyze-split-body", _TEXTUAL_HORIZONTAL)
-    setup_browser = _query_required(self, "#setup-browser", _TEXTUAL_HORIZONTAL)
-    settings_browser = _query_required(self, "#settings-browser", _TEXTUAL_HORIZONTAL)
-    results_browser = _query_required(self, "#results-browser", _TEXTUAL_HORIZONTAL)
-    output_browser = _query_required(self, "#output-browser", _TEXTUAL_HORIZONTAL)
+    workspace_host = _query_required(self, "#workspace-host", Vertical)
+    view_host = _query_required(self, "#view-host", Vertical)
+    output_pane = _query_required(self, "#output-pane", Vertical)
+    title_widget = _query_required(self, "#view-title", _CompatStatic)
+    description_widget = _query_required(self, "#view-description", _CompatStatic)
+    note_widget = _query_required(self, "#view-note", _CompatStatic)
+    analyze_actions_primary = _query_required(self, "#analyze-actions-primary", Horizontal)
+    analyze_browser = _query_required(self, "#analyze-browser", Vertical)
+    analyze_split_body = _query_required(self, "#analyze-split-body", Horizontal)
+    setup_browser = _query_required(self, "#setup-browser", Horizontal)
+    settings_browser = _query_required(self, "#settings-browser", Horizontal)
+    results_browser = _query_required(self, "#results-browser", Horizontal)
+    output_browser = _query_required(self, "#output-browser", Horizontal)
 
     view = self._view_state(self._active_view)
     analyze_view = self._active_view == "analyze"
@@ -1129,9 +1116,9 @@ def _refresh_view(self: _ActionsHost) -> None:  # noqa: PLR0915
     results_browser.set_class(not results_view, "is-hidden")
     output_browser.set_class(not output_view, "is-hidden")
     try:
-        analyze_list_actions = self.query_one("#analyze-list-actions", _TEXTUAL_HORIZONTAL)
+        analyze_list_actions = self.query_one("#analyze-list-actions", Horizontal)
         analyze_list_actions.set_class(not analyze_view or not self._project_loaded(), "is-hidden")
-    except _TEXTUAL_QUERY_ERRORS:
+    except (NoMatches, WrongType):
         pass
 
     for tab in self.query(".nav-tab"):
@@ -1154,9 +1141,9 @@ def _refresh_view(self: _ActionsHost) -> None:  # noqa: PLR0915
         # Every control in this view belongs to a project. With no project the
         # whole settings column and the target actions are hidden together,
         # instead of leaving blank project fields and a missing capacity card.
-        with suppress(*_TEXTUAL_QUERY_ERRORS):
-            self.query_one("#setup-settings-section", _TEXTUAL_VERTICAL).set_class(no_project, "is-hidden")
-            self.query_one("#setup-targets-actions", _TEXTUAL_HORIZONTAL).set_class(no_project, "is-hidden")
+        with suppress(NoMatches, WrongType):
+            self.query_one("#setup-settings-section", Vertical).set_class(no_project, "is-hidden")
+            self.query_one("#setup-targets-actions", Horizontal).set_class(no_project, "is-hidden")
 
     if settings_view:
         self._refresh_settings_labels()
@@ -1205,10 +1192,10 @@ def _finish_project_ast_refresh(self: _ActionsHost, result: object | None) -> No
     if isinstance(result, _AstRefreshModalResult):
         output = result.output.strip("\n")
         if output:
-            with suppress(*_TEXTUAL_QUERY_ERRORS):
+            with suppress(NoMatches, WrongType):
                 self._write_output(output)
         if not result.ok:
-            with suppress(*_TEXTUAL_QUERY_ERRORS):
+            with suppress(NoMatches, WrongType):
                 self._write_output(
                     "AST cache refresh reported issues. You can continue; the cache will rebuild on demand."
                 )
@@ -1426,15 +1413,15 @@ def _persist_project(self: _ActionsHost) -> bool:
 def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
     if not tuple(self.children):
         return
-    output_title_widget = _query_required(self, "#output-title", _TEXTUAL_STATIC)
+    output_title_widget = _query_required(self, "#output-title", _CompatStatic)
     output_widget = self.query_one("#output")
-    interaction_host = _query_required(self, "#interaction-host", _TEXTUAL_VERTICAL)
-    analyze_run_selected_button = _query_required(self, "#analyze-run-selected", _TEXTUAL_BUTTON)
-    analyze_cancel_run_button = _query_required(self, "#analyze-cancel-run", _TEXTUAL_BUTTON)
-    analyze_select_all_button = _query_required(self, "#analyze-select-all", _TEXTUAL_BUTTON)
-    output_generate_change_review_button = _query_required(self, "#output-generate-change-review", _TEXTUAL_BUTTON)
-    analyze_clear_selection_button = _query_required(self, "#analyze-clear-selection", _TEXTUAL_BUTTON)
-    analyze_clear_output_button = _query_required(self, "#analyze-clear-output", _TEXTUAL_BUTTON)
+    interaction_host = _query_required(self, "#interaction-host", Vertical)
+    analyze_run_selected_button = _query_required(self, "#analyze-run-selected", Button)
+    analyze_cancel_run_button = _query_required(self, "#analyze-cancel-run", Button)
+    analyze_select_all_button = _query_required(self, "#analyze-select-all", Button)
+    output_generate_change_review_button = _query_required(self, "#output-generate-change-review", Button)
+    analyze_clear_selection_button = _query_required(self, "#analyze-clear-selection", Button)
+    analyze_clear_output_button = _query_required(self, "#analyze-clear-output", Button)
 
     self._sync_output_title_spinner()
     output_title_widget.update(self._output_title_text())
@@ -1465,23 +1452,23 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
         toolbar_disabled or not analyze_view or interaction_locked or not bool(self._analyze_selected_entry_ids)
     )
     analyze_clear_output_button.disabled = toolbar_disabled or not analyze_view
-    results_expand_button = _query_required(self, "#results-expand-all", _TEXTUAL_BUTTON)
-    results_collapse_button = _query_required(self, "#results-collapse-all", _TEXTUAL_BUTTON)
+    results_expand_button = _query_required(self, "#results-expand-all", Button)
+    results_collapse_button = _query_required(self, "#results-collapse-all", Button)
     results_expand_button.disabled = toolbar_disabled or not results_view or interaction_locked
     results_collapse_button.disabled = toolbar_disabled or not results_view or interaction_locked
     try:
-        results_delete_run_button = self.query_one("#results-delete-run", _TEXTUAL_BUTTON)
+        results_delete_run_button = self.query_one("#results-delete-run", Button)
         results_delete_run_button.disabled = (
             toolbar_disabled or not results_view or interaction_locked or self._selected_run_record is None
         )
-    except _TEXTUAL_QUERY_ERRORS:
+    except (NoMatches, WrongType):
         pass
     try:
-        results_runs_list = self.query_one("#results-runs-list", _TEXTUAL_LIST_VIEW)
+        results_runs_list = self.query_one("#results-runs-list", ListView)
         results_runs_list.disabled = toolbar_disabled or not results_view or interaction_locked
-    except _TEXTUAL_QUERY_ERRORS:
+    except (NoMatches, WrongType):
         pass
-    for selection_list in self.query(_TEXTUAL_SELECTION_LIST):
+    for selection_list in self.query(_SELECTION_LIST_TYPE):
         widget_id = selection_list.id or ""
         if widget_id.startswith(_ANALYZER_LIST_ID_PREFIX):
             selection_list.disabled = toolbar_disabled or not analyze_view or interaction_locked
@@ -1494,16 +1481,14 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
         "setup-toggle-mode",
         "setup-target-browse",
     ):
-        _query_required(self, f"#{btn_id}", _TEXTUAL_BUTTON).disabled = (
-            toolbar_disabled or not setup_view or interaction_locked
-        )
-    _query_required(self, "#setup-edit-other-lib-dirs-remove", _TEXTUAL_BUTTON).disabled = (
+        _query_required(self, f"#{btn_id}", Button).disabled = toolbar_disabled or not setup_view or interaction_locked
+    _query_required(self, "#setup-edit-other-lib-dirs-remove", Button).disabled = (
         toolbar_disabled
         or not setup_view
         or interaction_locked
         or not bool(_stringify_list_values(self._cfg.get("other_lib_dirs")))
     )
-    _query_required(self, "#setup-target-remove", _TEXTUAL_BUTTON).disabled = (
+    _query_required(self, "#setup-target-remove", Button).disabled = (
         toolbar_disabled
         or not setup_view
         or interaction_locked
@@ -1517,10 +1502,10 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
         "settings-edit-output-retention",
         "settings-edit-review-output-dir",
     ):
-        _query_required(self, f"#{btn_id}", _TEXTUAL_BUTTON).disabled = toolbar_disabled or not settings_view
+        _query_required(self, f"#{btn_id}", Button).disabled = toolbar_disabled or not settings_view
     for capacity_key in STRING_CAPACITY_KEYS:
-        with suppress(*_TEXTUAL_QUERY_ERRORS):
-            self.query_one(f"#setup-edit-capacity-{capacity_key}", _TEXTUAL_BUTTON).disabled = (
+        with suppress(NoMatches, WrongType):
+            self.query_one(f"#setup-edit-capacity-{capacity_key}", Button).disabled = (
                 toolbar_disabled or not setup_view or interaction_locked
             )
     if setup_view and self._project_loaded():
@@ -1547,7 +1532,7 @@ def _on_nav_tab_click(self: _ActionsHost, event: Click) -> None:
         self._activate_view(view_name)
 
 
-def on_button_pressed(self: _ActionsHost, event: _TextualButton.Pressed) -> None:
+def on_button_pressed(self: _ActionsHost, event: Button.Pressed) -> None:
     button_id = event.button.id or ""
     if self._handle_string_capacity_button(button_id):
         return
@@ -1671,7 +1656,7 @@ if TYPE_CHECKING:
         ) -> None: ...
         def _refresh_view(self) -> None: ...
         def _refresh_shell_state(self) -> None: ...
-        def on_button_pressed(self, event: _TextualButton.Pressed) -> None: ...
+        def on_button_pressed(self, event: Button.Pressed) -> None: ...
 else:
 
     class _TextualActionsMixin:

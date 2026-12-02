@@ -176,11 +176,7 @@ def test_list_values_keep_only_non_empty_entries(values: object, expected: tuple
 
 
 def test_session_output_log_ignores_empty_text() -> None:
-    if not shared.has_textual():
-        pytest.skip("Textual not installed")
-
     log_type = shared._SessionOutputLog
-    assert log_type is not None
     log = log_type(id="session-log")
 
     log.append_plain_text("")

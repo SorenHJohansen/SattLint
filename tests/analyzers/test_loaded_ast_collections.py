@@ -8,7 +8,6 @@ a project-loaded picture rather than a hand-built list-shaped AST.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
 
 from sattlint.analyzers.cyclomatic_complexity import analyze_cyclomatic_complexity
 from sattlint.parser_api import BasePicture
@@ -31,7 +30,7 @@ def test_loaded_collections_are_tuples() -> None:
 
     equationblocks = modulecode.equationblocks
     assert equationblocks is not None
-    equation = cast(object, equationblocks[0])
+    equation = equationblocks[0]
     assert isinstance(getattr(equation, "code", None), tuple)
 
 

@@ -1,6 +1,4 @@
 # pyright: reportPrivateUsage=false
-from types import SimpleNamespace
-from typing import Any, cast
 
 from sattline_parser.ast import MappingSource
 from sattline_parser.models.ast_model import (
@@ -33,6 +31,9 @@ from tests.helpers.variable_test_support import (
 )
 from tests.helpers.variable_test_support import (
     hdr as _hdr,
+)
+from tests.helpers.variable_test_support import (
+    ns as _ns,
 )
 from tests.helpers.variable_test_support import (
     varref as _varref,
@@ -82,16 +83,16 @@ def test_nested_record_candidate_reports_a_shared_field_group():
     analyzer = VariablesAnalyzer(bp, analyzed_target_is_library=True)
     analyzer.run()
 
-    duplication_issues = [issue for issue in analyzer.issues if issue.kind is IssueKind.DATATYPE_DUPLICATION]
+    duplication_issues: list[VariableIssue] = [
+        issue for issue in analyzer.issues if issue.kind is IssueKind.DATATYPE_DUPLICATION
+    ]
     assert len(duplication_issues) == 1
     issue = duplication_issues[0]
     assert isinstance(issue, NestedRecordCandidateIssue)
     assert issue.field_names == ("Raw", "Min", "Max")
     assert issue.record_names == ("SignalA", "SignalB")
 
-    summary = VariablesReport(
-        basepicture_name=bp.header.name, issues=cast(list[VariableIssue], duplication_issues)
-    ).summary()
+    summary = VariablesReport(basepicture_name=bp.header.name, issues=duplication_issues).summary()
     assert "Extractable nested record candidates" in summary
     assert "Fields 'Raw', 'Min', 'Max' repeat in SignalA, SignalB" in summary
     assert "Extract the group into a nested RECORD" in summary
@@ -219,7 +220,6 @@ def test_library_target_does_not_report_typedefs_from_sibling_projectlib_files()
     )
     usage_by_id = {id(foreign_local): _UsageStub(read=True, is_read_only=True)}
     issues: list[tuple[IssueKind, tuple[str, ...], str | None]] = []
-    helper: Any
 
     def _ignore(*args: object, **kwargs: object) -> None:
         return None
@@ -242,7 +242,7 @@ def test_library_target_does_not_report_typedefs_from_sibling_projectlib_files()
     def _true_flag(*args: object, **kwargs: object) -> bool:
         return True
 
-    helper = SimpleNamespace(
+    helper = _ns(
         bp=bp,
         analyzed_target_is_library=True,
         _limit_to_module_path=None,
@@ -267,7 +267,7 @@ def test_library_target_does_not_report_typedefs_from_sibling_projectlib_files()
 def test_unused_summary_splits_moduletype_and_singlemodule_groups():
     moduletype_var = Variable(name="EnableInteraktion", datatype=ScalarDatatype.BOOLEAN)
     singlemodule_var = Variable(name="MinMax", datatype=ScalarDatatype.INTEGER)
-    issues = [
+    issues: list[VariableIssue] = [
         UnusedIssue(
             module_path=["BasePicture", "TypeDef:InfoPanelType"],
             variable=moduletype_var,
@@ -280,7 +280,7 @@ def test_unused_summary_splits_moduletype_and_singlemodule_groups():
         ),
     ]
 
-    summary = VariablesReport(basepicture_name="BasePicture", issues=cast(list[VariableIssue], issues)).summary()
+    summary = VariablesReport(basepicture_name="BasePicture", issues=issues).summary()
 
     assert "      Moduletype:" in summary
     assert "BasePicture.TypeDef:InfoPanelType :: moduleparameter EnableInteraktion (boolean)" in summary
@@ -292,7 +292,7 @@ def test_unused_summary_splits_moduletype_and_singlemodule_groups():
 def test_never_read_summary_splits_moduletype_and_singlemodule_groups():
     moduletype_var = Variable(name="EnableInteraktion", datatype=ScalarDatatype.BOOLEAN)
     singlemodule_var = Variable(name="MinMax", datatype=ScalarDatatype.INTEGER)
-    issues = [
+    issues: list[VariableIssue] = [
         NeverReadIssue(
             module_path=["BasePicture", "TypeDef:InfoPanelType"],
             variable=moduletype_var,
@@ -305,7 +305,7 @@ def test_never_read_summary_splits_moduletype_and_singlemodule_groups():
         ),
     ]
 
-    summary = VariablesReport(basepicture_name="BasePicture", issues=cast(list[VariableIssue], issues)).summary()
+    summary = VariablesReport(basepicture_name="BasePicture", issues=issues).summary()
 
     assert "Written but never read variables" in summary
     assert "      Moduletype:" in summary
@@ -366,7 +366,8 @@ def test_string_mapping_summary_dedupes_root_typedef_singlemodule_rows():
     assert issues[0].source_decl_module_path == ["Root", "TypeDef:ParentType"]
     assert issues[0].source_role == "moduleparameter"
 
-    summary = VariablesReport(basepicture_name=bp.header.name, issues=cast(list[VariableIssue], issues)).summary()
+    report_issues: list[VariableIssue] = list(issues)
+    summary = VariablesReport(basepicture_name=bp.header.name, issues=report_issues).summary()
 
     assert "Root.TypeDef:ParentType.Child" in summary
     assert "Root.Parent.Child" not in summary
@@ -442,7 +443,8 @@ def test_string_mapping_summary_prefers_original_declaration_type_for_intermedia
     assert issues[0].source_variable.name == "OriginalValue"
     assert issues[0].source_variable.datatype_text == "identstring"
 
-    summary = VariablesReport(basepicture_name=bp.header.name, issues=cast(list[VariableIssue], issues)).summary()
+    report_issues: list[VariableIssue] = list(issues)
+    summary = VariablesReport(basepicture_name=bp.header.name, issues=report_issues).summary()
 
     assert "Intermediate path mismatch only (1):" in summary
     assert "Declaration/final destination mismatch (0):" in summary

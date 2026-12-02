@@ -11,7 +11,6 @@ from typing import Any, cast
 
 import pytest
 
-from sattlint import ui as app_textual
 from sattlint.application import change_review as change_review_application
 from sattlint.cli import startup as app_module
 from sattlint.cli.startup import analysis_handler_fns
@@ -173,9 +172,6 @@ def test_change_review_button_dispatch() -> None:
 
 
 def test_change_review_ui_controls_present() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(cfg=_CHANGE_REVIEW_CFG, project=False)
         async with app_instance.run_test() as pilot:

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from sattline_parser.ast import MappingSource
+from sattline_parser.ast import MappingSource, VarRef
 from sattline_parser.models.ast_model import (
     BasePicture,
     DataType,
@@ -23,6 +23,7 @@ from sattline_parser.models.ast_model import (
     ModuleTypeInstance,
     ParameterMapping,
     ScalarDatatype,
+    Sequence,
     SingleModule,
     Variable,
 )
@@ -41,6 +42,7 @@ from sattlint.analyzers.variables._variables_effect_flow import (
 )
 from sattlint.analyzers.variables._variables_execution import VariablesExecutionMixin
 from sattlint.analyzers.variables._variables_submodules import VariablesSubmodulesMixin
+from sattlint.models.usage import VariableUsage
 from sattlint.resolution import AccessKind
 from sattlint.resolution.scope import ScopeContext
 from sattlint.resolution.type_graph import TypeGraph
@@ -64,16 +66,18 @@ def _ignore(*_args: object, **_kwargs: object) -> None:
 
 def _mapping(
     *,
-    target: object,
-    source: object,
+    target: VarRef | None,
+    source: VarRef | None,
     is_global: bool = False,
 ) -> ParameterMapping:
     return ParameterMapping(
-        target=cast(Any, target),
+        # A targetless mapping exercises the unresolved-source path; the parser
+        # model types the target as a reference, so the double states the lie.
+        target=cast(VarRef, target),
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=is_global,
-        source=cast(Any, source),
+        source=source,
         source_literal=None,
     )
 
@@ -398,7 +402,7 @@ def test_moduletype_instance_subtree_repaths_the_header_context_when_offered(
     repath_calls: list[dict[str, object]] = []
     header_contexts: list[object] = []
     repath_result = _ns(name="repath-result")
-    helper: Any = _ns(
+    helper = _ns(
         repath_context=lambda _context, **kwargs: repath_calls.append(kwargs) or repath_result,
         is_external_typename=lambda _name: True,
         bp=_ns(),
@@ -440,7 +444,7 @@ def test_external_mapping_usage_marks_known_read_and_write_targets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     propagated: list[MappingPropagation] = []
-    helper: Any = _ns(
+    helper = _ns(
         is_external_typename=lambda _name: True,
         bp=_ns(),
         analyzed_target_is_library=False,
@@ -488,7 +492,7 @@ def test_out_of_origin_consumer_actual_uses_environment_and_global_fallbacks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
-    helper: Any = _ns(out_of_origin_consumer_variable_ids=set())
+    helper = _ns(out_of_origin_consumer_variable_ids=set())
     monkeypatch.setattr(submodules_module, "varname_base", lambda _ref: "source")
 
     submodules_module._record_out_of_origin_consumer_actual(
@@ -545,7 +549,7 @@ def test_walk_submodules_reports_truncated_and_short_debug_paths(
         modulecode=None,
         submodules=[],
     )
-    helper: Any = _ns(
+    helper = _ns(
         debug=True,
         _update_status=messages.append,
         limit_to_module_path=None,
@@ -573,10 +577,18 @@ def test_walk_submodules_reports_truncated_and_short_debug_paths(
     ]
 
 
+def _signature(*field_names: str) -> tuple[tuple[str, str, bool, bool], ...]:
+    return tuple((name, "", False, False) for name in field_names)
+
+
 def test_contains_window_rejects_longer_slices_and_finds_contiguous_ones() -> None:
-    assert submodules_module._contains_window(("A", "B"), ("A", "B", "C")) is False
-    assert submodules_module._contains_window(("A", "B", "C"), ("B", "C")) is True
-    assert submodules_module._contains_window(("A", "B", "C"), ("A", "C")) is False
+    assert submodules_module._contains_window(_signature("A", "B"), _signature("A", "B", "C")) is False
+    assert submodules_module._contains_window(_signature("A", "B", "C"), _signature("B", "C")) is True
+    assert submodules_module._contains_window(_signature("A", "B", "C"), _signature("A", "C")) is False
+
+
+def _sequence() -> Sequence:
+    return Sequence(name="Seq", type="", position=(0.0, 0.0), size=(1.0, 1.0))
 
 
 def _record_type(name: str, field_names: tuple[str, ...]) -> DataType:
@@ -636,8 +648,8 @@ def test_datatype_duplication_skips_a_smaller_window_inside_a_kept_candidate() -
 
 
 def test_submodule_mixin_delegates_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[str, tuple[Any, ...]]] = []
-    host: Any = _ns(limit_to_module_path=None, display_module_path=["Root"])
+    calls: list[tuple[str, tuple[object, ...]]] = []
+    host = _ns(limit_to_module_path=None, display_module_path=["Root"])
     context = _ns(display_module_path=["Root"])
     frame = FrameModule(
         header=ModuleHeader(name="Frame", invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0)),
@@ -645,9 +657,10 @@ def test_submodule_mixin_delegates_helpers(monkeypatch: pytest.MonkeyPatch) -> N
         modulecode=None,
         submodules=[],
     )
+    instance = ModuleTypeInstance(header=frame.header, moduletype_name="FrameType", parametermappings=[])
 
     def _record(name: str) -> Callable[..., None]:
-        def _recorder(*args: Any, **_kwargs: object) -> None:
+        def _recorder(*args: object, **_kwargs: object) -> None:
             calls.append((name, args))
 
         return _recorder
@@ -668,7 +681,7 @@ def test_submodule_mixin_delegates_helpers(monkeypatch: pytest.MonkeyPatch) -> N
     VariablesSubmodulesMixin._walk_framemodule_subtree(host, frame, context, ["Root", "Frame"])
     VariablesSubmodulesMixin._walk_moduletype_instance_subtree(
         host,
-        cast(Any, frame),
+        instance,
         context,
         ["Root"],
         ["Root", "Frame"],
@@ -731,14 +744,14 @@ def test_find_datatype_state_reports_and_skips_undecidable_names() -> None:
 def _duplicate_datatypes() -> list[DataType]:
     first = _record_type("Payload", ("Leaf",))
     second = _record_type("Payload", ("Other",))
-    cast(Any, first).origin_lib = "LibA"
-    cast(Any, second).origin_lib = "LibB"
+    first.origin_lib = "LibA"
+    second.origin_lib = "LibB"
     return [first, second]
 
 
 def test_leaf_index_reports_ambiguous_and_unknown_record_issues() -> None:
     warnings: list[object] = []
-    ambiguous_helper: Any = _ns(
+    ambiguous_helper = _ns(
         datatype_leaf_index_cache=None,
         type_graph=TypeGraph.from_datatypes(_duplicate_datatypes()),
         _warn_ambiguous_record=warnings.append,
@@ -751,7 +764,7 @@ def test_leaf_index_reports_ambiguous_and_unknown_record_issues() -> None:
     assert set(warnings[0].libraries) == {"LibA", "LibB"}
 
     unknown_warnings: list[object] = []
-    unknown_helper: Any = _ns(
+    unknown_helper = _ns(
         datatype_leaf_index_cache=None,
         type_graph=TypeGraph.from_datatypes([]),
         _warn_ambiguous_record=unknown_warnings.append,
@@ -798,7 +811,7 @@ def _asymmetry_helper(
     selected: frozenset[IssueKind] | None = None,
 ) -> tuple[Any, list[object]]:
     issues: list[object] = []
-    helper: Any = _ns(
+    helper = _ns(
         _selected_issue_kinds=selected,
         type_graph=_ns(expand_leaf_paths=_leaf_paths_from(leaf_paths)),
         datatype_leaf_index_cache={},
@@ -863,13 +876,7 @@ def test_field_asymmetry_skips_module_parameters_but_reports_local_instances() -
 
 def test_field_asymmetry_skips_read_only_when_the_whole_record_is_written() -> None:
     payload = Variable(name="Record", datatype="Payload")
-    usage = SimpleNamespace(
-        field_reads={"Leaf": []},
-        field_writes={},
-        whole_read=False,
-        whole_write=True,
-        usage_locations=[],
-    )
+    usage = VariableUsage(field_reads={"Leaf": []}, whole_write=True)
     helper, issues = _asymmetry_helper(
         usage_by_id={id(payload): usage},
         leaf_paths={"Payload": [("Leaf",)]},
@@ -885,7 +892,7 @@ def test_field_asymmetry_skips_read_only_when_the_whole_record_is_written() -> N
 
 def test_is_const_field_rejects_a_path_through_a_scalar_field() -> None:
     inner = _record_type("Inner", ("Flag",))
-    helper: Any = _ns(
+    helper = _ns(
         type_graph=TypeGraph.from_datatypes([inner]),
         _warn_ambiguous_record=_ignore,
     )
@@ -894,7 +901,10 @@ def test_is_const_field_rejects_a_path_through_a_scalar_field() -> None:
     assert issue_collection_module._is_const_field(helper, record, "Flag.Leaf") is False
 
 
-def _frame_module(name: str, submodules: list[Any]) -> FrameModule:
+def _frame_module(
+    name: str,
+    submodules: list[SingleModule | FrameModule | ModuleTypeInstance],
+) -> FrameModule:
     return FrameModule(
         header=ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0)),
         moduledef=None,
@@ -937,7 +947,7 @@ def test_variable_inventory_walks_frame_modules_and_respects_scope_limit() -> No
         modulecode=None,
         moduledef=None,
     )
-    helper: Any = _ns(
+    helper = _ns(
         bp=bp,
         limit_to_module_path=None,
         analyzed_target_is_library=False,
@@ -959,7 +969,7 @@ def test_variable_inventory_walks_frame_modules_and_respects_scope_limit() -> No
 
 def test_unused_datatype_scan_returns_when_no_root_datatype_exists() -> None:
     issues: list[object] = []
-    helper: Any = _ns(
+    helper = _ns(
         bp=BasePicture(
             header=_hdr("Root"),
             datatype_defs=[],
@@ -991,7 +1001,7 @@ def _unused_scan_helper(
 ) -> tuple[Any, list[object]]:
     record = Variable(name="Record", datatype="Payload")
     issues: list[object] = []
-    helper: Any = _ns(
+    helper = _ns(
         bp=BasePicture(
             header=_hdr("Root"),
             datatype_defs=[_record_type("Payload", ("Leaf",))],
@@ -1055,7 +1065,7 @@ def test_global_scope_minimization_skips_summaries_without_access_modules(
 ) -> None:
     shared = Variable(name="Shared", datatype=ScalarDatatype.INTEGER)
     issues: list[object] = []
-    helper: Any = _ns(
+    helper = _ns(
         bp=BasePicture(
             header=_hdr("Root"),
             datatype_defs=[],
@@ -1086,7 +1096,7 @@ def test_global_scope_minimization_skips_summaries_without_access_modules(
 def test_high_fan_in_out_reports_a_writer_only_outlier(monkeypatch: pytest.MonkeyPatch) -> None:
     shared = Variable(name="Shared", datatype=ScalarDatatype.INTEGER)
     issues: list[object] = []
-    helper: Any = _ns(
+    helper = _ns(
         bp=BasePicture(
             header=_hdr("Root"),
             datatype_defs=[],
@@ -1126,7 +1136,7 @@ def test_high_fan_in_out_reports_a_writer_only_outlier(monkeypatch: pytest.Monke
 
 def test_access_summaries_treat_an_unknown_access_kind_as_a_plain_access() -> None:
     shared = Variable(name="Shared", datatype=ScalarDatatype.INTEGER)
-    helper: Any = _ns(
+    helper = _ns(
         bp=BasePicture(
             header=_hdr("Root"),
             datatype_defs=[],
@@ -1137,7 +1147,7 @@ def test_access_summaries_treat_an_unknown_access_kind_as_a_plain_access() -> No
             moduledef=None,
         ),
         access_graph=_ns(
-            events=[_access_event(("ROOT", "SHARED"), ["Root", "Worker"], cast(Any, "read"))],
+            events=[_access_event(("ROOT", "SHARED"), ["Root", "Worker"], "read")],
         ),
     )
 
@@ -1153,7 +1163,7 @@ def test_access_summaries_treat_an_unknown_access_kind_as_a_plain_access() -> No
 def test_issue_collection_mixin_delegates_helpers() -> None:
     shared = Variable(name="Shared", datatype=ScalarDatatype.INTEGER)
     issues: list[object] = []
-    helper: Any = _ns(
+    helper = _ns(
         bp=BasePicture(
             header=_hdr("Root"),
             datatype_defs=[],
@@ -1213,7 +1223,7 @@ def _run_helper(
     selected: frozenset[IssueKind] | None,
     **overrides: object,
 ) -> Any:
-    helper: Any = _ns(
+    helper = _ns(
         _issues=[],
         _param_mapping_issue_indexes={},
         context_builder=_ns(issues=[]),
@@ -1312,7 +1322,7 @@ def test_has_sequences_skips_revisited_moduletypes_and_finds_nested_code() -> No
         localvariables=[],
         submodules=[],
         moduledef=None,
-        modulecode=ModuleCode(equationblocks=[], sequences=[object()]),
+        modulecode=ModuleCode(equationblocks=[], sequences=[_sequence()]),
     )
     nesting = ModuleTypeDef(
         name="Nesting",
@@ -1343,7 +1353,7 @@ def test_has_sequences_skips_revisited_moduletypes_and_finds_nested_code() -> No
         moduleparameters=[],
         localvariables=[],
         submodules=[],
-        modulecode=ModuleCode(equationblocks=[], sequences=[object()]),
+        modulecode=ModuleCode(equationblocks=[], sequences=[_sequence()]),
         parametermappings=[],
     )
 
@@ -1356,7 +1366,7 @@ def _origin(origin_file: str | None, _origin_lib: str | None = None) -> bool:
 
 def test_consumer_moduletypes_follow_datatypes_and_instantiation_chains() -> None:
     root_record = _record_type("RootRecord", ("Leaf",))
-    cast(Any, root_record).origin_file = "root.s"
+    root_record.origin_file = "root.s"
     duplicate_name = _ns(
         name="RootRecord",
         moduleparameters=[],
@@ -1422,7 +1432,7 @@ def test_consumer_moduletypes_follow_datatypes_and_instantiation_chains() -> Non
         modulecode=None,
         origin_file="dep.s",
     )
-    helper: Any = _ns(
+    helper = _ns(
         bp=BasePicture(
             header=_hdr("Root"),
             datatype_defs=[root_record, duplicate_name, mid_record, leaf_record, unrelated_record],
@@ -1444,7 +1454,7 @@ def test_consumer_moduletypes_follow_datatypes_and_instantiation_chains() -> Non
 def test_debug_summary_reports_suppressed_lookups_without_detail_maps(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    helper: Any = _ns(
+    helper = _ns(
         _issues=[],
         _selected_issue_kinds=None,
         _phase_timings=[],
@@ -1462,7 +1472,7 @@ def test_debug_summary_reports_suppressed_lookups_without_detail_maps(
 
 def test_post_traversal_secure_scan_without_facts_records_no_issues() -> None:
     traces: list[tuple[str, dict[str, object]]] = []
-    helper: Any = _ns(
+    helper = _ns(
         _issues=[],
         _selected_issue_kinds=frozenset({IssueKind.SECURE_CANDIDATE}),
         _secure_candidate_facts=None,
@@ -1481,7 +1491,7 @@ def test_post_traversal_secure_scan_without_facts_records_no_issues() -> None:
 
 
 def test_reset_analysis_state_tolerates_a_missing_context_builder() -> None:
-    helper: Any = _ns(_selected_issue_kinds=frozenset())
+    helper = _ns(_selected_issue_kinds=frozenset())
 
     execution_module._reset_analysis_state(helper)
 
@@ -1493,7 +1503,7 @@ def test_reset_analysis_state_tolerates_a_missing_context_builder() -> None:
 
 def test_basepicture_scan_skips_submodules_when_no_usage_issue_kind_is_selected() -> None:
     collected: list[object] = []
-    helper: Any = _ns(
+    helper = _ns(
         _selected_issue_kinds=frozenset(),
         bp=BasePicture(
             header=_hdr("Root"),
@@ -1537,7 +1547,7 @@ def test_alias_back_propagation_ignores_unknown_usage_kinds() -> None:
         id(prefixed_parent): parent_usage,
         id(direct_parent): direct_parent_usage,
     }
-    helper: Any = _ns(
+    helper = _ns(
         _alias_links=[(prefixed_parent, prefixed_child, "Alias"), (direct_parent, direct_child, "")],
         _get_usage=lambda variable: usage_by_id[id(variable)],
     )
@@ -1554,12 +1564,12 @@ def test_alias_back_propagation_ignores_unknown_usage_kinds() -> None:
 
 def test_execution_mixin_delegates_phase_state_and_module_context() -> None:
     called: list[str] = []
-    host: Any = _ns()
+    host = _ns()
 
     VariablesExecutionMixin._run_timed_phase(host, "phase", lambda: called.append("phase"))
     assert called == ["phase"]
 
-    reset_host: Any = _ns(_selected_issue_kinds=frozenset())
+    reset_host = _ns(_selected_issue_kinds=frozenset())
     VariablesExecutionMixin._reset_analysis_state(reset_host)
     assert reset_host._issues == []
 
@@ -1579,7 +1589,7 @@ def test_execution_mixin_delegates_phase_state_and_module_context() -> None:
         module_path=["Root"],
         display_module_path=["Root"],
     )
-    module_host: Any = _ns(
+    module_host = _ns(
         _walk_moduledef=_ignore,
         _walk_module_code=_ignore,
         _walk_submodules=_ignore,

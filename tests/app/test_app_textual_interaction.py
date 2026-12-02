@@ -25,9 +25,6 @@ __all__ = [
 
 
 def test_textual_present_request_uses_inline_host_and_preserves_shell_chrome() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = app_textual.SattLintTextualApp(
             cfg=typed_cfg({}),
@@ -70,9 +67,6 @@ def test_textual_present_request_uses_inline_host_and_preserves_shell_chrome() -
 
 
 def test_textual_second_request_waits_instead_of_being_denied() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         first = app_textual_shared_module.InteractionRequest(
@@ -112,9 +106,6 @@ def test_textual_second_request_waits_instead_of_being_denied() -> None:
 
 
 def test_textual_cancelled_prompt_does_not_run_its_response_callback() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         responses: list[object] = []
@@ -155,9 +146,6 @@ def test_textual_cancelled_prompt_does_not_run_its_response_callback() -> None:
 
 
 def test_textual_interaction_menu_without_options_can_mount_and_close() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -183,9 +171,6 @@ def test_textual_interaction_menu_without_options_can_mount_and_close() -> None:
 def test_textual_failed_interaction_mount_leaves_the_shell_unlocked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 

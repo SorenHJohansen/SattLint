@@ -2,6 +2,7 @@ from sattline_parser import parse_source_text as parser_core_parse_source_text
 from sattline_parser.models.ast_model import (
     Assignment,
     BasePicture,
+    CodeItem,
     Equation,
     MappingSource,
     ModuleCode,
@@ -37,7 +38,7 @@ def _func(name: str, *args: SLExpression) -> FuncCallStmt:
     return FuncCallStmt(call=FuncCall(name=name, args=tuple(args)))
 
 
-def _base_picture(*, variables: list[Variable], code: list[object]) -> BasePicture:
+def _base_picture(*, variables: list[Variable], code: list[CodeItem]) -> BasePicture:
     return BasePicture(
         header=ModuleHeader(name="Root", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
         name="Root",
@@ -49,7 +50,7 @@ def _base_picture(*, variables: list[Variable], code: list[object]) -> BasePictu
                     name="Main",
                     position=(0.0, 0.0),
                     size=(1.0, 1.0),
-                    code=code,  # pyright: ignore[reportArgumentType]
+                    code=code,
                 )
             ]
         ),

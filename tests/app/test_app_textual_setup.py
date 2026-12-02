@@ -16,6 +16,7 @@ from sattlint.project.io import init_project, load_project
 from sattlint.ui import _app_textual_actions as app_textual_actions_module
 from sattlint.ui import _app_textual_shared as app_textual_shared_module
 from sattlint.ui import _app_textual_widgets as app_textual_widgets_module
+from sattlint.ui._app_textual_shared import _CompatStatic
 from tests.helpers.app_textual_support import (
     attach_test_project,
     isolate_app_config_path,
@@ -33,9 +34,6 @@ __all__ = [
 
 
 def test_textual_setup_browser_gains_config_mode_class_when_dirty() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -56,9 +54,6 @@ def test_textual_setup_browser_gains_config_mode_class_when_dirty() -> None:
 
 
 def test_textual_setup_view_shows_selected_target_preview(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         program_dir = tmp_path / "programs"
         abb_dir = tmp_path / "abb"
@@ -134,9 +129,6 @@ def test_textual_setup_view_shows_selected_target_preview(tmp_path: Path) -> Non
 
 
 def test_textual_setup_target_list_keeps_its_highlight_across_a_rebuild() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             cfg={"analyzed_programs_and_libraries": ["TargetA", "TargetB"]},
@@ -169,9 +161,6 @@ def test_textual_setup_target_list_keeps_its_highlight_across_a_rebuild() -> Non
 
 
 def test_textual_project_picker_selects_the_first_project_after_mount(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     for name in ("Alpha", "Beta"):
         (tmp_path / f"{name}.slproj").write_text("{}", encoding="utf-8")
 
@@ -193,9 +182,6 @@ def test_textual_project_picker_selects_the_first_project_after_mount(tmp_path: 
 
 
 def test_textual_project_picker_has_no_typed_path_field() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
 
@@ -211,9 +197,6 @@ def test_textual_project_picker_has_no_typed_path_field() -> None:
 
 
 def test_textual_setup_hides_project_settings_when_no_configuration_is_open() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         cfg = {
             "analyzed_programs_and_libraries": [],
@@ -244,18 +227,12 @@ def test_textual_setup_hides_project_settings_when_no_configuration_is_open() ->
                 "setup-label-other-dirs",
                 "setup-label-icf-dir",
             ):
-                assert (
-                    str(app_instance.query_one(f"#{label_id}", app_textual_shared_module._TEXTUAL_STATIC).renderable)
-                    == ""
-                )
+                assert str(app_instance.query_one(f"#{label_id}", _CompatStatic).renderable) == ""
 
     asyncio.run(_run())
 
 
 def test_textual_setup_shows_project_settings_when_a_project_is_loaded() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -272,9 +249,6 @@ def test_textual_setup_shows_project_settings_when_a_project_is_loaded() -> None
 
 
 def test_textual_setup_browse_filters_targets_by_mode_without_extensions(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         program_dir = tmp_path / "programs"
         abb_dir = tmp_path / "abb"
@@ -319,9 +293,6 @@ def test_textual_setup_browse_filters_targets_by_mode_without_extensions(tmp_pat
 
 
 def test_textual_setup_target_button_click_adds_and_removes_target(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         program_dir = tmp_path / "programs"
         program_dir.mkdir()
@@ -540,9 +511,6 @@ def test_textual_setup_change_autosaves_to_slproj(tmp_path: Path, monkeypatch: p
 
 
 def test_textual_setup_shows_the_five_string_capacities() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 

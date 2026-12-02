@@ -288,15 +288,19 @@ def test_load_project_warns_about_unknown_keys(tmp_path: Path) -> None:
 
 def test_save_and_reload_preserves_values(tmp_path: Path) -> None:
     path = tmp_path / "proj.slproj"
-    data = {
+    data: ProjectDict = {
         "slproj_version": SLPROJ_VERSION,
+        "analyzed_programs_and_libraries": [],
+        "analyzers": [],
+        "ABB_lib_dir": "",
+        "icf_dir": "",
         "mode": "official",
-        "program_dir": tmp_path / "src",
-        "other_lib_dirs": [tmp_path / "lib1", tmp_path / "lib2"],
+        "program_dir": str(tmp_path / "src"),
+        "other_lib_dirs": [str(tmp_path / "lib1"), str(tmp_path / "lib2")],
         "string_capacities": {"identstring": 11, "tagstring": 22, "string": 33, "linestring": 44, "maxstring": 55},
         "analysis": {"validate": True},
     }
-    save_project(path, cast(ProjectDict, data))
+    save_project(path, data)
     project = load_project(path)
     assert project.data["mode"] == "official"
     assert project.data["program_dir"] == str(tmp_path / "src")
@@ -327,11 +331,11 @@ def test_save_project_round_trips_a_windows_path(tmp_path: Path) -> None:
 
 def test_project_analysis_survives_effective_config_merge(tmp_path: Path) -> None:
     path = tmp_path / "proj.slproj"
-    data: dict[str, object] = {
+    data: ProjectDict = {
         "slproj_version": SLPROJ_VERSION,
         "analyzed_programs_and_libraries": [],
         "mode": "official",
-        "program_dir": tmp_path / "src",
+        "program_dir": str(tmp_path / "src"),
         "ABB_lib_dir": "",
         "icf_dir": "",
         "analyzers": ["variables", "sfc"],
@@ -339,7 +343,7 @@ def test_project_analysis_survives_effective_config_merge(tmp_path: Path) -> Non
         "string_capacities": {"identstring": 15, "tagstring": 30, "string": 20, "linestring": 80, "maxstring": 140},
         "analysis": {"cyclomatic_module_threshold": 30},
     }
-    save_project(path, cast(ProjectDict, data))
+    save_project(path, data)
     project = load_project(path)
 
     cfg = project.to_default_merged_config_dict()
@@ -512,7 +516,7 @@ def test_to_config_dict_resolves_an_external_root_without_load_project(tmp_path:
     outside = tmp_path / "outside"
     outside.mkdir()
     path = project_root / "proj.slproj"
-    data = cast(ProjectDict, {**DEFAULT_PROJECT_DICT, "program_dir": "../outside"})
+    data: ProjectDict = {**DEFAULT_PROJECT_DICT, "program_dir": "../outside"}
 
     cfg = SattLintProjectFile(path=path, data=data).to_config_dict()
 

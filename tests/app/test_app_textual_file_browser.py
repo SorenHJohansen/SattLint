@@ -9,9 +9,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from textual.app import App
 
 from sattlint import ui as app_textual
-from sattlint.ui import _app_textual_shared as app_textual_shared_module
 from sattlint.ui import _app_textual_widgets as app_textual_widgets_module
 from tests.helpers.app_textual_support import (
     isolate_app_config_path,
@@ -41,9 +41,6 @@ def _button_pressed(button_id: str) -> app_textual_widgets_module._ButtonBase.Pr
 def test_textual_file_browser_selection_raises_when_required_widgets_are_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     browser = app_textual_widgets_module._FileBrowserScreen(
         start_paths=[Path(".")],
         candidates=(("demo", ("demo.x",)),),
@@ -62,9 +59,6 @@ def test_textual_file_browser_selection_raises_when_required_widgets_are_missing
 def test_textual_file_browser_select_labels_folder_when_filtering_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     browser = app_textual_widgets_module._FileBrowserScreen(start_paths=[tmp_path], file_suffix=".slproj")
     select_button = SimpleNamespace(label="Select", disabled=True)
     widgets: dict[str, object] = {
@@ -86,9 +80,6 @@ def test_textual_file_browser_select_labels_folder_when_filtering_files(
 def test_textual_file_browser_select_navigates_into_folder_when_filtering_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     folder = tmp_path / "OG-batchrapporter"
     folder.mkdir()
     (folder / ".slproj").write_text(_V2_SLPROJ)
@@ -119,9 +110,6 @@ def test_textual_file_browser_select_navigates_into_folder_when_filtering_files(
 def test_textual_file_browser_select_dismisses_file_when_filtering_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     project_file = tmp_path / "demo.slproj"
     project_file.write_text(_V2_SLPROJ)
 
@@ -147,9 +135,6 @@ def test_textual_file_browser_select_dismisses_file_when_filtering_files(
 def test_textual_file_browser_directory_only_disables_select_for_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     browser = app_textual_widgets_module._FileBrowserScreen(start_paths=[tmp_path], directory_only=True)
     file_path = tmp_path / "Program.s"
     file_path.write_text("draft")
@@ -175,9 +160,6 @@ def test_textual_file_browser_directory_only_disables_select_for_files(
 def test_textual_file_browser_directory_only_ignores_file_selection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     browser = app_textual_widgets_module._FileBrowserScreen(start_paths=[tmp_path], directory_only=True)
     file_path = tmp_path / "Program.s"
     file_path.write_text("draft")
@@ -198,15 +180,12 @@ def test_textual_file_browser_directory_only_ignores_file_selection(
 
 
 def test_textual_file_browser_directory_only_tree_hides_files(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     subdir = tmp_path / "sub"
     subdir.mkdir()
     file_path = tmp_path / "Program.s"
     file_path.write_text("draft")
 
-    class _TreeHost(app_textual_shared_module._TEXTUAL_APP):
+    class _TreeHost(App[object]):
         def compose(self) -> Any:
             yield app_textual_widgets_module._FilteredDirectoryTree(
                 str(tmp_path), directory_only=True, id="file-browser-tree"
@@ -215,7 +194,7 @@ def test_textual_file_browser_directory_only_tree_hides_files(tmp_path: Path) ->
     async def _run() -> None:
         async with _TreeHost().run_test() as pilot:
             await pilot.pause()
-            tree = pilot.app.query_one("#file-browser-tree")
+            tree = pilot.app.query_one("#file-browser-tree", app_textual_widgets_module._FilteredDirectoryTree)
             result = list(tree.filter_paths([subdir, file_path]))
             assert result == [subdir]
 
@@ -225,9 +204,6 @@ def test_textual_file_browser_directory_only_tree_hides_files(tmp_path: Path) ->
 def test_textual_file_browser_directory_only_go_up_navigates_to_parent(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     start_path = tmp_path / "start"
     start_path.mkdir()
     browser = app_textual_widgets_module._FileBrowserScreen(start_paths=[start_path], directory_only=True)
@@ -258,9 +234,6 @@ def test_textual_file_browser_directory_only_go_up_navigates_to_parent(
 def test_textual_file_browser_directory_only_up_button_disabled_at_root(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     filesystem_root = Path(tmp_path.anchor)
     browser = app_textual_widgets_module._FileBrowserScreen(start_paths=[filesystem_root], directory_only=True)
     tree = SimpleNamespace(path=str(filesystem_root))
@@ -297,9 +270,6 @@ def test_textual_file_browser_directory_only_up_button_disabled_at_root(
 def test_textual_setup_dir_buttons_push_directory_only_picker(
     monkeypatch: pytest.MonkeyPatch, button_id: str, field_key: str, is_list: bool
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     cfg: dict[str, Any] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": "",

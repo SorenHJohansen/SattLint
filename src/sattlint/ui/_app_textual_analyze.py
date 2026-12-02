@@ -1,11 +1,10 @@
 # pyright: reportPrivateUsage=false, reportUnusedClass=false
-# The Analyze mixin shares the private _TEXTUAL_* widget aliases, the analyzer
-# list id prefix, the shared query protocol and helpers (_QueryHost,
-# _query_required, _stringify_value), and the label/value renderable
-# (_label_value_renderable) with its sibling UI modules by design.
-# _TextualAnalyzeMixin exists only in the type-checking branch and is imported by
-# the app module rather than used inside this file, so the per-file unused check
-# cannot see that use.
+# The Analyze mixin shares the private widget classes, the analyzer list id
+# prefix, the shared query protocol and helpers (_QueryHost, _query_required,
+# _stringify_value), and the label/value renderable (_label_value_renderable)
+# with its sibling UI modules by design. _TextualAnalyzeMixin exists only in the
+# type-checking branch and is imported by the app module rather than used inside
+# this file, so the per-file unused check cannot see that use.
 
 from __future__ import annotations
 
@@ -16,6 +15,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, overload
 
+from textual.containers import Vertical
+from textual.css.query import NoMatches, WrongType
+from textual.widgets import SelectionList
+from textual.widgets.option_list import OptionDoesNotExist
+
 from ..application.analyze import no_analyzer_selection_message
 from ..application.cancellation import AnalysisCancellation
 from ..config.types import ConfigDict
@@ -23,23 +27,15 @@ from ..core.progress import AnalysisProgressEvent
 from ._app_textual_actions import _label_value_renderable
 from ._app_textual_shared import (
     _ANALYZER_LIST_ID_PREFIX,
-    _TEXTUAL_OPTION_LIST_ERRORS,
-    _TEXTUAL_QUERY_ERRORS,
-    _TEXTUAL_SELECTION_LIST,
-    _TEXTUAL_STATIC,
-    _TEXTUAL_VERTICAL,
     NO_PROJECT_NOTICE,
+    _CompatStatic,
     _query_required,
     _QueryHost,
     _stringify_value,
 )
 
-if TYPE_CHECKING:
-    from textual.widgets import SelectionList as _SelectionListBase
-
-    _AnalyzerSelectionList = _SelectionListBase[object]
-else:
-    _AnalyzerSelectionList = _TEXTUAL_SELECTION_LIST
+_AnalyzerSelectionList = SelectionList[str]
+_SELECTION_LIST_TYPE: type[SelectionList[str]] = SelectionList
 
 
 class _AnalyzerSpecLike(Protocol):
@@ -164,7 +160,7 @@ class _AnalyzeHost(_QueryHost, Protocol):
     ) -> None: ...
 
 
-def on_selection_list_selection_toggled(self: _AnalyzeHost, event: _SelectionListBase.SelectionToggled[object]) -> None:
+def on_selection_list_selection_toggled(self: _AnalyzeHost, event: SelectionList.SelectionToggled[str]) -> None:
     if self._suppress_analyze_events:
         return
     selection_list = event.selection_list
@@ -177,9 +173,7 @@ def on_selection_list_selection_toggled(self: _AnalyzeHost, event: _SelectionLis
     self._refresh_shell_state()
 
 
-def on_selection_list_selection_highlighted(
-    self: _AnalyzeHost, event: _SelectionListBase.SelectionHighlighted[object]
-) -> None:
+def on_selection_list_selection_highlighted(self: _AnalyzeHost, event: SelectionList.SelectionHighlighted[str]) -> None:
     if self._suppress_analyze_events:
         return
     selection_list = event.selection_list
@@ -195,8 +189,10 @@ def on_selection_list_selection_highlighted(
 
 def _focus_startup_control(self: _AnalyzeHost) -> None:
     try:
-        selection_list = self.query_one(f"#{_ANALYZER_LIST_ID_PREFIX}analyzers", _TEXTUAL_SELECTION_LIST)
-    except _TEXTUAL_QUERY_ERRORS:
+        selection_list: SelectionList[str] = self.query_one(
+            f"#{_ANALYZER_LIST_ID_PREFIX}analyzers", _SELECTION_LIST_TYPE
+        )
+    except (NoMatches, WrongType):
         # No analyzers (no project open): do not leave focus on the menubar.
         # Defer past mount so Textual's initial auto-focus cannot override it.
         self.call_after_refresh(self.set_focus, None)
@@ -327,7 +323,7 @@ def _selection_list_highlighted_entry_id(self: _AnalyzeHost, selection_list: _An
         return None
     try:
         option = selection_list.get_option_at_index(highlighted_index)
-    except _TEXTUAL_OPTION_LIST_ERRORS:
+    except OptionDoesNotExist:
         return None
     value = _stringify_value(option.value).strip()
     return value or None
@@ -371,12 +367,12 @@ def _update_analyze_selection_list(
 
 
 def _refresh_analyze_list(self: _AnalyzeHost) -> None:
-    container = _query_required(self, "#analyze-list-host", _TEXTUAL_VERTICAL)
+    container = _query_required(self, "#analyze-list-host", Vertical)
 
     if not self._project_loaded():
         for child in list(container.children):
             child.remove()
-        container.mount(_TEXTUAL_STATIC(NO_PROJECT_NOTICE, classes="browser-empty-state"))
+        container.mount(_CompatStatic(NO_PROJECT_NOTICE, classes="browser-empty-state"))
         return
 
     self._suppress_analyze_events = True
@@ -387,7 +383,7 @@ def _refresh_analyze_list(self: _AnalyzeHost) -> None:
             for child in list(container.children):
                 child.remove()
             container.mount(
-                _TEXTUAL_STATIC(
+                _CompatStatic(
                     "No analyzers are available in the current Textual session.",
                     classes="browser-empty-state",
                 )
@@ -398,15 +394,15 @@ def _refresh_analyze_list(self: _AnalyzeHost) -> None:
         expected_list_id = self._analyze_section_list_id(section.section_id)
         existing_matching = [child for child in container.children if _stringify_value(child.id) == expected_list_id]
         if existing_matching:
-            selection_list = _query_required(self, f"#{expected_list_id}", _TEXTUAL_SELECTION_LIST)
+            selection_list: SelectionList[str] = _query_required(self, f"#{expected_list_id}", _SELECTION_LIST_TYPE)
             title_text = section.label
             try:
-                title_widget = _query_required(self, "#analyze-section-title", _TEXTUAL_STATIC)
-            except _TEXTUAL_QUERY_ERRORS:
+                title_widget = _query_required(self, "#analyze-section-title", _CompatStatic)
+            except (NoMatches, WrongType):
                 title_widget = None
             if title_widget is None:
                 container.mount(
-                    _TEXTUAL_STATIC(title_text, id="analyze-section-title", classes="browser-section-title"),
+                    _CompatStatic(title_text, id="analyze-section-title", classes="browser-section-title"),
                     before=selection_list,
                 )
             else:
@@ -415,10 +411,10 @@ def _refresh_analyze_list(self: _AnalyzeHost) -> None:
         else:
             for child in list(container.children):
                 child.remove()
-            container.mount(_TEXTUAL_STATIC(section.label, id="analyze-section-title", classes="browser-section-title"))
+            container.mount(_CompatStatic(section.label, id="analyze-section-title", classes="browser-section-title"))
             if section.description:
-                container.mount(_TEXTUAL_STATIC(section.description, classes="analyze-section-note"))
-            selection_list = _TEXTUAL_SELECTION_LIST(
+                container.mount(_CompatStatic(section.description, classes="analyze-section-note"))
+            selection_list: SelectionList[str] = SelectionList(
                 *[(item.label, item.entry_id, item.entry_id in self._analyze_selected_entry_ids) for item in items],
                 id=expected_list_id,
                 classes="analyze-list",
@@ -667,10 +663,8 @@ def _execute_generate_change_review(
 if TYPE_CHECKING:
 
     class _TextualAnalyzeMixin:
-        def on_selection_list_selection_toggled(self, event: _SelectionListBase.SelectionToggled[object]) -> None: ...
-        def on_selection_list_selection_highlighted(
-            self, event: _SelectionListBase.SelectionHighlighted[object]
-        ) -> None: ...
+        def on_selection_list_selection_toggled(self, event: SelectionList.SelectionToggled[str]) -> None: ...
+        def on_selection_list_selection_highlighted(self, event: SelectionList.SelectionHighlighted[str]) -> None: ...
         def _focus_startup_control(self) -> None: ...
         def _available_analyzer_items(self) -> tuple[_AnalyzerItem, ...]: ...
         def _analyzer_items(self) -> tuple[_AnalyzerItem, ...]: ...

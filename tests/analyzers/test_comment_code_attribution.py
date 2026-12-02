@@ -11,8 +11,6 @@ boundary. The expected equation, sequence and step are the parser's own tree.
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
-from typing import cast
 
 import pytest
 
@@ -244,17 +242,14 @@ def test_comment_module_paths_needs_a_root_name_and_origin_file() -> None:
 
 
 def test_target_source_paths_returns_none_for_an_empty_graph() -> None:
-    context = cast(
-        AnalysisContext,
-        SimpleNamespace(base_picture=BasePicture(header=_header("Program")), graph=ProjectGraph()),
-    )
+    context = AnalysisContext(base_picture=BasePicture(header=_header("Program")), graph=ProjectGraph())
 
     assert _target_source_paths(context) is None
 
 
 def test_source_base_picture_falls_back_without_a_project_graph() -> None:
     base_picture = BasePicture(header=_header("Program"))
-    context = cast(AnalysisContext, SimpleNamespace(base_picture=base_picture, graph=None))
+    context = AnalysisContext(base_picture=base_picture, graph=None)
 
     assert _source_base_picture(context) is base_picture
 
@@ -331,6 +326,6 @@ def test_matching_source_without_a_containing_span_falls_back_to_the_text_scan(t
 
 def test_source_base_picture_falls_back_when_the_graph_cannot_address_the_unit() -> None:
     base_picture = BasePicture(header=_header("Program"))
-    context = cast(AnalysisContext, SimpleNamespace(base_picture=base_picture, graph=ProjectGraph()))
+    context = AnalysisContext(base_picture=base_picture, graph=ProjectGraph())
 
     assert _source_base_picture(context) is base_picture

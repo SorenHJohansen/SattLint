@@ -1,6 +1,7 @@
 from sattline_parser.models.ast_model import (
     Assignment,
     BasePicture,
+    CodeItem,
     Equation,
     ModuleCode,
     ModuleHeader,
@@ -22,12 +23,12 @@ def _varref(name: str) -> VarRef:
     return VarRef(name=name)
 
 
-def _eq(code: list[object]) -> Equation:
+def _eq(code: list[CodeItem]) -> Equation:
     return Equation(
         name="E1",
         position=(0.0, 0.0),
         size=(1.0, 1.0),
-        code=code,  # pyright: ignore[reportArgumentType]
+        code=code,
     )
 
 

@@ -188,7 +188,7 @@ def test_if_without_a_condition_still_collects_its_branch_facts() -> None:
                     name="Main",
                     position=(0.0, 0.0),
                     size=(1.0, 1.0),
-                    code=[  # pyright: ignore[reportArgumentType]
+                    code=[
                         IfStmt(
                             branches=(
                                 (None, (Assignment(target=VarRef(name="Output"), value=VarRef(name="Source")),)),  # pyright: ignore[reportArgumentType]

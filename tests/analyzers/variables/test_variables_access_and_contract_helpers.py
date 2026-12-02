@@ -1,7 +1,6 @@
 # pyright: reportPrivateUsage=false
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -25,6 +24,7 @@ from sattlint.parser_api import BasePicture
 from sattlint.reporting.variables_report import IssueKind
 from sattlint.resolution import AccessKind, CanonicalPath
 from sattlint.resolution._alias_utils import find_all_aliases
+from sattlint.resolution.scope import ScopeContext
 from sattlint.resolution.type_graph import TypeGraph
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_access_contract_support import (
@@ -36,6 +36,11 @@ from tests.helpers.variable_access_contract_support import (
 )
 from tests.helpers.variable_test_support import hdr
 from tests.helpers.variable_test_support import ns as _ns
+
+
+def _unused_parent_context() -> ScopeContext:
+    """Supply a parent scope the guarded branch never reads."""
+    return ScopeContext(env={}, param_mappings={}, module_path=["Root"], display_module_path=["Root"])
 
 
 def _type_graph(*records: tuple[str, tuple[tuple[str, ScalarDatatype | str], ...]]) -> TypeGraph:
@@ -115,7 +120,7 @@ def test_variables_access_wrapper_helpers_delegate_and_parse_fields() -> None:
         record_function_call_effect_flow=_record_function_call_effect_flow,
         record_controlled_write=_record_controlled_write,
     )
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         usage_tracker=usage_tracker,
         effect_flow_tracker=effect_tracker,
         root_env={},
@@ -128,7 +133,7 @@ def test_variables_access_wrapper_helpers_delegate_and_parse_fields() -> None:
             return (None, None, [], None)
         return (variable, "field", ["Decl"], None)
 
-    context: Any = _ns(
+    context = _ns(
         env={identifier_key("Local"): variable},
         param_mappings={identifier_key("Local"): object()},
         module_path=["Root"],
@@ -191,7 +196,7 @@ def test_variables_access_effect_and_site_helpers_cover_remaining_branches() -> 
     def _effect_key_for_variable(variable_obj: Variable, decl_path: list[str]) -> tuple[object, ...]:
         return ("effect", variable_obj.name, *decl_path)
 
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         bp=_ns(name="bp"),
         analyzed_target_is_library=False,
         is_from_root_origin=_is_from_root_origin,
@@ -476,8 +481,8 @@ def test_variables_access_record_wide_access_and_origin_helpers() -> None:
     def _resolve_missing_variable(*_args: object) -> tuple[None, None, list[str], None]:
         return (None, None, [], None)
 
-    unresolved_context: Any = _ns(resolve_variable=_resolve_missing_variable)
-    helper: Any = SimpleNamespace(site_stack=["site"])
+    unresolved_context = _ns(resolve_variable=_resolve_missing_variable)
+    helper = _ns(site_stack=["site"])
     with pytest.raises(ValueError):
         variables_access_impl._mark_record_wide_builtin_access(
             helper,
@@ -509,7 +514,7 @@ def test_variables_access_record_wide_access_and_origin_helpers() -> None:
     ) -> None:
         refs.append((syntactic_ref, is_ui_read))
 
-    context: Any = _ns(resolve_variable=_resolve_present_variable)
+    context = _ns(resolve_variable=_resolve_present_variable)
     original_strict = variables_access_impl._strict_datatype_at_field_prefix
     original_iter = variables_access_impl._iter_leaf_field_paths_strict
     original_mark = variables_access_impl._mark_ref_access
@@ -533,7 +538,7 @@ def test_variables_access_record_wide_access_and_origin_helpers() -> None:
 
     assert refs == [("Demo", True), ("Demo.Leaf", True)]
 
-    library_helper: Any = _ns(
+    library_helper = _ns(
         analyzed_target_is_library=True,
         bp=_ns(origin_lib="RootLib", origin_file="RootLib.s"),
     )
@@ -546,7 +551,7 @@ def test_variables_access_record_wide_access_and_origin_helpers() -> None:
         def rsplit(self, sep: str, maxsplit: int) -> list[str]:
             return self.value.rsplit(sep, maxsplit)
 
-    fallback_helper: Any = _ns(
+    fallback_helper = _ns(
         analyzed_target_is_library=False,
         bp=_ns(origin_file=BrokenPath("Root.s")),
     )
@@ -555,13 +560,13 @@ def test_variables_access_record_wide_access_and_origin_helpers() -> None:
         variables_access_module.is_from_root_origin(_ns(analyzed_target_is_library=False, bp=_ns()), "Root.x") is False
     )
 
-    broken_library_helper: Any = _ns(
+    broken_library_helper = _ns(
         analyzed_target_is_library=True,
         bp=_ns(origin_lib="Root", origin_file=BrokenPath("Root.s")),
     )
     assert variables_access_module.is_from_root_origin(broken_library_helper, "Other.s", "root") is True
 
-    strict_library_helper: Any = _ns(
+    strict_library_helper = _ns(
         _analyzed_target_is_library=True,
         bp=_ns(origin_lib="ProjectLib", origin_file="RootLib.s"),
     )
@@ -575,7 +580,7 @@ def test_variables_access_record_wide_access_and_origin_helpers() -> None:
         is False
     )
 
-    specific_library_helper: Any = _ns(
+    specific_library_helper = _ns(
         _analyzed_target_is_library=True,
         bp=_ns(origin_lib="RootLib", origin_file="RootLib.s"),
     )
@@ -667,7 +672,7 @@ def test_dataflow_facade_delegates_to_its_implementation() -> None:
     assert delegate_probe.evaluate_condition(True, _ns(), ["Root"], {}) is True
 
 
-def test_dataflow_call_side_effects_apply_writes(monkeypatch: Any) -> None:
+def test_dataflow_call_side_effects_apply_writes(monkeypatch: pytest.MonkeyPatch) -> None:
     probe: Any = DataflowAnalyzer.__new__(DataflowAnalyzer)
     state = {("seed",): 1}
     context = _ns(module_path=["Root"])
@@ -686,23 +691,30 @@ def test_dataflow_call_side_effects_apply_writes(monkeypatch: Any) -> None:
         "new": _ns(state_access=None),
     }
 
-    def _apply_write_target(resolved: Any, value: object, next_state: object, **kwargs: object) -> dict[object, object]:
+    def _apply_write_target(
+        resolved: object,
+        value: object,
+        next_state: dict[tuple[str, ...], object],
+        *,
+        module_path: list[str],
+        treat_as_root_overwrite: bool = False,
+    ) -> dict[tuple[str, ...], object]:
         applied_writes.append(
             (
                 getattr(resolved, "state_access", None),
                 value,
-                tuple(cast(list[str], kwargs["module_path"])),
-                bool(kwargs.get("treat_as_root_overwrite", False)),
+                tuple(module_path),
+                treat_as_root_overwrite,
             )
         )
-        updated = dict(cast(dict[object, object], next_state))
+        updated = dict(next_state)
         updated[("written",)] = value
         return updated
 
     def _resolve_ref(arg: str, _context: object) -> object:
         return resolved_map[arg]
 
-    def _resolve_signature(_name: object) -> Any:
+    def _resolve_signature(_name: object) -> object:
         return _ns(parameters=[_ns(direction="out"), _ns(direction="inout"), _ns(direction="out")])
 
     probe._resolve_ref = _resolve_ref
@@ -784,8 +796,8 @@ def test_dataflow_scalar_helpers_compare_arith_and_labels() -> None:
 
 def test_variables_contracts_cover_guard_branches(monkeypatch: pytest.MonkeyPatch) -> None:
     parameter = Variable(name="Required", datatype=ScalarDatatype.INTEGER)
-    mapping: Any = _ns(target={"var_name": "Required"})
-    mod: Any = _ns(moduleparameters=[parameter], parametermappings=[mapping])
+    mapping = _ns(target={"var_name": "Required"})
+    mod = _ns(moduleparameters=[parameter], parametermappings=[mapping])
     calls: list[str] = []
 
     def _record_checked(*_args: object, **_kwargs: object) -> None:
@@ -794,30 +806,34 @@ def test_variables_contracts_cover_guard_branches(monkeypatch: pytest.MonkeyPatc
     def _raise_unexpected_issue(_issue: object) -> None:
         raise AssertionError("unexpected issue")
 
-    suppressed_single: Any = SimpleNamespace(
+    suppressed_single = _ns(
         _suppress_param_mapping_validation_depth=1,
         check_param_mapping=_record_checked,
     )
-    variables_contracts_impl._check_param_mappings_for_single(suppressed_single, mod, {}, {}, cast(Any, None), ["Root"])
+    variables_contracts_impl._check_param_mappings_for_single(
+        suppressed_single, mod, {}, {}, _unused_parent_context(), ["Root"]
+    )
     assert calls == []
 
-    unrelated_kinds_single: Any = SimpleNamespace(
+    unrelated_kinds_single = _ns(
         _selected_issue_kinds={IssueKind.IMPLICIT_LATCH},
         check_param_mapping=_record_checked,
     )
     variables_contracts_impl._check_param_mappings_for_single(
-        unrelated_kinds_single, mod, {}, {}, cast(Any, None), ["Root"]
+        unrelated_kinds_single, mod, {}, {}, _unused_parent_context(), ["Root"]
     )
     assert calls == []
 
-    active_single: Any = SimpleNamespace(
+    active_single = _ns(
         _selected_issue_kinds={IssueKind.STRING_MAPPING_MISMATCH},
         check_param_mapping=_record_checked,
     )
-    variables_contracts_impl._check_param_mappings_for_single(active_single, mod, {}, {}, cast(Any, None), ["Root"])
+    variables_contracts_impl._check_param_mappings_for_single(
+        active_single, mod, {}, {}, _unused_parent_context(), ["Root"]
+    )
     assert calls == ["checked"]
 
-    inst: Any = _ns(moduletype_name="Missing", parametermappings=[mapping])
+    inst = _ns(moduletype_name="Missing", parametermappings=[mapping])
 
     def _raise_should_not_resolve(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("should not resolve")
@@ -825,7 +841,7 @@ def test_variables_contracts_cover_guard_branches(monkeypatch: pytest.MonkeyPatc
     def _raise_missing_typedef(*_args: object, **_kwargs: object) -> object:
         raise ValueError("missing")
 
-    def _resolve_typedef(*_args: object, **_kwargs: object) -> Any:
+    def _resolve_typedef(*_args: object, **_kwargs: object) -> object:
         return _ns(moduleparameters=[parameter])
 
     monkeypatch.setattr(
@@ -833,7 +849,7 @@ def test_variables_contracts_cover_guard_branches(monkeypatch: pytest.MonkeyPatc
         "resolve_moduletype_def_strict",
         _raise_should_not_resolve,
     )
-    suppressed_inst: Any = SimpleNamespace(
+    suppressed_inst = _ns(
         _suppress_param_mapping_validation_depth=1,
         bp=_ns(),
         unavailable_libraries=set(),
@@ -841,10 +857,10 @@ def test_variables_contracts_cover_guard_branches(monkeypatch: pytest.MonkeyPatc
         check_param_mapping=_record_checked,
     )
     variables_contracts_impl._check_param_mappings_for_type_instance(
-        suppressed_inst, inst, {}, cast(Any, None), ["Root"]
+        suppressed_inst, inst, {}, _unused_parent_context(), ["Root"]
     )
 
-    unrelated_kinds_inst: Any = SimpleNamespace(
+    unrelated_kinds_inst = _ns(
         _selected_issue_kinds={IssueKind.IMPLICIT_LATCH},
         bp=_ns(),
         unavailable_libraries=set(),
@@ -852,7 +868,7 @@ def test_variables_contracts_cover_guard_branches(monkeypatch: pytest.MonkeyPatc
         check_param_mapping=_record_checked,
     )
     variables_contracts_impl._check_param_mappings_for_type_instance(
-        unrelated_kinds_inst, inst, {}, cast(Any, None), ["Root"]
+        unrelated_kinds_inst, inst, {}, _unused_parent_context(), ["Root"]
     )
 
     monkeypatch.setattr(
@@ -860,7 +876,7 @@ def test_variables_contracts_cover_guard_branches(monkeypatch: pytest.MonkeyPatc
         "resolve_moduletype_def_strict",
         _raise_missing_typedef,
     )
-    missing_typedef_inst: Any = SimpleNamespace(
+    missing_typedef_inst = _ns(
         _selected_issue_kinds={IssueKind.STRING_MAPPING_MISMATCH},
         bp=_ns(),
         unavailable_libraries=set(),
@@ -869,7 +885,7 @@ def test_variables_contracts_cover_guard_branches(monkeypatch: pytest.MonkeyPatc
     )
     calls.clear()
     variables_contracts_impl._check_param_mappings_for_type_instance(
-        missing_typedef_inst, inst, {}, cast(Any, None), ["Root"]
+        missing_typedef_inst, inst, {}, _unused_parent_context(), ["Root"]
     )
     assert calls == []
 
@@ -878,7 +894,7 @@ def test_variables_contracts_cover_guard_branches(monkeypatch: pytest.MonkeyPatc
         "resolve_moduletype_def_strict",
         _resolve_typedef,
     )
-    resolved_inst: Any = SimpleNamespace(
+    resolved_inst = _ns(
         _selected_issue_kinds={IssueKind.STRING_MAPPING_MISMATCH},
         bp=_ns(),
         unavailable_libraries=set(),
@@ -886,7 +902,9 @@ def test_variables_contracts_cover_guard_branches(monkeypatch: pytest.MonkeyPatc
         check_param_mapping=_record_checked,
     )
     calls.clear()
-    variables_contracts_impl._check_param_mappings_for_type_instance(resolved_inst, inst, {}, cast(Any, None), ["Root"])
+    variables_contracts_impl._check_param_mappings_for_type_instance(
+        resolved_inst, inst, {}, _unused_parent_context(), ["Root"]
+    )
     assert calls == ["checked"]
 
 
@@ -899,17 +917,17 @@ def test_variables_contracts_cover_remaining_loop_and_guard_branches() -> None:
     def _append_guard_checked(*_args: object, **_kwargs: object) -> None:
         guard_calls.append("checked")
 
-    single_helper: Any = SimpleNamespace(
+    single_helper = _ns(
         _selected_issue_kinds={IssueKind.IMPLICIT_LATCH},
         check_param_mapping=_append_guard_checked,
     )
-    single_mod: Any = _ns(moduleparameters=[mapped_parameter, idle_parameter], parametermappings=[mapping])
+    single_mod = _ns(moduleparameters=[mapped_parameter, idle_parameter], parametermappings=[mapping])
     variables_contracts_impl._check_param_mappings_for_single(
         single_helper,
         single_mod,
         {},
         {},
-        cast(Any, None),
+        _unused_parent_context(),
         ["Root"],
     )
     assert guard_calls == []
@@ -923,7 +941,7 @@ def test_variables_contracts_cover_remaining_loop_and_guard_branches() -> None:
         single_mod,
         {},
         {},
-        cast(Any, None),
+        _unused_parent_context(),
         ["Root"],
     )
     assert guard_calls == ["checked"]
@@ -942,7 +960,7 @@ def test_variables_contracts_cover_remaining_loop_and_guard_branches() -> None:
     def _append_param_check_issue(pm: Any, issue: object | None) -> None:
         param_check_calls.append((pm.source["var_name"], issue))
 
-    check_helper: Any = SimpleNamespace(
+    check_helper = _ns(
         _selected_issue_kinds={IssueKind.STRING_MAPPING_MISMATCH},
         lookup_env_var_from_varname_dict=_lookup_env_var,
         root_env={},
@@ -956,7 +974,7 @@ def test_variables_contracts_cover_remaining_loop_and_guard_branches() -> None:
         _ns(is_source_global=False, source={"var_name": "Unknown"}, source_literal=None),
         None,
         {},
-        cast(Any, None),
+        None,
         ["Root"],
     )
     variables_contracts_impl._check_param_mapping(
@@ -964,7 +982,7 @@ def test_variables_contracts_cover_remaining_loop_and_guard_branches() -> None:
         _ns(is_source_global=False, source={"var_name": "Unknown"}, source_literal=None),
         Variable(name="Target", datatype=ScalarDatatype.INTEGER),
         {},
-        cast(Any, None),
+        None,
         ["Root"],
     )
     assert param_check_calls == []

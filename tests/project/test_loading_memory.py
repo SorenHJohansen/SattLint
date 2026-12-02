@@ -1,18 +1,17 @@
-# pyright: reportPrivateUsage=false
 """The load loop samples memory instead of releasing it at every target."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import cast
 
 import pytest
 
+from sattlint.config import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
 from sattlint.core import memory as memory_module
 from sattlint.models.project_graph import ProjectGraph
-from sattlint.parser_api import BasePicture
+from sattlint.parser_api import BasePicture, ModuleHeader
 from sattlint.project import loading as loading_module
 from sattlint.project.support import require_analyzed_targets
 
@@ -20,17 +19,22 @@ from sattlint.project.support import require_analyzed_targets
 def _config(root: Path, targets: tuple[str, ...]) -> ConfigDict:
     (root / "programs").mkdir(parents=True, exist_ok=True)
     (root / "libs").mkdir(exist_ok=True)
-    return cast(
-        ConfigDict,
-        {
-            "program_dir": str(root / "programs"),
-            "ABB_lib_dir": str(root / "libs"),
-            "icf_dir": "",
-            "other_lib_dirs": [],
-            "mode": "draft",
-            "debug": False,
-            "analyzed_programs_and_libraries": list(targets),
-        },
+    cfg = ConfigDict(**DEFAULT_CONFIG)
+    cfg["program_dir"] = str(root / "programs")
+    cfg["ABB_lib_dir"] = str(root / "libs")
+    cfg["icf_dir"] = ""
+    cfg["other_lib_dirs"] = []
+    cfg["mode"] = "draft"
+    cfg["debug"] = False
+    cfg["analyzed_programs_and_libraries"] = list(targets)
+    return cfg
+
+
+def _picture() -> BasePicture:
+    return BasePicture(
+        header=ModuleHeader(name="TargetA", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
+        modulecode=None,
+        moduledef=None,
     )
 
 
@@ -42,7 +46,7 @@ def _fake_load(
     collect_stage_timings: bool,
 ) -> tuple[BasePicture, ProjectGraph]:
     del target_name, refresh_ast, collect_stage_timings
-    return cast(BasePicture, object()), cast(ProjectGraph, object())
+    return _picture(), ProjectGraph()
 
 
 def _iter(cfg: ConfigDict) -> list[str]:

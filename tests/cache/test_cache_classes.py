@@ -9,7 +9,7 @@ import inspect
 import os
 import time
 from pathlib import Path
-from typing import cast
+from typing import TypeIs, cast
 
 import pytest
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader
@@ -19,6 +19,10 @@ from sattlint.cache.classes import AnalysisReportCache, ASTCache
 from sattlint.models import _variable_issues as variable_issues_module
 from sattlint.models.cache_provenance import CacheProvenance
 from sattlint.models.project_graph import ProjectGraph
+
+
+def _stored_payload(value: object) -> TypeIs[dict[str, object]]:
+    return isinstance(value, dict)
 
 
 def test_analyzer_version_bump_only_invalidates_that_analyzer(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -113,8 +117,10 @@ def test_a_real_cached_graph_round_trips_through_the_restricted_unpickler(tmp_pa
 
     cache.save("key", project=({"Demo": picture}, graph), files=[source])
 
-    payload = cast("dict[str, object] | None", cache.load_validated("key"))
-    assert payload is not None
+    payload = cache.load_validated("key")
+    assert _stored_payload(payload)
+    # A pickled payload is shaped at runtime only, so the composite entry keeps
+    # one explicit cast and the asserts below prove each part.
     restored_project = cast("tuple[dict[str, BasePicture], ProjectGraph]", payload["project"])
     restored_asts, restored_graph = restored_project
     assert isinstance(restored_asts["Demo"], BasePicture)
@@ -133,10 +139,10 @@ def test_ast_cache_save_load_and_validate(tmp_path: Path) -> None:
     assert cache.has_manifest("key") is True
     assert cache.has_cache_artifact("key") is True
     assert cache.manifest_paths("key") == {source}
-    payload = cast("dict[str, object] | None", cache.load("key"))
-    assert payload is not None and payload.get("project") == {"proj": True}
-    validated = cast("dict[str, object] | None", cache.load_validated("key"))
-    assert validated is not None and validated.get("version") == cache_module.CACHE_VERSION
+    payload = cache.load("key")
+    assert _stored_payload(payload) and payload.get("project") == {"proj": True}
+    validated = cache.load_validated("key")
+    assert _stored_payload(validated) and validated.get("version") == cache_module.CACHE_VERSION
     assert cache.load_manifest("nope") is None
     assert cache.has_manifest("nope") is False
     assert cache.manifest_paths("nope") == frozenset()
@@ -193,8 +199,8 @@ def test_analysis_report_cache_roundtrip(tmp_path: Path) -> None:
     source.write_text("x := 1;")
     cache = AnalysisReportCache(tmp_path / "caches")
     assert cache.save("key", report={"report": True}, files=[source]) is True
-    payload = cast("dict[str, object] | None", cache.load("key"))
-    assert payload is not None and payload.get("report") == {"report": True}
+    payload = cache.load("key")
+    assert _stored_payload(payload) and payload.get("report") == {"report": True}
     assert cache.validate(payload) is True
     assert cache.validate(payload, fast=True) is True
     assert cache.validate({"version": "wrong"}) is False

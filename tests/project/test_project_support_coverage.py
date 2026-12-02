@@ -221,6 +221,11 @@ def test_load_parser_project_loads_several_targets_in_one_pass(tmp_path: Path) -
     assert project.dependencies_of("Main") == ("Dep",)
 
 
+def _empty_config() -> ConfigDict:
+    """A deliberately empty configuration table."""
+    return cast(ConfigDict, {})
+
+
 def test_graphics_status_updates_reach_the_binding_sink(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[str] = []
     binding = ParserProjectBinding(
@@ -231,8 +236,12 @@ def test_graphics_status_updates_reach_the_binding_sink(monkeypatch: pytest.Monk
         status_update_fn=seen.append,
     )
 
-    def fake_attach(_code: object, **kwargs: object) -> None:
-        status_callback = cast("Callable[[str], None]", kwargs["status_callback"])
+    def fake_attach(
+        _code: object,
+        *,
+        status_callback: Callable[[str], None],
+        **_kwargs: object,
+    ) -> None:
         status_callback("companion ready")
 
     monkeypatch.setattr(parser_adapter_module, "attach_graphics_companion", fake_attach)
@@ -260,7 +269,7 @@ def test_an_unreadable_candidate_sidecar_is_skipped_with_a_warning(tmp_path: Pat
         raise OSError("permission denied")
 
     loading_support_module._include_reverse_library_consumers(
-        cast(ConfigDict, {}),
+        _empty_config(),
         selected_target="Selected",
         root_bp=parse_source_text(_SMALL_PROGRAM),
         graph=graph,
@@ -301,7 +310,7 @@ def test_reverse_consumers_are_visited_once_in_breadth_first_order(
 
     visits: list[tuple[str, Path | None]] = []
     loading_support_module._include_reverse_library_consumers(
-        cast(ConfigDict, {}),
+        _empty_config(),
         selected_target="Selected",
         root_bp=parse_source_text(_SMALL_PROGRAM),
         graph=graph,

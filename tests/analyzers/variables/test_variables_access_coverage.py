@@ -9,7 +9,8 @@ from sattline_parser.ast import VarRef
 from sattline_parser.models.ast_model import DataType, ScalarDatatype, Variable
 
 from sattlint.analyzers.variables import _variables_access as access_module
-from sattlint.resolution import AccessKind
+from sattlint.models.usage import VariableUsage
+from sattlint.resolution import AccessKind, AmbiguousRecordError
 from sattlint.resolution.type_graph import TypeGraph
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_access_contract_support import make_strict_access_helper
@@ -47,7 +48,7 @@ def _ambiguous_helper(*, fail_loudly: bool, unavailable_libraries: set[str]) -> 
         fail_loudly=fail_loudly,
         unavailable_libraries=unavailable_libraries,
     )
-    warned: list[Any] = []
+    warned: list[AmbiguousRecordError] = []
     helper._warn_ambiguous_record = warned.append
     helper.ambiguous_warnings = warned
     return helper
@@ -154,7 +155,7 @@ def test_secure_candidate_access_omits_empty_step_and_transition_names() -> None
         transition_reads.append((variable.name, site))
 
     facts = SimpleNamespace(record_write=_record_write, record_transition_read=_record_transition_read)
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         _secure_candidate_facts=facts,
         _secure_in_step=True,
         _secure_step_name="",
@@ -201,15 +202,15 @@ def test_effective_output_keys_ignore_ui_reads_without_a_local_effect_key() -> N
     def _is_from_root_origin(*_args: object) -> bool:
         return True
 
-    def _get_usage(_variable: Variable) -> Any:
-        return _ns(ui_read=True)
+    def _get_usage(_variable: Variable) -> VariableUsage:
+        return VariableUsage(ui_read=True)
 
-    tracker: Any = _ns(
+    tracker = _ns(
         collect_effect_sink_keys=_collect_effect_sink_keys,
         compute_effective_output_keys=_compute_effective_output_keys,
         resolve_local_effect_key=_resolve_local_effect_key,
     )
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         bp=_ns(name="bp"),
         analyzed_target_is_library=False,
         is_from_root_origin=_is_from_root_origin,
@@ -223,7 +224,7 @@ def test_effective_output_keys_ignore_ui_reads_without_a_local_effect_key() -> N
 
 def test_access_mixin_forwards_the_remaining_helpers() -> None:
     variable = Variable(name="Demo", datatype=ScalarDatatype.INTEGER)
-    context: Any = _ns(env={}, param_mappings={}, module_path=["Root"])
+    context = _ns(env={}, param_mappings={}, module_path=["Root"])
     flows: list[tuple[object, object]] = []
 
     def _effect_key_for_variable(_variable: object, _path: list[str]) -> tuple[str, str]:
@@ -266,7 +267,7 @@ def test_access_mixin_forwards_the_remaining_helpers() -> None:
     def _is_from_root_origin(*_args: object) -> bool:
         return True
 
-    tracker: Any = _ns(
+    tracker = _ns(
         effect_key_for_variable=_effect_key_for_variable,
         resolve_effect_key=_resolve_effect_key,
         mapping_source_effect_key=_mapping_source_effect_key,
@@ -277,7 +278,7 @@ def test_access_mixin_forwards_the_remaining_helpers() -> None:
         collect_expression_effect_sources=_collect_expression_effect_sources,
         collect_effect_sink_keys=_collect_effect_sink_keys,
     )
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         bp=_ns(name="bp"),
         analyzed_target_is_library=False,
         is_from_root_origin=_is_from_root_origin,

@@ -13,7 +13,6 @@ import os
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import cast
 
 import pytest
 
@@ -66,8 +65,8 @@ def test_a_prune_failure_after_a_successful_save_does_not_fail_the_save(
 
     cache.save("key", project={"generation": 1}, files=[source])
 
-    payload = cast("dict[str, object] | None", cache.load_validated("key"))
-    assert payload is not None and payload["project"] == {"generation": 1}
+    payload = cache.load_validated("key")
+    assert isinstance(payload, dict) and payload["project"] == {"generation": 1}
 
 
 def test_startup_prune_removes_a_payload_and_its_invalid_manifest(tmp_path: Path) -> None:

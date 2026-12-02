@@ -10,7 +10,6 @@ from typing import Any
 
 import pytest
 
-from sattlint import ui as app_textual
 from sattlint.core.progress import AnalysisProgressEvent, ProgressPhase
 from sattlint.project.io import init_project
 from sattlint.ui import _app_textual_setup as app_textual_setup_module
@@ -103,9 +102,6 @@ def test_textual_analyze_run_uses_the_open_project_path_not_the_user_config(tmp_
 def test_textual_analyze_run_selected_surfaces_variable_issue_output_from_real_app(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     seen_keys: list[list[str] | None] = []
 
     def _fake_checks(app_instance: Any, selected_keys: list[str] | None) -> None:
@@ -168,9 +164,6 @@ def test_textual_analyze_run_selected_surfaces_variable_issue_output_from_real_a
 
 
 def test_textual_analyze_running_state_calls_out_output_location() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             get_enabled_analyzers_fn=lambda: [
@@ -219,9 +212,6 @@ def test_textual_analyze_running_state_calls_out_output_location() -> None:
 
 
 def test_textual_analyze_running_state_uses_calm_output_title_spinner(monkeypatch: pytest.MonkeyPatch) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     captured: dict[str, object] = {}
     timer_calls = {"resume": 0, "pause": 0}
     timer = SimpleNamespace(
@@ -261,9 +251,6 @@ def test_textual_analyze_running_state_uses_calm_output_title_spinner(monkeypatc
 
 
 def test_textual_analyze_output_title_spinner_advances_one_frame_per_tick() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     frames = app_textual_setup_module._OUTPUT_TITLE_SPINNER_FRAMES
 
     async def _run() -> None:
@@ -299,9 +286,6 @@ def test_textual_analyze_output_title_spinner_advances_one_frame_per_tick() -> N
 
 
 def test_textual_analyze_buttons_unlock_after_finish_action() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             cfg={"analyzed_programs_and_libraries": ["DemoTarget.s"]},
@@ -352,9 +336,6 @@ def test_textual_analyze_buttons_unlock_after_finish_action() -> None:
 
 
 def test_textual_analyze_view_exposes_cancel_for_a_cancellable_run() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["DemoTarget.s"]})
 
@@ -707,9 +688,6 @@ def test_textual_execute_analyzers_reports_every_run_problem(
 
 
 def test_textual_clear_selected_analyzers_without_a_selection_only_clears_the_output() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 

@@ -12,7 +12,6 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
-from typing import cast
 
 import pytest
 
@@ -36,8 +35,8 @@ def test_a_save_without_the_guard_keeps_its_current_behavior(tmp_path: Path) -> 
     cache.save("key", project={"generation": 1}, files=[source])
 
     assert cache.has_cache_artifact("key") is True
-    payload = cast("dict[str, object] | None", cache.load_validated("key"))
-    assert payload is not None and payload["project"] == {"generation": 1}
+    payload = cache.load_validated("key")
+    assert isinstance(payload, dict) and payload["project"] == {"generation": 1}
 
 
 def test_the_guard_writes_an_entry_when_no_manifest_file_moved(tmp_path: Path) -> None:

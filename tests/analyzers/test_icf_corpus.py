@@ -23,11 +23,11 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
-from typing import cast
 
 import sattlint.analyzers.icf.analyzer as analyzer_module
 from sattlint.analyzers.framework import SimpleReport
 from sattlint.analyzers.icf.analyzer import analyze_icf_configuration
+from sattlint.config.io import _merged_effective_config
 from sattlint.config.types import ConfigDict
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.parser_api import BasePicture
@@ -49,8 +49,7 @@ def _config_for(
     targets: list[str],
     include_library_root: bool = True,
 ) -> ConfigDict:
-    return cast(
-        ConfigDict,
+    return _merged_effective_config(
         {
             "program_dir": str(fixture_dir / "programs"),
             "other_lib_dirs": [str(fixture_dir / "libraries")] if include_library_root else [],
@@ -59,7 +58,7 @@ def _config_for(
             "debug": False,
             "analyzed_programs_and_libraries": targets,
             "icf_dir": str(fixture_dir / "channels"),
-        },
+        }
     )
 
 

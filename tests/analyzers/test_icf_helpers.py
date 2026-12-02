@@ -565,13 +565,13 @@ def test_icf_helper_additional_path_and_field_validation_branches(monkeypatch: p
     type_graph = icf_module.TypeGraph.from_basepicture(bp)
     record_var = Variable(name="Rec", datatype="NestedRecord")
     simple_var = Variable(name="Count", datatype=ScalarDatatype.INTEGER)
-    unknown_var = SimpleNamespace(name="Mystery", datatype=None)
+    unknown_var = cast(Variable, SimpleNamespace(name="Mystery", datatype=None))
 
     assert icf_module._validate_field_path(type_graph, simple_var, ["Field"]) == (
         False,
         "datatype integer has no field 'Field'",
     )
-    assert icf_module._validate_field_path(type_graph, cast(Variable, unknown_var), ["Field"]) == (
+    assert icf_module._validate_field_path(type_graph, unknown_var, ["Field"]) == (
         False,
         "field 'Field' not found in datatype None",
     )
@@ -580,7 +580,7 @@ def test_icf_helper_additional_path_and_field_validation_branches(monkeypatch: p
     assert final_record_detail == "non-simple datatype LeafRecord referenced without field path"
 
     assert icf_datatype_module.resolve_leaf_datatype(type_graph, simple_var, ["Field"]) is None
-    assert icf_datatype_module.resolve_leaf_datatype(type_graph, cast(Variable, unknown_var), ["Field"]) is None
+    assert icf_datatype_module.resolve_leaf_datatype(type_graph, unknown_var, ["Field"]) is None
     assert icf_datatype_module.resolve_leaf_datatype(type_graph, record_var, ["Missing"]) is None
     assert icf_datatype_module.resolve_record_datatype(type_graph, simple_var.datatype, ["Field"]) is None
     assert icf_datatype_module.resolve_record_datatype(type_graph, unknown_var.datatype, ["Field"]) is None

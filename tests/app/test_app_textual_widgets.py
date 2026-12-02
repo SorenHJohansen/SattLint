@@ -12,11 +12,14 @@ from types import SimpleNamespace
 from typing import Any, ClassVar, cast
 
 import pytest
+from textual.app import App
+from textual.css.query import NoMatches, WrongType
 
 from sattlint import ui as app_textual
 from sattlint.ui import _app_textual_actions as app_textual_actions_module
 from sattlint.ui import _app_textual_shared as app_textual_shared_module
 from sattlint.ui import _app_textual_widgets as app_textual_widgets_module
+from sattlint.ui._app_textual_shared import _CompatStatic
 from tests.helpers.app_textual_support import (
     isolate_app_config_path,
     isolate_textual_projects,
@@ -33,9 +36,6 @@ __all__ = [
 
 
 def test_textual_ast_refresh_modal_renders_only_the_status_tail() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     modal = app_textual_widgets_module._AstRefreshModalScreen(refresh_fn=lambda _emit_status: True)
     modal._status_lines = [f"line {index}" for index in range(modal._RENDERED_STATUS_TAIL + 25)]
 
@@ -47,9 +47,6 @@ def test_textual_ast_refresh_modal_renders_only_the_status_tail() -> None:
 
 
 def test_textual_ast_refresh_modal_keeps_a_large_failure_report_on_screen() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     release_refresh = threading.Event()
     results: list[object] = []
 
@@ -107,9 +104,6 @@ def test_textual_ast_refresh_modal_keeps_a_large_failure_report_on_screen() -> N
 
 
 def test_textual_ast_refresh_modal_ignores_a_result_after_close(monkeypatch: pytest.MonkeyPatch) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     dismissed: list[object] = []
     modal = app_textual_widgets_module._AstRefreshModalScreen(refresh_fn=lambda _emit_status: True)
     monkeypatch.setattr(modal, "query_one", lambda *_args, **_kwargs: SimpleNamespace(update=lambda _text: None))
@@ -125,9 +119,6 @@ def test_textual_ast_refresh_modal_ignores_a_result_after_close(monkeypatch: pyt
 
 
 def test_textual_ast_refresh_modal_records_exception_and_dismisses(monkeypatch: pytest.MonkeyPatch) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     status_updates: list[str] = []
     dismissed: list[object] = []
 
@@ -156,9 +147,6 @@ def test_textual_ast_refresh_modal_records_exception_and_dismisses(monkeypatch: 
 
 
 def test_textual_ast_refresh_modal_propagates_type_errors(monkeypatch: pytest.MonkeyPatch) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     modal = app_textual_widgets_module._AstRefreshModalScreen(
         refresh_fn=lambda _emit_status: (_ for _ in ()).throw(TypeError("bad refresh wiring"))
     )
@@ -181,14 +169,11 @@ def test_textual_ast_refresh_modal_propagates_type_errors(monkeypatch: pytest.Mo
 def test_textual_ast_refresh_modal_skips_ui_callback_without_running_app(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     invoked: list[str] = []
     modal = app_textual_widgets_module._AstRefreshModalScreen(refresh_fn=lambda _emit_status: True)
     # A constructed but unstarted app is what the worker thread sees here:
     # dispatching onto it raises RuntimeError, exactly like a vanished app.
-    modal._parent = app_textual_shared_module._TEXTUAL_APP()
+    modal._parent = App[object]()
 
     with caplog.at_level(logging.DEBUG, logger=app_textual_widgets_module.__name__):
         modal._call_on_ui(invoked.append, "ignored")
@@ -211,9 +196,6 @@ def test_textual_open_help_popup_propagates_type_errors(monkeypatch: pytest.Monk
 
 
 def test_textual_show_error_modal_pushes_error_screen(monkeypatch: pytest.MonkeyPatch) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     app_instance = app_textual.SattLintTextualApp(
         cfg=typed_cfg({}),
         summarize_targets_fn=lambda _cfg: "targets",
@@ -234,9 +216,6 @@ def test_textual_show_error_modal_pushes_error_screen(monkeypatch: pytest.Monkey
 
 
 def test_textual_error_modal_renders_and_dismisses() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -260,16 +239,13 @@ def test_textual_error_modal_renders_and_dismisses() -> None:
             await pilot.press("escape")
             await pilot.pause()
 
-            with pytest.raises(app_textual_shared_module._TEXTUAL_QUERY_ERRORS):
+            with pytest.raises((NoMatches, WrongType)):
                 query_any_screen(app_instance, "#error-dialog")
 
     asyncio.run(_run())
 
 
 def test_textual_report_error_writes_output_and_shows_modal(monkeypatch: pytest.MonkeyPatch) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     app_instance = make_textual_app()
     written: list[str] = []
     pushed: list[tuple[Any, Any]] = []
@@ -287,9 +263,6 @@ def test_textual_report_error_writes_output_and_shows_modal(monkeypatch: pytest.
 
 
 def test_textual_save_settings_failure_shows_error_modal(monkeypatch: pytest.MonkeyPatch) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     app_instance = make_textual_app()
     app_instance._active_view = "settings"
     messages: list[str] = []
@@ -308,9 +281,6 @@ def test_textual_save_settings_failure_shows_error_modal(monkeypatch: pytest.Mon
 
 
 def test_textual_new_project_failure_shows_error_modal(monkeypatch: pytest.MonkeyPatch) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     app_instance = make_textual_app(project=False)
     captured: dict[str, object] = {}
     messages: list[str] = []
@@ -385,9 +355,6 @@ def test_textual_failed_ui_task_reports_instead_of_dropping(monkeypatch: pytest.
 
 
 def test_textual_dialog_close_restores_the_previous_focus() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             get_enabled_analyzers_fn=lambda: [
@@ -436,9 +403,6 @@ def test_require_widget_rejects_an_owner_without_a_query_surface() -> None:
 
 
 def test_textual_interaction_menu_renders_intro_note_and_option_descriptions() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = _menu_request(
@@ -472,9 +436,6 @@ def test_textual_interaction_menu_renders_intro_note_and_option_descriptions() -
 
 
 def test_textual_interaction_menu_typeahead_submits_a_resolved_key() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = _menu_request(_menu_option("1", "Run"), _menu_option("2", "Stop"))
@@ -493,9 +454,6 @@ def test_textual_interaction_menu_typeahead_submits_a_resolved_key() -> None:
 
 
 def test_textual_interaction_menu_typeahead_buffers_and_erases_multi_digit_keys() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = _menu_request(_menu_option("10", "First"), _menu_option("11", "Second"))
@@ -505,7 +463,7 @@ def test_textual_interaction_menu_typeahead_buffers_and_erases_multi_digit_keys(
             await pilot.pause()
             pane = app_instance._interaction_pane
             assert pane is not None
-            ledger = pane.query_one("#interaction-ledger", app_textual_widgets_module._StaticBase)
+            ledger = pane.query_one("#interaction-ledger", _CompatStatic)
 
             await pilot.press("1")
             await pilot.pause()
@@ -534,9 +492,6 @@ def test_textual_interaction_menu_typeahead_buffers_and_erases_multi_digit_keys(
 
 
 def test_textual_interaction_menu_enter_uses_the_buffered_choice() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         # "1" alone is a prefix of "10", so typing it does not resolve yet.
@@ -559,9 +514,6 @@ def test_textual_interaction_menu_enter_uses_the_buffered_choice() -> None:
 
 
 def test_textual_interaction_menu_enter_uses_the_focused_option() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = _menu_request(_menu_option("1", "Run"), _menu_option("2", "Stop"))
@@ -584,9 +536,6 @@ def test_textual_interaction_menu_enter_uses_the_focused_option() -> None:
 
 
 def test_textual_interaction_menu_enter_without_focus_keeps_the_request_open() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = _menu_request(_menu_option("1", "Run"))
@@ -615,9 +564,6 @@ def test_textual_interaction_menu_enter_without_focus_keeps_the_request_open() -
 
 
 def test_textual_interaction_focus_helpers_track_the_focused_control() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = _menu_request(_menu_option("1", "Run"), _menu_option("2", "Stop"))
@@ -649,9 +595,6 @@ def test_textual_interaction_focus_helpers_track_the_focused_control() -> None:
 
 
 def test_textual_interaction_focused_menu_choice_reports_only_option_buttons() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = app_textual_shared_module.InteractionRequest(
@@ -684,9 +627,6 @@ def test_textual_interaction_focused_menu_choice_reports_only_option_buttons() -
 
 
 def test_textual_interaction_menu_option_button_submits_its_key() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = _menu_request(_menu_option("1", "Run"), _menu_option("2", "Stop"))
@@ -704,9 +644,6 @@ def test_textual_interaction_menu_option_button_submits_its_key() -> None:
 
 
 def test_textual_interaction_prompt_submits_typed_text() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = app_textual_shared_module.InteractionRequest(kind="prompt", message="Name?", default="")
@@ -726,9 +663,6 @@ def test_textual_interaction_prompt_submits_typed_text() -> None:
 
 
 def test_textual_interaction_prompt_cancel_button_returns_the_default() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = app_textual_shared_module.InteractionRequest(kind="prompt", message="Name?", default="keep")
@@ -756,9 +690,6 @@ def test_textual_interaction_prompt_cancel_button_returns_the_default() -> None:
     ],
 )
 def test_textual_interaction_confirm_answers_from_the_keyboard(pressed: str, expected: bool) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = app_textual_shared_module.InteractionRequest(kind="confirm", message="Continue?")
@@ -780,9 +711,6 @@ def test_textual_interaction_confirm_answers_from_the_keyboard(pressed: str, exp
     [("#yes", True), ("#no", False)],
 )
 def test_textual_interaction_confirm_buttons_answer(button_id: str, expected: bool) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = app_textual_shared_module.InteractionRequest(kind="confirm", message="Continue?")
@@ -801,9 +729,6 @@ def test_textual_interaction_confirm_buttons_answer(button_id: str, expected: bo
 
 @pytest.mark.parametrize(("key", "cancelled"), [("enter", False), ("escape", True)])
 def test_textual_interaction_notice_continues_and_cancels(key: str, cancelled: bool) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = app_textual_shared_module.InteractionRequest(kind="notice", message="Something happened.")
@@ -823,9 +748,6 @@ def test_textual_interaction_notice_continues_and_cancels(key: str, cancelled: b
 
 
 def test_textual_interaction_menu_escape_without_back_option_cancels() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = _menu_request(_menu_option("1", "Run"), _menu_option("2", "Stop"))
@@ -844,9 +766,6 @@ def test_textual_interaction_menu_escape_without_back_option_cancels() -> None:
 
 
 def test_textual_interaction_erase_choice_respects_non_menu_requests() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = app_textual_shared_module.InteractionRequest(kind="prompt", message="Name?", default="")
@@ -872,9 +791,6 @@ def test_textual_interaction_erase_choice_respects_non_menu_requests() -> None:
 
 
 def test_textual_help_screen_ignores_other_button_ids() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     results: list[object] = []
     screen = app_textual_widgets_module._HelpScreen(help_text="Guide")
     screen.dismiss = lambda result: results.append(result)  # type: ignore[method-assign]
@@ -887,9 +803,6 @@ def test_textual_help_screen_ignores_other_button_ids() -> None:
 
 
 def test_textual_error_screen_ignores_other_button_ids() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     results: list[object] = []
     screen = app_textual_widgets_module._ErrorScreen(title="Broken", message="Details")
     screen.dismiss = lambda result: results.append(result)  # type: ignore[method-assign]
@@ -902,9 +815,6 @@ def test_textual_error_screen_ignores_other_button_ids() -> None:
 
 
 def test_textual_interaction_submit_action_uses_the_buffered_menu_choice() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = _menu_request(_menu_option("1", "Run"), _menu_option("10", "Run all"))
@@ -925,9 +835,6 @@ def test_textual_interaction_submit_action_uses_the_buffered_menu_choice() -> No
 
 
 def test_textual_interaction_submit_action_uses_the_focused_menu_choice() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = _menu_request(_menu_option("1", "Run"), _menu_option("2", "Stop"))
@@ -953,9 +860,6 @@ def test_textual_interaction_submit_action_uses_the_focused_menu_choice() -> Non
     [("yes", True), ("no", False)],
 )
 def test_textual_interaction_submit_action_reads_the_focused_confirm_button(focused_id: str, expected: bool) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = app_textual_shared_module.InteractionRequest(kind="confirm", message="Continue?")
@@ -977,9 +881,6 @@ def test_textual_interaction_submit_action_reads_the_focused_confirm_button(focu
 
 
 def test_textual_interaction_submit_action_reads_the_prompt_input() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = app_textual_shared_module.InteractionRequest(kind="prompt", message="Name?", default="")
@@ -1000,9 +901,6 @@ def test_textual_interaction_submit_action_reads_the_prompt_input() -> None:
 
 
 def test_textual_interaction_submit_action_continues_a_notice() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = app_textual_shared_module.InteractionRequest(kind="notice", message="Something happened.")
@@ -1023,9 +921,6 @@ def test_textual_interaction_submit_action_continues_a_notice() -> None:
 
 
 def test_textual_interaction_confirm_escape_cancels_with_false() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = app_textual_shared_module.InteractionRequest(kind="confirm", message="Continue?")
@@ -1044,9 +939,6 @@ def test_textual_interaction_confirm_escape_cancels_with_false() -> None:
 
 
 def test_textual_interaction_prompt_submit_button_returns_the_typed_text() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = app_textual_shared_module.InteractionRequest(kind="prompt", message="Name?", default="")
@@ -1065,9 +957,6 @@ def test_textual_interaction_prompt_submit_button_returns_the_typed_text() -> No
 
 
 def test_textual_interaction_input_submission_ignores_non_prompt_requests() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = _menu_request(_menu_option("1", "Run"))
@@ -1091,9 +980,6 @@ def test_textual_interaction_input_submission_ignores_non_prompt_requests() -> N
 
 
 def test_textual_help_screen_close_button_and_escape_dismiss_it() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -1105,12 +991,7 @@ def test_textual_help_screen_close_button_and_escape_dismiss_it() -> None:
             )
             await pilot.pause()
             assert (
-                str(
-                    app_instance.screen.query_one(
-                        "#help-dialog-body-text", app_textual_widgets_module._StaticBase
-                    ).renderable
-                )
-                == "Guide body"
+                str(app_instance.screen.query_one("#help-dialog-body-text", _CompatStatic).renderable) == "Guide body"
             )
 
             await pilot.click("#help-dialog-close")
@@ -1131,9 +1012,6 @@ def test_textual_help_screen_close_button_and_escape_dismiss_it() -> None:
 
 
 def test_textual_error_screen_close_button_dismisses_it() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -1154,9 +1032,6 @@ def test_textual_error_screen_close_button_dismisses_it() -> None:
 
 
 def test_textual_filtered_directory_tree_applies_suffix_filters(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     folder = tmp_path / "folder"
     folder.mkdir()
     keep = tmp_path / "keep.s"
@@ -1165,7 +1040,7 @@ def test_textual_filtered_directory_tree_applies_suffix_filters(tmp_path: Path) 
     drop.write_text("", encoding="utf-8")
     paths = [folder, keep, drop]
 
-    class _TreeHost(app_textual_shared_module._TEXTUAL_APP):
+    class _TreeHost(App[object]):
         def compose(self) -> Any:
             yield app_textual_widgets_module._FilteredDirectoryTree(str(tmp_path), id="no-filter")
             yield app_textual_widgets_module._FilteredDirectoryTree(str(tmp_path), file_suffix=".S", id="single")
@@ -1176,17 +1051,30 @@ def test_textual_filtered_directory_tree_applies_suffix_filters(tmp_path: Path) 
     async def _run() -> None:
         async with _TreeHost().run_test() as pilot:
             await pilot.pause()
-            assert list(pilot.app.query_one("#no-filter").filter_paths(paths)) == paths
-            assert list(pilot.app.query_one("#single").filter_paths(paths)) == [folder, keep]
-            assert list(pilot.app.query_one("#multiple").filter_paths(paths)) == paths
+            assert (
+                list(
+                    pilot.app.query_one("#no-filter", app_textual_widgets_module._FilteredDirectoryTree).filter_paths(
+                        paths
+                    )
+                )
+                == paths
+            )
+            assert list(
+                pilot.app.query_one("#single", app_textual_widgets_module._FilteredDirectoryTree).filter_paths(paths)
+            ) == [folder, keep]
+            assert (
+                list(
+                    pilot.app.query_one("#multiple", app_textual_widgets_module._FilteredDirectoryTree).filter_paths(
+                        paths
+                    )
+                )
+                == paths
+            )
 
     asyncio.run(_run())
 
 
 def test_textual_file_browser_multiple_start_paths_render_buttons(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     first = tmp_path / "alpha"
     first.mkdir()
     second = tmp_path / "beta"
@@ -1204,8 +1092,7 @@ def test_textual_file_browser_multiple_start_paths_render_buttons(tmp_path: Path
             await pilot.pause()
 
             assert (
-                str(screen.query_one("#file-browser-title", app_textual_shared_module._TEXTUAL_STATIC).renderable)
-                == "Select Target File or Folder"
+                str(screen.query_one("#file-browser-title", _CompatStatic).renderable) == "Select Target File or Folder"
             )
             assert str(screen.query_one("#file-browser-dir-0", app_textual_widgets_module._ButtonBase).label) == "alpha"
             assert str(screen.query_one("#file-browser-dir-1", app_textual_widgets_module._ButtonBase).label) == "beta"
@@ -1221,9 +1108,6 @@ def test_textual_file_browser_multiple_start_paths_render_buttons(tmp_path: Path
 def test_textual_file_browser_directory_button_switches_the_tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     first = tmp_path / "alpha"
     first.mkdir()
     second = tmp_path / "beta"
@@ -1250,9 +1134,6 @@ def test_textual_file_browser_directory_button_switches_the_tree(
 
 
 def test_textual_file_browser_candidate_list_selects_and_dismisses_a_name(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     demo = (tmp_path / "Demo.s", tmp_path / "Demo.x")
     other = (tmp_path / "Other.s",)
 
@@ -1274,9 +1155,7 @@ def test_textual_file_browser_candidate_list_selects_and_dismisses_a_name(tmp_pa
             list_view = screen.query_one("#file-browser-targets", app_textual_widgets_module._ListViewBase)
             assert list_view.index == 0
             assert screen._candidate_name == "Demo"
-            assert "Highlighted: Demo" in str(
-                screen.query_one("#file-browser-selection", app_textual_shared_module._TEXTUAL_STATIC).renderable
-            )
+            assert "Highlighted: Demo" in str(screen.query_one("#file-browser-selection", _CompatStatic).renderable)
             assert screen.query_one("#file-browser-select", app_textual_widgets_module._ButtonBase).disabled is False
 
             list_view.action_cursor_down()
@@ -1284,9 +1163,7 @@ def test_textual_file_browser_candidate_list_selects_and_dismisses_a_name(tmp_pa
 
             assert list_view.index == 1
             assert screen._candidate_name == "Other"
-            assert "Highlighted: Other" in str(
-                screen.query_one("#file-browser-selection", app_textual_shared_module._TEXTUAL_STATIC).renderable
-            )
+            assert "Highlighted: Other" in str(screen.query_one("#file-browser-selection", _CompatStatic).renderable)
 
             await pilot.click("#file-browser-select")
             await pilot.pause()
@@ -1297,9 +1174,6 @@ def test_textual_file_browser_candidate_list_selects_and_dismisses_a_name(tmp_pa
 
 
 def test_textual_file_browser_candidate_list_browses_the_filesystem(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
         screen = app_textual_widgets_module._FileBrowserScreen(
@@ -1323,9 +1197,6 @@ def test_textual_file_browser_candidate_list_browses_the_filesystem(tmp_path: Pa
 
 
 def test_textual_file_browser_candidate_list_without_a_highlight_does_not_select(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
         screen = app_textual_widgets_module._FileBrowserScreen(
@@ -1340,10 +1211,7 @@ def test_textual_file_browser_candidate_list_without_a_highlight_does_not_select
             await pilot.pause()
 
             screen._set_candidate_selection(None)
-            assert (
-                str(screen.query_one("#file-browser-selection", app_textual_shared_module._TEXTUAL_STATIC).renderable)
-                == "Highlighted: (none)"
-            )
+            assert str(screen.query_one("#file-browser-selection", _CompatStatic).renderable) == "Highlighted: (none)"
             assert screen.query_one("#file-browser-select", app_textual_widgets_module._ButtonBase).disabled is True
             assert screen._candidate_summary(99) == "Highlighted: (none)"
 
@@ -1357,9 +1225,6 @@ def test_textual_file_browser_candidate_list_without_a_highlight_does_not_select
 
 
 def test_textual_file_browser_list_events_ignore_other_lists(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
         screen = app_textual_widgets_module._FileBrowserScreen(
@@ -1389,9 +1254,6 @@ def test_textual_file_browser_list_events_ignore_other_lists(tmp_path: Path) -> 
 
 
 def test_textual_file_browser_tree_mode_ignores_candidate_list_events(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
         screen = app_textual_widgets_module._FileBrowserScreen(start_paths=[tmp_path])
@@ -1415,9 +1277,6 @@ def test_textual_file_browser_tree_mode_ignores_candidate_list_events(tmp_path: 
 
 
 def test_textual_file_browser_plain_file_selection_uses_the_select_label(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     file_path = tmp_path / "Program.s"
     file_path.write_text("", encoding="utf-8")
 
@@ -1448,9 +1307,6 @@ def test_textual_file_browser_plain_file_selection_uses_the_select_label(tmp_pat
 
 
 def test_textual_project_picker_without_projects_disables_open_and_delete(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
         screen = app_textual_widgets_module._ProjectPickerScreen(projects_dir=tmp_path)
@@ -1480,9 +1336,6 @@ def test_textual_project_picker_without_projects_disables_open_and_delete(tmp_pa
 
 
 def test_textual_project_picker_opens_the_highlighted_project(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     for name in ("Alpha", "Beta"):
         (tmp_path / f"{name}.slproj").write_text("{}", encoding="utf-8")
 
@@ -1510,9 +1363,6 @@ def test_textual_project_picker_opens_the_highlighted_project(tmp_path: Path) ->
 
 
 def test_textual_project_picker_delete_and_cancel_report_their_actions(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     (tmp_path / "Alpha.slproj").write_text("{}", encoding="utf-8")
 
     async def _run() -> None:
@@ -1553,9 +1403,6 @@ def test_textual_project_picker_delete_and_cancel_report_their_actions(tmp_path:
 
 
 def test_textual_project_picker_highlight_reset_restores_the_first_row(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     for name in ("Alpha", "Beta"):
         (tmp_path / f"{name}.slproj").write_text("{}", encoding="utf-8")
 
@@ -1580,9 +1427,6 @@ def test_textual_project_picker_highlight_reset_restores_the_first_row(tmp_path:
 
 
 def test_textual_project_picker_highlight_ignores_other_lists(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     (tmp_path / "Alpha.slproj").write_text("{}", encoding="utf-8")
 
     async def _run() -> None:
@@ -1603,9 +1447,6 @@ def test_textual_project_picker_highlight_ignores_other_lists(tmp_path: Path) ->
 
 
 def test_textual_project_picker_browses_from_the_projects_directory(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
         screen = app_textual_widgets_module._ProjectPickerScreen(projects_dir=tmp_path)
@@ -1635,9 +1476,6 @@ def test_textual_project_picker_browses_from_the_projects_directory(tmp_path: Pa
 
 
 def test_textual_project_picker_browse_falls_back_to_the_working_directory(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     missing = tmp_path / "missing"
 
     async def _run() -> None:
@@ -1659,9 +1497,6 @@ def test_textual_project_picker_browse_falls_back_to_the_working_directory(tmp_p
 
 
 def test_textual_ast_refresh_close_button_can_be_used_twice() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     release_refresh = threading.Event()
 
     def _refresh(_emit_status: Callable[..., None]) -> bool:
@@ -1697,9 +1532,6 @@ def test_textual_ast_refresh_close_button_can_be_used_twice() -> None:
 
 
 def test_textual_ast_refresh_status_handles_loading_and_blank_lines(monkeypatch: pytest.MonkeyPatch) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     modal = app_textual_widgets_module._AstRefreshModalScreen(refresh_fn=lambda _emit_status: True)
     updates: dict[str, str] = {}
 
@@ -1723,9 +1555,6 @@ def test_textual_ast_refresh_status_handles_loading_and_blank_lines(monkeypatch:
 
 
 def test_textual_ast_refresh_emit_status_ignores_empty_payloads(monkeypatch: pytest.MonkeyPatch) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     modal = app_textual_widgets_module._AstRefreshModalScreen(refresh_fn=lambda _emit_status: True)
     updates: dict[str, str] = {}
 
@@ -1750,9 +1579,6 @@ def _pressed(button_id: str) -> Any:
 
 
 def test_textual_file_browser_candidate_list_enter_dismisses_the_highlighted_name(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
         screen = app_textual_widgets_module._FileBrowserScreen(
@@ -1780,9 +1606,6 @@ def test_textual_file_browser_candidate_list_enter_dismisses_the_highlighted_nam
 
 
 def test_textual_file_browser_select_button_without_a_candidate_does_nothing(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
         screen = app_textual_widgets_module._FileBrowserScreen(
@@ -1807,9 +1630,6 @@ def test_textual_file_browser_select_button_without_a_candidate_does_nothing(tmp
 
 
 def test_textual_file_browser_ignores_unknown_button_ids(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
         screen = app_textual_widgets_module._FileBrowserScreen(start_paths=[tmp_path])
@@ -1831,9 +1651,6 @@ def test_textual_file_browser_ignores_unknown_button_ids(tmp_path: Path) -> None
 
 
 def test_textual_file_browser_tree_highlight_without_data_keeps_the_selection(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
         screen = app_textual_widgets_module._FileBrowserScreen(start_paths=[tmp_path])
@@ -1852,9 +1669,6 @@ def test_textual_file_browser_tree_highlight_without_data_keeps_the_selection(tm
 
 
 def test_textual_file_browser_candidate_list_can_mount_without_candidates(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
         screen = app_textual_widgets_module._FileBrowserScreen(start_paths=[tmp_path])
@@ -1876,9 +1690,6 @@ def test_textual_file_browser_candidate_list_can_mount_without_candidates(tmp_pa
 
 
 def test_textual_interaction_prompt_ignores_an_unknown_button() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
         request = app_textual_shared_module.InteractionRequest(kind="prompt", message="Name?", default="")
@@ -1902,9 +1713,6 @@ def test_textual_interaction_prompt_ignores_an_unknown_button() -> None:
 def test_textual_project_picker_first_selection_handles_an_empty_list_view(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     screen = app_textual_widgets_module._ProjectPickerScreen(projects_dir=tmp_path)
     first_project = tmp_path / "Alpha.slproj"
     screen._project_paths = [first_project]
@@ -1927,9 +1735,6 @@ def test_textual_project_picker_first_selection_handles_an_empty_list_view(
 
 
 def test_textual_project_picker_ignores_actions_without_a_selection(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
         screen = app_textual_widgets_module._ProjectPickerScreen(projects_dir=tmp_path)
@@ -1953,9 +1758,6 @@ def test_textual_project_picker_ignores_actions_without_a_selection(tmp_path: Pa
 
 
 def test_textual_ast_refresh_ignores_other_button_ids() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     modal = app_textual_widgets_module._AstRefreshModalScreen(refresh_fn=lambda _emit_status: True)
     dismissed: list[object] = []
     modal.dismiss = lambda result: dismissed.append(result)  # type: ignore[method-assign]

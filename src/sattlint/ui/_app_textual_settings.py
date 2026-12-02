@@ -12,6 +12,11 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, overload
 
+from rich.text import Text
+from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches, WrongType
+from textual.widgets import Button
+
 from .. import config as config_module
 from ..change_review.settings import resolve_review_output_dir
 from ..config._narrow import is_str_keyed_dict
@@ -25,13 +30,8 @@ from ._app_textual_setup_display import (
     _setup_value_text,
 )
 from ._app_textual_shared import (
-    _TEXTUAL_BUTTON,
-    _TEXTUAL_DIRECTORY_TREE,
-    _TEXTUAL_HORIZONTAL,
-    _TEXTUAL_QUERY_ERRORS,
-    _TEXTUAL_STATIC,
-    _TEXTUAL_VERTICAL,
     InteractionRequest,
+    _CompatStatic,
 )
 from ._app_textual_widgets import _FileBrowserScreen
 
@@ -123,9 +123,9 @@ def _string_capacity_table(self: _SettingsHost) -> ConfigObjectMap:
 def _refresh_string_capacity_labels(self: _SettingsHost) -> None:
     table = _string_capacity_table(self)
 
-    def _safe_update(widget_id: str, text: object) -> None:
-        with suppress(*_TEXTUAL_QUERY_ERRORS):
-            self.query_one(f"#{widget_id}", _TEXTUAL_STATIC).update(text)
+    def _safe_update(widget_id: str, text: str | Text) -> None:
+        with suppress(NoMatches, WrongType):
+            self.query_one(f"#{widget_id}", _CompatStatic).update(text)
 
     for key in STRING_CAPACITY_KEYS:
         _safe_update(f"{_CAPACITY_LABEL_PREFIX}{key}", str(table.get(key, "")))
@@ -135,25 +135,25 @@ def _ensure_string_capacity_editor(self: _SettingsHost) -> None:
     """Mount the String Capacities card into Configuration Settings once."""
     try:
         self.query_one(f"#{_CAPACITY_GROUP_ID}")
-    except _TEXTUAL_QUERY_ERRORS:
+    except (NoMatches, WrongType):
         pass
     else:
         self._refresh_string_capacity_labels()
         return
     try:
-        settings_col = self.query_one("#setup-settings-col", _TEXTUAL_VERTICAL)
-    except _TEXTUAL_QUERY_ERRORS:
+        settings_col = self.query_one("#setup-settings-col", Vertical)
+    except (NoMatches, WrongType):
         return
 
     table = _string_capacity_table(self)
     rows = [
-        _TEXTUAL_HORIZONTAL(
-            _TEXTUAL_BUTTON(
+        Horizontal(
+            Button(
                 f"Set {key}",
                 id=f"{_CAPACITY_BUTTON_PREFIX}{key}",
                 classes="raised-button setup-row-button",
             ),
-            _TEXTUAL_STATIC(
+            _CompatStatic(
                 str(table.get(key, "")),
                 id=f"{_CAPACITY_LABEL_PREFIX}{key}",
                 classes="setup-row-label",
@@ -163,8 +163,8 @@ def _ensure_string_capacity_editor(self: _SettingsHost) -> None:
         for key in STRING_CAPACITY_KEYS
     ]
     settings_col.mount(
-        _TEXTUAL_VERTICAL(
-            _TEXTUAL_STATIC("String Capacities", classes="settings-card-title"),
+        Vertical(
+            _CompatStatic("String Capacities", classes="settings-card-title"),
             *rows,
             id=_CAPACITY_GROUP_ID,
             classes="settings-group-box",
@@ -223,9 +223,9 @@ def _refresh_settings_labels(self: _SettingsHost) -> None:
     debug = bool(self._cfg.get("debug", False))
     review_dir = resolve_review_output_dir(self._cfg)
 
-    def _safe_update(widget_id: str, text: object) -> None:
-        with suppress(*_TEXTUAL_QUERY_ERRORS):
-            self.query_one(f"#{widget_id}", _TEXTUAL_STATIC).update(text)
+    def _safe_update(widget_id: str, text: str | Text) -> None:
+        with suppress(NoMatches, WrongType):
+            self.query_one(f"#{widget_id}", _CompatStatic).update(text)
 
     _safe_update(
         "settings-label-run-history",
@@ -289,21 +289,13 @@ def _apply_output_retention(self: _SettingsHost) -> None:
         return
     try:
         output_widget = self.query_one("#output")
-    except _TEXTUAL_QUERY_ERRORS:
+    except (NoMatches, WrongType):
         return
     if self._trim_session_output_lines():
         self._rebuild_output_widget(output_widget)
 
 
 def _open_review_output_dir_picker(self: _SettingsHost) -> None:
-    if _TEXTUAL_DIRECTORY_TREE is None:
-        self._queue_app_text_prompt(
-            "review",
-            "output_dir",
-            label="review output folder",
-            message="Enter the directory where Change Review artifacts are written. Leave blank to use the default directory.",
-        )
-        return
     current = resolve_review_output_dir(self._cfg)
     start_paths = [current] if current.is_dir() else [Path.home()]
 

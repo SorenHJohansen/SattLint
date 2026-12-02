@@ -6,7 +6,6 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
 from sattline_parser.ast import BinOp, FuncCall, MappingSource
@@ -30,12 +29,12 @@ def _varref(name: str) -> VarRef:
     return VarRef(name=name)
 
 
-def _missing_signature(name: str) -> Any:
+def _missing_signature(name: str) -> None:
     """No builtin signature for any name."""
     return None
 
 
-def _two_direction_signature(name: str) -> Any:
+def _two_direction_signature(name: str) -> object:
     """A two-parameter signature for one function name only."""
     if name == "SignedFn":
         return SimpleNamespace(
@@ -188,7 +187,7 @@ def test_effect_source_helpers_cover_fallback_and_signature_paths(monkeypatch: p
         param_mappings={"mapped": (mapped, "inner", ["Decl"], ["Decl"])},
     )
 
-    def _signature(name: str) -> Any:
+    def _signature(name: str) -> object:
         if name == "SignedFn":
             return SimpleNamespace(
                 parameters=[
@@ -455,7 +454,7 @@ def test_effect_flow_tracker_record_function_call_effect_flow_covers_special_and
         param_mappings={"mapped": (mapped, "inner", ["Decl"], ["Decl"])},
     )
 
-    def _signature(name: str) -> Any:
+    def _signature(name: str) -> object:
         if name == "SignedFn":
             return SimpleNamespace(
                 parameters=[

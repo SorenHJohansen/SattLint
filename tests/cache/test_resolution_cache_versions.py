@@ -1,4 +1,3 @@
-# pyright: reportPrivateUsage=false
 """The cache key must change when the resolution foundation changes.
 
 A cached report is resolved against symbol tables, the type graph, scope

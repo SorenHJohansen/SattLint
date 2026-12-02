@@ -3,7 +3,6 @@
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
 
 import pytest
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader
@@ -15,7 +14,7 @@ from sattlint.project import loading as loading_module
 
 
 def _config() -> ConfigDict:
-    return cast(ConfigDict, DEFAULT_CONFIG.copy())
+    return ConfigDict(**DEFAULT_CONFIG)
 
 
 def _header(name: str) -> ModuleHeader:

@@ -18,6 +18,7 @@ from typing import Any, cast
 import pytest
 from rich.rule import Rule
 from rich.text import Text
+from textual.css.query import NoMatches
 
 from sattlint import ui as app_textual
 from sattlint.config.string_capacities import standard_string_capacities_dict
@@ -516,9 +517,6 @@ def test_textual_write_output_rebuilds_in_batches_after_retention(monkeypatch: p
 
 
 def test_textual_write_output_promotes_target_load_error_to_popup(monkeypatch: pytest.MonkeyPatch) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     app_instance = app_textual.SattLintTextualApp(
         cfg=typed_cfg({}),
         summarize_targets_fn=lambda _cfg: "targets",
@@ -562,9 +560,6 @@ def test_textual_write_output_promotes_target_load_error_to_popup(monkeypatch: p
 
 
 def test_textual_write_output_ignores_plain_target_headers(monkeypatch: pytest.MonkeyPatch) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     app_instance = app_textual.SattLintTextualApp(
         cfg=typed_cfg({}),
         summarize_targets_fn=lambda _cfg: "targets",
@@ -642,9 +637,6 @@ def test_textual_output_trim_keeps_the_readers_scroll_position() -> None:
 
 
 def test_textual_lowering_output_retention_trims_the_live_log_immediately() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             cfg={"analyzed_programs_and_libraries": ["TargetA"], "output": {"retention_lines": 4000}}
@@ -669,36 +661,6 @@ def test_textual_lowering_output_retention_trims_the_live_log_immediately() -> N
 # ---------------------------------------------------------------------------
 # Output rendering
 # ---------------------------------------------------------------------------
-
-
-def test_textual_styled_output_text_falls_back_when_rich_text_is_unavailable(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(app_textual_actions_module, "_RichText", None)
-
-    rendered = app_textual_actions_module._styled_output_text(("Plain ", ""), ("text", ""))
-
-    assert rendered == "Plain text"
-
-
-def test_textual_render_target_header_falls_back_without_rich_rule(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(app_textual_actions_module, "_RichRule", None)
-
-    rendered = app_textual_actions_module._render_output_line("=== Target: DemoLib ===")
-
-    assert rendered == "Target: DemoLib"
-
-
-def test_textual_render_phase_header_falls_back_without_rich_rule(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(app_textual_actions_module, "_RichRule", None)
-
-    rendered = app_textual_actions_module._render_output_line("[2/5] Loading")
-
-    assert rendered == "[2/5] Loading"
 
 
 def test_textual_render_phase_header_uses_a_rule() -> None:
@@ -908,7 +870,7 @@ def test_textual_refresh_summary_survives_missing_status_widgets(
             shown: list[tuple[str, str]] = []
             monkeypatch.setattr(app_instance, "_refresh_status_progress", lambda: progress.append("progress"))
             base_query = app_instance.query_one
-            missing_error = app_textual_shared_module._TEXTUAL_QUERY_ERRORS[0]
+            missing_error = NoMatches
 
             def _missing_project(selector: str, *args: object, **kwargs: object) -> object:
                 if selector == "#status-project":
@@ -989,7 +951,7 @@ def test_textual_clear_output_and_refocus_without_analyzer_list(
         async with app_instance.run_test() as pilot:
             await pilot.pause()
             base_query = app_instance.query_one
-            missing_error = app_textual_shared_module._TEXTUAL_QUERY_ERRORS[0]
+            missing_error = NoMatches
             analyzer_selector = f"#{app_textual_shared_module._ANALYZER_LIST_ID_PREFIX}analyzers"
 
             def _missing_analyzer(selector: str, *args: object, **kwargs: object) -> object:
@@ -1053,7 +1015,7 @@ def test_textual_copy_output_survives_a_missing_output_pane(monkeypatch: pytest.
     app_instance = make_textual_app()
     written: list[str] = []
     copied: list[str] = []
-    missing_error = app_textual_shared_module._TEXTUAL_QUERY_ERRORS[0]
+    missing_error = NoMatches
     monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
     monkeypatch.setattr(app_instance, "copy_to_clipboard", lambda text: copied.append(text))
     monkeypatch.setattr(
@@ -1726,7 +1688,7 @@ def test_textual_shell_state_survives_missing_optional_results_widgets(
         async with app_instance.run_test() as pilot:
             await pilot.pause()
             base_query = app_instance.query_one
-            missing_error = app_textual_shared_module._TEXTUAL_QUERY_ERRORS[0]
+            missing_error = NoMatches
 
             def _missing(selector: str, *args: object, **kwargs: object) -> object:
                 if selector == missing_selector:
@@ -1817,7 +1779,7 @@ def test_textual_refresh_view_survives_a_missing_analyze_list_actions_row(
             list_actions = app_instance.query_one("#analyze-list-actions")
             list_actions.add_class("is-hidden")
             base_query = app_instance.query_one
-            missing_error = app_textual_shared_module._TEXTUAL_QUERY_ERRORS[0]
+            missing_error = NoMatches
 
             def _missing(selector: str, *args: object, **kwargs: object) -> object:
                 if selector == "#analyze-list-actions":

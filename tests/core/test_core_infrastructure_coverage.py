@@ -14,11 +14,11 @@ import os
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import cast
+from typing import TypeIs, cast
 
 import pytest
 from lark.exceptions import VisitError
-from sattline_parser.ast import BasePicture, LitStringTail, VarRef, VarTail
+from sattline_parser.ast import BasePicture, LitStringTail, ModuleHeader, VarRef, VarTail
 
 from sattlint.config.string_capacities import STANDARD_STRING_CAPACITIES, StringCapacities
 from sattlint.core import interaction, profiling, syntax, terminal
@@ -175,7 +175,24 @@ def test_profile_log_open_closes_the_handle_it_cannot_inspect(
 
 
 def _read_events(path: Path) -> list[dict[str, object]]:
-    return [cast(dict[str, object], json.loads(line)) for line in path.read_text(encoding="utf-8").splitlines()]
+    events: list[dict[str, object]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        parsed: object = json.loads(line)
+        assert _mapping(parsed)
+        events.append(parsed)
+    return events
+
+
+def _mapping(value: object) -> TypeIs[dict[str, object]]:
+    return isinstance(value, dict)
+
+
+def _picture() -> BasePicture:
+    return BasePicture(
+        header=ModuleHeader(name="Target", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
+        modulecode=None,
+        moduledef=None,
+    )
 
 
 def test_cancelled_event_records_cancellation_instead_of_success(tmp_path: Path) -> None:
@@ -585,7 +602,7 @@ def test_normalize_code_mode_accepts_only_known_modes(
 
 
 def test_parse_source_text_forwards_options_validates_and_returns_the_picture() -> None:
-    picture = cast(BasePicture, object())
+    picture = _picture()
     calls: dict[str, object] = {}
     validated: list[BasePicture] = []
 
@@ -609,7 +626,7 @@ def test_parse_source_text_forwards_options_validates_and_returns_the_picture() 
 
 
 def test_parse_source_file_forwards_options_validates_and_returns_the_picture(tmp_path: Path) -> None:
-    picture = cast(BasePicture, object())
+    picture = _picture()
     calls: dict[str, object] = {}
     validated: list[BasePicture] = []
 
@@ -756,7 +773,7 @@ def test_graphics_target_with_a_parsed_pair_runs_path_checks(tmp_path: Path) -> 
     graphics_result = GraphicsValidationResult(
         messages=(GraphicsMessage(severity="warning", message="graphics note", line=1, column=1),)
     )
-    basepic = cast(BasePicture, object())
+    basepic = _picture()
     seen: dict[str, object] = {}
 
     def correlate(

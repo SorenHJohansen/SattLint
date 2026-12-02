@@ -10,11 +10,11 @@ from typing import Any
 
 import pytest
 from textual.widgets import SelectionList
+from textual.widgets.option_list import OptionDoesNotExist
 
-from sattlint import ui as app_textual
 from sattlint.project.io import init_project, load_project, save_project
 from sattlint.ui import _app_textual_analyze as app_textual_analyze_module
-from sattlint.ui import _app_textual_shared as app_textual_shared_module
+from sattlint.ui._app_textual_shared import _CompatStatic
 from tests.helpers.app_textual_support import (
     isolate_app_config_path,
     isolate_textual_projects,
@@ -29,9 +29,6 @@ __all__ = [
 
 
 def test_textual_select_all_analyzers_selects_all_visible() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             cfg={"analyzed_programs_and_libraries": ["TargetA"]},
@@ -58,9 +55,6 @@ def test_textual_select_all_analyzers_selects_all_visible() -> None:
 
 
 def test_textual_select_all_analyzers_is_noop_without_analyzers() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             cfg={"analyzed_programs_and_libraries": ["TargetA"]},
@@ -81,9 +75,6 @@ def test_textual_select_all_analyzers_is_noop_without_analyzers() -> None:
 
 
 def test_textual_startup_focuses_analyzer_list_when_project_loaded() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             cfg={"analyzed_programs_and_libraries": ["TargetA"]},
@@ -103,9 +94,6 @@ def test_textual_startup_focuses_analyzer_list_when_project_loaded() -> None:
 
 
 def test_textual_analyze_view_shows_analyzer_controls() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": []})
 
@@ -152,9 +140,6 @@ def test_textual_analyze_view_shows_analyzer_controls() -> None:
 
 
 def test_textual_analyze_view_keeps_analyzer_panes_visible_on_small_terminal() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": []})
 
@@ -171,9 +156,6 @@ def test_textual_analyze_view_keeps_analyzer_panes_visible_on_small_terminal() -
 
 
 def test_textual_analyze_selection_lists_expand_instead_of_scrolling_individually() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             cfg={"analyzed_programs_and_libraries": ["TargetA"]},
@@ -201,9 +183,6 @@ def test_textual_analyze_selection_lists_expand_instead_of_scrolling_individuall
 
 
 def test_textual_analyze_header_buttons_fit_without_clipping() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["TargetA"]})
 
@@ -220,9 +199,6 @@ def test_textual_analyze_header_buttons_fit_without_clipping() -> None:
 
 
 def test_textual_analyze_selection_styles_hide_unselected_marker_and_highlight_current_row() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             cfg={"analyzed_programs_and_libraries": ["TargetA"]},
@@ -277,9 +253,6 @@ def test_textual_analyze_selection_styles_hide_unselected_marker_and_highlight_c
 
 
 def test_textual_analyze_renders_single_section_and_detail() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             get_enabled_analyzers_fn=lambda: [
@@ -315,9 +288,6 @@ def test_textual_analyze_renders_single_section_and_detail() -> None:
 
 
 def test_textual_analyze_selection_updates_summary_and_enables_run() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             get_enabled_analyzers_fn=lambda: [
@@ -358,9 +328,6 @@ def test_textual_analyze_selection_updates_summary_and_enables_run() -> None:
 
 
 def test_textual_analyze_clear_selection_resets_analyze_state() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             get_enabled_analyzers_fn=lambda: [
@@ -397,9 +364,6 @@ def test_textual_analyze_clear_selection_resets_analyze_state() -> None:
 
 
 def test_textual_analyze_clear_output_clears_session_log_only() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             get_enabled_analyzers_fn=lambda: [
@@ -438,9 +402,6 @@ def test_textual_analyze_clear_output_clears_session_log_only() -> None:
 
 
 def test_textual_analyze_clear_selection_also_clears_output() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             get_enabled_analyzers_fn=lambda: [
@@ -481,9 +442,6 @@ def test_textual_analyze_clear_selection_also_clears_output() -> None:
 
 
 def test_textual_analyze_view_does_not_compose_secondary_actions_row() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["TargetA"]})
 
@@ -521,9 +479,6 @@ def test_textual_unchanged_analyzer_options_keep_the_list_scroll() -> None:
 
 
 def test_textual_run_without_a_selection_shows_the_selection_guidance() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             cfg={"analyzed_programs_and_libraries": ["TargetA"]},
@@ -549,9 +504,6 @@ def test_textual_run_without_a_selection_shows_the_selection_guidance() -> None:
 
 
 def test_textual_project_load_preselects_the_project_analyzers(tmp_path: Path) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             cfg={"analyzed_programs_and_libraries": []},
@@ -596,9 +548,6 @@ def _two_analyzer_app() -> Any:
 
 
 def test_textual_analyzer_selection_toggle_updates_state_and_session_output() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = _two_analyzer_app()
 
@@ -638,9 +587,6 @@ def test_textual_analyzer_selection_toggle_updates_state_and_session_output() ->
 
 
 def test_textual_analyzer_selection_toggle_without_a_highlighted_row_keeps_the_focused_help() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = _two_analyzer_app()
 
@@ -666,9 +612,6 @@ def test_textual_analyzer_selection_toggle_without_a_highlighted_row_keeps_the_f
 
 
 def test_textual_analyzer_selection_highlight_updates_the_help_panel_once() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = _two_analyzer_app()
 
@@ -801,7 +744,7 @@ class _SelectionListStub:
 
     def get_option_at_index(self, _index: int) -> SimpleNamespace:
         if self._option_error:
-            raise app_textual_shared_module._TEXTUAL_OPTION_LIST_ERRORS[0]("missing option")
+            raise OptionDoesNotExist("missing option")
         return SimpleNamespace(value=self._option_value)
 
 
@@ -857,9 +800,6 @@ def test_textual_analyzer_entry_description_explains_a_missing_selection() -> No
 
 
 def test_textual_list_rebuild_highlights_the_focused_entry_without_scrolling_away() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = _two_analyzer_app()
 
@@ -913,9 +853,6 @@ def test_textual_list_update_with_no_items_clears_options_without_highlighting()
 
 
 def test_textual_analyze_list_without_a_project_shows_the_open_configuration_notice() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
 
@@ -935,9 +872,6 @@ def test_textual_analyze_list_without_a_project_shows_the_open_configuration_not
 
 
 def test_textual_analyze_list_restores_the_section_title_when_it_was_removed() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             get_enabled_analyzers_fn=lambda: [
@@ -961,9 +895,6 @@ def test_textual_analyze_list_restores_the_section_title_when_it_was_removed() -
 
 
 def test_textual_analyze_list_rebuilds_after_its_widgets_are_removed() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             get_enabled_analyzers_fn=lambda: [
@@ -980,7 +911,7 @@ def test_textual_analyze_list_rebuilds_after_its_widgets_are_removed() -> None:
             await pilot.pause()
 
             container = app_instance.query_one("#analyze-list-host")
-            await container.mount(app_textual_shared_module._TEXTUAL_STATIC("stale", id="stale-marker"))
+            await container.mount(_CompatStatic("stale", id="stale-marker"))
             await pilot.pause()
 
             app_instance._refresh_analyze_list()
@@ -1004,9 +935,6 @@ def test_textual_analyze_list_rebuilds_after_its_widgets_are_removed() -> None:
 def test_textual_analyze_list_skips_the_note_for_a_section_without_a_description(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(get_enabled_analyzers_fn=lambda: [])
         section = app_textual_analyze_module._AnalyzerSectionSpec("analyzers", "Analyzers", "")
@@ -1036,9 +964,6 @@ def test_textual_analyze_list_skips_the_note_for_a_section_without_a_description
 def test_textual_analyze_list_rebuild_highlights_the_expected_entry(
     monkeypatch: pytest.MonkeyPatch, focused_entry_id: str | None, expected_highlight: int
 ) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = _two_analyzer_app()
         monkeypatch.setattr(app_instance, "_normalize_analyze_state", lambda: None)
@@ -1061,9 +986,6 @@ def test_textual_analyze_list_rebuild_highlights_the_expected_entry(
 
 
 def test_textual_focused_analyzer_help_handles_multiline_fields_in_the_output_widget() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             get_enabled_analyzers_fn=lambda: [
@@ -1161,9 +1083,6 @@ def test_textual_focused_analyzer_help_omits_empty_category_and_description(
 
 
 def test_textual_focused_analyzer_help_reports_when_no_analyzer_is_available() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(get_enabled_analyzers_fn=lambda: [])
         app_instance._analyze_selected_entry_ids.clear()

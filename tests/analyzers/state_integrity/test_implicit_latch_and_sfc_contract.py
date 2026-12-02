@@ -252,6 +252,7 @@ def test_frame_module_children_are_included_in_state_integrity_checks():
 
 
 def test_implicit_latch_detected_for_step_without_exit_clear():
+    active: list[CodeItem] = [Assignment(target=_varref("StepFlag"), value=True)]
     seq = Sequence(
         name="OperationSequence",
         type="sequence",
@@ -262,9 +263,7 @@ def test_implicit_latch_detected_for_step_without_exit_clear():
                 kind="step",
                 name="Run",
                 code=SFCCodeBlocks(
-                    active=[
-                        Assignment(target=_varref("StepFlag"), value=True),  # pyright: ignore[reportArgumentType]
-                    ],
+                    active=active,
                     exit=[],
                 ),
             )

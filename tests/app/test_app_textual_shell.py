@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from textual.css.query import NoMatches
 
 from sattlint import ui as app_textual
 from sattlint.ui import _app_textual_actions as app_textual_actions_module
@@ -23,6 +24,7 @@ from sattlint.ui import _app_textual_app as app_textual_module
 from sattlint.ui import _app_textual_settings as app_textual_settings_module
 from sattlint.ui import _app_textual_setup as app_textual_setup_module
 from sattlint.ui import _app_textual_shared as app_textual_shared_module
+from sattlint.ui._app_textual_shared import _CompatStatic
 from tests.helpers.app_textual_support import (
     assert_no_content_clipped_outside_visible_area,
     isolate_app_config_path,
@@ -41,9 +43,6 @@ __all__ = [
 
 
 def test_textual_top_chrome_removes_banner_and_mounts_summary_strip() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = app_textual.SattLintTextualApp(
             cfg=typed_cfg({}),
@@ -66,9 +65,6 @@ def test_textual_top_chrome_removes_banner_and_mounts_summary_strip() -> None:
 
 
 def test_textual_toolbar_is_available_with_summary_strip() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = app_textual.SattLintTextualApp(
             cfg=typed_cfg({"analyzed_programs_and_libraries": ["Target1", "Target2"]}),
@@ -94,9 +90,6 @@ def test_textual_toolbar_is_available_with_summary_strip() -> None:
 
 
 def test_textual_quit_keybinding_does_not_crash() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = app_textual.SattLintTextualApp(
             cfg=typed_cfg({}),
@@ -114,9 +107,6 @@ def test_textual_quit_keybinding_does_not_crash() -> None:
 
 
 def test_textual_ctrl_c_copy_binding_copies_session_output() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         copied: list[str] = []
         app_instance = app_textual.SattLintTextualApp(
@@ -143,9 +133,6 @@ def test_textual_ctrl_c_copy_binding_copies_session_output() -> None:
 
 
 def test_textual_ctrl_l_clear_binding_clears_session_output() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -166,9 +153,6 @@ def test_textual_ctrl_l_clear_binding_clears_session_output() -> None:
 
 
 def test_textual_help_menu_opens_help_dialog() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -207,9 +191,6 @@ def test_textual_shell_bindings_exclude_save_and_toggle_hotkeys() -> None:
 
 
 def test_textual_session_output_preserves_manual_scroll_position_on_new_output() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = app_textual.SattLintTextualApp(
             cfg=typed_cfg({}),
@@ -241,9 +222,6 @@ def test_textual_session_output_preserves_manual_scroll_position_on_new_output()
 
 
 def test_textual_session_output_keeps_following_when_already_at_bottom() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = app_textual.SattLintTextualApp(
             cfg=typed_cfg({}),
@@ -346,18 +324,12 @@ def test_textual_toolbar_help_action_opens_help_popup(monkeypatch: pytest.Monkey
 
 
 def test_textual_shell_defaults_to_truecolor_console() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": []})
 
     assert app_instance.console.color_system == "truecolor"
 
 
 def test_textual_toolbar_key_switches_routed_view() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = app_textual.SattLintTextualApp(
             cfg=typed_cfg({}),
@@ -381,9 +353,6 @@ def test_textual_toolbar_key_switches_routed_view() -> None:
 
 
 def test_textual_toolbar_keys_respect_busy_guard() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = app_textual.SattLintTextualApp(
             cfg=typed_cfg({}),
@@ -417,9 +386,6 @@ def test_textual_toolbar_keys_respect_busy_guard() -> None:
 
 
 def test_textual_shell_does_not_write_startup_ast_cache_output() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
 
@@ -471,9 +437,6 @@ def test_textual_menu_definitions_have_open_and_new_but_not_save() -> None:
 
 
 def test_textual_no_project_gates_analyze_setup_and_results() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
 
@@ -521,9 +484,6 @@ def test_textual_shell_does_not_crash_within_window(tmp_path: Path) -> None:
     """
     if sys.platform == "win32":
         pytest.skip("pty-based subprocess smoke test is POSIX-only")
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     import pty  # noqa: PLC0415 - POSIX-only; guarded by the win32 skip above
 
     window_seconds = 5
@@ -590,9 +550,6 @@ def test_textual_shell_does_not_crash_within_window(tmp_path: Path) -> None:
 
 
 def test_textual_no_content_clipped_outside_visible_area() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -619,15 +576,12 @@ def test_textual_no_content_clipped_outside_visible_area() -> None:
 
 
 def test_ui_static_treats_untrusted_text_as_plain_text() -> None:
-    static = app_textual_shared_module._TEXTUAL_STATIC("[bold]not markup[/bold] and [unclosed")
+    static = _CompatStatic("[bold]not markup[/bold] and [unclosed")
 
     assert str(static.renderable) == "[bold]not markup[/bold] and [unclosed"
 
 
 def test_textual_analyzer_focus_keeps_the_session_log() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(
             get_enabled_analyzers_fn=lambda: [
@@ -656,9 +610,6 @@ def test_textual_analyzer_focus_keeps_the_session_log() -> None:
 
 
 def test_textual_shell_uses_the_documented_view_and_setting_labels() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -675,9 +626,6 @@ def test_textual_shell_uses_the_documented_view_and_setting_labels() -> None:
 
 
 def test_textual_clearing_the_session_log_forgets_pending_target_errors() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -696,9 +644,6 @@ def test_textual_clearing_the_session_log_forgets_pending_target_errors() -> Non
 
 
 def test_textual_chrome_project_label_shows_project_name() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -711,9 +656,6 @@ def test_textual_chrome_project_label_shows_project_name() -> None:
 
 
 def test_textual_chrome_project_label_falls_back_without_project() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
 
@@ -725,9 +667,6 @@ def test_textual_chrome_project_label_falls_back_without_project() -> None:
 
 
 def test_textual_refresh_view_raises_when_required_widget_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -735,12 +674,12 @@ def test_textual_refresh_view_raises_when_required_widget_is_missing(monkeypatch
             await pilot.pause()
 
             def _raise_missing(*_args: Any, **_kwargs: Any) -> object:
-                raise app_textual_actions_module._TEXTUAL_QUERY_ERRORS[0]("missing view host")
+                raise NoMatches("missing view host")
 
             monkeypatch.setattr(app_instance, "query_exactly_one", _raise_missing, raising=False)
             monkeypatch.setattr(app_instance, "query_one", _raise_missing)
 
-            with pytest.raises(app_textual_actions_module._TEXTUAL_QUERY_ERRORS[0], match="missing view host"):
+            with pytest.raises(NoMatches, match="missing view host"):
                 app_instance._refresh_view()
 
     asyncio.run(_run())

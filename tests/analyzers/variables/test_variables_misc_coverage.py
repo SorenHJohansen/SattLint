@@ -8,8 +8,7 @@ guard is visible in the assertion rather than in the execution count.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, ClassVar
 
 import pytest
 from sattline_parser.models.ast_model import (
@@ -38,13 +37,14 @@ from sattlint.models._variable_issues import (
     UnknownParameterTargetIssue,
     UnusedIssue,
 )
-from sattlint.parser_api import VarRef
+from sattlint.parser_api import MappingSource, ParameterMapping, VarRef
 from sattlint.reporting.variables_report import (
     ReadBeforeWriteIssue,
     ShadowingIssue,
     UnsafeBooleanDefaultIssue,
     VariableIssue,
 )
+from sattlint.resolution.scope import ScopeContext
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import UsageStub as _UsageStub
 from tests.helpers.variable_test_support import hdr as _hdr
@@ -70,8 +70,15 @@ def _secure_facts(variable: Variable) -> secure_candidates_module.SecureCandidat
     return facts
 
 
-def _declaring_context(*, moduleparameter_keys: set[str] | None = None) -> Any:
-    return _ns(moduleparameter_keys=moduleparameter_keys or set(), current_library=None)
+def _declaring_context(*, moduleparameter_keys: set[str] | None = None) -> ScopeContext:
+    return ScopeContext(
+        env={},
+        param_mappings={},
+        module_path=["Root", "Unit"],
+        display_module_path=["Root", "Unit"],
+        moduleparameter_keys=frozenset(moduleparameter_keys or set()),
+        current_library=None,
+    )
 
 
 def _read_fact(*, field_path: str = "") -> FactRef:
@@ -158,8 +165,8 @@ def test_read_before_write_still_reports_a_read_of_an_unresolved_value() -> None
     def _unused_usage(_variable: Variable) -> _UsageStub:
         return _UsageStub()
 
-    context: Any = _ns(resolve_variable=_resolve_missing)
-    helper: Any = _ns(
+    context = _ns(resolve_variable=_resolve_missing)
+    helper = _ns(
         contexts_by_module_path={("Root", "Unit"): context},
         get_usage=_unused_usage,
         append_issue=recorded.append,
@@ -187,7 +194,7 @@ def test_read_before_write_still_reports_a_read_of_an_unresolved_value() -> None
     ids=["matching-field-write", "unrelated-field-write"],
 )
 def test_read_before_write_accepts_a_matching_field_write(
-    field_writes: dict[str, list[list[str]]],
+    field_writes: dict[str, list[object]],
     *,
     reported: bool,
 ) -> None:
@@ -198,10 +205,10 @@ def test_read_before_write_accepts_a_matching_field_write(
         return (variable, "", [], [])
 
     def _field_write_usage(_variable: Variable) -> _UsageStub:
-        return _UsageStub(field_writes=cast(Any, field_writes))
+        return _UsageStub(field_writes=field_writes)
 
-    context: Any = _ns(resolve_variable=_resolve_value)
-    helper: Any = _ns(
+    context = _ns(resolve_variable=_resolve_value)
+    helper = _ns(
         contexts_by_module_path={("Root", "Unit"): context},
         get_usage=_field_write_usage,
         append_issue=recorded.append,
@@ -222,7 +229,7 @@ def test_shadowing_falls_back_to_the_issue_list_without_an_append_hook() -> None
     outer = Variable(name="Setting", datatype="Payload")
     inner = Variable(name="Setting", datatype="Payload")
     parent_locals = {identifier_key("Setting"): shadowing_module._ShadowedVar(outer, ["Root"])}
-    helper: Any = _ns(_issues=[])
+    helper = _ns(_issues=[])
 
     shadowing_module._check_shadowing(helper, [inner], parent_locals, ["Root", "Worker"])
 
@@ -239,7 +246,7 @@ def test_shadowing_prefers_the_append_hook_when_it_exists() -> None:
     inner = Variable(name="Setting", datatype="Payload")
     parent_locals = {identifier_key("Setting"): shadowing_module._ShadowedVar(outer, ["Root"])}
     appended: list[ShadowingIssue] = []
-    helper: Any = _ns(_issues=[], _append_issue=appended.append)
+    helper = _ns(_issues=[], _append_issue=appended.append)
 
     shadowing_module._check_shadowing(helper, [inner], parent_locals, ["Root", "Worker"])
 
@@ -265,7 +272,7 @@ def test_facade_forwards_out_of_origin_and_typedef_queries() -> None:
     forwarded: list[tuple[str, object]] = []
 
     class FacadeProbe(VariablesAnalyzerFacadeMixin):
-        _OPAQUE_BUILTIN_TYPES = cast(set[str], frozenset())
+        _OPAQUE_BUILTIN_TYPES: ClassVar[set[str]] = set()
 
     facade: Any = FacadeProbe.__new__(FacadeProbe)
 
@@ -314,7 +321,7 @@ def test_artifact_index_skips_moduletype_instances_but_indexes_single_modules() 
     index: dict[str, list[Variable]] = {}
 
     variables_module._collect_module_vars_for_artifacts(instance, index)
-    variables_module._collect_module_vars_for_artifacts(cast(Any, object()), index)
+    variables_module._collect_module_vars_for_artifacts(object(), index)
     assert index == {}
 
     variables_module._collect_module_vars_for_artifacts(single, index)
@@ -332,7 +339,7 @@ def test_selected_issue_kinds_normalizes_known_strings_and_drops_unknown_ones() 
 
 
 def test_param_mapping_dedupe_prefers_the_typedef_location_then_stops_replacing() -> None:
-    analyzer: Any = VariablesAnalyzer.__new__(VariablesAnalyzer)
+    analyzer = VariablesAnalyzer.__new__(VariablesAnalyzer)
     issues: list[VariableIssue] = []
     traced: list[tuple[str, dict[str, object]]] = []
 
@@ -346,7 +353,12 @@ def test_param_mapping_dedupe_prefers_the_typedef_location_then_stops_replacing(
     analyzer._param_mapping_issue_indexes = {}
     analyzer._append_issue = _append_issue
     analyzer._trace = _trace
-    mapping = cast(Any, SimpleNamespace(name="Map"))
+    mapping = ParameterMapping(
+        target=VarRef(name="Map"),
+        source_type=MappingSource.VARIABLE,
+        is_duration=False,
+        is_source_global=False,
+    )
 
     plain = UnknownParameterTargetIssue(module_path=["Root", "Unit"], role="target missing")
     located = UnknownParameterTargetIssue(module_path=["Root", "TypeDef:Unit"], role="target missing")
@@ -375,7 +387,7 @@ def test_module_issue_scan_skips_usage_lookups_when_no_relevant_kind_is_selected
     def _ignore_issue(_issue: object) -> None:
         return None
 
-    helper: Any = _ns(
+    helper = _ns(
         _selected_issue_kinds=frozenset(),
         get_usage=_usage,
         append_issue=_ignore_issue,
@@ -399,7 +411,7 @@ def test_module_issue_scan_skips_moduletype_resolution_when_no_relevant_kind_is_
         resolution_requests.append(moduletype_name)
         raise AssertionError("resolution must not run")
 
-    helper: Any = _ns(_selected_issue_kinds=frozenset())
+    helper = _ns(_selected_issue_kinds=frozenset())
     module_issue_scan.collect_issues_from_module(helper, module, ["Root"], resolve_moduletype_def=_resolve)
 
     assert resolution_requests == []
@@ -417,7 +429,8 @@ def test_module_issue_scan_descends_into_moduletype_submodules() -> None:
         modulecode=None,
         parametermappings=[],
     )
-    moduletype = _ns(
+    moduletype = ModuleTypeDef(
+        name="WorkerType",
         moduleparameters=[],
         localvariables=[parent_flag],
         submodules=[child],
@@ -427,7 +440,7 @@ def test_module_issue_scan_descends_into_moduletype_submodules() -> None:
     module = ModuleTypeInstance(header=_hdr("Worker"), moduletype_name="WorkerType", parametermappings=[])
     recorded: list[UnusedIssue] = []
 
-    def _resolve(*_args: object, **_kwargs: object) -> Any:
+    def _resolve(*_args: object, **_kwargs: object) -> ModuleTypeDef:
         return moduletype
 
     def _get_usage(_variable: Variable) -> _UsageStub:
@@ -451,7 +464,7 @@ def test_module_issue_scan_descends_into_moduletype_submodules() -> None:
     def _from_root_origin(_file: str | None, _lib: str | None) -> bool:
         return True
 
-    helper: Any = _ns(
+    helper = _ns(
         bp=_ns(),
         _selected_issue_kinds=None,
         limit_to_module_path=["Root"],

@@ -1,13 +1,20 @@
 from collections.abc import Callable
-from types import SimpleNamespace
-from typing import (
-    cast,
-)
 
 import pytest
+from sattline_parser.models.ast_model import BasePicture, ModuleHeader
 
 from sattlint.analyzers import registry as registry_module
-from sattlint.analyzers.framework import AnalysisContext, AnalyzerSpec, Report
+from sattlint.analyzers.framework import (
+    AnalysisContext,
+    AnalysisSharedArtifacts,
+    AnalyzerSpec,
+    Report,
+    SimpleReport,
+)
+
+
+def _hdr(name: str) -> ModuleHeader:
+    return ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0))
 
 
 def test_registry_catalog_metadata_and_key_helpers():
@@ -40,7 +47,7 @@ def test_build_delivery_metadata_falls_back_for_unknown_analyzer_key():
         key="custom-analyzer",
         name="Custom analyzer",
         description="Synthetic analyzer for fallback coverage.",
-        run=lambda context: cast(Report, "custom-analyzer"),
+        run=lambda context: SimpleReport(name="custom-analyzer"),
     )
 
     delivery = registry_module.build_delivery_metadata(spec)
@@ -90,7 +97,7 @@ def test_default_runner_closures_reach_every_declared_entrypoint(monkeypatch: py
 
     monkeypatch.setattr(registry_specs_module, "import_module", _import)
 
-    context = cast(AnalysisContext, SimpleNamespace(base_picture="bp"))
+    context = AnalysisContext(base_picture=BasePicture(header=_hdr("Root")))
     specs = {spec.key: spec for spec in registry_module.get_default_analyzers()}
     templates = {template.key: template for template in default_spec_templates()}
 
@@ -103,14 +110,14 @@ def test_default_runner_closures_reach_every_declared_entrypoint(monkeypatch: py
 def test_run_registry_analyzer_falls_back_to_spec_runner_without_registry_attr():
     from sattlint.analyzers._registry_dispatch import run_registry_analyzer  # noqa: PLC0415
 
-    report = SimpleNamespace(issues=[])
+    report = SimpleReport(name="custom-analyzer")
     seen: dict[str, object] = {}
 
     def _run(context: AnalysisContext) -> Report:
         seen["context"] = context
-        return cast(Report, report)
+        return report
 
-    context = cast(AnalysisContext, SimpleNamespace(base_picture="bp", shared_artifacts=None))
+    context = AnalysisContext(base_picture=BasePicture(header=_hdr("Root")))
     spec = AnalyzerSpec(
         key="custom-analyzer",
         name="Custom analyzer",
@@ -126,13 +133,13 @@ def test_run_registry_analyzer_passes_shared_artifacts_to_dataflow():
     from sattlint.analyzers._registry_dispatch import run_registry_analyzer  # noqa: PLC0415
     from sattlint.analyzers.framework import AnalyzerSpec  # noqa: PLC0415
 
-    report = SimpleNamespace(issues=[])
+    report = SimpleReport(name="dataflow")
     seen: dict[str, object] = {}
-    shared_artifacts = object()
+    shared_artifacts = AnalysisSharedArtifacts()
 
     def _run(context: AnalysisContext) -> Report:
         seen["context"] = context
-        return cast(Report, report)
+        return report
 
     spec = AnalyzerSpec(
         key="dataflow",
@@ -140,18 +147,11 @@ def test_run_registry_analyzer_passes_shared_artifacts_to_dataflow():
         description="",
         run=_run,
     )
-    context = cast(
-        AnalysisContext,
-        SimpleNamespace(
-            base_picture="bp",
-            graph=None,
-            debug=False,
-            target_is_library=True,
-            config={"profile": "test"},
-            shared_artifacts=shared_artifacts,
-            unavailable_libraries={"MissingLib"},
-            include_dependency_moduletype_usage=None,
-        ),
+    context = AnalysisContext(
+        base_picture=BasePicture(header=_hdr("Root")),
+        target_is_library=True,
+        config={"profile": "test"},
+        shared_artifacts=shared_artifacts,
     )
 
     assert run_registry_analyzer(spec, context) is report

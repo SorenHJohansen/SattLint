@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 import stat
 from pathlib import Path
-from typing import Any, cast
+from typing import NoReturn
 
 import pytest
 
@@ -44,7 +44,7 @@ def test_run_change_review_returns_structured_per_target_detail(tmp_path: Path) 
 def test_run_change_review_collects_every_target_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = build_cfg(tmp_path)
 
-    def fake_run_review(_cfg: ConfigDict, target: str, *, output_dir: Path) -> Any:
+    def fake_run_review(_cfg: ConfigDict, target: str, *, output_dir: Path) -> NoReturn:
         raise ValueError(f"{target} is stale")
 
     monkeypatch.setattr(change_review_application, "run_review", fake_run_review)
@@ -61,7 +61,8 @@ def test_run_change_review_collects_every_target_failure(tmp_path: Path, monkeyp
 
 
 def test_run_change_review_requires_a_target(tmp_path: Path) -> None:
-    cfg = cast(ConfigDict, {**build_cfg(tmp_path), "analyzed_programs_and_libraries": []})
+    cfg = build_cfg(tmp_path)
+    cfg["analyzed_programs_and_libraries"] = []
 
     with pytest.raises(ChangeReviewNoTargetsError):
         run_change_review(cfg, [])

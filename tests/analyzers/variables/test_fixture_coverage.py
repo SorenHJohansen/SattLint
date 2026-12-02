@@ -1,7 +1,5 @@
 # pyright: reportPrivateUsage=false
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
 
 from sattline_parser.models.ast_model import (
     BasePicture,
@@ -35,6 +33,7 @@ from tests.helpers.variable_test_support import (
 from tests.helpers.variable_test_support import (
     hdr as _hdr,
 )
+from tests.helpers.variable_test_support import ns as _ns
 
 
 def test_variables_execution_collect_typedef_issues_covers_branchy_typedef_roles():
@@ -105,7 +104,7 @@ def test_variables_execution_collect_typedef_issues_covers_branchy_typedef_roles
     def _true_flag(*args: object, **kwargs: object) -> bool:
         return True
 
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         bp=bp,
         _limit_to_module_path=None,
         _selected_issue_kinds=None,

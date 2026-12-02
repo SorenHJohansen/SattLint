@@ -217,9 +217,6 @@ def test_run_interactive_session_dispatches_to_textual_shell(monkeypatch: pytest
 
 
 def test_run_textual_shell_passes_ensure_ast_cache_fn_to_app(monkeypatch: pytest.MonkeyPatch) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     seen: dict[str, Any] = {}
     events: list[tuple[str, object]] = []
 
@@ -256,9 +253,6 @@ def test_run_textual_shell_passes_ensure_ast_cache_fn_to_app(monkeypatch: pytest
 
 
 def test_run_textual_shell_passes_app_config_without_startup_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     seen: dict[str, Any] = {}
 
     class FakeMainApp:
@@ -424,13 +418,6 @@ def test_main_launches_the_shell_when_both_streams_are_terminals() -> None:
     assert sessions[0]["cfg"] == {"debug": False}
 
 
-def test_resolve_interactive_ui_mode_requires_textual(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(app_textual, "has_textual", lambda: False)
-
-    with pytest.raises(RuntimeError, match="Textual is required"):
-        app.resolve_interactive_ui_mode(typed_cfg({}), "textual")
-
-
 def test_resolve_interactive_ui_mode_rejects_non_textual_override() -> None:
     with pytest.raises(ValueError, match="Textual-only"):
         app.resolve_interactive_ui_mode(typed_cfg({}), "rich")
@@ -440,7 +427,6 @@ def test_resolve_interactive_ui_mode_defaults_to_textual_when_available(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("SATTLINT_UI", raising=False)
-    monkeypatch.setattr(app_textual, "has_textual", lambda: True)
 
     assert app.resolve_interactive_ui_mode(typed_cfg({}), None) == "textual"
 
@@ -487,9 +473,6 @@ def test_resolve_shell_title_falls_back_to_default_banner_title() -> None:
 
 
 def test_textual_app_title_defaults_to_banner_title() -> None:
-    if not app_textual.has_textual():
-        pytest.skip("Textual not installed")
-
     assert app_textual.SattLintTextualApp.TITLE == app_textual.DEFAULT_SHELL_TITLE
 
 

@@ -1,4 +1,4 @@
-# pyright: reportPrivateUsage=false, reportUnknownLambdaType=false, reportUnknownArgumentType=false, reportUnknownVariableType=false
+# pyright: reportPrivateUsage=false, reportUnknownLambdaType=false, reportUnknownArgumentType=false
 """Project loading seams: config coercion, cache orchestration, and load failures.
 
 Each test names the user-visible result of one failure or classification path:
@@ -9,24 +9,28 @@ a load refuses or continues past, and the graph or program view it returns.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+import os
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import cast
 
 import pytest
 
 from sattlint.cache import AnalysisReportCache, ASTCache
+from sattlint.config import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
 from sattlint.core.syntax import CodeMode
 from sattlint.graphics.validation import PictureDisplayPathRow, PictureDisplayRecord
+from sattlint.models.cache_provenance import CacheProvenance
 from sattlint.models.project_graph import ProjectGraph
-from sattlint.parser_api import BasePicture, ProjectLoadError, ProjectLookup, SourceSpan
+from sattlint.parser_api import BasePicture, ModuleHeader, ProjectLoadError, ProjectLookup, SourceSpan
 from sattlint.project import cache as project_cache
 from sattlint.project import loading as loading_module
 from sattlint.project.loader_config import build_parser_binding
+from sattlint.project.parser_adapter import ParserProjectBinding
 from sattlint.utils.casefolding import unit_key
-from tests.helpers import AnalysisGraphStub, named_object
+from tests.helpers import AnalysisGraphStub, NamedObject, named_object
 from tests.helpers.graphics_attachments_support import graphics_attachments
 
 _PROGRAM = """"Syntax version 2.23, date: 2026-02-02-11:05:04.749 N"
@@ -47,6 +51,11 @@ ENDDEF (*BasePicture*);
 """
 
 
+def _partial_config(**values: object) -> ConfigDict:
+    """A deliberately partial configuration table the loader has to tolerate."""
+    return cast(ConfigDict, values)
+
+
 def _loader_config(**overrides: object) -> ConfigDict:
     values: dict[str, object] = {
         "program_dir": "",
@@ -56,30 +65,27 @@ def _loader_config(**overrides: object) -> ConfigDict:
         "debug": False,
     }
     values.update(overrides)
-    return cast(ConfigDict, values)
+    return _partial_config(**values)
 
 
 def _project_config(root: Path, targets: Sequence[str]) -> ConfigDict:
     (root / "programs").mkdir(parents=True, exist_ok=True)
     (root / "libs").mkdir(exist_ok=True)
-    return cast(
-        ConfigDict,
-        {
-            "program_dir": str(root / "programs"),
-            "ABB_lib_dir": str(root / "libs"),
-            "icf_dir": "",
-            "other_lib_dirs": [],
-            "mode": "draft",
-            "debug": False,
-            "analyzed_programs_and_libraries": list(targets),
-        },
-    )
+    cfg = ConfigDict(**DEFAULT_CONFIG)
+    cfg["program_dir"] = str(root / "programs")
+    cfg["ABB_lib_dir"] = str(root / "libs")
+    cfg["icf_dir"] = ""
+    cfg["other_lib_dirs"] = []
+    cfg["mode"] = "draft"
+    cfg["debug"] = False
+    cfg["analyzed_programs_and_libraries"] = list(targets)
+    return cfg
 
 
 def _config_with_analysis(cfg: ConfigDict, **analysis: object) -> ConfigDict:
-    values: dict[str, object] = {**cast(dict[str, object], cfg)}
+    values: dict[str, object] = dict(cfg)
     values["analysis"] = analysis
-    return cast(ConfigDict, values)
+    return _partial_config(**values)
 
 
 def _write_project(root: Path, targets: Sequence[str]) -> None:
@@ -88,6 +94,20 @@ def _write_project(root: Path, targets: Sequence[str]) -> None:
     libs.mkdir(exist_ok=True)
     for name in targets:
         (libs / f"{name}.s").write_text(_PROGRAM.format(name=name), encoding="utf-8", newline="\n")
+
+
+def _picture(name: str = "TargetA", *, origin_file: str | None = None) -> BasePicture:
+    return BasePicture(
+        header=ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
+        origin_file=origin_file,
+        modulecode=None,
+        moduledef=None,
+    )
+
+
+def _unused_binding() -> ParserProjectBinding:
+    """A binding the patched parser loaders never read."""
+    return ParserProjectBinding(program_dir=None, other_lib_dirs=(), abb_lib_dir=None, mode=CodeMode.DRAFT)
 
 
 # --------------------------------------------------------------------------- #
@@ -221,6 +241,10 @@ def _report_cache_key(project_key: str, analyzer_key: str) -> str:
     return f"{project_key}/{analyzer_key}"
 
 
+def _provenance_graph(cache_key: str, files: frozenset[Path] = frozenset()) -> ProjectGraph:
+    return ProjectGraph(cache_provenance=CacheProvenance(analysis_cache_key=cache_key, analysis_manifest_files=files))
+
+
 def _create_report_cache(
     *,
     use_cache: bool,
@@ -231,7 +255,7 @@ def _create_report_cache(
         _loader_config(),
         use_cache=use_cache,
         debug_enabled_fn=lambda _cfg: debug_enabled,
-        analysis_report_cache_cls=cast(type[AnalysisReportCache], object),
+        analysis_report_cache_cls=AnalysisReportCache,
         get_cache_dir_fn=lambda: cache_dir,
     )
 
@@ -247,7 +271,7 @@ def test_a_disabled_cache_is_reported_once_and_never_built(
         _loader_config(),
         use_cache=False,
         debug_enabled_fn=lambda _cfg: pytest.fail("the debug probe must not run for a disabled cache"),
-        analysis_report_cache_cls=cast(type[AnalysisReportCache], object),
+        analysis_report_cache_cls=AnalysisReportCache,
         get_cache_dir_fn=lambda: pytest.fail("a disabled cache must not resolve a directory"),
     )
 
@@ -264,7 +288,7 @@ def test_debug_mode_disables_the_report_cache(debug_logging: bool, caplog: pytes
         _loader_config(),
         use_cache=True,
         debug_enabled_fn=lambda _cfg: True,
-        analysis_report_cache_cls=cast(type[AnalysisReportCache], object),
+        analysis_report_cache_cls=AnalysisReportCache,
         get_cache_dir_fn=lambda: pytest.fail("debug mode must not resolve a cache directory"),
     )
 
@@ -298,9 +322,9 @@ def test_an_unusable_cache_location_degrades_to_no_cache(
 
 
 def test_a_graph_without_a_manifest_has_no_cache_metadata() -> None:
-    graph = AnalysisGraphStub(analysis_cache_key="project-key")
+    graph = _provenance_graph("project-key")
 
-    assert project_cache.graph_analysis_cache_metadata(cast(ProjectGraph, graph)) is None
+    assert project_cache.graph_analysis_cache_metadata(graph) is None
 
 
 @pytest.mark.parametrize("debug_logging", [True, False])
@@ -317,7 +341,7 @@ def test_a_graph_without_cache_metadata_runs_the_analyzer(
         return "fresh"
 
     result = project_cache.run_with_analysis_report_cache(
-        cast(ProjectGraph, AnalysisGraphStub()),
+        ProjectGraph(),
         report_cache=_report_cache(cache),
         analyzer_cache_key="variables",
         run_fn=run,
@@ -336,10 +360,7 @@ def test_a_current_report_is_served_without_running_the_analyzer(
 ) -> None:
     if debug_logging:
         caplog.set_level(logging.DEBUG, logger="SattLint")
-    graph = AnalysisGraphStub(
-        analysis_cache_key="project-key",
-        analysis_manifest_files=frozenset({Path("programs/TargetA.s")}),
-    )
+    graph = _provenance_graph("project-key", frozenset({Path("programs/TargetA.s")}))
     cache = _ReportCacheStub(payload={"report": "cached"})
     ran: list[str] = []
 
@@ -348,7 +369,7 @@ def test_a_current_report_is_served_without_running_the_analyzer(
         return "fresh"
 
     result = project_cache.run_with_analysis_report_cache(
-        cast(ProjectGraph, graph),
+        graph,
         report_cache=_report_cache(cache),
         analyzer_cache_key="variables",
         run_fn=run,
@@ -365,10 +386,7 @@ def test_a_missing_report_is_computed_and_stored(tmp_path: Path, caplog: pytest.
     caplog.set_level(logging.DEBUG, logger="SattLint")
     source = tmp_path / "TargetA.s"
     source.write_text("body", encoding="utf-8")
-    graph = AnalysisGraphStub(
-        analysis_cache_key="project-key",
-        analysis_manifest_files=frozenset({source}),
-    )
+    graph = _provenance_graph("project-key", frozenset({source}))
     cache = _ReportCacheStub(payload=None)
     ran: list[str] = []
 
@@ -377,7 +395,7 @@ def test_a_missing_report_is_computed_and_stored(tmp_path: Path, caplog: pytest.
         return "fresh"
 
     result = project_cache.run_with_analysis_report_cache(
-        cast(ProjectGraph, graph),
+        graph,
         report_cache=_report_cache(cache),
         analyzer_cache_key="variables",
         run_fn=run,
@@ -393,10 +411,7 @@ def test_a_missing_report_is_computed_and_stored(tmp_path: Path, caplog: pytest.
 
 
 def test_an_unreadable_manifest_file_keeps_the_report_out_of_the_cache(tmp_path: Path) -> None:
-    graph = AnalysisGraphStub(
-        analysis_cache_key="project-key",
-        analysis_manifest_files=frozenset({tmp_path / "gone.s"}),
-    )
+    graph = _provenance_graph("project-key", frozenset({tmp_path / "gone.s"}))
     cache = _ReportCacheStub(payload=None)
     ran: list[str] = []
 
@@ -405,7 +420,7 @@ def test_an_unreadable_manifest_file_keeps_the_report_out_of_the_cache(tmp_path:
         return "fresh"
 
     result = project_cache.run_with_analysis_report_cache(
-        cast(ProjectGraph, graph),
+        graph,
         report_cache=_report_cache(cache),
         analyzer_cache_key="variables",
         run_fn=run,
@@ -430,7 +445,7 @@ def test_an_unreadable_root_contributes_no_files(monkeypatch: pytest.MonkeyPatch
     (root / "Huge.s").write_bytes(b"x" * 4096)
     real_iterdir = Path.iterdir
 
-    def unreadable_iterdir(path: Path) -> Any:
+    def unreadable_iterdir(path: Path) -> Iterator[Path]:
         if path == root:
             raise OSError("permission denied")
         return real_iterdir(path)
@@ -450,7 +465,7 @@ def test_a_file_that_cannot_be_stat_ed_is_not_counted(monkeypatch: pytest.Monkey
     (root / "Small.s").write_bytes(b"x")
     real_stat = Path.stat
 
-    def failing_stat(path: Path, *args: object, **kwargs: object) -> Any:
+    def failing_stat(path: Path, *args: object, **kwargs: object) -> os.stat_result:
         if path == broken:
             raise OSError("cannot stat")
         return real_stat(path, *args, **kwargs)
@@ -570,7 +585,7 @@ def test_discarding_a_frame_that_is_not_registered_changes_nothing(
 def test_target_classification_answers_unknown_without_a_loadable_configuration() -> None:
     # A configuration that cannot build a binding must not move its error out
     # of the per-target failure report.
-    assert loading_module.target_is_library_by_name(cast(ConfigDict, {}), "TargetA") is None
+    assert loading_module.target_is_library_by_name(_partial_config(), "TargetA") is None
 
 
 @pytest.mark.parametrize(
@@ -595,12 +610,12 @@ def test_target_classification_treats_a_discovery_error_as_unknown(
 
 
 def test_the_single_matching_origin_file_identifies_the_target() -> None:
-    graph = AnalysisGraphStub(source_files={Path("libs/Shared.s"), Path("programs/Other.s")})
-    project_bp = named_object("TargetA", origin_file="Shared.s")
+    graph = ProjectGraph(source_files={Path("libs/Shared.s"), Path("programs/Other.s")})
+    project_bp = _picture(origin_file="Shared.s")
 
     paths = loading_module.source_paths_for_current_target(
-        cast(BasePicture, project_bp),
-        cast(ProjectGraph, graph),
+        project_bp,
+        graph,
         unit_equal_fn=lambda left, right: unit_key(left) == unit_key(right),
         unit_key_fn=unit_key,
     )
@@ -611,15 +626,15 @@ def test_the_single_matching_origin_file_identifies_the_target() -> None:
 def test_an_unconfigured_program_directory_classifies_no_library() -> None:
     assert (
         loading_module.target_is_library(
-            cast(ConfigDict, {}),
-            cast(BasePicture, object()),
+            _partial_config(),
+            _picture(),
             ProjectGraph(),
             source_paths_for_current_target_fn=lambda *_args: {Path("x.s")},
             is_within_directory_fn=lambda *_args: False,
         )
         is False
     )
-    assert loading_module.target_is_library_for_code_path(cast(ConfigDict, {}), Path("x.s")) is False
+    assert loading_module.target_is_library_for_code_path(_partial_config(), Path("x.s")) is False
 
 
 # --------------------------------------------------------------------------- #
@@ -657,7 +672,7 @@ def _graph_with_asset(source_path: Path, raw_text: str) -> ProjectGraph:
 
 def _manifest_for(graph: ProjectGraph, cfg: ConfigDict | None = None) -> set[Path]:
     return loading_module.cache_manifest_files(
-        cfg or cast(ConfigDict, {"mode": "draft"}),
+        cfg or _partial_config(mode="draft"),
         graph,
         find_dependency_path_fn=lambda _name: None,
         resolve_graphics_companion_path_fn=lambda *_args, **_kwargs: None,
@@ -713,7 +728,7 @@ def test_the_manifest_records_every_existing_configured_library(tmp_path: Path) 
     first.mkdir()
     second.mkdir()
     # A blank entry between two roots is skipped, and the scan continues.
-    cfg = cast(ConfigDict, {"other_lib_dirs": [str(first), "   ", str(second)], "mode": "official"})
+    cfg = _partial_config(other_lib_dirs=[str(first), "   ", str(second)], mode="official")
 
     files = _manifest_for(ProjectGraph(), cfg)
 
@@ -730,7 +745,7 @@ def test_visiting_an_empty_consumer_list_changes_nothing(monkeypatch: pytest.Mon
     loads: list[object] = []
     monkeypatch.setattr(loading_module, "load_parser_project", lambda *_args, **_kwargs: loads.append(object()))
 
-    loading_module._visit_targets_into_graph(cast(Any, object()), graph, [], lib_names={})
+    loading_module._visit_targets_into_graph(_unused_binding(), graph, [], lib_names={})
 
     assert loads == []
     assert graph.failures == {}
@@ -747,7 +762,7 @@ def test_a_consumer_missing_from_the_batch_result_is_recorded(
     monkeypatch.setattr(loading_module, "load_parser_project", failing_load)
     monkeypatch.setattr(loading_module, "load_parser_projects", lambda *_args: {})
 
-    loading_module._visit_targets_into_graph(cast(Any, object()), graph, [("ConsumerA", None)], lib_names={})
+    loading_module._visit_targets_into_graph(_unused_binding(), graph, [("ConsumerA", None)], lib_names={})
 
     failure = graph.failures[unit_key("ConsumerA")]
     assert failure.name == "ConsumerA"
@@ -764,7 +779,7 @@ def _stub_project_load(monkeypatch: pytest.MonkeyPatch, graph: object) -> None:
     monkeypatch.setattr(loading_module, "_attach_analysis_cache_metadata", lambda *_args, **_kwargs: None)
 
 
-def _load_project(cfg: ConfigDict, target_name: str = "TargetA") -> tuple[object, object]:
+def _load_project(cfg: ConfigDict, target_name: str = "TargetA") -> tuple[BasePicture, ProjectGraph]:
     return loading_module.load_project(
         cfg,
         target_name,
@@ -787,8 +802,9 @@ def test_a_merged_project_view_adopts_the_resolved_origin_file(tmp_path: Path, m
     project_bp, returned = _load_project(cfg)
 
     assert returned is graph
-    assert cast(Any, project_bp).origin_file == "TargetA.s"
-    assert cast(Any, project_bp).origin_lib == "libs"
+    assert isinstance(project_bp, NamedObject)
+    assert project_bp.origin_file == "TargetA.s"
+    assert project_bp.origin_lib == "libs"
 
 
 def test_a_load_without_a_parsed_target_and_no_error_factory_raises(
@@ -802,7 +818,7 @@ def test_a_load_without_a_parsed_target_and_no_error_factory_raises(
 
 
 def test_an_empty_program_batch_returns_an_empty_graph() -> None:
-    asts, graph = loading_module.load_program_asts(cast(ConfigDict, {"mode": "draft"}), [])
+    asts, graph = loading_module.load_program_asts(_partial_config(mode="draft"), [])
 
     assert asts == {}
     assert isinstance(graph, ProjectGraph)
@@ -885,7 +901,7 @@ def test_an_unavailable_cache_directory_skips_the_refresh(tmp_path: Path) -> Non
 
     def load_project_fn(*_args: object, **_kwargs: object) -> tuple[BasePicture, ProjectGraph]:
         loaded.append("load")
-        return cast(BasePicture, object()), ProjectGraph()
+        return _picture(), ProjectGraph()
 
     result = loading_module.ensure_ast_cache(
         _project_config(tmp_path, ["TargetA"]),
