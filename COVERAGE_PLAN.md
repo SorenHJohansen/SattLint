@@ -301,7 +301,7 @@ Pending candidates (not yet approved):
 | Wave | Combined % | Line % | Branch % | Miss remaining | Exclusions added | Commit |
 | --- | --- | --- | --- | --- | --- | --- |
 | Baseline | 90.04 | 92.45 | 83.18 | 4,355 | — | — |
-| 0 | 90.09 | 92.49 | 83.25 | 4,333 | 0 | pending |
+| 0 | 90.09 | 92.49 | 83.25 | 4,333 | 0 | `879e4c78` |
 | 1 | | | | | | |
 | 2 | | | | | | |
 | 3 | | | | | | |
