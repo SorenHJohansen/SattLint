@@ -1,10 +1,11 @@
 # pyright: reportPrivateUsage=false, reportUnknownLambdaType=false, reportUnknownArgumentType=false
 import asyncio
 import os
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import cast
 
 import pytest
 from rich.style import Style
@@ -539,7 +540,7 @@ def test_prompt_app_int_applies_valid_response() -> None:
     cfg = {"output": {"retention_lines": 4000}}
     app_instance = _settings_app(cfg)
 
-    def _fake_present(request: object, on_response_fn: Any = None) -> None:
+    def _fake_present(request: object, on_response_fn: Callable[[object], object] | None = None) -> None:
         assert on_response_fn is not None
         on_response_fn("8000")
 
@@ -554,7 +555,7 @@ def test_prompt_app_int_rejects_invalid_response() -> None:
     cfg = {"output": {"retention_lines": 4000}}
     app_instance = _settings_app(cfg)
 
-    def _fake_present(request: object, on_response_fn: Any = None) -> None:
+    def _fake_present(request: object, on_response_fn: Callable[[object], object] | None = None) -> None:
         assert on_response_fn is not None
         on_response_fn("nope")
 
@@ -604,7 +605,7 @@ def test_results_tree_announces_shown_results_only_when_the_run_changes(
     populated: list[str] = []
     app_instance = _tree_render_app(messages)
 
-    def record_populated(_tree: object, record: RunRecord, **_kwargs: object) -> Any:
+    def record_populated(_tree: object, record: RunRecord, **_kwargs: object) -> results_module._ModuleNavigation:
         populated.append(record.run_id)
         return results_module._ModuleNavigation()
 
@@ -629,7 +630,7 @@ def test_results_tree_announces_shown_results_only_when_the_run_changes(
 
 def test_results_highlight_defers_and_coalesces_run_loads(monkeypatch: pytest.MonkeyPatch) -> None:
     summaries = [SimpleNamespace(run_id="r1"), SimpleNamespace(run_id="r2")]
-    deferred: list[Any] = []
+    deferred: list[Callable[[], object]] = []
     loaded: list[str] = []
     rendered: list[str] = []
     app_instance = SimpleNamespace(
@@ -671,13 +672,13 @@ def test_results_highlight_defers_and_coalesces_run_loads(monkeypatch: pytest.Mo
 def test_delete_selected_run_asks_before_removing_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
     messages: list[str] = []
     deleted: list[str] = []
-    presented: list[tuple[object, Any]] = []
+    presented: list[tuple[object, Callable[[object], object] | None]] = []
     app_instance = SimpleNamespace(_selected_run_record=_run_record("r1"), _active_request=None)
     app_instance._write_output = lambda text: messages.append(str(text))
     app_instance._refresh_results_view = lambda: None
     app_instance._refresh_shell_state = lambda: None
 
-    def _present(request: object, on_response_fn: Any = None) -> None:
+    def _present(request: object, on_response_fn: Callable[[object], object] | None = None) -> None:
         presented.append((request, on_response_fn))
 
     app_instance.present_request = _present
@@ -692,6 +693,7 @@ def test_delete_selected_run_asks_before_removing_the_run(monkeypatch: pytest.Mo
     assert deleted == []
     assert len(presented) == 1
     request, callback = presented[0]
+    assert callback is not None
     assert getattr(request, "kind", None) == "confirm"
     assert "cannot be undone" in getattr(request, "message", "")
 
@@ -833,8 +835,8 @@ def test_results_tree_does_not_toggle_expansion_when_selecting_a_node() -> None:
     parent.expand()
 
     assert tree.auto_expand is False
-    event = cast("Tree.NodeSelected[results_module._ResultsNodeData]", SimpleNamespace(node=parent))
-    tree._expand_node_on_select(event)  # pyright: ignore[reportPrivateUsage]
+    event = Tree.NodeSelected(parent)
+    tree._expand_node_on_select(event)
     assert parent.is_expanded is True
 
 
@@ -1158,8 +1160,8 @@ def test_findings_report_ignores_actions_before_a_selection() -> None:
     assert report.build_count == 0
 
     report.set_acknowledged(frozenset(), run_id="r1")
-    report._rebuild()  # pyright: ignore[reportPrivateUsage]
-    report._refresh_report()  # pyright: ignore[reportPrivateUsage]
+    report._rebuild()
+    report._refresh_report()
     report.action_toggle_ack(0)
 
     assert report.build_count == 0
@@ -1169,7 +1171,7 @@ def test_findings_report_ignores_actions_before_a_selection() -> None:
 def test_apply_results_list_index_ignores_an_out_of_range_index() -> None:
     list_view = SimpleNamespace(children=[object()], index=0)
 
-    results_module._apply_results_list_index(cast(Any, list_view), 5)
+    results_module._apply_results_list_index(cast(ListView, list_view), 5)
 
     assert list_view.index == 0
 
@@ -1296,7 +1298,7 @@ def test_delete_selected_run_ignores_an_active_request() -> None:
 
 def test_delete_selected_run_reports_a_failed_delete(monkeypatch: pytest.MonkeyPatch) -> None:
     messages: list[str] = []
-    callbacks: list[Any] = []
+    callbacks: list[Callable[[object], object] | None] = []
     host = SimpleNamespace(
         _selected_run_record=_record(),
         _active_request=None,
@@ -1316,7 +1318,7 @@ def test_delete_selected_run_reports_a_failed_delete(monkeypatch: pytest.MonkeyP
 
 
 def test_request_results_run_selection_skips_current_and_pending_runs() -> None:
-    deferred: list[Any] = []
+    deferred: list[Callable[[], object]] = []
     host = SimpleNamespace(_results_tree_run_id="r1", _results_pending_run_id=None)
     host.call_after_refresh = deferred.append
     host._apply_pending_results_run_selection = lambda: None
@@ -1454,7 +1456,9 @@ def test_textual_results_rerender_and_acknowledgement_controls(monkeypatch: pyte
 
             tree.select_node(tree.root.children[0].children[0])
             await pilot.pause()
-            assert "Variable issues" in findings_report.renderable.plain
+            renderable = findings_report.renderable
+            assert isinstance(renderable, Text)
+            assert "Variable issues" in renderable.plain
             build_count = findings_report.build_count
 
             app_instance._render_results_tree(record)
@@ -1468,12 +1472,16 @@ def test_textual_results_rerender_and_acknowledgement_controls(monkeypatch: pyte
             assert saved[0][0] == record.run_id
             assert len(saved[0][1]) == 1
             assert "Acknowledged finding." in app_instance._session_output_lines
-            assert "\u2713" in findings_report.renderable.plain
+            acknowledged = findings_report.renderable
+            assert isinstance(acknowledged, Text)
+            assert "\u2713" in acknowledged.plain
             assert findings_report.build_count == build_count + 2
 
             findings_report.set_acknowledged(frozenset(), run_id=record.run_id)
             await pilot.pause()
-            assert "\u2713" not in findings_report.renderable.plain
+            cleared = findings_report.renderable
+            assert isinstance(cleared, Text)
+            assert "\u2713" not in cleared.plain
             assert findings_report.build_count == build_count + 3
 
     asyncio.run(_run())

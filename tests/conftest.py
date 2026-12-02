@@ -1,6 +1,6 @@
 """Shared pytest fixtures and test policies."""
 
-# pyright: reportUnusedFunction=false, reportPrivateUsage=false
+# pyright: reportPrivateUsage=false
 import sys
 from collections.abc import Iterator
 from pathlib import Path

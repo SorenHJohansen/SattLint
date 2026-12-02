@@ -4,12 +4,13 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
-from textual.app import App
+from textual.app import App, ComposeResult
+from textual.screen import Screen
 
 from sattlint import ui as app_textual
 from sattlint.ui import _app_textual_widgets as app_textual_widgets_module
@@ -46,7 +47,7 @@ def test_textual_file_browser_selection_raises_when_required_widgets_are_missing
         candidates=(("demo", ("demo.x",)),),
     )
 
-    def _raise_missing(*_args: Any, **_kwargs: Any) -> object:
+    def _raise_missing(*_args: object, **_kwargs: object) -> object:
         raise LookupError("missing file browser widget")
 
     monkeypatch.setattr(browser, "query_exactly_one", _raise_missing, raising=False)
@@ -186,7 +187,7 @@ def test_textual_file_browser_directory_only_tree_hides_files(tmp_path: Path) ->
     file_path.write_text("draft")
 
     class _TreeHost(App[object]):
-        def compose(self) -> Any:
+        def compose(self) -> ComposeResult:
             yield app_textual_widgets_module._FilteredDirectoryTree(
                 str(tmp_path), directory_only=True, id="file-browser-tree"
             )
@@ -270,7 +271,7 @@ def test_textual_file_browser_directory_only_up_button_disabled_at_root(
 def test_textual_setup_dir_buttons_push_directory_only_picker(
     monkeypatch: pytest.MonkeyPatch, button_id: str, field_key: str, is_list: bool
 ) -> None:
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": "",
         "ABB_lib_dir": "",
@@ -285,7 +286,7 @@ def test_textual_setup_dir_buttons_push_directory_only_picker(
         config_path=None,
         quit_app_error=RuntimeError,
     )
-    pushed: list[tuple[Any, Any]] = []
+    pushed: list[tuple[Screen[object], Callable[[object], None] | None]] = []
     monkeypatch.setattr(app_instance, "push_screen", lambda screen, callback=None: pushed.append((screen, callback)))
 
     app_instance.on_button_pressed(_button_pressed(button_id))

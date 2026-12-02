@@ -24,9 +24,16 @@ import dataclasses
 import inspect
 import re
 from pathlib import Path
-from typing import Any
+from typing import ClassVar, Protocol
 
 from sattlint import parser_api
+
+
+class _DataclassNode(Protocol):
+    """A dataclass class, as far as the census reads it."""
+
+    __dataclass_fields__: ClassVar[dict[str, dataclasses.Field[object]]]
+
 
 #: Node name -> fields in declaration order, for every public AST dataclass.
 AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
@@ -429,9 +436,9 @@ PINNED_NODE_COUNT = 54
 PINNED_FIELD_COUNT = 251
 
 
-def _public_ast_dataclasses() -> dict[str, Any]:
+def _public_ast_dataclasses() -> dict[str, type[_DataclassNode]]:
     """Every dataclass ``parser_api`` exports from the parser's AST models."""
-    nodes: dict[str, Any] = {}
+    nodes: dict[str, type[_DataclassNode]] = {}
     for name in parser_api.__all__:
         obj = getattr(parser_api, name)
         if not inspect.isclass(obj) or not dataclasses.is_dataclass(obj):

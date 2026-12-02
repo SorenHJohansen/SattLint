@@ -1033,7 +1033,7 @@ def test_variable_issue_collection_collect_module_issue_helper_covers_remaining_
     ) in issues
 
 
-def _nested_scope_state() -> Any:
+def _nested_scope_state() -> SimpleNamespace:
     nested_param = Variable(name="NestedParam", datatype="OuterPayload")
     nested_local = Variable(name="NestedLocal", datatype=ScalarDatatype.INTEGER)
     child_local = Variable(name="ChildLocal", datatype=ScalarDatatype.INTEGER)

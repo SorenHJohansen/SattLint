@@ -1,12 +1,10 @@
 # pyright: reportPrivateUsage=false, reportUnknownLambdaType=false, reportUnknownArgumentType=false
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
-from typing import (
-    Any,
-    cast,
-)
 
 import pytest
+from sattline_parser.models.ast_model import ModuleHeader
 from sattline_parser.project import ProjectLoadError
 
 from sattlint import cache as cache_module
@@ -17,7 +15,8 @@ from sattlint.application import (
 from sattlint.application import (
     project as project_application,
 )
-from sattlint.config.types import ConfigDict
+from sattlint.config import DEFAULT_CONFIG
+from sattlint.config.types import ConfigDict, ConfigMode, ConfigPathValue
 from sattlint.core.syntax import CodeMode
 from sattlint.graphics.validation import PictureDisplayPathRow, PictureDisplayRecord
 from sattlint.models.project_graph import ProjectGraph
@@ -30,9 +29,39 @@ from sattlint.project import (
     support as support_module,
 )
 from sattlint.project.parser_adapter import ParserProjectBinding
-from tests.helpers import AnalysisGraphStub, named_object
 from tests.helpers.app_projects import MINI_PROJECT_SOURCE
 from tests.helpers.graphics_attachments_support import graphics_attachments
+
+
+def _config(
+    *,
+    program_dir: ConfigPathValue | None = None,
+    abb_lib_dir: ConfigPathValue | None = None,
+    other_lib_dirs: list[ConfigPathValue] | None = None,
+    analyzed_programs_and_libraries: list[str] | None = None,
+    mode: ConfigMode | None = None,
+    debug: bool | None = None,
+) -> ConfigDict:
+    """The built-in defaults with the named loader knobs overridden."""
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    if program_dir is not None:
+        cfg["program_dir"] = program_dir
+    if abb_lib_dir is not None:
+        cfg["ABB_lib_dir"] = abb_lib_dir
+    if other_lib_dirs is not None:
+        cfg["other_lib_dirs"] = other_lib_dirs
+    if analyzed_programs_and_libraries is not None:
+        cfg["analyzed_programs_and_libraries"] = analyzed_programs_and_libraries
+    if mode is not None:
+        cfg["mode"] = mode
+    if debug is not None:
+        cfg["debug"] = debug
+    return cfg
+
+
+def _picture(name: str) -> BasePicture:
+    """A real, empty base picture for delegation seams."""
+    return BasePicture(header=ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0)))
 
 
 def test_app_analysis_wrappers_delegate_to_underlying_helpers(monkeypatch: pytest.MonkeyPatch):
@@ -49,11 +78,11 @@ def test_app_analysis_wrappers_delegate_to_underlying_helpers(monkeypatch: pytes
     monkeypatch.setattr(analyzer_registry_module, "get_selectable_analyzers", lambda: ["variables"])
 
     assert project_application._target_validation_warnings("TargetA", ["a", "b"]) == ["TargetA:2"]
-    assert list(project_application.iter_loaded_projects(cast(ConfigDict, {}))) == [("TargetA", "bp", "g")]
-    assert project_application.source_paths_for_current_target(cast(Any, "bp"), cast(Any, "graph")) == {
-        Path("TargetA.s")
-    }
-    assert project_application.target_is_library(cast(ConfigDict, {}), cast(Any, "bp"), cast(Any, "graph")) is True
+    picture = _picture("TargetA")
+    graph = ProjectGraph()
+    assert list(project_application.iter_loaded_projects(_config())) == [("TargetA", "bp", "g")]
+    assert project_application.source_paths_for_current_target(picture, graph) == {Path("TargetA.s")}
+    assert project_application.target_is_library(_config(), picture, graph) is True
     assert checks_execution.get_enabled_analyzers() == ["variables"]
 
 
@@ -75,8 +104,8 @@ def test_analysis_loading_helpers_cover_target_accessors_and_refresh_formatting(
     monkeypatch.setattr(support_module, "get_analyzed_targets", lambda cfg: ["TargetA"])
     monkeypatch.setattr(support_module, "require_analyzed_targets", lambda cfg: ["TargetB"])
 
-    assert project_application._get_analyzed_targets(cast(ConfigDict, {})) == ["TargetA"]
-    assert project_application._require_analyzed_targets(cast(ConfigDict, {})) == ["TargetB"]
+    assert project_application._get_analyzed_targets(_config()) == ["TargetA"]
+    assert project_application._require_analyzed_targets(_config()) == ["TargetB"]
     assert loading_support_module._workspace_dependency_suffixes("draft") == (".l", ".z")
     assert loading_support_module._workspace_dependency_suffixes("official") == (".z",)
     assert loading_support_module._workspace_dependency_suffixes(CodeMode.DRAFT) == (".l", ".z")
@@ -114,17 +143,15 @@ def test_analysis_loading_reverse_consumer_helpers_cover_scan_and_queueing(
 
     monkeypatch.setattr(Path, "iterdir", fake_iterdir)
 
-    cfg = {
-        "program_dir": str(program_dir),
-        "other_lib_dirs": [str(other_dir), str(error_dir), str(missing_dir)],
-        "mode": "draft",
-    }
+    cfg = _config(
+        program_dir=program_dir,
+        other_lib_dirs=[other_dir, error_dir, missing_dir],
+        mode="draft",
+    )
 
     # Draft prefers ``.l`` and falls back to ``.z`` when a program has no
     # ``.l`` sidecar, so every program keeps its dependency list.
-    assert list(
-        loading_support_module._iter_workspace_reverse_library_consumer_dependency_files(cast(ConfigDict, cfg))
-    ) == [
+    assert list(loading_support_module._iter_workspace_reverse_library_consumer_dependency_files(cfg)) == [
         ("consumer", program_dir / "consumer.l"),
         ("selected", program_dir / "selected.l"),
         ("remote", other_dir / "remote.z"),
@@ -194,7 +221,7 @@ def test_analysis_loading_reverse_consumer_helpers_cover_scan_and_queueing(
 
     def visit_targets_fn(targets: list[tuple[str, Path | None]]) -> None:
         for target_name, requester_dir in targets:
-            loader.visit_target(target_name, cast(ProjectGraph, "graph"), False, requester_dir, False)
+            loader.visit_target(target_name, ProjectGraph(), False, requester_dir, False)
 
     # The target's program/library classification takes no part in consumer
     # discovery: any dependant that references the selected target loads.
@@ -213,10 +240,10 @@ def test_analysis_loading_reverse_consumer_helpers_cover_scan_and_queueing(
     )
 
     analysis_loading_module._include_reverse_library_consumers(
-        cast(ConfigDict, cfg),
+        cfg,
         selected_target="Selected",
-        root_bp=cast(BasePicture, named_object("BasePicture")),
-        graph=cast(Any, "graph"),
+        root_bp=_picture("BasePicture"),
+        graph=ProjectGraph(),
         find_dependency_path_fn=find_dependency_path_fn,
         read_dependency_names_fn=read_dependency_names_fn,
         visit_targets_fn=visit_targets_fn,
@@ -231,13 +258,9 @@ def test_analysis_loading_reverse_consumer_helpers_cover_scan_and_queueing(
 
 
 def test_analysis_loading_cache_manifest_files_adds_companions_and_dependency_manifests():
-    cfg = {"program_dir": "programs", "mode": "draft"}
-    target_a = SimpleNamespace(header=SimpleNamespace(name="TargetA"), origin_file=None)
-    target_b = SimpleNamespace(header=SimpleNamespace(name="TargetB"), origin_file=None)
-    graph = AnalysisGraphStub(
-        source_files={Path("programs/TargetA.s")},
-        ast_by_name={"TargetA": target_a, "TargetB": target_b},
-    )
+    cfg = _config(program_dir="programs", mode="draft")
+    graph = ProjectGraph(source_files={Path("programs/TargetA.s")})
+    graph.ast_by_name.update({"TargetA": _picture("TargetA"), "TargetB": _picture("TargetB")})
     graph.record_root_origin("TargetA", source_path=Path("programs/TargetA.s"), library_name="programs")
     graph.record_root_origin("TargetB", source_path=Path("libraries/TargetB.s"), library_name="libraries")
 
@@ -245,8 +268,8 @@ def test_analysis_loading_cache_manifest_files_adds_companions_and_dependency_ma
         return source_path.with_suffix(".g")
 
     manifest_files = analysis_loading_module.cache_manifest_files(
-        cast(ConfigDict, cfg),
-        cast(ProjectGraph, graph),
+        cfg,
+        graph,
         find_dependency_path_fn=lambda target_name: (
             Path("libraries" if target_name == "TargetB" else "programs") / f"{target_name}.z"
         ),
@@ -302,7 +325,12 @@ def test_visit_targets_into_graph_keeps_consumers_that_load(monkeypatch: pytest.
     monkeypatch.setattr(analysis_loading_module, "record_project_load_failure", fake_record_project_load_failure)
 
     analysis_loading_module._visit_targets_into_graph(
-        cast(Any, object()),
+        ParserProjectBinding(
+            program_dir=Path("programs"),
+            other_lib_dirs=(),
+            abb_lib_dir=None,
+            mode=CodeMode.DRAFT,
+        ),
         ProjectGraph(),
         [("ConsumerA", None), ("ConsumerB", None)],
         lib_names={},
@@ -336,7 +364,12 @@ def test_visit_targets_into_graph_batch_marks_every_consumer_as_root(monkeypatch
     monkeypatch.setattr(analysis_loading_module, "convert_project_into_graph", fake_convert_project_into_graph)
 
     analysis_loading_module._visit_targets_into_graph(
-        cast(Any, object()),
+        ParserProjectBinding(
+            program_dir=Path("programs"),
+            other_lib_dirs=(),
+            abb_lib_dir=None,
+            mode=CodeMode.DRAFT,
+        ),
         ProjectGraph(),
         [("ConsumerA", None), ("ConsumerB", None)],
         lib_names={},
@@ -378,7 +411,7 @@ def test_analysis_loading_cache_manifest_files_adds_distribution_companions(tmp_
     graph = ProjectGraph(source_files={draft_body, official_body})
 
     manifest_files = analysis_loading_module.cache_manifest_files(
-        cast(ConfigDict, {"program_dir": str(tmp_path), "mode": "draft"}),
+        _config(program_dir=tmp_path, mode="draft"),
         graph,
         find_dependency_path_fn=lambda _target_name: None,
         resolve_graphics_companion_path_fn=lambda _source_path, **_kwargs: None,
@@ -395,7 +428,7 @@ def test_reverse_consumer_scan_prefers_the_mode_sidecar_and_falls_back(tmp_path:
     (program_dir / "OfficialOnly.z").write_text("", encoding="utf-8")
 
     draft = loading_support_module._iter_workspace_reverse_library_consumer_dependency_files(
-        cast(ConfigDict, {"program_dir": str(program_dir), "other_lib_dirs": [], "mode": "draft"})
+        _config(program_dir=program_dir, other_lib_dirs=[], mode="draft")
     )
     assert list(draft) == [
         ("Both", program_dir / "Both.l"),
@@ -403,13 +436,13 @@ def test_reverse_consumer_scan_prefers_the_mode_sidecar_and_falls_back(tmp_path:
     ]
 
     official = loading_support_module._iter_workspace_reverse_library_consumer_dependency_files(
-        cast(ConfigDict, {"program_dir": str(program_dir), "other_lib_dirs": [], "mode": "official"})
+        _config(program_dir=program_dir, other_lib_dirs=[], mode="official")
     )
     assert list(official) == [("Both", program_dir / "Both.z"), ("OfficialOnly", program_dir / "OfficialOnly.z")]
 
 
 def test_cache_manifest_uses_one_mode_for_both_companion_families():
-    graph = AnalysisGraphStub(source_files={Path("programs/Target.s")})
+    graph = ProjectGraph(source_files={Path("programs/Target.s")})
     seen: dict[str, object] = {}
 
     def graphics_companion(_source: Path, *, mode: CodeMode | None = None) -> None:
@@ -421,8 +454,8 @@ def test_cache_manifest_uses_one_mode_for_both_companion_families():
         return None
 
     analysis_loading_module.cache_manifest_files(
-        cast(ConfigDict, {}),
-        cast(ProjectGraph, graph),
+        _config(),
+        graph,
         find_dependency_path_fn=lambda _name: None,
         resolve_graphics_companion_path_fn=graphics_companion,
         resolve_distribution_companion_path_fn=distribution_companion,
@@ -433,23 +466,16 @@ def test_cache_manifest_uses_one_mode_for_both_companion_families():
 
 
 def test_reverse_consumer_scan_ignores_a_missing_program_dir():
-    assert (
-        list(loading_support_module._iter_workspace_reverse_library_consumer_dependency_files(cast(ConfigDict, {})))
-        == []
-    )
+    assert list(loading_support_module._iter_workspace_reverse_library_consumer_dependency_files(_config())) == []
 
 
 def _draft_project_cfg(program_dir: Path, target_name: str) -> ConfigDict:
-    return cast(
-        ConfigDict,
-        {
-            "program_dir": str(program_dir),
-            "other_lib_dirs": [],
-            "ABB_lib_dir": None,
-            "mode": "draft",
-            "debug": False,
-            "analyzed_programs_and_libraries": [target_name],
-        },
+    return _config(
+        program_dir=program_dir,
+        other_lib_dirs=[],
+        mode="draft",
+        debug=False,
+        analyzed_programs_and_libraries=[target_name],
     )
 
 
@@ -498,10 +524,7 @@ def test_cache_manifest_tracks_a_sidecar_of_a_unit_that_does_not_consume_the_tar
     target.write_text("", encoding="utf-8")
     unrelated = program_dir / "Unrelated.z"
     unrelated.write_text("Other\n", encoding="utf-8")
-    cfg = cast(
-        ConfigDict,
-        {"program_dir": str(program_dir), "other_lib_dirs": [], "ABB_lib_dir": None, "mode": "official"},
-    )
+    cfg = _config(program_dir=program_dir, other_lib_dirs=[], mode="official")
 
     files = analysis_loading_module.cache_manifest_files(
         cfg,
@@ -562,10 +585,7 @@ def test_cache_manifest_tracks_a_picture_display_asset_candidate(tmp_path: Path)
     body = program_dir / "Target.s"
     body.write_text("", encoding="utf-8")
     graph = _graph_with_scr_asset(body, "scr:pump.bmp")
-    cfg = cast(
-        ConfigDict,
-        {"program_dir": str(program_dir), "other_lib_dirs": [], "ABB_lib_dir": None, "mode": "draft"},
-    )
+    cfg = _config(program_dir=program_dir, other_lib_dirs=[], mode="draft")
 
     def manifest_files() -> set[Path]:
         return analysis_loading_module.cache_manifest_files(
@@ -604,10 +624,7 @@ def test_cache_manifest_tracks_a_missing_asset_parent_directory(tmp_path: Path) 
     program_dir = tmp_path / "programs"
     body = program_dir / "Target.s"
     graph = _graph_with_scr_asset(body, "scr:pump.bmp", source_files=set())
-    cfg = cast(
-        ConfigDict,
-        {"program_dir": str(program_dir), "other_lib_dirs": [], "ABB_lib_dir": None, "mode": "draft"},
-    )
+    cfg = _config(program_dir=program_dir, other_lib_dirs=[], mode="draft")
 
     def manifest_files() -> set[Path]:
         return analysis_loading_module.cache_manifest_files(

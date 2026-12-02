@@ -1378,13 +1378,6 @@
     "pyright": 1,
     "type_ignore": 0
   },
-  "tests/analyzers/test_walk_utils.py": {
-    "any": 0,
-    "cast": 0,
-    "object": 0,
-    "pyright": 1,
-    "type_ignore": 0
-  },
   "tests/analyzers/variables/test_dependency_reads.py": {
     "any": 0,
     "cast": 0,
@@ -1393,7 +1386,7 @@
     "type_ignore": 0
   },
   "tests/analyzers/variables/test_execution_and_issue_collection.py": {
-    "any": 3,
+    "any": 2,
     "cast": 0,
     "object": 23,
     "pyright": 2,
@@ -1470,14 +1463,14 @@
     "type_ignore": 0
   },
   "tests/analyzers/variables/test_variable_traversal_coverage.py": {
-    "any": 2,
+    "any": 0,
     "cast": 4,
     "object": 2,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/analyzers/variables/test_variables_access_and_contract_helpers.py": {
-    "any": 6,
+    "any": 5,
     "cast": 1,
     "object": 91,
     "pyright": 1,
@@ -1561,9 +1554,9 @@
     "type_ignore": 0
   },
   "tests/app/test_analysis_checks.py": {
-    "any": 30,
-    "cast": 77,
-    "object": 39,
+    "any": 0,
+    "cast": 1,
+    "object": 41,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1582,29 +1575,29 @@
     "type_ignore": 0
   },
   "tests/app/test_analysis_load_project.py": {
-    "any": 1,
-    "cast": 24,
-    "object": 31,
+    "any": 0,
+    "cast": 4,
+    "object": 42,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_analysis_loading.py": {
-    "any": 7,
-    "cast": 27,
+    "any": 0,
+    "cast": 0,
     "object": 6,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_analysis_project_cache.py": {
     "any": 0,
-    "cast": 31,
-    "object": 58,
+    "cast": 3,
+    "object": 72,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_analysis_run.py": {
     "any": 0,
-    "cast": 12,
+    "cast": 3,
     "object": 2,
     "pyright": 1,
     "type_ignore": 0
@@ -1617,22 +1610,22 @@
     "type_ignore": 0
   },
   "tests/app/test_analyzer_workers.py": {
-    "any": 2,
-    "cast": 6,
-    "object": 6,
+    "any": 0,
+    "cast": 0,
+    "object": 4,
     "pyright": 1,
     "type_ignore": 1
   },
   "tests/app/test_app_base.py": {
-    "any": 13,
-    "cast": 13,
-    "object": 0,
+    "any": 1,
+    "cast": 1,
+    "object": 12,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_app_config_validation.py": {
     "any": 0,
-    "cast": 27,
+    "cast": 16,
     "object": 2,
     "pyright": 1,
     "type_ignore": 0
@@ -1645,44 +1638,44 @@
     "type_ignore": 0
   },
   "tests/app/test_app_textual_actions.py": {
-    "any": 26,
-    "cast": 20,
-    "object": 78,
+    "any": 0,
+    "cast": 3,
+    "object": 85,
     "pyright": 1,
     "type_ignore": 4
   },
   "tests/app/test_app_textual_analyze_run.py": {
-    "any": 1,
+    "any": 0,
     "cast": 0,
     "object": 27,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_app_textual_analyze_view.py": {
-    "any": 2,
+    "any": 1,
     "cast": 0,
     "object": 4,
     "pyright": 1,
     "type_ignore": 1
   },
   "tests/app/test_app_textual_app_coverage.py": {
-    "any": 4,
+    "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 4,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_app_textual_change_review.py": {
-    "any": 6,
-    "cast": 3,
-    "object": 0,
+    "any": 0,
+    "cast": 1,
+    "object": 4,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_app_textual_file_browser.py": {
-    "any": 6,
+    "any": 0,
     "cast": 0,
-    "object": 12,
+    "object": 17,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1701,10 +1694,10 @@
     "type_ignore": 1
   },
   "tests/app/test_app_textual_results.py": {
-    "any": 9,
-    "cast": 7,
-    "object": 11,
-    "pyright": 4,
+    "any": 0,
+    "cast": 6,
+    "object": 23,
+    "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_app_textual_run_history.py": {
@@ -1715,30 +1708,30 @@
     "type_ignore": 0
   },
   "tests/app/test_app_textual_settings.py": {
-    "any": 7,
+    "any": 0,
     "cast": 2,
-    "object": 25,
+    "object": 31,
     "pyright": 1,
     "type_ignore": 1
   },
   "tests/app/test_app_textual_setup.py": {
-    "any": 11,
+    "any": 0,
     "cast": 0,
-    "object": 6,
+    "object": 17,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_app_textual_setup_coverage.py": {
-    "any": 25,
+    "any": 0,
     "cast": 4,
-    "object": 13,
+    "object": 35,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_app_textual_setup_paths.py": {
-    "any": 14,
+    "any": 0,
     "cast": 0,
-    "object": 9,
+    "object": 23,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1750,44 +1743,44 @@
     "type_ignore": 0
   },
   "tests/app/test_app_textual_shell.py": {
-    "any": 2,
+    "any": 0,
     "cast": 0,
-    "object": 1,
+    "object": 3,
     "pyright": 1,
     "type_ignore": 1
   },
   "tests/app/test_app_textual_startup.py": {
-    "any": 16,
+    "any": 0,
     "cast": 1,
-    "object": 5,
+    "object": 17,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_app_textual_widgets.py": {
-    "any": 23,
+    "any": 0,
     "cast": 10,
-    "object": 38,
+    "object": 46,
     "pyright": 1,
     "type_ignore": 3
   },
   "tests/app/test_application_checks_coverage.py": {
-    "any": 2,
-    "cast": 18,
-    "object": 19,
+    "any": 0,
+    "cast": 9,
+    "object": 21,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_application_support_coverage.py": {
     "any": 0,
-    "cast": 8,
-    "object": 8,
-    "pyright": 1,
+    "cast": 1,
+    "object": 7,
+    "pyright": 0,
     "type_ignore": 0
   },
   "tests/app/test_cancellation_coverage.py": {
-    "any": 8,
+    "any": 1,
     "cast": 1,
-    "object": 36,
+    "object": 41,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1799,16 +1792,16 @@
     "type_ignore": 0
   },
   "tests/app/test_cli.py": {
-    "any": 2,
-    "cast": 18,
-    "object": 20,
+    "any": 0,
+    "cast": 2,
+    "object": 15,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_cli_baseline.py": {
     "any": 0,
-    "cast": 27,
-    "object": 23,
+    "cast": 0,
+    "object": 17,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1821,21 +1814,21 @@
   },
   "tests/app/test_cli_entry_coverage.py": {
     "any": 0,
-    "cast": 12,
-    "object": 10,
+    "cast": 2,
+    "object": 6,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_cli_headless.py": {
     "any": 0,
-    "cast": 1,
+    "cast": 0,
     "object": 33,
     "pyright": 0,
     "type_ignore": 0
   },
   "tests/app/test_cli_light_startup.py": {
     "any": 0,
-    "cast": 2,
+    "cast": 0,
     "object": 3,
     "pyright": 0,
     "type_ignore": 0
@@ -1856,22 +1849,22 @@
   },
   "tests/app/test_finding_source_location.py": {
     "any": 0,
-    "cast": 1,
-    "object": 7,
+    "cast": 0,
+    "object": 6,
     "pyright": 0,
     "type_ignore": 1
   },
   "tests/app/test_subprocess_analysis.py": {
     "any": 0,
-    "cast": 2,
+    "cast": 0,
     "object": 13,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_warm_target_cache.py": {
-    "any": 10,
-    "cast": 11,
-    "object": 11,
+    "any": 0,
+    "cast": 3,
+    "object": 6,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2149,16 +2142,23 @@
     "type_ignore": 0
   },
   "tests/corpus/finding_support.py": {
-    "any": 2,
+    "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 1,
+    "pyright": 0,
+    "type_ignore": 0
+  },
+  "tests/corpus/manifest_support.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 9,
     "pyright": 0,
     "type_ignore": 0
   },
   "tests/corpus/test_ast_census.py": {
-    "any": 2,
+    "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 1,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -2171,15 +2171,15 @@
   },
   "tests/corpus/test_manifest_schema.py": {
     "any": 0,
-    "cast": 6,
+    "cast": 0,
     "object": 21,
     "pyright": 0,
     "type_ignore": 0
   },
   "tests/corpus/test_workspace_corpus.py": {
-    "any": 14,
-    "cast": 10,
-    "object": 0,
+    "any": 0,
+    "cast": 0,
+    "object": 14,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -2205,23 +2205,23 @@
     "type_ignore": 0
   },
   "tests/helpers/app_projects.py": {
-    "any": 1,
+    "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 1,
     "pyright": 0,
     "type_ignore": 0
   },
   "tests/helpers/app_textual_support.py": {
-    "any": 17,
+    "any": 3,
     "cast": 1,
-    "object": 3,
+    "object": 6,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/helpers/change_review_support.py": {
     "any": 0,
-    "cast": 2,
-    "object": 1,
+    "cast": 1,
+    "object": 0,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -2247,7 +2247,7 @@
     "type_ignore": 0
   },
   "tests/helpers/variable_test_support.py": {
-    "any": 4,
+    "any": 2,
     "cast": 0,
     "object": 11,
     "pyright": 0,
@@ -2408,9 +2408,9 @@
     "type_ignore": 0
   },
   "tests/test_corpus_analyzers.py": {
-    "any": 12,
+    "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 7,
     "pyright": 0,
     "type_ignore": 0
   },

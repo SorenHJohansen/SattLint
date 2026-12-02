@@ -33,7 +33,7 @@ import json
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Literal
 
 import pytest
 
@@ -49,6 +49,7 @@ from sattlint.analyzers.registry import (
 )
 from tests.corpus.corpus_rules import analyzer_id_for_label
 from tests.corpus.finding_support import report_finding_ids
+from tests.corpus.manifest_support import is_object_table, object_table, string_list
 from tests.helpers.project_loading import load_target_project
 
 MANIFESTS_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "corpus" / "manifests"
@@ -141,13 +142,13 @@ class WorkspaceRun:
     missing_dependency_count: int
 
 
-def _load_workspace_manifests() -> list[tuple[str, dict[str, Any]]]:
-    manifests: list[tuple[str, dict[str, Any]]] = []
+def _load_workspace_manifests() -> list[tuple[str, dict[str, object]]]:
+    manifests: list[tuple[str, dict[str, object]]] = []
     for path in sorted(MANIFESTS_DIR.glob("*.json")):
         payload = json.loads(path.read_text(encoding="utf-8"))
-        if payload.get("mode") != "workspace":
+        if not is_object_table(payload) or payload.get("mode") != "workspace":
             continue
-        manifests.append((str(payload["case_id"]), cast("dict[str, Any]", payload)))
+        manifests.append((str(payload["case_id"]), payload))
     return manifests
 
 
@@ -155,32 +156,32 @@ _WORKSPACE_MANIFESTS = _load_workspace_manifests()
 SCHEMA_ONLY_IDS = frozenset(SCHEMA_ONLY_WORKSPACE_CASES)
 
 
-def _executable_manifests() -> list[tuple[str, dict[str, Any]]]:
+def _executable_manifests() -> list[tuple[str, dict[str, object]]]:
     return [(case_id, manifest) for case_id, manifest in _WORKSPACE_MANIFESTS if case_id not in SCHEMA_ONLY_IDS]
 
 
-def _target_path(manifest: dict[str, Any]) -> Path:
+def _target_path(manifest: dict[str, object]) -> Path:
     return (MANIFESTS_DIR / str(manifest["target_file"])).resolve()
 
 
-def _status(manifest: dict[str, Any]) -> dict[str, Any]:
-    expectation = cast("dict[str, Any]", manifest["expectation"])
-    fragments = cast("dict[str, Any]", expectation.get("artifact_fragments", {}))
-    return cast("dict[str, Any]", fragments.get("status.json", {}))
+def _status(manifest: dict[str, object]) -> dict[str, object]:
+    expectation = object_table(manifest["expectation"], context="manifest expectation")
+    fragments = object_table(expectation.get("artifact_fragments", {}), context="artifact fragments")
+    return object_table(fragments.get("status.json", {}), context="status artifact")
 
 
-def _summary(manifest: dict[str, Any]) -> dict[str, Any]:
-    expectation = cast("dict[str, Any]", manifest["expectation"])
-    fragments = cast("dict[str, Any]", expectation.get("artifact_fragments", {}))
-    return cast("dict[str, Any]", fragments.get("summary.json", {}))
+def _summary(manifest: dict[str, object]) -> dict[str, object]:
+    expectation = object_table(manifest["expectation"], context="manifest expectation")
+    fragments = object_table(expectation.get("artifact_fragments", {}), context="artifact fragments")
+    return object_table(fragments.get("summary.json", {}), context="summary artifact")
 
 
-def _unpinned_labels(manifest: dict[str, Any]) -> list[str]:
-    expectation = cast("dict[str, Any]", manifest["expectation"])
-    return [str(label) for label in expectation.get("unpinned_finding_ids", [])]
+def _unpinned_labels(manifest: dict[str, object]) -> list[str]:
+    expectation = object_table(manifest["expectation"], context="manifest expectation")
+    return string_list(expectation.get("unpinned_finding_ids", []), context="unpinned_finding_ids")
 
 
-def _run_workspace(manifest: dict[str, Any]) -> WorkspaceRun:
+def _run_workspace(manifest: dict[str, object]) -> WorkspaceRun:
     """Run every selectable analyzer and return the observed result.
 
     The returned counter is keyed by analyzer finding id. A load failure raises,
@@ -219,7 +220,7 @@ def _run_workspace(manifest: dict[str, Any]) -> WorkspaceRun:
 
 
 def _declared_counts(
-    manifest: dict[str, Any],
+    manifest: dict[str, object],
     failures: list[ManifestFailure],
 ) -> tuple[Counter[str], dict[str, str]]:
     """Resolve the manifest's rule labels to one expected count per finding id."""
@@ -227,10 +228,10 @@ def _declared_counts(
     rule_counts = _summary(manifest).get("rule_counts")
     declared: Counter[str] = Counter()
     labels: dict[str, str] = {}
-    if not isinstance(rule_counts, dict):
+    if not is_object_table(rule_counts):
         return declared, labels
 
-    for label, expected_count in cast("dict[str, object]", rule_counts).items():
+    for label, expected_count in rule_counts.items():
         if not isinstance(expected_count, int) or isinstance(expected_count, bool):
             failures.append(
                 ManifestFailure("finding-expectation", f"{case_id}: corpus rule {label!r} count is not an integer")
@@ -250,19 +251,19 @@ def _declared_counts(
     return declared, labels
 
 
-def _finding_failures(manifest: dict[str, Any], run: WorkspaceRun) -> list[ManifestFailure]:
+def _finding_failures(manifest: dict[str, object], run: WorkspaceRun) -> list[ManifestFailure]:
     """Every finding expectation the run disagrees with."""
     case_id = str(manifest["case_id"])
-    expectation = cast("dict[str, Any]", manifest["expectation"])
+    expectation = object_table(manifest["expectation"], context="manifest expectation")
     failures: list[ManifestFailure] = []
 
-    for label in (str(label) for label in expectation.get("expected_finding_ids", [])):
+    for label in string_list(expectation.get("expected_finding_ids", []), context="expected_finding_ids"):
         if run.counts[analyzer_id_for_label(label)] == 0:
             failures.append(
                 ManifestFailure("finding-expectation", f"{case_id}: expected corpus rule {label!r} was not emitted")
             )
 
-    for label in (str(label) for label in expectation.get("forbidden_finding_ids", [])):
+    for label in string_list(expectation.get("forbidden_finding_ids", []), context="forbidden_finding_ids"):
         finding_id = analyzer_id_for_label(label)
         if run.counts[finding_id]:
             failures.append(
@@ -273,7 +274,7 @@ def _finding_failures(manifest: dict[str, Any], run: WorkspaceRun) -> list[Manif
             )
 
     unpinned_ids = [analyzer_id_for_label(label) for label in _unpinned_labels(manifest)]
-    if not isinstance(_summary(manifest).get("rule_counts"), dict) and not unpinned_ids:
+    if not is_object_table(_summary(manifest).get("rule_counts")) and not unpinned_ids:
         failures.append(
             ManifestFailure(
                 "finding-expectation",
@@ -339,7 +340,7 @@ def _finding_failures(manifest: dict[str, Any], run: WorkspaceRun) -> list[Manif
     return failures
 
 
-def _manifest_failures(manifest: dict[str, Any]) -> list[ManifestFailure]:
+def _manifest_failures(manifest: dict[str, object]) -> list[ManifestFailure]:
     """Every way the manifest's expectation and a real run disagree."""
     case_id = str(manifest["case_id"])
     try:
@@ -369,7 +370,7 @@ def _manifest_failures(manifest: dict[str, Any]) -> list[ManifestFailure]:
     "case_id,manifest",
     [pytest.param(case_id, manifest, id=case_id) for case_id, manifest in _executable_manifests()],
 )
-def test_workspace_manifest_run(case_id: str, manifest: dict[str, Any]) -> None:
+def test_workspace_manifest_run(case_id: str, manifest: dict[str, object]) -> None:
     """A workspace fixture matches its exact rule counts, total, and dependencies."""
     failures = _manifest_failures(manifest)
     assert not failures, "\n".join(failure.detail for failure in failures)

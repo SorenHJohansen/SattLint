@@ -7,11 +7,13 @@ import asyncio
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import cast
 
 import pytest
+from textual.widgets import Button
 
 from sattlint.application import change_review as change_review_application
+from sattlint.change_review import ChangeReviewResult
 from sattlint.cli import startup as app_module
 from sattlint.cli.startup import analysis_handler_fns
 from sattlint.config.types import ConfigDict
@@ -19,6 +21,7 @@ from tests.helpers.app_textual_support import (
     isolate_app_config_path,
     isolate_textual_projects,
     make_textual_app,
+    typed_cfg,
 )
 
 # Re-export the autouse fixtures so pytest registers them for this module.
@@ -29,7 +32,7 @@ __all__ = [
 
 pytestmark = pytest.mark.unit
 
-_CHANGE_REVIEW_CFG: dict[str, Any] = {
+_CHANGE_REVIEW_CFG: dict[str, object] = {
     "analyzed_programs_and_libraries": ["TargetA"],
     "mode": "draft",
     "debug": False,
@@ -43,36 +46,37 @@ def test_generate_change_review_handler_is_registered_for_tui() -> None:
 
 
 def test_generate_change_review_handler_requires_targets(tmp_path: Path) -> None:
-    cfg = cast(
-        ConfigDict,
+    cfg = typed_cfg(
         {
             "analyzed_programs_and_libraries": [],
             "program_dir": str(tmp_path),
             "mode": "draft",
             "debug": False,
             "review": {"output_dir": ""},
-        },
+        }
     )
     with pytest.raises(RuntimeError):
         change_review_application.generate_change_review(cfg, [])
 
 
 def test_generate_change_review_continues_past_a_failed_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    cfg = cast(
-        ConfigDict,
+    cfg = typed_cfg(
         {
             "analyzed_programs_and_libraries": ["Bad", "Good"],
             "program_dir": str(tmp_path),
             "mode": "draft",
             "debug": False,
             "review": {"output_dir": ""},
-        },
+        }
     )
 
-    def fake_run_review(_cfg: ConfigDict, target: str, *, output_dir: Path) -> Any:
+    def fake_run_review(_cfg: ConfigDict, target: str, *, output_dir: Path) -> ChangeReviewResult:
         if target == "Bad":
             raise ValueError("target is stale")
-        return SimpleNamespace(json_path=output_dir / "Good.json", markdown_path=output_dir / "Good.md")
+        return cast(
+            ChangeReviewResult,
+            SimpleNamespace(json_path=output_dir / "Good.json", markdown_path=output_dir / "Good.md"),
+        )
 
     monkeypatch.setattr(change_review_application, "run_review", fake_run_review)
 
@@ -87,18 +91,17 @@ def test_generate_change_review_continues_past_a_failed_target(tmp_path: Path, m
 def test_generate_change_review_reports_when_every_target_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cfg = cast(
-        ConfigDict,
+    cfg = typed_cfg(
         {
             "analyzed_programs_and_libraries": ["Bad", "Worse"],
             "program_dir": str(tmp_path),
             "mode": "draft",
             "debug": False,
             "review": {"output_dir": ""},
-        },
+        }
     )
 
-    def fake_run_review(_cfg: ConfigDict, target: str, *, output_dir: Path) -> Any:
+    def fake_run_review(_cfg: ConfigDict, target: str, *, output_dir: Path) -> ChangeReviewResult:
         raise ValueError(f"{target} is stale")
 
     monkeypatch.setattr(change_review_application, "run_review", fake_run_review)
@@ -121,7 +124,7 @@ def _setup_has_targets() -> bool:
 
 
 def test_change_review_action_invokes_handler_with_cfg_and_targets() -> None:
-    captured: dict[str, Any] = {}
+    captured: dict[str, object] = {}
 
     def fake_handler(cfg: ConfigDict, target_names: list[str]) -> str:
         captured["cfg"] = cfg
@@ -133,11 +136,11 @@ def test_change_review_action_invokes_handler_with_cfg_and_targets() -> None:
         project=False,
         analysis_handlers={"generate_change_review": fake_handler},
     )
-    started: dict[str, Any] = {}
+    started: dict[str, object] = {}
 
     def start_action(
         label: str,
-        fn: Callable[[], Any],
+        fn: Callable[[], object],
         *,
         action_id: str,
         cancellable: bool = False,
@@ -157,7 +160,9 @@ def test_change_review_action_invokes_handler_with_cfg_and_targets() -> None:
     app_instance._run_generate_change_review()
 
     assert started["label"] == "Generate Change Review"
-    started["fn"]()
+    started_fn = started["fn"]
+    assert callable(started_fn)
+    started_fn()
     assert captured["targets"] == ["TargetA"]
     assert any("generated" in line for line in emitted)
 
@@ -167,7 +172,7 @@ def test_change_review_button_dispatch() -> None:
     calls: list[str] = []
     app_instance._run_generate_change_review = lambda: calls.append("pressed")
 
-    app_instance.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="output-generate-change-review")))
+    app_instance.on_button_pressed(Button.Pressed(Button("", id="output-generate-change-review")))
     assert calls == ["pressed"]
 
 

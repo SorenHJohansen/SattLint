@@ -9,8 +9,8 @@ import logging
 import os
 import sys
 from collections.abc import Callable, Iterator, Mapping
+from copy import deepcopy
 from pathlib import Path
-from typing import cast
 
 import pytest
 from sattline_parser.models.ast_model import BasePicture
@@ -40,6 +40,7 @@ from sattlint.cli._findings import (
 from sattlint.cli._output import CliError
 from sattlint.cli._project import project_payload
 from sattlint.cli.entry import build_cli_parser, run_cli
+from sattlint.config import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
 from sattlint.core.progress import AnalysisProgressEvent, ProgressPhase, parse_progress_line
 from sattlint.models.project_graph import ProjectGraph
@@ -152,6 +153,14 @@ def _fake_collect(result: ChecksRunResult) -> Callable[..., ChecksRunResult]:
         return result
 
     return _collect
+
+
+def _config(*, analyzed_programs_and_libraries: list[str] | None = None) -> ConfigDict:
+    """A complete config table with the named loader knobs overridden."""
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    if analyzed_programs_and_libraries is not None:
+        cfg["analyzed_programs_and_libraries"] = analyzed_programs_and_libraries
+    return cfg
 
 
 def _no_loaded_projects(_cfg: ConfigDict, **_kwargs: object) -> Iterator[tuple[str, BasePicture, ProjectGraph]]:
@@ -1117,7 +1126,7 @@ def test_collect_run_checks_result_records_saved_run_id(
     spec = get_selectable_analyzers()[0]
     monkeypatch.setattr(checks_records, "get_runs_dir_or_none", lambda: tmp_path / "runs")
     result = checks_module.collect_run_checks_result(
-        cast(ConfigDict, {"analyzed_programs_and_libraries": ["Demo"]}),
+        _config(analyzed_programs_and_libraries=["Demo"]),
         [spec.key],
         use_cache=False,
         persist_run=True,

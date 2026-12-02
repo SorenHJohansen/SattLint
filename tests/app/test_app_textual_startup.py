@@ -8,7 +8,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import cast
 
 import pytest
 
@@ -18,6 +18,7 @@ from sattlint.application import analyze as analyze_application
 from sattlint.cli import interaction as cli_interaction
 from sattlint.cli import startup as app
 from sattlint.cli.interaction import MenuInteraction
+from sattlint.config.types import ConfigDict
 from sattlint.ui import _app_textual_app as app_textual_module
 from sattlint.ui import _app_textual_shared as app_textual_shared_module
 from tests.helpers.app_textual_support import (
@@ -137,7 +138,7 @@ def test_main_clears_the_menu_interaction_bridge_after_the_shell_exits() -> None
     interaction = _menu_interaction()
     during_run: list[MenuInteraction | None] = []
 
-    def _run_shell(_cfg: dict[str, Any], **_kwargs: Any) -> None:
+    def _run_shell(_cfg: ConfigDict, **_kwargs: object) -> None:
         app.set_textual_menu_interaction(interaction)
         during_run.append(cli_interaction.textual_menu_interaction())
 
@@ -173,12 +174,12 @@ def test_app_clear_screen_is_noop_with_textual_interaction(monkeypatch: pytest.M
 
 
 def test_run_interactive_session_dispatches_to_textual_shell(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: dict[str, Any] = {}
+    seen: dict[str, object] = {}
 
-    def _fake_run_textual_shell(cfg: dict[str, Any], **kwargs: Any) -> None:
+    def _fake_run_textual_shell(cfg: ConfigDict, **kwargs: object) -> None:
         seen.update({"cfg": cfg, **kwargs})
 
-    def _summarize_targets(_cfg: dict[str, Any]) -> str:
+    def _summarize_targets(_cfg: ConfigDict) -> str:
         return "targets"
 
     monkeypatch.setattr(
@@ -217,14 +218,14 @@ def test_run_interactive_session_dispatches_to_textual_shell(monkeypatch: pytest
 
 
 def test_run_textual_shell_passes_ensure_ast_cache_fn_to_app(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: dict[str, Any] = {}
+    seen: dict[str, object] = {}
     events: list[tuple[str, object]] = []
 
     class FakeMainApp:
-        def __init__(self, **kwargs: Any) -> None:
+        def __init__(self, **kwargs: object) -> None:
             seen.update(kwargs)
 
-        def call_from_thread(self, callback: Any, request: Any) -> None:
+        def call_from_thread(self, callback: Callable[[object], None], request: object) -> None:
             callback(request)
 
         def run(self) -> None:
@@ -232,7 +233,7 @@ def test_run_textual_shell_passes_ensure_ast_cache_fn_to_app(monkeypatch: pytest
 
     monkeypatch.setattr(app_textual_module, "SattLintTextualApp", FakeMainApp)
 
-    def _ensure_ast_cache(_cfg: dict[str, Any], *, emit_output_fn: object | None = None) -> bool:
+    def _ensure_ast_cache(_cfg: ConfigDict, *, emit_output_fn: object | None = None) -> bool:
         return True
 
     app_textual.run_textual_shell(
@@ -253,13 +254,13 @@ def test_run_textual_shell_passes_ensure_ast_cache_fn_to_app(monkeypatch: pytest
 
 
 def test_run_textual_shell_passes_app_config_without_startup_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: dict[str, Any] = {}
+    seen: dict[str, object] = {}
 
     class FakeMainApp:
-        def __init__(self, **kwargs: Any) -> None:
+        def __init__(self, **kwargs: object) -> None:
             seen.update(kwargs)
 
-        def call_from_thread(self, callback: Any, request: Any) -> None:
+        def call_from_thread(self, callback: Callable[[object], None], request: object) -> None:
             callback(request)
 
         def run(self) -> None:
@@ -399,7 +400,7 @@ def test_main_still_routes_argv_to_the_headless_cli_without_a_terminal() -> None
 
 
 def test_main_launches_the_shell_when_both_streams_are_terminals() -> None:
-    sessions: list[dict[str, Any]] = []
+    sessions: list[dict[str, object]] = []
 
     exit_code = app.main(
         [],

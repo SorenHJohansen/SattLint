@@ -10,8 +10,9 @@ import os
 import runpy
 import sys
 from collections.abc import Sequence
+from copy import deepcopy
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 import pytest
 
@@ -20,8 +21,22 @@ from sattlint.__version__ import __version__ as package_version
 from sattlint.application.checks import ChecksRunResult
 from sattlint.cli import menu as cli_menu_module
 from sattlint.cli import startup as startup_application
+from sattlint.config import DEFAULT_CONFIG
+from sattlint.config._narrow import is_str_keyed_dict
 from sattlint.config.types import ConfigDict
 from sattlint.core import terminal as terminal_module
+
+
+def _debug_config(debug: bool) -> ConfigDict:
+    """A complete config table whose only varied knob is the debug flag."""
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    cfg["debug"] = debug
+    return cfg
+
+
+def _incremented(value: object) -> int:
+    assert isinstance(value, int)
+    return value + 1
 
 
 def test_startup_main_routes_cli_argv_to_run_cli() -> None:
@@ -54,7 +69,7 @@ def test_startup_main_configures_logging_for_the_interactive_session(
     exit_code = startup_application.main(
         None,
         run_cli_fn=lambda _argv: pytest.fail("run_cli should not run for plain interactive startup"),
-        load_config_fn=lambda _path: (cast(ConfigDict, {"debug": False}), False),
+        load_config_fn=lambda _path: (_debug_config(debug=False), False),
         config_path=Path("config.toml"),
         apply_debug_fn=lambda _cfg: None,
         resolve_interactive_ui_mode_fn=lambda _cfg, _override: "textual",
@@ -73,12 +88,13 @@ def test_startup_main_configures_logging_for_the_interactive_session(
 
 def test_startup_main_defaults_plain_interactive_session_to_textual() -> None:
     seen: dict[str, object] = {}
-    cfg: dict[str, object] = {"debug": False}
+    # The table stays partial: the test pins that startup passes it through as-is.
+    cfg = cast(ConfigDict, {"debug": False})
 
     exit_code = startup_application.main(
         None,
         run_cli_fn=lambda _argv: pytest.fail("run_cli should not run for plain interactive startup"),
-        load_config_fn=lambda _path: (cast(ConfigDict, cfg), False),
+        load_config_fn=lambda _path: (cfg, False),
         config_path=Path("config.toml"),
         apply_debug_fn=lambda local_cfg: seen.update({"apply_debug_cfg": dict(local_cfg)}),
         resolve_interactive_ui_mode_fn=lambda _cfg, override: seen.update({"resolved_override": override}) or "textual",
@@ -97,19 +113,21 @@ def test_startup_main_defaults_plain_interactive_session_to_textual() -> None:
     assert seen["apply_debug_cfg"] == {"debug": False}
     assert seen["resolved_override"] is None
     assert seen["main_loop_cfg"] == {"debug": False}
-    main_loop_kwargs = cast(dict[str, object], seen["main_loop_kwargs"])
+    main_loop_kwargs = seen["main_loop_kwargs"]
+    assert is_str_keyed_dict(main_loop_kwargs)
     assert main_loop_kwargs["config_path"] == Path("config.toml")
     assert main_loop_kwargs["quit_app_error"] is RuntimeError
 
 
 def test_startup_main_textual_launch_skips_terminal_preflight_for_targets() -> None:
     seen: dict[str, object] = {}
-    cfg: dict[str, object] = {"debug": False}
+    # The table stays partial: the test pins that startup passes it through as-is.
+    cfg = cast(ConfigDict, {"debug": False})
 
     exit_code = startup_application.main(
         None,
         run_cli_fn=lambda _argv: pytest.fail("run_cli should not run for plain interactive startup"),
-        load_config_fn=lambda _path: (cast(ConfigDict, cfg), False),
+        load_config_fn=lambda _path: (cfg, False),
         config_path=Path("config.toml"),
         apply_debug_fn=lambda _cfg: None,
         resolve_interactive_ui_mode_fn=lambda _cfg, _override: "textual",
@@ -130,16 +148,16 @@ def test_startup_main_textual_launch_skips_terminal_preflight_for_targets() -> N
 
 def test_startup_main_warns_and_pauses_for_default_config() -> None:
     seen: dict[str, object] = {"paused": 0}
-    cfg: dict[str, object] = {"debug": False}
+    cfg = _debug_config(debug=False)
 
     exit_code = startup_application.main(
         None,
         run_cli_fn=lambda _argv: 99,
-        load_config_fn=lambda _path: (cast(ConfigDict, cfg), True),
+        load_config_fn=lambda _path: (cfg, True),
         config_path=Path("config.toml"),
         apply_debug_fn=lambda local_cfg: seen.update({"debug_cfg": local_cfg}),
         emit_output_fn=lambda message: seen.update({"message": message}),
-        pause_fn=lambda: seen.update({"paused": cast(int, seen["paused"]) + 1}),
+        pause_fn=lambda: seen.update({"paused": _incremented(seen["paused"])}),
         is_interactive_fn=lambda: True,
         run_main_loop_fn=lambda local_cfg, **kwargs: seen.update(
             {"main_loop_cfg": local_cfg, "main_loop_kwargs": kwargs}
@@ -154,8 +172,10 @@ def test_startup_main_warns_and_pauses_for_default_config() -> None:
     assert seen["message"] == "Warning: Default config created. Open Configuration Settings before running analysis."
     assert seen["paused"] == 1
     assert seen["main_loop_cfg"] is cfg
-    assert "choose_menu_option_fn" not in cast(dict[str, Any], seen["main_loop_kwargs"])
-    assert "interaction" not in cast(dict[str, Any], seen["main_loop_kwargs"])
+    menu_kwargs = seen["main_loop_kwargs"]
+    assert is_str_keyed_dict(menu_kwargs)
+    assert "choose_menu_option_fn" not in menu_kwargs
+    assert "interaction" not in menu_kwargs
 
 
 def test_startup_main_handles_quit_app_error() -> None:
@@ -165,7 +185,7 @@ def test_startup_main_handles_quit_app_error() -> None:
     exit_code = startup_application.main(
         None,
         run_cli_fn=lambda _argv: 99,
-        load_config_fn=lambda _path: (cast(ConfigDict, {"debug": False}), False),
+        load_config_fn=lambda _path: (_debug_config(debug=False), False),
         config_path=Path("config.toml"),
         apply_debug_fn=lambda _cfg: None,
         emit_output_fn=lambda *_args: None,
@@ -211,7 +231,7 @@ def test_startup_main_reports_unavailable_ui_mode_without_traceback() -> None:
     exit_code = startup_application.main(
         None,
         run_cli_fn=lambda _argv: pytest.fail("run_cli should not run for interactive startup"),
-        load_config_fn=lambda _path: (cast(ConfigDict, {"debug": False}), False),
+        load_config_fn=lambda _path: (_debug_config(debug=False), False),
         config_path=Path("config.toml"),
         apply_debug_fn=lambda _cfg: None,
         resolve_interactive_ui_mode_fn=lambda _cfg, _override: (_ for _ in ()).throw(
@@ -232,14 +252,14 @@ def test_startup_main_reports_unavailable_ui_mode_without_traceback() -> None:
 
 def test_startup_menu_helpers_reach_owner_functions(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, object] = {}
-    cfg: dict[str, object] = {"debug": False}
+    cfg = _debug_config(debug=False)
 
     monkeypatch.setattr(
         cli_menu_module,
         "summarize_targets",
         lambda local_cfg, **kwargs: seen.update({"summarize_cfg": local_cfg, **kwargs}) or "targets",
     )
-    assert startup_application.summarize_targets(cast(ConfigDict, cfg)) == "targets"
+    assert startup_application.summarize_targets(cfg) == "targets"
     assert seen["summarize_cfg"] is cfg
 
     monkeypatch.setattr(
@@ -247,7 +267,7 @@ def test_startup_menu_helpers_reach_owner_functions(monkeypatch: pytest.MonkeyPa
         "get_help_text",
         lambda local_cfg, **kwargs: seen.update({"help_text_cfg": local_cfg, **kwargs}) or "help-text",
     )
-    assert startup_application.get_help_text(cast(ConfigDict, cfg)) == "help-text"
+    assert startup_application.get_help_text(cfg) == "help-text"
     assert seen["help_text_cfg"] is cfg
 
 
@@ -323,7 +343,7 @@ def test_startup_interaction_helpers_fall_back_to_the_core_prompts(
 def test_startup_config_debug_and_output_helpers_delegate_to_their_owners(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    cfg = cast(ConfigDict, {"debug": True})
+    cfg = _debug_config(debug=True)
     config_path = Path("config.toml")
     seen: dict[str, object] = {}
     monkeypatch.setattr("sattlint.config.load_config", lambda path: seen.update({"loaded": path}) or (cfg, True))
@@ -348,7 +368,7 @@ def test_startup_config_debug_and_output_helpers_delegate_to_their_owners(
 def test_startup_subprocess_checks_helper_forwards_the_run_options(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    sentinel = cast(ChecksRunResult, object())
+    sentinel = ChecksRunResult(output_lines=("sentinel",))
     seen: dict[str, object] = {}
 
     def fake_run(
@@ -376,7 +396,7 @@ def test_startup_subprocess_checks_helper_forwards_the_run_options(
         "sattlint.application.subprocess_analysis.run_checks_result_in_subprocess",
         fake_run,
     )
-    cfg = cast(ConfigDict, {"debug": False})
+    cfg = _debug_config(debug=False)
 
     result = startup_application._run_checks_result_in_subprocess(cfg, ["variables"], project_path="app.slproj")
 
@@ -412,7 +432,7 @@ def test_startup_cli_reads_process_argv_only_when_no_arguments_are_given(
 def test_startup_main_fills_in_the_default_pause_debug_and_loop_hooks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    cfg = cast(ConfigDict, {"debug": False})
+    cfg = _debug_config(debug=False)
     seen: dict[str, object] = {}
     monkeypatch.setattr(startup_application, "pause", lambda: seen.update({"paused": True}))
     monkeypatch.setattr(startup_application, "apply_debug", lambda value: seen.update({"debug_cfg": value}))
@@ -438,12 +458,13 @@ def test_startup_main_fills_in_the_default_pause_debug_and_loop_hooks(
     assert seen["paused"] is True
     assert seen["debug_cfg"] is cfg
     assert seen["loop_cfg"] is cfg
-    loop_kwargs = cast(dict[str, object], seen["loop_kwargs"])
+    loop_kwargs = seen["loop_kwargs"]
+    assert is_str_keyed_dict(loop_kwargs)
     assert loop_kwargs["config_path"] == Path("config.toml")
 
 
 def test_startup_main_skips_ui_mode_resolution_when_no_resolver_is_injected() -> None:
-    cfg = cast(ConfigDict, {"debug": False})
+    cfg = _debug_config(debug=False)
     seen: dict[str, object] = {}
 
     exit_code = startup_application.main(

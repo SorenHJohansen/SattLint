@@ -399,7 +399,7 @@ def build_cfg(
         }
     )
     if review_output_dir:
-        cast(dict[str, object], cfg["review"])["output_dir"] = review_output_dir
+        cfg["review"]["output_dir"] = review_output_dir
     return cast(ConfigDict, cfg)
 
 

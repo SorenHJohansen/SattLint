@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import cast
 
 import pytest
 
@@ -21,6 +20,7 @@ from sattlint.application.findings import (
     locate_findings,
 )
 from sattlint.cli.entry import run_cli
+from sattlint.config._narrow import is_str_keyed_dict
 from sattlint.runs import RunAnalyzerRecord, RunRecord, RunScan, RunSummary, RunTargetRecord
 from sattlint.runs.baseline import load_baseline
 
@@ -105,7 +105,8 @@ def _field(finding: dict[str, object], key: str) -> str:
 
 
 def _context(finding: dict[str, object]) -> str:
-    data = cast(dict[str, object], finding["data"])
+    data = finding["data"]
+    assert is_str_keyed_dict(data)
     value = data["context"]
     assert isinstance(value, str) and value
     return value

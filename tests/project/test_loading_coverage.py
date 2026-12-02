@@ -916,3 +916,18 @@ def test_an_unavailable_cache_directory_skips_the_refresh(tmp_path: Path) -> Non
     assert result is True
     assert loaded == []
     assert emitted == ["AST cache is unavailable; skipping the cache refresh."]
+
+
+def test_several_matching_origin_files_fall_through_to_the_target_name() -> None:
+    """Several files with the origin name are ambiguous, so the target name wins."""
+    graph = ProjectGraph(source_files={Path("libs/Shared.s"), Path("other/Shared.s"), Path("programs/TargetA.s")})
+    project_bp = _picture(origin_file="Shared.s")
+
+    paths = loading_module.source_paths_for_current_target(
+        project_bp,
+        graph,
+        unit_equal_fn=lambda left, right: unit_key(left) == unit_key(right),
+        unit_key_fn=unit_key,
+    )
+
+    assert paths == {Path("programs/TargetA.s")}

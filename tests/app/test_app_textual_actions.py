@@ -10,20 +10,25 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import cast
 
 import pytest
 from rich.rule import Rule
 from rich.text import Text
 from textual.css.query import NoMatches
+from textual.events import Click
+from textual.widgets import Button, ListItem, ListView
 
 from sattlint import ui as app_textual
+from sattlint.application.cancellation import AnalysisCancellation
 from sattlint.config.string_capacities import standard_string_capacities_dict
 from sattlint.project import DEFAULT_PROJECT_DICT, SattLintProjectFile, init_project, load_project
+from sattlint.runs import RunRecord, RunSummary, RunTargetRecord
 from sattlint.ui import _app_textual_actions as app_textual_actions_module
+from sattlint.ui import _app_textual_results as app_textual_results_module
 from sattlint.ui import _app_textual_shared as app_textual_shared_module
 from sattlint.ui import _app_textual_widgets as app_textual_widgets_module
 from tests.helpers.app_textual_support import (
@@ -48,7 +53,7 @@ def test_textual_start_action_starts_a_daemon_thread(monkeypatch: pytest.MonkeyP
             return None
 
     class FakeTextualApp(app_textual.SattLintTextualApp):
-        def _start_action_thread(self, work: Any, *, label: str, action_id: str) -> threading.Thread:
+        def _start_action_thread(self, work: Callable[[], None], *, label: str, action_id: str) -> threading.Thread:
             assert label == "Run selected analyses"
             assert action_id == "action-analyze"
             thread = FakeThread()
@@ -84,9 +89,9 @@ def test_textual_start_action_starts_a_daemon_thread(monkeypatch: pytest.MonkeyP
 def test_textual_schedule_ui_coroutine_tracks_pending_task(monkeypatch: pytest.MonkeyPatch) -> None:
     class FakeTask:
         def __init__(self) -> None:
-            self._callbacks: list[Any] = []
+            self._callbacks: list[Callable[[object], object]] = []
 
-        def add_done_callback(self, callback: Any) -> None:
+        def add_done_callback(self, callback: Callable[[object], object]) -> None:
             self._callbacks.append(callback)
 
         def cancelled(self) -> bool:
@@ -114,19 +119,21 @@ def test_textual_schedule_ui_coroutine_tracks_pending_task(monkeypatch: pytest.M
 
     monkeypatch.setattr(asyncio, "get_running_loop", lambda: fake_loop)
 
-    app_instance._schedule_ui_coroutine(lambda: "scheduled work")
+    app_instance._schedule_ui_coroutine(cast("Callable[[], Coroutine[object, object, None]]", lambda: "scheduled work"))
 
     assert fake_loop.created == ["scheduled work"]
-    assert fake_task in app_instance._pending_ui_tasks
+    assert app_instance._pending_ui_tasks is not None
+    assert len(app_instance._pending_ui_tasks) == 1
+    assert next(iter(app_instance._pending_ui_tasks)) is fake_task
 
     fake_task.finish()
 
-    assert fake_task not in app_instance._pending_ui_tasks
+    assert app_instance._pending_ui_tasks == set()
 
 
 def test_textual_start_action_reports_type_errors_from_action(monkeypatch: pytest.MonkeyPatch) -> None:
     class FakeTextualApp(app_textual.SattLintTextualApp):
-        def _start_action_thread(self, work: Any, *, label: str, action_id: str) -> threading.Thread:
+        def _start_action_thread(self, work: Callable[[], None], *, label: str, action_id: str) -> threading.Thread:
             assert label == "Run selected analyses"
             assert action_id == "action-analyze"
             work()
@@ -274,8 +281,11 @@ def test_textual_action_thread_is_a_daemon_the_app_never_joins() -> None:
     app_instance = make_textual_app()
     release = threading.Event()
 
+    def _wait_for_release() -> None:
+        release.wait(5)
+
     thread = app_instance._start_action_thread(
-        lambda: release.wait(5),
+        _wait_for_release,
         label="Run selected analyzers",
         action_id="action-analyze",
     )
@@ -378,7 +388,7 @@ def test_textual_write_output_preserves_blank_lines(monkeypatch: pytest.MonkeyPa
         def append_plain_text(self, text: str) -> None:
             self.text += text
 
-        def write(self, renderable: object, **_kwargs: Any) -> None:
+        def write(self, renderable: object, **_kwargs: object) -> None:
             written.append(renderable)
 
         def scroll_end(self, animate: bool = False) -> None:
@@ -412,7 +422,7 @@ def test_textual_write_output_inserts_spacing_before_target_headers(monkeypatch:
         def append_plain_text(self, text: str) -> None:
             self.text += text
 
-        def write(self, renderable: object, **_kwargs: Any) -> None:
+        def write(self, renderable: object, **_kwargs: object) -> None:
             written.append(renderable)
 
         def scroll_end(self, animate: bool = False) -> None:
@@ -453,7 +463,7 @@ def test_textual_write_output_caps_retained_lines(monkeypatch: pytest.MonkeyPatc
             self._plain_text_parts.append(text)
             self.text += text
 
-        def write(self, _renderable: object, **_kwargs: Any) -> None:
+        def write(self, _renderable: object, **_kwargs: object) -> None:
             return None
 
         def scroll_end(self, animate: bool = False) -> None:
@@ -490,7 +500,7 @@ def test_textual_write_output_rebuilds_in_batches_after_retention(monkeypatch: p
             self._plain_text_parts.append(text)
             self.text += text
 
-        def write(self, _renderable: object, **_kwargs: Any) -> None:
+        def write(self, _renderable: object, **_kwargs: object) -> None:
             return None
 
         def scroll_end(self, animate: bool = False) -> None:
@@ -500,7 +510,7 @@ def test_textual_write_output_rebuilds_in_batches_after_retention(monkeypatch: p
     retained_sizes_at_rebuild: list[int] = []
     original_rebuild = app_instance._rebuild_output_widget
 
-    def _rebuild_and_record(widget: Any) -> None:
+    def _rebuild_and_record(widget: app_textual_actions_module._WidgetHandle) -> None:
         retained_sizes_at_rebuild.append(len(app_instance._session_output_lines))
         original_rebuild(widget)
 
@@ -534,7 +544,7 @@ def test_textual_write_output_promotes_target_load_error_to_popup(monkeypatch: p
             self._plain_text_parts.append(text)
             self.text += text
 
-        def write(self, _renderable: object, **_kwargs: Any) -> None:
+        def write(self, _renderable: object, **_kwargs: object) -> None:
             return None
 
         def scroll_end(self, animate: bool = False) -> None:
@@ -577,7 +587,7 @@ def test_textual_write_output_ignores_plain_target_headers(monkeypatch: pytest.M
             self._plain_text_parts.append(text)
             self.text += text
 
-        def write(self, _renderable: object, **_kwargs: Any) -> None:
+        def write(self, _renderable: object, **_kwargs: object) -> None:
             return None
 
         def scroll_end(self, animate: bool = False) -> None:
@@ -612,10 +622,10 @@ def test_textual_output_trim_keeps_the_readers_scroll_position() -> None:
         def clear(self) -> None:
             return None
 
-        def write(self, _renderable: object, **_kwargs: Any) -> None:
+        def write(self, _renderable: object, **_kwargs: object) -> None:
             return None
 
-        def scroll_to(self, y: float | None = None, **_kwargs: Any) -> None:
+        def scroll_to(self, y: float | None = None, **_kwargs: object) -> None:
             if y is not None:
                 self.scroll_targets.append(y)
 
@@ -705,7 +715,10 @@ def test_textual_append_output_line_without_rich_pane_still_writes() -> None:
     widget = SimpleNamespace(write=_write)
 
     result = app_textual_actions_module._append_output_line_to_widget(
-        app_instance, cast(Any, widget), "plain line", previous_line="previous line"
+        app_instance,
+        cast(app_textual_actions_module._WidgetHandle, widget),
+        "plain line",
+        previous_line="previous line",
     )
 
     assert result == "plain line"
@@ -758,7 +771,7 @@ def test_textual_track_ui_task_creates_set_and_skips_cancelled_tasks(
     monkeypatch.setattr(app_instance, "_report_error", lambda title, message: reported.append((title, message)))
     task = _CancelledTask()
 
-    app_textual_actions_module._track_ui_task(app_instance, cast(Any, task))
+    app_textual_actions_module._track_ui_task(app_instance, cast("asyncio.Task[None]", task))
 
     assert app_instance._pending_ui_tasks == {task}
 
@@ -782,7 +795,10 @@ def test_textual_schedule_coroutine_falls_back_when_no_loop_is_running(
     monkeypatch.setattr(asyncio, "get_running_loop", _no_loop)
     fallback: Callable[[], None] | None = (lambda: fallbacks.append("fallback")) if with_fallback else None
 
-    app_instance._schedule_ui_coroutine(lambda: "never scheduled", fallback_fn=fallback)
+    async def _never_scheduled() -> None:
+        raise AssertionError("the coroutine factory must not run without a loop")
+
+    app_instance._schedule_ui_coroutine(_never_scheduled, fallback_fn=fallback)
 
     assert fallbacks == (["fallback"] if with_fallback else [])
 
@@ -1087,7 +1103,9 @@ def test_textual_cancel_run_is_silent_while_quitting(monkeypatch: pytest.MonkeyP
     app_instance = make_textual_app()
     app_instance._quitting = True
     cancelled: list[dict[str, object]] = []
-    app_instance._active_cancellation = cast(Any, SimpleNamespace(cancel=lambda **kwargs: cancelled.append(kwargs)))
+    cancellation = AnalysisCancellation()
+    monkeypatch.setattr(cancellation, "cancel", lambda **kwargs: cancelled.append(kwargs))
+    app_instance._active_cancellation = cancellation
     monkeypatch.setattr(
         app_instance,
         "_write_output",
@@ -1175,22 +1193,41 @@ def test_textual_start_action_handles_quit_errors_and_interrupts(
 # ---------------------------------------------------------------------------
 
 
-def test_textual_results_no_project_resets_tree_findings_and_state() -> None:
+def test_textual_results_no_project_resets_tree_findings_and_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
         resets: list[tuple[str, object | None]] = []
         updates: list[object] = []
-        tree = SimpleNamespace(reset=lambda label, *, data: resets.append((label, data)))
-        findings = SimpleNamespace(update=lambda content: updates.append(content))
-        app_instance._results_tree_widget = cast(Any, tree)
-        app_instance._results_findings_widget = cast(Any, findings)
-        app_instance._results_run_summaries = cast(Any, [object()])
-        app_instance._selected_run_record = cast(Any, object())
-        app_instance._selected_results_module = object()
+        tree = app_textual_results_module._ResultsTree("", id="results-tree")
+        monkeypatch.setattr(tree, "reset", lambda label, *, data: resets.append((label, data)))
+        findings = app_textual_results_module._FindingsReport("", on_toggle_ack=lambda _run_id, _key: None)
+        monkeypatch.setattr(findings, "update", lambda content: updates.append(content))
+        app_instance._results_tree_widget = tree
+        app_instance._results_findings_widget = findings
+        app_instance._results_run_summaries = [
+            RunSummary(
+                run_id="run-1",
+                started_at="s",
+                finished_at="f",
+                project_tag="Root",
+                target_count=1,
+                analyzer_count=1,
+                issue_count=0,
+                cancelled=False,
+            )
+        ]
+        app_instance._selected_run_record = RunRecord(
+            run_id="run-1", started_at="s", finished_at="f", project_tag="Root"
+        )
+        app_instance._selected_results_module = app_textual_results_module._ModuleSelection(
+            RunTargetRecord(target_name="Root"), ("Root",), {}
+        )
         app_instance._results_tree_run_id = "run-1"
         app_instance._results_tree_render_key = "key-1"
         app_instance._results_acknowledged = frozenset({"run-1"})
-        app_instance._results_navigation = object()
+        app_instance._results_navigation = app_textual_results_module._ModuleNavigation()
 
         async with app_instance.run_test() as pilot:
             await pilot.pause()
@@ -1207,8 +1244,11 @@ def test_textual_results_no_project_resets_tree_findings_and_state() -> None:
             assert app_instance._results_tree_render_key is None
             assert app_instance._results_acknowledged == frozenset()
             assert app_instance._results_navigation is None
-            item = next(iter(app_instance.query_one("#results-runs-list").children))
-            notice = str(next(iter(item.children)).renderable)
+            item = app_instance.query_one("#results-runs-list", ListView).children[0]
+            assert isinstance(item, ListItem)
+            notice_widget = item.children[0]
+            assert isinstance(notice_widget, app_textual_shared_module._CompatStatic)
+            notice = str(notice_widget.renderable)
             assert app_textual_shared_module.NO_PROJECT_NOTICE in notice
 
     asyncio.run(_run())
@@ -1278,8 +1318,8 @@ def test_textual_open_project_browser_falls_back_to_the_working_directory(
 
 
 def _captured_project_picker_callback(
-    monkeypatch: pytest.MonkeyPatch, app_instance: Any, projects_dir: Path
-) -> Callable[[object], None]:
+    monkeypatch: pytest.MonkeyPatch, app_instance: app_textual.SattLintTextualApp, projects_dir: Path
+) -> Callable[[object], object]:
     monkeypatch.setattr(app_textual_actions_module.config_module, "get_projects_dir", lambda: projects_dir)
     captured: dict[str, object] = {}
     monkeypatch.setattr(
@@ -1290,7 +1330,7 @@ def _captured_project_picker_callback(
     app_instance._open_project_browser()
     callback = captured["callback"]
     assert callable(callback)
-    return cast(Callable[[object], None], callback)
+    return callback
 
 
 def test_textual_project_picker_open_loads_the_selected_project(
@@ -1358,7 +1398,8 @@ def test_textual_delete_configuration_cancel_keeps_the_file(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app_instance = make_textual_app()
-    project_path = cast(Path, app_instance._project.path)
+    assert app_instance._project is not None
+    project_path = app_instance._project.path
     written: list[str] = []
     opened: list[str] = []
     monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
@@ -1372,7 +1413,8 @@ def test_textual_delete_configuration_cancel_keeps_the_file(
 
     app_instance._confirm_delete_configuration(project_path)
 
-    callback = cast(Callable[[object], None], captured["callback"])
+    callback = captured["callback"]
+    assert callable(callback)
     callback(False)
 
     assert written == ["Delete canceled."]
@@ -1384,7 +1426,8 @@ def test_textual_delete_open_configuration_clears_the_project(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app_instance = make_textual_app()
-    project_path = cast(Path, app_instance._project.path)
+    assert app_instance._project is not None
+    project_path = app_instance._project.path
     app_instance._dirty = True
     app_instance._analyze_selected_entry_ids.add("variables")
     written: list[str] = []
@@ -1402,7 +1445,8 @@ def test_textual_delete_open_configuration_clears_the_project(
 
     app_instance._confirm_delete_configuration(project_path)
 
-    callback = cast(Callable[[object], None], captured["callback"])
+    callback = captured["callback"]
+    assert callable(callback)
     callback(True)
 
     assert project_path.exists() is False
@@ -1434,7 +1478,8 @@ def test_textual_delete_other_configuration_keeps_the_open_project(
 
     app_instance._confirm_delete_configuration(other_project.path)
 
-    callback = cast(Callable[[object], None], captured["callback"])
+    callback = captured["callback"]
+    assert callable(callback)
     callback(True)
 
     assert other_project.path.exists() is False
@@ -1459,7 +1504,8 @@ def test_textual_delete_configuration_reports_a_failed_unlink(monkeypatch: pytes
 
     app_instance._confirm_delete_configuration(missing_path)
 
-    callback = cast(Callable[[object], None], captured["callback"])
+    callback = captured["callback"]
+    assert callable(callback)
     callback(True)
 
     assert len(reports) == 1
@@ -1503,7 +1549,8 @@ def test_textual_new_project_resolves_directory_and_named_paths(monkeypatch: pyt
 
     app_instance._new_project()
 
-    callback = cast(Callable[[object], None], captured["callback"])
+    callback = captured["callback"]
+    assert callable(callback)
     callback(str(Path.cwd() / "nested") + "/")
     callback("./")
     callback(str(Path.cwd() / "absolute-dir"))
@@ -1617,6 +1664,7 @@ def test_textual_persist_project_writes_a_loadable_mode_and_text_targets() -> No
 
     assert app_instance._persist_project() is True
 
+    assert app_instance._project is not None
     saved = load_project(app_instance._project.path)
     assert saved.data["mode"] == "official"
     assert saved.data["analyzed_programs_and_libraries"] == ["TargetA"]
@@ -1627,6 +1675,7 @@ def test_textual_persist_project_keeps_an_explicit_draft_mode() -> None:
 
     assert app_instance._persist_project() is True
 
+    assert app_instance._project is not None
     assert load_project(app_instance._project.path).data["mode"] == "draft"
 
 
@@ -1803,6 +1852,12 @@ def test_textual_clicking_a_nav_tab_activates_that_view() -> None:
     asyncio.run(_run())
 
 
+def _click(widget_id: str | None) -> Click:
+    """Build a real click event whose widget carries the given id, if any."""
+    widget = None if widget_id is None else Button("", id=widget_id)
+    return Click(widget, 0, 0, 0, 0, 1, False, False, False)
+
+
 def test_textual_nav_click_ignores_guards_and_unrelated_widgets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1810,23 +1865,23 @@ def test_textual_nav_click_ignores_guards_and_unrelated_widgets(
     activated: list[str] = []
     monkeypatch.setattr(app_instance, "_activate_view", lambda name: activated.append(name))
 
-    app_instance.on_click(cast(Any, SimpleNamespace(widget=None)))
+    app_instance.on_click(_click(None))
     assert activated == []
 
     app_instance._busy = True
-    app_instance.on_click(cast(Any, SimpleNamespace(widget=SimpleNamespace(id="nav-tab-setup"))))
+    app_instance.on_click(_click("nav-tab-setup"))
     app_instance._busy = False
     assert activated == []
 
     app_instance._active_request = app_textual_shared_module.InteractionRequest(kind="confirm", message="Open?")
-    app_instance.on_click(cast(Any, SimpleNamespace(widget=SimpleNamespace(id="nav-tab-setup"))))
+    app_instance.on_click(_click("nav-tab-setup"))
     app_instance._active_request = None
     assert activated == []
 
-    app_instance.on_click(cast(Any, SimpleNamespace(widget=SimpleNamespace(id="unrelated-widget"))))
+    app_instance.on_click(_click("unrelated-widget"))
     assert activated == []
 
-    app_instance.on_click(cast(Any, SimpleNamespace(widget=SimpleNamespace(id="nav-tab-results"))))
+    app_instance.on_click(_click("nav-tab-results"))
     assert activated == ["results"]
 
 

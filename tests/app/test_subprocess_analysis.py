@@ -18,7 +18,6 @@ import time
 from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
-from typing import cast
 
 import pytest
 
@@ -280,23 +279,19 @@ def test_a_malformed_child_envelope_is_not_a_partial_result(tmp_path: Path) -> N
 
 
 def _analysis_cfg() -> ConfigDict:
-    return cast(ConfigDict, deepcopy(DEFAULT_CONFIG))
+    return ConfigDict(**deepcopy(DEFAULT_CONFIG))
 
 
 def _valid_corpus_cfg() -> ConfigDict:
     fixture_dir = Path(__file__).resolve().parents[1] / "fixtures" / "corpus" / "valid"
-    return cast(
-        ConfigDict,
-        {
-            **deepcopy(DEFAULT_CONFIG),
-            "analyzed_programs_and_libraries": ["MinimalProgram"],
-            "program_dir": str(fixture_dir),
-            "ABB_lib_dir": str(fixture_dir),
-            "icf_dir": "",
-            "other_lib_dirs": [],
-            "mode": "draft",
-        },
-    )
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    cfg["analyzed_programs_and_libraries"] = ["MinimalProgram"]
+    cfg["program_dir"] = str(fixture_dir)
+    cfg["ABB_lib_dir"] = str(fixture_dir)
+    cfg["icf_dir"] = ""
+    cfg["other_lib_dirs"] = []
+    cfg["mode"] = "draft"
+    return cfg
 
 
 def _shadow_module_source(marker: Path) -> str:

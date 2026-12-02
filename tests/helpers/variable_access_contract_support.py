@@ -13,7 +13,8 @@ from sattlint.resolution.type_graph import TypeGraph
 variables_access_impl = variables_access_module
 variables_contracts_impl = variables_contracts_module
 # The mixin has no single owner type: its helpers take a state protocol that the
-# duck-typed access state below satisfies structurally, so keep this seam dynamic.
+# duck-typed access state below satisfies structurally. Calling one helper unbound
+# needs the dynamic view because the mixin class itself is not that state type.
 dependency_scope_mixin_impl: Any = dependency_scope_module.DependencyUsageScopeSupportMixin
 DataflowAnalyzerType = DataflowAnalyzer
 

@@ -2,9 +2,10 @@
 import json
 import os
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace, TracebackType
-from typing import Any, cast
+from typing import cast
 
 import pytest
 from sattline_parser.models.ast_model import (
@@ -41,6 +42,19 @@ from sattlint.project.support import LoadFailureDetail
 from sattlint.reporting import target_report as analysis_reporting_module
 from sattlint.runs import load_run
 from tests.helpers import AnalysisGraphStub, named_object
+
+LoadedProjectParts = tuple[str, object, object]
+
+
+def _loaded_projects(
+    source: Callable[..., Iterable[LoadedProjectParts]],
+) -> Callable[..., Iterator[LoadedProject]]:
+    """Adapt a duck-typed target double to the loader callback seam.
+
+    Each double stands in for a parsed picture and a project graph, so the
+    approximation is stated once here instead of at every call site.
+    """
+    return cast(Callable[..., Iterator[LoadedProject]], source)
 
 
 def test_snapshot_module_tree_includes_empty_modules_and_instance_children() -> None:
@@ -170,7 +184,7 @@ def test_run_checks_reports_no_matching_checks_and_pauses(monkeypatch: pytest.Mo
     monkeypatch.setattr(output_module, "emit_output", lambda message: lines.append(message))
 
     checks_application.run_checks(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["missing-check"],
         get_enabled_analyzers_fn=lambda: [SimpleNamespace(key="variables", name="Variables")],
         pause_fn=lambda: pauses.append("pause"),
@@ -182,15 +196,10 @@ def test_run_checks_reports_no_matching_checks_and_pauses(monkeypatch: pytest.Mo
 
 def test_a_missing_configured_target_fails_only_that_target(tmp_path: Path) -> None:
     (tmp_path / "Good.s").write_text("", encoding="utf-8")
-    cfg = cast(
-        ConfigDict,
-        {
-            **DEFAULT_CONFIG,
-            "program_dir": str(tmp_path),
-            "analyzed_programs_and_libraries": ["Good", "Missing"],
-            "mode": "official",
-        },
-    )
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    cfg["program_dir"] = str(tmp_path)
+    cfg["analyzed_programs_and_libraries"] = ["Good", "Missing"]
+    cfg["mode"] = "official"
 
     def _projects(
         *_args: object,
@@ -204,7 +213,7 @@ def test_a_missing_configured_target_fails_only_that_target(tmp_path: Path) -> N
     result = checks_application.collect_run_checks_result(
         cfg,
         ["state-inference"],
-        iter_loaded_projects_fn=cast(Callable[..., Iterator[LoadedProject]], _projects),
+        iter_loaded_projects_fn=_loaded_projects(_projects),
         get_enabled_analyzers_fn=lambda: [
             SimpleNamespace(
                 key="state-inference",
@@ -225,10 +234,9 @@ def test_collect_run_checks_result_aborts_when_self_check_fails():
     run_calls: list[str] = []
 
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference"],
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [
                     (
@@ -270,9 +278,9 @@ def test_collect_run_checks_result_streams_each_line_while_the_run_is_in_progres
         yield ("TargetA", named_object("TargetA"), AnalysisGraphStub(unavailable_libraries=set()))
 
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference"],
-        iter_loaded_projects_fn=cast(Callable[..., Iterator[LoadedProject]], _projects),
+        iter_loaded_projects_fn=_loaded_projects(_projects),
         get_enabled_analyzers_fn=lambda: [
             SimpleNamespace(
                 key="state-inference",
@@ -293,10 +301,9 @@ def test_collect_run_checks_result_runs_analyzers_when_self_check_passes():
     run_calls: list[str] = []
 
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference"],
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [
                     (
@@ -338,10 +345,9 @@ def test_run_checks_runs_selected_non_default_cli_exposed_analyzer(monkeypatch: 
     report = MutableReport()
 
     checks_application.run_checks(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference"],
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [
                     (
@@ -391,10 +397,9 @@ def test_run_checks_updates_live_status_for_active_analyzer(monkeypatch: pytest.
     monkeypatch.setattr(console_module, "live_status_line", lambda: FakeLiveStatusLine())
 
     checks_application.run_checks(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference"],
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [
                     (
@@ -425,10 +430,9 @@ def test_run_checks_updates_live_status_for_active_analyzer(monkeypatch: pytest.
 
 def test_collect_run_checks_result_captures_target_and_analyzer_metadata():
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference"],
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [
                     (
@@ -488,10 +492,9 @@ def test_collect_run_checks_result_runs_icf_once_as_whole_run_target(monkeypatch
         )
 
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["icf"],
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [
                     (
@@ -534,7 +537,7 @@ def test_collect_run_checks_result_binds_the_program_loader_for_per_run_analyzer
         return SimpleReport(name="Program loader probe")
 
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["program-loader-probe"],
         use_cache=False,
         get_enabled_analyzers_fn=lambda: [
@@ -572,10 +575,9 @@ def test_run_checks_selection_is_exact_and_drops_unregistered_keys(monkeypatch: 
     monkeypatch.setattr(output_module, "emit_output", lambda message: lines.append(message))
 
     checks_application.run_checks(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["variables", "sattline-semantics"],
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [
                     (
@@ -609,10 +611,9 @@ def test_run_checks_writes_target_profiling_summary(tmp_path: Path, monkeypatch:
     monkeypatch.setattr(profiling_module, "profiling_log_path", lambda: tmp_path / "profile.jsonl")
 
     checks_application.run_checks(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference", "variables"],
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [
                     (
@@ -727,10 +728,9 @@ def test_run_checks_uses_cached_report_when_available(monkeypatch: pytest.Monkey
     )
 
     checks_application.run_checks(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference"],
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [
                     (
@@ -820,10 +820,9 @@ def test_run_checks_rebuilds_report_cache_when_cached_payload_is_stale(monkeypat
     )
 
     checks_application.run_checks(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference"],
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [
                     (
@@ -887,11 +886,13 @@ def test_run_checks_passes_analysis_settings_to_the_report_cache_key(monkeypatch
     monkeypatch.setattr(checks_application, "get_cache_dir_or_none", lambda: Path("report-cache-dir"))
     monkeypatch.setattr(checks_application, "compute_analysis_report_cache_key", key_fn)
 
+    cache_cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    cache_cfg["analysis"]["fan_in_out_threshold"] = 7
+
     checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy() | {"analysis": {"fan_in_out_threshold": 7}}),
+        cache_cfg,
         ["state-inference"],
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [
                     (
@@ -932,10 +933,9 @@ def test_module_tree_is_built_only_for_a_run_that_gets_persisted(monkeypatch: py
 
     def run(persist: bool) -> None:
         checks_application.collect_run_checks_result(
-            cast(ConfigDict, DEFAULT_CONFIG.copy()),
+            ConfigDict(**deepcopy(DEFAULT_CONFIG)),
             ["state-inference"],
-            iter_loaded_projects_fn=cast(
-                Any,
+            iter_loaded_projects_fn=_loaded_projects(
                 lambda *_args, **_kwargs: iter(
                     [
                         (
@@ -981,10 +981,13 @@ def test_collect_run_checks_result_records_loader_failures_as_text():
         emit_output_fn(RuntimeError("boom"))
         return iter(())
 
+    loader_cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    loader_cfg["analyzed_programs_and_libraries"] = ["Broken"]
+
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy() | {"analyzed_programs_and_libraries": ["Broken"]}),
+        loader_cfg,
         ["state-inference"],
-        iter_loaded_projects_fn=cast(Callable[..., Iterator[LoadedProject]], iterator),
+        iter_loaded_projects_fn=_loaded_projects(iterator),
         get_enabled_analyzers_fn=lambda: [
             SimpleNamespace(
                 key="state-inference",
@@ -1008,10 +1011,10 @@ def test_collect_run_checks_result_forwards_refresh_ast_to_project_loading(monke
         return iter(())
 
     checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference"],
         refresh_ast=True,
-        iter_loaded_projects_fn=cast(Callable[..., Iterator[LoadedProject]], iterator),
+        iter_loaded_projects_fn=_loaded_projects(iterator),
         get_enabled_analyzers_fn=lambda: [
             SimpleNamespace(
                 key="state-inference",
@@ -1035,10 +1038,10 @@ def test_disabling_the_report_cache_leaves_the_parsed_graph_cached(monkeypatch: 
         return iter(())
 
     checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference"],
         use_cache=False,
-        iter_loaded_projects_fn=cast(Callable[..., Iterator[LoadedProject]], iterator),
+        iter_loaded_projects_fn=_loaded_projects(iterator),
         get_enabled_analyzers_fn=lambda: [
             SimpleNamespace(
                 key="state-inference",
@@ -1065,12 +1068,15 @@ def test_collect_run_checks_result_does_not_prune_when_save_fails(monkeypatch: p
         checks_records, "prune_unreadable_runs", lambda *_args, **_kwargs: pytest.fail("must not prune")
     )
 
+    prune_cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    prune_cfg["analyzed_programs_and_libraries"] = ["Demo"]
+
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy() | {"analyzed_programs_and_libraries": ["Demo"]}),
+        prune_cfg,
         [spec.key],
         use_cache=False,
         persist_run=True,
-        iter_loaded_projects_fn=cast(Callable[..., Iterator[LoadedProject]], lambda *_args, **_kwargs: iter(())),
+        iter_loaded_projects_fn=_loaded_projects(lambda *_args, **_kwargs: iter(())),
         get_enabled_analyzers_fn=lambda: [spec],
         target_is_library_fn=lambda *_args, **_kwargs: False,
         self_check_fn=lambda _cfg: True,
@@ -1081,9 +1087,9 @@ def test_collect_run_checks_result_does_not_prune_when_save_fails(monkeypatch: p
 
 def test_collect_run_checks_result_exposes_failed_per_run_analyzer() -> None:
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["icf"],
-        iter_loaded_projects_fn=cast(Callable[..., Iterator[LoadedProject]], lambda *_args, **_kwargs: iter(())),
+        iter_loaded_projects_fn=_loaded_projects(lambda *_args, **_kwargs: iter(())),
         get_enabled_analyzers_fn=lambda: [
             SimpleNamespace(
                 key="icf",
@@ -1110,11 +1116,10 @@ def test_collect_run_checks_result_keeps_running_when_report_cache_is_unusable(
     monkeypatch.setattr(checks_application, "get_cache_dir_or_none", lambda: blocked_cache)
 
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference"],
         use_cache=True,
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [
                     (
@@ -1154,11 +1159,10 @@ def test_run_checks_bypasses_report_cache_when_use_cache_disabled(monkeypatch: p
     monkeypatch.setattr(checks_application, "AnalysisReportCache", ForbiddenReportCache)
 
     checks_application.run_checks(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference"],
         use_cache=False,
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [
                     (
@@ -1196,11 +1200,13 @@ def test_run_checks_bypasses_report_cache_when_debug_enabled(monkeypatch: pytest
 
     monkeypatch.setattr(checks_application, "AnalysisReportCache", ForbiddenReportCache)
 
+    debug_cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    debug_cfg["debug"] = True
+
     checks_application.run_checks(
-        cast(ConfigDict, DEFAULT_CONFIG.copy() | {"debug": True}),
+        debug_cfg,
         ["state-inference"],
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [
                     (
@@ -1236,10 +1242,9 @@ def test_run_checks_handles_keyboard_interrupt_and_pauses(monkeypatch: pytest.Mo
     monkeypatch.setattr(output_module, "emit_output", lambda message: lines.append(message))
 
     checks_application.run_checks(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference"],
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [
                     (
@@ -1284,10 +1289,9 @@ def test_run_checks_result_returns_structured_result_and_persists_run(
     )
 
     result = checks_application.run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference"],
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [("TargetA", SimpleNamespace(header=SimpleNamespace(name="TargetA")), AnalysisGraphStub())]
             ),
@@ -1308,11 +1312,10 @@ def test_run_checks_result_returns_structured_result_and_persists_run(
 
 def test_collect_run_checks_result_returns_the_partial_target_when_an_analyzer_is_cancelled() -> None:
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["first", "second"],
         use_cache=False,
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [("TargetA", SimpleNamespace(header=SimpleNamespace(name="TargetA")), AnalysisGraphStub())]
             ),
@@ -1345,7 +1348,7 @@ def test_collect_run_checks_result_returns_the_partial_target_when_an_analyzer_i
 
 def test_collect_run_checks_result_keeps_completed_per_run_results_when_cancelled() -> None:
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["first-run", "second-run"],
         use_cache=False,
         get_enabled_analyzers_fn=lambda: [
@@ -1377,11 +1380,10 @@ def test_per_target_analyzer_raise_is_reported_as_analyzer_failure() -> None:
         raise RuntimeError("boom")
 
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference"],
         use_cache=False,
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [("TargetA", SimpleNamespace(header=SimpleNamespace(name="TargetA")), AnalysisGraphStub())]
             ),
@@ -1408,14 +1410,16 @@ def test_failed_analyzer_still_saves_the_run(monkeypatch: pytest.MonkeyPatch, tm
         raise RuntimeError("boom")
 
     loaded = SimpleNamespace(header=SimpleNamespace(name="TargetA"))
+    persist_cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    persist_cfg["analyzed_programs_and_libraries"] = ["TargetA"]
+
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy() | {"analyzed_programs_and_libraries": ["TargetA"]}),
+        persist_cfg,
         ["state-inference"],
         use_cache=False,
         persist_run=True,
-        iter_loaded_projects_fn=cast(
-            Callable[..., Iterator[LoadedProject]],
-            lambda *_args, **_kwargs: iter([("TargetA", loaded, AnalysisGraphStub())]),
+        iter_loaded_projects_fn=_loaded_projects(
+            lambda *_args, **_kwargs: iter([("TargetA", loaded, AnalysisGraphStub())])
         ),
         get_enabled_analyzers_fn=lambda: [SimpleNamespace(key="state-inference", name="State inference", run=_explode)],
         target_is_library_fn=lambda *_args, **_kwargs: False,
@@ -1436,10 +1440,10 @@ def test_failed_analyzer_still_saves_the_run(monkeypatch: pytest.MonkeyPatch, tm
 
 def test_pseudo_target_is_not_persisted_in_the_run_record() -> None:
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference"],
         use_cache=False,
-        iter_loaded_projects_fn=cast(Callable[..., Iterator[LoadedProject]], lambda *_args, **_kwargs: iter(())),
+        iter_loaded_projects_fn=_loaded_projects(lambda *_args, **_kwargs: iter(())),
         get_enabled_analyzers_fn=lambda: [
             SimpleNamespace(
                 key="state-inference",
@@ -1452,17 +1456,16 @@ def test_pseudo_target_is_not_persisted_in_the_run_record() -> None:
         self_check_fn=lambda _cfg: True,
     )
 
-    record = checks_application.build_run_record(result, cast(ConfigDict, DEFAULT_CONFIG.copy()))
+    record = checks_application.build_run_record(result, ConfigDict(**deepcopy(DEFAULT_CONFIG)))
 
     assert [(target.target_name, target.is_library) for target in record.targets] == []
 
 
 def test_analyzer_issue_count_matches_the_findings_it_stores():
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference"],
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [("TargetA", named_object("TargetA"), AnalysisGraphStub(unavailable_libraries=set()))]
             ),
@@ -1487,12 +1490,14 @@ def test_debug_run_keeps_the_full_analyzer_failure_text() -> None:
     def _explode(_context: AnalysisContext):
         raise RuntimeError("boom")
 
+    debug_cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    debug_cfg["debug"] = True
+
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy() | {"debug": True}),
+        debug_cfg,
         ["state-inference"],
         use_cache=False,
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [("TargetA", SimpleNamespace(header=SimpleNamespace(name="TargetA")), AnalysisGraphStub())]
             ),
@@ -1507,10 +1512,9 @@ def test_debug_run_keeps_the_full_analyzer_failure_text() -> None:
 
 def test_run_record_keeps_the_target_load_duration() -> None:
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["state-inference"],
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [("TargetA", named_object("TargetA"), AnalysisGraphStub(unavailable_libraries=set()))]
             ),
@@ -1526,7 +1530,7 @@ def test_run_record_keeps_the_target_load_duration() -> None:
         self_check_fn=lambda _cfg: True,
     )
 
-    record = checks_application.build_run_record(result, cast(ConfigDict, DEFAULT_CONFIG.copy()))
+    record = checks_application.build_run_record(result, ConfigDict(**deepcopy(DEFAULT_CONFIG)))
 
     load_duration_ms = record.targets[0].load_duration_ms
     assert load_duration_ms is not None
@@ -1551,18 +1555,18 @@ def _two_target_analyzers(calls: list[tuple[str, str]]) -> Callable[[], list[Sim
 def test_a_two_target_run_runs_each_analyzer_in_order_in_the_parent() -> None:
     calls: list[tuple[str, str]] = []
 
-    def _projects(*_args: object, **_kwargs: object) -> Iterator[tuple[str, Any, Any]]:
+    def _projects(*_args: object, **_kwargs: object) -> Iterator[LoadedProjectParts]:
         yield ("TargetA", named_object("TargetA"), AnalysisGraphStub(unavailable_libraries=set()))
         yield ("TargetB", named_object("TargetB"), AnalysisGraphStub(unavailable_libraries=set()))
 
+    two_target_cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    two_target_cfg["analyzed_programs_and_libraries"] = ["TargetA", "TargetB"]
+
     result = checks_application.collect_run_checks_result(
-        cast(
-            ConfigDict,
-            DEFAULT_CONFIG.copy() | {"analyzed_programs_and_libraries": ["TargetA", "TargetB"]},
-        ),
+        two_target_cfg,
         ["first", "second"],
         use_cache=False,
-        iter_loaded_projects_fn=cast(Any, _projects),
+        iter_loaded_projects_fn=_loaded_projects(_projects),
         get_enabled_analyzers_fn=_two_target_analyzers(calls),
         target_is_library_fn=lambda *_args, **_kwargs: False,
         self_check_fn=lambda _cfg: True,
@@ -1612,11 +1616,10 @@ def test_the_variables_and_datatype_fields_group_runs_adjacent_in_the_parent() -
         return SimpleNamespace(key=key, name=key.title(), run=run)
 
     result = checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["variables", "sfc", "datatype-fields"],
         use_cache=False,
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [("TargetA", named_object("TargetA"), AnalysisGraphStub(unavailable_libraries=set()))]
             ),
@@ -1633,17 +1636,17 @@ def test_the_variables_and_datatype_fields_group_runs_adjacent_in_the_parent() -
 def test_collect_run_checks_result_reports_target_and_analyzer_progress() -> None:
     events: list[AnalysisProgressEvent] = []
 
-    def _projects(*_args: object, **_kwargs: object) -> Iterator[tuple[str, Any, Any]]:
+    def _projects(*_args: object, **_kwargs: object) -> Iterator[LoadedProjectParts]:
         yield ("TargetA", named_object("TargetA"), AnalysisGraphStub(unavailable_libraries=set()))
         yield ("TargetB", named_object("TargetB"), AnalysisGraphStub(unavailable_libraries=set()))
 
+    two_target_cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    two_target_cfg["analyzed_programs_and_libraries"] = ["TargetA", "TargetB"]
+
     checks_application.collect_run_checks_result(
-        cast(
-            ConfigDict,
-            DEFAULT_CONFIG.copy() | {"analyzed_programs_and_libraries": ["TargetA", "TargetB"]},
-        ),
+        two_target_cfg,
         ["state-inference"],
-        iter_loaded_projects_fn=cast(Any, _projects),
+        iter_loaded_projects_fn=_loaded_projects(_projects),
         get_enabled_analyzers_fn=lambda: [
             SimpleNamespace(
                 key="state-inference",
@@ -1674,9 +1677,9 @@ def test_collect_run_checks_result_reports_project_wide_progress() -> None:
     events: list[AnalysisProgressEvent] = []
 
     checks_application.collect_run_checks_result(
-        cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         ["duplicate-code"],
-        iter_loaded_projects_fn=cast(Any, lambda *_args, **_kwargs: iter(())),
+        iter_loaded_projects_fn=_loaded_projects(lambda *_args, **_kwargs: iter(())),
         get_enabled_analyzers_fn=lambda: [
             SimpleNamespace(
                 key="duplicate-code",
@@ -1702,11 +1705,11 @@ def test_self_check_preflight_receives_the_selected_analyzers() -> None:
     seen: dict[str, object] = {}
 
     def _check(cfg: Mapping[str, object]) -> bool:
-        seen.update(cast("dict[str, object]", cfg))
+        seen.update(dict(cfg))
         return True
 
     ok, lines = checks_application._run_self_check_preflight(
-        cast(ConfigDict, {}),
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         self_check_fn=_check,
         selected_analyzers=("icf",),
     )

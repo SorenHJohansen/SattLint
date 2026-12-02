@@ -14,6 +14,7 @@ import argparse
 import io
 import json
 from collections.abc import Callable, Sequence
+from copy import deepcopy
 from pathlib import Path
 from typing import TextIO, cast
 
@@ -35,6 +36,8 @@ from sattlint.cli._findings import (
 from sattlint.cli._output import CliError, emit_text, write_stream
 from sattlint.cli._project import effective_project_config, resolve_project_file
 from sattlint.cli._sarif import build_sarif
+from sattlint.config import DEFAULT_CONFIG
+from sattlint.config._narrow import is_object_list, is_str_keyed_dict
 from sattlint.config.types import ConfigDict
 from sattlint.project import SLPROJ_FILENAME, load_project
 from sattlint.runs import (
@@ -468,13 +471,13 @@ def test_unreadable_user_config_is_a_project_config_error(
     ],
 )
 def test_summarize_targets_describes_the_configured_targets(targets: list[str], expected: str) -> None:
-    cfg = cast(ConfigDict, {})
+    cfg = _config()
 
     assert menu_module.summarize_targets(cfg, get_analyzed_targets_fn=_configured_targets(targets)) == expected
 
 
 def test_help_text_reports_the_current_target_status() -> None:
-    cfg = cast(ConfigDict, {})
+    cfg = _config()
 
     text = menu_module.get_help_text(
         cfg,
@@ -490,6 +493,22 @@ def test_help_text_reports_the_current_target_status() -> None:
 # --- SARIF fields ------------------------------------------------------------------
 
 
+def _required_object(value: object) -> dict[str, object]:
+    assert is_str_keyed_dict(value)
+    return value
+
+
+def _first_object(value: object) -> dict[str, object]:
+    """The first object of a JSON array."""
+    assert is_object_list(value) and value
+    return _required_object(value[0])
+
+
+def _config() -> ConfigDict:
+    """A complete config table at the built-in defaults."""
+    return ConfigDict(**deepcopy(DEFAULT_CONFIG))
+
+
 def _sarif_run(findings: Sequence[FlatFinding], *, run_id: str | None) -> JsonObject:
     return build_sarif(findings, run_id=run_id)
 
@@ -501,12 +520,12 @@ def test_sarif_records_the_end_line_and_the_run_id() -> None:
 
     document = _sarif_run(findings, run_id="run-7")
 
-    runs = cast(list[dict[str, object]], document["runs"])
-    results = cast(list[dict[str, object]], runs[0]["results"])
-    locations = cast(list[dict[str, object]], results[0]["locations"])
-    physical = cast(dict[str, object], locations[0]["physicalLocation"])
+    run = _first_object(document["runs"])
+    result = _first_object(run["results"])
+    location = _first_object(result["locations"])
+    physical = _required_object(location["physicalLocation"])
     assert physical["region"] == {"startLine": 12, "startColumn": 4, "endLine": 14}
-    assert runs[0]["automationDetails"] == {"id": "run-7"}
+    assert run["automationDetails"] == {"id": "run-7"}
 
 
 def test_sarif_omits_the_end_line_and_run_id_when_absent() -> None:
@@ -514,12 +533,12 @@ def test_sarif_omits_the_end_line_and_run_id_when_absent() -> None:
 
     document = _sarif_run(findings, run_id=None)
 
-    runs = cast(list[dict[str, object]], document["runs"])
-    results = cast(list[dict[str, object]], runs[0]["results"])
-    locations = cast(list[dict[str, object]], results[0]["locations"])
-    physical = cast(dict[str, object], locations[0]["physicalLocation"])
+    run = _first_object(document["runs"])
+    result = _first_object(run["results"])
+    location = _first_object(result["locations"])
+    physical = _required_object(location["physicalLocation"])
     assert physical["region"] == {"startLine": 5}
-    assert "automationDetails" not in runs[0]
+    assert "automationDetails" not in run
 
 
 # --- output stream helpers ---------------------------------------------------------

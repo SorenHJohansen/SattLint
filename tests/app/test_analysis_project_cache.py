@@ -4,9 +4,10 @@
 
 import logging
 from collections.abc import Callable, Mapping
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import TypeIs, cast
 
 import pytest
 from sattline_parser.ast import Assignment, VarRef
@@ -31,7 +32,9 @@ from sattlint.cache import (
     ASTCache,
     compute_analysis_report_cache_key,
 )
-from sattlint.config.types import ConfigDict
+from sattlint.config import DEFAULT_CONFIG
+from sattlint.config._narrow import is_str_keyed_dict
+from sattlint.config.types import ConfigDict, ConfigMode, ConfigPathValue
 from sattlint.core.syntax import CodeMode
 from sattlint.models._variable_issues import VariableTargetIssue
 from sattlint.models.project_graph import ProjectFailure, ProjectGraph
@@ -40,6 +43,60 @@ from sattlint.project.loader_config import LoadStageTimingSink
 from sattlint.project.parser_adapter import ParserProjectBinding
 from tests.helpers import AnalysisGraphStub, NamedObject, named_object
 from tests.helpers.app_projects import build_mini_project_context
+
+
+def _config(
+    *,
+    program_dir: ConfigPathValue | None = None,
+    abb_lib_dir: ConfigPathValue | None = None,
+    icf_dir: ConfigPathValue | None = None,
+    other_lib_dirs: list[ConfigPathValue] | None = None,
+    analyzed_programs_and_libraries: list[str] | None = None,
+    mode: ConfigMode | None = None,
+    debug: bool | None = None,
+) -> ConfigDict:
+    """A complete config table with only the named knobs overridden."""
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    if program_dir is not None:
+        cfg["program_dir"] = program_dir
+    if abb_lib_dir is not None:
+        cfg["ABB_lib_dir"] = abb_lib_dir
+    if icf_dir is not None:
+        cfg["icf_dir"] = icf_dir
+    if other_lib_dirs is not None:
+        cfg["other_lib_dirs"] = other_lib_dirs
+    if analyzed_programs_and_libraries is not None:
+        cfg["analyzed_programs_and_libraries"] = analyzed_programs_and_libraries
+    if mode is not None:
+        cfg["mode"] = mode
+    if debug is not None:
+        cfg["debug"] = debug
+    return cfg
+
+
+def _load_project_double(
+    source: Callable[..., tuple[object, object]],
+) -> Callable[..., tuple[BasePicture, ProjectGraph]]:
+    """Adapt a loader double whose picture and graph are stand-in views."""
+    return cast(Callable[..., tuple[BasePicture, ProjectGraph]], source)
+
+
+def _cache_class(cache: type[object]) -> type[ASTCache]:
+    """Adapt a cache double to the injectable cache class seam."""
+    return cast(type[ASTCache], cache)
+
+
+def _is_object_pair(value: object) -> TypeIs[tuple[object, object]]:
+    """Whether *value* is a two-item tuple."""
+    return isinstance(value, tuple) and len(value) == 2
+
+
+def _saved_project_pair(value: object) -> tuple[NamedObject, object]:
+    """The saved root picture and graph, checked to be the pair the loader stores."""
+    assert _is_object_pair(value)
+    saved_project, cached_graph = value
+    assert isinstance(saved_project, NamedObject)
+    return saved_project, cached_graph
 
 
 def test_load_project_returns_cached_project_without_building_loader(monkeypatch: pytest.MonkeyPatch):
@@ -82,16 +139,13 @@ def test_load_project_returns_cached_project_without_building_loader(monkeypatch
     )
 
     result = project_application.load_project(
-        cast(
-            ConfigDict,
-            {
-                "program_dir": "programs",
-                "other_lib_dirs": [],
-                "ABB_lib_dir": "abb",
-                "mode": "draft",
-                "debug": False,
-                "analyzed_programs_and_libraries": ["TargetA"],
-            },
+        _config(
+            program_dir="programs",
+            abb_lib_dir="abb",
+            other_lib_dirs=[],
+            mode="draft",
+            debug=False,
+            analyzed_programs_and_libraries=["TargetA"],
         ),
         cache_key_for_target_fn=lambda _cfg, _target: "cache-key",
         get_cache_dir_fn=lambda: Path("custom-cache-dir"),
@@ -162,16 +216,13 @@ def test_load_project_rebuilds_when_cached_project_is_invalid(monkeypatch: pytes
     )
 
     result = project_application.load_project(
-        cast(
-            ConfigDict,
-            {
-                "program_dir": "programs",
-                "other_lib_dirs": [],
-                "ABB_lib_dir": "abb",
-                "mode": "draft",
-                "debug": False,
-                "analyzed_programs_and_libraries": ["TargetA"],
-            },
+        _config(
+            program_dir="programs",
+            abb_lib_dir="abb",
+            other_lib_dirs=[],
+            mode="draft",
+            debug=False,
+            analyzed_programs_and_libraries=["TargetA"],
         ),
         cache_key_for_target_fn=lambda _cfg, _target: "cache-key",
         get_cache_dir_fn=lambda: Path("cache-dir"),
@@ -185,7 +236,7 @@ def test_load_project_rebuilds_when_cached_project_is_invalid(monkeypatch: pytes
     assert len(loader_calls) == 1
     assert len(save_calls) == 1
     assert save_calls[0][0] == "cache-key"
-    saved_project, cached_graph = cast(tuple[NamedObject, object], save_calls[0][1]["project"])
+    saved_project, cached_graph = _saved_project_pair(save_calls[0][1]["project"])
     assert saved_project.header.name == "TargetA"
     assert getattr(cached_graph, "source_files", None) == {Path("programs/TargetA.s")}
     assert save_calls[0][1]["files"] == {Path("programs/TargetA.s")}
@@ -215,12 +266,10 @@ def test_iter_loaded_projects_emits_debug_load_summary_when_debug_enabled(monkey
 
     loaded = list(
         project_application.iter_loaded_projects(
-            cast(ConfigDict, {"debug": True}),
+            _config(debug=True),
             refresh_ast=True,
             require_analyzed_targets_fn=lambda _cfg: ["TargetA"],
-            load_project_fn=cast(
-                Callable[..., tuple[BasePicture, ProjectGraph]], lambda _cfg, **_kwargs: (project_bp, graph)
-            ),
+            load_project_fn=_load_project_double(lambda _cfg, **_kwargs: (project_bp, graph)),
         )
     )
 
@@ -247,9 +296,9 @@ def test_analysis_report_cache_round_trips_report_payload(tmp_path: Path):
 
     loaded = report_cache.load(key)
 
-    assert loaded is not None
+    assert is_str_keyed_dict(loaded)
     assert report_cache.validate(loaded, fast=False) is True
-    assert cast(dict[str, object], loaded)["report"] == report
+    assert loaded["report"] == report
 
 
 def test_analysis_report_cache_invalidates_stale_manifest(tmp_path: Path):
@@ -360,16 +409,13 @@ def test_load_project_ast_only_refresh_skips_project_merge_and_save(monkeypatch:
     )
 
     result = project_application.load_project(
-        cast(
-            ConfigDict,
-            {
-                "program_dir": "programs",
-                "other_lib_dirs": [],
-                "ABB_lib_dir": "abb",
-                "mode": "draft",
-                "debug": False,
-                "analyzed_programs_and_libraries": ["TargetA"],
-            },
+        _config(
+            program_dir="programs",
+            abb_lib_dir="abb",
+            other_lib_dirs=[],
+            mode="draft",
+            debug=False,
+            analyzed_programs_and_libraries=["TargetA"],
         ),
         refresh_ast=True,
         refresh_mode="ast-only",
@@ -391,7 +437,7 @@ def test_load_project_ast_only_refresh_skips_project_merge_and_save(monkeypatch:
 def test_load_project_saves_full_mode_file_family_in_cache_manifest(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    mode: str,
+    mode: ConfigMode,
     code_suffix: str,
     deps_suffix: str,
     graphics_suffix: str,
@@ -474,16 +520,13 @@ def test_load_project_saves_full_mode_file_family_in_cache_manifest(
     )
 
     saved_bp, saved_graph = project_application.load_project(
-        cast(
-            ConfigDict,
-            {
-                "program_dir": str(programs_dir),
-                "other_lib_dirs": [],
-                "ABB_lib_dir": str(abb_dir),
-                "mode": mode,
-                "debug": False,
-                "analyzed_programs_and_libraries": ["TargetA"],
-            },
+        _config(
+            program_dir=programs_dir,
+            abb_lib_dir=abb_dir,
+            other_lib_dirs=[],
+            mode=mode,
+            debug=False,
+            analyzed_programs_and_libraries=["TargetA"],
         ),
         cache_key_for_target_fn=lambda _cfg, _target: "cache-key",
         get_cache_dir_fn=lambda: tmp_path / "cache-dir",
@@ -569,16 +612,13 @@ def test_load_project_raises_target_load_error_when_root_program_missing(monkeyp
 
     with pytest.raises(RuntimeError, match="missing TargetA"):
         project_application.load_project(
-            cast(
-                ConfigDict,
-                {
-                    "program_dir": "programs",
-                    "other_lib_dirs": ["libs"],
-                    "ABB_lib_dir": "abb",
-                    "mode": "draft",
-                    "debug": True,
-                    "analyzed_programs_and_libraries": ["TargetA"],
-                },
+            _config(
+                program_dir="programs",
+                abb_lib_dir="abb",
+                other_lib_dirs=["libs"],
+                mode="draft",
+                debug=True,
+                analyzed_programs_and_libraries=["TargetA"],
             ),
             target_load_error_factory=fake_error_factory,
         )
@@ -603,15 +643,12 @@ def test_load_program_ast_raises_when_program_was_not_parsed(monkeypatch: pytest
 
     with pytest.raises(RuntimeError, match="Program 'TargetA' not parsed"):
         project_application.load_program_ast(
-            cast(
-                ConfigDict,
-                {
-                    "program_dir": "programs",
-                    "other_lib_dirs": [],
-                    "ABB_lib_dir": "abb",
-                    "mode": "draft",
-                    "debug": False,
-                },
+            _config(
+                program_dir="programs",
+                abb_lib_dir="abb",
+                other_lib_dirs=[],
+                mode="draft",
+                debug=False,
             ),
             "TargetA",
         )
@@ -628,7 +665,9 @@ def test_load_project_parses_portable_mini_project(tmp_path: Path):
 
     assert project_bp.header.name == "BasePicture"
     assert context["target_name"] in graph.ast_by_name
-    assert cast(Path, context["target_file"]).resolve() in graph.source_files
+    target_file = context["target_file"]
+    assert isinstance(target_file, Path)
+    assert target_file.resolve() in graph.source_files
 
 
 def test_load_project_library_target_includes_configured_reverse_consumers(monkeypatch: pytest.MonkeyPatch):
@@ -724,16 +763,13 @@ def test_load_project_library_target_includes_configured_reverse_consumers(monke
     )
 
     project_bp, graph = project_application.load_project(
-        cast(
-            ConfigDict,
-            {
-                "program_dir": "programs",
-                "other_lib_dirs": ["ProjectLib"],
-                "ABB_lib_dir": "abb",
-                "mode": "draft",
-                "debug": False,
-                "analyzed_programs_and_libraries": ["LibraryTarget", "ConsumerTarget", "OtherTarget"],
-            },
+        _config(
+            program_dir="programs",
+            abb_lib_dir="abb",
+            other_lib_dirs=["ProjectLib"],
+            mode="draft",
+            debug=False,
+            analyzed_programs_and_libraries=["LibraryTarget", "ConsumerTarget", "OtherTarget"],
         ),
         cache_key_for_target_fn=lambda _cfg, _target: "cache-key",
         get_cache_dir_fn=lambda: Path("cache-dir"),
@@ -843,16 +879,13 @@ def test_load_project_library_target_includes_workspace_reverse_consumers(
     )
 
     project_bp, graph = project_application.load_project(
-        cast(
-            ConfigDict,
-            {
-                "program_dir": str(programs_dir),
-                "other_lib_dirs": [str(project_lib_dir)],
-                "ABB_lib_dir": str(abb_dir),
-                "mode": "draft",
-                "debug": False,
-                "analyzed_programs_and_libraries": ["LibraryTarget"],
-            },
+        _config(
+            program_dir=programs_dir,
+            abb_lib_dir=abb_dir,
+            other_lib_dirs=[project_lib_dir],
+            mode="draft",
+            debug=False,
+            analyzed_programs_and_libraries=["LibraryTarget"],
         ),
         cache_key_for_target_fn=lambda _cfg, _target: "cache-key",
         get_cache_dir_fn=lambda: tmp_path / "cache-dir",
@@ -1021,16 +1054,13 @@ def test_load_project_library_target_workspace_program_usage_suppresses_unused_d
     monkeypatch.setattr(analysis_loading_module, "merge_project_basepicture", _merge_project_basepicture)
 
     project_bp, _graph = project_application.load_project(
-        cast(
-            ConfigDict,
-            {
-                "program_dir": str(programs_dir),
-                "other_lib_dirs": [str(project_lib_dir)],
-                "ABB_lib_dir": str(tmp_path / "abb"),
-                "mode": "draft",
-                "debug": False,
-                "analyzed_programs_and_libraries": ["LibraryTarget"],
-            },
+        _config(
+            program_dir=programs_dir,
+            abb_lib_dir=tmp_path / "abb",
+            other_lib_dirs=[project_lib_dir],
+            mode="draft",
+            debug=False,
+            analyzed_programs_and_libraries=["LibraryTarget"],
         ),
         cache_key_for_target_fn=lambda _cfg, _target: "cache-key",
         get_cache_dir_fn=lambda: tmp_path / "cache-dir",
@@ -1077,25 +1107,20 @@ def test_ensure_ast_cache_handles_valid_fast_path_rebuilds_and_failures(monkeypa
         target_name: str | None = None,
         refresh_ast: bool = False,
         **_kwargs: object,
-    ) -> tuple[BasePicture, ProjectGraph]:
+    ) -> tuple[object, object]:
         resolved_target = target_name or ""
         load_calls.append(resolved_target)
         if target_name == "Broken":
             raise RuntimeError("boom")
-        return cast(tuple[BasePicture, ProjectGraph], (f"bp-{resolved_target}", SimpleNamespace()))
+        return (f"bp-{resolved_target}", SimpleNamespace())
 
     monkeypatch.setattr(project_application, "emit_output", lambda message: lines.append(message))
 
     ok = project_application.ensure_ast_cache(
-        cast(
-            ConfigDict,
-            {
-                "analyzed_programs_and_libraries": ["Fresh", "Stale", "Old", "Broken"],
-            },
-        ),
+        _config(analyzed_programs_and_libraries=["Fresh", "Stale", "Old", "Broken"]),
         cache_key_for_target_fn=lambda _cfg, target_name: f"key:{target_name}",
-        load_project_fn=fake_load_project,
-        ast_cache_cls=cast(type[ASTCache], FakeCache),
+        load_project_fn=_load_project_double(fake_load_project),
+        ast_cache_cls=_cache_class(FakeCache),
         get_cache_dir_fn=lambda: Path("cache-dir"),
     )
 
@@ -1135,18 +1160,18 @@ def test_ensure_ast_cache_logs_debug_traceback_on_rebuild_failure(
         target_name: str | None = None,
         refresh_ast: bool = False,
         **_kwargs: object,
-    ) -> tuple[BasePicture, ProjectGraph]:
+    ) -> tuple[object, object]:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(project_application, "emit_output", lambda message: lines.append(message))
 
     with caplog.at_level(logging.ERROR, logger="SattLint"):
         ok = project_application.ensure_ast_cache(
-            cast(ConfigDict, {"debug": True}),
+            _config(debug=True),
             get_analyzed_targets_fn=lambda _cfg: ["Broken"],
             cache_key_for_target_fn=lambda _cfg, target_name: f"key:{target_name}",
-            load_project_fn=fail_load_project,
-            ast_cache_cls=cast(type[ASTCache], FakeCache),
+            load_project_fn=_load_project_double(fail_load_project),
+            ast_cache_cls=_cache_class(FakeCache),
             get_cache_dir_fn=lambda: Path("cache-dir"),
         )
 
@@ -1179,13 +1204,10 @@ def test_ensure_ast_cache_uses_the_validated_entry_for_warm_cache_checks(monkeyp
     monkeypatch.setattr(project_application, "emit_output", lambda message: lines.append(message))
 
     ok = project_application.ensure_ast_cache(
-        cast(ConfigDict, {"analyzed_programs_and_libraries": ["Ok"]}),
+        _config(analyzed_programs_and_libraries=["Ok"]),
         cache_key_for_target_fn=lambda _cfg, target_name: f"key:{target_name}",
-        load_project_fn=cast(
-            Callable[..., tuple[BasePicture, ProjectGraph]],
-            lambda *args, **kwargs: pytest.fail("should not rebuild"),
-        ),
-        ast_cache_cls=cast(type[ASTCache], FakeCache),
+        load_project_fn=_load_project_double(lambda *args, **kwargs: pytest.fail("should not rebuild")),
+        ast_cache_cls=_cache_class(FakeCache),
         get_cache_dir_fn=lambda: Path("cache-dir"),
     )
 
@@ -1214,19 +1236,18 @@ def test_ensure_ast_cache_rebuilds_when_the_validated_entry_changed(monkeypatch:
             current_entry_calls.append(key)
             return False
 
+    def _rebuild_project(_cfg: ConfigDict, target_name: str = "", **_kwargs: object) -> tuple[object, object]:
+        rebuild_calls.append(target_name)
+        return ("bp", SimpleNamespace())
+
     lines: list[str] = []
     monkeypatch.setattr(project_application, "emit_output", lambda message: lines.append(message))
 
     ok = project_application.ensure_ast_cache(
-        cast(ConfigDict, {"analyzed_programs_and_libraries": ["Ok"]}),
+        _config(analyzed_programs_and_libraries=["Ok"]),
         cache_key_for_target_fn=lambda _cfg, target_name: f"key:{target_name}",
-        load_project_fn=cast(
-            Callable[..., tuple[BasePicture, ProjectGraph]],
-            lambda _cfg, target_name=None, **_kwargs: (
-                rebuild_calls.append(cast(str, target_name)) or ("bp", SimpleNamespace())
-            ),
-        ),
-        ast_cache_cls=cast(type[ASTCache], FakeCache),
+        load_project_fn=_load_project_double(_rebuild_project),
+        ast_cache_cls=_cache_class(FakeCache),
         get_cache_dir_fn=lambda: Path("cache-dir"),
     )
 
@@ -1251,16 +1272,16 @@ def test_ensure_ast_cache_reports_a_current_entry_and_rebuilds_a_changed_source(
 
     def load_project(
         _cfg: ConfigDict, *, target_name: str, refresh_ast: bool, **_kwargs: object
-    ) -> tuple[BasePicture, ProjectGraph]:
+    ) -> tuple[object, object]:
         del refresh_ast
         rebuilds.append(target_name)
-        return cast(tuple[BasePicture, ProjectGraph], (SimpleNamespace(), SimpleNamespace()))
+        return (SimpleNamespace(), SimpleNamespace())
 
     def run_warm_up() -> bool:
         return project_application.ensure_ast_cache(
-            cast(ConfigDict, {"analyzed_programs_and_libraries": ["Demo"]}),
+            _config(analyzed_programs_and_libraries=["Demo"]),
             cache_key_for_target_fn=lambda _cfg, _target_name: "key",
-            load_project_fn=load_project,
+            load_project_fn=_load_project_double(load_project),
             ast_cache_cls=ASTCache,
             get_cache_dir_fn=lambda: cache_root,
         )
@@ -1334,17 +1355,17 @@ def test_load_project_library_target_resolves_origin_and_finds_unused(tmp_path: 
     dep_src_file.write_text(DEP_SOURCE, encoding="utf-8")
     dep_dep_file.write_text("", encoding="utf-8")
 
-    cfg: dict[str, object] = {
-        "program_dir": str(program_dir),
-        "ABB_lib_dir": str(abb_dir),
-        "other_lib_dirs": [str(lib_dir)],
-        "analyzed_programs_and_libraries": [target_name],
-        "mode": "draft",
-        "debug": False,
-    }
+    cfg = _config(
+        program_dir=program_dir,
+        abb_lib_dir=abb_dir,
+        other_lib_dirs=[lib_dir],
+        analyzed_programs_and_libraries=[target_name],
+        mode="draft",
+        debug=False,
+    )
 
     project_bp, graph = project_application.load_project(
-        cast(ConfigDict, cfg),
+        cfg,
         refresh_ast=True,
         get_cache_dir_fn=lambda: tmp_path / "cache-dir",
     )
@@ -1356,7 +1377,7 @@ def test_load_project_library_target_resolves_origin_and_finds_unused(tmp_path: 
 
     report = analyze_variables(
         project_bp,
-        config=cfg,
+        config=dict(cfg),
         debug=False,
         unavailable_libraries=set(),
         analyzed_target_is_library=True,
@@ -1413,17 +1434,14 @@ def test_load_program_asts_parses_the_batch_once_and_reuses_the_cache(monkeypatc
     monkeypatch.setattr(cache_mod, "get_cache_dir_or_none", lambda: Path("cache-dir"))
     monkeypatch.setattr(cache_mod, "build_ast_cache", lambda cache_dir, _cls: FakeCache(cache_dir))
 
-    cfg = cast(
-        ConfigDict,
-        {
-            "program_dir": "programs",
-            "other_lib_dirs": [],
-            "ABB_lib_dir": "abb",
-            "mode": "draft",
-            "debug": False,
-            "analyzed_programs_and_libraries": ["TargetA"],
-            "icf_dir": "",
-        },
+    cfg = _config(
+        program_dir="programs",
+        abb_lib_dir="abb",
+        other_lib_dirs=[],
+        mode="draft",
+        debug=False,
+        analyzed_programs_and_libraries=["TargetA"],
+        icf_dir="",
     )
 
     asts, loaded_graph = analysis_loading_module.load_program_asts(cfg, ["ProgramA", "ProgramB"])

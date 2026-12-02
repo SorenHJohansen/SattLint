@@ -17,7 +17,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, NoReturn, cast
 
 import pytest
 
@@ -33,13 +33,13 @@ from sattlint.application.cancellation import (
 class _FakeKernelCall:
     """A ctypes-style entry point that records calls and its configured types."""
 
-    def __init__(self, fn: Callable[..., Any]) -> None:
+    def __init__(self, fn: Callable[..., object]) -> None:
         self._fn = fn
-        self.argtypes: Any = None
-        self.restype: Any = None
+        self.argtypes: object = None
+        self.restype: object = None
         self.calls: list[tuple[Any, ...]] = []
 
-    def __call__(self, *args: Any) -> Any:
+    def __call__(self, *args: object) -> object:
         self.calls.append(args)
         return self._fn(*args)
 
@@ -126,11 +126,11 @@ def _as_process(fake: _FakeProcess) -> subprocess.Popen[str]:
     return cast(subprocess.Popen[str], fake)
 
 
-def _fail(*_args: object, **_kwargs: object) -> Any:
+def _fail(*_args: object, **_kwargs: object) -> NoReturn:
     raise AssertionError("this OS entry point must not be consulted")
 
 
-def _raise_os_error(*_args: object, **_kwargs: object) -> Any:
+def _raise_os_error(*_args: object, **_kwargs: object) -> NoReturn:
     raise OSError("libc unavailable")
 
 

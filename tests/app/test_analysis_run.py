@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from sattline_parser.models.ast_model import BasePicture, ModuleHeader
 
 from sattlint import cache as cache_module
 from sattlint import runs as runs_module
@@ -11,15 +12,23 @@ from sattlint.application import checks_records, checks_results
 from sattlint.application import project as project_application
 from sattlint.config import DEFAULT_CONFIG, ConfigDict
 from sattlint.models.project_graph import ProjectFailure, ProjectGraph
-from sattlint.parser_api import BasePicture
 from sattlint.project.support import TargetLoadError
-from tests.helpers import AnalysisGraphStub, named_object
+from tests.helpers import AnalysisGraphStub
+
+
+def _picture(name: str) -> BasePicture:
+    """A real, empty base picture for the source-path seams.
+
+    ``name`` stays empty so the header name is the unit identity, as it is for
+    a picture parsed from a project file.
+    """
+    return BasePicture(header=ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0)), name="")
 
 
 def test_iter_loaded_projects_skips_failed_targets(
     noop_screen: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
-    cfg = deepcopy(DEFAULT_CONFIG)
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
     cfg["analyzed_programs_and_libraries"] = ["Broken", "Working"]
     working_graph = AnalysisGraphStub()
 
@@ -77,7 +86,7 @@ def test_iter_loaded_projects_skips_failed_targets(
     failures: list[tuple[str, str]] = []
     projects = list(
         project_application._iter_loaded_projects(
-            cast(ConfigDict, cfg), failure_sink=lambda name, detail: failures.append((name, detail.message))
+            cfg, failure_sink=lambda name, detail: failures.append((name, detail.message))
         )
     )
 
@@ -154,43 +163,35 @@ def test_cache_key_for_target_passes_analysis_target(monkeypatch: pytest.MonkeyP
 
 
 def test_source_paths_for_current_target_falls_back_to_header_name():
-    project_bp = named_object("TargetA")
+    project_bp = _picture("TargetA")
     graph = AnalysisGraphStub(source_files={Path("libs/Other.s"), Path("programs/TargetA.s")})
 
-    result = project_application.source_paths_for_current_target(
-        cast(BasePicture, project_bp), cast(ProjectGraph, graph)
-    )
+    result = project_application.source_paths_for_current_target(project_bp, cast(ProjectGraph, graph))
 
     assert result == {Path("programs/TargetA.s")}
 
 
 def test_source_paths_for_current_target_prefers_graph_root_origin_path():
-    project_bp = named_object("TargetA")
-    graph = AnalysisGraphStub(source_files={Path("programs/TargetA.s")})
+    project_bp = _picture("TargetA")
+    graph = ProjectGraph(source_files={Path("programs/TargetA.s")})
     graph.record_root_origin("TargetA", source_path=Path("libs/TargetA.s"), library_name="Libs")
 
-    result = project_application.source_paths_for_current_target(
-        cast(BasePicture, project_bp), cast(ProjectGraph, graph)
-    )
+    result = project_application.source_paths_for_current_target(project_bp, graph)
 
     assert result == {Path("libs/TargetA.s")}
 
 
 def test_target_is_library_returns_false_without_matching_source_paths():
-    cfg = {"program_dir": "programs"}
-    project_bp = named_object("TargetA", origin_file="Missing.s")
-    graph = AnalysisGraphStub()
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    cfg["program_dir"] = "programs"
+    project_bp = _picture("TargetA")
+    graph = ProjectGraph()
 
-    assert (
-        project_application._target_is_library(
-            cast(ConfigDict, cfg), cast(BasePicture, project_bp), cast(ProjectGraph, graph)
-        )
-        is False
-    )
+    assert project_application._target_is_library(cfg, project_bp, graph) is False
 
 
 def test_disabled_run_history_still_prunes_stored_runs():
-    cfg = deepcopy(DEFAULT_CONFIG)
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
     cfg["run_history"] = {"enabled": False, "limit": 1}
     runs_dir = cache_module.get_cache_dir() / "runs"
     for index in range(3):
@@ -205,18 +206,27 @@ def test_disabled_run_history_still_prunes_stored_runs():
         )
 
     result = checks_results.ChecksRunResult(output_lines=(), selected_analyzers=("variables",))
-    stored = checks_records.persist_run_result(result, cast(ConfigDict, cfg), started_at="2026-09-09T10:00:00Z")
+    stored = checks_records.persist_run_result(result, cfg, started_at="2026-09-09T10:00:00Z")
 
     assert stored is None
     assert len(runs_module.list_runs(runs_dir=runs_dir)) == 1
 
 
 def test_ambiguous_origin_file_falls_through_to_the_target_name():
-    project_bp = named_object("TargetA", origin_file="Dup.s")
+    project_bp = _picture("TargetA")
     graph = AnalysisGraphStub(source_files={Path("libs/Dup.s"), Path("programs/Dup.s"), Path("programs/TargetA.s")})
 
-    result = project_application.source_paths_for_current_target(
-        cast(BasePicture, project_bp), cast(ProjectGraph, graph)
-    )
+    result = project_application.source_paths_for_current_target(project_bp, cast(ProjectGraph, graph))
 
     assert result == {Path("programs/TargetA.s")}
+
+
+def test_run_history_defaults_apply_when_the_section_is_missing() -> None:
+    assert checks_records._run_history_enabled({}) is True
+    assert checks_records._run_history_limit({}) == runs_module.DEFAULT_RUN_HISTORY_LIMIT
+
+
+def test_an_invalid_run_history_limit_falls_back_to_the_default() -> None:
+    cfg = {"run_history": {"enabled": True, "limit": 0}}
+
+    assert checks_records._run_history_limit(cfg) == runs_module.DEFAULT_RUN_HISTORY_LIMIT

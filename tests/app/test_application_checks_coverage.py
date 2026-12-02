@@ -8,14 +8,15 @@ cancelled target, and the completeness record stored beside a target's reports.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from copy import deepcopy
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import cast
 
 import pytest
+from sattline_parser.models.ast_model import ModuleHeader
 
-from sattlint.analyzers.framework import AnalyzerSpec
+from sattlint.analyzers.framework import AnalysisContext, AnalyzerSpec
 from sattlint.application import analyzer_workers, checks_execution
 from sattlint.application import checks as checks_application
 from sattlint.application.checks_execution import (
@@ -27,6 +28,7 @@ from sattlint.application.checks_execution import (
 )
 from sattlint.application.checks_results import ChecksAnalyzerResult, ChecksTargetResult
 from sattlint.application.findings import FindingSourceIndex, build_source_index
+from sattlint.application.project import LoadedProject
 from sattlint.cache import AnalysisReportCache
 from sattlint.config.defaults import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
@@ -37,6 +39,13 @@ from sattlint.parser_api import BasePicture
 from sattlint.runs import RunModuleRecord
 from tests.helpers import AnalysisGraphStub, named_object
 
+LoadedProjectParts = tuple[str, object, object]
+
+
+def _picture(name: str) -> BasePicture:
+    """A real, empty base picture for the target seams."""
+    return BasePicture(header=ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0)), name="")
+
 
 def _cfg(**overrides: object) -> ConfigDict:
     return cast(ConfigDict, {**deepcopy(DEFAULT_CONFIG), **overrides})
@@ -44,6 +53,13 @@ def _cfg(**overrides: object) -> ConfigDict:
 
 def _spec(key: str, name: str | None = None, *, scope: str = "per-target") -> SimpleNamespace:
     return SimpleNamespace(key=key, name=name or key.title(), scope=scope)
+
+
+def _loaded_projects(
+    source: Callable[..., Iterable[LoadedProjectParts]],
+) -> Callable[..., Iterator[LoadedProject]]:
+    """Adapt a duck-typed target double to the loader callback seam."""
+    return cast(Callable[..., Iterator[LoadedProject]], source)
 
 
 def _cache_key(project_key: str, analyzer_key: str) -> str:
@@ -152,8 +168,18 @@ def test_an_analyzer_without_a_duration_or_summary_keeps_the_measured_defaults(
         lambda _status, run_fn: run_fn(),
     )
 
+    run = analyzer_workers.AnalyzerRun(
+        cfg=_cfg(),
+        target_name="TargetA",
+        context=AnalysisContext(base_picture=_picture("TargetA")),
+        graph=ProjectGraph(),
+        report_cache=None,
+        report_cache_key=_cache_key,
+        specs={},
+    )
+
     outcome = checks_execution._run_target_analyzer(
-        cast(Any, SimpleNamespace(target_name="TargetA")),
+        run,
         cast(AnalyzerSpec, _spec("alpha", "Alpha")),
         _execution(emit=emitted.append),
         timings,
@@ -182,8 +208,8 @@ def test_target_profiler_payload_reports_a_phase_bottleneck_without_an_analyzer_
         _execution(),
         {},
         {},
-        cast(NamedTimings, {}),
-        cast(NamedTimings, {}),
+        NamedTimings.of({}),
+        NamedTimings.of({}),
         None,
         phase_bottleneck,
     )
@@ -202,7 +228,7 @@ def test_presented_cache_validates_through_the_inner_cache() -> None:
     inner = _ValidatingCache()
     adapter = checks_execution._PresentedReportCache(
         cast(AnalysisReportCache, inner),
-        cast(BasePicture, None),
+        _picture("TargetA"),
     )
 
     assert adapter.validate({"report": 1}, fast=True) is True
@@ -321,8 +347,8 @@ def test_a_loader_that_repeats_a_cached_target_does_not_duplicate_it(
     cached = {"TargetA": _cached_probe("TargetA"), "TargetB": _cached_probe("TargetB")}
     loaded = iter(
         [
-            ("TargetB", cast(BasePicture, None), ProjectGraph()),
-            ("TargetA", cast(BasePicture, None), ProjectGraph()),
+            ("TargetB", _picture("TargetB"), ProjectGraph()),
+            ("TargetA", _picture("TargetA"), ProjectGraph()),
         ]
     )
 
@@ -356,8 +382,8 @@ def test_a_cancelled_target_stops_the_remaining_targets(monkeypatch: pytest.Monk
     monkeypatch.setattr(checks_execution, "execute_target", fake_execute)
     loaded = iter(
         [
-            ("TargetA", cast(BasePicture, None), ProjectGraph()),
-            ("TargetB", cast(BasePicture, None), ProjectGraph()),
+            ("TargetA", _picture("TargetA"), ProjectGraph()),
+            ("TargetB", _picture("TargetB"), ProjectGraph()),
         ]
     )
 
@@ -404,11 +430,10 @@ def test_profile_analyzers_emits_the_shared_artifact_profile(monkeypatch: pytest
         _cfg(),
         ["state-inference"],
         use_cache=False,
-        iter_loaded_projects_fn=cast(
-            Any,
+        iter_loaded_projects_fn=_loaded_projects(
             lambda *_args, **_kwargs: iter(
                 [("TargetA", named_object("TargetA"), AnalysisGraphStub(unavailable_libraries=set()))]
-            ),
+            )
         ),
         get_enabled_analyzers_fn=lambda: [
             SimpleNamespace(
@@ -467,7 +492,7 @@ def test_a_completeness_record_without_graph_metadata_is_not_saved(
     checks_application._save_completeness_record(
         cast(AnalysisReportCache, RecordingCache()),
         report_cache_key=_cache_key,
-        graph=cast(ProjectGraph, SimpleNamespace()),
+        graph=ProjectGraph(),
         record=checks_application._TargetCompletenessRecord(
             suppressed_diagnostics={"unresolved": 1},
             unavailable_libraries=(),

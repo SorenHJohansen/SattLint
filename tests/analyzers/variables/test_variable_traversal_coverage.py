@@ -11,7 +11,7 @@ divergent branch is visible in the result rather than only in execution.
 from __future__ import annotations
 
 import re
-from typing import Any, cast
+from typing import cast
 
 import pytest
 from sattline_parser.models.ast_model import Variable
@@ -732,8 +732,8 @@ def test_mark_var_by_basename_records_unresolved_names_only_in_debug_mode() -> N
 
 def test_mark_var_by_basename_tolerates_missing_debug_counters() -> None:
     analyzer = _analyzer(debug=True)
-    analyzer._unresolved_variable_lookup_counts = cast(Any, None)
-    analyzer._unresolved_variable_lookup_examples = cast(Any, None)
+    analyzer._unresolved_variable_lookup_counts = cast("dict[str, int]", None)
+    analyzer._unresolved_variable_lookup_examples = cast("dict[str, tuple[int, str]]", None)
 
     analyzer._mark_var_by_basename("OfflineSignal", {}, ["Root"])
 

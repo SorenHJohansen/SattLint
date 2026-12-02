@@ -6,10 +6,11 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
+from textual.widgets import Button
 
+from sattlint import ui as app_textual
 from sattlint.core.progress import AnalysisProgressEvent, ProgressPhase
 from sattlint.project.io import init_project
 from sattlint.ui import _app_textual_setup as app_textual_setup_module
@@ -104,7 +105,7 @@ def test_textual_analyze_run_selected_surfaces_variable_issue_output_from_real_a
 ) -> None:
     seen_keys: list[list[str] | None] = []
 
-    def _fake_checks(app_instance: Any, selected_keys: list[str] | None) -> None:
+    def _fake_checks(app_instance: app_textual.SattLintTextualApp, selected_keys: list[str] | None) -> None:
         app_instance._write_output("=== Target: ProgramA ===")
         app_instance._write_output("Report: Variable issues")
         seen_keys.append(None if selected_keys is None else list(selected_keys))
@@ -146,7 +147,7 @@ def test_textual_analyze_run_selected_surfaces_variable_issue_output_from_real_a
             app_instance._refresh_shell_state()
             await pilot.pause()
 
-            app_instance.on_button_pressed(SimpleNamespace(button=app_instance.query_one("#analyze-run-selected")))
+            app_instance.on_button_pressed(Button.Pressed(app_instance.query_one("#analyze-run-selected", Button)))
             await pilot.pause()
             await pilot.pause()
 

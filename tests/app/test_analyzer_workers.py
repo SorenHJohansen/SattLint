@@ -1,21 +1,22 @@
-# pyright: reportUnknownLambdaType=false, reportPrivateUsage=false
+# pyright: reportUnknownLambdaType=false
 """Tests for the in-process analyzer execution helpers."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, cast
+from copy import deepcopy
+from typing import NoReturn
 
 import pytest
+from sattline_parser.models.ast_model import BasePicture, ModuleHeader
 
 from sattlint.analyzers import registry as analysis_dispatch_module
-from sattlint.analyzers.framework import AnalysisContext, AnalyzerSpec, Issue
+from sattlint.analyzers.framework import AnalysisContext, Analyzer, AnalyzerSpec, Issue
 from sattlint.application import analyzer_workers
 from sattlint.config import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
 from sattlint.core.timings import PhaseTiming
 from sattlint.models.project_graph import ProjectGraph
-from tests.helpers import AnalysisGraphStub, named_object
 
 
 class ReportDouble:
@@ -42,12 +43,14 @@ def make_run(
     target_name: str = "TargetA",
     specs: dict[str, AnalyzerSpec] | None = None,
 ) -> analyzer_workers.AnalyzerRun:
-    context = AnalysisContext(base_picture=cast(Any, named_object("TargetA")))
+    context = AnalysisContext(
+        base_picture=BasePicture(header=ModuleHeader(name=target_name, invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0)))
+    )
     return analyzer_workers.AnalyzerRun(
-        cfg=cast(ConfigDict, DEFAULT_CONFIG.copy()),
+        cfg=ConfigDict(**deepcopy(DEFAULT_CONFIG)),
         target_name=target_name,
         context=context,
-        graph=cast(ProjectGraph, AnalysisGraphStub(unavailable_libraries=set())),
+        graph=ProjectGraph(),
         report_cache=None,
         report_cache_key=lambda _project, _analyzer: "cache-key",
         specs={} if specs is None else specs,
@@ -56,7 +59,7 @@ def make_run(
 
 def make_spec(
     key: str,
-    run: Callable[[AnalysisContext], object],
+    run: Analyzer,
     *,
     name: str | None = None,
 ) -> AnalyzerSpec:
@@ -64,7 +67,7 @@ def make_spec(
         key=key,
         name=name or key.title(),
         description="",
-        run=cast(Any, run),
+        run=run,
     )
 
 
@@ -75,7 +78,7 @@ def test_analyze_job_normalizes_the_report_into_a_result_record() -> None:
         issues=[Issue(kind="unused", message="never read")],
         phase_timings=phase_timings,
     )
-    run = make_run(specs={"first": make_spec("first", lambda _context: report, name="First")})
+    run = make_run(specs={"first": make_spec("first", lambda context: report, name="First")})
 
     job = analyzer_workers.analyze_job(run, "first")
 
@@ -98,11 +101,13 @@ def test_analyze_job_runs_the_report_cache_and_passes_its_report_through(
     calls: list[tuple[str, str]] = []
 
     def fake_cache(graph: object, *, run_fn: Callable[[], object], **kwargs: object) -> object:
-        calls.append((str(getattr(graph, "analysis_cache_key", None)), cast(str, kwargs["analyzer_cache_key"])))
+        analyzer_cache_key = kwargs["analyzer_cache_key"]
+        assert isinstance(analyzer_cache_key, str)
+        calls.append((str(getattr(graph, "analysis_cache_key", None)), analyzer_cache_key))
         return run_fn()
 
     monkeypatch.setattr(analyzer_workers.report_cache_module, "run_with_analysis_report_cache", fake_cache)
-    run = make_run(specs={"first": make_spec("first", lambda _context: ReportDouble(summary="cached"))})
+    run = make_run(specs={"first": make_spec("first", lambda context: ReportDouble(summary="cached"))})
 
     job = analyzer_workers.analyze_job(run, "first")
 
@@ -111,7 +116,8 @@ def test_analyze_job_runs_the_report_cache_and_passes_its_report_through(
 
 
 def test_analyze_job_lets_the_analyzer_failure_escape() -> None:
-    def explode(_context: AnalysisContext) -> object:
+    def explode(context: AnalysisContext) -> NoReturn:
+        del context
         raise RuntimeError("internal detail")
 
     run = make_run(specs={"first": make_spec("first", explode)})
@@ -121,7 +127,7 @@ def test_analyze_job_lets_the_analyzer_failure_escape() -> None:
 
 
 def test_degraded_job_result_hides_the_exception_text_by_default() -> None:
-    run = make_run(specs={"first": make_spec("first", lambda _context: ReportDouble(), name="First")})
+    run = make_run(specs={"first": make_spec("first", lambda context: ReportDouble(), name="First")})
 
     job = analyzer_workers.degraded_job_result(run, "first", RuntimeError("secret path"))
 
@@ -134,8 +140,9 @@ def test_degraded_job_result_hides_the_exception_text_by_default() -> None:
 def test_degraded_job_result_keeps_detail_in_debug_mode(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    run = make_run(specs={"first": make_spec("first", lambda _context: ReportDouble(), name="First")})
-    debug_cfg = cast(ConfigDict, {**DEFAULT_CONFIG.copy(), "debug": True})
+    run = make_run(specs={"first": make_spec("first", lambda context: ReportDouble(), name="First")})
+    debug_cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    debug_cfg["debug"] = True
     run = analyzer_workers.AnalyzerRun(
         cfg=debug_cfg,
         target_name=run.target_name,
@@ -155,7 +162,7 @@ def test_dispatch_is_the_only_analyzer_entry_point() -> None:
     """The analyzer loop runs through the same registry dispatch as the CLI."""
     calls: list[str] = []
     report = ReportDouble(summary="dispatched")
-    run = make_run(specs={"first": make_spec("first", lambda _context: report)})
+    run = make_run(specs={"first": make_spec("first", lambda context: report)})
 
     original = analysis_dispatch_module.run_registry_analyzer
     try:

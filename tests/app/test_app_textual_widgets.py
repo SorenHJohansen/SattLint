@@ -9,13 +9,17 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, ClassVar, cast
+from typing import ClassVar, cast
 
 import pytest
-from textual.app import App
+from textual.app import App, ComposeResult
 from textual.css.query import NoMatches, WrongType
+from textual.screen import Screen
+from textual.widgets import Input
+from textual.widgets._directory_tree import DirEntry as _DirEntry
 
 from sattlint import ui as app_textual
+from sattlint.analyzers.framework import AnalyzerSpec
 from sattlint.ui import _app_textual_actions as app_textual_actions_module
 from sattlint.ui import _app_textual_shared as app_textual_shared_module
 from sattlint.ui import _app_textual_widgets as app_textual_widgets_module
@@ -203,7 +207,7 @@ def test_textual_show_error_modal_pushes_error_screen(monkeypatch: pytest.Monkey
         config_path=None,
         quit_app_error=RuntimeError,
     )
-    pushed: list[tuple[Any, Any]] = []
+    pushed: list[tuple[Screen[object], Callable[[object], None] | None]] = []
     monkeypatch.setattr(app_instance, "push_screen", lambda screen, callback=None: pushed.append((screen, callback)))
 
     app_instance._show_error_modal("Unable to load target", "Target 'X' failed to load.")
@@ -248,7 +252,7 @@ def test_textual_error_modal_renders_and_dismisses() -> None:
 def test_textual_report_error_writes_output_and_shows_modal(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = make_textual_app()
     written: list[str] = []
-    pushed: list[tuple[Any, Any]] = []
+    pushed: list[tuple[Screen[object], Callable[[object], None] | None]] = []
     monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
     monkeypatch.setattr(app_instance, "push_screen", lambda screen, callback=None: pushed.append((screen, callback)))
 
@@ -330,9 +334,9 @@ def test_textual_failed_ui_task_reports_instead_of_dropping(monkeypatch: pytest.
 
     class FailingTask:
         def __init__(self) -> None:
-            self._callbacks: list[Any] = []
+            self._callbacks: list[Callable[[object], object]] = []
 
-        def add_done_callback(self, callback: Any) -> None:
+        def add_done_callback(self, callback: Callable[[object], object]) -> None:
             self._callbacks.append(callback)
 
         def cancelled(self) -> bool:
@@ -348,7 +352,7 @@ def test_textual_failed_ui_task_reports_instead_of_dropping(monkeypatch: pytest.
     task = FailingTask()
     monkeypatch.setattr(app_instance, "_report_error", lambda title, message: reported.append((title, message)))
 
-    app_textual_actions_module._track_ui_task(app_instance, cast(Any, task))
+    app_textual_actions_module._track_ui_task(app_instance, cast("asyncio.Task[None]", task))
     task.finish()
 
     assert reported == [("Action failed", "Action failed: prompt wiring failed")]
@@ -358,7 +362,10 @@ def test_textual_dialog_close_restores_the_previous_focus() -> None:
     async def _run() -> None:
         app_instance = make_textual_app(
             get_enabled_analyzers_fn=lambda: [
-                SimpleNamespace(key="a", name="A", description="", category="correctness")
+                cast(
+                    "AnalyzerSpec",
+                    SimpleNamespace(key="a", name="A", description="", category="correctness"),
+                )
             ]
         )
 
@@ -373,6 +380,7 @@ def test_textual_dialog_close_restores_the_previous_focus() -> None:
             )
             await pilot.pause()
 
+            assert app_instance._active_request is not None
             app_instance._resolve_request(app_instance._active_request, True)
             await pilot.pause()
 
@@ -383,11 +391,16 @@ def test_textual_dialog_close_restores_the_previous_focus() -> None:
     asyncio.run(_run())
 
 
-def _menu_option(key: str, label: str, description: str = "") -> Any:
+def _menu_option(key: str, label: str, description: str = "") -> app_textual_shared_module._MenuOption:
     return app_textual_shared_module._MenuOption(key=key, label=label, description=description)
 
 
-def _menu_request(*options: Any, title: str = "Choose", intro: str | None = None, note: str | None = None) -> Any:
+def _menu_request(
+    *options: app_textual_shared_module._MenuOption,
+    title: str = "Choose",
+    intro: str | None = None,
+    note: str | None = None,
+) -> app_textual_shared_module.InteractionRequest:
     return app_textual_shared_module.InteractionRequest(
         kind="menu",
         title=title,
@@ -419,9 +432,9 @@ def test_textual_interaction_menu_renders_intro_note_and_option_descriptions() -
 
             pane = app_instance._interaction_pane
             assert pane is not None
-            assert str(pane.query_one("#interaction-title").renderable) == "Analyze"
-            assert str(pane.query_one("#interaction-intro").renderable) == "Pick an action."
-            assert str(pane.query_one("#interaction-note").renderable) == "Enter confirms."
+            assert str(pane.query_one("#interaction-title", _CompatStatic).renderable) == "Analyze"
+            assert str(pane.query_one("#interaction-intro", _CompatStatic).renderable) == "Pick an action."
+            assert str(pane.query_one("#interaction-note", _CompatStatic).renderable) == "Enter confirms."
             assert str(pane.query_one("#option-1", app_textual_widgets_module._ButtonBase).label) == (
                 "1) Run analysis - uses the cached graphs"
             )
@@ -967,7 +980,7 @@ def test_textual_interaction_input_submission_ignores_non_prompt_requests() -> N
             pane = app_instance._interaction_pane
             assert pane is not None
 
-            pane.on_input_submitted(SimpleNamespace(value="ignored"))
+            pane.on_input_submitted(Input.Submitted(Input(""), "ignored"))
             await pilot.pause()
 
             assert request.result_future.done() is False
@@ -1041,7 +1054,7 @@ def test_textual_filtered_directory_tree_applies_suffix_filters(tmp_path: Path) 
     paths = [folder, keep, drop]
 
     class _TreeHost(App[object]):
-        def compose(self) -> Any:
+        def compose(self) -> ComposeResult:
             yield app_textual_widgets_module._FilteredDirectoryTree(str(tmp_path), id="no-filter")
             yield app_textual_widgets_module._FilteredDirectoryTree(str(tmp_path), file_suffix=".S", id="single")
             yield app_textual_widgets_module._FilteredDirectoryTree(
@@ -1237,13 +1250,29 @@ def test_textual_file_browser_list_events_ignore_other_lists(tmp_path: Path) -> 
             app_instance.push_screen(screen, callback=results.append)
             await pilot.pause()
             await pilot.pause()
-            screen.on_list_view_highlighted(cast(Any, SimpleNamespace(list_view=SimpleNamespace(id="other", index=1))))
-            screen.on_list_view_selected(cast(Any, SimpleNamespace(list_view=SimpleNamespace(id="other", index=0))))
-            screen.on_list_view_selected(
-                cast(Any, SimpleNamespace(list_view=SimpleNamespace(id="file-browser-targets", index=7)))
+            screen.on_list_view_highlighted(
+                cast(
+                    app_textual_widgets_module._ListViewBase.Highlighted,
+                    SimpleNamespace(list_view=SimpleNamespace(id="other", index=1)),
+                )
             )
             screen.on_list_view_selected(
-                cast(Any, SimpleNamespace(list_view=SimpleNamespace(id="file-browser-targets", index=None)))
+                cast(
+                    app_textual_widgets_module._ListViewBase.Selected,
+                    SimpleNamespace(list_view=SimpleNamespace(id="other", index=0)),
+                )
+            )
+            screen.on_list_view_selected(
+                cast(
+                    app_textual_widgets_module._ListViewBase.Selected,
+                    SimpleNamespace(list_view=SimpleNamespace(id="file-browser-targets", index=7)),
+                )
+            )
+            screen.on_list_view_selected(
+                cast(
+                    app_textual_widgets_module._ListViewBase.Selected,
+                    SimpleNamespace(list_view=SimpleNamespace(id="file-browser-targets", index=None)),
+                )
             )
             await pilot.pause()
 
@@ -1263,8 +1292,12 @@ def test_textual_file_browser_tree_mode_ignores_candidate_list_events(tmp_path: 
             app_instance.push_screen(screen, callback=results.append)
             await pilot.pause()
 
-            screen.on_list_view_highlighted(cast(Any, SimpleNamespace(list_view=None)))
-            screen.on_list_view_selected(cast(Any, SimpleNamespace(list_view=None)))
+            screen.on_list_view_highlighted(
+                cast(app_textual_widgets_module._ListViewBase.Highlighted, SimpleNamespace(list_view=None))
+            )
+            screen.on_list_view_selected(
+                cast(app_textual_widgets_module._ListViewBase.Selected, SimpleNamespace(list_view=None))
+            )
             await pilot.pause()
 
             assert results == []
@@ -1321,14 +1354,8 @@ def test_textual_project_picker_without_projects_disables_open_and_delete(tmp_pa
             assert screen._selected_path is None
 
             # A missing selection stays missing when there is nothing to select.
-            screen.on_list_view_highlighted(
-                cast(
-                    Any,
-                    SimpleNamespace(
-                        list_view=screen.query_one("#project-picker-list", app_textual_widgets_module._ListViewBase)
-                    ),
-                )
-            )
+            list_view = screen.query_one("#project-picker-list", app_textual_widgets_module._ListViewBase)
+            screen.on_list_view_highlighted(app_textual_widgets_module._ListViewBase.Highlighted(list_view, None))
             screen._select_first_project()
             assert screen._selected_path is None
 
@@ -1438,7 +1465,12 @@ def test_textual_project_picker_highlight_ignores_other_lists(tmp_path: Path) ->
             await pilot.pause()
             await pilot.pause()
 
-            screen.on_list_view_highlighted(cast(Any, SimpleNamespace(list_view=SimpleNamespace(id="other", index=0))))
+            screen.on_list_view_highlighted(
+                cast(
+                    app_textual_widgets_module._ListViewBase.Highlighted,
+                    SimpleNamespace(list_view=SimpleNamespace(id="other", index=0)),
+                )
+            )
             await pilot.pause()
 
             assert screen._selected_path == tmp_path / "Alpha.slproj"
@@ -1535,7 +1567,7 @@ def test_textual_ast_refresh_status_handles_loading_and_blank_lines(monkeypatch:
     modal = app_textual_widgets_module._AstRefreshModalScreen(refresh_fn=lambda _emit_status: True)
     updates: dict[str, str] = {}
 
-    def _fake_query(selector: str, *_args: object, **_kwargs: object) -> Any:
+    def _fake_query(selector: str, *_args: object, **_kwargs: object) -> SimpleNamespace:
         return SimpleNamespace(update=lambda text: updates.__setitem__(selector, str(text)))
 
     monkeypatch.setattr(modal, "query_one", _fake_query)
@@ -1558,7 +1590,7 @@ def test_textual_ast_refresh_emit_status_ignores_empty_payloads(monkeypatch: pyt
     modal = app_textual_widgets_module._AstRefreshModalScreen(refresh_fn=lambda _emit_status: True)
     updates: dict[str, str] = {}
 
-    def _fake_query(selector: str, *_args: object, **_kwargs: object) -> Any:
+    def _fake_query(selector: str, *_args: object, **_kwargs: object) -> SimpleNamespace:
         return SimpleNamespace(update=lambda text: updates.__setitem__(selector, str(text)))
 
     monkeypatch.setattr(modal, "query_one", _fake_query)
@@ -1574,7 +1606,7 @@ def test_textual_ast_refresh_emit_status_ignores_empty_payloads(monkeypatch: pyt
     assert "#ast-refresh-status" in updates
 
 
-def _pressed(button_id: str) -> Any:
+def _pressed(button_id: str) -> app_textual_widgets_module._ButtonBase.Pressed:
     return app_textual_widgets_module._ButtonBase.Pressed(app_textual_widgets_module._ButtonBase(id=button_id))
 
 
@@ -1660,7 +1692,12 @@ def test_textual_file_browser_tree_highlight_without_data_keeps_the_selection(tm
             await pilot.pause()
 
             screen._current_path = None
-            screen.on_tree_node_highlighted(cast(Any, SimpleNamespace(node=SimpleNamespace(data=None))))
+            screen.on_tree_node_highlighted(
+                cast(
+                    app_textual_widgets_module._TreeBase.NodeHighlighted[_DirEntry],
+                    SimpleNamespace(node=SimpleNamespace(data=None)),
+                )
+            )
             await pilot.pause()
 
             assert screen._current_path is None

@@ -4,11 +4,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
 
 import pytest
+from textual.screen import Screen
+from textual.widgets import Button
 
 from sattlint import ui as app_textual
 from sattlint.config.string_capacities import STRING_CAPACITY_KEYS
@@ -274,7 +275,7 @@ def test_textual_setup_browse_filters_targets_by_mode_without_extensions(tmp_pat
             await pilot.pause()
 
             browse_button = app_instance.query_one("#setup-target-browse")
-            app_instance.on_button_pressed(SimpleNamespace(button=browse_button))
+            app_instance.on_button_pressed(Button.Pressed(browse_button))
             await pilot.pause()
 
             assert query_any_screen(app_instance, "#file-browser-dialog") is not None
@@ -345,7 +346,7 @@ def test_textual_setup_add_selected_target_marks_dirty(tmp_path: Path, monkeypat
     program_dir.mkdir()
     (program_dir / "TargetA.s").write_text("draft")
 
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": str(program_dir),
         "ABB_lib_dir": "",
@@ -382,7 +383,7 @@ def test_textual_setup_remove_selected_target_marks_dirty(tmp_path: Path, monkey
     program_dir.mkdir()
     (program_dir / "TargetA.s").write_text("draft")
 
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": ["TargetA"],
         "program_dir": str(program_dir),
         "ABB_lib_dir": "",
@@ -481,6 +482,7 @@ def test_textual_new_project_creates_project_at_the_entered_path(
 
 def test_textual_setup_change_autosaves_to_slproj(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = make_textual_app()
+    assert app_instance._project is not None
     project_path = app_instance._project.path
     external = tmp_path / "external-programs"
     external.mkdir()
@@ -537,14 +539,14 @@ def test_textual_setup_shows_the_five_string_capacities() -> None:
 
 def test_textual_setup_string_capacity_button_opens_a_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = make_textual_app()
-    captured: dict[str, Any] = {}
+    captured: dict[str, object] = {}
     monkeypatch.setattr(
         app_instance,
         "present_request",
         lambda request, on_response_fn=None: captured.update(request=request, callback=on_response_fn),
     )
 
-    app_instance.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="setup-edit-capacity-linestring")))
+    app_instance.on_button_pressed(Button.Pressed(Button("", id="setup-edit-capacity-linestring")))
 
     request = captured["request"]
     assert isinstance(request, app_textual_shared_module.InteractionRequest)
@@ -556,8 +558,9 @@ def test_textual_setup_string_capacity_button_opens_a_prompt(monkeypatch: pytest
 
 def test_textual_setup_string_capacity_edit_saves_the_table(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = make_textual_app()
+    assert app_instance._project is not None
     project_path = app_instance._project.path
-    captured: dict[str, Any] = {}
+    captured: dict[str, object] = {}
     errors: list[tuple[str, str]] = []
     monkeypatch.setattr(
         app_instance,
@@ -572,7 +575,9 @@ def test_textual_setup_string_capacity_edit_saves_the_table(monkeypatch: pytest.
     monkeypatch.setattr(app_instance, "_write_output", lambda _text: None)
 
     app_instance._prompt_string_capacity("string", label="string capacity")
-    captured["callback"]("25")
+    callback = captured["callback"]
+    assert callable(callback)
+    callback("25")
 
     assert errors == []
     saved = load_project(project_path)
@@ -589,8 +594,9 @@ def test_textual_setup_string_capacity_edit_rejects_non_positive_values(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app_instance = make_textual_app()
+    assert app_instance._project is not None
     project_path = app_instance._project.path
-    captured: dict[str, Any] = {}
+    captured: dict[str, object] = {}
     errors: list[tuple[str, str]] = []
     monkeypatch.setattr(
         app_instance,
@@ -600,8 +606,10 @@ def test_textual_setup_string_capacity_edit_rejects_non_positive_values(
     monkeypatch.setattr(app_instance, "_report_error", lambda title, message: errors.append((title, message)))
 
     app_instance._prompt_string_capacity("string", label="string capacity")
+    callback = captured["callback"]
+    assert callable(callback)
     for raw_value in ("0", "-4", "not a number", ""):
-        captured["callback"](raw_value)
+        callback(raw_value)
 
     assert errors == [("Invalid value", "string capacity must be a positive integer.")] * 4
     saved = load_project(project_path)
@@ -689,7 +697,7 @@ def test_textual_open_project_refreshes_ast_cache_before_interaction(
     monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
     monkeypatch.setattr(app_instance, "_write_output", lambda _text: None)
-    pushed: list[tuple[Any, Any]] = []
+    pushed: list[tuple[Screen[object], Callable[[object], None] | None]] = []
     monkeypatch.setattr(app_instance, "push_screen", lambda screen, callback=None: pushed.append((screen, callback)))
 
     project_dir = tmp_path / "opened-project"
@@ -726,7 +734,7 @@ def test_textual_open_project_without_targets_skips_ast_refresh(
     monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
-    pushed: list[tuple[Any, Any]] = []
+    pushed: list[tuple[Screen[object], Callable[[object], None] | None]] = []
     monkeypatch.setattr(app_instance, "push_screen", lambda screen, callback=None: pushed.append((screen, callback)))
 
     project_dir = tmp_path / "opened-project"
@@ -807,9 +815,9 @@ def test_textual_add_target_from_path_does_not_reannounce_an_unchanged_folder(
 
 
 def test_textual_setup_prompt_rejects_a_folder_that_does_not_exist(monkeypatch: pytest.MonkeyPatch) -> None:
-    cfg: dict[str, Any] = {"analyzed_programs_and_libraries": [], "program_dir": ""}
+    cfg: dict[str, object] = {"analyzed_programs_and_libraries": [], "program_dir": ""}
     app_instance = make_textual_app(cfg=cfg, project=False)
-    captured: dict[str, Any] = {}
+    captured: dict[str, object] = {}
     errors: list[tuple[str, str]] = []
     monkeypatch.setattr(
         app_instance,
@@ -819,7 +827,9 @@ def test_textual_setup_prompt_rejects_a_folder_that_does_not_exist(monkeypatch: 
     monkeypatch.setattr(app_instance, "_report_error", lambda title, message: errors.append((title, message)))
 
     app_instance._prompt_setup_value("program_dir", label="program_dir")
-    captured["callback"]("/definitely/missing/folder")
+    callback = captured["callback"]
+    assert callable(callback)
+    callback("/definitely/missing/folder")
 
     assert cfg["program_dir"] == ""
     assert errors == [("Invalid folder", "'/definitely/missing/folder' is not an existing folder.")]
@@ -832,6 +842,6 @@ def test_textual_open_configuration_menu_pushes_project_picker(
     pushed: list[object] = []
     monkeypatch.setattr(app_instance, "push_screen", lambda screen, callback=None: pushed.append(screen))
 
-    app_instance.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="menu-file-open-project")))
+    app_instance.on_button_pressed(Button.Pressed(Button("", id="menu-file-open-project")))
     assert len(pushed) == 1
     assert type(pushed[0]).__name__ == "_ProjectPickerScreenImpl"

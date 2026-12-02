@@ -1,4 +1,4 @@
-# pyright: reportPrivateUsage=false, reportUnknownLambdaType=false
+# pyright: reportPrivateUsage=false
 """Interaction host requests and prompt handling."""
 
 from __future__ import annotations

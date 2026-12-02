@@ -13,6 +13,8 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import FuncCall, FuncCallStmt, VarRef
 
+from sattlint.analyzers.framework import SimpleReport
+
 
 def ns(**kwargs: Any) -> Any:
     return SimpleNamespace(**kwargs)
@@ -30,7 +32,7 @@ def state_ref(name: str, state: str) -> VarRef:
     return VarRef(name=name, state=state)
 
 
-def issue_kinds(report: Any) -> set[Any]:
+def issue_kinds(report: SimpleReport) -> set[str]:
     return {issue.kind for issue in report.issues}
 
 

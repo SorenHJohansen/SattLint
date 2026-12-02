@@ -197,6 +197,9 @@ class SattLintTextualAppImpl(
         self._output_title_spinner_frame_index = 0
         self._output_title_spinner_timer: _IntervalTimer | None = None
         self._output_title_spinner_running = False
+        self._startup_output = ""
+        self._analyze_help_entry_id: str | None = None
+        self._status_progress_rendered: str | None = None
 
     def compose(self) -> ComposeResult:  # noqa: PLR0915
         with Vertical(id="top-bar"):

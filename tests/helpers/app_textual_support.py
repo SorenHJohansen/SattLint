@@ -4,39 +4,39 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from rich.color import Color
 from textual.css.query import NoMatches, WrongType
+from textual.widget import Widget
 
 from sattlint import ui as app_textual
 from sattlint.config.types import ConfigDict
 from sattlint.project.io import init_project
 
 
-def typed_cfg(value: dict[str, Any]) -> ConfigDict:
+def typed_cfg(value: Mapping[str, object]) -> ConfigDict:
+    """View a partial test config table as the typed config the app consumes."""
     return cast(ConfigDict, value)
 
 
-def query_any_screen(app_instance: Any, selector: str) -> Any:
-    """Query a widget on the app or on any screen currently stacked above it."""
+def query_any_screen(app_instance: app_textual.SattLintTextualApp, selector: str) -> Any:
+    """Query a widget on the app or on any screen currently stacked above it.
+
+    The return stays dynamic because callers read widget-specific attributes
+    such as ``renderable`` on the widget their selector names.
+    """
     try:
         return app_instance.query_one(selector)
     except (NoMatches, WrongType) as exc:
         last_error: BaseException = exc
 
-    screen_stack = getattr(app_instance, "screen_stack", None)
-    if screen_stack is None:
-        screen_stack = getattr(app_instance, "_screen_stack", ())
-
-    for screen in reversed(tuple(screen_stack)):
-        query_one = getattr(screen, "query_one", None)
-        if not callable(query_one):
-            continue
+    for screen in reversed(app_instance.screen_stack):
         try:
-            return query_one(selector)
+            return screen.query_one(selector)
         except (NoMatches, WrongType) as exc:
             last_error = exc
 
@@ -47,27 +47,25 @@ def _accept_all_rows(_y: int) -> bool:
     return True
 
 
-def screen_row_bgcolors(app_instance: Any, row: int) -> list[Any]:
+def screen_row_bgcolors(app_instance: app_textual.SattLintTextualApp, row: int) -> list[Color]:
     screen = app_instance.screen
     chops = screen._compositor._render_chops(screen.size.region, _accept_all_rows)
-    colors: list[Any] = []
+    colors: list[Color] = []
     for strip in chops[row].values():
-        if strip is None:
-            continue
         for segment in strip:
             if segment.style is not None and segment.style.bgcolor is not None:
                 colors.append(segment.style.bgcolor)
     return colors
 
 
-def widget_text_lines(widget: Any) -> int | None:
+def widget_text_lines(widget: Widget) -> int | None:
     renderable = getattr(widget, "renderable", None)
     if renderable is None:
         return None
     return len(str(renderable).splitlines())
 
 
-def assert_scroll_content_reachable(widget: Any, *, text_lines: int | None = None) -> None:
+def assert_scroll_content_reachable(widget: Widget, *, text_lines: int | None = None) -> None:
     """Assert a scrollable widget's content is fully reachable (not silently clipped)."""
     if text_lines is None:
         text_lines = widget_text_lines(widget)
@@ -81,7 +79,7 @@ def assert_scroll_content_reachable(widget: Any, *, text_lines: int | None = Non
         assert widget.max_scroll_y > 0, f"{widget.id} ({type(widget).__name__}): content overflows but has no scrollbar"
 
 
-def assert_no_content_clipped_outside_visible_area(app_instance: Any) -> None:
+def assert_no_content_clipped_outside_visible_area(app_instance: app_textual.SattLintTextualApp) -> None:
     offenders: list[str] = []
     for widget in app_instance.screen.query("*"):
         overflow = getattr(widget.styles, "overflow_y", "visible")
@@ -100,7 +98,7 @@ _test_project_root: Path | None = None
 _test_project_sequence = 0
 
 
-def attach_test_project(app_instance: Any) -> None:
+def attach_test_project(app_instance: app_textual.SattLintTextualApp) -> None:
     global _test_project_sequence
     if _test_project_root is None:
         raise RuntimeError("the per-test project root fixture is not active")
@@ -112,14 +110,19 @@ def attach_test_project(app_instance: Any) -> None:
 
 def make_textual_app(
     *,
-    cfg: dict[str, Any] | None = None,
-    analysis_handlers: dict[str, Any] | None = None,
+    cfg: Mapping[str, object] | None = None,
+    analysis_handlers: dict[str, Callable[..., object]] | None = None,
     get_enabled_analyzers_fn: Any | None = None,
-    ensure_ast_cache_fn: Any | None = None,
-    save_config_fn: Callable[[Any, Any], None] | None = None,
+    ensure_ast_cache_fn: Callable[..., bool] | None = None,
+    save_config_fn: Callable[[Path, ConfigDict], None] | None = None,
     project: bool = True,
 ) -> Any:
-    """Build the Textual shell with inert defaults for the collaborators it needs."""
+    """Build the Textual shell with inert defaults for the collaborators it needs.
+
+    The concrete app satisfies the shell host protocols structurally at
+    runtime, but Pyright cannot prove the cross-mixin protocol cycle through
+    the factory, so the return stays the dynamic test surface.
+    """
 
     def _summarize_targets(_cfg: object) -> str:
         return "targets"

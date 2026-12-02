@@ -124,3 +124,23 @@ def test_absolute_program_dir_is_left_unchanged(tmp_path: Path) -> None:
 
     assert binding.program_dir == tmp_path
     assert str(binding.program_dir) == str(tmp_path)
+
+
+class _FspathValue:
+    def __init__(self, value: Path) -> None:
+        self._value = value
+
+    def __fspath__(self) -> str:
+        return str(self._value)
+
+
+def test_an_fspath_program_directory_is_accepted(tmp_path: Path) -> None:
+    binding = build_parser_binding(_config(_FspathValue(tmp_path)))
+
+    assert binding.program_dir == tmp_path
+
+
+def test_a_missing_optional_path_is_not_configured(tmp_path: Path) -> None:
+    binding = build_parser_binding(_config(str(tmp_path), abb_lib_dir=None))
+
+    assert binding.abb_lib_dir is None

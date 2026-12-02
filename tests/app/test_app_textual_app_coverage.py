@@ -1,9 +1,9 @@
-# pyright: reportPrivateUsage=false, reportUnknownLambdaType=false, reportUnknownArgumentType=false
+# pyright: reportPrivateUsage=false
 """Shell startup behavior outside the mounted app: bridge wiring."""
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Callable
 
 import pytest
 
@@ -13,13 +13,13 @@ from tests.helpers.app_textual_support import typed_cfg
 
 
 def test_run_textual_shell_runs_without_menu_interaction_callbacks(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: dict[str, Any] = {}
+    seen: dict[str, object] = {}
 
     class FakeMainApp:
-        def __init__(self, **kwargs: Any) -> None:
+        def __init__(self, **kwargs: object) -> None:
             seen.update(kwargs)
 
-        def call_from_thread(self, callback: Any, request: Any) -> None:
+        def call_from_thread(self, callback: Callable[[object], None], request: object) -> None:
             callback(request)
 
         def run(self) -> None:

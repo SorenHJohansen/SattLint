@@ -4,10 +4,11 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 import pytest
+from textual.screen import Screen
 
 from sattlint import ui as app_textual
 from sattlint.ui import _app_textual_shared as app_textual_shared_module
@@ -27,7 +28,7 @@ __all__ = [
 
 
 def test_textual_setup_remove_other_lib_dir_presents_menu(monkeypatch: pytest.MonkeyPatch) -> None:
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": "",
         "ABB_lib_dir": "",
@@ -77,7 +78,7 @@ def test_textual_setup_remove_other_lib_dir_presents_menu(monkeypatch: pytest.Mo
 def test_textual_setup_remove_other_lib_dir_ignores_invalid_choice(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": "",
         "ABB_lib_dir": "",
@@ -119,7 +120,7 @@ def test_textual_setup_remove_other_lib_dir_ignores_invalid_choice(
 
 
 def test_textual_setup_remove_other_lib_dir_empty_writes_message(monkeypatch: pytest.MonkeyPatch) -> None:
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": "",
         "ABB_lib_dir": "",
@@ -186,7 +187,7 @@ def test_textual_setup_remove_other_lib_dir_button_enabled_with_entries() -> Non
 def test_textual_setup_prompt_updates_program_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     new_program_dir = tmp_path / "new-programs"
     new_program_dir.mkdir()
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": "/old/programs",
         "ABB_lib_dir": "",
@@ -241,7 +242,7 @@ def test_textual_setup_prompt_replaces_whole_other_lib_dirs_list(
     new_lib_a.mkdir()
     new_lib_b.mkdir()
     original_other_dirs = ["/old/lib-a", "/old/lib-b"]
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": "/old/programs",
         "ABB_lib_dir": "",
@@ -295,7 +296,7 @@ def test_textual_setup_dir_picker_pushes_browser_and_applies_program_dir(
 ) -> None:
     program_dir = tmp_path / "programs"
     program_dir.mkdir()
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": "",
         "ABB_lib_dir": "",
@@ -310,7 +311,7 @@ def test_textual_setup_dir_picker_pushes_browser_and_applies_program_dir(
         quit_app_error=RuntimeError,
     )
     messages: list[str] = []
-    pushed: list[tuple[Any, Any]] = []
+    pushed: list[tuple[Screen[object], Callable[[object], None] | None]] = []
 
     monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
@@ -334,7 +335,7 @@ def test_textual_setup_dir_picker_pushes_browser_and_applies_program_dir(
 
 
 def test_textual_setup_dir_picker_ignores_non_path_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": "/existing",
         "ABB_lib_dir": "",
@@ -348,11 +349,12 @@ def test_textual_setup_dir_picker_ignores_non_path_result(tmp_path: Path, monkey
         config_path=None,
         quit_app_error=RuntimeError,
     )
-    pushed: list[tuple[Any, Any]] = []
+    pushed: list[tuple[Screen[object], Callable[[object], None] | None]] = []
     monkeypatch.setattr(app_instance, "push_screen", lambda screen, callback=None: pushed.append((screen, callback)))
 
     app_instance._open_dir_picker("program_dir", label="program_dir")
     _, callback = pushed[0]
+    assert callable(callback)
     callback("not-a-path")
     assert cfg["program_dir"] == "/existing"
 
@@ -360,7 +362,7 @@ def test_textual_setup_dir_picker_ignores_non_path_result(tmp_path: Path, monkey
 def test_textual_setup_dir_picker_appends_to_other_lib_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     extra_dir = tmp_path / "extra"
     extra_dir.mkdir()
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": "",
         "ABB_lib_dir": "",
@@ -375,7 +377,7 @@ def test_textual_setup_dir_picker_appends_to_other_lib_dirs(tmp_path: Path, monk
         quit_app_error=RuntimeError,
     )
     messages: list[str] = []
-    pushed: list[tuple[Any, Any]] = []
+    pushed: list[tuple[Screen[object], Callable[[object], None] | None]] = []
     monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
     monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
@@ -385,6 +387,7 @@ def test_textual_setup_dir_picker_appends_to_other_lib_dirs(tmp_path: Path, monk
 
     app_instance._open_dir_picker("other_lib_dirs", label="other_lib_dirs", is_list=True)
     _, callback = pushed[0]
+    assert callable(callback)
     callback(extra_dir)
     assert cfg["other_lib_dirs"] == ["/old/lib", str(extra_dir)]
     assert messages == ["Updated other_lib_dirs from the Setup view."]

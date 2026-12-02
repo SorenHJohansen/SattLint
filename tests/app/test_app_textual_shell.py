@@ -13,10 +13,10 @@ import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
 from textual.css.query import NoMatches
+from textual.widgets import Button
 
 from sattlint import ui as app_textual
 from sattlint.ui import _app_textual_actions as app_textual_actions_module
@@ -159,7 +159,7 @@ def test_textual_help_menu_opens_help_dialog() -> None:
         async with app_instance.run_test() as pilot:
             await pilot.pause()
 
-            app_instance.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="menu-help")))
+            app_instance.on_button_pressed(Button.Pressed(Button("", id="menu-help")))
             await pilot.pause()
 
             help_dialog = query_any_screen(app_instance, "#help-dialog")
@@ -177,7 +177,11 @@ def test_textual_help_menu_opens_help_dialog() -> None:
             assert help_screen.styles.background.a < 1
             menubar_colors = screen_row_bgcolors(app_instance, 0)
             assert menubar_colors
-            menubar_triplets = [(c.triplet.red, c.triplet.green, c.triplet.blue) for c in menubar_colors]
+            menubar_triplets: list[tuple[int, int, int]] = []
+            for color in menubar_colors:
+                triplet = color.triplet
+                assert triplet is not None
+                menubar_triplets.append((triplet.red, triplet.green, triplet.blue))
             assert all(t != (18, 18, 18) for t in menubar_triplets), "app must be visible behind the popup, not black"
             assert all(t != (230, 222, 203) for t in menubar_triplets), "app behind the popup should be dimmed"
 
@@ -673,7 +677,7 @@ def test_textual_refresh_view_raises_when_required_widget_is_missing(monkeypatch
         async with app_instance.run_test() as pilot:
             await pilot.pause()
 
-            def _raise_missing(*_args: Any, **_kwargs: Any) -> object:
+            def _raise_missing(*_args: object, **_kwargs: object) -> object:
                 raise NoMatches("missing view host")
 
             monkeypatch.setattr(app_instance, "query_exactly_one", _raise_missing, raising=False)

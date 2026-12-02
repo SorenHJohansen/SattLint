@@ -1,4 +1,3 @@
-# pyright: reportPrivateUsage=false, reportUnknownArgumentType=false
 """Behavior of the application-layer support seams.
 
 These tests pin the run-record assembly, result-record helpers, analysis
@@ -11,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from copy import deepcopy
 from pathlib import Path
 from typing import cast
 
@@ -30,6 +30,7 @@ from sattlint.application.checks_results import (
     TargetLoadFailure,
     build_run_result,
 )
+from sattlint.config import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.parser_api import BasePicture, ModuleHeader, ModuleTypeDef, ModuleTypeInstance
@@ -59,7 +60,8 @@ def test_the_run_project_tag_joins_only_configured_names(targets: object, expect
 
 
 def test_the_run_record_counts_the_output_it_stores() -> None:
-    cfg = cast(ConfigDict, {"analyzed_programs_and_libraries": ["Demo"]})
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    cfg["analyzed_programs_and_libraries"] = ["Demo"]
     analyzer = ChecksAnalyzerResult(key="variables", name="Variable issues", status="completed")
     target = ChecksTargetResult(target_name="Demo", is_library=False, analyzers=(analyzer,))
 
@@ -94,7 +96,8 @@ def test_a_disabled_history_with_an_invalid_limit_keeps_the_default_retention(
         )
     # A limit of zero would delete both records; the invalid value must fall
     # back to the default retention instead of behaving like an explicit zero.
-    cfg = cast(ConfigDict, {"run_history": {"enabled": False, "limit": 0}})
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    cfg["run_history"] = {"enabled": False, "limit": 0}
 
     stored = checks_records.persist_run_result(ChecksRunResult(output_lines=()), cfg, started_at="2026-12-03T10:00:00Z")
 
@@ -241,7 +244,7 @@ def test_run_checks_wires_the_project_defaults(monkeypatch: pytest.MonkeyPatch) 
         captured.update(kwargs)
 
     monkeypatch.setattr(analyze_module.checks_module, "run_checks", fake_run_checks)
-    cfg = cast(ConfigDict, {})
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
 
     analyze_module.run_checks(
         cfg,
@@ -259,10 +262,12 @@ def test_run_checks_wires_the_project_defaults(monkeypatch: pytest.MonkeyPatch) 
     assert captured["use_cache"] is False
     assert captured["refresh_ast"] is True
     assert captured["project_path"] == "demo.slproj"
-    emit_output = cast(Callable[[str], None], captured["emit_output"])
+    emit_output = captured["emit_output"]
+    assert callable(emit_output)
     emit_output("searching")
     assert sink == ["searching"]
-    enabled = cast(Callable[[], object], captured["get_enabled_analyzers_fn"])
+    enabled = captured["get_enabled_analyzers_fn"]
+    assert callable(enabled)
     assert enabled() is not None
 
 
@@ -277,7 +282,7 @@ def test_run_checks_result_returns_the_pipeline_result(monkeypatch: pytest.Monke
         return expected
 
     monkeypatch.setattr(analyze_module.checks_module, "run_checks_result", fake_run_checks_result)
-    cfg = cast(ConfigDict, {})
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
 
     result = analyze_module.run_checks_result(cfg, None, use_cache=False)
 
@@ -300,7 +305,7 @@ def test_collect_checks_result_passes_the_persistence_flag(monkeypatch: pytest.M
         return expected
 
     monkeypatch.setattr(analyze_module.checks_module, "collect_run_checks_result", fake_collect)
-    cfg = cast(ConfigDict, {})
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
 
     result = analyze_module.collect_checks_result(cfg, ["variables"], persist_run=False)
 

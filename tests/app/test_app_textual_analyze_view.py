@@ -11,9 +11,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from textual.widgets import SelectionList
+from textual.widgets import Button, SelectionList
 from textual.widgets.option_list import OptionDoesNotExist
 
+from sattlint import ui as app_textual
 from sattlint.project.io import init_project, load_project, save_project
 from sattlint.ui import _app_textual_analyze as app_textual_analyze_module
 from sattlint.ui._app_textual_shared import _CompatStatic
@@ -45,7 +46,7 @@ def test_textual_select_all_analyzers_selects_all_visible() -> None:
         async with app_instance.run_test() as pilot:
             await pilot.pause()
 
-            app_instance.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="analyze-select-all")))
+            app_instance.on_button_pressed(Button.Pressed(Button("", id="analyze-select-all")))
             await pilot.pause()
 
             assert app_instance._analyze_selected_entry_ids == {"comment-code", "timing"}
@@ -66,7 +67,7 @@ def test_textual_select_all_analyzers_is_noop_without_analyzers() -> None:
         async with app_instance.run_test() as pilot:
             await pilot.pause()
 
-            app_instance.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="analyze-select-all")))
+            app_instance.on_button_pressed(Button.Pressed(Button("", id="analyze-select-all")))
             await pilot.pause()
 
             assert app_instance._analyze_selected_entry_ids == set()
@@ -356,7 +357,7 @@ def test_textual_analyze_clear_selection_resets_analyze_state() -> None:
             assert app_instance._analyze_selected_entry_ids == {"comment-code"}
             assert getattr(app_instance.query_one("#analyze-clear-selection"), "disabled", True) is False
 
-            app_instance.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="analyze-clear-selection")))
+            app_instance.on_button_pressed(Button.Pressed(Button("", id="analyze-clear-selection")))
             await pilot.pause()
 
             assert app_instance._analyze_selected_entry_ids == set()
@@ -393,7 +394,7 @@ def test_textual_analyze_clear_output_clears_session_log_only() -> None:
             assert "comment-code" in app_instance._analyze_selected_entry_ids
             assert "Analyzer: Commented-out code" in getattr(app_instance.query_one("#output"), "text", "")
 
-            app_instance.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="analyze-clear-output")))
+            app_instance.on_button_pressed(Button.Pressed(Button("", id="analyze-clear-output")))
             await pilot.pause()
 
             assert getattr(app_instance.query_one("#output"), "text", "") == ""
@@ -431,7 +432,7 @@ def test_textual_analyze_clear_selection_also_clears_output() -> None:
             assert "comment-code" in app_instance._analyze_selected_entry_ids
             assert getattr(app_instance.query_one("#output"), "text", "") != ""
 
-            app_instance.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="analyze-clear-selection")))
+            app_instance.on_button_pressed(Button.Pressed(Button("", id="analyze-clear-selection")))
             await pilot.pause()
 
             assert app_instance._analyze_selected_entry_ids == set()
@@ -581,6 +582,7 @@ def _analyzer_spec(key: str, *, name: str = "", description: str = "", category:
 
 
 def _two_analyzer_app() -> Any:
+    """The factory returns the dynamic test surface; see make_textual_app."""
     return make_textual_app(
         get_enabled_analyzers_fn=lambda: [
             _analyzer_spec("timing", name="Timing", description="Scan-cycle timing hazards", category="correctness"),
@@ -715,7 +717,7 @@ def test_textual_analyzer_selection_highlight_updates_the_help_panel_once() -> N
     asyncio.run(_run())
 
 
-def output_text_count(app_instance: Any, needle: str) -> int:
+def output_text_count(app_instance: app_textual.SattLintTextualApp, needle: str) -> int:
     output = app_instance.query_one("#output")  # type: ignore[attr-defined]
     return getattr(output, "text", "").count(needle)
 

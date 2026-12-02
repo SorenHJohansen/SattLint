@@ -505,9 +505,13 @@ def source_paths_for_current_target(
         if len(matches) == 1:
             return matches
 
-    target_name = unit_key_fn(
-        getattr(project_bp, "program_name", None) or getattr(project_bp, "name", None) or project_bp.header.name
+    target_name_text = (
+        getattr(project_bp, "program_name", None)
+        or getattr(getattr(project_bp, "header", None), "name", None)
+        or getattr(project_bp, "name", None)
+        or ""
     )
+    target_name = unit_key_fn(target_name_text)
     return {path for path in source_files if unit_key_fn(path.stem) == target_name}
 
 

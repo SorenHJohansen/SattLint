@@ -1,4 +1,4 @@
-# pyright: reportPrivateUsage=false, reportUnknownLambdaType=false, reportUnknownArgumentType=false
+# pyright: reportPrivateUsage=false, reportUnknownLambdaType=false
 
 """Warm-run behaviour of the checks pipeline.
 
@@ -15,10 +15,11 @@ from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import cast
 
 import pytest
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader, ModuleTypeDef, ModuleTypeInstance
+from sattline_parser.project import LoadValidation
 
 from sattlint.analyzers.framework import Issue
 from sattlint.analyzers.shared.instance_paths import scoped_analysis_basepicture
@@ -32,9 +33,12 @@ from sattlint.cache import (
 )
 from sattlint.cache import classes as cache_classes
 from sattlint.config import DEFAULT_CONFIG
+from sattlint.config._narrow import is_str_keyed_dict
 from sattlint.config.types import ConfigDict
 from sattlint.project import loading as project_loading_module
+from sattlint.project.parser_adapter import ParserProjectBinding
 from sattlint.project.support import cache_key_for_target
+from sattlint.reporting.variables_report import VariablesReport
 from sattlint.runs import RunRecord, load_run
 
 _TARGET_NAMES = ("TargetA", "TargetB")
@@ -168,7 +172,7 @@ def _persisted_run(cfg: ConfigDict) -> checks_application.ChecksRunResult:
     )
 
 
-def _snapshot(result: Any) -> dict[str, object]:
+def _snapshot(result: checks_application.ChecksRunResult) -> dict[str, object]:
     """Every field a run exposes for a non-pseudo target, findings included."""
     return {
         target.target_name: {
@@ -197,9 +201,24 @@ def load_spy(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     loaded: list[str] = []
     real_load = project_loading_module._load_parser_graph
 
-    def spy(binding: Any, target_name: str, **kwargs: Any):
+    def spy(
+        binding: ParserProjectBinding,
+        target_name: str,
+        *,
+        lib_names: dict[str, str],
+        validate: LoadValidation = LoadValidation.INVOKED,
+        index_program_view: bool = True,
+        extra_roots: Sequence[str] = (),
+    ) -> project_loading_module.ProjectGraph:
         loaded.append(target_name)
-        return real_load(binding, target_name, **kwargs)
+        return real_load(
+            binding,
+            target_name,
+            lib_names=lib_names,
+            validate=validate,
+            index_program_view=index_program_view,
+            extra_roots=extra_roots,
+        )
 
     monkeypatch.setattr(project_loading_module, "_load_parser_graph", spy)
     return loaded
@@ -215,7 +234,7 @@ def graph_restore_spy(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     restored: list[str] = []
     real_restore = cache_classes.ASTCache.load_validated
 
-    def spy(self: Any, key: str) -> Any:
+    def spy(self: cache_classes.ASTCache, key: str) -> object | None:
         restored.append(key)
         return real_restore(self, key)
 
@@ -229,9 +248,22 @@ def execute_spy(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     executed: list[str] = []
     real_execute = checks_execution.execute_target
 
-    def spy(target_name: str, *args: Any, **kwargs: Any):
+    def spy(
+        target_name: str,
+        project_bp: BasePicture,
+        graph: project_loading_module.ProjectGraph,
+        *,
+        execution: checks_execution.TargetExecution,
+        load_duration_ms: float | None = None,
+    ) -> checks_execution.TargetRunOutcome:
         executed.append(target_name)
-        return real_execute(target_name, *args, **kwargs)
+        return real_execute(
+            target_name,
+            project_bp,
+            graph,
+            execution=execution,
+            load_duration_ms=load_duration_ms,
+        )
 
     monkeypatch.setattr(checks_execution, "execute_target", spy)
     return executed
@@ -294,7 +326,8 @@ def test_changed_analyzer_setting_cannot_reuse_a_stale_report(
     default_run = _run(cfg, keys=("module-layout",))
     assert all(analyzer.issue_count == 0 for target in default_run.targets for analyzer in target.analyzers)
 
-    changed_cfg = cast(ConfigDict, {**cfg, "analysis": {"module_grid": 0.3}})
+    changed_cfg = ConfigDict(**deepcopy(cfg))
+    changed_cfg["analysis"]["module_grid"] = 0.3
     execute_spy.clear()
     changed_run = _run(changed_cfg, keys=("module-layout",))
 
@@ -560,13 +593,14 @@ def test_an_older_saved_report_is_rebuilt_once_and_then_reused(
     )
     cache_key = compute_analysis_report_cache_key(project_key, "variables", analysis_settings=cfg.get("analysis"))
     payload = report_cache.load(cache_key)
-    assert isinstance(payload, dict)
-    payload_map = cast(dict[str, object], payload)
-    cached_report = cast(Any, payload_map["report"])
+    assert is_str_keyed_dict(payload)
+    cached_report = payload["report"]
+    assert isinstance(cached_report, VariablesReport)
     cached_report.issues = [
         replace(issue, module_path=["BasePicture", "TypeDef:Worker"]) for issue in cached_report.issues
     ]
-    files = cast(dict[str, object], payload_map["files"])
+    files = payload["files"]
+    assert is_str_keyed_dict(files)
     report_cache.save(cache_key, report=cached_report, files=[Path(str(path)) for path in files])
 
     execute_spy.clear()
@@ -598,13 +632,14 @@ def test_a_presented_report_with_an_unresolvable_typedef_is_reused(
     project_key = cache_key_for_target(cfg, "TargetA", compute_cache_key_fn=compute_cache_key)
     cache_key = compute_analysis_report_cache_key(project_key, "variables", analysis_settings=cfg.get("analysis"))
     payload = report_cache.load(cache_key)
-    assert isinstance(payload, dict)
-    payload_map = cast(dict[str, object], payload)
-    cached_report = cast(Any, payload_map["report"])
+    assert is_str_keyed_dict(payload)
+    cached_report = payload["report"]
+    assert isinstance(cached_report, VariablesReport)
     cached_report.issues = [
         replace(issue, module_path=["BasePicture", "TypeDef:Worker"]) for issue in cached_report.issues
     ]
-    files = cast(dict[str, object], payload_map["files"])
+    files = payload["files"]
+    assert is_str_keyed_dict(files)
     report_cache.save(
         cache_key,
         report=cached_report,
@@ -643,7 +678,7 @@ class _RecordingReportCache:
     """Minimal report cache that keeps the last saved report."""
 
     def __init__(self) -> None:
-        self.report: object | None = None
+        self.report: SimpleNamespace | None = None
 
     def load(self, key: str) -> object | None:
         del key
@@ -657,7 +692,7 @@ class _RecordingReportCache:
         self,
         key: str,
         *,
-        report: object,
+        report: SimpleNamespace,
         files: Sequence[Path],
         presented: bool = False,
         snapshot: object | None = None,
@@ -707,7 +742,8 @@ def test_the_presented_cache_stores_the_scoped_instance_path() -> None:
 
     assert adapter.save("key", report=report, files=(), presented=True) is True
 
-    stored = cast(Any, inner.report)
+    stored = inner.report
+    assert stored is not None
     assert stored.issues[0].module_path == ["Root", "WorkerInst"]
 
 

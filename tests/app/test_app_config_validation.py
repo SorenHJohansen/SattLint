@@ -20,7 +20,27 @@ from sattlint.config.defaults import (
     TOP_LEVEL_CONFIG_CONTRACT,
     VALID_TOP_LEVEL_CONFIG_KEYS,
 )
-from sattlint.config.types import ConfigDict, ConfigOverrideDict
+from sattlint.config.types import ConfigDict, ConfigMode, ConfigOverrideDict, ConfigPathValue
+
+
+def _config(
+    *,
+    program_dir: ConfigPathValue | None = None,
+    abb_lib_dir: ConfigPathValue | None = None,
+    other_lib_dirs: list[ConfigPathValue] | None = None,
+    mode: ConfigMode | None = None,
+) -> ConfigDict:
+    """The built-in defaults with the named path and mode knobs overridden."""
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    if program_dir is not None:
+        cfg["program_dir"] = program_dir
+    if abb_lib_dir is not None:
+        cfg["ABB_lib_dir"] = abb_lib_dir
+    if other_lib_dirs is not None:
+        cfg["other_lib_dirs"] = other_lib_dirs
+    if mode is not None:
+        cfg["mode"] = mode
+    return cfg
 
 
 def test_validate_config_reports_key_mode_analysis_and_documentation_errors():
@@ -434,35 +454,31 @@ def test_target_exists_honors_mode_and_available_directories(tmp_path: Path):
     (abb_dir / "OfficialOnly.x").write_text("official", encoding="utf-8")
     (other_lib / "Shared.x").write_text("shared", encoding="utf-8")
 
-    draft_cfg = {
-        "program_dir": str(program_dir),
-        "ABB_lib_dir": str(abb_dir),
-        "other_lib_dirs": [str(other_lib)],
-        "mode": "draft",
-    }
-    official_cfg = {**draft_cfg, "mode": "official"}
+    draft_cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    draft_cfg["program_dir"] = str(program_dir)
+    draft_cfg["ABB_lib_dir"] = str(abb_dir)
+    draft_cfg["other_lib_dirs"] = [str(other_lib)]
+    draft_cfg["mode"] = "draft"
+    official_cfg = ConfigDict(**deepcopy(draft_cfg))
+    official_cfg["mode"] = "official"
 
-    assert config_module.target_exists("DraftOnly", cast(ConfigDict, draft_cfg)) is True
-    assert config_module.target_exists("DraftOnly", cast(ConfigDict, official_cfg)) is False
-    assert config_module.target_exists("OfficialOnly", cast(ConfigDict, official_cfg)) is True
-    assert config_module.target_exists("Shared", cast(ConfigDict, official_cfg)) is True
+    assert config_module.target_exists("DraftOnly", draft_cfg) is True
+    assert config_module.target_exists("DraftOnly", official_cfg) is False
+    assert config_module.target_exists("OfficialOnly", official_cfg) is True
+    assert config_module.target_exists("Shared", official_cfg) is True
 
 
 def test_validate_effective_config_reports_unresolved_targets_after_defaults_merge(tmp_path: Path):
     for directory_name in ("programs", "abb", "lib"):
         (tmp_path / directory_name).mkdir()
 
-    cfg = deepcopy(DEFAULT_CONFIG)
-    cfg.update(
-        {
-            "program_dir": str(tmp_path / "programs"),
-            "ABB_lib_dir": str(tmp_path / "abb"),
-            "other_lib_dirs": [str(tmp_path / "lib")],
-            "analyzed_programs_and_libraries": ["MissingTarget"],
-        }
-    )
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    cfg["program_dir"] = str(tmp_path / "programs")
+    cfg["ABB_lib_dir"] = str(tmp_path / "abb")
+    cfg["other_lib_dirs"] = [str(tmp_path / "lib")]
+    cfg["analyzed_programs_and_libraries"] = ["MissingTarget"]
 
-    result = config_module.validate_effective_config(cast(ConfigDict, cfg))
+    result = config_module.validate_effective_config(cfg)
 
     assert result.passed is False
     assert result.errors == (
@@ -482,11 +498,11 @@ def test_top_level_config_contract_matches_typed_config_definitions() -> None:
 def test_self_check_uses_full_top_level_config_contract(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
-    cfg = deepcopy(DEFAULT_CONFIG)
-    for key in ("run_history", "analysis"):
-        cfg.pop(key)
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    cfg.pop("run_history")
+    cfg.pop("analysis")
 
-    ok = config_module.self_check(cast(ConfigDict, cfg))
+    ok = config_module.self_check(cfg)
 
     out = capsys.readouterr().out
     assert ok is False
@@ -542,11 +558,11 @@ def test_self_check_reports_invalid_nested_config_errors(
 
 
 def test_self_check_ignores_an_unused_extra_library(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
-    cfg = deepcopy(DEFAULT_CONFIG)
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
     missing = tmp_path / "missing-other"
     cfg["other_lib_dirs"] = [str(missing)]
 
-    ok = config_module.self_check(cast(ConfigDict, cfg))
+    ok = config_module.self_check(cfg)
 
     out = capsys.readouterr().out
     assert f"other_lib_dirs entry missing: {missing}" not in out
@@ -554,14 +570,14 @@ def test_self_check_ignores_an_unused_extra_library(tmp_path: Path, capsys: pyte
 
 
 def test_main_pauses_when_initial_ast_check_fails(monkeypatch: pytest.MonkeyPatch):
-    cfg = deepcopy(DEFAULT_CONFIG)
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
     cfg["analyzed_programs_and_libraries"] = ["Broken"]
     calls: list[str] = []
 
     monkeypatch.delenv("SATTLINT_UI", raising=False)
 
     exit_code = startup_module.main(
-        load_config_fn=lambda *_: (cast(ConfigDict, cfg), False),
+        load_config_fn=lambda *_: (cfg, False),
         apply_debug_fn=lambda *_: None,
         pause_fn=lambda: pytest.fail("textual startup should not pause before launching"),
         is_interactive_fn=lambda: True,
@@ -574,9 +590,9 @@ def test_main_pauses_when_initial_ast_check_fails(monkeypatch: pytest.MonkeyPatc
 
 def test_target_exists_is_case_insensitive(tmp_path: Path):
     (tmp_path / "demo.x").write_text("x", encoding="utf-8")
-    cfg = {"program_dir": str(tmp_path), "mode": "official"}
+    cfg = _config(program_dir=tmp_path, mode="official")
 
-    assert config_module.target_exists("Demo", cast(ConfigDict, cfg)) is True
+    assert config_module.target_exists("Demo", cfg) is True
 
 
 @pytest.mark.parametrize(
@@ -591,12 +607,12 @@ def test_target_exists_is_case_insensitive(tmp_path: Path):
     ],
 )
 def test_target_exists_agrees_with_parser_code_discovery(
-    tmp_path: Path, mode: str, file_name: str, expected: bool
+    tmp_path: Path, mode: ConfigMode, file_name: str, expected: bool
 ) -> None:
     (tmp_path / file_name).write_text("x", encoding="utf-8")
-    cfg = {"program_dir": str(tmp_path), "mode": mode}
+    cfg = _config(program_dir=tmp_path, mode=mode)
 
-    assert config_module.target_exists("Demo", cast(ConfigDict, cfg)) is expected
+    assert config_module.target_exists("Demo", cfg) is expected
 
     discovered = SourceIndex([tmp_path]).find_in_index(
         base=tmp_path,
@@ -610,9 +626,9 @@ def test_target_exists_does_not_probe_outside_the_configured_directory(tmp_path:
     nested = tmp_path / "nested"
     nested.mkdir()
     (nested / "Demo.x").write_text("x", encoding="utf-8")
-    cfg = {"program_dir": str(tmp_path), "mode": "official"}
+    cfg = _config(program_dir=tmp_path, mode="official")
 
-    assert config_module.target_exists("nested/Demo", cast(ConfigDict, cfg)) is False
+    assert config_module.target_exists("nested/Demo", cfg) is False
 
 
 def test_load_config_rejects_wrong_value_types(tmp_path: Path):

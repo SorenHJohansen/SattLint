@@ -555,7 +555,7 @@ def test_variables_access_record_wide_access_and_origin_helpers() -> None:
         analyzed_target_is_library=False,
         bp=_ns(origin_file=BrokenPath("Root.s")),
     )
-    assert variables_access_module.is_from_root_origin(fallback_helper, cast(Any, BrokenPath("Root.x"))) is True
+    assert variables_access_module.is_from_root_origin(fallback_helper, cast(str, BrokenPath("Root.x"))) is True
     assert (
         variables_access_module.is_from_root_origin(_ns(analyzed_target_is_library=False, bp=_ns()), "Root.x") is False
     )

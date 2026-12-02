@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import cast
+from typing import TypeIs
 
 import pytest
 
@@ -17,6 +18,8 @@ from sattlint.application.checks import (
 )
 from sattlint.application.findings import AnalysisFinding, Severity
 from sattlint.cli.entry import run_cli
+from sattlint.config._narrow import is_object_list, is_str_keyed_dict
+from sattlint.models.severity import SEVERITIES
 from sattlint.runs import RunAnalyzerRecord, RunRecord, RunSummary, RunTargetRecord
 from sattlint.runs.baseline import (
     Baseline,
@@ -27,6 +30,64 @@ from sattlint.runs.baseline import (
 )
 
 pytestmark = pytest.mark.unit
+
+
+def _is_severity(value: object) -> TypeIs[Severity]:
+    return isinstance(value, str) and value in SEVERITIES
+
+
+def _json_payload(text: str) -> dict[str, object]:
+    payload: object = json.loads(text)
+    assert is_str_keyed_dict(payload)
+    return payload
+
+
+def _json_object(value: object) -> dict[str, object]:
+    assert is_str_keyed_dict(value)
+    return value
+
+
+def _json_object_list(value: object) -> list[dict[str, object]]:
+    assert is_object_list(value)
+    objects: list[dict[str, object]] = []
+    for item in value:
+        assert is_str_keyed_dict(item)
+        objects.append(item)
+    return objects
+
+
+def _field_str(mapping: Mapping[str, object], key: str) -> str:
+    value = mapping[key]
+    assert isinstance(value, str), key
+    return value
+
+
+def _field_optional_str(mapping: Mapping[str, object], key: str) -> str | None:
+    value = mapping[key]
+    assert value is None or isinstance(value, str), key
+    return value
+
+
+def _field_optional_int(mapping: Mapping[str, object], key: str) -> int | None:
+    value = mapping[key]
+    assert value is None or (isinstance(value, int) and not isinstance(value, bool)), key
+    return value
+
+
+def _field_str_list(mapping: Mapping[str, object], key: str) -> list[str]:
+    value = mapping[key]
+    assert is_object_list(value), key
+    items: list[str] = []
+    for item in value:
+        assert isinstance(item, str), key
+        items.append(item)
+    return items
+
+
+def _field_severity(mapping: Mapping[str, object], key: str) -> Severity:
+    value = mapping[key]
+    assert _is_severity(value), key
+    return value
 
 
 @pytest.fixture(autouse=True)
@@ -149,19 +210,18 @@ def _install_runs(monkeypatch: pytest.MonkeyPatch, records: list[RunRecord]) -> 
 
 
 def _baseline_entries(payload: dict[str, object], project_root: Path) -> list[BaselineEntry]:
-    findings = cast(list[dict[str, object]], payload["findings"])
     return [
         BaselineEntry(
-            identity=cast(str, finding["id"]),
-            analyzer=cast(str, finding["analyzer"]),
-            kind=cast(str, finding["kind"]),
-            severity=cast(Severity, finding["severity"]),
-            module_path=tuple(cast(list[str], finding["module_path"])),
-            file=relative_source_file(cast(str | None, finding["file"]), project_root),
-            line=cast(int | None, finding["line"]),
-            message=cast(str, finding["message"]),
+            identity=_field_str(finding, "id"),
+            analyzer=_field_str(finding, "analyzer"),
+            kind=_field_str(finding, "kind"),
+            severity=_field_severity(finding, "severity"),
+            module_path=tuple(_field_str_list(finding, "module_path")),
+            file=relative_source_file(_field_optional_str(finding, "file"), project_root),
+            line=_field_optional_int(finding, "line"),
+            message=_field_str(finding, "message"),
         )
-        for finding in findings
+        for finding in _json_object_list(payload["findings"])
     ]
 
 
@@ -186,7 +246,7 @@ def test_analyze_baseline_passes_when_every_finding_is_unchanged(
     monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fake_collect(_checks_result(finding)))
 
     assert _analyze(project, "--fail-on", "none") == 0
-    payload = cast(dict[str, object], json.loads(capsys.readouterr().out))
+    payload = _json_payload(capsys.readouterr().out)
     baseline_path = tmp_path / "baseline.json"
     _save_baseline(baseline_path, *_baseline_entries(payload, project.parent))
 
@@ -194,8 +254,8 @@ def test_analyze_baseline_passes_when_every_finding_is_unchanged(
     code = _analyze(project, "--baseline", str(baseline_path))
 
     assert code == 0
-    payload = cast(dict[str, object], json.loads(capsys.readouterr().out))
-    block = cast(dict[str, object], payload["baseline"])
+    payload = _json_payload(capsys.readouterr().out)
+    block = _json_object(payload["baseline"])
     assert block["unchanged"] == 1
     assert block["added"] == 0
     assert block["moved"] == 0
@@ -216,7 +276,7 @@ def test_analyze_baseline_resolves_a_relative_path_against_the_project(
     monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fake_collect(_checks_result(finding)))
 
     assert _analyze(project, "--fail-on", "none") == 0
-    payload = cast(dict[str, object], json.loads(capsys.readouterr().out))
+    payload = _json_payload(capsys.readouterr().out)
     _save_baseline(project_dir / ".sattlint-baseline.json", *_baseline_entries(payload, project_dir))
     # A different baseline in the working directory must not be read.
     _save_baseline(tmp_path / ".sattlint-baseline.json")
@@ -224,8 +284,8 @@ def test_analyze_baseline_resolves_a_relative_path_against_the_project(
     code = _analyze(project, "--baseline", ".sattlint-baseline.json")
 
     assert code == 0
-    payload = cast(dict[str, object], json.loads(capsys.readouterr().out))
-    block = cast(dict[str, object], payload["baseline"])
+    payload = _json_payload(capsys.readouterr().out)
+    block = _json_object(payload["baseline"])
     assert block["path"] == str(project_dir / ".sattlint-baseline.json")
     assert block["unchanged"] == 1
     assert block["added"] == 0
@@ -249,9 +309,9 @@ def test_analyze_baseline_partial_target_failure_exits_two_before_the_gate(
     code = _analyze(project, "--baseline", str(baseline_path))
 
     assert code == 2
-    payload = cast(dict[str, object], json.loads(capsys.readouterr().out))
+    payload = _json_payload(capsys.readouterr().out)
     assert payload["failed_targets"] == 1
-    block = cast(dict[str, object], payload["baseline"])
+    block = _json_object(payload["baseline"])
     assert block["added"] == 1
 
 
@@ -269,12 +329,12 @@ def test_analyze_baseline_fails_on_a_new_finding_by_default(
     code = _analyze(project, "--baseline", str(baseline_path))
 
     assert code == 1
-    payload = cast(dict[str, object], json.loads(capsys.readouterr().out))
-    block = cast(dict[str, object], payload["baseline"])
+    payload = _json_payload(capsys.readouterr().out)
+    block = _json_object(payload["baseline"])
     assert block["added"] == 1
-    entries = cast(list[dict[str, object]], block["entries"])
+    entries = _json_object_list(block["entries"])
     assert entries[0]["status"] == "added"
-    assert entries[0]["identity"] == cast(list[dict[str, object]], payload["findings"])[0]["id"]
+    assert entries[0]["identity"] == _json_object_list(payload["findings"])[0]["id"]
 
 
 def test_analyze_baseline_prints_counts_after_the_summary(
@@ -310,8 +370,8 @@ def test_analyze_baseline_does_not_fail_on_a_new_info_finding_at_warning(
     code = _analyze(project, "--baseline", str(baseline_path), "--fail-on", "warning")
 
     assert code == 0
-    payload = cast(dict[str, object], json.loads(capsys.readouterr().out))
-    block = cast(dict[str, object], payload["baseline"])
+    payload = _json_payload(capsys.readouterr().out)
+    block = _json_object(payload["baseline"])
     assert block["added"] == 1
 
 
@@ -325,7 +385,7 @@ def test_analyze_baseline_fails_when_a_severity_increase_crosses_the_threshold(
     monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fake_collect(_checks_result(finding)))
 
     assert _analyze(project, "--fail-on", "none") == 0
-    payload = cast(dict[str, object], json.loads(capsys.readouterr().out))
+    payload = _json_payload(capsys.readouterr().out)
     accepted = [replace(entry, severity="info") for entry in _baseline_entries(payload, project.parent)]
     baseline_path = tmp_path / "baseline.json"
     _save_baseline(baseline_path, *accepted)
@@ -333,10 +393,10 @@ def test_analyze_baseline_fails_when_a_severity_increase_crosses_the_threshold(
     code = _analyze(project, "--baseline", str(baseline_path), "--fail-on", "warning")
 
     assert code == 1
-    payload = cast(dict[str, object], json.loads(capsys.readouterr().out))
-    block = cast(dict[str, object], payload["baseline"])
+    payload = _json_payload(capsys.readouterr().out)
+    block = _json_object(payload["baseline"])
     assert block["changed"] == 1
-    entries = cast(list[dict[str, object]], block["entries"])
+    entries = _json_object_list(block["entries"])
     assert entries[0]["status"] == "changed"
     assert entries[0]["severity"] == "warning"
     assert entries[0]["previous_severity"] == "info"

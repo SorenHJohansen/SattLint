@@ -13,8 +13,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any
 
+from sattlint.analyzers.framework import Report
 from sattlint.application.findings import AnalysisFinding
 from sattlint.models._variable_issues import VariableIssueBase
 
@@ -52,7 +52,7 @@ def analysis_finding_records(findings: Iterable[AnalysisFinding]) -> tuple[Findi
     return tuple(analysis_finding_record(finding) for finding in findings)
 
 
-def analyzer_finding_id(issue: Any) -> str | None:
+def analyzer_finding_id(issue: object) -> str | None:
     """The one identifier a finding is asserted and counted under.
 
     A rule-backed finding uses its rule id; a finding without a rule uses its
@@ -79,7 +79,7 @@ def analyzer_finding_id(issue: Any) -> str | None:
     return None
 
 
-def report_finding_ids(report: Any) -> tuple[list[str], set[str]]:
+def report_finding_ids(report: Report) -> tuple[list[str], set[str]]:
     """Return ``(counted, emitted)`` ids for one analyzer report.
 
     ``counted`` holds exactly one id per issue, which is what a summary count

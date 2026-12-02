@@ -19,13 +19,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import cast
 
 import pytest
 
 from sattlint.analyzers.framework import FINDING_KINDS
 from sattlint.analyzers.registry import get_registry_analyzer_spec
 from tests.corpus.corpus_rules import CORPUS_RULE_IDS
+from tests.corpus.manifest_support import is_object_list, is_object_table, object_table
 
 CORPUS_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "corpus"
 MANIFEST_DIR = CORPUS_DIR / "manifests"
@@ -59,13 +59,12 @@ def _load(path: Path) -> dict[str, object]:
         payload = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_reject_duplicate_keys)
     except ValueError as exc:
         pytest.fail(f"{path.name}: invalid manifest JSON: {exc}")
-    assert isinstance(payload, dict), f"{path.name}: manifest root is not an object"
-    return cast("dict[str, object]", payload)
+    return object_table(payload, context=f"{path.name}: manifest root")
 
 
 def _expect_object(value: object, *, path: Path, field: str) -> dict[str, object]:
-    assert isinstance(value, dict), f"{path.name}: {field} is not an object"
-    return cast("dict[str, object]", value)
+    assert is_object_table(value), f"{path.name}: {field} is not an object"
+    return value
 
 
 def _expect_string(value: object, *, path: Path, field: str) -> str:
@@ -74,9 +73,9 @@ def _expect_string(value: object, *, path: Path, field: str) -> str:
 
 
 def _expect_string_list(value: object, *, path: Path, field: str) -> list[str]:
-    assert isinstance(value, list), f"{path.name}: {field} is not a list"
+    assert is_object_list(value), f"{path.name}: {field} is not a list"
     items: list[str] = []
-    for item in cast("list[object]", value):
+    for item in value:
         assert isinstance(item, str), f"{path.name}: {field} contains a non-string entry"
         items.append(item)
     return items
@@ -147,10 +146,10 @@ def _validate_rule_counts(
 
 def _project_targets(expectation: dict[str, object], path: Path) -> list[tuple[dict[str, object], str]]:
     targets = expectation.get("targets")
-    assert isinstance(targets, list), f"{path.name}: expectation.targets is not a list"
+    assert is_object_list(targets), f"{path.name}: expectation.targets is not a list"
     result: list[tuple[dict[str, object], str]] = []
     names: set[str] = set()
-    for index, raw_target in enumerate(cast("list[object]", targets)):
+    for index, raw_target in enumerate(targets):
         field = f"expectation.targets[{index}]"
         target = _expect_object(raw_target, path=path, field=field)
         name = _expect_string(target.get("name"), path=path, field=f"{field}.name")
@@ -159,8 +158,8 @@ def _project_targets(expectation: dict[str, object], path: Path) -> list[tuple[d
         _expect_bool(target.get("is_library"), path=path, field=f"{field}.is_library")
         _expect_string_list(target.get("loaded_units"), path=path, field=f"{field}.loaded_units")
         missing = target.get("missing_dependencies")
-        if isinstance(missing, list):
-            _expect_string_list(cast("list[object]", missing), path=path, field=f"{field}.missing_dependencies")
+        if is_object_list(missing):
+            _expect_string_list(missing, path=path, field=f"{field}.missing_dependencies")
         elif isinstance(missing, int) and not isinstance(missing, bool):
             _expect_non_negative_int(missing, path=path, field=f"{field}.missing_dependencies")
         else:
@@ -210,8 +209,9 @@ def test_manifest_declares_required_fields(manifest_path: Path) -> None:
         assert fragment_name.endswith(".json"), f"{manifest_path.name}: artifact fragment {fragment_name!r} is not JSON"
         _expect_object(fragment, path=manifest_path, field=f"expectation.artifact_fragments.{fragment_name}")
 
-    if mode == _MODE_WORKSPACE and isinstance(fragments.get("status.json"), dict):
-        status = cast("dict[str, object]", fragments["status.json"])
+    status_value = fragments.get("status.json")
+    if mode == _MODE_WORKSPACE and is_object_table(status_value):
+        status = status_value
         assert "execution_status" not in status, (
             f"{manifest_path.name}: the workspace runner observes a completed load, not a CLI exit status; "
             "do not claim execution_status"

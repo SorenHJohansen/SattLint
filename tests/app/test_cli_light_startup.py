@@ -12,9 +12,10 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import cast
 
 import pytest
+
+from sattlint.config._narrow import is_str_keyed_dict
 
 #: Modules that belong to a command, an analysis, a review, or the UI. None of
 #: them can be needed to print a version string or the top-level usage text.
@@ -53,6 +54,12 @@ _UI_FORBIDDEN_PREFIXES = (
 )
 
 
+def _json_payload(text: str) -> dict[str, object]:
+    payload: object = json.loads(text)
+    assert is_str_keyed_dict(payload)
+    return payload
+
+
 def _run_in_fresh_interpreter(argv: list[str], *, prefixes: tuple[str, ...] = _FORBIDDEN_PREFIXES) -> dict[str, object]:
     script = _SCRIPT.format(argv=argv, prefixes=prefixes)
     result = subprocess.run(
@@ -63,7 +70,7 @@ def _run_in_fresh_interpreter(argv: list[str], *, prefixes: tuple[str, ...] = _F
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    return cast(dict[str, object], json.loads(result.stdout.strip().splitlines()[-1]))
+    return _json_payload(result.stdout.strip().splitlines()[-1])
 
 
 _HEAVY_CONFIG_IMPORT_PREFIXES = (
@@ -102,7 +109,7 @@ def test_review_paths_module_imports_no_heavy_package() -> None:
     )
 
     assert result.returncode == 0, result.stderr
-    payload = cast(dict[str, object], json.loads(result.stdout.strip().splitlines()[-1]))
+    payload = _json_payload(result.stdout.strip().splitlines()[-1])
     assert payload["loaded"] == []
     assert isinstance(payload["resolved"], str)
 

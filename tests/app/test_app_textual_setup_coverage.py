@@ -11,13 +11,15 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import cast
 
 import pytest
 from rich.text import Text
 from textual.css.query import NoMatches
+from textual.screen import Screen
 from textual.widgets import ListView
 
 from sattlint import ui as app_textual
@@ -59,8 +61,8 @@ def _target_app(
     targets: list[str],
     mode: str = "draft",
     program_dir: Path | None = None,
-) -> Any:
-    cfg: dict[str, Any] = {
+) -> app_textual.SattLintTextualApp:
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": list(targets),
         "program_dir": str(program_dir) if program_dir is not None else "",
         "ABB_lib_dir": "",
@@ -189,9 +191,9 @@ def test_prompt_setup_value_ignores_an_active_request(monkeypatch: pytest.Monkey
 
 
 def test_prompt_setup_value_ignores_an_unchanged_list(monkeypatch: pytest.MonkeyPatch) -> None:
-    cfg: dict[str, Any] = {"analyzed_programs_and_libraries": [], "other_lib_dirs": ["/libs/one"]}
+    cfg: dict[str, object] = {"analyzed_programs_and_libraries": [], "other_lib_dirs": ["/libs/one"]}
     app_instance = make_textual_app(cfg=cfg, project=False)
-    captured: dict[str, Any] = {}
+    captured: dict[str, object] = {}
     monkeypatch.setattr(
         app_instance,
         "present_request",
@@ -199,15 +201,17 @@ def test_prompt_setup_value_ignores_an_unchanged_list(monkeypatch: pytest.Monkey
     )
 
     app_instance._prompt_setup_value("other_lib_dirs", label="other_lib_dirs", is_list=True)
-    captured["callback"]("/libs/one")
+    callback = captured["callback"]
+    assert callable(callback)
+    callback("/libs/one")
 
     assert cfg["other_lib_dirs"] == ["/libs/one"]
 
 
 def test_prompt_setup_value_rejects_missing_list_folders(monkeypatch: pytest.MonkeyPatch) -> None:
-    cfg: dict[str, Any] = {"analyzed_programs_and_libraries": [], "other_lib_dirs": ["/libs/one"]}
+    cfg: dict[str, object] = {"analyzed_programs_and_libraries": [], "other_lib_dirs": ["/libs/one"]}
     app_instance = make_textual_app(cfg=cfg, project=False)
-    captured: dict[str, Any] = {}
+    captured: dict[str, object] = {}
     errors: list[tuple[str, str]] = []
     monkeypatch.setattr(
         app_instance,
@@ -217,16 +221,18 @@ def test_prompt_setup_value_rejects_missing_list_folders(monkeypatch: pytest.Mon
     monkeypatch.setattr(app_instance, "_report_error", lambda title, message: errors.append((title, message)))
 
     app_instance._prompt_setup_value("other_lib_dirs", label="other_lib_dirs", is_list=True)
-    captured["callback"]("/missing-one\n/missing-two")
+    callback = captured["callback"]
+    assert callable(callback)
+    callback("/missing-one\n/missing-two")
 
     assert errors == [("Invalid folder", "These folders do not exist: /missing-one, /missing-two")]
     assert cfg["other_lib_dirs"] == ["/libs/one"]
 
 
 def test_prompt_setup_value_ignores_an_unchanged_single_folder(monkeypatch: pytest.MonkeyPatch) -> None:
-    cfg: dict[str, Any] = {"analyzed_programs_and_libraries": [], "program_dir": "/existing"}
+    cfg: dict[str, object] = {"analyzed_programs_and_libraries": [], "program_dir": "/existing"}
     app_instance = make_textual_app(cfg=cfg, project=False)
-    captured: dict[str, Any] = {}
+    captured: dict[str, object] = {}
     monkeypatch.setattr(
         app_instance,
         "present_request",
@@ -234,13 +240,15 @@ def test_prompt_setup_value_ignores_an_unchanged_single_folder(monkeypatch: pyte
     )
 
     app_instance._prompt_setup_value("program_dir", label="program_dir")
-    captured["callback"]("/existing")
+    callback = captured["callback"]
+    assert callable(callback)
+    callback("/existing")
 
     assert cfg["program_dir"] == "/existing"
 
 
 def test_remove_other_lib_dir_ignores_an_active_request(monkeypatch: pytest.MonkeyPatch) -> None:
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "other_lib_dirs": ["/libs/one"],
     }
@@ -261,7 +269,7 @@ def test_remove_other_lib_dir_ignores_an_active_request(monkeypatch: pytest.Monk
 
 
 def test_replace_setup_list_value_skips_unchanged_values(monkeypatch: pytest.MonkeyPatch) -> None:
-    cfg: dict[str, Any] = {"analyzed_programs_and_libraries": ["TargetA"]}
+    cfg: dict[str, object] = {"analyzed_programs_and_libraries": ["TargetA"]}
     app_instance = make_textual_app(cfg=cfg, project=False)
     marked: list[object] = []
     monkeypatch.setattr(app_instance, "_mark_setup_changed", lambda *args, **kwargs: marked.append(args))
@@ -353,7 +361,7 @@ def test_selected_setup_target_index_uses_identity_keys() -> None:
     assert setup_targets_module._selected_setup_target_index(app_instance) is None
 
 
-def _highlight(app_instance: Any, *, index: int | None, child_count: int) -> Any:
+def _highlight(app_instance: app_textual.SattLintTextualApp, *, index: int | None, child_count: int) -> SimpleNamespace:
     list_view = SimpleNamespace(
         id="setup-target-listview",
         index=index,
@@ -466,7 +474,7 @@ def test_remove_selected_target_without_a_selection_reports_the_gap(
 def test_add_target_from_path_registers_a_new_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     new_dir = tmp_path / "new-library"
     new_dir.mkdir()
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": "",
         "ABB_lib_dir": "",
@@ -495,7 +503,7 @@ def test_add_target_from_path_registers_a_new_directory(tmp_path: Path, monkeypa
 def test_open_raw_file_browser_collects_existing_start_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     existing = tmp_path / "libs"
     existing.mkdir()
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": str(tmp_path / "missing-program"),
         "ABB_lib_dir": "",
@@ -503,7 +511,7 @@ def test_open_raw_file_browser_collects_existing_start_folders(tmp_path: Path, m
         "mode": "draft",
     }
     app_instance = make_textual_app(cfg=cfg, project=False)
-    pushed: list[tuple[object, Any]] = []
+    pushed: list[tuple[Screen[object], Callable[[object], None] | None]] = []
     added: list[Path] = []
     monkeypatch.setattr(
         app_instance,
@@ -529,7 +537,7 @@ def test_open_raw_file_browser_collects_existing_start_folders(tmp_path: Path, m
 def test_open_raw_file_browser_uses_home_without_configured_folders(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": "",
         "ABB_lib_dir": "",
@@ -537,7 +545,7 @@ def test_open_raw_file_browser_uses_home_without_configured_folders(
         "mode": "draft",
     }
     app_instance = make_textual_app(cfg=cfg, project=False)
-    pushed: list[tuple[object, Any]] = []
+    pushed: list[tuple[Screen[object], Callable[[object], None] | None]] = []
     monkeypatch.setattr(
         app_instance,
         "push_screen",
@@ -557,7 +565,7 @@ def test_open_dir_picker_seeds_the_browser_from_existing_list_folders(
     first.mkdir()
     second = tmp_path / "second"
     second.mkdir()
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": "",
         "ABB_lib_dir": "",
@@ -565,7 +573,7 @@ def test_open_dir_picker_seeds_the_browser_from_existing_list_folders(
         "mode": "draft",
     }
     app_instance = make_textual_app(cfg=cfg, project=False)
-    pushed: list[tuple[object, Any]] = []
+    pushed: list[tuple[Screen[object], Callable[[object], None] | None]] = []
     monkeypatch.setattr(
         app_instance,
         "push_screen",
@@ -584,7 +592,7 @@ def test_open_dir_picker_seeds_the_browser_from_an_existing_program_folder(
 ) -> None:
     program_dir = tmp_path / "programs"
     program_dir.mkdir()
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": str(program_dir),
         "ABB_lib_dir": "",
@@ -592,7 +600,7 @@ def test_open_dir_picker_seeds_the_browser_from_an_existing_program_folder(
         "mode": "draft",
     }
     app_instance = make_textual_app(cfg=cfg, project=False)
-    pushed: list[tuple[object, Any]] = []
+    pushed: list[tuple[Screen[object], Callable[[object], None] | None]] = []
     monkeypatch.setattr(
         app_instance,
         "push_screen",
@@ -608,7 +616,7 @@ def test_open_dir_picker_seeds_the_browser_from_an_existing_program_folder(
 def test_open_dir_picker_uses_home_without_an_existing_folder(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": "",
         "ABB_lib_dir": "",
@@ -616,7 +624,7 @@ def test_open_dir_picker_uses_home_without_an_existing_folder(
         "mode": "draft",
     }
     app_instance = make_textual_app(cfg=cfg, project=False)
-    pushed: list[tuple[object, Any]] = []
+    pushed: list[tuple[Screen[object], Callable[[object], None] | None]] = []
     monkeypatch.setattr(
         app_instance,
         "push_screen",
@@ -634,7 +642,7 @@ def test_apply_setup_dir_choice_skips_an_unchanged_single_value(
 ) -> None:
     program_dir = tmp_path / "programs"
     program_dir.mkdir()
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "program_dir": str(program_dir),
         "ABB_lib_dir": "",
@@ -690,7 +698,7 @@ def test_toggle_setup_mode_switches_between_official_and_draft(
     expected_mode: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": [],
         "mode": initial_mode,
     }

@@ -6,12 +6,13 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import cast
 
 import pytest
 from textual.css.query import NoMatches
 
 from sattlint import config as config_module
+from sattlint import ui as app_textual
 from sattlint.ui import _app_textual_settings as app_textual_settings_module
 from sattlint.ui import _app_textual_shared as app_textual_shared_module
 from tests.helpers.app_textual_support import (
@@ -85,7 +86,7 @@ def test_textual_settings_view_shows_app_settings_and_edits_config() -> None:
 
 def test_textual_settings_prompt_buttons_open_dialog_and_apply_values() -> None:
     async def _run() -> None:
-        cfg: dict[str, Any] = {
+        cfg: dict[str, object] = {
             "analyzed_programs_and_libraries": ["TargetA"],
             "debug": False,
             "run_history": {"enabled": True, "limit": 50},
@@ -143,7 +144,9 @@ def test_textual_settings_change_autosaves_to_app_config(monkeypatch: pytest.Mon
     assert saved_cfg["run_history"]["enabled"] is True
 
 
-def _isolate_settings_side_effects(app_instance: Any, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def _isolate_settings_side_effects(
+    app_instance: app_textual.SattLintTextualApp, monkeypatch: pytest.MonkeyPatch
+) -> list[str]:
     """Keep an app-settings save from touching widgets that are not mounted."""
     errors: list[str] = []
     monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
@@ -205,7 +208,7 @@ def test_textual_app_save_flag_clears_only_after_its_own_success(monkeypatch: py
 
 def test_textual_setup_capacity_card_shows_configured_values_and_stays_single() -> None:
     capacities = {"identstring": 12, "tagstring": 24, "string": 36, "linestring": 72, "maxstring": 120}
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": ["TargetA"],
         "string_capacities": dict(capacities),
     }
@@ -384,7 +387,7 @@ def test_textual_prompt_app_int_ignores_a_press_while_a_request_is_open(
 
 def test_textual_prompt_app_int_rejects_a_non_positive_response(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = make_textual_app(cfg={"output": {"retention_lines": 4000}})
-    captured: dict[str, Any] = {}
+    captured: dict[str, object] = {}
     errors: list[tuple[str, str]] = []
     monkeypatch.setattr(
         app_instance,
@@ -394,7 +397,9 @@ def test_textual_prompt_app_int_rejects_a_non_positive_response(monkeypatch: pyt
     monkeypatch.setattr(app_instance, "_report_error", lambda title, message: errors.append((title, message)))
 
     app_instance._prompt_app_int("output", "retention_lines", label="session output retention")
-    captured["callback"]("0")
+    callback = captured["callback"]
+    assert callable(callback)
+    callback("0")
 
     assert errors == [("Invalid value", "session output retention must be a positive integer.")]
     assert app_instance._cfg["output"]["retention_lines"] == 4000
@@ -457,12 +462,12 @@ def test_textual_queue_app_text_prompt_falls_back_to_the_sync_prompt(
     stored: object,
     expected_default: str,
 ) -> None:
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": ["TargetA"],
         "review": {"output_dir": stored},
     }
     app_instance = make_textual_app(cfg=cfg)
-    captured: dict[str, Any] = {}
+    captured: dict[str, object] = {}
     messages: list[str] = []
     monkeypatch.setattr(
         app_instance,
@@ -478,8 +483,12 @@ def test_textual_queue_app_text_prompt_falls_back_to_the_sync_prompt(
         message="Enter a folder.",
     )
 
-    assert captured["request"].default == expected_default
-    captured["callback"](" /chosen/review ")
+    request = captured["request"]
+    assert isinstance(request, app_textual_shared_module.InteractionRequest)
+    assert request.default == expected_default
+    callback = captured["callback"]
+    assert callable(callback)
+    callback(" /chosen/review ")
     assert app_instance._cfg["review"]["output_dir"] == "/chosen/review"
     assert messages == ["Updated review output folder."]
 
@@ -507,7 +516,7 @@ def test_textual_prompt_app_text_async_uses_the_stored_value_as_default(
     stored: object,
     expected_default: str,
 ) -> None:
-    cfg: dict[str, Any] = {
+    cfg: dict[str, object] = {
         "analyzed_programs_and_libraries": ["TargetA"],
         "review": {"output_dir": stored},
     }
