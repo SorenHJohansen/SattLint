@@ -22,7 +22,7 @@ from textual.css.query import NoMatches
 
 from sattlint import ui as app_textual
 from sattlint.config.string_capacities import standard_string_capacities_dict
-from sattlint.project import DEFAULT_PROJECT_DICT, SattLintProjectFile, init_project
+from sattlint.project import DEFAULT_PROJECT_DICT, SattLintProjectFile, init_project, load_project
 from sattlint.ui import _app_textual_actions as app_textual_actions_module
 from sattlint.ui import _app_textual_shared as app_textual_shared_module
 from sattlint.ui import _app_textual_widgets as app_textual_widgets_module
@@ -1566,6 +1566,68 @@ def test_textual_json_object_copy_returns_empty_for_non_mappings() -> None:
     assert app_textual_actions_module._json_object_copy(None) == {}
     assert app_textual_actions_module._json_object_copy([1]) == {}
     assert app_textual_actions_module._json_object_copy({"analysis": {"x": 1}}) == {"analysis": {"x": 1}}
+
+
+@pytest.mark.parametrize(
+    ("cfg_raw", "expected"),
+    [
+        ({}, "official"),
+        ({"mode": "official"}, "official"),
+        ({"mode": "draft"}, "draft"),
+        ({"mode": " DRAFT "}, "draft"),
+        ({"mode": "experimental"}, "official"),
+        ({"mode": None}, "official"),
+    ],
+)
+def test_textual_config_mode_writes_only_a_supported_mode(cfg_raw: dict[str, object], expected: str) -> None:
+    assert app_textual_actions_module._config_mode(cfg_raw) == expected
+
+
+def test_textual_string_list_config_value_copies_matching_strings() -> None:
+    configured = ["TargetA", "TargetB"]
+
+    copied = app_textual_actions_module._string_list_config_value(
+        {"analyzed_programs_and_libraries": configured}, "analyzed_programs_and_libraries"
+    )
+
+    assert copied == ["TargetA", "TargetB"]
+    assert copied is not configured
+
+
+def test_textual_string_list_config_value_writes_every_entry_as_text() -> None:
+    copied = app_textual_actions_module._string_list_config_value(
+        {"other_lib_dirs": [Path("libs/core"), "libs/extra", 3]}, "other_lib_dirs"
+    )
+
+    assert copied == [str(Path("libs/core")), "libs/extra", "3"]
+
+
+@pytest.mark.parametrize("value", [None, "text", {"path": "libs"}, ("libs",), []])
+def test_textual_string_list_config_value_returns_empty_without_a_list(value: object) -> None:
+    assert app_textual_actions_module._string_list_config_value({"other_lib_dirs": value}, "other_lib_dirs") == []
+
+
+def test_textual_persist_project_writes_a_loadable_mode_and_text_targets() -> None:
+    app_instance = make_textual_app(
+        cfg={
+            "analyzed_programs_and_libraries": [Path("TargetA")],
+            "mode": "experimental",
+        }
+    )
+
+    assert app_instance._persist_project() is True
+
+    saved = load_project(app_instance._project.path)
+    assert saved.data["mode"] == "official"
+    assert saved.data["analyzed_programs_and_libraries"] == ["TargetA"]
+
+
+def test_textual_persist_project_keeps_an_explicit_draft_mode() -> None:
+    app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["TargetA"], "mode": " DRAFT "})
+
+    assert app_instance._persist_project() is True
+
+    assert load_project(app_instance._project.path).data["mode"] == "draft"
 
 
 def test_textual_persist_project_reports_invalid_string_capacities(

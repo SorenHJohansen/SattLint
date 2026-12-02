@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from sattline_parser import parse_source_text
 from sattline_parser.ast import MappingSource
 from sattline_parser.models.ast_model import (
     Assignment,
@@ -154,7 +155,40 @@ def test_walk_tail_not_expression_marks_operand_variable_reads() -> None:
     assert analyzer._get_usage(parameter).ui_read is True
 
 
+#: Smallest source that puts a quoted symbol in the root invoke tail.
+_QUOTED_INVOKE_TAIL_SOURCE = """
+"SyntaxVersion"
+"OriginalFileDate"
+"ProgramDate"
+BasePicture Invocation ( 0.0 : InVar_ LitString "EnableVar" , 0.0 , 0.0 , 1.0 , 1.0 ) : MODULEDEFINITION DateCode_ 1
+LOCALVARIABLES
+    EnableVar: boolean := 0;
+ModuleDef
+ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )
+ENDDEF (*BasePicture*);
+"""
+
+
+def test_parsed_quoted_invoke_tail_does_not_mark_a_read() -> None:
+    bp = parse_source_text(_QUOTED_INVOKE_TAIL_SOURCE)
+    analyzer = VariablesAnalyzer(bp, fail_loudly=False)
+
+    analyzer.run()
+
+    enable_var = next(variable for variable in bp.localvariables if variable.name == "EnableVar")
+    usage = analyzer.get_usage(enable_var)
+    assert analyzer.usage_tracker.access_graph.by_path_key == {}
+    assert usage.read is False
+    assert usage.written is False
+
+
 def test_walk_tail_accepts_a_bare_string_tail() -> None:
+    """A bare string tail is defensive: the parser's tail union has no plain ``str``.
+
+    Parser-produced string-literal tails arrive as ``LitStringTail`` and are
+    exercised by the parsed fixture above. No source can produce a bare ``str``
+    tail, so the direct call keeps that acceptance branch pinned.
+    """
     parameter = Variable(name="EnableVar", datatype=ScalarDatatype.BOOLEAN)
     bp = BasePicture(
         header=_hdr("BasePicture"),

@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import asyncio
+import gc
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -476,6 +478,51 @@ def test_textual_unchanged_analyzer_options_keep_the_list_scroll() -> None:
     app_instance._update_analyze_selection_list(stub, items)
 
     assert stub.clear_count == 1
+
+
+def test_textual_analyzer_options_marker_records_the_built_options() -> None:
+    app_instance = make_textual_app()
+    items = (app_textual_analyze_module._AnalyzerItem("timing", "Timing", "", "correctness"),)
+    selection_list = SelectionList(("Timing", "timing", False), id="analyze-section-analyzers")
+    cache = app_textual_analyze_module._ANALYZE_OPTIONS_CACHE
+
+    assert selection_list not in cache
+    app_instance._update_analyze_selection_list(selection_list, items)
+
+    assert cache[selection_list] == [("Timing", "timing", False)]
+
+
+def test_textual_analyzer_options_marker_is_replaced_when_a_selection_changes() -> None:
+    app_instance = make_textual_app()
+    items = (app_textual_analyze_module._AnalyzerItem("timing", "Timing", "", "correctness"),)
+    selection_list = SelectionList(("Timing", "timing", False), id="analyze-section-analyzers")
+    cache = app_textual_analyze_module._ANALYZE_OPTIONS_CACHE
+
+    app_instance._update_analyze_selection_list(selection_list, items)
+    app_instance._analyze_selected_entry_ids = {"timing"}
+    app_instance._update_analyze_selection_list(selection_list, items)
+
+    assert cache[selection_list] == [("Timing", "timing", True)]
+    assert set(selection_list.selected) == {"timing"}
+
+
+def test_textual_analyzer_options_marker_disappears_with_the_widget() -> None:
+    app_instance = make_textual_app()
+    items = (app_textual_analyze_module._AnalyzerItem("timing", "Timing", "", "correctness"),)
+    cache = app_textual_analyze_module._ANALYZE_OPTIONS_CACHE
+    selection_list = SelectionList(("Timing", "timing", False), id="analyze-section-analyzers")
+    baseline = len(cache)
+
+    app_instance._update_analyze_selection_list(selection_list, items)
+    reference = weakref.ref(selection_list)
+    after_insert = len(cache)
+
+    assert after_insert == baseline + 1
+    del selection_list
+    gc.collect()
+
+    assert reference() is None
+    assert len(cache) < after_insert
 
 
 def test_textual_run_without_a_selection_shows_the_selection_guidance() -> None:

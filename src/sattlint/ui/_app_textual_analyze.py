@@ -14,6 +14,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, overload
+from weakref import WeakKeyDictionary
 
 from textual.containers import Vertical
 from textual.css.query import NoMatches, WrongType
@@ -36,6 +37,12 @@ from ._app_textual_shared import (
 
 _AnalyzerSelectionList = SelectionList[str]
 _SELECTION_LIST_TYPE: type[SelectionList[str]] = SelectionList
+
+#: The options each analyzer selection list was last built from. Keyed by the
+#: widget, so an entry disappears together with its list, and comparing the
+#: stored options is what keeps an unchanged refresh from resetting the list's
+#: scroll position.
+_ANALYZE_OPTIONS_CACHE: WeakKeyDictionary[_AnalyzerSelectionList, list[tuple[str, str, bool]]] = WeakKeyDictionary()
 
 
 class _AnalyzerSpecLike(Protocol):
@@ -347,15 +354,12 @@ def _update_analyze_selection_list(
     items: tuple[_AnalyzerItem, ...],
 ) -> None:
     options = [(item.label, item.entry_id, item.entry_id in self._analyze_selected_entry_ids) for item in items]
-    if getattr(selection_list, "_sattlint_analyze_options", None) == options:
+    if _ANALYZE_OPTIONS_CACHE.get(selection_list) == options:
         # The visible list did not change, so leave its scroll position alone.
         return
     selection_list.clear_options()
     selection_list.add_options(options)
-    # The marker records the options the widget was last built from. It is set
-    # on the widget so it disappears with the widget itself, and no Textual class
-    # declares it, so it cannot be a typed attribute access.
-    setattr(selection_list, "_sattlint_analyze_options", options)  # noqa: B010
+    _ANALYZE_OPTIONS_CACHE[selection_list] = options
     if items:
         highlighted_index = 0
         if self._analyze_focused_entry_id is not None:

@@ -26,8 +26,6 @@ from textual.widgets import Input as _InputBase
 from textual.widgets import ListItem as _ListItemBase
 from textual.widgets import ListView as _ListViewBase
 from textual.widgets import Tree as _TreeBase
-from textual.widgets._directory_tree import DirEntry as _DirEntry
-from textual.widgets._tree import TreeNode as _TreeNode
 
 from ..project.io import SLPROJ_FILENAME as _SLPROJ_FILENAME
 from ..utils.casefolding import casefold_key, identifier_key
@@ -40,6 +38,17 @@ from ._app_textual_shared import (
     advance_menu_choice_buffer,
     interaction_ledger_text,
 )
+
+_TEXTUAL_SUPPORTED_RANGE = "textual>=8.2.7,<9"
+try:
+    from textual.widgets._directory_tree import DirEntry as _DirEntry
+    from textual.widgets._tree import TreeNode as _TreeNode
+except ImportError as exc:  # pragma: no cover - only reached on an unsupported Textual install
+    raise ImportError(
+        f"SattLint's terminal UI supports {_TEXTUAL_SUPPORTED_RANGE}. The installed Textual package does not "
+        "expose textual.widgets._directory_tree.DirEntry or textual.widgets._tree.TreeNode, which the file browser "
+        f"builds on. Install a supported version with: pip install '{_TEXTUAL_SUPPORTED_RANGE}'"
+    ) from exc
 
 _LOGGER = logging.getLogger(__name__)
 

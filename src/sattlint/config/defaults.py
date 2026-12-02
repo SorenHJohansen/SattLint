@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, get_type_hints
+from typing import Any
 
 from .string_capacities import standard_string_capacities_dict
 from .types import ConfigDict, ConfigOverrideDict
@@ -92,9 +92,9 @@ DEFAULT_CONFIG: dict[str, Any] = {key: field.default for key, field in TOP_LEVEL
 PROJECT_CACHE_CONFIG_KEYS = tuple(key for key, field in TOP_LEVEL_CONFIG_FIELDS.items() if field.affects_project_cache)
 
 
-def _typed_dict_keys(typed_dict_cls: type[object]) -> frozenset[str]:
+def _typed_dict_keys(typed_dict_cls: type[ConfigDict] | type[ConfigOverrideDict]) -> frozenset[str]:
     """Every key a TypedDict declares, required and optional, inherited included."""
-    return frozenset(get_type_hints(typed_dict_cls))
+    return typed_dict_cls.__required_keys__ | typed_dict_cls.__optional_keys__
 
 
 def _assert_top_level_config_contract() -> None:

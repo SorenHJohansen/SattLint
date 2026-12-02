@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 
 from .. import console as console_module
@@ -17,20 +17,19 @@ from .validation import (
 emit_output = console_module.print_output
 
 
-def _object_values(value: object) -> Sequence[object]:
-    """The entries of a configuration list, or none when the value is not one."""
-    return value if is_object_sequence(value) else ()
-
-
 def _self_check_directories(cfg: Mapping[str, object], *, errors_by_key: dict[str, tuple[str, ...]]) -> bool:
     ok = True
 
     for name in ("program_dir", "ABB_lib_dir", "icf_dir"):
         raw = cfg.get(name, "")
+        if not isinstance(raw, str | Path):
+            emit_output(f"{name} must be a path string, not {type(raw).__name__}")
+            ok = False
+            continue
         if not raw:
             emit_output(f"WARNING {name} not set")
             continue
-        path = Path(str(raw))
+        path = Path(raw)
         messages = errors_by_key.get(name, ())
         if messages:
             for message in messages:
@@ -39,8 +38,17 @@ def _self_check_directories(cfg: Mapping[str, object], *, errors_by_key: dict[st
         else:
             emit_output(f"{name}: {path}")
 
-    for index, raw_path in enumerate(_object_values(cfg.get("other_lib_dirs"))):
-        path = Path(str(raw_path))
+    raw_dirs = cfg.get("other_lib_dirs", [])
+    if not is_object_sequence(raw_dirs):
+        emit_output(f"other_lib_dirs must be a list of path strings, not {type(raw_dirs).__name__}")
+        ok = False
+        raw_dirs = ()
+    for index, raw_path in enumerate(raw_dirs):
+        if not isinstance(raw_path, str | Path):
+            emit_output(f"other_lib_dirs[{index}] must be a path string, not {type(raw_path).__name__}")
+            ok = False
+            continue
+        path = Path(raw_path)
         messages = errors_by_key.get(f"other_lib_dirs[{index}]", ())
         if messages:
             for message in messages:

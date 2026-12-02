@@ -193,3 +193,17 @@ def test_a_required_unreadable_abb_library_directory_is_rejected(
         ("ABB_lib_dir", f"ABB_lib_dir not readable: {abb_dir}"),
         ("analyzed_programs_and_libraries[0]", "LibOnly (not found)"),
     ]
+
+
+def test_selected_analyzer_keys_reads_the_runtime_only_selection() -> None:
+    keys = validation_module._selected_analyzer_keys({"analyzers": [" ICF ", "unused"]})
+
+    assert keys == frozenset({"icf", "unused"})
+    assert "analyzers" not in validation_module.VALID_TOP_LEVEL_KEYS
+
+
+def test_the_analyzers_selection_is_not_a_persisted_config_key() -> None:
+    result = config_module.validate_config({"analyzers": ["icf"]})
+
+    assert result.passed is False
+    assert [error.key_path for error in result.errors] == ["analyzers"]

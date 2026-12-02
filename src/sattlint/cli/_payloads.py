@@ -255,6 +255,21 @@ class AnalyzePayload(TypedDict):
     baseline: NotRequired[BaselineBlockPayload]
 
 
+class RunAnalyzerPayload(TypedDict):
+    """One analyzer entry in a stored run's detail payload."""
+
+    target: str
+    key: str
+    name: str
+    status: str
+    finding_count: int
+    issue_count: int | None
+    duration_ms: float | None
+    summary: str | None
+    skip_reason: str | None
+    report_kind: str | None
+
+
 class FindingsFilters(TypedDict):
     target: list[str]
     analyzer: list[str]
@@ -309,6 +324,7 @@ __all__ = [
     "ProjectInfo",
     "ProjectPaths",
     "ProjectShowPayload",
+    "RunAnalyzerPayload",
     "RunPayload",
     "ShowPayload",
     "TargetLoadFailurePayload",

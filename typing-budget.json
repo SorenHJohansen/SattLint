@@ -744,7 +744,7 @@
   "src/sattlint/config/_self_check.py": {
     "any": 0,
     "cast": 0,
-    "object": 6,
+    "object": 4,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -758,7 +758,7 @@
   "src/sattlint/config/defaults.py": {
     "any": 1,
     "cast": 0,
-    "object": 2,
+    "object": 1,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1059,7 +1059,7 @@
   "src/sattlint/ui/_app_textual_app.py": {
     "any": 0,
     "cast": 0,
-    "object": 9,
+    "object": 8,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1738,7 +1738,7 @@
   "tests/app/test_app_textual_actions.py": {
     "any": 26,
     "cast": 20,
-    "object": 76,
+    "object": 78,
     "pyright": 1,
     "type_ignore": 4
   },

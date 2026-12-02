@@ -99,6 +99,7 @@ from ._payloads import (
     GroupBy,
     ProjectInfo,
     ProjectShowPayload,
+    RunAnalyzerPayload,
     ShowPayload,
     TargetLoadFailurePayload,
 )
@@ -180,18 +181,6 @@ class RunsListPayload(TypedDict):
     skipped_count: int
 
 
-class _RunAnalyzerPayload(TypedDict):
-    target: str
-    key: str
-    name: str
-    status: str
-    finding_count: int
-    issue_count: int | None
-    duration_ms: float | None
-    summary: str | None
-    skip_reason: str | None
-
-
 class _RunFailurePayload(TypedDict):
     kind: str
     target: str
@@ -212,7 +201,7 @@ class RunShowPayload(TypedDict):
     truncation_note: str
     failure_message: str
     failure_reason: str
-    analyzers: list[_RunAnalyzerPayload]
+    analyzers: list[RunAnalyzerPayload]
     failures: list[_RunFailurePayload]
     output_line_count: int
 
@@ -2024,7 +2013,7 @@ def _skip_reason_label(reason: str) -> str:
     return _SKIP_REASON_LABELS.get(reason, reason)
 
 
-def _run_analyzer_payload(target_name: str, analyzer: RunAnalyzerRecord) -> _RunAnalyzerPayload:
+def _run_analyzer_payload(target_name: str, analyzer: RunAnalyzerRecord) -> RunAnalyzerPayload:
     return {
         "target": target_name,
         "key": analyzer.key,
@@ -2035,10 +2024,11 @@ def _run_analyzer_payload(target_name: str, analyzer: RunAnalyzerRecord) -> _Run
         "duration_ms": analyzer.duration_ms,
         "summary": analyzer.summary,
         "skip_reason": analyzer.skip_reason,
+        "report_kind": analyzer.report_kind,
     }
 
 
-def _run_analyzer_payloads(record: RunRecord) -> list[_RunAnalyzerPayload]:
+def _run_analyzer_payloads(record: RunRecord) -> list[RunAnalyzerPayload]:
     payloads = [
         _run_analyzer_payload(target.target_name, analyzer)
         for target in record.targets
@@ -2190,7 +2180,7 @@ def _run_failure_text(failure: _RunFailurePayload) -> str:
     return f"  - [{_label(failure['kind'])}] {subject}: {_label(failure['message'])}{where}"
 
 
-def _run_analyzer_text(analyzer: _RunAnalyzerPayload) -> str:
+def _run_analyzer_text(analyzer: RunAnalyzerPayload) -> str:
     target = _label(analyzer["target"] or "(project)")
     line = (
         f"  {target}  {_label(analyzer['key'])} ({_label(analyzer['name'])}): {_label(analyzer['status'])}, "

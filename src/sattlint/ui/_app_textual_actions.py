@@ -1331,8 +1331,8 @@ def _json_object_copy(value: object) -> JsonObject:
 def _string_list_config_value(cfg_raw: Mapping[str, object], key: str) -> list[str]:
     """One configured string list, or an empty list when the key is missing.
 
-    Configured directory lists may hold ``Path`` values as well as strings, so
-    every entry is stringified the way the older single-use code did.
+    Every entry is written as text: a project file holds string lists, and the
+    UI cfg may carry ``Path`` values for the configured directory lists.
     """
     value = cfg_raw.get(key)
     if not is_object_list(value):
@@ -1341,7 +1341,12 @@ def _string_list_config_value(cfg_raw: Mapping[str, object], key: str) -> list[s
 
 
 def _config_mode(cfg_raw: Mapping[str, object]) -> ConfigMode:
-    """The declared analysis mode, defaulting to official for an unusable value."""
+    """The analysis mode to write.
+
+    A project file only accepts ``official`` or ``draft`` and ``save_project``
+    does not validate, so any other value is written as the ``official``
+    default instead of leaving a file the next load would refuse.
+    """
     raw_mode = str(cfg_raw.get("mode", "official")).strip().casefold()
     return "draft" if raw_mode == "draft" else "official"
 

@@ -554,6 +554,14 @@ def target_exists(target: str, cfg: Mapping[str, object]) -> bool:
 
 
 def _selected_analyzer_keys(cfg: Mapping[str, object]) -> frozenset[str]:
+    """Analyzer keys selected for this run, normalized for registry lookup.
+
+    ``analyzers`` is a runtime-only selection: the checks preflight injects the
+    project's chosen keys into the configuration mapping it hands to the
+    self-check. It is not a persisted config key, so ``ConfigDict`` and
+    ``VALID_TOP_LEVEL_CONFIG_KEYS`` deliberately omit it and a saved file never
+    carries it.
+    """
     return frozenset(str(value).strip().casefold() for value in _object_list(cfg.get("analyzers", [])))
 
 

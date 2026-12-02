@@ -882,6 +882,7 @@ def _canonical_cache_value(raw_value: object) -> JsonValue:
     if as_object_collection(raw_value):
         converted = [_canonical_cache_value(item) for item in raw_value]
         return sorted(converted, key=repr) if isinstance(raw_value, set | frozenset) else converted
+    # Config has only string-keyed mappings, but a non-string key must keep repr so the key does not drift.
     return repr(raw_value)
 
 

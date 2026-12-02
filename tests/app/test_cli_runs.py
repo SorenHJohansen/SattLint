@@ -80,6 +80,7 @@ def _record(
     failures: tuple[RunFailure, ...] = (),
     failure_message: str | None = None,
     finding: AnalysisFinding | None = None,
+    report_kind: str | None = None,
 ) -> RunRecord:
     findings = () if finding is None else (finding,)
     return RunRecord(
@@ -102,6 +103,7 @@ def _record(
                         issue_count=len(findings),
                         duration_ms=12.5,
                         findings=findings,
+                        report_kind=report_kind,
                     ),
                 ),
             ),
@@ -226,6 +228,21 @@ def test_runs_list_and_show_report_stored_runs(
     assert analyzer["duration_ms"] == 12.5
     assert payload["failures"] == []
     assert payload["failure_reason"] == ""
+
+
+def test_runs_show_exposes_the_stored_analyzer_report_kind(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    project = _write_project(tmp_path / "project")
+    record = save_run(_record(run_id="", project=_project_scope(project), report_kind="SampleReport"))
+
+    code = run_cli(["runs", "show", record.run_id, "--format", "json"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    [analyzer] = payload["analyzers"]
+    assert analyzer["report_kind"] == "SampleReport"
 
 
 def test_runs_list_verify_reports_a_corrupt_record_with_a_valid_sidecar(

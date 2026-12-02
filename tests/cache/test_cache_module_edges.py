@@ -458,6 +458,12 @@ def test_a_mapping_value_canonicalizes_its_keys_and_values() -> None:
     assert cache_module._canonical_cache_value({"1": Path("/tmp/example")}) == {"1": "/tmp/example"}
 
 
+def test_a_mapping_with_a_non_string_key_falls_back_to_its_repr() -> None:
+    # Config never supplies such a key, but this shape must keep its stable
+    # encoding rather than silently change the cache key.
+    assert cache_module._canonical_cache_value({1: "first"}) == "{1: 'first'}"
+
+
 def test_an_ordered_collection_keeps_its_order() -> None:
     assert cache_module._canonical_cache_value([Path("/b"), Path("/a")]) == ["/b", "/a"]
 

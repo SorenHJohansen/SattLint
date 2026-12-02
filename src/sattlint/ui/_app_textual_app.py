@@ -48,6 +48,8 @@ from ._app_textual_widgets import _MenubarWidget
 if TYPE_CHECKING:
     from textual.binding import BindingType
 
+    from ._app_textual_results import _ModuleNavigation
+
 _DEFAULT_VIEW_REGISTRY: dict[str, _ShellViewState] = {
     "analyze": _ShellViewState(
         action_id="action-analyze",
@@ -171,7 +173,7 @@ class SattLintTextualAppImpl(
         self._selected_results_module = None
         self._results_show_empty_analyzers_flag = False
         self._results_acknowledged: frozenset[str] = frozenset()
-        self._results_navigation: object | None = None
+        self._results_navigation: _ModuleNavigation | None = None
         self._results_tree_render_key: str | None = None
         self._results_tree_run_id: str | None = None
         self._setup_candidate_index = 0
