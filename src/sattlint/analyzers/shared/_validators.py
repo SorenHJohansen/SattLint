@@ -99,7 +99,9 @@ class StringMappingValidator:
                 return []
         else:
             source_limit = self._string_limit(source_datatype)
-            if source_limit is None or source_limit <= target_limit:
+            if (
+                source_limit is None or source_limit <= target_limit
+            ):  # pragma: no branch - reachable only for str literals
                 return []
 
         source_var = Variable(name=repr(source_literal), datatype=cast(ScalarDatatype, source_datatype))

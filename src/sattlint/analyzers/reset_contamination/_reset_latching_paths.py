@@ -345,7 +345,7 @@ def record_boolean_write(target: object, env: dict[str, Variable], out: WriteMap
         return None
     base, field_path = split_var_ref(var_ref.name)
     variable = env.get(identifier_key(base))
-    if variable is None:
+    if variable is None:  # pragma: no cover - boolean_write_key already resolved it
         return None
     out[key] = (variable, field_path)
     return key

@@ -176,7 +176,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         if not base_name:
             return
         context = self._contexts_by_module_path.get(tuple(path))
-        if context is None:
+        if context is None:  # pragma: no cover - every walked path is registered first
             return
         self._mark_ref_access(base_name, context, path, AccessKind.READ, is_ui_read=is_ui_read)
 
@@ -296,7 +296,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         module_path: list[str],
     ) -> None:
         typedef_key = identifier_key(moduletype.name)
-        if typedef_key in self._active_typedefs:
+        if typedef_key in self._active_typedefs:  # pragma: no cover - root typedefs are unique
             return
         self._active_typedefs.add(typedef_key)
         try:

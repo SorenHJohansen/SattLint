@@ -258,7 +258,7 @@ def collect_rightsizing_findings(
             continue
         declared = types.datatype(declaration.slot)
         declared_capacity = types.capacity(declaration.slot)
-        if declared_capacity is None:
+        if declared_capacity is None:  # pragma: no cover - string declarations always have a capacity
             continue
         candidate = _smallest_fitting_datatype(types.capacities, observed, declared_capacity)
         if candidate is None:

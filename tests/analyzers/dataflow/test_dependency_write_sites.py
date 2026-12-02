@@ -27,6 +27,7 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import (
     Assignment,
+    CodeComment,
     Compare,
     FuncCall,
     FuncCallStmt,
@@ -493,6 +494,112 @@ def test_a_global_mapped_guard_rebinds_past_a_same_named_parameter_alias() -> No
     rebound = instance_guard_facts(guard_facts, {identifier_key("Mode"): mapping}, parent_context, ["Root", "Dep"])
 
     assert {fact.symbol for fact in rebound} == {(identifier_key("Root"), identifier_key("Mode"))}
+
+
+def test_a_comment_statement_adds_no_write_site() -> None:
+    dependency = _dependency(
+        equations=[_eq("Write", [CodeComment(text="(* note *)"), _assign("Out", 1)])],
+    )
+
+    sites = dependency_write_sites(dependency)
+
+    assert {(site.parameter, site.continuous_site, site.conditional) for site in sites} == {
+        (identifier_key("Out"), None, False)
+    }
+
+
+def test_a_comment_node_inside_a_sequence_adds_no_write_site() -> None:
+    dependency = _dependency()
+    assert dependency.modulecode is not None
+    dependency.modulecode.sequences = [
+        Sequence(
+            name="SeqMain",
+            type="sequence",
+            position=(0.0, 0.0),
+            size=(1.0, 1.0),
+            code=[CodeComment(text="(* note *)"), _step("Only", [_assign("Out", 1)])],
+        )
+    ]
+
+    sites = dependency_write_sites(dependency)
+
+    assert {(site.continuous_site, site.conditional) for site in sites} == {("STEP:Only:ACTIVE", True)}
+
+
+def test_a_write_to_an_unknown_name_is_not_a_parameter_write() -> None:
+    dependency = _dependency(equations=[_eq("Write", [_assign("Ghost", 1), _assign("Out", 1)])])
+
+    sites = dependency_write_sites(dependency)
+
+    assert {site.parameter for site in sites} == {identifier_key("Out")}
+
+
+def test_an_unknown_guard_collapses_the_site_to_unconditional() -> None:
+    dependency = _dependency(
+        equations=[_eq("Write", [_if(_compare("Ghost", "==", 1), [_assign("Out", 1)])])],
+    )
+
+    sites = dependency_write_sites(dependency)
+
+    assert {(site.continuous_site, site.conditional) for site in sites} == {(None, False)}
+
+
+def test_a_parameter_field_guard_rebinds_to_the_mapped_source_field() -> None:
+    parent_context = ScopeContext(
+        env={identifier_key("Shared"): Variable(name="Shared", datatype=ScalarDatatype.INTEGER)},
+        param_mappings={},
+        module_path=["Root"],
+        display_module_path=["Root"],
+    )
+    mapping = ParameterMapping(
+        target=_varref("Mode"),
+        source_type=MappingSource.VARIABLE,
+        is_duration=False,
+        is_source_global=False,
+        source=_varref("Shared"),
+    )
+    guard_facts = frozenset(
+        {GuardConstraint(symbol=("param", identifier_key("Mode"), identifier_key("Field")), operator="==", value=1)}
+    )
+
+    rebound = instance_guard_facts(
+        guard_facts,
+        {identifier_key("Mode"): mapping},
+        parent_context,
+        ["Root", "Dep"],
+    )
+
+    assert {fact.symbol for fact in rebound} == {
+        (identifier_key("Root"), identifier_key("Shared"), identifier_key("Field"))
+    }
+
+
+def test_a_guard_on_an_unresolved_source_keeps_the_instance_path() -> None:
+    parent_context = ScopeContext(
+        env={},
+        param_mappings={},
+        module_path=["Root"],
+        display_module_path=["Root"],
+    )
+    mapping = ParameterMapping(
+        target=_varref("Mode"),
+        source_type=MappingSource.VARIABLE,
+        is_duration=False,
+        is_source_global=False,
+        source=_varref("Missing"),
+    )
+    guard_facts = frozenset({GuardConstraint(symbol=("param", identifier_key("Mode")), operator="==", value=1)})
+
+    rebound = instance_guard_facts(
+        guard_facts,
+        {identifier_key("Mode"): mapping},
+        parent_context,
+        ["Root", "Dep"],
+    )
+
+    assert {fact.symbol for fact in rebound} == {
+        (identifier_key("Root"), identifier_key("Dep"), "param", identifier_key("Mode"))
+    }
 
 
 def test_a_function_output_in_a_condition_is_a_parameter_write() -> None:

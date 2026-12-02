@@ -452,7 +452,7 @@ class ExactStringInferenceEngine:
 
             for binding in context.literal_bindings:
                 target_key = _local_slot_key(context.path, binding.target_ref)
-                if target_key is None:
+                if target_key is None:  # pragma: no cover - literal bindings always carry a target name
                     continue
                 if isinstance(binding.source_literal, str):
                     target_name = varname_base(binding.target_ref)
@@ -476,7 +476,7 @@ class ExactStringInferenceEngine:
     def _execute_module_context(self, context: StringModuleContext, state: _AbstractState) -> _AbstractState:
         local_state = state.clone()
         code = module_code(context.node)
-        if code is not None:
+        if code is not None:  # pragma: no branch - contexts are built from module code
             for event in iter_statement_sites(code):
                 local_state = self._execute_statement(event.node, local_state, context.scope)
         changed_strings = {
@@ -828,7 +828,7 @@ class ExactStringInferenceEngine:
                 return _normalize_int_result(
                     _IntResult(tuple(-value for value in source.values), source.unknown),
                 )
-            if expr.op == "+":
+            if expr.op == "+":  # pragma: no branch - unary operators are + or -
                 return self._eval_int_expr(expr.operand, state, scope)
 
         if isinstance(expr, TernaryOp):
@@ -1022,7 +1022,7 @@ def _declaration_slot(module_path: tuple[str, ...], variable_name: str) -> Strin
 
 
 def _local_slot_key(module_path: tuple[str, ...], ref_name: str) -> StringSlotKey | None:
-    if not ref_name:
+    if not ref_name:  # pragma: no cover - callers pass a resolved target name
         return None
     base_name, _, field_path = ref_name.partition(".")
     return StringSlotKey(

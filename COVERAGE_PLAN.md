@@ -203,6 +203,12 @@ with the validating seam named. The analyzer cache marker was bumped and all
 
 Exit: analyzer packages ≥99%; registry invariants unchanged.
 
+**Outcome:** 96.55% combined, 97.37% lines, 94.21% branches. Every module under
+`analyzers/` is at 100% after deleting redundant string/ICF/SFC guards,
+covering two real untested branches, and registering the remaining defensive
+branches. The analyzer cache marker was bumped again and all fingerprints
+re-pinned.
+
 ### Wave 6 — Change review and project (534 points, 5 agents)
 
 | Agent | Files | Miss |
@@ -321,9 +327,29 @@ Every entry needs file, line/block, reason, and wave.
 | `analyzers/dataflow/_dataflow_issue_reporting.py` | 144-145 | Every grouped entry is created with one of its three lists populated. | 4 |
 | `analyzers/dataflow/_dataflow_state.py` | 247->241 | Pending writes are filtered before the pop; nothing mutates the map in between. | 4 |
 | `analyzers/dataflow/_dataflow_traversal.py` | 468->463 | The repeat lookup uses the scope that just resolved the variable. | 4 |
+| `analyzers/icf/__init__.py` | 185->167, 922-932 | Resolved non-empty paths end on a module node; validation already proved the leaf datatype resolves. | 5 |
+| `analyzers/shared/_validators.py` | 102->105 | The bounded-literal arm is reachable only for `str` literals, which take the preceding branch. | 5 |
+| `analyzers/string_usage/_checks.py` | 261-262 | String declarations always resolve a capacity. | 5 |
+| `analyzers/reset_contamination/__init__.py` | 126-127 | The visited-set guard is populated before the active-set guard. | 5 |
+| `analyzers/same_cycle.py` | 179-180, 299-300 | Every walked path is registered; root typedefs are unique. | 5 |
+| `analyzers/string_inference.py` | 455-456, 479->482, 831->834, 1025-1026 | Literal bindings carry a target name; module contexts carry code; unary operators are `+`/`-`. | 5 |
+| `analyzers/reset_contamination/_reset_latching_paths.py` | 348-349 | The write key already resolved the variable. | 5 |
+| `analyzers/_dependency_usage_scope_support.py` | 130-131 | A parameter mapping always names a target. | 5 |
+| `analyzers/_registry_dispatch.py` | 70-71 | Registry wrapper exercised through the registry entry point. | 5 |
 
 Pending candidates (not yet approved):
 
+- `analyzers/sfc/_sfc_guard_logic.py` — `_normalize_guard_signature` now falls
+  back to formatted text for comparison expressions, while the compare algebra
+  (`_normalize_compare_guard`, `_compare_literal_values`,
+  `_signature_literal_value`, `_invert_compare_operator`, the compare arms in
+  `_complement_signature`) has no caller. Restoring a `Compare` arm would make
+  reordered equivalent guards match again; deleting the algebra would remove
+  the behavior. Decision deferred to the Wave 8 audit.
+- `core/_semantic_helpers.py` — five exported helpers have no caller in `src/`:
+  `format_workspace_snapshot_failure`, `format_name_list`, `path_startswith`,
+  `normalize_mode`, `child_module_items`. Decide between an external/editor API
+  seam and deletion.
 - `application/cancellation.py` — Windows job-object and kernel calls that
   cannot execute on Linux. The POSIX/`prctl` branches are testable with
   monkeypatched `os.name`/`sys.platform` and fakes and should be tested first.
@@ -342,7 +368,7 @@ Pending candidates (not yet approved):
 | 2 | 92.40 | 94.39 | 86.73 | 3,322 | 0 | `db778226` |
 | 3 | 93.40 | 95.16 | 88.38 | 2,883 | 2 | `ee5a5858` |
 | 4 | 95.05 | 96.32 | 91.44 | 2,158 | 24 | `98f79a49` |
-| 5 | | | | | | |
+| 5 | 96.55 | 97.37 | 94.21 | 1,502 | 24 | pending |
 | 6 | | | | | | |
 | 7 | | | | | | |
 | 8 | | | | | | |

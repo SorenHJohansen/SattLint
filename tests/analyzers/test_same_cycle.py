@@ -11,6 +11,8 @@ from sattline_parser.models.ast_model import (
     DataType,
     Equation,
     FrameModule,
+    FuncCall,
+    FuncCallStmt,
     ModuleCode,
     ModuleHeader,
     ModuleTypeDef,
@@ -18,25 +20,30 @@ from sattline_parser.models.ast_model import (
     ParameterMapping,
     ScalarDatatype,
     Sequence,
+    SFCAlternative,
     SFCBodyItem,
     SFCCodeBlocks,
     SFCFork,
     SFCParallel,
     SFCStep,
+    SFCSubsequence,
     SFCTransition,
+    SFCTransitionSub,
     SingleModule,
     Variable,
 )
 from sattline_parser.models.expressions import Assignment, BinOp, IfStmt, NotOp, SLExpression, VarRef
+from sattline_parser.models.tails import VarTail
 
 from sattlint.analyzers.dataflow import analyze_dataflow
 from sattlint.analyzers.dataflow._dataflow_non_state_sites import (
     _group_site_accesses,
     _SiteAccess,
 )
-from sattlint.analyzers.framework import Issue
+from sattlint.analyzers.framework import AnalysisContext, Issue
 from sattlint.analyzers.registry import get_default_analyzers, get_selectable_analyzer_keys
 from sattlint.analyzers.same_cycle import analyze_same_cycle
+from sattlint.analyzers.same_cycle import run as run_same_cycle
 
 _MULTI_SITE_KIND = "dataflow.non_state_multi_site"
 
@@ -903,3 +910,382 @@ def test_non_state_grouping_joins_every_prefix_of_a_symbol_path() -> None:
         ("root", "rec", "value"),
         ("root", "rec", "value", "deep"),
     }
+
+
+def test_same_cycle_summary_reports_a_clean_picture() -> None:
+    bp = BasePicture(header=_hdr("Root"), modulecode=ModuleCode(equationblocks=[], sequences=[]))
+
+    summary = analyze_same_cycle(bp).summary()
+
+    assert summary == "\n".join(
+        [
+            "Report: Same-cycle hazards",
+            "Target: Root",
+            "Status: ok",
+            "No same-cycle hazards found.",
+        ]
+    )
+
+
+def test_same_cycle_summary_lists_findings_under_their_module_path() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[
+            Variable(name="SharedValue", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Output", datatype=ScalarDatatype.INTEGER),
+        ],
+        modulecode=ModuleCode(
+            sequences=[
+                _sequence(
+                    [
+                        SFCParallel(
+                            branches=[
+                                [_step("Left", [_assign("Output", _varref("SharedValue"))])],
+                                [_step("Right", [_assign("SharedValue", 2)])],
+                            ]
+                        )
+                    ]
+                )
+            ],
+            equationblocks=[],
+        ),
+    )
+
+    summary = analyze_same_cycle(bp).summary()
+
+    assert summary == "\n".join(
+        [
+            "Report: Same-cycle hazards",
+            "Target: Root",
+            "Status: issues",
+            "Issues: 1",
+            "",
+            "Findings:",
+            "  - [Root] Parallel branches in sequence 'SeqMain' both read and write the same variable(s): Root.SharedValue",
+        ]
+    )
+
+
+def test_same_cycle_walks_frame_modules_and_reports_their_hazards() -> None:
+    worker = SingleModule(
+        header=_hdr("Worker"),
+        moduledef=None,
+        moduleparameters=[],
+        localvariables=[Variable(name="Shared", datatype=ScalarDatatype.INTEGER)],
+        submodules=[],
+        modulecode=ModuleCode(
+            sequences=[
+                _sequence(
+                    [
+                        SFCParallel(
+                            branches=[
+                                [_step("Left", [_assign("Shared", 1)])],
+                                [_step("Right", [_assign("Shared", 2)])],
+                            ]
+                        )
+                    ],
+                    name="UnitSeq",
+                )
+            ],
+            equationblocks=[],
+        ),
+        parametermappings=[],
+    )
+    bp = BasePicture(
+        header=_hdr("Root"),
+        submodules=[FrameModule(header=_hdr("Unit"), submodules=[worker], modulecode=ModuleCode())],
+        modulecode=ModuleCode(equationblocks=[], sequences=[]),
+    )
+
+    report = analyze_same_cycle(bp)
+
+    assert len(report.issues) == 1
+    issue = report.issues[0]
+    assert issue.kind == "sfc_parallel_write_race"
+    assert issue.module_path == ["Root", "Unit", "Worker"]
+    assert issue.data is not None
+    assert issue.data["sequence"] == "UnitSeq"
+    assert issue.data["site"] == "SQ:UnitSeq > PAR:BLOCK:1"
+
+
+def test_same_cycle_walks_transitions_alternatives_subsequences_and_transition_subs() -> None:
+    names = ("AltVar", "SubVar", "TransSubVar")
+    writer = _step(
+        "Writer",
+        [_assign(name, 2) for name in ("Shared", *names)],
+    )
+    branch = [
+        SFCTransition(name="Gate", condition=_varref("Shared")),
+        FuncCallStmt(call=FuncCall(name="Observe", args=(_varref("AltVar"),))),
+        SFCAlternative(branches=[[_step("AltBranch", [_assign("AltVar", 1)])]]),
+        SFCSubsequence(name="Sub", body=[_step("SubStep", [_assign("SubVar", 1)])]),
+        SFCTransitionSub(name="TransSub", body=[_step("TransSubStep", [_assign("TransSubVar", 1)])]),
+    ]
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[
+            Variable(name="Shared", datatype=ScalarDatatype.INTEGER),
+            Variable(name="AltVar", datatype=ScalarDatatype.INTEGER),
+            Variable(name="SubVar", datatype=ScalarDatatype.INTEGER),
+            Variable(name="TransSubVar", datatype=ScalarDatatype.INTEGER),
+        ],
+        modulecode=ModuleCode(
+            sequences=[
+                _sequence(
+                    [
+                        SFCParallel(
+                            branches=cast(
+                                "list[list[SFCBodyItem]]",
+                                [branch, [writer]],
+                            )
+                        )
+                    ]
+                )
+            ],
+            equationblocks=[],
+        ),
+    )
+
+    issues = analyze_same_cycle(bp).issues
+
+    assert [issue.kind for issue in issues] == [
+        "same_cycle_parallel_read_write_hazard",
+        "sfc_parallel_write_race",
+    ]
+    read_write = issues[0]
+    assert read_write.data is not None
+    assert read_write.data["conflicts"] == ["Root.Shared"]
+    write_race = issues[1]
+    assert write_race.data is not None
+    assert write_race.data["conflicts"] == ["Root.AltVar", "Root.SubVar", "Root.TransSubVar"]
+
+
+def test_parallel_branches_that_only_read_the_same_variable_are_not_a_hazard() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[
+            Variable(name="SharedValue", datatype=ScalarDatatype.INTEGER),
+            Variable(name="SinkA", datatype=ScalarDatatype.INTEGER),
+            Variable(name="SinkB", datatype=ScalarDatatype.INTEGER),
+        ],
+        modulecode=ModuleCode(
+            sequences=[
+                _sequence(
+                    [
+                        SFCParallel(
+                            branches=[
+                                [_step("Left", [_assign("SinkA", _varref("SharedValue"))])],
+                                [_step("Right", [_assign("SinkB", _varref("SharedValue"))])],
+                            ]
+                        )
+                    ]
+                )
+            ],
+            equationblocks=[],
+        ),
+    )
+
+    assert analyze_same_cycle(bp).issues == []
+
+
+def test_same_cycle_preview_truncates_more_than_six_conflicts() -> None:
+    conflict_names = [f"Value{index}" for index in range(1, 9)]
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[
+            *(Variable(name=name, datatype=ScalarDatatype.INTEGER) for name in conflict_names),
+            *(Variable(name=f"Sink{index}", datatype=ScalarDatatype.INTEGER) for index in range(1, 9)),
+        ],
+        modulecode=ModuleCode(
+            sequences=[
+                _sequence(
+                    [
+                        SFCParallel(
+                            branches=[
+                                [
+                                    _step(
+                                        f"Reader{index}",
+                                        [_assign(f"Sink{index}", _varref(name))],
+                                    )
+                                    for index, name in enumerate(conflict_names, start=1)
+                                ],
+                                [_step("Writer", [_assign(name, 2) for name in conflict_names])],
+                            ]
+                        )
+                    ]
+                )
+            ],
+            equationblocks=[],
+        ),
+    )
+
+    issues = analyze_same_cycle(bp).issues
+
+    assert len(issues) == 1
+    assert issues[0].data is not None
+    conflicts = cast("list[object]", issues[0].data["conflicts"])
+    assert len(conflicts) == 8
+    assert (
+        issues[0].data["context"]
+        == "Root.Value1, Root.Value2, Root.Value3, Root.Value4, Root.Value5, Root.Value6, ... (+2 more)"
+    )
+
+
+def test_same_cycle_skips_an_instance_of_an_unknown_moduletype() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        submodules=[ModuleTypeInstance(header=_hdr("Missing"), moduletype_name="NotDeclared", parametermappings=[])],
+        modulecode=ModuleCode(equationblocks=[], sequences=[]),
+    )
+
+    assert analyze_same_cycle(bp).issues == []
+
+
+def test_unresolved_reference_in_the_root_scope_stops_at_the_unknown_variable() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[Variable(name="Output", datatype=ScalarDatatype.INTEGER)],
+        modulecode=ModuleCode(
+            equationblocks=[_eq("Main", cast("list[CodeItem]", [VarTail(direction="in", value="GhostValue")]))],
+            sequences=[],
+        ),
+    )
+
+    assert analyze_same_cycle(bp).issues == []
+
+
+def test_unresolved_reference_inside_a_synthetic_root_typedef_scope_is_ignored() -> None:
+    typedef = ModuleTypeDef(
+        name="GhostReader",
+        moduleparameters=[],
+        localvariables=[Variable(name="Held", datatype=ScalarDatatype.INTEGER)],
+        submodules=[],
+        moduledef=None,
+        modulecode=ModuleCode(
+            equationblocks=[_eq("Read", cast("list[CodeItem]", [VarTail(direction="in", value="GhostValue")]))],
+            sequences=[],
+        ),
+    )
+    bp = BasePicture(
+        header=_hdr("Root"),
+        moduletype_defs=[typedef],
+        submodules=[],
+        modulecode=ModuleCode(equationblocks=[], sequences=[]),
+    )
+
+    assert analyze_same_cycle(bp).issues == []
+
+
+def test_empty_reference_names_contribute_no_cycle_events() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[
+            Variable(name="Output", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Sink", datatype=ScalarDatatype.INTEGER),
+        ],
+        modulecode=ModuleCode(
+            equationblocks=[
+                _eq(
+                    "Main",
+                    [
+                        _assign("Output", VarRef(name="")),
+                        _assign("Sink", VarRef(name=".GhostValue")),
+                        cast("CodeItem", VarTail(direction="in", value=".GhostValue")),
+                    ],
+                )
+            ],
+            sequences=[],
+        ),
+    )
+
+    assert analyze_same_cycle(bp).issues == []
+
+
+def test_function_call_statements_reach_the_cycle_recorder() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[Variable(name="Shared", datatype=ScalarDatatype.BOOLEAN)],
+        modulecode=ModuleCode(
+            sequences=[
+                _sequence(
+                    [
+                        SFCParallel(
+                            branches=[
+                                [
+                                    _step(
+                                        "Setter",
+                                        [
+                                            FuncCallStmt(
+                                                call=FuncCall(name="SetBooleanValue", args=(_varref("Shared"), True))
+                                            )
+                                        ],
+                                    )
+                                ],
+                                [_step("Writer", [_assign("Shared", True)])],
+                            ]
+                        )
+                    ]
+                )
+            ],
+            equationblocks=[],
+        ),
+    )
+
+    issues = analyze_same_cycle(bp).issues
+
+    assert [issue.kind for issue in issues] == ["sfc_parallel_write_race"]
+
+
+def test_selected_issue_kinds_narrow_the_collected_hazards() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[
+            Variable(name="SharedValue", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Observed", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Output", datatype=ScalarDatatype.INTEGER),
+        ],
+        modulecode=ModuleCode(
+            sequences=[
+                _sequence(
+                    [
+                        SFCParallel(
+                            branches=[
+                                [
+                                    _step("Left", [_assign("Output", _varref("Observed"))]),
+                                    _step("LeftWrite", [_assign("SharedValue", 3)]),
+                                ],
+                                [
+                                    _step("RightRead", [_assign("Observed", 1)]),
+                                    _step("RightWrite", [_assign("SharedValue", 2)]),
+                                ],
+                            ]
+                        )
+                    ]
+                )
+            ],
+            equationblocks=[],
+        ),
+    )
+
+    write_only = analyze_same_cycle(bp, selected_issue_kinds={"sfc_parallel_write_race"}).issues
+    read_write_only = analyze_same_cycle(bp, selected_issue_kinds={"same_cycle_parallel_read_write_hazard"}).issues
+    unrelated = analyze_same_cycle(bp, selected_issue_kinds={"something-else"}).issues
+
+    assert [issue.kind for issue in write_only] == ["sfc_parallel_write_race"]
+    assert [issue.kind for issue in read_write_only] == ["same_cycle_parallel_read_write_hazard"]
+    assert unrelated == []
+
+
+def test_same_cycle_skips_a_picture_without_module_code() -> None:
+    bp = BasePicture(header=_hdr("Root"), modulecode=None)
+
+    assert analyze_same_cycle(bp).issues == []
+
+
+def test_registry_runner_returns_the_same_cycle_report() -> None:
+    bp = BasePicture(header=_hdr("Root"), modulecode=ModuleCode(equationblocks=[], sequences=[]))
+
+    report = run_same_cycle(AnalysisContext(bp))
+
+    assert report.name == "Root"
+    assert report.issues == []

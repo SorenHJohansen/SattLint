@@ -327,3 +327,10 @@ def test_matching_source_without_a_containing_span_falls_back_to_the_text_scan(t
 
     assert len(report.hits) == 1
     assert report.hits[0].equation_name == "Main"
+
+
+def test_source_base_picture_falls_back_when_the_graph_cannot_address_the_unit() -> None:
+    base_picture = BasePicture(header=_header("Program"))
+    context = cast(AnalysisContext, SimpleNamespace(base_picture=base_picture, graph=ProjectGraph()))
+
+    assert _source_base_picture(context) is base_picture

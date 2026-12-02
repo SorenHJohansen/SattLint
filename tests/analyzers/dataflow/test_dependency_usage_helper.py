@@ -220,6 +220,48 @@ def test_write_site_accesses_dedupe_repeated_mappings() -> None:
     assert [(access.source_ref, access.continuous_site) for access in accesses] == [("GlobalTarget", "INSTANCE")]
 
 
+def test_write_site_accesses_skip_a_mapping_without_a_target() -> None:
+    bp = _base_picture()
+    dependency = bp.moduletype_defs[0]
+    instance = ModuleTypeInstance(
+        header=_hdr("DepInst"),
+        moduletype_name="DepWriter",
+        parametermappings=[
+            ParameterMapping(
+                target=_varref(""),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=False,
+                source=_varref("GlobalTarget"),
+            ),
+            ParameterMapping(
+                target=_varref("Out"),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=False,
+                source=_varref("GlobalTarget"),
+            ),
+        ],
+    )
+    parent_context = ScopeContext(
+        env={identifier_key("GlobalTarget"): Variable(name="GlobalTarget", datatype=ScalarDatatype.INTEGER)},
+        param_mappings={},
+        module_path=["Root"],
+        display_module_path=["Root"],
+    )
+
+    accesses = list(
+        dependency_write_site_accesses(
+            instance,
+            dependency_parameter_usage(bp, dependency),
+            parent_context,
+            ["Root", "DepInst"],
+        )
+    )
+
+    assert [(access.source_ref, access.continuous_site) for access in accesses] == [("GlobalTarget", "INSTANCE")]
+
+
 def test_write_site_detail_matches_with_and_without_a_published_analyzer() -> None:
     bp = _base_picture()
     context = build_analysis_context(bp, create_shared_artifacts=True)

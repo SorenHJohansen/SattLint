@@ -127,7 +127,7 @@ class DependencyUsageScopeSupportMixin:
             if mapping.is_source_global:
                 continue
             target_name = varname_base(mapping.target)
-            if not target_name:
+            if not target_name:  # pragma: no cover - a mapping always names a target
                 continue
             source = mapping.source
             if not isinstance(source, VarRef):

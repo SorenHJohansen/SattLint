@@ -123,7 +123,7 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
         if visited is not None and key in visited:
             return
         active = cast("set[tuple[str, str, str]] | None", getattr(self, "_active_typedef_keys", None))
-        if active is not None and key in active:
+        if active is not None and key in active:  # pragma: no cover - visited check runs first
             return
         if visited is not None:
             visited.add(key)

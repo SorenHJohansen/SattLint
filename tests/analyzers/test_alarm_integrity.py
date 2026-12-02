@@ -25,7 +25,7 @@ from sattline_parser.models.expressions import VarRef
 
 from sattlint.analyzers import alarm_integrity as alarm_integrity_module
 from sattlint.analyzers.alarm_integrity import analyze_alarm_integrity
-from sattlint.analyzers.framework import Issue
+from sattlint.analyzers.framework import AnalysisContext, Issue
 from sattlint.analyzers.registry import get_default_analyzers
 from sattlint.utils.casefolding import identifier_key
 
@@ -1150,3 +1150,305 @@ def test_alarm_integrity_merges_a_sibling_clear_of_a_root_alarm() -> None:
 
     never_cleared_issues = [issue for issue in report.issues if issue.kind == "alarm.never_cleared"]
     assert never_cleared_issues == []
+
+
+def _detector_typedef(parameter_names: tuple[str, ...]) -> ModuleTypeDef:
+    datatypes = {
+        identifier_key("tag"): ScalarDatatype.TAGSTRING,
+        identifier_key("severity"): ScalarDatatype.INTEGER,
+        identifier_key("condition"): ScalarDatatype.BOOLEAN,
+    }
+    return ModuleTypeDef(
+        name="EventDetector1",
+        moduleparameters=[Variable(name=name, datatype=datatypes[identifier_key(name)]) for name in parameter_names],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Root.s",
+    )
+
+
+def _required_mapping(target: str, name: str) -> ParameterMapping:
+    return ParameterMapping(
+        target=_varref(target),
+        source_type=MappingSource.VARIABLE,
+        is_duration=False,
+        is_source_global=False,
+        source=_varref(name),
+        source_literal=None,
+    )
+
+
+def test_alarm_integrity_requires_a_detector_to_declare_a_tag_parameter() -> None:
+    typedef = _detector_typedef(("condition",))
+    instance = ModuleTypeInstance(
+        header=_hdr("NoTag"),
+        moduletype_name="EventDetector1",
+        parametermappings=[_required_mapping("Condition", "CondA")],
+    )
+    bp = BasePicture(
+        header=_hdr("Root"),
+        origin_file="Root.s",
+        localvariables=[Variable(name="CondA", datatype=ScalarDatatype.BOOLEAN)],
+        moduletype_defs=[typedef],
+        submodules=[instance],
+    )
+
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(bp)
+    env = analyzer._merge_env({}, bp.localvariables)
+
+    assert analyzer._collect_alarm_candidate(instance, ["Root", "NoTag"], env, None) is None
+
+
+def test_alarm_integrity_requires_a_priority_or_condition_parameter() -> None:
+    typedef = _detector_typedef(("tag",))
+    instance = ModuleTypeInstance(
+        header=_hdr("TagOnly"),
+        moduletype_name="EventDetector1",
+        parametermappings=[
+            ParameterMapping(
+                target=_varref("Tag"),
+                source_type=MappingSource.VALUE,
+                is_duration=False,
+                is_source_global=False,
+                source_literal="Alarm.Tag",
+            )
+        ],
+    )
+    bp = BasePicture(
+        header=_hdr("Root"),
+        origin_file="Root.s",
+        localvariables=[Variable(name="CondA", datatype=ScalarDatatype.BOOLEAN)],
+        moduletype_defs=[typedef],
+        submodules=[instance],
+    )
+
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(bp)
+    env = analyzer._merge_env({}, bp.localvariables)
+
+    assert analyzer._collect_alarm_candidate(instance, ["Root", "TagOnly"], env, None) is None
+
+
+def test_alarm_integrity_skips_a_detector_whose_values_all_stay_unresolved() -> None:
+    typedef = _detector_typedef(("tag", "severity", "condition"))
+    instance = ModuleTypeInstance(header=_hdr("Unset"), moduletype_name="EventDetector1", parametermappings=[])
+    bp = BasePicture(
+        header=_hdr("Root"),
+        origin_file="Root.s",
+        moduletype_defs=[typedef],
+        submodules=[instance],
+    )
+
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(bp)
+
+    assert analyzer._collect_alarm_candidate(instance, ["Root", "Unset"], {}, None) is None
+
+
+def test_alarm_integrity_parameter_names_without_a_resolved_moduletype() -> None:
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(BasePicture(header=_hdr("Root"), origin_file="Root.s"))
+    instance = ModuleTypeInstance(
+        header=_hdr("Unresolved"),
+        moduletype_name="EventDetector1",
+        parametermappings=[_required_mapping("", "CondA")],
+    )
+
+    assert analyzer._parameter_names(instance, None) == set()
+
+
+def test_alarm_integrity_composite_candidates_need_a_resolved_moduletype() -> None:
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(BasePicture(header=_hdr("Root"), origin_file="Root.s"))
+    instance = ModuleTypeInstance(header=_hdr("Message1"), moduletype_name="OpMessage", parametermappings=[])
+
+    analyzer._collect_composite_tag_candidates(instance, ["Root", "Message1"], ("Root",), {}, None)
+
+    assert analyzer._composite_tag_candidates == []
+
+
+def test_alarm_integrity_composite_candidates_skip_incomplete_parameter_groups() -> None:
+    typedef = ModuleTypeDef(
+        name="OpMessage",
+        moduleparameters=[Variable(name="TagPrefix", datatype=ScalarDatatype.TAGSTRING)],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Root.s",
+    )
+    instance = ModuleTypeInstance(header=_hdr("Message1"), moduletype_name="OpMessage", parametermappings=[])
+    bp = BasePicture(
+        header=_hdr("Root"),
+        origin_file="Root.s",
+        moduletype_defs=[typedef],
+        submodules=[instance],
+    )
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(bp)
+
+    analyzer._collect_composite_tag_candidates(instance, ["Root", "Message1"], ("Root",), {}, None)
+
+    assert analyzer._composite_tag_candidates == []
+
+
+def _condition_candidate(
+    condition_key: str | None,
+    condition_display: str | None,
+) -> alarm_integrity_module._AlarmCandidate:
+    return alarm_integrity_module._AlarmCandidate(
+        module_path=["Root", "AlarmA"],
+        instance_name="AlarmA",
+        moduletype_label="EventDetector1",
+        tag_key="tag:alarm.tag",
+        tag_display="Alarm.Tag",
+        priority_key="literal:1",
+        priority_display="1",
+        condition_key=condition_key,
+        condition_display=condition_display,
+    )
+
+
+def test_alarm_integrity_never_cleared_ignores_candidates_without_both_fields() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        origin_file="Root.s",
+        localvariables=[Variable(name="AlarmCond", datatype=ScalarDatatype.BOOLEAN)],
+    )
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(bp)
+    analyzer._candidates = [
+        _condition_candidate(None, "AlarmCond"),
+        _condition_candidate("ref:other", None),
+    ]
+    env = analyzer._merge_env({}, bp.localvariables)
+    analyzer._check_module_code(
+        ModuleCode(
+            equationblocks=[
+                Equation(
+                    name="Set",
+                    position=(0.0, 0.0),
+                    size=(1.0, 1.0),
+                    code=[FuncCallStmt(call=FuncCall(name="SetBooleanValue", args=(_varref("AlarmCond"), True)))],
+                )
+            ]
+        ),
+        ["Root"],
+        env,
+    )
+
+    analyzer._emit_never_cleared_issues()
+
+    assert [issue.kind for issue in analyzer.issues] == ["alarm.never_cleared"]
+    assert analyzer.issues[0].data is not None
+    assert analyzer.issues[0].data["variable"] == "AlarmCond"
+
+
+def test_alarm_integrity_never_cleared_skips_local_conditions_that_are_cleared() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        origin_file="Root.s",
+        localvariables=[Variable(name="AlarmCond", datatype=ScalarDatatype.BOOLEAN)],
+    )
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(bp)
+    analyzer._candidates = [_condition_candidate("ref:alarmcond", "AlarmCond")]
+    cleared_env = {identifier_key("AlarmCond"): Variable(name="AlarmCond", datatype=ScalarDatatype.BOOLEAN)}
+    analyzer._module_writes = [
+        (["Root", "Setter"], cleared_env, _boolean_write_entries((True, False))),
+        (["Root", "Trip"], cleared_env, _boolean_write_entries((True,))),
+    ]
+
+    analyzer._emit_never_cleared_issues()
+
+    assert [issue.module_path for issue in analyzer.issues] == [["Root", "Trip"]]
+
+
+def _boolean_write_entries(values: tuple[bool, ...]) -> dict[str, alarm_integrity_module._AlarmBooleanWriteSummary]:
+    entry = alarm_integrity_module._AlarmBooleanWriteSummary(display="AlarmCond")
+    entry.values.update(values)
+    return {identifier_key("AlarmCond"): entry}
+
+
+def test_alarm_integrity_submodule_clears_skip_unresolvable_children() -> None:
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(BasePicture(header=_hdr("Root"), origin_file="Root.s"))
+    child = ModuleTypeInstance(header=_hdr("Unknown"), moduletype_name="MissingType", parametermappings=[])
+    writes: dict[str, alarm_integrity_module._AlarmBooleanWriteSummary] = {}
+
+    analyzer._record_submodule_clears(writes, [child], {}, None)
+
+    assert writes == {}
+
+
+def test_alarm_integrity_submodule_clears_only_accept_alarm_variable_mappings() -> None:
+    writer = ModuleTypeDef(
+        name="ClearWriter",
+        moduleparameters=[Variable(name="Condition", datatype=ScalarDatatype.BOOLEAN)],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=ModuleCode(
+            equationblocks=[
+                Equation(
+                    name="Clear",
+                    position=(0.0, 0.0),
+                    size=(1.0, 1.0),
+                    code=[FuncCallStmt(call=FuncCall(name="SetBooleanValue", args=(_varref("Condition"), False)))],
+                )
+            ]
+        ),
+        origin_file="Root.s",
+    )
+    value_mapping = ParameterMapping(
+        target=_varref("Condition"),
+        source_type=MappingSource.VALUE,
+        is_duration=False,
+        is_source_global=False,
+        source_literal="Ignored",
+    )
+    child = ModuleTypeInstance(
+        header=_hdr("Writer"),
+        moduletype_name="ClearWriter",
+        parametermappings=[
+            value_mapping,
+            ParameterMapping(
+                target=_varref("Condition"),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=True,
+                source=_varref("AlarmFlag"),
+                source_literal=None,
+            ),
+            _required_mapping("Condition", ""),
+            _required_mapping("Condition", "Counter"),
+            _required_mapping("", "AlarmFlag"),
+            _required_mapping("Condition", "AlarmFlag"),
+        ],
+    )
+    bp = BasePicture(
+        header=_hdr("Root"),
+        origin_file="Root.s",
+        localvariables=[
+            Variable(name="AlarmFlag", datatype=ScalarDatatype.BOOLEAN),
+            Variable(name="Counter", datatype=ScalarDatatype.INTEGER),
+        ],
+        moduletype_defs=[writer],
+    )
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(bp)
+    env = analyzer._merge_env({}, bp.localvariables)
+    writes: dict[str, alarm_integrity_module._AlarmBooleanWriteSummary] = {}
+
+    analyzer._record_submodule_clears(writes, [child], env, None)
+
+    assert set(writes) == {identifier_key("AlarmFlag")}
+    assert writes[identifier_key("AlarmFlag")].values == {False}
+
+
+def test_alarm_integrity_parameters_written_false_is_empty_without_boolean_parameters() -> None:
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(BasePicture(header=_hdr("Root"), origin_file="Root.s"))
+
+    assert analyzer._parameters_written_false(_detector_typedef(("tag", "severity"))) == set()
+
+
+def test_alarm_integrity_registry_runner_returns_a_report() -> None:
+    bp = BasePicture(header=_hdr("Root"), origin_file="Root.s")
+
+    report = alarm_integrity_module.run(AnalysisContext(bp))
+
+    assert report.basepicture_name == "Root"
+    assert report.issues == []

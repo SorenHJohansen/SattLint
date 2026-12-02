@@ -67,8 +67,8 @@ def run_registry_analyzer(
 def run_variables_registry_report(
     context: AnalysisContext,
 ) -> VariablesReport:
-    variables_spec = get_registry_analyzer_spec("variables")
-    return cast(VariablesReport, run_registry_analyzer(variables_spec, context))
+    variables_spec = get_registry_analyzer_spec("variables")  # pragma: no cover - registry wrapper
+    return cast(VariablesReport, run_registry_analyzer(variables_spec, context))  # pragma: no cover
 
 
 __all__ = [

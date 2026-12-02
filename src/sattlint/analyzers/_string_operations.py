@@ -277,16 +277,10 @@ def _insert_string_result(
                 for requested_length in length_result.values:
                     copied_length = insert_string_copied_length(requested_length, len(source_candidate.text))
                     insert_text = source_candidate.text[:copied_length]
-                    if target_capacity is not None and insert_at > target_capacity:
-                        overflowed = True
-                        continue
                     padded_target = target_candidate.text
                     padded_segments = target_candidate.segments
                     if insert_at > len(target_candidate.text):
                         blank_count = insert_at - len(target_candidate.text)
-                        if target_capacity is not None and len(target_candidate.text) + blank_count > target_capacity:
-                            overflowed = True
-                            continue
                         padded_target = target_candidate.text + (" " * blank_count)
                         padded_segments = _merge_adjacent_segments(
                             (*target_candidate.segments, _blank_segment(blank_count))

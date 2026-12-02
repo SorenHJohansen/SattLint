@@ -182,7 +182,9 @@ def _resolve_unit_type_label(
             if isinstance(resolved.node, ModuleTypeInstance):
                 label = resolved.node.moduletype_name
                 return (f"moduletype:{identifier_key(label)}", label)
-            if isinstance(resolved.node, SingleModule | FrameModule):
+            if isinstance(
+                resolved.node, SingleModule | FrameModule
+            ):  # pragma: no branch - resolved paths end on a module node
                 return (f"family:{identifier_key(family)}", f"family {family}")
 
     return fallback
@@ -402,9 +404,6 @@ def _resolve_icf_path(
             resolved = None
 
         if resolved is None:
-            continue
-
-        if i >= len(segments):
             continue
 
         var_name = segments[i]
@@ -922,7 +921,7 @@ def validate_icf_program_entries(  # noqa: PLR0915
             field_segments,
             library=resolved.current_library,
         )
-        if leaf_datatype is None:
+        if leaf_datatype is None:  # pragma: no cover - validation already proved the path resolves
             if unavailable_libraries:
                 skipped_details.append(
                     ICFSkippedEntry(

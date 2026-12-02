@@ -1168,6 +1168,13 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "tests/analyzers/shared/test_shared_coverage.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/analyzers/state_integrity/test_effect_flow_tracker.py": {
     "any": 0,
     "cast": 1,
@@ -1212,6 +1219,20 @@
   },
   "tests/analyzers/state_integrity/test_reset_contamination_resolution.py": {
     "any": 3,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/analyzers/state_integrity/test_reset_icf_coverage.py": {
+    "any": 0,
+    "cast": 4,
+    "object": 3,
+    "pyright": 3,
+    "type_ignore": 0
+  },
+  "tests/analyzers/string_usage/test_string_usage_coverage.py": {
+    "any": 0,
     "cast": 0,
     "object": 0,
     "pyright": 1,
@@ -1289,7 +1310,7 @@
   },
   "tests/analyzers/test_comment_code_attribution.py": {
     "any": 0,
-    "cast": 2,
+    "cast": 3,
     "object": 0,
     "pyright": 1,
     "type_ignore": 0
@@ -1320,6 +1341,13 @@
     "cast": 0,
     "object": 2,
     "pyright": 0,
+    "type_ignore": 0
+  },
+  "tests/analyzers/test_dependency_usage_facts.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 3,
     "type_ignore": 0
   },
   "tests/analyzers/test_icf_analyzer.py": {
@@ -1427,9 +1455,16 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "tests/analyzers/test_root_rules_coverage.py": {
+    "any": 0,
+    "cast": 2,
+    "object": 3,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/analyzers/test_same_cycle.py": {
     "any": 0,
-    "cast": 3,
+    "cast": 8,
     "object": 1,
     "pyright": 1,
     "type_ignore": 0
@@ -1438,6 +1473,13 @@
     "any": 0,
     "cast": 0,
     "object": 2,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/analyzers/test_sfc_guard_logic_coverage.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 18,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1452,6 +1494,20 @@
     "any": 0,
     "cast": 0,
     "object": 1,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/analyzers/test_string_inference_coverage.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 2,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/analyzers/test_string_operations_coverage.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
     "pyright": 1,
     "type_ignore": 0
   },

@@ -265,8 +265,7 @@ def _collect_fork_issues(
 def _format_terminator(terminated_by: SfcTerminator) -> str:
     if terminated_by.targets:
         rendered_targets = ", ".join(repr(target) for target in terminated_by.targets)
-        if rendered_targets:
-            return f"{terminated_by.kind} targeting {rendered_targets}"
+        return f"{terminated_by.kind} targeting {rendered_targets}"
     return terminated_by.kind
 
 
