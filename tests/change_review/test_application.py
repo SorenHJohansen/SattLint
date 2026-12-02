@@ -74,3 +74,39 @@ def test_run_change_review_reports_an_unusable_output_directory(tmp_path: Path) 
 
     with pytest.raises(ChangeReviewOutputError):
         run_change_review(cfg, ["Demo"], output_dir=blocked)
+
+
+def test_run_change_review_reports_an_unresolvable_configured_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = build_cfg(tmp_path)
+
+    def fail(_cfg: ConfigDict) -> Path:
+        raise OSError("configured directory is unusable")
+
+    monkeypatch.setattr(change_review_application, "resolve_review_output_dir", fail)
+
+    with pytest.raises(ChangeReviewOutputError, match="not usable: configured directory is unusable"):
+        run_change_review(cfg, ["Demo"])
+
+
+posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX mode bits are the subject")
+
+
+def _always_default(_path: Path) -> bool:
+    return True
+
+
+@posix_only
+def test_the_default_output_directory_is_left_alone_when_it_is_already_owner_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "default"
+    directory.mkdir()
+    directory.chmod(0o700)
+    monkeypatch.setattr(change_review_application, "is_default_review_output_dir", _always_default)
+
+    prepared = change_review_application._prepare_output_dir(directory)
+
+    assert prepared == directory
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700

@@ -150,6 +150,11 @@ registered five invariant guards that double as type narrowing.
 
 Exit: CLI/application ≥99%; headless payload and routing tests extended.
 
+**Outcome:** 92.40% combined, 94.39% lines, 86.73% branches, 130 files below
+100%. `cli/` and `application/` are both at 100%, including the Windows
+job-object and kernel calls in cancellation (exercised through recording
+fakes). No new exclusions.
+
 ### Wave 3 — Core and resolution (443 points, 4 agents)
 
 | Agent | Files | Miss |
@@ -314,7 +319,7 @@ Pending candidates (not yet approved):
 | Baseline | 90.04 | 92.45 | 83.18 | 4,355 | — | — |
 | 0 | 90.09 | 92.49 | 83.25 | 4,333 | 0 | `879e4c78` |
 | 1 | 91.30 | 93.48 | 85.08 | 3,801 | 5 | `9bc31a79` |
-| 2 | | | | | | |
+| 2 | 92.40 | 94.39 | 86.73 | 3,322 | 0 | pending |
 | 3 | | | | | | |
 | 4 | | | | | | |
 | 5 | | | | | | |

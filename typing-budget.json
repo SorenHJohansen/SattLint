@@ -1632,8 +1632,8 @@
   },
   "tests/app/test_analysis_findings.py": {
     "any": 0,
-    "cast": 0,
-    "object": 2,
+    "cast": 3,
+    "object": 3,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1662,6 +1662,13 @@
     "any": 0,
     "cast": 12,
     "object": 2,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/app/test_analysis_subprocess_coverage.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 9,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1798,6 +1805,27 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/app/test_application_checks_coverage.py": {
+    "any": 2,
+    "cast": 18,
+    "object": 19,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/app/test_application_support_coverage.py": {
+    "any": 0,
+    "cast": 8,
+    "object": 8,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/app/test_cancellation_coverage.py": {
+    "any": 8,
+    "cast": 1,
+    "object": 36,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/app/test_change_review_output_permissions.py": {
     "any": 0,
     "cast": 0,
@@ -1807,8 +1835,8 @@
   },
   "tests/app/test_cli.py": {
     "any": 2,
-    "cast": 12,
-    "object": 10,
+    "cast": 18,
+    "object": 20,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1817,6 +1845,20 @@
     "cast": 27,
     "object": 23,
     "pyright": 0,
+    "type_ignore": 0
+  },
+  "tests/app/test_cli_commands_coverage.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 11,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/app/test_cli_entry_coverage.py": {
+    "any": 0,
+    "cast": 12,
+    "object": 11,
+    "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_cli_headless.py": {

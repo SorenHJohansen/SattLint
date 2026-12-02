@@ -1,7 +1,9 @@
 import json
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from sattline_parser.models.ast_model import ScalarDatatype, Variable
@@ -11,9 +13,14 @@ from sattlint.analyzers.shared._validators import StringMappingValidator
 from sattlint.application.checks import ChecksAnalyzerResult, ChecksRunResult, ChecksTargetResult
 from sattlint.application.findings import (
     AnalysisFinding,
+    FindingDataValue,
+    FindingSourceIndex,
     build_source_index,
     extract_report_findings,
+    finding_data_key,
+    finding_kind_for_label,
     finding_severity,
+    format_source_location,
     kind_human_label,
     locate_findings,
 )
@@ -29,6 +36,7 @@ from sattlint.models._variable_issues import IssueKind, variable_issue_metadata
 from sattlint.models.finding_span import FindingSpan
 from sattlint.parser_api import SourceSpan
 from sattlint.reporting.variables_report import (
+    FieldNeverReadIssue,
     ImplicitLatchIssue,
     MagicNumberIssue,
     ProcedureStatusIssue,
@@ -1320,3 +1328,176 @@ def test_from_dict_recovers_a_corrupt_string_module_path_as_one_segment() -> Non
     )
 
     assert finding.module_path == ("Root.Mod",)
+
+
+def test_from_dict_drops_a_module_path_that_is_neither_text_nor_a_sequence() -> None:
+    finding = AnalysisFinding.from_dict({"kind": "unused", "message": "declared but never read", "module_path": 42})
+
+    assert finding.module_path == ()
+
+
+def test_finding_data_key_serializes_the_payload_in_a_stable_key_order() -> None:
+    finding = AnalysisFinding(
+        kind="unused",
+        message="declared but never read",
+        data={"symbol": "Value", "site": "SQ:Main"},
+    )
+
+    assert finding_data_key(finding) == '{"site":"SQ:Main","symbol":"Value"}'
+
+
+def test_finding_data_key_names_the_type_of_an_unserializable_value() -> None:
+    finding = AnalysisFinding(
+        kind="unused",
+        message="declared but never read",
+        data=cast(Mapping[str, FindingDataValue], {"opaque": object()}),
+    )
+
+    assert finding_data_key(finding) == '{"opaque":"<object>"}'
+
+
+def test_finding_data_key_falls_back_to_repr_for_a_self_referencing_payload() -> None:
+    payload: dict[str, object] = {}
+    payload["self"] = payload
+    finding = AnalysisFinding(
+        kind="unused",
+        message="declared but never read",
+        data=cast(Mapping[str, FindingDataValue], payload),
+    )
+
+    assert finding_data_key(finding) == repr(payload)
+
+
+def test_finding_data_key_falls_back_to_repr_for_mixed_key_types() -> None:
+    payload = cast(Mapping[str, FindingDataValue], {1: "one", "a": "letter"})
+    finding = AnalysisFinding(kind="unused", message="declared but never read", data=payload)
+
+    assert finding_data_key(finding) == repr(payload)
+
+
+@pytest.mark.parametrize(
+    ("file", "line", "column", "end_line", "expected"),
+    [
+        ("programs/Demo.s", None, None, None, "programs/Demo.s"),
+        ("programs/Demo.s", 9, None, None, "programs/Demo.s:9"),
+        ("programs/Demo.s", 4, 2, 6, "programs/Demo.s:4-6:2"),
+        (None, 4, None, 6, "line 4-6"),
+        (None, 4, 2, 6, "line 4-6, column 2"),
+        (None, None, None, None, None),
+    ],
+)
+def test_format_source_location_spans_a_line_range(
+    file: str | None,
+    line: int | None,
+    column: int | None,
+    end_line: int | None,
+    expected: str | None,
+) -> None:
+    assert format_source_location(file=file, line=line, column=column, end_line=end_line) == expected
+
+
+def test_a_source_index_starts_with_no_file_attribution() -> None:
+    index = FindingSourceIndex()
+
+    assert index.unit_file is None
+    assert index.files_by_name == {}
+    assert index.resolved_name("Demo.s") is None
+
+
+def test_build_source_index_collapses_the_same_path_without_marking_it_ambiguous() -> None:
+    index = build_source_index(
+        unit_file=None,
+        source_files=(Path("programs/Demo.s"), Path("programs/Demo.s")),
+    )
+
+    assert index.files_by_name == {"DEMO.S": "programs/Demo.s"}
+    assert index.resolved_name("Demo.s") == "programs/Demo.s"
+
+
+class _OpaqueValue:
+    def __str__(self) -> str:
+        return "opaque-value"
+
+
+def test_extract_report_findings_stringifies_an_unsupported_payload_value() -> None:
+    report = SimpleNamespace(
+        issues=[
+            Issue(
+                kind="unused",
+                message="declared but never read",
+                module_path=["Root"],
+                data={"opaque": _OpaqueValue()},
+            )
+        ]
+    )
+
+    findings = extract_report_findings(report, default_name="Root")
+
+    assert findings[0].data == {"opaque": "opaque-value"}
+
+
+def test_a_field_finding_names_both_its_field_and_its_variable() -> None:
+    report = SimpleNamespace(
+        issues=[
+            FieldNeverReadIssue(
+                module_path=["Root"],
+                variable=Variable(name="Payload", datatype=ScalarDatatype.INTEGER),
+                field_path="Field",
+            )
+        ]
+    )
+
+    findings = extract_report_findings(report, default_name="Root")
+
+    assert findings[0].data["field_path"] == "Field"
+    assert findings[0].data["variable_name"] == "Payload"
+
+
+def test_a_variable_issue_without_a_usable_name_adds_no_context() -> None:
+    report = SimpleNamespace(
+        issues=[
+            UnusedIssue(
+                module_path=["Root"],
+                variable=Variable(name="   ", datatype=ScalarDatatype.INTEGER),
+            )
+        ]
+    )
+
+    findings = extract_report_findings(report, default_name="Root")
+
+    assert "context" not in findings[0].data
+
+
+def test_an_issue_payload_keeps_an_existing_relation() -> None:
+    report = SimpleNamespace(
+        issues=[
+            Issue(
+                kind="unused",
+                message="declared but never read",
+                module_path=["Root"],
+                data={"relation": "Target => Source"},
+            )
+        ]
+    )
+
+    findings = extract_report_findings(report, default_name="Root")
+
+    assert findings[0].data == {"relation": "Target => Source"}
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("   ", None),
+        ("UNUSED", "unused"),
+        ("Unused variable", "unused"),
+        ("not-a-documented-kind", None),
+    ],
+)
+def test_finding_kind_for_label_resolves_keys_and_documented_labels(label: str, expected: str | None) -> None:
+    assert finding_kind_for_label(label) == expected
+
+
+@pytest.mark.parametrize("kind", [".", "__"])
+def test_kind_human_label_returns_the_kind_when_it_has_no_words(kind: str) -> None:
+    assert kind_human_label(kind) == kind
