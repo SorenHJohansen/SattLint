@@ -64,6 +64,7 @@ Markers are strict: an unregistered marker is a configuration error.
 | `tests/project/` | Project I/O, parser adapter, graph invariants, migration, string capacities, failure state. |
 | `tests/reporting/` | Report rendering and labels. |
 | `tests/runs/` | Run store behavior. |
+| `tests/validation/` | Shared validation spans, notices, and error policy. |
 | `tests/helpers/` | Shared test support. Not a test suite itself. |
 | `tests/fixtures/` | SattLine samples, projects, corpus inputs, analyzer guardrail fixtures, parser surface fixtures. |
 
@@ -131,10 +132,11 @@ between test modules.
 
 ## Coverage
 
-CI enforces an aggregate coverage floor of 80 percent on the Linux gate. The
-broader project target is 100 percent focused coverage for the touched slice.
-Coverage is necessary but not sufficient: a test that executes a line without
-asserting behavior does not prove the contract.
+CI enforces an aggregate line-and-branch coverage floor of 90 percent on the
+Linux gate, and the floor ratchets up as coverage work lands. The broader
+project target is 100 percent focused coverage for the touched slice. Coverage
+is necessary but not sufficient: a test that executes a line without asserting
+behavior does not prove the contract.
 
 ## Fuzzing
 

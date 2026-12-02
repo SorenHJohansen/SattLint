@@ -1,0 +1,331 @@
+# Coverage Plan — Line and Branch to ~100%
+
+Active working record. `AGENTS.md` stays the only root AI authority; this file
+is a delivery plan and progress ledger, not a competing workflow doc.
+
+## 1. Goal and definition of done
+
+Baseline (full suite, `--cov-branch`, 2026-12-02):
+
+| Metric | Value |
+| --- | --- |
+| Statements | 32,385 |
+| Line coverage | 92.45% (2,446 missing) |
+| Branches | 11,348 |
+| Branch coverage | 83.18% (1,909 missing, 1,325 partial) |
+| Combined (CI `--cov-fail-under` metric) | **90.04%** |
+| Files below 100% | 176 |
+| Existing excluded lines | 1,120 |
+
+Definition of done:
+
+1. Combined line+branch coverage **≥ 99.5%**, line **≥ 99.5%**, branch **≥ 99%**.
+2. Every remaining miss is either:
+   - covered by a behavior test, or
+   - in the exclusion register in section 7 with a reason, or
+   - deleted as dead code.
+3. CI measures branches (`--cov-branch`) and the aggregate floor is ratcheted
+   to the achieved number so coverage cannot regress.
+4. No test added solely to execute a line: each test asserts an observed
+   result, finding, artifact, or documented exception contract.
+5. Full verification passes: Ruff, format check, Pyright, full pytest.
+
+"Reasonably possible" means targeting 100% while accepting a small, explicit
+exclusion register for platform-only and import-boundary code. Unreachable
+code is deleted rather than excluded.
+
+## 2. Method
+
+### Wave loop
+
+Waves run sequentially. Agents inside a wave run in parallel, each owning a
+disjoint set of source files and test modules. At most four agents run at once
+(tests are CPU-bound).
+
+Each wave:
+
+1. Parent publishes the wave brief and the exact baseline miss list per file.
+2. Agents write tests, run their focused slice, and report before/after.
+3. Parent resolves conflicts, runs the wave gate, and commits.
+4. Coverage floor in CI is raised to the new achieved value.
+5. One `sattlint-reviewer` pass over the wave diff (not a loop).
+
+### Ownership rules
+
+- Agents edit only their assigned source/test files.
+- Parent-only files: `pyproject.toml`, `.github/workflows/ci.yml`,
+  `typing-budget.json`, `tests/conftest.py`, `tests/helpers/*`,
+  `COVERAGE_PLAN.md`.
+- Prefer extending the nearest existing owner test module. If that module is
+  shared with another agent in the same wave, create
+  `tests/<owner>/test_<source>_coverage.py` instead and name it in the report.
+- No production behavior changes. If a branch needs a seam, stop and report;
+  the parent decides between a test-only monkeypatch and a small approved edit.
+- No `# pragma: no cover` without parent approval; no `--cov-omit` additions.
+
+### Fast loop (per agent)
+
+```bash
+.venv/bin/python -m pytest tests/<owner> -q --tb=short -p no:cacheprovider \
+  --cov=sattlint.<package> --cov-branch \
+  --cov-report=json:/tmp/opencode/cov/<agent>.json
+
+.venv/bin/python scripts/coverage_ledger.py /tmp/opencode/cov/<agent>.json \
+  --file src/sattlint/<assigned>.py
+```
+
+### Authoritative gate (parent, per wave)
+
+```bash
+.venv/bin/python -m pytest -q --tb=short -p no:cacheprovider \
+  --cov=sattlint --cov-branch \
+  --cov-report=json:/tmp/opencode/cov/wave-<n>.json \
+  --cov-report=term-missing:skip-covered
+```
+
+Compare per-file missing counts against the previous wave. No file may
+regress; aggregate must increase. Slice runs are for iteration only and never
+count as the wave result.
+
+## 3. Quality bar for new tests
+
+- Assert the divergent behavior on both sides of a branch, not just that two
+  calls return something.
+- Prefer `@pytest.mark.parametrize` over near-duplicate bodies.
+- Use the existing fixtures and helpers before adding scaffolding.
+- Exception paths assert the exception type and message/fields.
+- Side effects (files, caches, threads, environment) are torn down and claimed
+  in the test or helper.
+- A test that only reaches a line without checking the contract is rejected in
+  the wave review.
+
+## 4. Waves
+
+Miss points are line misses + branch misses from the baseline. Each agent's
+brief carries the exact line/branch list.
+
+### Wave 0 — Harness and triage (parent + 1 pilot agent) — DONE
+
+- Added `scripts/coverage_ledger.py` and `tests/test_coverage_ledger.py`:
+  per-file missed lines, exact branch pairs, package/file filters, `--details`.
+- CI coverage step now runs `--cov-branch` with `--cov-fail-under=90`.
+- Triaged all 176 files (section 9).
+- Deleted the unused `casefold_equal` helper instead of covering it.
+- Pilot: `validation/shared.py` went from 21 miss points to 0 through a
+  general subagent using the brief in section 5; the test module is
+  `tests/validation/test_shared.py` (13 behavior tests, Ruff/Pyright clean).
+  `utils/casefolding.py` is at 100% after the dead helper was removed.
+
+Exit: met. Authoritative Wave 0 gate recorded in section 8.
+
+
+### Wave 1 — Leaves and shared utilities (556 points, 6 agents)
+
+| Agent | Files | Miss |
+| --- | --- | --- |
+| W1-A | `utils/` (casefolding, comment scanning, text processing), `validation/shared.py`, `models/` | 72 |
+| W1-B | `config/` (io, validation, string capacities, defaults, review paths) | 56 |
+| W1-C | `cache/` (`__init__`, classes, decoding, manager) | 101 |
+| W1-D | `reporting/` (variables, target, icf, comment-code) | 73 |
+| W1-E | `graphics/` (module geometry, picture display paths/runtime/helpers, validation) | 113 |
+| W1-F | `runs/` (io, baseline, types, finding identity/keys) | 141 |
+
+Exit: these packages ≥99% combined; floor raised to ~91.
+
+### Wave 2 — CLI, entrypoints, application (475 points, 5 agents)
+
+| Agent | Files | Miss |
+| --- | --- | --- |
+| W2-A | `cli/commands.py` | 121 |
+| W2-B | `cli/` rest: startup, entry, `_findings`, `_project`, `menu`, `_output`, `_sarif` | 116 |
+| W2-C | `application/cancellation.py` (subprocess/signals; platform exclusions candidate) | 110 |
+| W2-D | `application/subprocess_analysis.py`, `checks_execution.py`, `checks.py` | 90 |
+| W2-E | `application/` rest: findings, checks_records, checks_results, analyze, change_review, output | 38 |
+
+Exit: CLI/application ≥99%; headless payload and routing tests extended.
+
+### Wave 3 — Core and resolution (443 points, 4 agents)
+
+| Agent | Files | Miss |
+| --- | --- | --- |
+| W3-A | `core/_semantic_helpers.py` | 104 |
+| W3-B | `core/_semantic_snapshot.py`, `_semantic_index*.py` | 126 |
+| W3-C | `core/` rest: profiling, syntax, memory, terminal, call signatures, timings, progress, origin, ast tools, interaction | 103 |
+| W3-D | `resolution/` (context builder, moduletype resolution, scope, common, aliases, index) | 110 |
+
+Exit: semantic layer ≥99%; no behavior changes to snapshot or resolution.
+
+### Wave 4 — Analyzers: variables and dataflow (725 points, 6 agents)
+
+| Agent | Files | Miss |
+| --- | --- | --- |
+| W4-A | `variables/` traversal: support, objects, walk, traversal | ~161 |
+| W4-B | `variables/` picture-display, contracts, access, mapping refs | ~171 |
+| W4-C | `variables/` effect flow, submodules, issue collection, execution | ~165 |
+| W4-D | `variables/` remainder: status, secure candidates, unsafe defaults, read-before-write, shadowing, facade, datatype index, package init | ~42 |
+| W4-E | `dataflow/` conditions, non-state sites, scope support, issue reporting | ~93 |
+| W4-F | `dataflow/` state, traversal, condition facts/expr, package init, common | ~93 |
+
+Exit: variables/dataflow ≥99%; cross-unit and case-folding cases included.
+
+### Wave 5 — Analyzers: sfc, strings, reset, shared, root rules (656 points, 5 agents)
+
+| Agent | Files | Miss |
+| --- | --- | --- |
+| W5-A | `analyzers/string_inference.py` | 123 |
+| W5-B | `_string_operations.py`, `string_usage/`, `string_contexts.py` | 89 |
+| W5-C | `sfc/_sfc_guard_logic.py`, `sfc/_sfc_fork_checks.py`, `sfc/__init__.py` | 163 |
+| W5-D | Root rules: `same_cycle`, `alarm_integrity`, alarm path traversal, moduletype usage, comment code, cyclomatic, registry, library contracts, framework | 212 |
+| W5-E | `reset_contamination/`, `icf/`, `shared/` | 134 |
+
+Exit: analyzer packages ≥99%; registry invariants unchanged.
+
+### Wave 6 — Change review and project (534 points, 5 agents)
+
+| Agent | Files | Miss |
+| --- | --- | --- |
+| W6-A | `change_review/semantic_diff.py`, `review.py` | 152 |
+| W6-B | `change_review/serialization/`, `_code_model.py`, `source.py` | 171 |
+| W6-C | `change_review/` rest: ast normalize, impact, artifacts, loader, package init | 58 |
+| W6-D | `project/loading.py`, `loader_config.py`, `cache.py` | 101 |
+| W6-E | `project/` rest: io, parser adapter, loading support, support, targets, root order, models | 52 |
+
+Exit: change review + project ≥99%; no on-disk format changes.
+
+### Wave 7 — Textual UI (965 points, 7 agents in two sub-waves)
+
+7a (706 points):
+
+| Agent | Files | Miss |
+| --- | --- | --- |
+| W7-A | `ui/_app_textual_widgets.py` | 277 |
+| W7-B | `ui/_app_textual_actions.py` | 225 |
+| W7-C | `ui/_app_textual_analyze.py` | 115 |
+| W7-D | `ui/_app_textual_results.py` | 89 |
+
+7b (259 points):
+
+| Agent | Files | Miss |
+| --- | --- | --- |
+| W7-E | `ui/` setup: `_app_textual_setup_targets.py`, setup, setup actions, setup display | 126 |
+| W7-F | `ui/_app_textual_settings.py`, `_app_textual_app.py` | 61 |
+| W7-G | `ui/_app_textual_shared.py`, `_app_textual_progress.py` | 72 |
+
+Use `App.run_test()` and `tests/helpers/app_textual_support.py`. Drive keys,
+messages, and workers; assert rendered/screen state, not just that handlers run.
+
+Exit: UI ≥98% (async/message handlers may leave a few), no flaky tests.
+
+### Wave 8 — Residual closure and ratchet (2-3 agents)
+
+- Re-run the authoritative gate and list every remaining miss.
+- Fix stragglers; delete dead code found during the sweep.
+- Audit all `# pragma: no cover` (old and new): remove stale exclusions, add
+  reasons to the exclusion register.
+- Set the final CI floor to achieved combined minus 0.25, rounded down.
+- Update `docs/testing.md` coverage section and this plan's progress ledger.
+- Final `/verify`, reviewer pass, commit.
+
+## 5. Subagent brief template
+
+```text
+You are working in /home/sqhj/projects/SattLint on branch coverage/100.
+
+Read AGENTS.md and the matching .github/instructions/*.md first.
+
+Assigned files: <source files>. Owner tests: <test modules>.
+Baseline misses: <line list and branch pairs per file>.
+
+Goal: add behavior tests that cover every missed line/branch in the assigned
+files. Extend the owner test module; if it is shared this wave, create
+tests/<owner>/test_<source>_coverage.py.
+
+Rules:
+- Assert behavior, not execution. Branch tests assert the divergent result.
+- Reuse fixtures/helpers; do not edit tests/helpers, conftest.py, pyproject.toml,
+  ci.yml, or typing-budget.json.
+- Do not add # pragma: no cover. Report genuinely unreachable or platform-only
+  code instead of hiding it.
+- Do not change production behavior. Report required seams before editing.
+
+Loop:
+  .venv/bin/python -m pytest <owner tests> -q --tb=short -p no:cacheprovider \
+    --cov=sattlint.<pkg> --cov-branch \
+    --cov-report=json:/tmp/opencode/cov/<agent>.json
+  .venv/bin/python scripts/coverage_ledger.py /tmp/opencode/cov/<agent>.json \
+    --file <each assigned file>
+
+Finish with Ruff and Pyright on touched test files.
+
+Report: files changed, tests added, before/after line+branch counts for each
+assigned file, focused pytest/ruff/pyright results, and any residual miss with
+its reason.
+```
+
+## 6. Risks and mitigations
+
+| Risk | Mitigation |
+| --- | --- |
+| Tests that execute lines without asserting behavior | Wave review checks assertions; reject coverage-only tests |
+| Parallel agents editing one test module | Explicit owner-test assignment; new `_coverage.py` module when shared |
+| Platform-only branches (Windows ctypes, signals) | Test the reachable side; exclude only the foreign-platform block with a reason |
+| UI flakiness and timeouts | `App.run_test()`, `wait_for_idle`, no sleeps; UI last; one owner per module |
+| Subprocess/signal tests hang | Bounded timeouts, PTY helper, `integration` marked by path |
+| Coverage gaming via `no cover` or omit | Parent-only approval, exclusion register, review pass |
+| Production refactors for testability | Report first; approve small seams; no behavior change |
+| Slice coverage misleads | Wave gate always uses full-suite coverage JSON |
+| CI floor churn | Raise floor once per wave to achieved minus 0.25 |
+
+## 7. Exclusion register
+
+Approved only for foreign-platform code, optional-dependency import fallbacks,
+`TYPE_CHECKING` blocks, interpreter entry guards, and typed protocol stubs.
+Every entry needs file, line/block, reason, and wave.
+
+| File | Location | Reason | Wave |
+| --- | --- | --- | --- |
+| (none yet) | | | |
+
+Pending candidates (not yet approved):
+
+- `application/cancellation.py` — Windows job-object and kernel calls that
+  cannot execute on Linux. The POSIX/`prctl` branches are testable with
+  monkeypatched `os.name`/`sys.platform` and fakes and should be tested first.
+- `core/terminal.py` — Windows console default; test the wrapper directly.
+- `__main__.py` — interpreter entry guard; prefer a subprocess test.
+- No blanket file exclusions are planned.
+
+
+## 8. Progress ledger
+
+| Wave | Combined % | Line % | Branch % | Miss remaining | Exclusions added | Commit |
+| --- | --- | --- | --- | --- | --- | --- |
+| Baseline | 90.04 | 92.45 | 83.18 | 4,355 | — | — |
+| 0 | 90.09 | 92.49 | 83.25 | 4,333 | 0 | pending |
+| 1 | | | | | | |
+| 2 | | | | | | |
+| 3 | | | | | | |
+| 4 | | | | | | |
+| 5 | | | | | | |
+| 6 | | | | | | |
+| 7 | | | | | | |
+| 8 | | | | | | |
+
+## 9. Triage table (filled in Wave 0)
+
+| Class | Meaning | Files |
+| --- | --- | --- |
+| A | Straight behavior tests; no fixture or production change expected | 114 |
+| B | Needs an existing fixture, subprocess/temp-dir harness, async pilot, or approved seam | 61 |
+| C | Contains a foreign-platform block that may become an approved exclusion | 1 |
+
+Class C: `application/cancellation.py`. Its missing lines are split between the
+POSIX path (testable) and the Windows job-object path (foreign platform). Only
+the Windows block is an exclusion candidate; the rest is normal coverage work.
+
+Classification is a planning hint, not a gate. Agents still receive the exact
+miss list, and any file that turns out harder than its class moves to the next
+wave rather than being hacked.
+
+Deleted instead of covered: `utils/casefolding.casefold_equal` (no caller in
+`src/`, tests, or docs).

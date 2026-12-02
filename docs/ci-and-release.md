@@ -27,7 +27,8 @@ desktop platforms are Linux and Windows.
 8. Run the release state check; for a tag, verify the tag matches the package
    version.
 9. Run the pre-commit hygiene hooks, skipping the hooks already run directly.
-10. Run the full pytest suite with coverage and an 80 percent floor.
+10. Run the full pytest suite with line-and-branch coverage and a 90 percent
+    floor.
 11. Build a wheel, install it into a clean virtual environment, and smoke the
     package version, the UI import, and the CLI entry point. The packaging
     matrix below proves the wheel and the sdist on both supported interpreters;

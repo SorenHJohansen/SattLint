@@ -19,10 +19,6 @@ def casefold_key(value: str) -> str:
     return value.casefold()
 
 
-def casefold_equal(left: str, right: str) -> bool:
-    return casefold_key(left) == casefold_key(right)
-
-
 def identifier_key(value: str) -> str:
     """The language identity key for any SattLine identifier name.
 
