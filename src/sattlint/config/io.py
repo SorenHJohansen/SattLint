@@ -82,7 +82,7 @@ def _validation_failure_message(errors: tuple[ConfigValidationError, ...]) -> st
 
 
 def _config_warning(error: ConfigValidationError) -> str:
-    return f"⚠ Config warning [{error.key_path}]: {error.message}"
+    return f"Config warning [{error.key_path}]: {error.message}"
 
 
 def get_config_path() -> Path:
@@ -175,7 +175,7 @@ def get_projects_dir() -> Path:
 def load_config(path: Path, *, emit_fn: Callable[[str], None] | None = None) -> tuple[ConfigDict, bool]:
     emit = emit_output if emit_fn is None else emit_fn
     if not path.exists():
-        emit(f"⚠ No config found, creating default: {path}")
+        emit(f"No config found, creating default: {path}")
         # Merging an empty override over the defaults yields exactly the
         # defaults as the typed configuration this build writes and returns.
         cfg = _merged_effective_config({})
@@ -196,7 +196,7 @@ def load_config(path: Path, *, emit_fn: Callable[[str], None] | None = None) -> 
 
     # Report unknown keys before stripping them, otherwise a typo vanishes silently.
     for warning in load_time_config_warnings(raw):
-        emit(f"⚠ Config warning [{warning.key_path}]: {warning.message}")
+        emit(f"Config warning [{warning.key_path}]: {warning.message}")
 
     strip_unknown_keys(raw)
 

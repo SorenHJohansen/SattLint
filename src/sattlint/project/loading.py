@@ -1163,11 +1163,11 @@ def ensure_ast_cache(
                     continue
 
                 if has_manifest:
-                    emit_output_fn("⚠ AST cache stale; rebuilding (this may take a while)...")
+                    emit_output_fn("AST cache stale; rebuilding (this may take a while)...")
                 else:
-                    emit_output_fn("⚠ AST cache missing file manifest; rebuilding (this may take a while)...")
+                    emit_output_fn("AST cache missing file manifest; rebuilding (this may take a while)...")
             else:
-                emit_output_fn("⚠ AST cache missing; building (this may take a while)...")
+                emit_output_fn("AST cache missing; building (this may take a while)...")
 
             try:
                 load_project_fn(

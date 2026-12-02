@@ -513,7 +513,7 @@ def test_json_converts_nested_payload_values_and_drops_non_repr_fields() -> None
 
     assert official == {
         "colour": "red",
-        "path": "/tmp/demo.x",
+        "path": str(Path("/tmp/demo.x")),
         "items": ["red", 3, ["tail"]],
         "mapping": {"key": "red", "1": {"count": 2}},
         "nested": {"count": 5},

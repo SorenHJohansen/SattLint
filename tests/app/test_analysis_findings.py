@@ -1410,8 +1410,8 @@ def test_build_source_index_collapses_the_same_path_without_marking_it_ambiguous
         source_files=(Path("programs/Demo.s"), Path("programs/Demo.s")),
     )
 
-    assert index.files_by_name == {"DEMO.S": "programs/Demo.s"}
-    assert index.resolved_name("Demo.s") == "programs/Demo.s"
+    assert index.files_by_name == {"DEMO.S": str(Path("programs/Demo.s"))}
+    assert index.resolved_name("Demo.s") == str(Path("programs/Demo.s"))
 
 
 class _OpaqueValue:

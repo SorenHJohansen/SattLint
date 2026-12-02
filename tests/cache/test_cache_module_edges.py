@@ -414,6 +414,7 @@ def test_the_windows_cache_location_uses_appdata_or_the_home_default(
     # decides both path flavours and the test runner's file handling.
     monkeypatch.setattr(cache_module, "os", SimpleNamespace(name="nt"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     if use_appdata:
         monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
     else:
@@ -451,11 +452,11 @@ def test_a_path_that_cannot_be_expanded_stays_as_typed(monkeypatch: pytest.Monke
 
 
 def test_a_path_value_is_canonicalized_to_text() -> None:
-    assert cache_module._canonical_cache_value(Path("/tmp/example")) == "/tmp/example"
+    assert cache_module._canonical_cache_value(Path("/tmp/example")) == str(Path("/tmp/example"))
 
 
 def test_a_mapping_value_canonicalizes_its_keys_and_values() -> None:
-    assert cache_module._canonical_cache_value({"1": Path("/tmp/example")}) == {"1": "/tmp/example"}
+    assert cache_module._canonical_cache_value({"1": Path("/tmp/example")}) == {"1": str(Path("/tmp/example"))}
 
 
 def test_a_mapping_with_a_non_string_key_falls_back_to_its_repr() -> None:
@@ -465,7 +466,7 @@ def test_a_mapping_with_a_non_string_key_falls_back_to_its_repr() -> None:
 
 
 def test_an_ordered_collection_keeps_its_order() -> None:
-    assert cache_module._canonical_cache_value([Path("/b"), Path("/a")]) == ["/b", "/a"]
+    assert cache_module._canonical_cache_value([Path("/b"), Path("/a")]) == [str(Path("/b")), str(Path("/a"))]
 
 
 def test_an_unordered_collection_is_sorted_for_a_stable_key() -> None:

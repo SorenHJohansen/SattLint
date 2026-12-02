@@ -20,7 +20,7 @@ def _normalized(binding: GraphicsBinding, tmp_path: Path) -> GraphicsBinding:
 
 def test_graphics_file_var_binding_becomes_a_reference_with_the_parsed_span(tmp_path: Path) -> None:
     graphics_path = tmp_path / "Root.g"
-    graphics_path.write_text(_GRAPHICS_FILE_TEXT, encoding="utf-8")
+    graphics_path.write_text(_GRAPHICS_FILE_TEXT, encoding="utf-8", newline="\n")
 
     result = validate_graphics_file(graphics_path)
     (binding,) = result.bindings

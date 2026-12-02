@@ -288,6 +288,8 @@ def test_windows_spawn_options_use_a_new_process_group(monkeypatch: pytest.Monke
 
 
 def test_posix_spawn_options_add_the_parent_death_hook(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "name", "posix")
+
     def hook() -> None:
         return None
 
@@ -359,6 +361,8 @@ def test_posix_child_is_not_touched_by_the_windows_binding(monkeypatch: pytest.M
 
 
 def test_prctl_is_resolved_once_and_reused(monkeypatch: pytest.MonkeyPatch, prctl_state: None) -> None:
+    monkeypatch.setattr(os, "name", "posix")
+    monkeypatch.setattr(sys, "platform", "linux")
     prctl = _FakeKernelCall(lambda *_args: 0)
     loads: list[tuple[tuple[object, ...], dict[str, object]]] = []
 
@@ -415,6 +419,8 @@ def test_prctl_failures_are_cached_as_unavailable(
     prctl_state: None,
     loader: Callable[..., object],
 ) -> None:
+    monkeypatch.setattr(os, "name", "posix")
+    monkeypatch.setattr(sys, "platform", "linux")
     loads: list[tuple[object, ...]] = []
 
     def load(*args: object, **kwargs: object) -> object:
@@ -495,6 +501,9 @@ def test_parent_death_signal_returns_when_the_kernel_call_fails(
     monkeypatch: pytest.MonkeyPatch,
     error: Exception,
 ) -> None:
+    if os.name == "nt":
+        pytest.skip("the parent-death signal is POSIX-only")
+
     def failing(*_args: object) -> None:
         raise error
 
@@ -623,7 +632,7 @@ def test_windows_tree_termination_delegates_with_the_force_flag(
         "_terminate_windows_tree",
         lambda process, *, force: delegated.append((process, force)),
     )
-    monkeypatch.setattr(os, "killpg", _fail)
+    monkeypatch.setattr(os, "killpg", _fail, raising=False)
     process = _FakeProcess(11)
 
     terminate_process_tree(_as_process(process), force=force)
@@ -661,6 +670,8 @@ def test_posix_termination_falls_back_to_the_child_when_the_group_is_gone(
     force: bool,
     expected: signal.Signals,
 ) -> None:
+    if os.name == "nt":
+        pytest.skip("the process-group branch is POSIX-only")
     monkeypatch.setattr(os, "name", "posix")
 
     def no_group(_pid: int, _sig: int) -> None:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import builtins
 import sys
 from contextlib import contextmanager
 from typing import TextIO
@@ -17,8 +16,23 @@ def print_output(
     file: TextIO | None = None,
     flush: bool = False,
 ) -> None:
-    """Generic output wrapper for app-facing text while preserving print() semantics."""
-    builtins.print(*objects, sep=sep, end=end, file=file, flush=flush)
+    """Generic output wrapper for app-facing text while preserving print() semantics.
+
+    A console whose encoding cannot represent a character, such as a Windows
+    cp1252 stream receiving a status glyph, gets a replacement character
+    instead of a ``UnicodeEncodeError`` that aborts the command.
+    """
+    stream = sys.stdout if file is None else file
+    text = sep.join(str(item) for item in objects) + end
+    encoding = getattr(stream, "encoding", None)
+    if encoding:
+        try:
+            text.encode(encoding)
+        except (UnicodeEncodeError, LookupError):
+            text = text.encode(encoding, errors="replace").decode(encoding, errors="replace")
+    stream.write(text)
+    if flush:
+        stream.flush()
 
 
 class _LiveStatusLine:

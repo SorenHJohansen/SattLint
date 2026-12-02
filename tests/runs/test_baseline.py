@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -525,6 +526,7 @@ def test_an_entry_that_is_not_an_object_is_rejected(tmp_path: Path) -> None:
         load_baseline(path)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX mode bits are the subject")
 def test_a_baseline_that_cannot_be_read_is_rejected(tmp_path: Path) -> None:
     path = tmp_path / "baseline.json"
     path.write_text("{}", encoding="utf-8")
@@ -553,6 +555,7 @@ def test_a_document_without_generator_text_is_rejected(tmp_path: Path) -> None:
         load_baseline(path)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX mode bits are the subject")
 def test_a_baseline_that_cannot_be_written_reports_a_write_error(tmp_path: Path) -> None:
     directory = tmp_path / "locked"
     directory.mkdir()
