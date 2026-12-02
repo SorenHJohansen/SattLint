@@ -1,0 +1,2 @@
+AnalogInput
+ScaleLinear

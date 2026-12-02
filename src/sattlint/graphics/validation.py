@@ -4,14 +4,14 @@ The parser owns companion scanning: bindings, composite records, picture
 display records, and the structural messages those scans produce. This module
 turns the parser's ``GraphicsModel`` into the record shapes the analyzers
 consume and adds the checks that need the local workspace: literal
-PictureDisplay asset verification and the not-implemented asset warnings.
+PictureDisplay asset verification.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Literal, TypedDict, TypeIs
 
 from sattlint.parser_api import (
     GraphicsBinding,
@@ -33,7 +33,8 @@ __all__ = [
     "PictureDisplayPathRow",
     "PictureDisplayRecord",
     "is_unimplemented_picture_display_asset_path",
-    "unimplemented_picture_display_asset_message",
+    "picture_display_asset_candidate_paths",
+    "picture_display_asset_probe_paths",
     "validate_graphics_file",
     "validate_graphics_model",
     "validate_graphics_text",
@@ -88,26 +89,48 @@ class GraphicsCompositeRecord:
     family_code: str
 
 
-def _candidate_asset_paths(file_path: Path, asset_name: str) -> tuple[Path, ...]:
-    normalized_name = asset_name.replace("\\", "/")
-    basename = Path(normalized_name).name
-    candidates: list[Path] = []
+def picture_display_asset_candidate_paths(file_path: Path, asset_name: str) -> tuple[Path, ...]:
+    """The asset locations to probe for a PictureDisplay literal path.
+
+    An asset belongs to the program that references it, so the search covers
+    the program directory (the folder holding ``file_path``) and that folder's
+    ``scr`` subfolder only. A path that would leave those folders, meaning an
+    absolute path, one containing a ``..`` segment, or one whose real location
+    is outside after following links, has no candidate at all.
+    """
+    normalized_name = asset_name.strip().replace("\\", "/")
+    if not normalized_name:
+        return ()
+    asset_path = Path(normalized_name)
+    basename = asset_path.name
+    if not basename or asset_path.is_absolute() or ".." in asset_path.parts:
+        return ()
+    program_dir = file_path.parent
+    program_root = _real_path(program_dir)
+    candidates = (
+        program_dir / normalized_name,
+        program_dir / basename,
+        program_dir / "scr" / normalized_name,
+        program_dir / "scr" / basename,
+    )
+    unique: list[Path] = []
     seen: set[str] = set()
+    for candidate in candidates:
+        key = candidate.as_posix().casefold()
+        if key in seen:
+            continue
+        if not _real_path(candidate).is_relative_to(program_root):
+            continue
+        seen.add(key)
+        unique.append(candidate)
+    return tuple(unique)
 
-    for parent in (file_path.parent, *file_path.parents):
-        for candidate in (
-            parent / normalized_name,
-            parent / basename,
-            parent / "scr" / normalized_name,
-            parent / "scr" / basename,
-        ):
-            key = candidate.as_posix().casefold()
-            if key in seen:
-                continue
-            seen.add(key)
-            candidates.append(candidate)
 
-    return tuple(candidates)
+def _real_path(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except OSError:
+        return path.absolute()
 
 
 def is_unimplemented_picture_display_asset_path(path_text: str) -> bool:
@@ -120,8 +143,22 @@ def is_unimplemented_picture_display_asset_path(path_text: str) -> bool:
     return lowered.endswith(".wmf") or lowered.endswith(".emf")
 
 
-def unimplemented_picture_display_asset_message() -> str:
-    return ".emf and .wmf resolution is not implemented"
+def picture_display_asset_probe_paths(file_path: Path, path_text: str) -> tuple[Path, ...]:
+    """The workspace asset paths one literal PictureDisplay path is checked against.
+
+    Only a ``scr:`` path names a workspace asset, and only a format the
+    workspace check implements is probed. Returning the exact probe set keeps
+    the validator and the cache manifest in agreement: a file that appears in
+    or leaves one of these locations changes the warning the validator would
+    produce.
+    """
+    stripped = path_text.strip()
+    if not stripped.casefold().startswith("scr:"):
+        return ()
+    asset_name = stripped[4:].strip()
+    if not asset_name or is_unimplemented_picture_display_asset_path(stripped):
+        return ()
+    return picture_display_asset_candidate_paths(file_path, asset_name)
 
 
 def _validate_literal_path(
@@ -140,44 +177,27 @@ def _validate_literal_path(
             column=column,
         )
 
-    if stripped.casefold().startswith("scr:"):
-        asset_name = stripped[4:].strip()
-        if not asset_name:
-            return GraphicsMessage(
-                severity="error",
-                message="PictureDisplay asset path must include a file name after 'scr:'",
-                line=line,
-                column=column,
-                length=len(stripped),
-            )
-        if is_unimplemented_picture_display_asset_path(stripped):
-            return GraphicsMessage(
-                severity="warning",
-                message=unimplemented_picture_display_asset_message(),
-                line=line,
-                column=column,
-                length=len(stripped),
-            )
-        if any(candidate.exists() for candidate in _candidate_asset_paths(file_path, asset_name)):
-            return None
+    if stripped.casefold().startswith("scr:") and not stripped[4:].strip():
         return GraphicsMessage(
-            severity="warning",
-            message=f"PictureDisplay asset {stripped!r} could not be verified from this workspace",
+            severity="error",
+            message="PictureDisplay asset path must include a file name after 'scr:'",
             line=line,
             column=column,
             length=len(stripped),
         )
 
-    if is_unimplemented_picture_display_asset_path(stripped):
-        return GraphicsMessage(
-            severity="warning",
-            message=unimplemented_picture_display_asset_message(),
-            line=line,
-            column=column,
-            length=len(stripped),
-        )
-
-    return None
+    probe_paths = picture_display_asset_probe_paths(file_path, stripped)
+    if not probe_paths:
+        return None
+    if any(candidate.exists() for candidate in probe_paths):
+        return None
+    return GraphicsMessage(
+        severity="warning",
+        message=f"PictureDisplay asset {stripped!r} could not be verified from this workspace",
+        line=line,
+        column=column,
+        length=len(stripped),
+    )
 
 
 def _picture_display_path_row(row: GraphicsPathRow) -> PictureDisplayPathRow:
@@ -202,6 +222,27 @@ def _picture_display_record(record: GraphicsPictureDisplayRecord) -> PictureDisp
     )
 
 
+class _VarBindingPayload(TypedDict, total=False):
+    """The ``{"var_name": ..., "span": ...}`` payload the parser reports."""
+
+    var_name: str
+    span: SourceSpan
+
+
+def _is_var_binding_payload(value: object) -> TypeIs[_VarBindingPayload]:
+    """Whether *value* is a variable-binding payload with correctly typed keys.
+
+    Both payload keys are optional, so a key that is present must carry its
+    declared type. An absent span is allowed because the binding's own span is
+    the fallback; a non-span value is not a payload.
+    """
+    if not isinstance(value, dict):
+        return False
+    if "var_name" in value and not isinstance(value["var_name"], str):
+        return False
+    return "span" not in value or value["span"] is None or isinstance(value["span"], SourceSpan)
+
+
 def _graphics_binding(binding: GraphicsBinding) -> GraphicsBinding:
     """Normalize a parser graphics binding into a typed value.
 
@@ -211,15 +252,12 @@ def _graphics_binding(binding: GraphicsBinding) -> GraphicsBinding:
     text already arrive typed.
     """
     value = binding.value
-    if not isinstance(value, dict):
+    if not _is_var_binding_payload(value):
         return binding
-    mapping = cast(dict[str, Any], value)
-    raw_name = mapping.get("var_name")
-    if not isinstance(raw_name, str) or not raw_name:
+    raw_name = value.get("var_name")
+    if not raw_name:
         return binding
-    raw_span = mapping.get("span")
-    span = raw_span if isinstance(raw_span, SourceSpan) else binding.span
-    return replace(binding, value=VarRef(name=raw_name, span=span))
+    return replace(binding, value=VarRef(name=raw_name, span=value.get("span") or binding.span))
 
 
 def _composite_record(record: ParserGraphicsCompositeRecord) -> GraphicsCompositeRecord:

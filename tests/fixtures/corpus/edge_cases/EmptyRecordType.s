@@ -2,7 +2,10 @@
 "Original file date: ---"
 "Program date: 2026-06-19-12:00:00.000, name: EmptyRecordType"
 (* Edge case: RECORD type with zero fields.
-   Grammar rule: RECORD empty field list. *)
+   Grammar rule: RECORD empty field list.
+   This is a load-only edge. No selectable analyzer inspects a record's field
+   count, so the pinned findings come from the unused variable and the unused
+   non-empty record; they do not assert anything about empty-record-ness. *)
 
 BasePicture Invocation
    ( 0.0 , 0.0 , 0.0 , 1.0 , 1.0

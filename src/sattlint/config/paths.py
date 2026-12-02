@@ -7,16 +7,47 @@ from pathlib import Path
 
 
 def get_config_path() -> Path:
-    if os.name == "nt":
-        appdata = os.environ.get("APPDATA")
-        base = Path(appdata) if appdata is not None else Path.home() / "AppData" / "Roaming"
-    else:
-        xdg_config_home = os.environ.get("XDG_CONFIG_HOME")
-        base = Path(xdg_config_home) if xdg_config_home is not None else Path.home() / ".config"
+    return get_config_dir() / "config.toml"
 
-    cfg_dir = base / "sattlint"
+
+def absolute_env_dir(variable: str) -> Path | None:
+    """The absolute directory named by *variable*, or ``None`` when unusable.
+
+    An empty value, whitespace, or a relative path cannot name a base directory
+    (``Path("")`` is the current directory), so each yields ``None`` and the
+    caller applies the platform default. A caller that has a valid value never
+    evaluates its default.
+    """
+    value = os.environ.get(variable, "").strip()
+    if not value:
+        return None
+    candidate = Path(value)
+    return candidate if candidate.is_absolute() else None
+
+
+def _config_base_dir() -> Path:
+    if os.name == "nt":
+        base = absolute_env_dir("APPDATA") or Path.home() / "AppData" / "Roaming"
+    else:
+        base = absolute_env_dir("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return base / "sattlint"
+
+
+def get_config_dir() -> Path:
+    """The user configuration directory, created on demand."""
+    cfg_dir = _config_base_dir()
     cfg_dir.mkdir(parents=True, exist_ok=True)
-    return cfg_dir / "config.toml"
+    return cfg_dir
+
+
+def config_dir_location() -> Path:
+    """The user configuration directory path without creating it."""
+    return _config_base_dir()
+
+
+def config_path_location() -> Path:
+    """The user configuration file path without creating its directory."""
+    return _config_base_dir() / "config.toml"
 
 
 def get_projects_dir() -> Path:
@@ -26,14 +57,7 @@ def get_projects_dir() -> Path:
     ``~/.config/sattlint/projects`` (honoring ``XDG_CONFIG_HOME``). The
     directory is created if it does not exist.
     """
-    if os.name == "nt":
-        appdata = os.environ.get("APPDATA")
-        base = Path(appdata) if appdata is not None else Path.home() / "AppData" / "Roaming"
-    else:
-        xdg_config_home = os.environ.get("XDG_CONFIG_HOME")
-        base = Path(xdg_config_home) if xdg_config_home is not None else Path.home() / ".config"
-
-    projects_dir = base / "sattlint" / "projects"
+    projects_dir = get_config_dir() / "projects"
     projects_dir.mkdir(parents=True, exist_ok=True)
     return projects_dir
 
@@ -44,6 +68,23 @@ def get_change_review_dir() -> Path:
     The directory sits alongside the user config (``~/.config/sattlint/change-review``
     or the equivalent per-platform location) and is created on demand.
     """
-    review_dir = get_config_path().parent / "change-review"
+    review_dir = get_change_review_dir_location()
     review_dir.mkdir(parents=True, exist_ok=True)
     return review_dir
+
+
+def get_change_review_dir_location() -> Path:
+    """The default Change Review directory path without creating it."""
+    return config_dir_location() / "change-review"
+
+
+__all__ = [
+    "absolute_env_dir",
+    "config_dir_location",
+    "config_path_location",
+    "get_change_review_dir",
+    "get_change_review_dir_location",
+    "get_config_dir",
+    "get_config_path",
+    "get_projects_dir",
+]

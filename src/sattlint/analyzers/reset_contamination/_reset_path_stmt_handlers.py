@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
 
-from sattlint.parser_api import Assignment, FuncCallStmt, IfStmt, Variable
+from sattlint.parser_api import Assignment, CodeItem, FuncCallStmt, IfStmt, SLExpression, Variable, VarRef
 
 from ._reset_path_condition import (
     classify_reset_condition as _classify_reset_condition,
@@ -34,7 +33,7 @@ from ._reset_path_writes import (
 
 
 def _collect_stmt_block_paths(
-    stmts: list[Any],
+    stmts: Sequence[CodeItem],
     env: dict[str, Variable],
     reset_ref_cf: str,
     reset_old_vars_cf: set[str],
@@ -43,7 +42,7 @@ def _collect_stmt_block_paths(
     path_debug: _PathCollectionDebug | None = None,
 ) -> list[_PathState]:
     return _collect_paths_from_items(
-        stmts,
+        list(stmts),
         env,
         reset_ref_cf,
         reset_old_vars_cf,
@@ -53,7 +52,7 @@ def _collect_stmt_block_paths(
 
 
 def _collect_paths_from_items(
-    items: list[Any],
+    items: Sequence[CodeItem | SLExpression],
     env: dict[str, Variable],
     reset_ref_cf: str,
     reset_old_vars_cf: set[str],
@@ -76,8 +75,8 @@ def _collect_paths_from_items(
 
 
 def _collect_if_stmt_paths(
-    branches: Sequence[tuple[object, Sequence[object]]],
-    else_block: Sequence[object] | None,
+    branches: Sequence[tuple[SLExpression, Sequence[CodeItem]]],
+    else_block: Sequence[CodeItem] | None,
     env: dict[str, Variable],
     reset_ref_cf: str,
     reset_old_vars_cf: set[str],
@@ -95,10 +94,10 @@ def _collect_if_stmt_paths(
 
         for cond, stmts in branches:
             cond_flags = _classify_reset_condition(cond, reset_ref_cf, reset_old_vars_cf)
-            saw_run = saw_run or cond_flags["run"]
-            saw_reset = saw_reset or cond_flags["reset"]
-            saw_exact_run = saw_exact_run or cond_flags["exact_run"]
-            saw_exact_reset = saw_exact_reset or cond_flags["exact_reset"]
+            saw_run = saw_run or cond_flags.run
+            saw_reset = saw_reset or cond_flags.reset
+            saw_exact_run = saw_exact_run or cond_flags.exact_run
+            saw_exact_reset = saw_exact_reset or cond_flags.exact_reset
 
             branch_states = _take_condition_branch(state, cond_flags)
             if not branch_states:
@@ -149,8 +148,8 @@ def _collect_if_stmt_paths(
 
 
 def _collect_assignment_paths(
-    target: object,
-    expr: object,
+    target: VarRef,
+    expr: SLExpression,
     env: dict[str, Variable],
     reset_ref_cf: str,
     reset_old_vars_cf: set[str],
@@ -177,7 +176,7 @@ def _collect_assignment_paths(
 
 def _collect_function_call_paths(
     fn_name: str,
-    args: list[object] | None,
+    args: Sequence[SLExpression] | None,
     env: dict[str, Variable],
     reset_ref_cf: str,
     reset_old_vars_cf: set[str],
@@ -201,7 +200,7 @@ def _collect_function_call_paths(
     result = _compact_path_states(
         call_states,
         debug=path_debug,
-        site=f"function-call:{fn_name.casefold()}",
+        site=f"function-call:{fn_name}",
     )
     if path_debug is not None:
         path_debug.emit(

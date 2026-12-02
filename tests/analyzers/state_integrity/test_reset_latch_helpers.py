@@ -1,19 +1,46 @@
+from sattline_parser.models.ast_model import (
+    ScalarDatatype,
+    SFCAlternative,
+    SFCCodeBlocks,
+    SFCParallel,
+    SFCStep,
+    SFCSubsequence,
+    SFCTransition,
+    SFCTransitionSub,
+    Variable,
+)
 from sattline_parser.models.expressions import Assignment, FuncCall, FuncCallStmt, NotOp
 
-from tests.helpers.analyzers_state_support import *
-
-reset_contamination_helpers = cast(Any, reset_contamination_module)
+from sattlint.analyzers.reset_contamination._reset_latching import (
+    BooleanPathState,
+    collect_boolean_seq_node_paths,
+    merge_boolean_parallel_branch_results,
+    scan_seq_nodes_for_latching,
+)
+from sattlint.analyzers.reset_contamination._reset_path_collection_sequence import (
+    collect_seq_node_paths,
+)
+from sattlint.analyzers.reset_contamination._reset_path_state import (
+    PathState,
+)
+from sattlint.analyzers.reset_contamination._reset_path_stmt_handlers import (
+    collect_if_stmt_paths,
+    collect_stmt_block_paths,
+)
+from sattlint.reporting.variables_report import ImplicitLatchIssue, VariableIssue
+from sattlint.utils.casefolding import identifier_key
+from tests.helpers.variable_test_support import varref as _varref
 
 
 def test_reset_contamination_helpers_collect_if_and_nested_sequence_paths():
-    counter = Variable(name="Counter", datatype=Simple_DataType.INTEGER)
-    source = Variable(name="Source", datatype=Simple_DataType.INTEGER)
+    counter = Variable(name="Counter", datatype=ScalarDatatype.INTEGER)
+    source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
     env = {
-        "counter": counter,
-        "source": source,
+        identifier_key("Counter"): counter,
+        identifier_key("Source"): source,
     }
 
-    if_states = reset_contamination_helpers._collect_if_stmt_paths(
+    if_states = collect_if_stmt_paths(
         [
             (
                 NotOp(operand=_varref("OpSeq.Reset")),
@@ -26,18 +53,18 @@ def test_reset_contamination_helpers_collect_if_and_nested_sequence_paths():
         ],
         None,
         env,
-        "opseq.reset",
-        {"opseqresetold"},
-        [reset_contamination_helpers._PathState()],
+        identifier_key("opseq.reset"),
+        {identifier_key("OpSeqResetOld")},
+        [PathState()],
     )
 
     assert {state.reset_state for state in if_states} == {"run", "reset"}
     run_state = next(state for state in if_states if state.reset_state == "run")
     reset_state = next(state for state in if_states if state.reset_state == "reset")
-    assert ("counter", "member") in run_state.run_writes
-    assert ("counter", "") in reset_state.reset_writes
+    assert ("COUNTER", "MEMBER") in run_state.run_writes
+    assert ("COUNTER", "") in reset_state.reset_writes
 
-    subsequence_states = reset_contamination_helpers._collect_seq_node_paths(
+    subsequence_states = collect_seq_node_paths(
         SFCSubsequence(
             name="Nested",
             body=[
@@ -49,11 +76,12 @@ def test_reset_contamination_helpers_collect_if_and_nested_sequence_paths():
             ],
         ),
         env,
-        "opseq.reset",
-        {"opseqresetold"},
-        [reset_contamination_helpers._PathState(reset_state="run")],
+        identifier_key("opseq.reset"),
+        {identifier_key("OpSeqResetOld")},
+        [PathState(reset_state="run")],
+        collect_stmt_block_paths=collect_stmt_block_paths,
     )
-    transition_sub_states = reset_contamination_helpers._collect_seq_node_paths(
+    transition_sub_states = collect_seq_node_paths(
         SFCTransitionSub(
             name="Gate",
             body=[
@@ -65,30 +93,31 @@ def test_reset_contamination_helpers_collect_if_and_nested_sequence_paths():
             ],
         ),
         env,
-        "opseq.reset",
-        {"opseqresetold"},
-        [reset_contamination_helpers._PathState(reset_state="run")],
+        identifier_key("opseq.reset"),
+        {identifier_key("OpSeqResetOld")},
+        [PathState(reset_state="run")],
+        collect_stmt_block_paths=collect_stmt_block_paths,
     )
 
-    assert ("counter", "nested") in subsequence_states[0].run_writes
-    assert ("counter", "other") in transition_sub_states[0].run_writes
+    assert ("COUNTER", "NESTED") in subsequence_states[0].run_writes
+    assert ("COUNTER", "OTHER") in transition_sub_states[0].run_writes
 
 
 def test_implicit_latch_helpers_collect_boolean_statement_and_sequence_paths():
     env = {
-        "flag": Variable(name="Flag", datatype=Simple_DataType.BOOLEAN),
-        "wrappedflag": Variable(name="WrappedFlag", datatype=Simple_DataType.BOOLEAN),
-        "stepflag": Variable(name="StepFlag", datatype=Simple_DataType.BOOLEAN),
-        "alarmlatched": Variable(name="AlarmLatched", datatype=Simple_DataType.BOOLEAN),
-        "otherflag": Variable(name="OtherFlag", datatype=Simple_DataType.BOOLEAN),
-        "branchflag": Variable(name="BranchFlag", datatype=Simple_DataType.BOOLEAN),
-        "parallela": Variable(name="ParallelA", datatype=Simple_DataType.BOOLEAN),
-        "parallelb": Variable(name="ParallelB", datatype=Simple_DataType.BOOLEAN),
-        "nestedflag": Variable(name="NestedFlag", datatype=Simple_DataType.BOOLEAN),
-        "gateflag": Variable(name="GateFlag", datatype=Simple_DataType.BOOLEAN),
+        identifier_key("Flag"): Variable(name="Flag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("WrappedFlag"): Variable(name="WrappedFlag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("StepFlag"): Variable(name="StepFlag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("AlarmLatched"): Variable(name="AlarmLatched", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("OtherFlag"): Variable(name="OtherFlag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("BranchFlag"): Variable(name="BranchFlag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("ParallelA"): Variable(name="ParallelA", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("ParallelB"): Variable(name="ParallelB", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("NestedFlag"): Variable(name="NestedFlag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("GateFlag"): Variable(name="GateFlag", datatype=ScalarDatatype.BOOLEAN),
     }
 
-    step_states = reset_contamination_helpers._collect_boolean_seq_node_paths(
+    step_states = collect_boolean_seq_node_paths(
         SFCStep(
             kind="step",
             name="BooleanStep",
@@ -99,21 +128,21 @@ def test_implicit_latch_helpers_collect_boolean_statement_and_sequence_paths():
             ),
         ),
         env,
-        [reset_contamination_helpers._BooleanPathState()],
+        [BooleanPathState()],
     )
 
     assert len(step_states) == 1
-    assert set(step_states[0].true_writes) == {("stepflag", ""), ("otherflag", "")}
-    assert set(step_states[0].false_writes) == {("alarmlatched", "")}
+    assert set(step_states[0].true_writes) == {("STEPFLAG", ""), ("OTHERFLAG", "")}
+    assert set(step_states[0].false_writes) == {("ALARMLATCHED", "")}
 
-    transition_states = reset_contamination_helpers._collect_boolean_seq_node_paths(
+    transition_states = collect_boolean_seq_node_paths(
         SFCTransition(name="Gate", condition=True),
         env,
         step_states,
     )
     assert transition_states == step_states
 
-    alternative_states = reset_contamination_helpers._collect_boolean_seq_node_paths(
+    alternative_states = collect_boolean_seq_node_paths(
         SFCAlternative(
             branches=[
                 [
@@ -137,14 +166,14 @@ def test_implicit_latch_helpers_collect_boolean_statement_and_sequence_paths():
             ]
         ),
         env,
-        [reset_contamination_helpers._BooleanPathState()],
+        [BooleanPathState()],
     )
 
     assert len(alternative_states) == 2
-    assert any(("branchflag", "") in state.true_writes for state in alternative_states)
-    assert any(("branchflag", "") in state.false_writes for state in alternative_states)
+    assert any(("BRANCHFLAG", "") in state.true_writes for state in alternative_states)
+    assert any(("BRANCHFLAG", "") in state.false_writes for state in alternative_states)
 
-    parallel_states = reset_contamination_helpers._collect_boolean_seq_node_paths(
+    parallel_states = collect_boolean_seq_node_paths(
         SFCParallel(
             branches=[
                 [
@@ -168,15 +197,15 @@ def test_implicit_latch_helpers_collect_boolean_statement_and_sequence_paths():
             ]
         ),
         env,
-        [reset_contamination_helpers._BooleanPathState()],
+        [BooleanPathState()],
     )
 
     assert len(parallel_states) == 1
-    assert set(parallel_states[0].true_writes) == {("parallela", "")}
-    assert set(parallel_states[0].false_writes) == {("parallelb", "")}
-    assert reset_contamination_helpers._merge_boolean_parallel_branch_results([]) == []
+    assert set(parallel_states[0].true_writes) == {("PARALLELA", "")}
+    assert set(parallel_states[0].false_writes) == {("PARALLELB", "")}
+    assert merge_boolean_parallel_branch_results([]) == []
 
-    subsequence_states = reset_contamination_helpers._collect_boolean_seq_node_paths(
+    subsequence_states = collect_boolean_seq_node_paths(
         SFCSubsequence(
             name="Nested",
             body=[
@@ -188,9 +217,9 @@ def test_implicit_latch_helpers_collect_boolean_statement_and_sequence_paths():
             ],
         ),
         env,
-        [reset_contamination_helpers._BooleanPathState()],
+        [BooleanPathState()],
     )
-    transition_sub_states = reset_contamination_helpers._collect_boolean_seq_node_paths(
+    transition_sub_states = collect_boolean_seq_node_paths(
         SFCTransitionSub(
             name="NestedGate",
             body=[
@@ -204,19 +233,19 @@ def test_implicit_latch_helpers_collect_boolean_statement_and_sequence_paths():
             ],
         ),
         env,
-        [reset_contamination_helpers._BooleanPathState()],
+        [BooleanPathState()],
     )
 
-    assert set(subsequence_states[0].true_writes) == {("nestedflag", "")}
-    assert set(transition_sub_states[0].false_writes) == {("gateflag", "")}
+    assert set(subsequence_states[0].true_writes) == {("NESTEDFLAG", "")}
+    assert set(transition_sub_states[0].false_writes) == {("GATEFLAG", "")}
 
 
 def test_implicit_latch_helpers_scan_nested_sfc_nodes_and_dedupe_issues():
     env = {
-        "alarmlatched": Variable(name="AlarmLatched", datatype=Simple_DataType.BOOLEAN),
-        "stepflag": Variable(name="StepFlag", datatype=Simple_DataType.BOOLEAN),
-        "nestedflag": Variable(name="NestedFlag", datatype=Simple_DataType.BOOLEAN),
-        "transitionflag": Variable(name="TransitionFlag", datatype=Simple_DataType.BOOLEAN),
+        identifier_key("AlarmLatched"): Variable(name="AlarmLatched", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("StepFlag"): Variable(name="StepFlag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("NestedFlag"): Variable(name="NestedFlag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("TransitionFlag"): Variable(name="TransitionFlag", datatype=ScalarDatatype.BOOLEAN),
     }
     issues: list[VariableIssue] = []
     seen: set[tuple[tuple[str, ...], str, str]] = set()
@@ -278,7 +307,7 @@ def test_implicit_latch_helpers_scan_nested_sfc_nodes_and_dedupe_issues():
         ),
     ]
 
-    reset_contamination_helpers._scan_seq_nodes_for_latching(
+    scan_seq_nodes_for_latching(
         nodes,
         env,
         ["BasePicture", "Unit"],
@@ -287,7 +316,7 @@ def test_implicit_latch_helpers_scan_nested_sfc_nodes_and_dedupe_issues():
         site="SEQ:Main",
         sequence_name="Main",
     )
-    reset_contamination_helpers._scan_seq_nodes_for_latching(
+    scan_seq_nodes_for_latching(
         nodes,
         env,
         ["BasePicture", "Unit"],
@@ -298,7 +327,7 @@ def test_implicit_latch_helpers_scan_nested_sfc_nodes_and_dedupe_issues():
     )
 
     assert len(issues) == 4
-    assert {issue.site for issue in issues} == {
+    assert {issue.site for issue in issues if isinstance(issue, ImplicitLatchIssue)} == {
         "SEQ:Main > STEP:LatchStep",
         "SEQ:Main > ALT:1 > STEP:AltOne",
         "SEQ:Main > PAR:1 > STEP:NestedLatch",

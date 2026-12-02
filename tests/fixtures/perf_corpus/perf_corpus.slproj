@@ -1,0 +1,17 @@
+slproj_version = 2
+analyzed_programs_and_libraries = ["Line01", "Line02", "Line03", "Line04", "Line05", "Line06", "SequentialLatch", "SequenceLatch", "RecordLatch"]
+analyzers = ["variables", "datatype-fields", "moduletype-usage", "module-layout", "picture-display-paths", "string-capacity", "string-style", "icf", "sfc", "comment-code", "alarm-integrity", "library-contracts", "cyclomatic-complexity", "same-cycle", "dataflow"]
+mode = "draft"
+program_dir = "programs"
+ABB_lib_dir = ""
+icf_dir = ""
+other_lib_dirs = ["shared", "process", "controls", "machines", "latching"]
+
+[string_capacities]
+identstring = 15
+tagstring = 30
+string = 40
+linestring = 80
+maxstring = 140
+
+[analysis]

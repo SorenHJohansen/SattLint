@@ -1,11 +1,30 @@
-# pyright: reportUnknownMemberType=false, reportUnknownParameterType=false, reportMissingParameterType=false, reportUnknownLambdaType=false, reportPrivateUsage=false, reportArgumentType=false
+# These tests deliberately exercise private analyzer seams.
+# pyright: reportPrivateUsage=false
+
 from pathlib import Path
-from types import SimpleNamespace
+
+import pytest
 
 from sattlint.analyzers import comment_code as comment_code_module
-from sattlint.analyzers.comment_code import analyze_comment_code_files
+from sattlint.analyzers.comment_code import _comment_module_paths, analyze_comment_code_files
+from sattlint.analyzers.framework import AnalysisContext
+from sattlint.models.project_graph import ProjectGraph
+from sattlint.parser_api import (
+    BasePicture,
+    CodeComment,
+    Equation,
+    ModuleCode,
+    ModuleHeader,
+    ModuleTypeDef,
+    ModuleTypeInstance,
+    SingleModule,
+    SourceSpan,
+    load_source_text,
+)
 from sattlint.utils import text_processing
+from sattlint.utils.casefolding import identifier_key
 from sattlint.utils.text_processing import find_comments_with_code
+from tests.helpers.source_encoding import encode_coded_stream
 
 
 def test_find_comments_with_code_detects_assignments_and_calls():
@@ -106,6 +125,149 @@ ENDDEF (*BasePicture*);
     assert issue1_data["step_name"] == "Running"
 
 
+def _header(name: str) -> ModuleHeader:
+    return ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0))
+
+
+def test_comment_module_paths_anchor_typedef_owned_code() -> None:
+    comment = CodeComment(
+        text="(* Counter = Counter + 1; *)",
+        span=SourceSpan(start=0, end=0, line=42, column=1),
+    )
+    inner = SingleModule(
+        header=_header("Inner"),
+        modulecode=ModuleCode(
+            equationblocks=[
+                Equation(name="Work", position=(0.0, 0.0), size=(1.0, 1.0), code=[comment]),
+            ]
+        ),
+    )
+    worker = ModuleTypeDef(name="Worker", submodules=[inner])
+    instance = ModuleTypeInstance(header=_header("Worker1"), moduletype_name="Worker")
+    base_picture = BasePicture(
+        header=_header("Program"),
+        moduletype_defs=[worker],
+        submodules=[instance],
+        origin_file="Program.s",
+    )
+
+    paths = _comment_module_paths(base_picture)
+
+    assert paths[(identifier_key("Program.s"), 42)] == ("Program", "TypeDef:Worker", "Inner")
+
+
+def test_source_base_picture_prefers_unmerged_target_ast() -> None:
+    target = BasePicture(
+        header=_header("BasePicture"),
+        program_name="Program",
+        modulecode=None,
+        moduletype_defs=[],
+        submodules=[],
+    )
+    merged = BasePicture(
+        header=_header("BasePicture"),
+        program_name="Program",
+        modulecode=None,
+        moduletype_defs=[ModuleTypeDef(name="Dependency")],
+        submodules=[],
+    )
+    context = AnalysisContext(
+        base_picture=merged,
+        graph=ProjectGraph(ast_by_name={"Program": target}),
+    )
+
+    assert comment_code_module._source_base_picture(context) is target
+
+
+def test_source_base_picture_resolves_a_unit_whose_header_name_differs() -> None:
+    target = BasePicture(
+        header=_header("BasePicture"),
+        program_name="LegacyName",
+        origin_file="Alpha.s",
+        origin_lib="ProjectLib",
+        modulecode=None,
+        moduletype_defs=[],
+        submodules=[],
+    )
+    merged = BasePicture(
+        header=_header("BasePicture"),
+        program_name="LegacyName",
+        origin_file="Alpha.s",
+        origin_lib="ProjectLib",
+        modulecode=None,
+        moduletype_defs=[ModuleTypeDef(name="Dependency")],
+        submodules=[],
+    )
+    context = AnalysisContext(
+        base_picture=merged,
+        graph=ProjectGraph(ast_by_name={"Alpha": target}),
+    )
+
+    assert comment_code_module._source_base_picture(context) is target
+
+
+def test_source_base_picture_does_not_follow_a_header_name_to_another_unit() -> None:
+    alpha = BasePicture(
+        header=_header("BasePicture"),
+        program_name="Beta",
+        origin_file="Alpha.s",
+        origin_lib="ProjectLib",
+        modulecode=None,
+        moduletype_defs=[],
+        submodules=[],
+    )
+    beta = BasePicture(
+        header=_header("BasePicture"),
+        program_name="Beta",
+        origin_file="Beta.s",
+        origin_lib="ProjectLib",
+        modulecode=None,
+        moduletype_defs=[],
+        submodules=[],
+    )
+    merged = BasePicture(
+        header=_header("BasePicture"),
+        program_name="Beta",
+        origin_file="Alpha.s",
+        origin_lib="ProjectLib",
+        modulecode=None,
+        moduletype_defs=[ModuleTypeDef(name="Dependency")],
+        submodules=[],
+    )
+    context = AnalysisContext(
+        base_picture=merged,
+        graph=ProjectGraph(ast_by_name={"Alpha": alpha, "Beta": beta}),
+    )
+
+    assert comment_code_module._source_base_picture(context) is alpha
+
+
+def test_comment_code_analysis_prefers_supplied_ast_module_paths(tmp_path: Path):
+    source = """
+"SyntaxVersion"
+"OriginalFileDate"
+"ProgramDate"
+BasePicture Invocation (0,0,0,1,1) : MODULEDEFINITION DateCode_ 123
+ModuleCode
+(* IF Start THEN
+    Running = True;
+ENDIF; *)
+ENDDEF (*BasePicture*);
+"""
+    path = tmp_path / "Program.s"
+    path.write_text(source, encoding="utf-8")
+
+    report = analyze_comment_code_files(
+        [path],
+        basepicture_name="Program",
+        module_paths_by_line={(identifier_key("Program.s"), 7): ("Program", "TypeDef:Worker", "Inner")},
+    )
+
+    assert len(report.hits) == 1
+    assert report.hits[0].module_path == ("Program", "TypeDef:Worker", "Inner")
+    assert report.issues[0].module_path == ["Program", "TypeDef:Worker", "Inner"]
+
+
 def test_comment_code_analysis_skips_missing_and_unsupported_paths(tmp_path: Path):
     txt_path = tmp_path / "Notes.txt"
     txt_path.write_text("(* Counter = Counter + 1; *)", encoding="utf-8")
@@ -117,14 +279,81 @@ def test_comment_code_analysis_skips_missing_and_unsupported_paths(tmp_path: Pat
     assert report.issues == []
 
 
-def test_comment_code_read_source_text_preprocesses_compressed(monkeypatch, tmp_path: Path) -> None:
+_COMMENTED_CODE_PROGRAM = (
+    '"SyntaxVersion"\n'
+    '"OriginalFileDate"\n'
+    '"ProgramDate"\n'
+    "BasePicture Invocation (0,0,0,1,1) : MODULEDEFINITION DateCode_ 123\n"
+    "ModuleCode\n"
+    "(* IF Start THEN\n"
+    "    Running = True;\n"
+    "ENDIF; *)\n"
+    "ENDDEF (*BasePicture*);\n"
+)
+
+
+def test_read_source_text_decodes_a_coded_stream(tmp_path: Path) -> None:
+    path = tmp_path / "Program.x"
+    path.write_bytes(encode_coded_stream(_COMMENTED_CODE_PROGRAM))
+
+    text = comment_code_module._read_source_text(path)
+
+    assert text == load_source_text(path)
+    assert "Running = True;" in text
+    assert len(text.splitlines()) == len(_COMMENTED_CODE_PROGRAM.splitlines())
+
+
+def test_comment_code_analysis_finds_hits_in_a_coded_source(tmp_path: Path) -> None:
+    path = tmp_path / "Program.x"
+    path.write_bytes(encode_coded_stream(_COMMENTED_CODE_PROGRAM))
+
+    report = analyze_comment_code_files([path], basepicture_name="Program")
+
+    assert report.files_scanned == 1
+    assert len(report.hits) == 1
+    assert report.hits[0].start_line == 6
+    assert report.hits[0].preview == "IF Start THEN"
+    assert "control" in report.hits[0].indicators
+
+
+def test_comment_code_analysis_reads_cp1252_comment_text(tmp_path: Path) -> None:
+    source = _COMMENTED_CODE_PROGRAM.replace(
+        "(* IF Start THEN\n    Running = True;\nENDIF; *)", '(* Message = "Größe"; *)'
+    )
+    path = tmp_path / "Program.s"
+    path.write_bytes(source.encode("cp1252"))
+
+    report = analyze_comment_code_files([path], basepicture_name="Program")
+
+    assert len(report.hits) == 1
+    assert "Größe" in report.hits[0].preview
+    assert "\ufffd" not in report.hits[0].preview
+
+
+def test_comment_code_analysis_finds_hits_in_a_compressed_source(tmp_path: Path) -> None:
+    source = (
+        '"Syntax version 2.23, date: 2026-11-29-10:00:00.000 C"\n'
+        '"Original file date: ---"\n'
+        '"Program date: 2026-11-29-10:00:00.000, name: CompressedComment"\n'
+        "\n"
+        "BasePicture Invocation\n"
+        "   ( 0.0 , 0.0 , 0.0 , 1.0 , 1.0\n"
+        "    ) : #71 DateCode_ 1\n"
+        "\n"
+        "#84\n"
+        "   #20 B0 COORD 0.0, 0.0 OBJSIZE 1.0, 1.0 :\n"
+        "      (* Wert = 1; *)\n"
+        "\n"
+        "#85 (*BasePicture*);\n"
+    )
     path = tmp_path / "Compressed.s"
-    path.write_text("compressed", encoding="utf-8")
+    path.write_text(source, encoding="utf-8")
 
-    monkeypatch.setattr(comment_code_module, "is_compressed", lambda text: text == "compressed")
-    monkeypatch.setattr(comment_code_module, "preprocess_sl_text", lambda text: ("expanded", {"meta": text}))
+    report = analyze_comment_code_files([path], basepicture_name="CompressedComment")
 
-    assert comment_code_module._read_source_text(path) == "expanded"
+    assert len(report.hits) == 1
+    assert report.hits[0].start_line == 11
+    assert report.hits[0].preview == "Wert = 1;"
 
 
 def test_comment_code_comment_preview_handles_empty_and_truncates() -> None:
@@ -140,9 +369,14 @@ def test_comment_code_format_line_range_handles_single_line_and_range() -> None:
     assert comment_code_module._format_line_range(4, 6) == "4-6"
 
 
-def test_analyze_comment_code_handles_missing_graph() -> None:
-    context = SimpleNamespace(
-        base_picture=SimpleNamespace(header=SimpleNamespace(name="Program")),
+def test_analyze_comment_code_marks_a_missing_graph_as_not_computed() -> None:
+    context = AnalysisContext(
+        base_picture=BasePicture(
+            header=_header("Program"),
+            moduletype_defs=[],
+            submodules=[],
+            modulecode=None,
+        ),
         graph=None,
     )
 
@@ -151,6 +385,9 @@ def test_analyze_comment_code_handles_missing_graph() -> None:
     assert report.basepicture_name == "Program"
     assert report.files_scanned == 0
     assert report.hits == []
+    assert report.skipped_reason is not None
+    assert "Status: not computed" in report.summary()
+    assert "No code-like comments found." not in report.summary()
 
 
 def test_comments_outside_modulecode_are_ignored():
@@ -402,6 +639,30 @@ ENDDEF (*BasePicture*);
     assert hits[0].module_path == ("BasePicture", "TypeDef:WorkerType")
 
 
+def test_find_comments_with_code_keeps_module_code_after_a_record_typedef():
+    text = """
+"SyntaxVersion"
+"OriginalFileDate"
+"ProgramDate"
+BasePicture Invocation (0,0,0,1,1) : MODULEDEFINITION DateCode_ 123
+TYPEDEFINITIONS
+    ReadingType = RECORD DateCode_ 456
+        Value: integer;
+    ENDDEF
+     (*ReadingType*);
+ModuleCode
+    EQUATIONBLOCK Main :
+        (* OldCode = Value + 1; *)
+ENDDEF (*BasePicture*);
+"""
+
+    hits = find_comments_with_code(text)
+
+    assert len(hits) == 1
+    assert hits[0].module_path == ("BasePicture",)
+    assert hits[0].equation_name == "Main"
+
+
 def test_invalid_code_not_detected():
     """Invalid SattLine syntax should not be flagged even if it looks like code."""
     text = """
@@ -483,7 +744,7 @@ ENDDEF (*BasePicture*);
     assert len(hits) == 0
 
 
-def test_find_comments_with_code_handles_nested_comments_inside_modulecode(monkeypatch):
+def test_find_comments_with_code_handles_nested_comments_inside_modulecode(monkeypatch: pytest.MonkeyPatch):
     text = """
 "SyntaxVersion"
 "OriginalFileDate"
@@ -664,3 +925,22 @@ def test_comment_code_report_summary_without_module_path_shows_sequence_context(
     result = report.summary()
 
     assert "Main.s:12 [sequence=MainSequence | step=Running] [assignment] Value := 1;" in result
+
+
+def test_comment_code_report_summary_with_only_scan_issues_reports_info_status():
+    from sattlint.analyzers.framework import Issue  # noqa: PLC0415
+    from sattlint.reporting.comment_code_report import CommentCodeReport  # noqa: PLC0415
+
+    report = CommentCodeReport(
+        basepicture_name="Main",
+        hits=[],
+        issues=[Issue(kind="comment_scan", message="one source file could not be decoded")],
+        files_scanned=4,
+    )
+
+    result = report.summary()
+
+    assert "Status: info" in result
+    assert "Files scanned: 4" in result
+    assert "Comment blocks with code: 0" in result
+    assert "Findings:" not in result

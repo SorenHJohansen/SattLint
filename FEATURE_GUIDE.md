@@ -1,182 +1,89 @@
 # SattLint Feature Guide
 
-This guide describes the headless command line surface. It is the reference
-for scripts, CI jobs, and AI agents. For the interactive terminal user
-interface, see [README.md](README.md).
+This is the one-page command map for the headless command line. It is for
+scripts, CI jobs, and AI agents that need to find the right command quickly.
+Every flag, payload field, and selection rule is owned by the
+[CLI reference](docs/cli.md); the full documentation set is indexed at
+[docs/README.md](docs/README.md).
 
-Run `sattlint` with no arguments to open the interactive shell. Run
+Run `sattlint` with no arguments to open the interactive shell when stdin and
+stdout are terminals; otherwise it prints the usage and exits 2. Run
 `sattlint <command>` to stay non-interactive. Headless commands never prompt,
 write data to stdout, write diagnostics to stderr, and exit with a documented
 code.
 
-## Commands at a glance
+## Command map
 
-| Command | Purpose |
-|---|---|
-| `sattlint project show` | Show the resolved project settings |
-| `sattlint analyzers list` | List analyzer keys, categories, and rule IDs |
-| `sattlint analyze` | Run analyzers and report findings |
-| `sattlint findings` | Query findings from a stored run |
-| `sattlint show` | Show one finding by its stable ID |
+| Goal | Command | Full reference |
+| --- | --- | --- |
+| Inspect the resolved project | `sattlint project show` | [Project show](docs/cli.md#sattlint-project-show) |
+| List discoverable targets | `sattlint project targets` | [Project targets](docs/cli.md#sattlint-project-targets) |
+| Validate project schema, roots, and targets | `sattlint project check` | [Project check](docs/cli.md#sattlint-project-check) |
+| Create a project file | `sattlint project init` | [Project init](docs/cli.md#sattlint-project-init) |
+| Upgrade a version 1 project | `sattlint project migrate` | [Project migrate](docs/cli.md#sattlint-project-migrate) |
+| List selectable analyzers | `sattlint analyzers list` | [Analyzers list](docs/cli.md#sattlint-analyzers-list) |
+| Run analyzers | `sattlint analyze` | [Analyze](docs/cli.md#sattlint-analyze) |
+| Query a stored run | `sattlint findings` | [Findings](docs/cli.md#sattlint-findings) |
+| Open one finding | `sattlint show` | [Show](docs/cli.md#sattlint-show) |
+| List or inspect runs | `sattlint runs list`, `sattlint runs show` | [Runs](docs/cli.md#sattlint-runs) |
+| Prune run history | `sattlint runs prune` | [Runs prune](docs/cli.md#sattlint-runs-prune) |
+| Accept known findings | `sattlint baseline update` | [Baseline](docs/cli.md#sattlint-baseline) |
+| Compare a run with the baseline | `sattlint baseline diff` | [Baseline diff](docs/cli.md#sattlint-baseline-diff) |
+| Generate Change Review artifacts | `sattlint review` | [Review](docs/cli.md#sattlint-review) |
+| Print the version | `sattlint --version` | [CLI reference](docs/cli.md) |
 
-`sattlint --version` prints the package version.
+## Typical pipelines
 
-## Selecting a project
-
-Every analysis command needs a `.slproj` project file.
-
-- `--project PATH` accepts a project file or a directory. A directory must
-  contain exactly one `.slproj` file, otherwise pass the file explicitly.
-- Without `--project`, SattLint walks up from the current directory looking for
-  a `.slproj` file.
-- Paths inside the project file are relative to the file, so the project is
-  portable across machines.
-- Project settings merge over the user configuration in
-  `~/.config/sattlint/config.toml` on Linux, or `%APPDATA%\sattlint\config.toml`
-  on Windows.
+A first analysis in a new checkout:
 
 ```bash
-sattlint project show --project app.slproj --format json
-sattlint project show --project ./projects --format text
-```
-
-## `sattlint project show`
-
-Prints the effective settings after project and user configuration are merged.
-
-Options: `--project`, `--format {json,text}`, `--output`, `--quiet`.
-
-Use it to confirm which directories, targets, and mode an analysis will use.
-
-## `sattlint analyzers list`
-
-Lists every analyzer that can be selected, with its key, category, and rule
-IDs. Analyzer keys from this command are the valid values for
-`analyze --analyzer`.
-
-Options: `--format {json,text}`, `--output`, `--quiet`.
-
-```bash
+sattlint project check
 sattlint analyzers list
-sattlint analyzers list --format json
+sattlint analyze --fail-on warning --format json --output build/findings.json
 ```
 
-## `sattlint analyze`
-
-Runs the selected analyzers against the project targets and reports findings.
-
-| Option | Effect |
-|---|---|
-| `--project PATH` | Project file or directory |
-| `--analyzer KEY` | Run only this analyzer; repeatable, defaults to all |
-| `--target NAME` | Analyze only this target; repeatable |
-| `--module PREFIX` | Report only findings at or below this module path; repeatable |
-| `--fail-on {any,none}` | Exit 1 when findings exist, or always exit 0; default `any` |
-| `--no-cache` | Skip the analysis cache for this run |
-| `--no-save` | Do not store the run in run history |
-| `--format {json,ndjson,text}` | Output format; default `text` |
-| `--output PATH` | Write output to a file instead of stdout |
-| `--quiet` | Suppress progress and diagnostics on stderr |
+A gate that fails only on new or more severe findings:
 
 ```bash
-sattlint analyze --project app.slproj
-sattlint analyze --project app.slproj --analyzer variables --format ndjson
-sattlint analyze --project app.slproj --module Root.A --fail-on none --format json
-sattlint analyze --project app.slproj --no-cache --no-save
+sattlint baseline update --project app.slproj
+sattlint analyze --project app.slproj --baseline .sattlint-baseline.json --fail-on warning
 ```
 
-By default the run is stored in run history and its ID is part of the JSON
-payload, so later `findings` and `show` calls can refer to it.
-
-## `sattlint findings`
-
-Reads findings from a stored run without analyzing again.
-
-| Option | Effect |
-|---|---|
-| `--run ID` | Run ID, unique prefix, or `latest`; default `latest` |
-| `--analyzer KEY` | Filter by analyzer key; repeatable |
-| `--target NAME` | Filter by target name; repeatable |
-| `--module PREFIX` | Filter by module path prefix; repeatable |
-| `--exact-module` | Require an exact module path match |
-| `--kind KIND` | Filter by finding kind; repeatable |
-| `--rule RULE` | Filter by rule ID; repeatable |
-| `--group-by {none,module,analyzer,kind}` | Also return grouped counts; default `none` |
-| `--limit N` | Return at most N findings after filtering |
-| `--format {json,ndjson,text}` | Output format; default `text` |
-| `--output PATH` | Write output to a file instead of stdout |
-| `--quiet` | Suppress progress and diagnostics on stderr |
+A SARIF upload for code scanning:
 
 ```bash
-sattlint findings --run latest
-sattlint findings --module Root.A --group-by module --format json
-sattlint findings --rule <rule-id> --limit 20 --format ndjson
+sattlint analyze --format sarif --output build/sattlint.sarif
 ```
 
-## `sattlint show`
+See [Adopting SattLint in CI](docs/consumer-ci.md) for the full workflow.
 
-Shows one finding, including its location and context, by its stable ID.
-
-| Option | Effect |
-|---|---|
-| `FINDING_ID` | Stable finding ID from `analyze` or `findings` |
-| `--run ID` | Run ID, unique prefix, or `latest`; default `latest` |
-| `--format {json,markdown,text}` | Output format; default `text` |
-| `--output PATH` | Write output to a file instead of stdout |
-| `--quiet` | Suppress progress and diagnostics on stderr |
-
-```bash
-sattlint show 7d3f9c1a --format markdown
-```
-
-## Output contracts
-
-- JSON output is a single object with `schema_version: 1` and a `command` field,
-  so consumers can pin the contract.
-- NDJSON output writes one JSON object per line, which suits streaming and
-  `jq`.
-- Text and Markdown output use human-readable finding labels. Machine IDs stay
-  in JSON and NDJSON.
-- Finding IDs are stable across runs for the same finding.
-- Data goes to stdout. Diagnostics and progress go to stderr, and `--quiet`
-  suppresses the progress portion.
-- With `--format json`, failures also emit a JSON error envelope on stderr.
-
-### Exit codes
+## Exit codes
 
 | Code | Meaning |
-|---|---|
-| `0` | Success, or no blocking findings |
-| `1` | Findings were reported and `--fail-on any` is in effect |
-| `2` | Usage, configuration, project, or target-loading error |
-| `3` | Internal error |
-| `130` | Interrupted |
+| --- | --- |
+| `0` | Success, or no finding at or above the `--fail-on` threshold. |
+| `1` | A finding crossed the threshold, a validation command reported an error, or Change Review was partial. |
+| `2` | Usage, configuration, project, target-loading, or stored-run error. |
+| `3` | Internal error. |
+| `130` | Interrupted. |
+| `141` | Broken pipe. |
 
-A CI job that treats findings as failures can rely on the default `--fail-on
-any` and skip parsing the output. A job that reports findings but does not fail
-on them should pass `--fail-on none` and inspect the JSON payload.
+## Project discovery
 
-## End-to-end example
+Every analysis command needs a `.slproj` project file. `--project PATH` accepts
+a file or a directory with exactly one `.slproj`. Without it, SattLint walks up
+from the current directory. Project paths resolve relative to the project file,
+and project settings merge over the user configuration.
 
-```bash
-# 1. Confirm the project resolves as expected.
-sattlint project show --project app.slproj --format json
-
-# 2. Run every analyzer and fail the job when findings exist.
-sattlint analyze --project app.slproj --format json --output findings.json
-
-# 3. Keep the run for later queries, then inspect one module.
-sattlint findings --run latest --module Root.A --group-by module --format json
-
-# 4. Open one finding with its full context.
-sattlint show <finding-id> --format markdown
-```
+The full rules, including the `.slproj` schema and the user configuration, are
+in [Project files](docs/project-files.md) and
+[Configuration](docs/configuration.md).
 
 ## Related surfaces
 
-- Interactive shell views, configuration workflow, and troubleshooting:
-  [README.md](README.md).
-- Scriptable command definitions and shareable support policy:
-  [SUPPORT.md](SUPPORT.md).
-- Language parsing and parser-owned syntax validation: the external
-  [sattline-parser](https://github.com/SorenHJohansen/sattline-parser) project.
+- [Interactive UI](docs/interactive-ui.md) for the non-headless shell.
+- [Analyzers](docs/analyzers.md) for what each key reports.
+- [Caching and runs](docs/caching-and-runs.md) for cache and history behavior.
+- [SUPPORT.md](SUPPORT.md) for the stable and preview surfaces.
+- [sattline-parser](https://github.com/SorenHJohansen/sattline-parser) for
+  language parsing and parser-owned syntax validation.

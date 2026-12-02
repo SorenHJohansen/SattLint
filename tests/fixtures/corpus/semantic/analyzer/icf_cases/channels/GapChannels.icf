@@ -1,0 +1,12 @@
+; ICF gap fixture.
+; The program instances a module type through its library import, so the first
+; line resolves only after the dependency closure was loaded. The second line
+; names a variable the unit does not declare, so it stays unresolved, and the
+; first line spells a record field in the wrong case, so the canonical name is
+; reported without rejecting the path.
+
+[Unit GapUnit]
+[Journal JournalA]
+[Group Plain]
+OPR_ID=F::GapProgram:GapUnit.T.opr_id
+UNKNOWN=F::GapProgram:GapUnit.Nope.OPR_ID

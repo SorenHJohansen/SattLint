@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Sequence as SequenceABC
 from collections.abc import Set
 from dataclasses import dataclass, field
-from typing import Any
 
 from sattlint.parser_api import (
     BasePicture,
@@ -14,26 +12,35 @@ from sattlint.parser_api import (
     ModuleTypeInstance,
     Sequence,
     SFCAlternative,
+    SFCBodyItem,
     SFCParallel,
     SFCStep,
     SFCSubsequence,
     SFCTransition,
     SFCTransitionSub,
     SingleModule,
+    Tail,
+    Variable,
+    VarRef,
 )
 
 from ..resolution import AccessKind, decorate_segment
 from ..resolution.common import resolve_moduletype_def_strict
 from ..resolution.paths import CanonicalPath
 from ..resolution.scope import ScopeContext
-from .framework import AnalysisContext, Issue, empty_issues, format_report_header
+from ..utils.casefolding import identifier_key
+from .framework import AnalysisContext, AnalysisSharedArtifacts, Issue, empty_issues, format_report_header
 from .sfc._sfc_guard_logic import conflict_rep, paths_conflict
-from .shared.variable_utils import mapping_target_name
+from .shared.dependency_moduletype_usage import (
+    DependencyParameterUsage,
+    DependencyUsageKey,
+    dependency_mapping_accesses,
+    dependency_parameter_usage,
+)
+from .shared.instance_paths import typedefs_to_walk_from_root
 from .variables import VariablesAnalyzer
-from .variables._variables_mapping_refs import mapping_source_ref
 from .variables._variables_picture_display_support import build_typedef_root_context
 
-_SAME_CYCLE_SHARED_ACCESS_KIND = "same_cycle_shared_access_hazard"
 _SAME_CYCLE_PARALLEL_READ_WRITE_KIND = "same_cycle_parallel_read_write_hazard"
 _SAME_CYCLE_PARALLEL_WRITE_KIND = "sfc_parallel_write_race"
 
@@ -45,11 +52,7 @@ type ParallelKey = tuple[tuple[str, ...], str, int]
 class _CycleEvent:
     kind: AccessKind
     canonical_path: CanonicalPath
-    decl_module_path: tuple[str, ...]
-    access_module_path: tuple[str, ...]
-    site: str
-    order: int
-    is_state_variable: bool
+    state_access: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +92,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         unavailable_libraries: set[str] | None = None,
         analyzed_target_is_library: bool = False,
         selected_issue_kinds: Set[str] | None = None,
-        shared_artifacts: Any | None = None,
+        shared_artifacts: AnalysisSharedArtifacts | None = None,
     ) -> None:
         super().__init__(
             base_picture,
@@ -104,18 +107,13 @@ class SameCycleAnalyzer(VariablesAnalyzer):
             None if selected_issue_kinds is None else frozenset(selected_issue_kinds)
         )
         self._report_issues: list[Issue] = []
-        self._events: list[_CycleEvent] = []
         self._parallel_events: dict[ParallelKey, dict[int, list[_CycleEvent]]] = {}
         self._parallel_meta: dict[ParallelKey, _ParallelMeta] = {}
         self._parallel_stack: list[tuple[ParallelKey, int]] = []
         self._parallel_counter = 0
-        self._current_order = 0
         self._current_seq_name = "<unnamed>"
         self._active_typedefs: set[str] = set()
-        self._dependency_param_usage_cache: dict[
-            tuple[str, str, str],
-            tuple[frozenset[str], frozenset[str]],
-        ] = {}
+        self._dependency_param_usage_cache: dict[DependencyUsageKey, DependencyParameterUsage] = {}
 
     # pyright: ignore[reportIncompatibleMethodOverride]
     def run(  # type: ignore[override]
@@ -129,18 +127,24 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         self._walk_module_code(self.bp.modulecode, root_context, root_path)
         self._walk_modules(self.bp.submodules or [], root_context, root_path)
 
-        for moduletype in self.bp.moduletype_defs or []:
-            if not self._is_from_root_origin(
+        # A moduletype the picture invokes was already walked where it runs, so
+        # its own parallel nodes are recorded once. Types that only reference
+        # each other's bodies have no invocation; one member of each such group
+        # is walked from a synthetic root so the group is not skipped entirely.
+        root_typedefs = [
+            moduletype
+            for moduletype in self.bp.moduletype_defs or []
+            if self._is_from_root_origin(
                 getattr(moduletype, "origin_file", None),
                 getattr(moduletype, "origin_lib", None),
-            ):
-                continue
+            )
+        ]
+        for moduletype in typedefs_to_walk_from_root(self.bp, root_typedefs):
             path = [self.bp.header.name, f"TypeDef:{moduletype.name}"]
             context = build_typedef_root_context(self, moduletype, path)
             self._walk_root_typedef(moduletype, context, path)
 
         self._collect_parallel_branch_hazards()
-        self._collect_shared_access_hazards()
         self._report_issues.sort(
             key=lambda issue: (
                 issue.kind,
@@ -150,13 +154,13 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         )
         return SameCycleReport(name=self.bp.header.name, issues=self._report_issues)
 
-    def _record_assignment_effect_flow(self, target_ref: str, expr: Any, context: ScopeContext) -> None:
+    def _record_assignment_effect_flow(self, target_ref: str, expr: object, context: ScopeContext) -> None:
         del target_ref, expr, context
 
     def _record_function_call_effect_flow(
         self,
         fn_name: str | None,
-        args: list[Any],
+        args: SequenceABC[Tail],
         context: ScopeContext,
     ) -> None:
         del fn_name, args, context
@@ -164,7 +168,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
     def _mark_var_by_basename(
         self,
         base_name: str | None,
-        env: dict[str, Any],
+        env: dict[str, Variable],
         path: list[str],
         *,
         is_ui_read: bool = False,
@@ -173,7 +177,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         if not base_name:
             return
         context = self._contexts_by_module_path.get(tuple(path))
-        if context is None:
+        if context is None:  # pragma: no cover - every walked path is registered first
             return
         self._mark_ref_access(base_name, context, path, AccessKind.READ, is_ui_read=is_ui_read)
 
@@ -185,6 +189,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         kind: AccessKind,
         *,
         is_ui_read: bool = False,
+        state_access: str | None = None,
     ) -> None:
         del is_ui_read
         variable, field_path, decl_module_path, _decl_display = context.resolve_variable(full_ref)
@@ -198,34 +203,38 @@ class SameCycleAnalyzer(VariablesAnalyzer):
                 *(part for part in field_path.split(".") if part),
             )
         )
-        self._current_order += 1
         event = _CycleEvent(
             kind=kind,
             canonical_path=canonical,
-            decl_module_path=tuple(decl_module_path),
-            access_module_path=tuple(path),
-            site=self._site_str(),
-            order=self._current_order,
-            is_state_variable=self._resolve_state_flag(variable, field_path),
+            state_access=state_access,
         )
-        self._events.append(event)
 
         for parallel_key, branch_index in self._parallel_stack:
             branch_events = self._parallel_events.setdefault(parallel_key, {})
             branch_events.setdefault(branch_index, []).append(event)
 
-    def _resolve_state_flag(self, variable: Any, field_path: str) -> bool:
-        resolved_state = getattr(variable, "state", False)
-        current_datatype = getattr(variable, "datatype", None)
-        for field_name in (segment for segment in field_path.split(".") if segment):
-            if current_datatype is None or not isinstance(current_datatype, str):
-                return bool(resolved_state)
-            field = self.type_graph.field(current_datatype, field_name)
-            if field is None:
-                return bool(resolved_state)
-            current_datatype = field.datatype
-            resolved_state = field.state
-        return bool(resolved_state)
+    def _walk_stmt_or_expr(
+        self,
+        obj: object,
+        context: ScopeContext,
+        path: list[str],
+        *,
+        is_ui_read: bool = False,
+    ) -> None:
+        # The base walker keeps only the reference name. A scan-start ``:Old``
+        # read is not a hazard against a write in another parallel branch, so
+        # the state qualifier has to survive into the cycle event.
+        if isinstance(obj, VarRef):
+            if obj.name:
+                self._mark_ref_access(
+                    obj.name,
+                    context,
+                    path,
+                    AccessKind.READ,
+                    state_access=obj.state,
+                )
+            return
+        super()._walk_stmt_or_expr(obj, context, path, is_ui_read=is_ui_read)
 
     def _should_collect_issue_kind(self, *issue_kinds: str) -> bool:
         if self._selected_same_cycle_issue_kinds is None:
@@ -287,8 +296,8 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         context: ScopeContext,
         module_path: list[str],
     ) -> None:
-        typedef_key = moduletype.name.casefold()
-        if typedef_key in self._active_typedefs:
+        typedef_key = identifier_key(moduletype.name)
+        if typedef_key in self._active_typedefs:  # pragma: no cover - root typedefs are unique
             return
         self._active_typedefs.add(typedef_key)
         try:
@@ -321,7 +330,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
             self._record_dependency_mapping_accesses(instance, moduletype, parent_context, child_path)
             return
 
-        typedef_key = moduletype.name.casefold()
+        typedef_key = identifier_key(moduletype.name)
         if typedef_key in self._active_typedefs:
             return
 
@@ -347,56 +356,18 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         parent_context: ScopeContext,
         child_path: list[str],
     ) -> None:
-        reads, writes = self._dependency_parameter_usage(moduletype)
-        if not reads and not writes:
-            return
-
-        for mapping in instance.parametermappings or []:
-            source_ref = mapping_source_ref(mapping)
-            target_name = mapping_target_name(mapping)
-            if source_ref is None or target_name is None:
-                continue
-
-            target_key = target_name.casefold()
-            if target_key in reads:
-                self._mark_ref_access(source_ref, parent_context, child_path, AccessKind.READ)
-            if target_key in writes:
-                self._mark_ref_access(source_ref, parent_context, child_path, AccessKind.WRITE)
-
-    def _dependency_parameter_usage(
-        self,
-        moduletype: ModuleTypeDef,
-    ) -> tuple[frozenset[str], frozenset[str]]:
-        cache_key = (
-            moduletype.name.casefold(),
-            (getattr(moduletype, "origin_lib", None) or "").casefold(),
-            (getattr(moduletype, "origin_file", None) or "").casefold(),
-        )
-        cached = self._dependency_param_usage_cache.get(cache_key)
-        if cached is not None:
-            return cached
-
-        temp_analyzer = VariablesAnalyzer(
+        usage = dependency_parameter_usage(
             self.bp,
-            debug=self.debug,
-            fail_loudly=False,
+            moduletype,
+            cache=self._dependency_param_usage_cache,
+            shared_artifacts=self._shared_artifacts,
             unavailable_libraries=self.unavailable_libraries,
             analyzed_target_is_library=self.analyzed_target_is_library,
-            include_dependency_moduletype_usage=True,
-            shared_artifacts=self._shared_artifacts,
+            debug=self.debug,
         )
-        context_path = [self.bp.header.name, f"TypeDef:{moduletype.name}"]
-        temp_context = build_typedef_root_context(temp_analyzer, moduletype, context_path)
-        with temp_analyzer.divert_issue_collection():
-            temp_analyzer.analyze_typedef_with_context(moduletype, temp_context, context_path)
-
-        mt_key = moduletype.name.casefold()
-        usage = (
-            frozenset(name.casefold() for name in temp_analyzer.param_reads_by_typedef.get(mt_key, set())),
-            frozenset(name.casefold() for name in temp_analyzer.param_writes_by_typedef.get(mt_key, set())),
-        )
-        self._dependency_param_usage_cache[cache_key] = usage
-        return usage
+        for access in dependency_mapping_accesses(instance, usage):
+            kind = AccessKind.WRITE if access.is_write else AccessKind.READ
+            self._mark_ref_access(access.source_ref, parent_context, child_path, kind)
 
     def _walk_module_code(
         self,
@@ -434,7 +405,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
 
     def _walk_sequence_nodes(
         self,
-        nodes: SequenceABC[object],
+        nodes: SequenceABC[SFCBodyItem],
         context: ScopeContext,
         path: list[str],
     ) -> None:
@@ -534,6 +505,8 @@ class SameCycleAnalyzer(VariablesAnalyzer):
                         for right_event in branch_events[right_branch]:
                             if not paths_conflict(left_event.canonical_path, right_event.canonical_path):
                                 continue
+                            if _is_scan_start_read(left_event) or _is_scan_start_read(right_event):
+                                continue
                             representative = conflict_rep(left_event.canonical_path, right_event.canonical_path)
                             if left_event.kind is AccessKind.WRITE and right_event.kind is AccessKind.WRITE:
                                 write_conflicts.setdefault(representative.key(), representative)
@@ -589,114 +562,20 @@ class SameCycleAnalyzer(VariablesAnalyzer):
                     )
                 )
 
-    def _collect_shared_access_hazards(self) -> None:
-        if not self._should_collect_issue_kind(_SAME_CYCLE_SHARED_ACCESS_KIND):
-            return
-
-        grouped: dict[
-            tuple[str, ...],
-            tuple[
-                CanonicalPath, tuple[str, ...], dict[tuple[str, ...], set[AccessKind]], dict[tuple[str, ...], set[str]]
-            ],
-        ] = {}
-
-        for index, left_event in enumerate(self._events):
-            for right_event in self._events[index + 1 :]:
-                if left_event.access_module_path == right_event.access_module_path:
-                    continue
-                if not paths_conflict(left_event.canonical_path, right_event.canonical_path):
-                    continue
-                if AccessKind.WRITE not in {left_event.kind, right_event.kind}:
-                    continue
-
-                representative = conflict_rep(left_event.canonical_path, right_event.canonical_path)
-                conflict_key = representative.key()
-                if conflict_key not in grouped:
-                    grouped[conflict_key] = (
-                        representative,
-                        left_event.decl_module_path,
-                        defaultdict(set),
-                        defaultdict(set),
-                    )
-
-                _representative, _decl_path, actions, sites = grouped[conflict_key]
-                for event in (left_event, right_event):
-                    actions[event.access_module_path].add(event.kind)
-                    if event.site:
-                        sites[event.access_module_path].add(event.site)
-
-        for representative, decl_module_path, actions, sites in sorted(
-            grouped.values(),
-            key=lambda item: str(item[0]),
-        ):
-            if not any(AccessKind.READ in kinds for kinds in actions.values()):
-                continue
-            if not any(AccessKind.WRITE in kinds for kinds in actions.values()):
-                continue
-
-            access_summaries = [
-                self._format_access_summary(module_path, actions[module_path])
-                for module_path in sorted(actions, key=self._module_path_sort_key)
-            ]
-            self._report_issues.append(
-                Issue(
-                    kind=_SAME_CYCLE_SHARED_ACCESS_KIND,
-                    message=(
-                        f"Variable {str(representative)!r} is read and written in the same scan across modules: "
-                        f"{'; '.join(access_summaries)}"
-                    ),
-                    module_path=list(decl_module_path),
-                    data={
-                        "symbol": str(representative),
-                        "decl_module_path": list(decl_module_path),
-                        "accesses": [
-                            {
-                                "module_path": list(module_path),
-                                "kinds": self._kind_labels(actions[module_path]),
-                                "sites": sorted(site for site in sites[module_path] if site),
-                            }
-                            for module_path in sorted(actions, key=self._module_path_sort_key)
-                        ],
-                        "site": next(
-                            (
-                                site
-                                for module_path in sorted(actions, key=self._module_path_sort_key)
-                                for site in sorted(site for site in sites[module_path] if site)
-                            ),
-                            None,
-                        ),
-                        "context": str(representative),
-                    },
-                )
-            )
-
-    def _kind_labels(self, kinds: set[AccessKind]) -> list[str]:
-        labels: list[str] = []
-        if AccessKind.READ in kinds:
-            labels.append("read")
-        if AccessKind.WRITE in kinds:
-            labels.append("write")
-        return labels
-
-    def _format_access_summary(self, module_path: tuple[str, ...], kinds: set[AccessKind]) -> str:
-        location = self._relative_module_label(module_path)
-        return f"{location} ({'/'.join(self._kind_labels(kinds))})"
-
-    def _relative_module_label(self, module_path: tuple[str, ...]) -> str:
-        if len(module_path) == 0:
-            return ""
-        if len(module_path) == 1:
-            return module_path[0]
-        return ".".join(module_path[1:])
-
-    def _module_path_sort_key(self, module_path: tuple[str, ...]) -> tuple[int, tuple[str, ...]]:
-        return (len(module_path), tuple(segment.casefold() for segment in module_path))
-
     def _preview_list(self, values: list[str]) -> str:
         preview = ", ".join(values[:6])
         if len(values) <= 6:
             return preview
         return f"{preview}, ... (+{len(values) - 6} more)"
+
+
+def _is_scan_start_read(event: _CycleEvent) -> bool:
+    """Whether the event reads the value the scanner had at the start of the scan.
+
+    ``:Old`` is captured before any branch runs, so a write in another parallel
+    branch cannot affect the value this read observes.
+    """
+    return event.kind is AccessKind.READ and event.state_access == "old"
 
 
 def analyze_same_cycle(
@@ -723,3 +602,14 @@ __all__ = [
     "SameCycleReport",
     "analyze_same_cycle",
 ]
+
+
+def run(context: AnalysisContext) -> SameCycleReport:
+    """Run the analyzer from the registry's single context contract."""
+    return analyze_same_cycle(
+        context.base_picture,
+        analysis_context=context,
+        debug=context.debug,
+        unavailable_libraries=context.unavailable_libraries,
+        analyzed_target_is_library=context.target_is_library,
+    )

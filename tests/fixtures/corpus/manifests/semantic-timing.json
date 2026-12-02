@@ -11,7 +11,6 @@
         ],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
@@ -19,8 +18,10 @@
                     "semantic.never-read-write": 1,
                     "semantic.read-only-non-const": 1,
                     "semantic.scan-cycle-stale-read": 1,
-                    "semantic.scan-cycle-implicit-new": 1
-                }
+                    "semantic.scan-cycle-implicit-new": 1,
+                    "magic_number": 1
+                },
+                "finding_count": 5
             }
         },
         "forbidden_finding_ids": [

@@ -1,0 +1,33 @@
+{
+    "case_id": "analyzer-cyclomatic-step-complexity",
+    "target_file": "../semantic/analyzer/StepComplexity.s",
+    "mode": "analyzer-cyclomatic-complexity",
+    "expectation": {
+        "expected_finding_ids": [
+            "step.cyclomatic_complexity"
+        ],
+        "artifact_fragments": {
+            "status.json": {
+                "execution_status": "ok",
+                "missing_dependency_count": 0,
+                "analyzer_key": "cyclomatic-complexity"
+            },
+            "summary.json": {
+                "analyzer_key": "cyclomatic-complexity",
+                "finding_count": 1,
+                "rule_counts": {
+                    "step.cyclomatic_complexity": 1
+                }
+            }
+        },
+        "forbidden_finding_ids": [
+            "corpus.execution-error",
+            "syntax.parse"
+        ]
+    },
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
+    ]
+}

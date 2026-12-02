@@ -31,7 +31,9 @@ ModuleCode
          ENTERCODE
             (* Comment in step ENTERCODE - valid *)
             Output = 0;
-      SEQTRANSITION TrStart WAIT_FOR (* inline comment is stripped *) StartCmd
+      (* Inline comments inside a WAIT_FOR expression are not part of the
+         grammar, so the comment sits on its own line instead. *)
+      SEQTRANSITION TrStart WAIT_FOR StartCmd
       SEQSTEP Running
          ACTIVECODE
             (* Comment in step ACTIVECODE - valid *)

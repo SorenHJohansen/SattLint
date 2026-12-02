@@ -22,12 +22,15 @@ LOCALVARIABLES
    TimeFull: time  := Time_Value "1984-01-01-00:00:00.000";
    TimeBare: time  := "2026-04-23-12:00:00.000";
    TimeMidnight: time  := "2000-12-31-23:59:59.999";
+   DurationCopy: duration ;
+   TimeCopy: time ;
    Sink: boolean  := False;
 
 ModuleDef
 ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )
 ModuleCode
    EQUATIONBLOCK Main COORD 0.0, 0.0 OBJSIZE 1.0, 1.0 :
-      Sink = DurFull == DurBare OR TimeFull == TimeBare OR DurZero == DurHours;
+      DurationCopy = DurFull;
+      TimeCopy = TimeFull;
 
 ENDDEF (*BasePicture*);

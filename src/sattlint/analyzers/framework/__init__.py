@@ -2,19 +2,36 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from time import perf_counter
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, cast
 
 from sattlint.parser_api import BasePicture
 
-from ._shared_analysis import AnalysisSharedArtifacts, CollectedViews, VariableAnalysisArtifacts
-from .issue import Findings, Issue, format_report_header
+from ...config.string_capacities import (
+    STANDARD_STRING_CAPACITIES,
+    StringCapacities,
+    resolve_string_capacities,
+)
+from ...config.types import ConfigDict
+from ...core.timings import PhaseTiming
+from ...models.project_graph import ProjectGraph
+from ...models.severity import Severity
+from ._shared_analysis import (
+    AnalysisSharedArtifacts,
+    FieldUsageOnlyAnalyzer,
+    PublishedVariableAnalyzer,
+    VariableAnalysisArtifacts,
+    published_variable_analyzer,
+)
+from .finding_kinds import FINDING_KINDS, FindingKindMetadata
+from .issue import Findings, Issue, ReportIssue, format_report_header
 
 type AnalyzerScope = Literal["per-target", "per-run"]
 
 __all__ = [
+    "FINDING_KINDS",
     "AnalysisContext",
     "AnalysisResult",
     "AnalysisSharedArtifacts",
@@ -23,20 +40,37 @@ __all__ = [
     "AnalyzerScope",
     "AnalyzerSpec",
     "BasePictureAnalyzer",
-    "CollectedViews",
+    "FieldUsageOnlyAnalyzer",
+    "FindingKindMetadata",
     "Findings",
     "Issue",
+    "ProgramAstBatchLoader",
+    "ProgramAstLoader",
+    "PublishedVariableAnalyzer",
     "Report",
+    "ReportIssue",
     "SimpleReport",
+    "TraceRecorder",
     "VariableAnalysisArtifacts",
     "build_analysis_context",
     "empty_issues",
     "format_report_header",
+    "published_variable_analyzer",
 ]
 
 
-def empty_issues() -> list[Any]:
+def empty_issues() -> list[Issue]:
     return []
+
+
+class TraceRecorder(Protocol):
+    """The recording surface the analyzer lifecycle forwards events to.
+
+    ``variables`` publishes a structurally identical protocol; keeping this one
+    local lets the framework stay independent of the analyzers that use it.
+    """
+
+    def event(self, phase: str, action: str, **data: object) -> None: ...
 
 
 class BasePictureAnalyzer:
@@ -62,7 +96,7 @@ class AnalyzerLifecycleMixin:
         self,
         *,
         trace_namespace: str,
-        trace_recorder: Any | None = None,
+        trace_recorder: TraceRecorder | None = None,
         status_update_fn: Callable[[str], None] | None = None,
         status_prefix: str | None = None,
     ) -> None:
@@ -71,25 +105,25 @@ class AnalyzerLifecycleMixin:
         self._status_update_fn = status_update_fn
         self._status_prefix = status_prefix or f"Analyzing {trace_namespace}"
         self._last_status_message = None
-        self._phase_timings: list[dict[str, str | float]] = []
+        self._phase_timings: list[PhaseTiming] = []
 
-    def trace(self, action: str, **data: Any) -> None:
+    def trace(self, action: str, **data: object) -> None:
         self._trace(action, **data)
 
-    def _trace(self, action: str, **data: Any) -> None:
+    def _trace(self, action: str, **data: object) -> None:
         trace_recorder = getattr(self, "_trace_recorder", None)
         if trace_recorder is None:
             return
         trace_recorder.event(getattr(self, "_trace_namespace", "analyzer"), action, **data)
 
     @property
-    def phase_timings(self) -> list[dict[str, str | float]]:
-        return [dict(phase) for phase in getattr(self, "_phase_timings", [])]
+    def phase_timings(self) -> list[PhaseTiming]:
+        return list(cast(list[PhaseTiming], getattr(self, "_phase_timings", [])))
 
     def _record_phase_timing(self, phase: str, started_at: float, ended_at: float | None = None) -> None:
         completed_at = perf_counter() if ended_at is None else ended_at
         duration_ms = round((completed_at - started_at) * 1000, 3)
-        self._phase_timings.append({"phase": phase, "duration_ms": duration_ms})
+        self._phase_timings.append(PhaseTiming(phase=phase, duration_ms=duration_ms))
         self._trace("phase-complete", phase_name=phase, duration_ms=duration_ms)
 
     def _update_status(self, detail: str) -> None:
@@ -107,7 +141,8 @@ class AnalyzerLifecycleMixin:
 
 
 class Report(Protocol):
-    issues: Findings[Any]
+    @property
+    def issues(self) -> Sequence[ReportIssue]: ...
 
     def summary(self) -> str: ...
 
@@ -116,6 +151,30 @@ class Analyzer(Protocol):
     """Callable protocol for analyzer functions registered in AnalyzerSpec."""
 
     def __call__(self, context: AnalysisContext) -> Report: ...
+
+
+class ProgramAstLoader(Protocol):
+    """Contract for loading one program AST outside the caller's own layer.
+
+    A caller that owns the project loader passes the loader in; the analyzer
+    layer never imports the project package directly.
+    """
+
+    def __call__(self, cfg: ConfigDict, program_name: str) -> tuple[BasePicture, ProjectGraph]: ...
+
+
+class ProgramAstBatchLoader(Protocol):
+    """Contract for loading several program ASTs in one parser pass.
+
+    The returned graph holds every program, and the mapping gives each
+    requested program its own picture from that graph.
+    """
+
+    def __call__(
+        self,
+        cfg: ConfigDict,
+        program_names: Sequence[str],
+    ) -> tuple[dict[str, BasePicture], ProjectGraph]: ...
 
 
 @dataclass
@@ -158,30 +217,33 @@ class SimpleReport:
 @dataclass(frozen=True)
 class AnalysisContext:
     base_picture: BasePicture
-    graph: Any | None = None
+    graph: ProjectGraph | None = None
     debug: bool = False
     target_is_library: bool = False
     config: dict[str, Any] | None = None
     shared_artifacts: AnalysisSharedArtifacts | None = None
-    variables_collector_class: type[Any] | None = None
     include_dependency_moduletype_usage: bool | None = None
+    program_ast_loader: ProgramAstLoader | None = None
+    program_ast_batch_loader: ProgramAstBatchLoader | None = None
+    string_capacities: StringCapacities = STANDARD_STRING_CAPACITIES
 
     @property
     def unavailable_libraries(self) -> set[str]:
-        return getattr(self.graph, "unavailable_libraries", set())
+        return set() if self.graph is None else self.graph.unavailable_libraries
 
 
 def build_analysis_context(
     base_picture: BasePicture,
     *,
-    graph: Any | None = None,
+    graph: ProjectGraph | None = None,
     debug: bool = False,
     target_is_library: bool = False,
     config: Mapping[str, Any] | None = None,
     shared_artifacts: AnalysisSharedArtifacts | None = None,
     create_shared_artifacts: bool = False,
-    variables_collector_class: type[Any] | None = None,
     include_dependency_moduletype_usage: bool | None = None,
+    program_ast_loader: ProgramAstLoader | None = None,
+    program_ast_batch_loader: ProgramAstBatchLoader | None = None,
 ) -> AnalysisContext:
     resolved_shared_artifacts = shared_artifacts
     if resolved_shared_artifacts is None and create_shared_artifacts:
@@ -189,15 +251,12 @@ def build_analysis_context(
         resolved_shared_artifacts.counters.shared_artifact_holders_created += 1
 
     resolved_base_picture = base_picture
-    root_origin_for_basepicture = getattr(graph, "root_origin_for_basepicture", None)
-    if callable(root_origin_for_basepicture):
-        root_origin = root_origin_for_basepicture(base_picture)
+    if graph is not None:
+        root_origin = graph.root_origin_for_basepicture(base_picture)
         if root_origin is not None:
-            origin_file = getattr(base_picture, "origin_file", None) or getattr(root_origin, "origin_file", None)
-            origin_lib = getattr(base_picture, "origin_lib", None) or getattr(root_origin, "library_name", None)
-            if origin_file != getattr(base_picture, "origin_file", None) or origin_lib != getattr(
-                base_picture, "origin_lib", None
-            ):
+            origin_file = base_picture.origin_file or root_origin.origin_file
+            origin_lib = base_picture.origin_lib or root_origin.library_name
+            if origin_file != base_picture.origin_file or origin_lib != base_picture.origin_lib:
                 resolved_base_picture = replace(base_picture, origin_file=origin_file, origin_lib=origin_lib)
 
     return AnalysisContext(
@@ -207,8 +266,10 @@ def build_analysis_context(
         target_is_library=target_is_library,
         config={} if config is None else dict(config),
         shared_artifacts=resolved_shared_artifacts,
-        variables_collector_class=variables_collector_class,
         include_dependency_moduletype_usage=include_dependency_moduletype_usage,
+        program_ast_loader=program_ast_loader,
+        program_ast_batch_loader=program_ast_batch_loader,
+        string_capacities=resolve_string_capacities(config),
     )
 
 
@@ -221,11 +282,14 @@ class AnalyzerSpec:
     category: str = "correctness"
     enabled: bool = True
     scope: AnalyzerScope = "per-target"
-    context_kwargs: tuple[str, ...] = ()
-    direct_context: bool = False
     # Phase G: optional discoverability label for the shared artifact this analyzer writes
     # (e.g. "my-analyzer-artifacts"), set via the public `register_analyzer` API.
     contributes: str | None = None
+    #: The severity a finding of an unlisted kind falls back to. Per-kind
+    #: severities live in :data:`FINDING_KINDS`.
+    default_severity: Severity = "warning"
+    #: The kind keys this analyzer can emit; used to check its metadata.
+    kinds: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

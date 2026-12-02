@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 
 from sattlint.parser_api import Variable
 
+from ..utils.casefolding import identifier_key
+
 
 def _resolve_cache_factory() -> dict[str, tuple[Variable | None, str, list[str], list[str]]]:
     return {}
@@ -13,13 +15,40 @@ def _moduleparameter_keys_factory() -> frozenset[str]:
     return frozenset()
 
 
+def _symbol_key_set_factory() -> set[tuple[str, ...]]:
+    return set()
+
+
 def _module_path_prefix_matches(reference_segments: list[str], module_path: list[str]) -> bool:
     if len(reference_segments) <= len(module_path):
         return False
     return all(
-        reference.casefold() == segment.casefold()
+        identifier_key(reference) == identifier_key(segment)
         for reference, segment in zip(reference_segments, module_path, strict=False)
     )
+
+
+def find_nearest_declaration(
+    context: ScopeContext,
+    base_name: str,
+) -> tuple[Variable, list[str], list[str]] | None:
+    """Return the closest scope that declares ``base_name``, ignoring aliases.
+
+    ``resolve_variable`` follows a parameter mapping to the variable the
+    parameter aliases, which is what dataflow needs but skips the declarations
+    in between. Walking the environments instead finds the declaration a
+    reference actually names.
+    """
+    key = identifier_key(base_name)
+    current: ScopeContext | None = context
+    while current is not None:
+        variable = current.env.get(key)
+        if variable is not None:
+            module_path = list(getattr(current, "module_path", []))
+            display_path = list(getattr(current, "display_module_path", module_path))
+            return variable, module_path, display_path
+        current = getattr(current, "parent_context", None)
+    return None
 
 
 @dataclass
@@ -33,7 +62,12 @@ class ScopeContext:
     display_module_path: list[str]
     moduleparameter_keys: frozenset[str] = field(default_factory=_moduleparameter_keys_factory)
     current_library: str | None = None
+    #: The unit whose code this scope belongs to, used to prefer same-file
+    #: module-type definitions and to narrow by the unit's dependency sidecar.
+    current_file: str | None = None
     parent_context: ScopeContext | None = None
+    #: Symbols a direct child module can write through its parameter mappings.
+    submodule_mapped_source_keys: set[tuple[str, ...]] = field(default_factory=_symbol_key_set_factory)
     _resolve_cache: dict[str, tuple[Variable | None, str, list[str], list[str]]] = field(
         default_factory=_resolve_cache_factory,
         init=False,
@@ -50,12 +84,12 @@ class ScopeContext:
         - "Dv.I.WT001.Comp_signal.value" in parent scope
           returns (Dv_variable, "I.WT001.Comp_signal.value")
         """
-        cache_key = var_ref.casefold()
+        cache_key = identifier_key(var_ref)
         cached = self._resolve_cache.get(cache_key)
         if cached is not None:
             return cached
 
-        base = var_ref.split(".", 1)[0].casefold()
+        base = identifier_key(var_ref.split(".", 1)[0])
         field_path = var_ref.split(".", 1)[1] if "." in var_ref else ""
 
         # Resolve parameter aliases first (field-aware).
@@ -87,7 +121,7 @@ class ScopeContext:
             while ancestor is not None:
                 if _module_path_prefix_matches(reference_segments, ancestor.module_path):
                     scoped_ref = ".".join(reference_segments[len(ancestor.module_path) :])
-                    if scoped_ref.casefold() != cache_key:
+                    if identifier_key(scoped_ref) != cache_key:
                         result = ancestor.resolve_variable(scoped_ref)
                         if result[0] is not None:
                             self._resolve_cache[cache_key] = result
@@ -104,6 +138,10 @@ class ScopeContext:
         self._resolve_cache[cache_key] = result
         return result
 
+    def nearest_declaration(self, base_name: str) -> tuple[Variable, list[str], list[str]] | None:
+        """Return the closest scope that declares ``base_name``, ignoring aliases."""
+        return find_nearest_declaration(self, base_name)
+
     def resolve_global_name(self, base_name: str) -> tuple[Variable | None, list[str], list[str]]:
         """Resolve a GLOBAL-mapped name by walking up scopes (env only).
 
@@ -113,7 +151,7 @@ class ScopeContext:
         if not base_name:
             return None, self.module_path, self.display_module_path
 
-        key = base_name.casefold()
+        key = identifier_key(base_name)
         var = self.env.get(key)
         if var is not None:
             return var, self.module_path, self.display_module_path

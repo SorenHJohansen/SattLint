@@ -4,19 +4,17 @@
     "mode": "workspace",
     "expectation": {
         "expected_finding_ids": [
-            "semantic.never-read-write",
             "semantic.read-only-non-const"
         ],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
                 "finding_count": 2,
                 "rule_counts": {
-                    "semantic.never-read-write": 1,
-                    "semantic.read-only-non-const": 1
+                    "semantic.read-only-non-const": 1,
+                    "magic_number": 1
                 }
             }
         },

@@ -1,25 +1,33 @@
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
 
 from sattlint.parser_api import (
     BasePicture,
+    CodeItem,
     FloatLiteral,
     IntLiteral,
     ModuleTypeDef,
     ModuleTypeInstance,
     SFCFork,
     SingleModule,
+    SLExpression,
     Variable,
     VarRef,
     format_expr,
-    get_function_signature,
 )
 
+from ...core.call_signatures import resolve_call_signature
+from ...resolution import resolve_record
 from ...resolution.scope import ScopeContext
 from ...resolution.type_graph import TypeGraph
-from ..framework import AnalysisSharedArtifacts, AnalyzerLifecycleMixin, Issue, SimpleReport
+from ...utils.casefolding import identifier_key
+from ..framework import AnalysisContext, AnalysisSharedArtifacts, AnalyzerLifecycleMixin, Issue, SimpleReport
 from ..shared._array_builtins import get_dynamic_array_builtin_spec
+from ..shared.dependency_moduletype_usage import (
+    DependencyParameterUsage,
+    DependencyUsageKey,
+)
 from ..shared.variable_utils import matches_root_origin
 from ._dataflow_common import (
     INITIALIZED,
@@ -27,6 +35,7 @@ from ._dataflow_common import (
     PENDING_PREFIX,
     UNKNOWN,
     ConstantTrace,
+    PendingWrite,
     ResolvedRef,
     ScalarValue,
     StateMap,
@@ -59,6 +68,8 @@ class DataflowAnalyzer(
         self._initialize_lifecycle(trace_namespace="dataflow", status_prefix="Analyzing dataflow")
         self._unavailable_libraries = unavailable_libraries or set()
         self._analyzed_target_is_library = analyzed_target_is_library
+        self._shared_artifacts = shared_artifacts
+        self._dependency_usage_cache: dict[DependencyUsageKey, DependencyParameterUsage] = {}
         variable_artifacts = shared_artifacts.variable_analysis if shared_artifacts is not None else None
         self._type_graph = (
             variable_artifacts.type_graph
@@ -70,9 +81,12 @@ class DataflowAnalyzer(
         self._site_stack: list[str] = []
         self._active_typedefs: set[str] = set()
         self._reported_dead_overwrite: set[tuple[tuple[str, ...], str, str]] = set()
+        self._conditional_entry_writes: list[set[PendingWrite]] = []
         self._reported_conflicting_constants: set[tuple[tuple[str, ...], str, str]] = set()
         self._reported_scan_cycle_stale_read: set[tuple[tuple[str, ...], str, str]] = set()
         self._reported_scan_cycle_implicit_new: set[tuple[tuple[str, ...], str, str]] = set()
+        self._mutated_symbols: set[tuple[str, ...]] = set()
+        self._unmapped_interface_parameter_ids: set[int] = set()
 
     @property
     def issues(self) -> list[Issue]:
@@ -126,7 +140,7 @@ class DataflowAnalyzer(
 
     def analyze_block(
         self,
-        statements: list[Any],
+        statements: list[CodeItem],
         context: ScopeContext,
         module_path: list[str],
         state: StateMap,
@@ -135,7 +149,7 @@ class DataflowAnalyzer(
 
     def evaluate_condition(
         self,
-        condition: Any,
+        condition: SLExpression | None,
         context: ScopeContext,
         module_path: list[str],
         state: StateMap,
@@ -145,14 +159,14 @@ class DataflowAnalyzer(
     def _apply_call_side_effects(
         self,
         function_name: str | None,
-        args: list[Any],
+        args: list[SLExpression],
         context: ScopeContext,
         state: StateMap,
     ) -> StateMap:
         if not function_name:
             return state
 
-        signature = get_function_signature(function_name)
+        signature = resolve_call_signature(function_name)
         if signature is None:
             return state
 
@@ -170,10 +184,7 @@ class DataflowAnalyzer(
                 )
 
         for index, argument in enumerate(args):
-            direction = "in"
-            if index < len(signature.parameters):
-                direction = signature.parameters[index].direction
-            if direction not in {"out", "inout"}:
+            if index >= len(signature.parameters) or not signature.parameters[index].is_output:
                 continue
             resolved = self._resolve_ref(argument, context)
             if resolved is None:
@@ -190,7 +201,7 @@ class DataflowAnalyzer(
 
     def _write_target(
         self,
-        target: Any,
+        target: SLExpression,
         value: ScalarValue | object,
         context: ScopeContext,
         state: StateMap,
@@ -215,6 +226,8 @@ class DataflowAnalyzer(
         if resolved.state_access != "old":
             self._consume_pending_reads(state, resolved)
             self._mark_constant_trace_read(state, resolved.symbol_key)
+        if resolved.state_access == "old":
+            return self._read_old_value(resolved, state)
         value = state.get(resolved.key, UNKNOWN)
         if value is UNKNOWN and resolved.key != resolved.root_key:
             value = state.get(resolved.root_key, UNKNOWN)
@@ -227,7 +240,28 @@ class DataflowAnalyzer(
 
         return value
 
-    def _resolve_ref(self, expr: Any, context: ScopeContext) -> ResolvedRef | None:
+    def _read_old_value(
+        self,
+        resolved: ResolvedRef,
+        state: StateMap,
+    ) -> ScalarValue | object:
+        """Return a ``:Old`` value only when the symbol is provably untouched.
+
+        ``:Old`` is the value at the start of the scan. Once the analyzed code
+        has written the symbol, or its current value has been invalidated as
+        externally writable, the next scan's ``:Old`` is not the declaration
+        default and must stay unknown.
+        """
+        if resolved.symbol_key in self._mutated_symbols or resolved.symbol_root_key in self._mutated_symbols:
+            return UNKNOWN
+        value = state.get(resolved.key, UNKNOWN)
+        if value is UNKNOWN and resolved.key != resolved.root_key:
+            value = state.get(resolved.root_key, UNKNOWN)
+        if value is UNKNOWN or value is INITIALIZED:
+            return UNKNOWN
+        return value
+
+    def _resolve_ref(self, expr: SLExpression | str, context: ScopeContext) -> ResolvedRef | None:
         if isinstance(expr, VarRef):
             full_name = expr.name
             raw_state_access = expr.state
@@ -240,7 +274,11 @@ class DataflowAnalyzer(
         variable, field_path, decl_path, _decl_display_path = context.resolve_variable(full_name)
         if variable is None:
             return None
-        resolved_state = self._resolve_state_flag(variable, field_path)
+        resolved_state = self._resolve_state_flag(
+            variable,
+            field_path,
+            library=context.current_library,
+        )
         display_name = full_name if not requested_state_access else f"{full_name}:{requested_state_access.title()}"
         state_access = requested_state_access
         if requested_state_access and resolved_state is not None and not resolved_state:
@@ -265,19 +303,36 @@ class DataflowAnalyzer(
 
     def _resolve_state_flag(
         self,
-        variable: Any,
+        variable: Variable,
         field_path: str,
+        *,
+        library: str | None = None,
     ) -> bool | None:
+        """Resolve a field's STATE flag.
+
+        A STATE declaration covers every field reached through it, so the
+        declaration's flag is combined with each field's flag instead of being
+        replaced by the last field. A field without its own flag therefore
+        keeps the declaration's answer.
+
+        ``library`` is the library whose code references the variable; it keeps
+        same-named records from different libraries on their own layouts. This
+        analyzer has no warning channel, so an undecidable record name leaves
+        the flag unresolved instead of guessing a layout. The declaration's own
+        flag is still known in that case and is returned unchanged.
+        """
         resolved_state = getattr(variable, "state", None)
         current_datatype = getattr(variable, "datatype", None)
         for field_name in (segment for segment in field_path.split(".") if segment):
             if current_datatype is None or not isinstance(current_datatype, str):
-                return None
-            field = self._type_graph.field(current_datatype, field_name)
-            if field is None:
-                return None
+                return resolved_state
+            record = resolve_record(self._type_graph, current_datatype, library=library)
+            field = record.fields_by_key.get(identifier_key(field_name)) if record is not None else None
+            if record is None or field is None:
+                return resolved_state
             current_datatype = field.datatype
-            resolved_state = field.state
+            library = record.library
+            resolved_state = bool(resolved_state) or bool(field.state)
         return resolved_state
 
     def _compare_values(self, left: ScalarValue, operator: str, right: ScalarValue) -> bool | None:
@@ -320,7 +375,7 @@ class DataflowAnalyzer(
             return left / right
         return UNKNOWN
 
-    def _static_literal(self, value: Any) -> ScalarValue | object:
+    def _static_literal(self, value: SLExpression | Mapping[str, str | None] | None) -> ScalarValue | object:
         if isinstance(value, IntLiteral):
             return int(value)
         if isinstance(value, FloatLiteral):
@@ -341,10 +396,10 @@ class DataflowAnalyzer(
         variable_name: str,
         field_path: str,
     ) -> tuple[str, ...]:
-        segments = [segment.casefold() for segment in module_path]
-        segments.append(variable_name.casefold())
+        segments = [identifier_key(segment) for segment in module_path]
+        segments.append(identifier_key(variable_name))
         if field_path:
-            segments.extend(segment.casefold() for segment in field_path.split(".") if segment)
+            segments.extend(identifier_key(segment) for segment in field_path.split(".") if segment)
         return tuple(segments)
 
     def _old_state_key(self, key: tuple[str, ...]) -> tuple[str, ...]:
@@ -356,7 +411,7 @@ class DataflowAnalyzer(
     def _is_pending_state_key(self, key: tuple[str, ...]) -> bool:
         return key[: len(PENDING_PREFIX)] == PENDING_PREFIX
 
-    def _expr_text(self, expr: Any) -> str:
+    def _expr_text(self, expr: SLExpression | None) -> str:
         return str(_format_expr(expr)).replace("\n", " ").strip()
 
     def _sequence_node_label(self, node: object) -> str:
@@ -397,7 +452,7 @@ class DataflowAnalyzer(
         kind: str,
         message: str,
         module_path: list[str],
-        data: dict[str, Any] | None = None,
+        data: dict[str, object] | None = None,
     ) -> None:
         issue_data = dict(data or {})
         if "site" not in issue_data:
@@ -445,4 +500,15 @@ __all__ = [
     "ScalarValue",
     "StateMap",
     "analyze_dataflow",
+    "run",
 ]
+
+
+def run(context: AnalysisContext) -> SimpleReport:
+    """Run the analyzer from the registry's single context contract."""
+    return analyze_dataflow(
+        context.base_picture,
+        unavailable_libraries=context.unavailable_libraries,
+        analyzed_target_is_library=context.target_is_library,
+        shared_artifacts=context.shared_artifacts,
+    )

@@ -21,37 +21,40 @@ from ..resolution.common import (
     varname_base,
     varname_full,
 )
-from ..utils.casefolding import casefold_equal, casefold_key
+from ..utils.casefolding import casefold_key, identifier_equal, identifier_key
 from . import _alarm_path_traversal as _alarm_path_traversal_module
-from .framework import Issue, format_report_header
+from ._alarm_composite_tags import (
+    CompositeReferenceKind,
+    CompositeTagCandidate,
+    CompositeTagPart,
+    composite_tag_display,
+    composite_tag_fingerprint,
+    composite_tag_issue_labels,
+    composite_tag_rule,
+    emit_composite_tag_issues,
+    literal_signature,
+)
+from .framework import AnalysisContext, Issue, format_report_header
 from .shared._walk_utils import walk_nested_modules_with_state
 from .shared.variable_utils import matches_root_origin, merge_variable_env
 
-_TAG_PARAMETER_NAMES: tuple[str, ...] = (
-    "tag",
-    "alarmtag",
-    "eventtag",
-)
-_PRIORITY_PARAMETER_NAMES: tuple[str, ...] = (
-    "priority",
-    "severity",
-)
-_CONDITION_PARAMETER_NAMES: tuple[str, ...] = (
-    "condition",
-    "alarmcondition",
-    "enablemodule",
-    "enable",
-    "active",
-    "trigger",
+_BOOLEAN_TYPE_KEY = identifier_key("boolean")
+
+_TAG_PARAMETER_NAMES: tuple[str, ...] = tuple(identifier_key(name) for name in ("tag", "alarmtag", "eventtag"))
+_PRIORITY_PARAMETER_NAMES: tuple[str, ...] = tuple(identifier_key(name) for name in ("priority", "severity"))
+_CONDITION_PARAMETER_NAMES: tuple[str, ...] = tuple(
+    identifier_key(name) for name in ("condition", "alarmcondition", "enablemodule", "enable", "active", "trigger")
 )
 _ISSUE_LABELS = {
     "alarm.duplicate_tag": "Duplicate alarm tags",
+    **composite_tag_issue_labels(),
     "alarm.duplicate_condition": "Duplicate alarm conditions",
     "alarm.never_cleared": "Never-cleared alarm writes",
 }
 
 _ALARM_SOURCE_MODULETYPE_NAMES: frozenset[str] = frozenset(
-    {
+    identifier_key(name)
+    for name in {
         "event1",
         "event2",
         "event1advanced",
@@ -64,6 +67,7 @@ _ALARM_SOURCE_MODULETYPE_NAMES: frozenset[str] = frozenset(
 _AlarmBooleanWriteSummary = _alarm_path_traversal_module.AlarmBooleanWriteSummary
 _as_bool_literal = _alarm_path_traversal_module.as_bool_literal
 _collect_alarm_boolean_writes = _alarm_path_traversal_module.collect_alarm_boolean_writes
+_collect_boolean_literal_writes = _alarm_path_traversal_module.collect_boolean_literal_writes
 _collect_boolean_writes = _alarm_path_traversal_module.collect_boolean_writes
 _iter_modulecode_statements = _alarm_path_traversal_module.iter_modulecode_statements
 _iter_sequence_node_statements = _alarm_path_traversal_module.iter_sequence_node_statements
@@ -78,6 +82,7 @@ class _ParameterValue:
     value: object | None = None
     source: str | None = None
     signature: str | None = None
+    reference_kind: CompositeReferenceKind | None = None
 
 
 @dataclass(frozen=True)
@@ -146,6 +151,8 @@ class AlarmIntegrityAnalyzer:
         self._analyzed_target_is_library = analyzed_target_is_library
         self._issues: list[Issue] = []
         self._candidates: list[_AlarmCandidate] = []
+        self._composite_tag_candidates: list[CompositeTagCandidate] = []
+        self._module_writes: list[tuple[list[str], dict[str, Variable], dict[str, _AlarmBooleanWriteSummary]]] = []
 
     @property
     def issues(self) -> list[Issue]:
@@ -155,7 +162,13 @@ class AlarmIntegrityAnalyzer:
         root_path = [self.bp.header.name]
         base_env = self._merge_env({}, self.bp.localvariables)
 
-        self._check_module_code(self.bp.modulecode, root_path, base_env)
+        self._check_module_code(
+            self.bp.modulecode,
+            root_path,
+            base_env,
+            self.bp.submodules or [],
+            self.bp.origin_lib,
+        )
         self._walk_modules(
             self.bp.submodules or [],
             parent_path=root_path,
@@ -172,7 +185,9 @@ class AlarmIntegrityAnalyzer:
             self._walk_moduletype_def(moduletype, root_path, base_env)
 
         self._emit_duplicate_tag_issues()
+        self._emit_duplicate_composite_tag_issues()
         self._emit_duplicate_condition_issues()
+        self._emit_never_cleared_issues()
         return self._issues
 
     def _is_from_root_origin(self, origin_file: str | None, origin_lib: str | None = None) -> bool:
@@ -200,7 +215,13 @@ class AlarmIntegrityAnalyzer:
         path = [*root_path, f"TypeDef:{moduletype.name}"]
         env = self._merge_env(base_env, moduletype.moduleparameters)
         env = self._merge_env(env, moduletype.localvariables)
-        self._check_module_code(moduletype.modulecode, path, env)
+        self._check_module_code(
+            moduletype.modulecode,
+            path,
+            env,
+            moduletype.submodules or [],
+            moduletype.origin_lib or self.bp.origin_lib,
+        )
         self._walk_modules(
             moduletype.submodules or [],
             parent_path=path,
@@ -229,14 +250,35 @@ class AlarmIntegrityAnalyzer:
             child_path: list[str],
             state: tuple[dict[str, Variable], str | None],
         ) -> None:
-            self._check_module_code(child.modulecode, child_path, state[0])
+            self._check_module_code(
+                child.modulecode,
+                child_path,
+                state[0],
+                child.submodules or [],
+                state[1],
+            )
+
+        def _build_frame_state(
+            child: FrameModule,
+            _child_path: list[str],
+            state: tuple[dict[str, Variable], str | None],
+        ) -> tuple[dict[str, Variable], str | None]:
+            frame_env = self._merge_env(state[0], child.moduleparameters)
+            frame_env = self._merge_env(frame_env, child.localvariables)
+            return frame_env, state[1]
 
         def _visit_frame(
             child: FrameModule,
             child_path: list[str],
             state: tuple[dict[str, Variable], str | None],
         ) -> None:
-            self._check_module_code(child.modulecode, child_path, state[0])
+            self._check_module_code(
+                child.modulecode,
+                child_path,
+                state[0],
+                child.submodules or [],
+                state[1],
+            )
 
         def _visit_instance(
             child: ModuleTypeInstance,
@@ -251,12 +293,20 @@ class AlarmIntegrityAnalyzer:
             )
             if candidate is not None:
                 self._candidates.append(candidate)
+            self._collect_composite_tag_candidates(
+                child,
+                module_path=child_path,
+                scope_key=tuple(child_path[:-1]),
+                env=state[0],
+                current_library=state[1],
+            )
 
         walk_nested_modules_with_state(
             children,
             parent_path=parent_path,
             state=(env, current_library),
             build_single_state=_build_single_state,
+            build_frame_state=_build_frame_state,
             visit_single=_visit_single,
             visit_frame=_visit_frame,
             visit_instance=_visit_instance,
@@ -270,7 +320,7 @@ class AlarmIntegrityAnalyzer:
         current_library: str | None,
     ) -> _AlarmCandidate | None:
         mt_def = self._resolve_moduletype(inst, current_library)
-        if mt_def is None or casefold_key(mt_def.name) not in _ALARM_SOURCE_MODULETYPE_NAMES:
+        if mt_def is None or identifier_key(mt_def.name) not in _ALARM_SOURCE_MODULETYPE_NAMES:
             return None
         parameter_names = self._parameter_names(inst, mt_def)
         if not any(name in parameter_names for name in _TAG_PARAMETER_NAMES):
@@ -312,6 +362,51 @@ class AlarmIntegrityAnalyzer:
             condition_display=self._condition_display(condition_value),
         )
 
+    def _collect_composite_tag_candidates(
+        self,
+        inst: ModuleTypeInstance,
+        module_path: list[str],
+        scope_key: tuple[str, ...],
+        env: dict[str, Variable],
+        current_library: str | None,
+    ) -> None:
+        rule = composite_tag_rule(inst.moduletype_name)
+        if rule is None:
+            return
+        mt_def = self._resolve_moduletype(inst, current_library)
+        if mt_def is None:
+            return
+        parameter_names = self._parameter_names(inst, mt_def)
+        for group in rule.groups:
+            if not all(identifier_key(name) in parameter_names for name in group):
+                continue
+            values = [self._get_parameter_value(inst, mt_def, env, name) for name in group]
+            parts = [
+                CompositeTagPart(
+                    status=value.status,
+                    value=value.value,
+                    display=self._tag_display(value),
+                    signature=value.signature,
+                    reference_kind=value.reference_kind,
+                )
+                for value in values
+            ]
+            fingerprint = composite_tag_fingerprint(parts)
+            if fingerprint is None:
+                continue
+            all_literal = all(part.status == "resolved" and isinstance(part.value, str) for part in parts)
+            self._composite_tag_candidates.append(
+                CompositeTagCandidate(
+                    module_path=tuple(module_path),
+                    instance_name=inst.header.name,
+                    scope_key=scope_key,
+                    rule=rule,
+                    fingerprint=fingerprint,
+                    display=composite_tag_display(parts, rule, all_literal=all_literal),
+                    all_literal=all_literal,
+                )
+            )
+
     def _resolve_moduletype(
         self,
         inst: ModuleTypeInstance,
@@ -334,11 +429,11 @@ class AlarmIntegrityAnalyzer:
     ) -> set[str]:
         names: set[str] = set()
         if mt_def is not None:
-            names = {casefold_key(variable.name) for variable in (mt_def.moduleparameters or [])}
+            names = {identifier_key(variable.name) for variable in (mt_def.moduleparameters or [])}
         for mapping in inst.parametermappings or []:
             target_name = varname_base(mapping.target)
             if target_name:
-                names.add(casefold_key(target_name))
+                names.add(identifier_key(target_name))
         return names
 
     def _pick_parameter_name(
@@ -385,10 +480,10 @@ class AlarmIntegrityAnalyzer:
         mappings: list[ParameterMapping] | None,
         parameter_name: str,
     ) -> ParameterMapping | None:
-        wanted = casefold_key(parameter_name)
+        wanted = identifier_key(parameter_name)
         for mapping in mappings or []:
             target_name = varname_base(mapping.target)
-            if target_name is not None and casefold_key(target_name) == wanted:
+            if target_name is not None and target_name == wanted:
                 return mapping
         return None
 
@@ -409,28 +504,31 @@ class AlarmIntegrityAnalyzer:
         if not full_ref:
             return None
 
-        signature = casefold_key(full_ref)
+        signature = identifier_key(full_ref)
         if mapping.is_source_global:
             return _ParameterValue(
                 status="reference",
                 source=f"GLOBAL {full_ref}",
                 signature=signature,
+                reference_kind="global",
             )
 
         if "." not in full_ref and ":" not in full_ref:
-            variable = env.get(casefold_key(full_ref))
+            variable = env.get(identifier_key(full_ref))
             if variable is not None and variable.init_value is not None:
                 return _ParameterValue(
                     status="resolved",
                     value=variable.init_value,
                     source=f"init value of variable {variable.name}",
                     signature=signature,
+                    reference_kind="local",
                 )
 
         return _ParameterValue(
             status="reference",
             source=f"mapped variable reference {full_ref}",
             signature=signature,
+            reference_kind="local",
         )
 
     def _find_variable(
@@ -439,7 +537,7 @@ class AlarmIntegrityAnalyzer:
         wanted_name: str,
     ) -> Variable | None:
         for variable in variables or []:
-            if casefold_equal(variable.name, wanted_name):
+            if identifier_equal(variable.name, wanted_name):
                 return variable
         return None
 
@@ -480,9 +578,7 @@ class AlarmIntegrityAnalyzer:
         return value.source or value.signature
 
     def _literal_signature(self, value: object | None) -> str:
-        if isinstance(value, str):
-            return f"literal:{casefold_key(value.strip())}"
-        return f"literal:{value!r}"
+        return literal_signature(value)
 
     def _emit_duplicate_tag_issues(self) -> None:
         by_tag: dict[str, list[_AlarmCandidate]] = defaultdict(list)
@@ -511,6 +607,14 @@ class AlarmIntegrityAnalyzer:
                         },
                     )
                 )
+
+    def _emit_duplicate_composite_tag_issues(self) -> None:
+        self._issues.extend(
+            emit_composite_tag_issues(
+                self._composite_tag_candidates,
+                basepicture_name=self.bp.header.name,
+            )
+        )
 
     def _emit_duplicate_condition_issues(self) -> None:
         by_condition: dict[str, list[_AlarmCandidate]] = defaultdict(list)
@@ -545,29 +649,126 @@ class AlarmIntegrityAnalyzer:
         modulecode: ModuleCode | None,
         module_path: list[str],
         env: dict[str, Variable],
+        submodules: list[SingleModule | FrameModule | ModuleTypeInstance] | None = None,
+        current_library: str | None = None,
     ) -> None:
         if modulecode is None:
             return
 
-        writes = _collect_alarm_boolean_writes(modulecode, env)
-        for entry in writes.values():
+        writes = _collect_boolean_literal_writes(modulecode, env)
+        self._record_submodule_clears(writes, submodules or [], env, current_library)
+        self._module_writes.append((module_path.copy(), env, writes))
+
+    def _emit_never_cleared_issues(self) -> None:
+        """Report boolean alarm conditions that are only ever set to True.
+
+        A variable is an alarm condition when an alarm source maps it as a
+        condition parameter. The name-based fallback was both too broad (a
+        command flag named ``AlarmReset``) and too narrow (``TempHigh`` mapped
+        to an alarm source), so membership is structural now. Root globals are
+        merged across modules so a clear in a sibling module counts.
+        """
+        condition_names: set[str] = set()
+        for candidate in self._candidates:
+            if candidate.condition_key:
+                condition_names.add(identifier_key(candidate.condition_key))
+            if candidate.condition_display:
+                condition_names.add(identifier_key(candidate.condition_display))
+        if not condition_names:
+            return
+
+        root_variables = {identifier_key(variable.name): variable for variable in self.bp.localvariables or []}
+        root_values: dict[str, set[bool]] = {}
+        root_first: dict[str, tuple[list[str], _AlarmBooleanWriteSummary]] = {}
+        local_candidates: list[tuple[list[str], _AlarmBooleanWriteSummary]] = []
+        for module_path, env, writes in self._module_writes:
+            for entry in writes.values():
+                display_key = identifier_key(entry.display)
+                base_key = display_key.split(".", 1)[0]
+                # A child local can shadow a root global. Compare the variable
+                # object the write resolves through, not the name alone.
+                written_variable = env.get(base_key)
+                is_root_global = written_variable is not None and written_variable is root_variables.get(base_key)
+                if is_root_global:
+                    root_values.setdefault(display_key, set()).update(entry.values)
+                    if True in entry.values:
+                        root_first.setdefault(display_key, (module_path, entry))
+                elif display_key in condition_names or base_key in condition_names:
+                    local_candidates.append((module_path, entry))
+
+        for display_key, values in sorted(root_values.items()):
+            if True not in values or False in values:
+                continue
+            module_path, entry = root_first[display_key]
+            self._append_never_cleared(module_path, entry)
+
+        for module_path, entry in local_candidates:
             values = entry.values
             if True not in values or False in values:
                 continue
-            self._issues.append(
-                Issue(
-                    kind="alarm.never_cleared",
-                    message=(
-                        f"Alarm variable {entry.display!r} is only written with True and is never explicitly cleared to False in this scope."
-                    ),
-                    module_path=module_path.copy(),
-                    data={
-                        "variable": entry.display,
-                        "site": ".".join(module_path),
-                        "context": f"{entry.display} = TRUE",
-                    },
-                )
+            self._append_never_cleared(module_path, entry)
+
+    def _append_never_cleared(self, module_path: list[str], entry: _AlarmBooleanWriteSummary) -> None:
+        self._issues.append(
+            Issue(
+                kind="alarm.never_cleared",
+                message=(
+                    f"Alarm condition {entry.display!r} is only written with True and is never "
+                    "explicitly cleared to False in this scope."
+                ),
+                module_path=module_path.copy(),
+                data={
+                    "variable": entry.display,
+                    "site": ".".join(module_path),
+                    "context": f"{entry.display} = TRUE",
+                },
             )
+        )
+
+    def _record_submodule_clears(
+        self,
+        writes: dict[str, _AlarmBooleanWriteSummary],
+        submodules: list[SingleModule | FrameModule | ModuleTypeInstance],
+        env: dict[str, Variable],
+        current_library: str | None,
+    ) -> None:
+        """Count a boundary variable as cleared when a child writes its parameter to False."""
+        for child in submodules:
+            if not isinstance(child, ModuleTypeInstance):
+                continue
+            mt_def = self._resolve_moduletype(child, current_library)
+            if mt_def is None:
+                continue
+            false_parameters = self._parameters_written_false(mt_def)
+            if not false_parameters:
+                continue
+            for mapping in child.parametermappings or []:
+                target_name = varname_base(mapping.target)
+                if target_name is None or target_name not in false_parameters:
+                    continue
+                if mapping.source_type == MappingSource.VALUE or mapping.is_source_global:
+                    continue
+                source_ref = varname_full(mapping.source)
+                if not source_ref or not _looks_like_alarm_reference(source_ref, env):
+                    continue
+                entry = writes.setdefault(
+                    identifier_key(source_ref),
+                    _AlarmBooleanWriteSummary(display=source_ref),
+                )
+                entry.values.add(False)
+
+    def _parameters_written_false(self, mt_def: ModuleTypeDef) -> set[str]:
+        boolean_parameters = {
+            identifier_key(variable.name)
+            for variable in mt_def.moduleparameters or []
+            if identifier_key(variable.datatype_text) == _BOOLEAN_TYPE_KEY
+        }
+        if not boolean_parameters:
+            return set()
+        mt_env = self._merge_env({}, mt_def.moduleparameters)
+        mt_env = self._merge_env(mt_env, mt_def.localvariables)
+        false_writes = _collect_boolean_literal_writes(mt_def.modulecode, mt_env)
+        return {name for name in boolean_parameters if name in false_writes and False in false_writes[name].values}
 
     def _location_list(self, candidates: list[_AlarmCandidate]) -> list[str]:
         return sorted({".".join(candidate.module_path) for candidate in candidates})
@@ -589,4 +790,14 @@ def analyze_alarm_integrity(
     return AlarmIntegrityReport(
         basepicture_name=base_picture.header.name,
         issues=analyzer.issues,
+    )
+
+
+def run(context: AnalysisContext) -> AlarmIntegrityReport:
+    """Run the analyzer from the registry's single context contract."""
+    return analyze_alarm_integrity(
+        context.base_picture,
+        debug=context.debug,
+        unavailable_libraries=context.unavailable_libraries,
+        analyzed_target_is_library=context.target_is_library,
     )

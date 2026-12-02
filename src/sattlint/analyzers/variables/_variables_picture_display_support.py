@@ -19,7 +19,7 @@ from ...graphics.picture_display_runtime import correlate_composite_records
 from ...resolution import AccessKind, decorate_segment
 from ...resolution.common import resolve_moduletype_def_strict
 from ...resolution.scope import ScopeContext
-from ...utils.casefolding import casefold_key
+from ...utils.casefolding import identifier_equal, identifier_key
 
 if TYPE_CHECKING:
     from . import VariablesAnalyzer
@@ -35,15 +35,18 @@ def build_typedef_root_context(
     path: list[str],
 ) -> ScopeContext:
     display_path = [decorate_segment(path[0], "BP"), decorate_segment(path[1], "TD")]
-    env = {casefold_key(variable.name): variable for variable in moduletype.moduleparameters or []}
-    env.update({casefold_key(variable.name): variable for variable in moduletype.localvariables or []})
+    env = {identifier_key(variable.name): variable for variable in moduletype.moduleparameters or []}
+    env.update({identifier_key(variable.name): variable for variable in moduletype.localvariables or []})
     context = ScopeContext(
         env=env,
         param_mappings={},
         module_path=path.copy(),
         display_module_path=display_path,
-        moduleparameter_keys=frozenset(variable.name.casefold() for variable in (moduletype.moduleparameters or [])),
+        moduleparameter_keys=frozenset(
+            identifier_key(variable.name) for variable in (moduletype.moduleparameters or [])
+        ),
         current_library=moduletype.origin_lib,
+        current_file=moduletype.origin_file,
         parent_context=None,
     )
     self._contexts_by_module_path[tuple(path)] = context
@@ -55,7 +58,7 @@ def _resolve_root_owned_typedef(self: VariablesAnalyzer, typedef_name: str) -> M
         (
             candidate
             for candidate in self.bp.moduletype_defs or []
-            if candidate.name.casefold() == typedef_name.casefold()
+            if identifier_equal(candidate.name, typedef_name)
             and self._is_from_root_origin(
                 getattr(candidate, "origin_file", None),
                 getattr(candidate, "origin_lib", None),
@@ -106,8 +109,10 @@ def _build_child_picture_display_context(
             self.bp,
             child.moduletype_name,
             current_library=current_context.current_library,
+            current_file=getattr(current_context, "current_file", None),
             unavailable_libraries=self.unavailable_libraries,
             library_dependencies=getattr(self, "library_dependencies", None),
+            source_dependencies=getattr(self, "source_dependencies", None),
         )
         child_context = self.context_builder.build_for_typedef(
             resolved_moduletype,
@@ -147,7 +152,7 @@ def seed_picture_display_context(self: VariablesAnalyzer, module_path: list[str]
     current_node: ModuleTypeDef | SingleModule | FrameModule = moduletype
     for segment in typedef_module_path[2:]:
         child = next(
-            (nested for nested in current_node.submodules or [] if nested.header.name.casefold() == segment.casefold()),
+            (nested for nested in current_node.submodules or [] if identifier_equal(nested.header.name, segment)),
             None,
         )
         if child is None:
@@ -169,8 +174,10 @@ def seed_picture_display_context(self: VariablesAnalyzer, module_path: list[str]
                     self.bp,
                     child.moduletype_name,
                     current_library=current_context.current_library,
+                    current_file=getattr(current_context, "current_file", None),
                     unavailable_libraries=self.unavailable_libraries,
                     library_dependencies=getattr(self, "library_dependencies", None),
+                    source_dependencies=getattr(self, "source_dependencies", None),
                 )
             else:
                 current_node = child
@@ -182,7 +189,7 @@ def seed_picture_display_context(self: VariablesAnalyzer, module_path: list[str]
 
 
 def _seed_runtime_picture_display_context(self: VariablesAnalyzer, module_path: list[str]) -> ScopeContext | None:
-    if not module_path or module_path[0].casefold() != self.bp.header.name.casefold():
+    if not module_path or not identifier_equal(module_path[0], self.bp.header.name):
         return None
 
     root_path = [self.bp.header.name]
@@ -196,7 +203,7 @@ def _seed_runtime_picture_display_context(self: VariablesAnalyzer, module_path: 
 
     for segment in module_path[1:]:
         child = next(
-            (nested for nested in current_node.submodules or [] if nested.header.name.casefold() == segment.casefold()),
+            (nested for nested in current_node.submodules or [] if identifier_equal(nested.header.name, segment)),
             None,
         )
         if child is None:
@@ -218,8 +225,10 @@ def _seed_runtime_picture_display_context(self: VariablesAnalyzer, module_path: 
                     self.bp,
                     child.moduletype_name,
                     current_library=current_context.current_library,
+                    current_file=getattr(current_context, "current_file", None),
                     unavailable_libraries=self.unavailable_libraries,
                     library_dependencies=getattr(self, "library_dependencies", None),
+                    source_dependencies=getattr(self, "source_dependencies", None),
                 )
             else:
                 next_node = child
@@ -294,14 +303,12 @@ def _mark_graphics_expr_fallback_reads(
     seen_candidates: set[str] = set()
     for match in _GRAPHICS_EXPR_FALLBACK_IDENTIFIER_RE.finditer(expr_text):
         candidate = match.group(1)
-        if not candidate:
-            continue
         if candidate.casefold() in _GRAPHICS_EXPR_FALLBACK_IGNORED:
             continue
         trailing = expr_text[match.end() :].lstrip()
         if trailing.startswith("("):
             continue
-        candidate_key = candidate.casefold()
+        candidate_key = identifier_key(candidate)
         if candidate_key in seen_candidates:
             continue
         seen_candidates.add(candidate_key)

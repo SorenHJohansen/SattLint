@@ -1,21 +1,40 @@
-"""Non-STATE cross-site access collection inside the dataflow analyzer.
+"""Non-STATE cross-site write conflict collection inside the dataflow analyzer.
 
-A non-STATE variable that is read and written across two or more distinct
-continuous scan sites (equation blocks and active step phases) within one scan
-is a scan-order hazard. This mirrors the former ``same-cycle`` check, now owned
-by dataflow alongside the other scan-cycle semantics.
+A non-STATE variable written from two or more continuous scan sites that can be
+active in the same scan is an unordered write conflict. Equation blocks run
+every scan. Steps run in their own sequence, so two steps in one sequence are
+mutually exclusive while steps in different sequences, and steps in sibling
+branches of a parallel block, are concurrent.
+
+Only sequence membership, parallel-branch membership, and provably disjoint
+guards on equation branches prove that two sites cannot run together. Guards
+are read conservatively: a comparison against a literal and its negated form
+contribute facts, a conjunction contributes each operand, and a disjunction or
+an unrecognized condition contributes none, so an unknown guard never hides a
+write.
+
+Two writing equations also produce a dead-overwrite finding, because the later
+write replaces the earlier one within the same scan. Both findings are kept:
+the overwrite is an error about the order inside one scan, and the multi-site
+warning is about sites that run independently. They describe the same site pair
+from different angles, so do not read the pair as two separate defects.
 """
+
+# pyright: reportPrivateUsage=false
+# Module helpers read analyzer-private seams by design.
 
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable
 from collections.abc import Sequence as SequenceABC
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import TYPE_CHECKING
 
 from sattlint.parser_api import (
     Assignment,
-    BasePicture,
+    CodeItem,
+    FrameModule,
     FuncCall,
     FuncCallStmt,
     IfStmt,
@@ -24,6 +43,7 @@ from sattlint.parser_api import (
     ModuleTypeInstance,
     Sequence,
     SFCAlternative,
+    SFCBodyItem,
     SFCFork,
     SFCParallel,
     SFCStep,
@@ -31,17 +51,33 @@ from sattlint.parser_api import (
     SFCTransition,
     SFCTransitionSub,
     SingleModule,
+    SLExpression,
     VarRef,
-    get_function_signature,
     walk,
 )
 
+from ...core.call_signatures import resolve_call_signature
 from ...resolution.common import resolve_moduletype_def_strict
 from ...resolution.scope import ScopeContext
-from ..shared.ast_node_helpers import sequence_as_list as _sequence_as_list
+from ...utils.casefolding import identifier_key
+from ..shared.dependency_moduletype_usage import (
+    dependency_mapping_accesses,
+    dependency_parameter_usage,
+    dependency_write_site_accesses,
+)
+from ..shared.guard_constraints import GuardConstraint, extract_guard_constraints, guard_sets_are_exclusive
+from ..shared.instance_paths import typedefs_to_walk_from_root
+
+if TYPE_CHECKING:
+    from . import DataflowAnalyzer
 
 _READ = "read"
 _WRITE = "write"
+
+# A write site is one continuous site in one module. ``sequence_key`` is the
+# sequence that owns a step site, or ``None`` for an equation block, which is
+# active in every scan.
+type _SiteKey = tuple[tuple[str, ...], tuple[str, ...] | None, str]
 
 
 @dataclass(frozen=True)
@@ -54,76 +90,179 @@ class _SiteAccess:
     continuous_site: str | None
     kind: str
     site: str
+    sequence_key: tuple[str, ...] | None = None
+    guard_facts: frozenset[GuardConstraint] = frozenset()
 
 
-def _prefix_conflict(left: tuple[str, ...], right: tuple[str, ...]) -> bool:
-    if len(left) <= len(right):
-        return right[: len(left)] == left
-    return left[: len(right)] == right
+@dataclass(slots=True)
+class _SiteGroup:
+    """Every access that shares a conflicting symbol path."""
+
+    representative: tuple[str, ...]
+    decl_module_path: tuple[str, ...]
+    display: str
+    actions: dict[_SiteKey, set[str]]
+    sites: dict[_SiteKey, set[str]]
+    write_guards: dict[_SiteKey, set[frozenset[GuardConstraint]]]
+    write_symbols: dict[_SiteKey, set[tuple[str, ...]]]
+
+    def guard_facts_by_site(self) -> dict[_SiteKey, frozenset[GuardConstraint]]:
+        """The facts every write at each site requires, or none when it varies.
+
+        Intersecting the guard sets of all writes at one site is sound: a fact
+        shared by every write there holds whenever that site writes anything.
+        A site whose writes disagree therefore proves nothing about itself.
+        """
+        guards: dict[_SiteKey, frozenset[GuardConstraint]] = {}
+        for site_key, guard_sets in self.write_guards.items():
+            iterator = iter(guard_sets)
+            empty: frozenset[GuardConstraint] = frozenset()
+            merged: frozenset[GuardConstraint] = next(iterator, empty)
+            for guard_set in iterator:
+                merged &= guard_set
+            guards[site_key] = merged
+        return guards
 
 
-def _conflict_rep(left: tuple[str, ...], right: tuple[str, ...]) -> tuple[str, ...]:
-    return left if len(left) <= len(right) else right
+def _group_site_accesses(accesses: list[_SiteAccess]) -> list[_SiteGroup]:
+    """Group accesses by the symbol path a prefix conflict would report.
+
+    Two accesses conflict when one symbol path is a prefix of the other, so
+    every access joins the group of each of its own prefixes that another
+    eligible access also uses. Symbol keys carry the declaring module path, so
+    the key set is shared across modules: two children that reach the same
+    parent record must land in one group even when their own module paths
+    differ. A group can also contain disjoint field writes through a shared
+    prefix such as a whole-record read, so a conflict still requires the two
+    writes to overlap on their concrete symbol keys.
+    """
+    eligible = [access for access in accesses if not access.is_state_variable and access.continuous_site is not None]
+
+    symbol_keys: set[tuple[str, ...]] = {access.symbol_key for access in eligible}
+    first_by_key: dict[tuple[str, ...], _SiteAccess] = {}
+    for access in eligible:
+        first_by_key.setdefault(access.symbol_key, access)
+
+    groups: dict[tuple[str, ...], _SiteGroup] = {}
+    for access in eligible:
+        for size in range(1, len(access.symbol_key) + 1):
+            prefix = access.symbol_key[:size]
+            if prefix not in symbol_keys:
+                continue
+            group = groups.get(prefix)
+            if group is None:
+                group = _SiteGroup(
+                    representative=prefix,
+                    decl_module_path=access.decl_module_path,
+                    display=first_by_key[prefix].symbol_display,
+                    actions=defaultdict(set),
+                    sites=defaultdict(set),
+                    write_guards=defaultdict(set),
+                    write_symbols=defaultdict(set),
+                )
+                groups[prefix] = group
+            site_key: _SiteKey = (access.module_path, access.sequence_key, str(access.continuous_site))
+            group.actions[site_key].add(access.kind)
+            if access.kind == _WRITE:
+                group.write_guards[site_key].add(access.guard_facts)
+                group.write_symbols[site_key].add(access.symbol_key)
+            if access.site:
+                group.sites[site_key].add(access.site)
+
+    return sorted(groups.values(), key=lambda group: str(group.representative))
 
 
-def collect_non_state_multi_site_issues(self: Any) -> None:
-    """Append ``dataflow.non_state_multi_site`` issues for cross-site access."""
+def _write_symbols_overlap(left: set[tuple[str, ...]], right: set[tuple[str, ...]]) -> bool:
+    """Whether one write covers a symbol path the other write also covers."""
+    for left_key in left:
+        for right_key in right:
+            shorter, longer = (left_key, right_key) if len(left_key) <= len(right_key) else (right_key, left_key)
+            if longer[: len(shorter)] == shorter:
+                return True
+    return False
+
+
+def _sites_can_share_a_scan(
+    left: _SiteKey,
+    right: _SiteKey,
+    guard_facts_by_site: dict[_SiteKey, frozenset[GuardConstraint]],
+) -> bool:
+    """Whether two write sites can both be active in one scan.
+
+    An equation block is active in every scan, unless its guard cannot hold
+    together with the other equation site's guard. A step site belongs to one
+    sequence, and SattLine runs the steps of a sequence one at a time, so two
+    sites in the same sequence are never compared. Different sequences, and
+    sibling branches of one parallel block, run concurrently, so their step
+    sites are.
+    """
+    if left == right:
+        return False
+    left_sequence = left[1]
+    right_sequence = right[1]
+    if left_sequence is None and right_sequence is None:
+        return not guard_sets_are_exclusive(
+            guard_facts_by_site.get(left, frozenset()),
+            guard_facts_by_site.get(right, frozenset()),
+        )
+    if left_sequence is None or right_sequence is None:
+        return True
+    return left_sequence != right_sequence
+
+
+def _ordered_site_keys(site_keys: Iterable[_SiteKey]) -> list[_SiteKey]:
+    return sorted(
+        site_keys,
+        key=lambda key: (len(key[0]), tuple(identifier_key(segment) for segment in key[0]), key[1] or (), key[2]),
+    )
+
+
+def _conflicting_write_sites(
+    actions: dict[_SiteKey, set[str]],
+    guard_facts_by_site: dict[_SiteKey, frozenset[GuardConstraint]],
+    write_symbols: dict[_SiteKey, set[tuple[str, ...]]],
+) -> list[_SiteKey]:
+    """The write sites that share a scan and a symbol with another write site.
+
+    Sharing a group is not enough: a group may be held together by a
+    whole-record read while its writes touch disjoint fields. The two writes
+    must cover the same concrete symbol path, so one write can lose the other.
+    """
+    write_sites = [site_key for site_key, kinds in actions.items() if _WRITE in kinds]
+    participating: set[_SiteKey] = set()
+    for index, left in enumerate(write_sites):
+        for right in write_sites[index + 1 :]:
+            if not _write_symbols_overlap(write_symbols.get(left, set()), write_symbols.get(right, set())):
+                continue
+            if _sites_can_share_a_scan(left, right, guard_facts_by_site):
+                participating.add(left)
+                participating.add(right)
+    return _ordered_site_keys(participating)
+
+
+def collect_non_state_multi_site_issues(self: DataflowAnalyzer) -> None:
+    """Append ``dataflow.non_state_multi_site`` issues for write conflicts."""
     accesses: list[_SiteAccess] = []
     _walk_root_scope(self, accesses)
-    for moduletype in self._iter_root_typedefs():
+    for moduletype in typedefs_to_walk_from_root(self.bp, self._iter_root_typedefs()):
         _walk_typedef(self, moduletype, accesses)
 
-    grouped: dict[
-        tuple[str, ...],
-        tuple[
-            tuple[str, ...],
-            tuple[str, ...],
-            dict[tuple[tuple[str, ...], str], set[str]],
-            dict[tuple[tuple[str, ...], str], set[str]],
-        ],
-    ] = {}
-
-    display_by_key: dict[tuple[str, ...], str] = {}
-
-    for index, left in enumerate(accesses):
-        if left.is_state_variable or left.continuous_site is None:
-            continue
-        for right in accesses[index + 1 :]:
-            if right.is_state_variable or right.continuous_site is None:
-                continue
-            if left.module_path != right.module_path:
-                continue
-            if not _prefix_conflict(left.symbol_key, right.symbol_key):
-                continue
-            representative = _conflict_rep(left.symbol_key, right.symbol_key)
-            key = representative
-            if key not in grouped:
-                grouped[key] = (representative, left.decl_module_path, defaultdict(set), defaultdict(set))
-                shorter = left if len(left.symbol_key) <= len(right.symbol_key) else right
-                display_by_key[key] = shorter.symbol_display
-            _representative, _decl_path, actions, sites = grouped[key]
-            for event in (left, right):
-                site_key = (event.module_path, str(event.continuous_site))
-                actions[site_key].add(event.kind)
-                if event.site:
-                    sites[site_key].add(event.site)
-
-    for representative, decl_module_path, actions, sites in sorted(grouped.values(), key=lambda item: str(item[0])):
-        if len(actions) < 2:
-            continue
-        if not any(_READ in kinds for kinds in actions.values()):
-            continue
-        if not any(_WRITE in kinds for kinds in actions.values()):
+    for group in _group_site_accesses(accesses):
+        decl_module_path = group.decl_module_path
+        actions = group.actions
+        sites = group.sites
+        guard_facts_by_site = group.guard_facts_by_site()
+        conflicting_sites = _conflicting_write_sites(actions, guard_facts_by_site, group.write_symbols)
+        if len(conflicting_sites) < 2:
             continue
 
-        ordered_site_keys = sorted(actions, key=lambda key: (len(key[0]), tuple(s.casefold() for s in key[0]), key[1]))
-        summaries = [_format_site_summary(site_key, actions[site_key]) for site_key in ordered_site_keys]
-        display = display_by_key.get(representative, ".".join(representative))
+        summaries = [_format_site_summary(site_key, actions[site_key]) for site_key in conflicting_sites]
+        display = group.display
         self._add_issue(
             kind="dataflow.non_state_multi_site",
             message=(
-                f"Non-STATE variable {display!r} is read and written across multiple "
-                f"continuous scan sites: {'; '.join(summaries)}"
+                f"Non-STATE variable {display!r} is written from multiple continuous "
+                f"scan sites that can be active in the same scan: {'; '.join(summaries)}"
             ),
             module_path=list(decl_module_path),
             data={
@@ -132,20 +271,20 @@ def collect_non_state_multi_site_issues(self: Any) -> None:
                 "continuous_sites": [
                     {
                         "module_path": list(site_key[0]),
-                        "site": site_key[1],
+                        "site": site_key[2],
                         "kinds": sorted(actions[site_key]),
                         "evidence_sites": sorted(site for site in sites[site_key] if site),
                     }
-                    for site_key in ordered_site_keys
+                    for site_key in conflicting_sites
                 ],
-                "site": ":".join([*ordered_site_keys[0][0], ordered_site_keys[0][1]]),
+                "site": ":".join([*conflicting_sites[0][0], conflicting_sites[0][2]]),
                 "context": display,
             },
         )
 
 
-def _format_site_summary(site_key: tuple[tuple[str, ...], str], kinds: set[str]) -> str:
-    module_path, site_label = site_key
+def _format_site_summary(site_key: _SiteKey, kinds: set[str]) -> str:
+    module_path, _sequence_key, site_label = site_key
     if len(module_path) == 1:
         location = module_path[0]
     elif module_path:
@@ -155,12 +294,8 @@ def _format_site_summary(site_key: tuple[tuple[str, ...], str], kinds: set[str])
     return f"{location} [{site_label}] ({'/'.join(sorted(kinds))})"
 
 
-def _typed_bp(self: Any) -> BasePicture:
-    return cast(BasePicture, self.bp)
-
-
-def _walk_root_scope(self: Any, accesses: list[_SiteAccess]) -> None:
-    bp = _typed_bp(self)
+def _walk_root_scope(self: DataflowAnalyzer, accesses: list[_SiteAccess]) -> None:
+    bp = self.bp
     root_path = [bp.header.name]
     root_variables = list(bp.localvariables or [])
     context = self._build_scope_context(
@@ -174,17 +309,22 @@ def _walk_root_scope(self: Any, accesses: list[_SiteAccess]) -> None:
     _walk_modules(self, bp.submodules or [], context, root_path, accesses)
 
 
-def _walk_typedef(self: Any, moduletype: ModuleTypeDef, accesses: list[_SiteAccess]) -> None:
-    bp = _typed_bp(self)
+def _walk_typedef(self: DataflowAnalyzer, moduletype: ModuleTypeDef, accesses: list[_SiteAccess]) -> None:
+    bp = self.bp
     path = [bp.header.name, f"TypeDef:{moduletype.name}"]
-    context, _state = self._build_typedef_seed(moduletype, path)
-    _walk_module_code(self, moduletype.modulecode, context, path, accesses)
-    _walk_modules(self, moduletype.submodules or [], context, path, accesses)
+    typedef_key = identifier_key(moduletype.name)
+    self._active_typedefs.add(typedef_key)
+    try:
+        context, _state = self._build_typedef_seed(moduletype, path)
+        _walk_module_code(self, moduletype.modulecode, context, path, accesses)
+        _walk_modules(self, moduletype.submodules or [], context, path, accesses)
+    finally:
+        self._active_typedefs.discard(typedef_key)
 
 
 def _walk_modules(
-    self: Any,
-    children: list[SingleModule | ModuleTypeInstance | Any],
+    self: DataflowAnalyzer,
+    children: list[SingleModule | FrameModule | ModuleTypeInstance],
     parent_context: ScopeContext,
     parent_path: list[str],
     accesses: list[_SiteAccess],
@@ -196,16 +336,16 @@ def _walk_modules(
             _walk_module_code(self, child.modulecode, context, child_path, accesses)
             _walk_modules(self, child.submodules or [], context, child_path, accesses)
             continue
-        if isinstance(child, ModuleTypeInstance):
-            _walk_moduletype_instance(self, child, parent_context, child_path, accesses)
+        if isinstance(child, FrameModule):
+            context = self._build_frame_context(child, parent_context, child_path)
+            _walk_module_code(self, child.modulecode, context, child_path, accesses)
+            _walk_modules(self, child.submodules or [], context, child_path, accesses)
             continue
-        # FrameModule and other transparent containers.
-        _walk_module_code(self, getattr(child, "modulecode", None), parent_context, child_path, accesses)
-        _walk_modules(self, getattr(child, "submodules", None) or [], parent_context, child_path, accesses)
+        _walk_moduletype_instance(self, child, parent_context, child_path, accesses)
 
 
 def _walk_moduletype_instance(
-    self: Any,
+    self: DataflowAnalyzer,
     instance: ModuleTypeInstance,
     parent_context: ScopeContext,
     child_path: list[str],
@@ -213,7 +353,7 @@ def _walk_moduletype_instance(
 ) -> None:
     try:
         moduletype = resolve_moduletype_def_strict(
-            _typed_bp(self),
+            self.bp,
             instance.moduletype_name,
             current_library=parent_context.current_library,
             unavailable_libraries=getattr(self, "_unavailable_libraries", None) or set(),
@@ -224,14 +364,74 @@ def _walk_moduletype_instance(
         getattr(moduletype, "origin_file", None),
         getattr(moduletype, "origin_lib", None),
     ):
+        _record_dependency_mapping_accesses(self, instance, moduletype, parent_context, child_path, accesses)
         return
-    context = self._build_typedef_context(moduletype, instance, parent_context, child_path)
-    _walk_module_code(self, moduletype.modulecode, context, child_path, accesses)
-    _walk_modules(self, moduletype.submodules or [], context, child_path, accesses)
+    typedef_key = identifier_key(moduletype.name)
+    if typedef_key in self._active_typedefs:
+        return
+    self._active_typedefs.add(typedef_key)
+    try:
+        context = self._build_typedef_context(moduletype, instance, parent_context, child_path)
+        _walk_module_code(self, moduletype.modulecode, context, child_path, accesses)
+        _walk_modules(self, moduletype.submodules or [], context, child_path, accesses)
+    finally:
+        self._active_typedefs.discard(typedef_key)
+
+
+def _record_dependency_mapping_accesses(
+    self: DataflowAnalyzer,
+    instance: ModuleTypeInstance,
+    moduletype: ModuleTypeDef,
+    parent_context: ScopeContext,
+    child_path: list[str],
+    accesses: list[_SiteAccess],
+) -> None:
+    """Record the mapped sources a dependency instance reads and writes.
+
+    The dependency's own code is not walked, because its findings belong to the
+    library it comes from. Its reads are visible at the instance on every scan.
+    Its writes are recorded at the site the module type recorded, so a write
+    inside one branch is not treated as if it ran every scan. A write whose
+    site could not be bounded stays an unconditional ``INSTANCE`` site.
+    """
+    usage = dependency_parameter_usage(
+        self.bp,
+        moduletype,
+        cache=self._dependency_usage_cache,
+        shared_artifacts=self._shared_artifacts,
+        unavailable_libraries=getattr(self, "_unavailable_libraries", None) or set(),
+        analyzed_target_is_library=bool(self._analyzed_target_is_library),
+    )
+    for access in dependency_mapping_accesses(instance, usage):
+        if access.is_write:
+            continue
+        _record_ref(
+            self,
+            VarRef(name=access.source_ref),
+            _READ,
+            parent_context,
+            child_path,
+            "INSTANCE",
+            None,
+            accesses,
+            frozenset(),
+        )
+    for access in dependency_write_site_accesses(instance, usage, parent_context, child_path):
+        _record_ref(
+            self,
+            VarRef(name=access.source_ref),
+            _WRITE,
+            parent_context,
+            child_path,
+            access.continuous_site,
+            access.sequence_key,
+            accesses,
+            access.guard_facts,
+        )
 
 
 def _walk_module_code(
-    self: Any,
+    self: DataflowAnalyzer,
     modulecode: ModuleCode | None,
     context: ScopeContext,
     module_path: list[str],
@@ -242,53 +442,81 @@ def _walk_module_code(
     for equation in modulecode.equationblocks or []:
         label = f"EQ:{getattr(equation, 'name', '<unnamed>')}"
         for statement in equation.code or []:
-            _record_statement(self, statement, context, module_path, label, accesses)
-    for sequence in modulecode.sequences or []:
-        _walk_sequence(self, sequence, context, module_path, accesses)
+            _record_statement(self, statement, context, module_path, label, None, accesses)
+    for sequence_index, sequence in enumerate(modulecode.sequences or []):
+        sequence_name = getattr(sequence, "name", "<unnamed>")
+        sequence_key = (*module_path, f"SQ:{sequence_index}:{sequence_name}")
+        _walk_sequence(self, sequence, context, module_path, sequence_key, accesses)
 
 
 def _walk_sequence(
-    self: Any,
+    self: DataflowAnalyzer,
     sequence: Sequence,
     context: ScopeContext,
     module_path: list[str],
+    sequence_key: tuple[str, ...],
     accesses: list[_SiteAccess],
 ) -> None:
-    _walk_sequence_nodes(self, sequence.code or [], context, module_path, accesses)
+    _walk_sequence_nodes(self, sequence.code or [], context, module_path, sequence_key, accesses)
 
 
 def _walk_sequence_nodes(
-    self: Any,
-    nodes: SequenceABC[object],
+    self: DataflowAnalyzer,
+    nodes: SequenceABC[SFCBodyItem],
     context: ScopeContext,
     module_path: list[str],
+    sequence_key: tuple[str, ...],
     accesses: list[_SiteAccess],
 ) -> None:
     for index, node in enumerate(nodes):
         if isinstance(node, SFCStep):
             _walk_step(
-                self, node, context, module_path, accesses, direct_self_loop=_step_has_direct_self_loop(nodes, index)
+                self,
+                node,
+                context,
+                module_path,
+                sequence_key,
+                accesses,
+                direct_self_loop=_step_has_direct_self_loop(nodes, index),
             )
             continue
         if isinstance(node, SFCTransition):
             loop_step = _transition_loop_step_name(nodes, index)
             label = None if loop_step is None else f"STEP:{loop_step}:TRANS:{node.name or '<unnamed>'}"
-            _record_expression(self, node.condition, context, module_path, label, accesses)
+            _record_expression(
+                self,
+                node.condition,
+                context,
+                module_path,
+                label,
+                sequence_key,
+                accesses,
+                frozenset(),
+            )
             continue
-        if isinstance(node, SFCAlternative | SFCParallel):
+        if isinstance(node, SFCAlternative):
             for branch in node.branches or []:
-                _walk_sequence_nodes(self, branch or [], context, module_path, accesses)
+                _walk_sequence_nodes(self, branch or [], context, module_path, sequence_key, accesses)
+            continue
+        if isinstance(node, SFCParallel):
+            # Branches of one parallel block run at the same time, so each gets
+            # its own sequence key. Alternative branches, by contrast, keep the
+            # key they share with their siblings and stay mutually exclusive.
+            for branch_index, branch in enumerate(node.branches or []):
+                branch_key = (*sequence_key, f"PAR:{index}:{branch_index}")
+                _walk_sequence_nodes(self, branch or [], context, module_path, branch_key, accesses)
             continue
         if isinstance(node, SFCSubsequence | SFCTransitionSub):
-            _walk_sequence_nodes(self, node.body or [], context, module_path, accesses)
+            _walk_sequence_nodes(self, node.body or [], context, module_path, sequence_key, accesses)
             continue
 
 
 def _walk_step(
-    self: Any,
+    self: DataflowAnalyzer,
     step: SFCStep,
     context: ScopeContext,
     module_path: list[str],
+    sequence_key: tuple[str, ...],
     accesses: list[_SiteAccess],
     *,
     direct_self_loop: bool,
@@ -301,45 +529,32 @@ def _walk_step(
     ):
         label = f"{base}:{phase}" if (phase == "ACTIVE" or direct_self_loop) else None
         for statement in statements:
-            _record_statement(self, statement, context, module_path, label, accesses)
-
-
-def _collect_entry_step_names(nodes: SequenceABC[object]) -> set[str]:
-    for node in nodes:
-        if isinstance(node, SFCStep):
-            return {(node.name or "").casefold()}
-        if isinstance(node, SFCParallel | SFCAlternative):
-            active: set[str] = set()
-            for branch in node.branches or []:
-                active.update(_collect_entry_step_names(branch or []))
-            if active:
-                return active
-            continue
-        if isinstance(node, SFCSubsequence | SFCTransitionSub):
-            active = _collect_entry_step_names(node.body or [])
-            if active:
-                return active
-    return set()
+            _record_statement(self, statement, context, module_path, label, sequence_key, accesses)
 
 
 def _step_has_direct_self_loop(nodes: SequenceABC[object], index: int) -> bool:
+    """Whether an explicit ``SFCFork`` targets this step.
+
+    A terminal step is not a loop: a transition with no fork ends the sequence
+    and its ENTER/EXIT code runs once. Only a fork that names the step itself
+    makes those phases continuous.
+    """
     node = nodes[index]
     if not isinstance(node, SFCStep):
         return False
-    step_key = (node.name or "").casefold()
-    if isinstance(node.fork, SFCFork) and any(target.casefold() == step_key for target in node.fork.targets):
+    step_key = identifier_key(node.name or "")
+    if isinstance(node.fork, SFCFork) and any(identifier_key(target) == step_key for target in node.fork.targets):
         return True
     if index + 1 >= len(nodes):
         return False
     next_node = nodes[index + 1]
     if not isinstance(next_node, SFCTransition):
         return False
+    if next_node.condition is False:
+        return False
     if isinstance(next_node.fork, SFCFork):
-        return any(target.casefold() == step_key for target in next_node.fork.targets)
-    tail = nodes[index + 2 :]
-    if not tail:
-        return True
-    return not _collect_entry_step_names(tail)
+        return any(identifier_key(target) == step_key for target in next_node.fork.targets)
+    return False
 
 
 def _transition_loop_step_name(nodes: SequenceABC[object], index: int) -> str | None:
@@ -354,62 +569,170 @@ def _transition_loop_step_name(nodes: SequenceABC[object], index: int) -> str | 
 
 
 def _record_statement(
-    self: Any,
-    statement: object,
+    self: DataflowAnalyzer,
+    statement: CodeItem,
     context: ScopeContext,
     module_path: list[str],
     continuous_site: str | None,
+    sequence_key: tuple[str, ...] | None,
     accesses: list[_SiteAccess],
+    guard_facts: frozenset[GuardConstraint] = frozenset(),
 ) -> None:
     if isinstance(statement, IfStmt):
         for condition, branch_statements in statement.branches:
-            _record_expression(self, condition, context, module_path, continuous_site, accesses)
+            _record_expression(
+                self,
+                condition,
+                context,
+                module_path,
+                continuous_site,
+                sequence_key,
+                accesses,
+                guard_facts,
+            )
+            branch_guard_facts = guard_facts | _condition_guard_facts(self, condition, context)
             for branch_statement in branch_statements:
-                _record_statement(self, branch_statement, context, module_path, continuous_site, accesses)
+                _record_statement(
+                    self,
+                    branch_statement,
+                    context,
+                    module_path,
+                    continuous_site,
+                    sequence_key,
+                    accesses,
+                    branch_guard_facts,
+                )
+        else_guard_facts = guard_facts
+        for condition, _branch_statements in statement.branches:
+            else_guard_facts |= _condition_guard_facts(self, condition, context, negated=True)
         for else_statement in statement.else_block or ():
-            _record_statement(self, else_statement, context, module_path, continuous_site, accesses)
+            _record_statement(
+                self,
+                else_statement,
+                context,
+                module_path,
+                continuous_site,
+                sequence_key,
+                accesses,
+                else_guard_facts,
+            )
         return
 
     if isinstance(statement, Assignment):
-        _record_expression(self, statement.value, context, module_path, continuous_site, accesses)
-        _record_ref(self, statement.target, _WRITE, context, module_path, continuous_site, accesses)
+        _record_expression(
+            self,
+            statement.value,
+            context,
+            module_path,
+            continuous_site,
+            sequence_key,
+            accesses,
+            guard_facts,
+        )
+        _record_ref(
+            self,
+            statement.target,
+            _WRITE,
+            context,
+            module_path,
+            continuous_site,
+            sequence_key,
+            accesses,
+            guard_facts,
+        )
         return
 
     if isinstance(statement, FuncCallStmt):
-        args = _sequence_as_list(statement.call.args)
-        _record_call_arguments(self, statement.call.name, args, context, module_path, continuous_site, accesses)
+        args = list(statement.call.args)
+        _record_call_arguments(
+            self,
+            statement.call.name,
+            args,
+            context,
+            module_path,
+            continuous_site,
+            sequence_key,
+            accesses,
+            guard_facts,
+        )
         return
 
-    _record_expression(self, statement, context, module_path, continuous_site, accesses)
+    _record_expression(
+        self,
+        statement,
+        context,
+        module_path,
+        continuous_site,
+        sequence_key,
+        accesses,
+        guard_facts,
+    )
+
+
+def _condition_guard_facts(
+    self: DataflowAnalyzer,
+    condition: SLExpression,
+    context: ScopeContext,
+    *,
+    negated: bool = False,
+) -> frozenset[GuardConstraint]:
+    """Return the simple facts the condition proves, or none when unknown."""
+
+    def resolve_symbol(expr: SLExpression) -> tuple[str, ...] | None:
+        resolved = self._resolve_ref(expr, context)
+        return None if resolved is None else resolved.symbol_key
+
+    return extract_guard_constraints(condition, resolve_symbol, negated=negated)
 
 
 def _record_call_arguments(
-    self: Any,
+    self: DataflowAnalyzer,
     function_name: str | None,
-    args: list[Any],
+    args: list[SLExpression],
     context: ScopeContext,
     module_path: list[str],
     continuous_site: str | None,
+    sequence_key: tuple[str, ...] | None,
     accesses: list[_SiteAccess],
+    guard_facts: frozenset[GuardConstraint],
 ) -> None:
-    signature = get_function_signature(function_name) if function_name else None
+    signature = resolve_call_signature(function_name)
     for index, argument in enumerate(args):
-        direction = "in"
-        if signature is not None and index < len(signature.parameters):
-            direction = signature.parameters[index].direction
-        if direction in {"in", "in var", "inout"}:
-            _record_expression(self, argument, context, module_path, continuous_site, accesses)
-        if direction in {"out", "inout"}:
-            _record_ref(self, argument, _WRITE, context, module_path, continuous_site, accesses)
+        parameter = signature.parameters[index] if signature is not None and index < len(signature.parameters) else None
+        if parameter is None or parameter.is_input:
+            _record_expression(
+                self,
+                argument,
+                context,
+                module_path,
+                continuous_site,
+                sequence_key,
+                accesses,
+                guard_facts,
+            )
+        if parameter is not None and parameter.is_output:
+            _record_ref(
+                self,
+                argument,
+                _WRITE,
+                context,
+                module_path,
+                continuous_site,
+                sequence_key,
+                accesses,
+                guard_facts,
+            )
 
 
 def _record_expression(
-    self: Any,
+    self: DataflowAnalyzer,
     node: object,
     context: ScopeContext,
     module_path: list[str],
     continuous_site: str | None,
+    sequence_key: tuple[str, ...] | None,
     accesses: list[_SiteAccess],
+    guard_facts: frozenset[GuardConstraint],
 ) -> None:
     for event in walk(node, prune=lambda current: isinstance(current, FuncCall)):
         current = event.node
@@ -417,25 +740,39 @@ def _record_expression(
             _record_call_arguments(
                 self,
                 current.name,
-                _sequence_as_list(current.args),
+                list(current.args),
                 context,
                 module_path,
                 continuous_site,
+                sequence_key,
                 accesses,
+                guard_facts,
             )
             continue
         if isinstance(current, VarRef):
-            _record_ref(self, current, _READ, context, module_path, continuous_site, accesses)
+            _record_ref(
+                self,
+                current,
+                _READ,
+                context,
+                module_path,
+                continuous_site,
+                sequence_key,
+                accesses,
+                guard_facts,
+            )
 
 
 def _record_ref(
-    self: Any,
-    ref: object,
+    self: DataflowAnalyzer,
+    ref: SLExpression,
     kind: str,
     context: ScopeContext,
     module_path: list[str],
     continuous_site: str | None,
+    sequence_key: tuple[str, ...] | None,
     accesses: list[_SiteAccess],
+    guard_facts: frozenset[GuardConstraint],
 ) -> None:
     resolved = self._resolve_ref(ref, context)
     if resolved is None:
@@ -445,20 +782,22 @@ def _record_ref(
     full_name = _ref_full_name(ref)
     if full_name is not None:
         variable, field_path, decl_path, _display = context.resolve_variable(full_name)
-        if variable is not None:
+        if variable is not None:  # pragma: no branch - the earlier resolve already succeeded
             decl_module_path = tuple(decl_path)
             parts = [*decl_path, variable.name, *(segment for segment in field_path.split(".") if segment)]
             display_path = ".".join(parts)
     accesses.append(
         _SiteAccess(
             module_path=tuple(module_path),
-            symbol_key=resolved.symbol_root_key,
+            symbol_key=resolved.symbol_key,
             symbol_display=display_path,
             decl_module_path=decl_module_path,
             is_state_variable=bool(resolved.is_state_variable),
             continuous_site=continuous_site,
             kind=kind,
             site=continuous_site or "",
+            sequence_key=sequence_key,
+            guard_facts=guard_facts,
         )
     )
 

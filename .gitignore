@@ -20,9 +20,16 @@
 *.s#*
 *.p#*
 
+# The benchmark unit template is shared source, not a local SattLine file.
+!bench/unit_template.s
+
 # OPC files
 *.icf
 *.cfg
+
+# The ICF analyzer corpus keeps its channel configuration in the repository.
+!tests/fixtures/corpus/semantic/analyzer/icf/channels/*.icf
+!tests/fixtures/corpus/semantic/analyzer/icf_cases/channels/*.icf
 
 # Windows NTFS Zone.Identifier markers (browser/download ADS) — never commit
 *:Zone.Identifier

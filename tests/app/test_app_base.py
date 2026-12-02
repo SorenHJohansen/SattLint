@@ -1,28 +1,50 @@
-# pyright: reportUnknownArgumentType=false, reportUnknownLambdaType=false, reportArgumentType=false, reportPrivateUsage=false
+# pyright: reportUnknownLambdaType=false, reportUnknownArgumentType=false
+# The fake ctypes entry point and the module stand-ins carry dynamic attributes;
+# lambdas in those tables cannot carry parameter annotations.
 from __future__ import annotations
 
 import builtins
 import ctypes
 import logging
+from collections.abc import Callable
+from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from types import ModuleType
+from typing import Any, TypedDict, Unpack, cast
 
 import pytest
 
 from sattlint import config as config_module
+from sattlint.config import DEFAULT_CONFIG
+from sattlint.config.types import ConfigDict
 from sattlint.core import interaction as interaction_module
 from sattlint.core import terminal as terminal_module
 from sattlint.core.logging import apply_debug
 
 
-class _FakeKernelCall:
-    def __init__(self, fn: Any) -> None:
-        self._fn = fn
-        self.argtypes: Any = None
-        self.restype: Any = None
-        self.calls: list[tuple[Any, ...]] = []
+def _debug_config(debug: bool) -> ConfigDict:
+    """A complete config table whose only varied knob is the debug flag."""
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    cfg["debug"] = debug
+    return cfg
 
-    def __call__(self, *args: Any) -> Any:
+
+def _module(module_name: str, **attributes: object) -> ModuleType:
+    """A module stand-in for the os/sys seams, with the attributes tests supply."""
+    module = ModuleType(module_name)
+    for attribute_name, value in attributes.items():
+        setattr(module, attribute_name, value)
+    return module
+
+
+class _FakeKernelCall:
+    def __init__(self, fn: Callable[..., object]) -> None:
+        self._fn = fn
+        self.argtypes: object = None
+        self.restype: object = None
+        self.calls: list[tuple[object, ...]] = []
+
+    def __call__(self, *args: object) -> object:
         self.calls.append(args)
         return self._fn(*args)
 
@@ -31,7 +53,7 @@ class _FakeKernel32:
     def __init__(
         self,
         *,
-        stdout_handle: Any = 42,
+        stdout_handle: object = 42,
         info_ok: bool = True,
         fill_char_ok: bool = True,
         fill_attr_ok: bool = True,
@@ -39,7 +61,9 @@ class _FakeKernel32:
     ) -> None:
         self.GetStdHandle = _FakeKernelCall(lambda _handle: stdout_handle)
 
-        def _get_console_screen_buffer_info(_handle: Any, info_ptr: Any) -> bool:
+        def _get_console_screen_buffer_info(_handle: object, info_ptr: Any) -> bool:
+            # The byref argument has no public type; its target is the console
+            # info structure production fills in.
             info = info_ptr._obj
             info.dwSize.X = 4
             info.dwSize.Y = 3
@@ -52,7 +76,15 @@ class _FakeKernel32:
         self.SetConsoleCursorPosition = _FakeKernelCall(lambda *_args: cursor_ok)
 
 
-def _install_fake_kernel(monkeypatch: pytest.MonkeyPatch, **kwargs: Any) -> _FakeKernel32:
+class _KernelFailureCase(TypedDict, total=False):
+    stdout_handle: object
+    info_ok: bool
+    fill_char_ok: bool
+    fill_attr_ok: bool
+    cursor_ok: bool
+
+
+def _install_fake_kernel(monkeypatch: pytest.MonkeyPatch, **kwargs: Unpack[_KernelFailureCase]) -> _FakeKernel32:
     kernel32 = _FakeKernel32(**kwargs)
     monkeypatch.setattr(ctypes, "WinDLL", lambda *_args, **_kwargs: kernel32, raising=False)
     monkeypatch.setattr(ctypes, "get_last_error", lambda: 99, raising=False)
@@ -60,9 +92,9 @@ def _install_fake_kernel(monkeypatch: pytest.MonkeyPatch, **kwargs: Any) -> _Fak
 
 
 def test_config_save_emits_confirmation(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    cfg = {"debug": False}
+    cfg = _debug_config(debug=False)
     config_path = Path("config.toml")
-    seen: dict[str, Any] = {}
+    seen: dict[str, object] = {}
 
     monkeypatch.setattr(
         config_module,
@@ -80,9 +112,9 @@ def test_config_save_emits_confirmation(monkeypatch: pytest.MonkeyPatch, capsys:
 
 
 def test_load_self_check_and_target_exists_delegate(monkeypatch: pytest.MonkeyPatch) -> None:
-    cfg = {"debug": False}
+    cfg = _debug_config(debug=False)
     config_path = Path("config.toml")
-    seen: dict[str, Any] = {}
+    seen: dict[str, object] = {}
 
     monkeypatch.setattr(config_module, "load_config", lambda path: (seen.setdefault("load_path", path), True))
     monkeypatch.setattr(config_module, "self_check", lambda data: seen.setdefault("self_check_cfg", data) is cfg)
@@ -115,11 +147,11 @@ def test_apply_debug_switches_log_levels(monkeypatch: pytest.MonkeyPatch) -> Non
     original_log_level = sattlint_logger.level
 
     try:
-        apply_debug({"debug": True})
+        apply_debug(_debug_config(debug=True))
         assert root_logger.level == logging.DEBUG
         assert sattlint_logger.level == logging.DEBUG
 
-        apply_debug({"debug": False})
+        apply_debug(_debug_config(debug=False))
         assert root_logger.level == logging.INFO
         assert sattlint_logger.level == logging.INFO
     finally:
@@ -127,42 +159,27 @@ def test_apply_debug_switches_log_levels(monkeypatch: pytest.MonkeyPatch) -> Non
         sattlint_logger.setLevel(original_log_level)
 
 
-def test_configure_windows_console_api_wrapper_delegates(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: dict[str, Any] = {}
-    monkeypatch.setattr(
-        terminal_module,
-        "_configure_windows_console_api",
-        lambda kernel32, coord_type, buffer_info_type: seen.update(
-            {
-                "kernel32": kernel32,
-                "coord_type": coord_type,
-                "buffer_info_type": buffer_info_type,
-            }
-        ),
-    )
+def test_apply_debug_ignores_non_boolean_truthy_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    import logging as _logging  # noqa: PLC0415 - mirror root logger state cleanly
 
-    terminal_module.configure_windows_console_api("kernel32", "coord", "buffer")
+    sattlint_logger = _logging.getLogger("SattLint")
+    root_logger = _logging.getLogger()
+    original_root_level = root_logger.level
+    original_log_level = sattlint_logger.level
 
-    assert seen == {
-        "kernel32": "kernel32",
-        "coord_type": "coord",
-        "buffer_info_type": "buffer",
-    }
-
-
-def test_clear_windows_console_wrapper_delegates(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[str] = []
-    monkeypatch.setattr(terminal_module, "_clear_windows_console", lambda: calls.append("clear"))
-
-    terminal_module.clear_windows_console()
-
-    assert calls == ["clear"]
+    try:
+        apply_debug(cast(ConfigDict, {"debug": "false"}))
+        assert root_logger.level == logging.INFO
+        assert sattlint_logger.level == logging.INFO
+    finally:
+        root_logger.setLevel(original_root_level)
+        sattlint_logger.setLevel(original_log_level)
 
 
 def test_clear_windows_console_executes_success_path(monkeypatch: pytest.MonkeyPatch) -> None:
     kernel32 = _install_fake_kernel(monkeypatch)
 
-    terminal_module._clear_windows_console()
+    terminal_module.clear_windows_console()
 
     assert kernel32.GetStdHandle.calls
     assert kernel32.GetConsoleScreenBufferInfo.calls
@@ -183,13 +200,13 @@ def test_clear_windows_console_executes_success_path(monkeypatch: pytest.MonkeyP
 )
 def test_clear_windows_console_raises_for_each_windows_api_failure(
     monkeypatch: pytest.MonkeyPatch,
-    kwargs: dict[str, Any],
+    kwargs: _KernelFailureCase,
     message: str,
 ) -> None:
     _install_fake_kernel(monkeypatch, **kwargs)
 
     with pytest.raises(OSError, match=message):
-        terminal_module._clear_windows_console()
+        terminal_module.clear_windows_console()
 
 
 def test_clear_screen_covers_default_windows_helper_and_ansi_paths(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -204,11 +221,11 @@ def test_clear_screen_covers_default_windows_helper_and_ansi_paths(monkeypatch: 
             "write": lambda self, text: writes.append(text),
         },
     )()
-    monkeypatch.setattr(terminal_module, "_clear_windows_console", lambda: clears.append("clear"))
+    monkeypatch.setattr(terminal_module, "_default_clear_windows_console", lambda: clears.append("clear"))
 
     terminal_module.clear_screen(
-        os_module=type("_Os", (), {"name": "nt", "system": lambda self, command: 1})(),
-        sys_module=type("_Sys", (), {"stdout": stdout})(),
+        os_module=_module("os", name="nt", system=lambda _command: 1),
+        sys_module=_module("sys", stdout=stdout),
     )
 
     assert clears == ["clear"]
@@ -216,8 +233,8 @@ def test_clear_screen_covers_default_windows_helper_and_ansi_paths(monkeypatch: 
     assert flushes == ["flush"]
 
     terminal_module.clear_screen(
-        os_module=type("_Os", (), {"name": "posix", "system": lambda self, command: 1})(),
-        sys_module=type("_Sys", (), {"stdout": stdout})(),
+        os_module=_module("os", name="posix", system=lambda _command: 1),
+        sys_module=_module("sys", stdout=stdout),
         clear_windows_console=lambda: None,
     )
 
@@ -238,8 +255,8 @@ def test_clear_screen_falls_back_to_cls_or_ansi_after_windows_error() -> None:
     )()
 
     terminal_module.clear_screen(
-        os_module=type("_Os", (), {"name": "nt", "system": lambda self, command: cls_calls.append(command) or 0})(),
-        sys_module=type("_Sys", (), {"stdout": stdout_cls})(),
+        os_module=_module("os", name="nt", system=lambda command: cls_calls.append(command) or 0),
+        sys_module=_module("sys", stdout=stdout_cls),
         clear_windows_console=lambda: (_ for _ in ()).throw(OSError("boom")),
     )
 
@@ -247,8 +264,8 @@ def test_clear_screen_falls_back_to_cls_or_ansi_after_windows_error() -> None:
     assert ansi_writes == []
 
     terminal_module.clear_screen(
-        os_module=type("_Os", (), {"name": "nt", "system": lambda self, command: 1})(),
-        sys_module=type("_Sys", (), {"stdout": stdout_cls})(),
+        os_module=_module("os", name="nt", system=lambda _command: 1),
+        sys_module=_module("sys", stdout=stdout_cls),
         clear_windows_console=lambda: (_ for _ in ()).throw(OSError("boom")),
     )
 

@@ -1,22 +1,31 @@
+# pyright: reportPrivateUsage=false
+# Module helpers read analyzer-private seams by design.
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Protocol
+
+from sattlint.parser_api import CodeComment, SLExpression
 
 from ...resolution.scope import ScopeContext
+from ...utils.casefolding import identifier_key
 from ..shared._dedupe import remember_once
 from ._dataflow_common import PendingWrite, ResolvedRef, ScalarValue, StateMap
 
+if TYPE_CHECKING:
+    from . import DataflowAnalyzer
 
-class DataflowIssueReportingMixin:
+
+# A Protocol base lets each method annotate ``self`` with the concrete analyzer.
+class DataflowIssueReportingMixin(Protocol):
     def _report_conflicting_constants(
-        self: Any,
+        self: DataflowAnalyzer,
         resolved: ResolvedRef,
         value: ScalarValue,
         previous_value: ScalarValue,
         module_path: list[str],
     ) -> None:
         site = self._site_str()
-        dedupe_key = (tuple(module_path), site, resolved.display_name.casefold())
+        dedupe_key = (tuple(module_path), site, identifier_key(resolved.display_name))
         if not remember_once(self._reported_conflicting_constants, dedupe_key):
             return
         self._add_issue(
@@ -35,13 +44,17 @@ class DataflowIssueReportingMixin:
         )
 
     def _report_dead_overwrite(
-        self: Any,
+        self: DataflowAnalyzer,
         pending: PendingWrite,
         resolved: ResolvedRef,
         module_path: list[str],
     ) -> None:
+        if any(pending in entry_writes for entry_writes in self._conditional_entry_writes):
+            return
         site = self._site_str()
-        dedupe_key = (tuple(module_path), site, pending.display_name.casefold())
+        if pending.is_enter_reset and pending.sites == (site,):
+            return
+        dedupe_key = (tuple(module_path), site, identifier_key(pending.display_name))
         if not remember_once(self._reported_dead_overwrite, dedupe_key):
             return
         self._add_issue(
@@ -57,12 +70,12 @@ class DataflowIssueReportingMixin:
         )
 
     def _report_scan_cycle_stale_read(
-        self: Any,
+        self: DataflowAnalyzer,
         resolved: ResolvedRef,
         module_path: list[str],
     ) -> None:
         site = self._site_str()
-        dedupe_key = (tuple(module_path), site, resolved.display_name.casefold())
+        dedupe_key = (tuple(module_path), site, identifier_key(resolved.display_name))
         if not remember_once(self._reported_scan_cycle_stale_read, dedupe_key):
             return
         self._add_issue(
@@ -80,12 +93,12 @@ class DataflowIssueReportingMixin:
         )
 
     def _report_scan_cycle_implicit_new(
-        self: Any,
+        self: DataflowAnalyzer,
         resolved: ResolvedRef,
         module_path: list[str],
     ) -> None:
         site = self._site_str()
-        dedupe_key = (tuple(module_path), site, resolved.display_name.casefold())
+        dedupe_key = (tuple(module_path), site, identifier_key(resolved.display_name))
         if not remember_once(self._reported_scan_cycle_implicit_new, dedupe_key):
             return
         self._add_issue(
@@ -103,8 +116,8 @@ class DataflowIssueReportingMixin:
         )
 
     def _report_expression_temporal_hazards(
-        self: Any,
-        expr: Any,
+        self: DataflowAnalyzer,
+        expr: SLExpression | CodeComment | None,
         context: ScopeContext,
         module_path: list[str],
         state: StateMap,
@@ -128,7 +141,7 @@ class DataflowIssueReportingMixin:
 
         for group in grouped.values():
             sample = next(iter(group["old"] or group["explicit_new"] or group["implicit_current"]), None)
-            if sample is None:
+            if sample is None:  # pragma: no cover - grouping always fills one list
                 continue
             if not self._has_pending_write_for_symbol(state, sample):
                 continue

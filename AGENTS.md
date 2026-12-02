@@ -10,9 +10,17 @@
 
 ## Codebase Exploration
 
-- Use Semble when it makes sense: discovery, symbol lookup, and similar-code search.
-- For targeted reads, exact files, or when Semble misses, use `read`, `grep`, and `glob`.
-- Prefer the cheapest reliable tool; do not force Semble for a one-line lookup.
+- Use Semble first when the task is discovery-shaped: where something lives,
+  who calls it, which analyzers or modules implement a behavior, which tests
+  cover a seam, or what similar code already exists. One focused query, then
+  navigate to the returned path and line instead of grepping the same content.
+- Use `read`, `grep`, and `glob` when the target is already known: a file named
+  by the task or plan, a single symbol or literal, a config key, or when a
+  Semble query misses.
+- Do not force Semble for a one-line lookup, and do not repeat a search it
+  already answered.
+- When a change crosses modules, name the discovery query and its top hit in the
+  change summary, so the route can be checked without redoing the search.
 
 ## Quick Reference
 
@@ -26,9 +34,12 @@
 `.slproj` is the central concept. A project file captures all analysis settings — targets, directories, mode, documentation, output/cache paths — in a single checked-in file. Paths in `.slproj` are relative to the file itself, making projects portable.
 
 - `sattlint project show` inspects a `.slproj`
+- `sattlint project init` scaffolds one, `project targets` lists units, and `project check` validates roots and targets
+- `sattlint review` writes Change Review artifacts, and `sattlint baseline` manages accepted findings
+- `sattlint runs` and `sattlint show` inspect stored history and one finding
 - `sattlint analyze` runs analyzers headlessly and emits JSON/NDJSON/text
 - `sattlint findings` / `sattlint show` query stored runs without re-analyzing
-- `sattlint analyzers list` reports analyzer keys, categories, and rule IDs
+- `sattlint analyzers list` reports analyzer keys, categories, and default severities
 - `--project PATH` selects an explicit project file; otherwise discovery walks up from CWD
 - Project settings are merged over `~/.config/sattlint/config.toml` defaults
 - See `src/sattlint/project/` for the implementation: `types.py`, `io.py`, `models.py`
@@ -46,7 +57,18 @@
 ## Key Docs
 
 - `AGENTS_REFERENCE.md` (repo map, quality gates, validation map, core beliefs), `ARCHITECTURE.md`
+- `docs/README.md` (canonical user and architecture documentation index)
 - `.github/instructions/*.md`
+
+## SattLine Semantics
+
+- A module type is always instantiated in the program or library that declares
+  it. It may have no invocation anywhere else.
+- A target-owned module type therefore always has an instance inside the
+  analyzed picture. A `TypeDef:` path that still has no instance after the
+  target rewrite names dependency code outside the analyzed scope, so analyzers
+  drop it instead of reporting it. Do not add a special case that keeps an
+  uninvoked target-owned type: that state does not exist.
 
 ## Critical Invariants
 
@@ -93,4 +115,4 @@
 - Describe behavior in plain language and use the documented user-facing label. Keep machine IDs inside machine-readable JSON when a consumer needs them.
 - Public names are fine: repository file paths, public API names, and documented labels.
 
-Last Updated: 2026-10-31
+Last Updated: 2026-11-30

@@ -1,0 +1,324 @@
+"""Discover configured project targets and validate their identity.
+
+A target is a bare unit name, not a file name. The association of a target with
+a program or library is inferred from the configured root it was found under,
+because the project file does not declare it. The scan is used by
+``project targets`` and ``project check``; it never parses a source file.
+
+Two files for one unit with different extensions are the two versions of that
+unit, not a duplicate: ``Mixer.s`` is the draft version and ``Mixer.x`` the
+official one. Only two files with the same extension shadow each other. Files
+whose extension the active mode does not read are reported as ignored, so a
+mode that hides every source file cannot look like an empty directory.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import cast
+
+from ..config.types import ConfigDict, ConfigMode
+from ..parser_api import LoadMode, UnitIdentity, code_ext_candidates
+from ..utils.casefolding import dedupe_unit_names, unit_key
+from .root_order import ordered_root_entries
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectTarget:
+    """One target the configured roots can provide."""
+
+    name: str
+    kind: str
+    path: Path
+
+
+@dataclass(frozen=True, slots=True)
+class ModeInference:
+    """The mode ``project init`` chooses for a directory, and why."""
+
+    mode: ConfigMode
+    reason: str
+
+
+@dataclass(slots=True)
+class TargetScan:
+    """Discovered targets plus identity problems the user must resolve.
+
+    ``mode`` is the active load mode and ``ignored_files`` holds every regular
+    source file the mode does not read, so a caller can explain an empty
+    target list instead of blaming the configured names.
+    """
+
+    targets: list[ProjectTarget] = field(default_factory=list[ProjectTarget])
+    warnings: list[str] = field(default_factory=list[str])
+    errors: list[str] = field(default_factory=list[str])
+    mode: ConfigMode = "official"
+    ignored_files: list[Path] = field(default_factory=list[Path])
+
+
+@dataclass(frozen=True, slots=True)
+class _RootCodeFiles:
+    """The source files one root holds, split by the active mode."""
+
+    active: Mapping[str, list[Path]]
+    ignored: tuple[Path, ...]
+
+
+def _mode_name(cfg: ConfigDict) -> ConfigMode:
+    mode = str(cfg.get("mode", "official")).strip().casefold()
+    return "draft" if mode == "draft" else "official"
+
+
+def _load_mode(cfg: ConfigDict) -> LoadMode:
+    return LoadMode.DRAFT if _mode_name(cfg) == "draft" else LoadMode.OFFICIAL
+
+
+def _candidate_code_suffixes() -> tuple[str, ...]:
+    """Every extension either load mode reads, in official-then-draft order."""
+    suffixes: list[str] = []
+    for mode in (LoadMode.OFFICIAL, LoadMode.DRAFT):
+        for extension in code_ext_candidates(mode):
+            lowered = extension.lower()
+            if lowered not in suffixes:
+                suffixes.append(lowered)
+    return tuple(suffixes)
+
+
+#: Every extension a project source file can carry, whichever mode is active.
+CANDIDATE_CODE_SUFFIXES = _candidate_code_suffixes()
+
+
+def _ordered_roots(roots: list[tuple[Path, str]]) -> tuple[tuple[Path, str], ...]:
+    """Configured roots in the parser's lookup order, with shadowed roots dropped.
+
+    The parser keeps one library per directory name, so a later root with the
+    same name contributes nothing. Discovery must not list a target the loader
+    can never resolve.
+    """
+    return ordered_root_entries(roots)
+
+
+def _configured_roots(cfg: ConfigDict) -> tuple[tuple[Path, str], ...]:
+    roots: list[tuple[Path, str]] = []
+    raw_program = str(cfg.get("program_dir", "") or "").strip()
+    if raw_program:
+        roots.append((Path(raw_program).expanduser(), "program"))
+    for raw in cfg.get("other_lib_dirs") or ():
+        text = str(raw).strip()
+        if text:
+            roots.append((Path(text).expanduser(), "library"))
+    raw_abb = str(cfg.get("ABB_lib_dir", "") or "").strip()
+    if raw_abb:
+        roots.append((Path(raw_abb).expanduser(), "library"))
+    return _ordered_roots(roots)
+
+
+def _scan_root(
+    root: Path,
+    *,
+    active_suffixes: frozenset[str],
+    candidate_suffixes: frozenset[str],
+) -> _RootCodeFiles:
+    """Split one root's source files into the active mode's targets and the rest.
+
+    The parser indexes one directory level per root, so the scan reads one
+    level too. It never opens a file.
+    """
+    active: dict[str, list[Path]] = {}
+    ignored: list[Path] = []
+    if not root.is_dir():
+        return _RootCodeFiles(active=active, ignored=())
+    for path in sorted(root.iterdir(), key=lambda entry: entry.name):
+        if not path.is_file():
+            continue
+        suffix = path.suffix.lower()
+        if suffix not in candidate_suffixes:
+            continue
+        if suffix in active_suffixes:
+            active.setdefault(unit_key(path.stem), []).append(path)
+            continue
+        ignored.append(path)
+    return _RootCodeFiles(active=active, ignored=tuple(ignored))
+
+
+def _mode_switch(mode: ConfigMode) -> str:
+    return "draft" if mode == "official" else "official"
+
+
+def ignored_candidates_message(files: Sequence[Path], mode: ConfigMode) -> str:
+    """Why the active mode skipped these files, and which mode would read them."""
+    counts: dict[str, int] = {}
+    for path in files:
+        suffix = path.suffix.lower()
+        counts[suffix] = counts.get(suffix, 0) + 1
+    parts = ", ".join(f"{count} {suffix} file(s)" for suffix, count in sorted(counts.items()))
+    return f"{parts} ignored because mode is {mode}; use mode = {_mode_switch(mode)}."
+
+
+def _same_suffix_warnings(stem: str, paths: Sequence[Path], root: Path) -> list[str]:
+    """Warn only about files that shadow each other through the same extension."""
+    by_suffix: dict[str, list[Path]] = {}
+    for path in paths:
+        by_suffix.setdefault(path.suffix.lower(), []).append(path)
+    warnings: list[str] = []
+    for suffix, same in by_suffix.items():
+        if len(same) < 2:
+            continue
+        shown = ", ".join(path.name for path in same)
+        warnings.append(
+            f"Duplicate target {stem!r} in {root}: {shown}. Both files use the {suffix} extension, "
+            "so one shadows the other; remove or rename one."
+        )
+    return warnings
+
+
+def duplicate_target_warnings(names: Sequence[str]) -> list[str]:
+    """Warn about each configured target that repeats an earlier name.
+
+    Identity follows the language name rule, so a case-only repeat is a
+    duplicate too. The first spelling is the one the loader keeps, so every
+    warning names that spelling alongside the repeat it replaces.
+    """
+    non_blank = [name.strip() for name in names if name.strip()]
+    kept = dedupe_unit_names(non_blank)
+    if len(kept) == len(non_blank):
+        return []
+    kept_by_key = {unit_key(name): name for name in kept}
+    seen: dict[str, int] = {}
+    warnings: list[str] = []
+    for name in non_blank:
+        key = unit_key(name)
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] == 1:
+            continue
+        first = kept_by_key[key]
+        warnings.append(
+            "Duplicate target in analyzed_programs_and_libraries: "
+            f"{first!r} and {name!r} name one unit; the spelling {first!r} is kept."
+        )
+    return warnings
+
+
+def scan_project_targets(cfg: ConfigDict) -> TargetScan:
+    """List targets under the configured roots and report identity problems.
+
+    A unit's ``.s`` and ``.x`` files are one target; a mode that cannot read
+    every file reports the ignored ones instead of returning an empty list
+    without explanation.
+    """
+    mode = _mode_name(cfg)
+    active_suffixes = frozenset(extension.lower() for extension in code_ext_candidates(_load_mode(cfg)))
+    candidate_suffixes = frozenset(CANDIDATE_CODE_SUFFIXES)
+    scan = TargetScan(mode=mode)
+    seen: dict[str, ProjectTarget] = {}
+    configured_targets = _configured_targets(cfg)
+    scan.warnings.extend(duplicate_target_warnings(configured_targets))
+
+    for root, kind in _configured_roots(cfg):
+        root_files = _scan_root(root, active_suffixes=active_suffixes, candidate_suffixes=candidate_suffixes)
+        scan.ignored_files.extend(root_files.ignored)
+        for stem_key, paths in root_files.active.items():
+            scan.warnings.extend(_same_suffix_warnings(paths[0].stem, paths, root))
+            path = paths[0]
+            existing = seen.get(stem_key)
+            if existing is not None:
+                if existing.path != path:  # pragma: no branch - ordered roots drop duplicate real paths
+                    scan.errors.append(
+                        f"Target {path.stem!r} is provided by both {existing.path} and {path}. "
+                        "Remove one file or correct program_dir, ABB_lib_dir, or other_lib_dirs."
+                    )
+                continue
+            seen[stem_key] = ProjectTarget(name=path.stem, kind=kind, path=path)
+
+    if scan.ignored_files:
+        scan.warnings.append(ignored_candidates_message(scan.ignored_files, mode))
+
+    for index, raw_target in enumerate(configured_targets):
+        name = str(raw_target)
+        identity = UnitIdentity.of(name)
+        suffix = Path(name).suffix.lower()
+        if suffix in candidate_suffixes:
+            scan.errors.append(
+                f"analyzed_programs_and_libraries[{index}] {name!r} includes the file suffix {suffix}. "
+                f"Use {Path(name).stem!r} instead."
+            )
+            continue
+        if identity.key not in seen:
+            scan.errors.append(
+                f"analyzed_programs_and_libraries[{index}] {name!r} was not found under program_dir, "
+                "ABB_lib_dir, or other_lib_dirs. Correct the directory or the unit name."
+            )
+
+    scan.targets = sorted(seen.values(), key=lambda target: (unit_key(target.name), str(target.path)))
+    return scan
+
+
+def infer_project_mode(directory: Path) -> ModeInference:
+    """Choose the mode that does not hide the directory's source files.
+
+    A directory with only ``.s`` files needs draft mode, because official mode
+    reads only ``.x``. A mixed directory also needs draft mode so no file is
+    hidden. An empty directory keeps the documented official default.
+    """
+    official = frozenset(extension.lower() for extension in code_ext_candidates(LoadMode.OFFICIAL))
+    draft_only = frozenset(extension.lower() for extension in code_ext_candidates(LoadMode.DRAFT)) - official
+    official_text = ", ".join(sorted(official))
+    draft_text = ", ".join(sorted(draft_only))
+    official_count = 0
+    draft_count = 0
+    try:
+        entries = sorted(directory.iterdir(), key=lambda entry: entry.name)
+    except OSError:
+        entries = []
+    for path in entries:
+        if not path.is_file():
+            continue
+        suffix = path.suffix.lower()
+        if suffix in official:
+            official_count += 1
+        elif suffix in draft_only:
+            draft_count += 1
+    if official_count and not draft_count:
+        return ModeInference(
+            mode="official",
+            reason=f"Only {official_text} source files were found, and official mode reads them.",
+        )
+    if draft_count and not official_count:
+        return ModeInference(
+            mode="draft",
+            reason=f"Only {draft_text} source files were found, and official mode reads only {official_text}.",
+        )
+    if draft_count and official_count:
+        return ModeInference(
+            mode="draft",
+            reason=(
+                f"{draft_text} and {official_text} source files were found, and draft mode reads both "
+                f"while official mode ignores the {draft_text} files."
+            ),
+        )
+    return ModeInference(
+        mode="official",
+        reason=f"No {draft_text} or {official_text} source files were found, so the default official mode was kept.",
+    )
+
+
+def _configured_targets(cfg: Mapping[str, object]) -> tuple[str, ...]:
+    raw = cfg.get("analyzed_programs_and_libraries")
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    items = cast(Sequence[object], raw)
+    return tuple(str(value).strip() for value in items if str(value).strip())
+
+
+__all__ = [
+    "CANDIDATE_CODE_SUFFIXES",
+    "ModeInference",
+    "ProjectTarget",
+    "TargetScan",
+    "duplicate_target_warnings",
+    "ignored_candidates_message",
+    "infer_project_mode",
+    "scan_project_targets",
+]

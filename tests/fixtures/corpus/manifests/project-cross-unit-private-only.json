@@ -1,0 +1,23 @@
+{
+  "case_id": "project-cross-unit-private-only",
+  "mode": "project",
+  "project_file": "../project/cross-unit/private-only/project.slproj",
+  "expectation": {
+    "exit_status": 0,
+    "selected_analyzers": ["variables", "moduletype-usage"],
+    "targets": [
+      {
+        "name": "App",
+        "is_library": false,
+        "loaded_units": ["App", "LibOwner"],
+        "missing_dependencies": [],
+        "rule_counts": {},
+        "finding_count": 0
+      }
+    ],
+    "total_finding_count": 0,
+    "forbidden_finding_ids": [],
+    "forbidden_paths": [],
+    "failures": []
+  }
+}

@@ -1,14 +1,15 @@
+# These tests deliberately exercise private analyzer seams.
+# pyright: reportPrivateUsage=false
+
 from __future__ import annotations
 
 from collections.abc import Sequence as Seq
 
 from sattline_parser.models.ast_model import (
-    BasePicture,
     CodeItem,
     Equation,
-    FrameModule,
     ModuleCode,
-    ModuleHeader,
+    ScalarDatatype,
     Sequence,
     SFCAlternative,
     SFCBodyItem,
@@ -18,18 +19,25 @@ from sattline_parser.models.ast_model import (
     SFCSubsequence,
     SFCTransition,
     SFCTransitionSub,
-    Simple_DataType,
-    SingleModule,
     Variable,
 )
 from sattline_parser.models.expressions import Assignment, FuncCall, FuncCallStmt, IfStmt, NotOp, VarRef
 
-from sattlint.reporting.variables_report import IssueKind, VariableIssue
-from tests.helpers.reset_contamination_api import reset_contamination_module
-
-
-def _hdr(name: str) -> ModuleHeader:
-    return ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0))
+from sattlint.analyzers.reset_contamination import (
+    ResetContaminationAnalyzer,
+)
+from sattlint.analyzers.reset_contamination._reset_latching import (
+    BooleanPathState,
+    collect_boolean_seq_block_paths,
+    collect_boolean_stmt_block_paths,
+    collect_boolean_stmt_paths,
+    compact_boolean_path_states,
+    merge_boolean_parallel_branch_results,
+    scan_seq_nodes_for_latching,
+    scan_stmt_for_latching,
+)
+from sattlint.reporting.variables_report import ImplicitLatchIssue, IssueKind, VariableIssue
+from sattlint.utils.casefolding import identifier_key
 
 
 def _varref(name: str) -> VarRef:
@@ -48,89 +56,11 @@ def _bool_step(name: str, statements: Seq[CodeItem]) -> SFCStep:
     return SFCStep(kind="step", name=name, code=SFCCodeBlocks(active=list(statements)))
 
 
-def test_detection_walks_frame_submodules_for_reset_and_latching() -> None:
-    child = SingleModule(
-        header=_hdr("Child"),
-        moduledefs=[],
-        moduleparameters=[],
-        localvariables=[
-            Variable(name="Counter", datatype=Simple_DataType.INTEGER),
-            Variable(name="Other", datatype=Simple_DataType.INTEGER),
-            Variable(name="ResetValue", datatype=Simple_DataType.INTEGER),
-            Variable(name="SeqResetOld", datatype=Simple_DataType.BOOLEAN),
-            Variable(name="Start", datatype=Simple_DataType.BOOLEAN),
-            Variable(name="Latch", datatype=Simple_DataType.BOOLEAN),
-        ],
-        submodules=[],
-        modulecodes=[
-            ModuleCode(
-                equationblocks=[
-                    _eq(
-                        "ResetEq",
-                        [
-                            IfStmt(
-                                branches=(
-                                    (
-                                        NotOp(operand=_varref("OpSeq.Reset")),
-                                        (Assignment(target=_varref("Counter"), value=_varref("ResetValue")),),
-                                    ),
-                                    (
-                                        NotOp(operand=_varref("SeqResetOld")),
-                                        (Assignment(target=_varref("Other"), value=_varref("ResetValue")),),
-                                    ),
-                                ),
-                                else_block=None,
-                            ),
-                            Assignment(target=_varref("SeqResetOld"), value=_varref("OpSeq.Reset")),
-                        ],
-                    ),
-                    _eq(
-                        "LatchEq",
-                        [
-                            IfStmt(
-                                branches=((_varref("Start"), (Assignment(target=_varref("Latch"), value=True),)),),
-                                else_block=None,
-                            ),
-                        ],
-                    ),
-                ],
-                sequences=[_seq("OpSeq", [])],
-            )
-        ],
-        parametermappings=[],
-    )
-    picture = BasePicture(header=_hdr("Root"), submodules=[FrameModule(header=_hdr("Frame"), submodules=[child])])
-
-    reset_issues: list[VariableIssue] = []
-    latch_issues: list[VariableIssue] = []
-
-    reset_contamination_module.detect_reset_contamination(
-        picture,
-        reset_issues,
-        limit_to_module_path=["Root", "Frame", "Child"],
-    )
-    reset_contamination_module.detect_implicit_latching(
-        picture,
-        latch_issues,
-        limit_to_module_path=["Root", "Frame", "Child"],
-    )
-
-    assert any(
-        issue.module_path == ["Root", "Frame", "Child"]
-        and issue.variable is not None
-        and issue.variable.name == "Counter"
-        for issue in reset_issues
-    )
-    assert [(issue.module_path, issue.variable.name) for issue in latch_issues if issue.variable is not None] == [
-        (["Root", "Frame", "Child"], "Latch")
-    ]
-
-
 def test_reset_helpers_collect_nested_refs_and_skip_fully_reset_paths() -> None:
     env = {
-        "counter": Variable(name="Counter", datatype=Simple_DataType.INTEGER),
-        "resetvalue": Variable(name="ResetValue", datatype=Simple_DataType.INTEGER),
-        "seqresetold": Variable(name="SeqResetOld", datatype=Simple_DataType.BOOLEAN),
+        identifier_key("Counter"): Variable(name="Counter", datatype=ScalarDatatype.INTEGER),
+        "resetvalue": Variable(name="ResetValue", datatype=ScalarDatatype.INTEGER),
+        identifier_key("SeqResetOld"): Variable(name="SeqResetOld", datatype=ScalarDatatype.BOOLEAN),
     }
     modulecode = ModuleCode(
         equationblocks=[
@@ -179,19 +109,19 @@ def test_reset_helpers_collect_nested_refs_and_skip_fully_reset_paths() -> None:
     )
 
     issues: list[VariableIssue] = []
-    reset_contamination_module._check_for_modulecode(modulecode, env, ["Root"], issues)
+    ResetContaminationAnalyzer._check_for_modulecode(modulecode, env, ["Root"], issues)
 
     assert issues == []
-    assert "opseq.reset" in reset_contamination_module._collect_var_refs(modulecode)
-    assert reset_contamination_module._collect_reset_old_vars(modulecode, "opseq.reset") == {"SeqResetOld"}
+    assert identifier_key("opseq.reset") in ResetContaminationAnalyzer._collect_var_refs(modulecode)
+    assert ResetContaminationAnalyzer._collect_reset_old_vars(modulecode, "opseq.reset") == {"SeqResetOld"}
 
 
 def test_latching_helpers_cover_boolean_paths_and_sequence_recursion() -> None:
     env = {
-        "flag": Variable(name="Flag", datatype=Simple_DataType.BOOLEAN),
-        "otherflag": Variable(name="OtherFlag", datatype=Simple_DataType.BOOLEAN),
+        identifier_key("Flag"): Variable(name="Flag", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("OtherFlag"): Variable(name="OtherFlag", datatype=ScalarDatatype.BOOLEAN),
     }
-    states = reset_contamination_module._collect_boolean_stmt_paths(
+    states = collect_boolean_stmt_paths(
         IfStmt(
             branches=(
                 (True, (Assignment(target=_varref("Flag"), value=True),)),
@@ -203,9 +133,9 @@ def test_latching_helpers_cover_boolean_paths_and_sequence_recursion() -> None:
             else_block=(FuncCallStmt(call=FuncCall(name="SetBooleanValue", args=(_varref("Flag"), False))),),
         ),
         env,
-        [reset_contamination_module._BooleanPathState()],
+        [BooleanPathState()],
     )
-    seq_states = reset_contamination_module._collect_boolean_seq_block_paths(
+    seq_states = collect_boolean_seq_block_paths(
         [
             SFCStep(
                 kind="step",
@@ -238,18 +168,18 @@ def test_latching_helpers_cover_boolean_paths_and_sequence_recursion() -> None:
             SFCTransitionSub(name="SubGate", body=[Assignment(target=_varref("OtherFlag"), value=False)]),  # pyright: ignore[reportArgumentType]
         ],
         env,
-        [reset_contamination_module._BooleanPathState()],
+        [BooleanPathState()],
     )
-    merged_states = reset_contamination_module._merge_boolean_parallel_branch_results(
+    merged_states = merge_boolean_parallel_branch_results(
         [
-            [reset_contamination_module._BooleanPathState(true_writes={("flag", ""): (env["flag"], "")})],
-            [reset_contamination_module._BooleanPathState(false_writes={("otherflag", ""): (env["otherflag"], "")})],
+            [BooleanPathState(true_writes={("FLAG", ""): (env[identifier_key("FLAG")], "")})],
+            [BooleanPathState(false_writes={("OTHERFLAG", ""): (env[identifier_key("OTHERFLAG")], "")})],
         ]
     )
-    assert reset_contamination_module._merge_boolean_parallel_branch_results([]) == []
+    assert merge_boolean_parallel_branch_results([]) == []
 
     issues: list[VariableIssue] = []
-    reset_contamination_module._scan_stmt_for_latching(
+    scan_stmt_for_latching(
         IfStmt(
             branches=((True, (Assignment(target=_varref("Flag"), value=True),)),),
             else_block=(FuncCallStmt(call=FuncCall(name="SetBooleanValue", args=(_varref("Flag"), False))),),
@@ -261,7 +191,7 @@ def test_latching_helpers_cover_boolean_paths_and_sequence_recursion() -> None:
         site="EQ:Guard",
         sequence_name="SeqA",
     )
-    reset_contamination_module._scan_seq_nodes_for_latching(
+    scan_seq_nodes_for_latching(
         [
             _bool_step("LatchStep", [Assignment(target=_varref("Flag"), value=True)]),
             SFCAlternative(
@@ -290,7 +220,128 @@ def test_latching_helpers_cover_boolean_paths_and_sequence_recursion() -> None:
     assert any(state.true_writes for state in states)
     assert any(state.false_writes for state in states)
     assert seq_states
-    assert merged_states[0].true_writes == {("flag", ""): (env["flag"], "")}
-    assert merged_states[0].false_writes == {("otherflag", ""): (env["otherflag"], "")}
+    assert merged_states[0].true_writes == {("FLAG", ""): (env[identifier_key("FLAG")], "")}
+    assert merged_states[0].false_writes == {("OTHERFLAG", ""): (env[identifier_key("OTHERFLAG")], "")}
     assert any(issue.kind is IssueKind.IMPLICIT_LATCH for issue in issues)
-    assert any(issue.sequence_name == "Main" for issue in issues)
+    assert any(isinstance(issue, ImplicitLatchIssue) and issue.sequence_name == "Main" for issue in issues)
+
+
+def test_boolean_parallel_merge_caps_the_frontier() -> None:
+    def _branch(prefix: str) -> list[BooleanPathState]:
+        states: list[BooleanPathState] = []
+        for index in range(10):
+            variable = Variable(name=f"{prefix}{index}", datatype=ScalarDatatype.BOOLEAN)
+            states.append(BooleanPathState(true_writes={(f"{prefix}{index}".casefold(), ""): (variable, "")}))
+        return states
+
+    merged = merge_boolean_parallel_branch_results([_branch("Left"), _branch("Right")])
+
+    assert len(merged) == 1
+    assert len(merged[0].true_writes) == 20
+
+
+def test_sequential_boolean_branches_keep_the_frontier_bounded() -> None:
+    """A long chain of IF/ELSE statements must not double the frontier per branch."""
+    env = {
+        identifier_key("Enable"): Variable(name="Enable", datatype=ScalarDatatype.BOOLEAN),
+        identifier_key("Flag"): Variable(name="Flag", datatype=ScalarDatatype.BOOLEAN),
+    }
+    statements: list[CodeItem] = [
+        IfStmt(
+            branches=((_varref("Enable"), (Assignment(target=_varref("Flag"), value=True),)),),
+            else_block=(Assignment(target=_varref("Flag"), value=False),),
+        )
+        for _ in range(200)
+    ]
+
+    states = collect_boolean_stmt_block_paths(statements, env, [BooleanPathState()])
+    issues: list[VariableIssue] = []
+    scan_stmt_for_latching(statements, env, ["Root"], issues, set(), site="EQ:Many")
+
+    assert 0 < len(states) <= 64
+    assert issues == []
+
+
+def test_boolean_overflow_keeps_only_false_writes_common_to_every_path() -> None:
+    """Merging a frontier may keep true writes, but only must-false writes survive."""
+    shared = Variable(name="Shared", datatype=ScalarDatatype.BOOLEAN)
+    states: list[BooleanPathState] = []
+    universal_states: list[BooleanPathState] = []
+    for index in range(100):
+        variable = Variable(name=f"Flag{index}", datatype=ScalarDatatype.BOOLEAN)
+        true_writes = {(f"FLAG{index}", ""): (variable, "")}
+        states.append(
+            BooleanPathState(
+                true_writes=true_writes,
+                false_writes={("SHARED", ""): (shared, "")} if index % 2 == 0 else {},
+            )
+        )
+        universal_states.append(
+            BooleanPathState(
+                true_writes=true_writes,
+                false_writes={("SHARED", ""): (shared, "")},
+            )
+        )
+
+    merged = compact_boolean_path_states(states)
+    universal = compact_boolean_path_states(universal_states)
+
+    assert len(merged) == 1
+    assert len(merged[0].true_writes) == 100
+    assert merged[0].false_writes == {}
+    assert universal[0].false_writes == {("SHARED", ""): (shared, "")}
+
+
+def test_sequential_branch_overflow_keeps_a_genuine_latch() -> None:
+    """A merged frontier must not hide a latch that one path really keeps."""
+    env = {identifier_key("Enable"): Variable(name="Enable", datatype=ScalarDatatype.BOOLEAN)}
+    statements: list[CodeItem] = []
+    for index in range(65):
+        name = f"Flag{index}"
+        env[identifier_key(name)] = Variable(name=name, datatype=ScalarDatatype.BOOLEAN)
+        statements.append(
+            IfStmt(
+                branches=((_varref("Enable"), (Assignment(target=_varref(name), value=True),)),),
+                else_block=(Assignment(target=_varref(name), value=False),),
+            )
+        )
+    statements.append(
+        IfStmt(
+            branches=((_varref("Enable"), (Assignment(target=_varref("Flag0"), value=True),)),),
+            else_block=None,
+        )
+    )
+
+    issues: list[VariableIssue] = []
+    scan_stmt_for_latching(statements, env, ["Root"], issues, set(), site="EQ:Overflow")
+
+    assert any(isinstance(issue, ImplicitLatchIssue) and issue.variable.name == "Flag0" for issue in issues)
+
+
+def test_sequential_sfc_parallel_nodes_keep_the_frontier_bounded() -> None:
+    """Parallel nodes in one sequence must not multiply the frontier per node."""
+    env = {identifier_key("Enable"): Variable(name="Enable", datatype=ScalarDatatype.BOOLEAN)}
+    nodes: list[SFCParallel] = []
+    for node_index in range(5):
+        branches: list[list[SFCBodyItem]] = []
+        for branch_index in range(2):
+            name = f"Flag{node_index}{branch_index}"
+            env[identifier_key(name)] = Variable(name=name, datatype=ScalarDatatype.BOOLEAN)
+            branches.append(
+                [
+                    _bool_step(
+                        name,
+                        [
+                            IfStmt(
+                                branches=((_varref("Enable"), (Assignment(target=_varref(name), value=True),)),),
+                                else_block=(Assignment(target=_varref(name), value=False),),
+                            )
+                        ],
+                    )
+                ]
+            )
+        nodes.append(SFCParallel(branches=branches))
+
+    states = collect_boolean_seq_block_paths(nodes, env, [BooleanPathState()])
+
+    assert 0 < len(states) <= 64

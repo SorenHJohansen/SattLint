@@ -1,4 +1,3 @@
-# pyright: reportUnknownVariableType=false, reportUnknownMemberType=false, reportAttributeAccessIssue=false
 """Analyzer isolation and ordering tests (Phase R4).
 
 Verifies that each analyzer can run in isolation and that the full suite
@@ -7,18 +6,17 @@ produces equivalent results regardless of execution order.
 
 from __future__ import annotations
 
-from typing import Any, cast
-
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader
 
 from sattlint.analyzers._registry_dispatch import run_registry_analyzer
 from sattlint.analyzers.framework import (
     AnalysisContext,
     AnalysisSharedArtifacts,
+    AnalyzerSpec,
     Report,
     build_analysis_context,
 )
-from sattlint.analyzers.registry import get_enabled_analyzers
+from sattlint.analyzers.registry import get_selectable_analyzers
 
 
 def _hdr(name: str) -> ModuleHeader:
@@ -32,8 +30,8 @@ def _make_base_picture() -> BasePicture:
         moduletype_defs=[],
         localvariables=[],
         submodules=[],
-        modulecodes=[],
-        moduledefs=[],
+        modulecode=None,
+        moduledef=None,
     )
 
 
@@ -47,15 +45,12 @@ def _make_context(
     )
 
 
-def _get_enabled_specs() -> list[Any]:
-    return get_enabled_analyzers()
+def _get_enabled_specs() -> list[AnalyzerSpec]:
+    return get_selectable_analyzers()
 
 
 def _issues_key(report: Report) -> tuple[str, ...]:
-    issues = getattr(report, "issues", None)
-    if not isinstance(issues, list):
-        return ()
-    return tuple(str(getattr(issue, "rule", getattr(issue, "kind", ""))) for issue in cast(list[Any], issues))
+    return tuple(str(issue.issue_kind) for issue in report.issues)
 
 
 # ---------------------------------------------------------------------------

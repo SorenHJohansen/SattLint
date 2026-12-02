@@ -8,11 +8,22 @@ labelling, and last-changed date.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Protocol, runtime_checkable
 
-from .variables_report import VariablesReport
+
+@runtime_checkable
+class _TargetNamedReport(Protocol):
+    """A report that carries the analyzed target name as its primary label."""
+
+    basepicture_name: str
+
+
+@runtime_checkable
+class _NameOnlyReport(Protocol):
+    """A report that exposes only a ``name`` label."""
+
+    name: str
 
 
 def _origin_file_name(value: object) -> str | None:
@@ -24,26 +35,28 @@ def _origin_file_name(value: object) -> str | None:
     return None
 
 
-def normalize_report_target_name(report: Any, target_name: str) -> Any:
+def normalize_report_target_name[ReportT](report: ReportT, target_name: str) -> ReportT:
+    """Label a report with the analyzed target name.
+
+    Reports expose the target name either as ``basepicture_name`` or as
+    ``name``. Only those labels are renamed; a report without a writable label
+    is returned unchanged.
+    """
     if not target_name:
         return report
-
-    for attr_name in ("basepicture_name", "name"):
-        if not hasattr(report, attr_name):
-            continue
-        try:
-            setattr(report, attr_name, target_name)
-        except AttributeError:
-            continue
+    if isinstance(report, _TargetNamedReport):
+        report.basepicture_name = target_name
+    elif isinstance(report, _NameOnlyReport):
+        report.name = target_name
     return report
 
 
-def select_report_source_path(
-    project_bp: Any,
-    graph: Any,
+def select_report_source_path[ProjectBp, Graph](
+    project_bp: ProjectBp,
+    graph: Graph,
     *,
-    source_paths_for_current_target_fn: Callable[[Any, Any], set[Path]],
-    casefold_equal_fn: Callable[[str, str], bool],
+    source_paths_for_current_target_fn: Callable[[ProjectBp, Graph], set[Path]],
+    unit_equal_fn: Callable[[str, str], bool],
     preferred_suffixes: frozenset[str] | None = None,
 ) -> Path | None:
     try:
@@ -61,7 +74,7 @@ def select_report_source_path(
             return root_source_path
 
     origin_file_name = _origin_file_name(getattr(project_bp, "origin_file", None))
-    candidates = [path for path in source_paths if origin_file_name and casefold_equal_fn(path.name, origin_file_name)]
+    candidates = [path for path in source_paths if origin_file_name and unit_equal_fn(path.name, origin_file_name)]
     if not candidates:
         candidates = list(source_paths)
 
@@ -78,8 +91,8 @@ def select_report_source_path(
 
 
 def source_version_label(
-    project_bp: Any,
-    graph: Any,
+    project_bp: object,
+    graph: object,
     source_path: Path | None,
     *,
     draft_source_suffixes: frozenset[str],
@@ -102,28 +115,3 @@ def source_version_label(
     if suffix in official_source_suffixes:
         return "official"
     return None
-
-
-def source_last_changed(source_path: Path | None) -> str | None:
-    if source_path is None:
-        return None
-
-    try:
-        return datetime.fromtimestamp(source_path.stat().st_mtime).strftime("%Y-%m-%d")
-    except OSError:
-        return None
-
-
-def attach_variable_report_metadata(
-    report: VariablesReport,
-    project_bp: Any,
-    graph: Any,
-    *,
-    select_report_source_path_fn: Callable[[Any, Any], Path | None],
-    source_version_label_fn: Callable[[Any, Any, Path | None], str | None],
-    source_last_changed_fn: Callable[[Path | None], str | None],
-) -> VariablesReport:
-    source_path = select_report_source_path_fn(project_bp, graph)
-    report.analyzed_version = source_version_label_fn(project_bp, graph, source_path)
-    report.last_changed = source_last_changed_fn(source_path)
-    return report

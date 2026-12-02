@@ -3,20 +3,22 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from types import SimpleNamespace
-from typing import Any
 
 import pytest
 
 from sattlint.analyzers.variables import IssueKind
 from sattlint.analyzers.variables import _variables_execution as variables_execution_module
+from sattlint.core.timings import PhaseTiming
+from tests.helpers.variable_test_support import ns as _ns
+
+
+def _noop(*_args: object, **_kwargs: object) -> None:
+    return None
 
 
 def test_variables_execution_filters_noisy_unresolved_debug_names(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    helper: Any
-
     def _trace(*_args: object, **_kwargs: object) -> None:
         return None
 
@@ -24,7 +26,7 @@ def test_variables_execution_filters_noisy_unresolved_debug_names(
         return None
 
     def _record_phase_timing(phase: str, _started_at: object, _ended_at: object | None = None) -> None:
-        helper._phase_timings.append({"phase": phase, "duration_ms": 1.0})
+        helper._phase_timings.append(PhaseTiming(phase=phase, duration_ms=1.0))
 
     def _run_timed_phase(_phase: str, callback: Callable[[], object]) -> object:
         return callback()
@@ -41,13 +43,13 @@ def test_variables_execution_filters_noisy_unresolved_debug_names(
         helper._unresolved_variable_lookup_total = 18
 
     def _collect_basepicture_issues(_path: list[str]) -> None:
-        helper._issues.extend([SimpleNamespace(kind=IssueKind.UNUSED), SimpleNamespace(kind=IssueKind.UNUSED)])
+        helper._issues.extend([_ns(kind=IssueKind.UNUSED), _ns(kind=IssueKind.UNUSED)])
 
-    helper: Any = SimpleNamespace(
+    helper = _ns(
         _issues=[],
         _param_mapping_issue_indexes={},
-        context_builder=SimpleNamespace(issues=[]),
-        graphics_attachments=SimpleNamespace(
+        context_builder=_ns(issues=[]),
+        graphics_attachments=_ns(
             bindings=(),
             composite_occurrences=(),
             composite_records=(),
@@ -60,7 +62,7 @@ def test_variables_execution_filters_noisy_unresolved_debug_names(
         _selected_issue_kinds=frozenset({IssueKind.UNUSED}),
         _analyzed_target_is_library=False,
         _include_dependency_moduletype_usage=False,
-        bp=SimpleNamespace(header=SimpleNamespace(name="Root"), localvariables=[], submodules=[], moduletype_defs=[]),
+        bp=_ns(header=_ns(name="Root"), localvariables=[], submodules=[], moduletype_defs=[]),
         debug=True,
         _trace=_trace,
         _update_status=_update_status,
@@ -76,7 +78,7 @@ def test_variables_execution_filters_noisy_unresolved_debug_names(
         _add_global_scope_minimization_issues=lambda: None,
         _add_hidden_global_coupling_issues=lambda: None,
         _add_high_fan_in_out_issues=lambda: None,
-        _add_unused_datatype_field_issues=lambda: None,
+        _add_unused_datatype_field_issues=_noop,
     )
 
     with caplog.at_level(logging.DEBUG, logger="SattLint"):

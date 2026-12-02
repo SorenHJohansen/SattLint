@@ -1,15 +1,21 @@
 # pyright: reportPrivateUsage=false, reportUnusedClass=false
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import TYPE_CHECKING, Protocol, cast
+
+from sattlint.parser_api import SLExpression
 
 from ...resolution.scope import ScopeContext
 from ._dataflow_common import ConditionFact, ScalarValue
 from ._dataflow_condition_expr import compare_left, compare_parts, is_compare
 
+if TYPE_CHECKING:
+    from . import DataflowAnalyzer
 
-class _DataflowConditionFactsMixin:
-    def _facts_contradict(self: Any, facts: list[ConditionFact]) -> bool | None:
+
+# A Protocol base lets each method annotate ``self`` with the concrete analyzer.
+class _DataflowConditionFactsMixin(Protocol):
+    def _facts_contradict(self: DataflowAnalyzer, facts: list[ConditionFact]) -> bool | None:
         if not facts:
             return None
 
@@ -27,7 +33,7 @@ class _DataflowConditionFactsMixin:
             operator, literal = cast(tuple[str, ScalarValue], fact[2])
             if operator == "==":
                 equals.setdefault(key, set()).add(literal)
-            elif operator == "<>":
+            elif operator == "<>":  # pragma: no branch - compare facts are only == or <>
                 not_equals.setdefault(key, set()).add(literal)
 
         if any(len(values) > 1 for values in bool_truths.values()):
@@ -41,7 +47,7 @@ class _DataflowConditionFactsMixin:
 
         return None
 
-    def _facts_form_tautology(self: Any, facts: list[ConditionFact]) -> bool | None:
+    def _facts_form_tautology(self: DataflowAnalyzer, facts: list[ConditionFact]) -> bool | None:
         if not facts:
             return None
 
@@ -59,7 +65,7 @@ class _DataflowConditionFactsMixin:
             operator, literal = cast(tuple[str, ScalarValue], fact[2])
             if operator == "==":
                 equals.setdefault(key, set()).add(literal)
-            elif operator == "<>":
+            elif operator == "<>":  # pragma: no branch - compare facts are only == or <>
                 not_equals.setdefault(key, set()).add(literal)
 
         if any(len(values) > 1 for values in bool_truths.values()):
@@ -72,8 +78,8 @@ class _DataflowConditionFactsMixin:
         return None
 
     def _self_compare_truth(
-        self: Any,
-        condition: object,
+        self: DataflowAnalyzer,
+        condition: SLExpression | None,
         context: ScopeContext,
     ) -> bool | None:
         if is_compare(condition):

@@ -1,26 +1,33 @@
 {
-  "case_id": "valid-sequence-parallel",
-  "target_file": "../valid/SequenceParallel.s",
-  "mode": "workspace",
-  "expectation": {
-    "expected_finding_ids": [],
-    "artifact_fragments": {
-      "status.json": {
-        "execution_status": "ok",
-        "missing_dependency_count": 0
-      },
-      "summary.json": {
-        "missing_dependencies": []
-      }
+    "case_id": "valid-sequence-parallel",
+    "target_file": "../valid/SequenceParallel.s",
+    "mode": "workspace",
+    "expectation": {
+        "expected_finding_ids": [],
+        "artifact_fragments": {
+            "status.json": {
+                "missing_dependency_count": 0
+            },
+            "summary.json": {
+                "missing_dependencies": [],
+                "finding_count": 10,
+                "rule_counts": {
+                    "semantic.condition-always-false": 1,
+                    "semantic.condition-always-true": 3,
+                    "magic_number": 4,
+                    "semantic.never-read-write": 1,
+                    "semantic.read-only-non-const": 1
+                }
+            }
+        },
+        "forbidden_finding_ids": [
+            "corpus.execution-error",
+            "syntax.parse"
+        ]
     },
-    "forbidden_finding_ids": [
-      "corpus.execution-error",
-      "syntax.parse"
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
     ]
-  },
-  "required_artifacts": [
-    "findings.json",
-    "status.json",
-    "summary.json"
-  ]
 }

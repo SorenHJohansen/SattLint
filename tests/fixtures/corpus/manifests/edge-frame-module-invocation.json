@@ -1,17 +1,20 @@
 {
     "case_id": "edge-frame-module-invocation",
+    "description": "Load-only edge: no selectable analyzer reads the Frame_Module marker, so the pinned findings come from the child type and its instance, not from the marker.",
     "target_file": "../edge_cases/FrameModuleInvocation.s",
     "mode": "workspace",
     "expectation": {
         "expected_finding_ids": [],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
-                "finding_count": 0,
-                "rule_counts": {}
+                "finding_count": 2,
+                "rule_counts": {
+                    "module.unused_type": 1,
+                    "semantic.unused-variable": 1
+                }
             }
         },
         "forbidden_finding_ids": [

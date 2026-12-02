@@ -8,13 +8,13 @@
         ],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
                 "rule_counts": {
                     "semantic.duplicate-sibling-name": 1
-                }
+                },
+                "finding_count": 1
             }
         },
         "forbidden_finding_ids": [

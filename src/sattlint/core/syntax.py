@@ -4,9 +4,8 @@ import contextlib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import Enum
-from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Protocol
 
 from lark import Lark
 from lark.exceptions import UnexpectedInput, VisitError
@@ -15,20 +14,19 @@ from sattlint.parser_api import (
     BasePicture,
     SLTransformer,
     describe_parse_error,
-    load_source_text,
     source_text_for_parse,
 )
-from sattlint.parser_api import create_parser as parser_core_create_parser
 from sattlint.parser_api import parse_source_file as parser_core_parse_source_file
 from sattlint.parser_api import parse_source_text as parser_core_parse_source_text
 
+from ..config.string_capacities import STANDARD_STRING_CAPACITIES
 from ..graphics.graphics_context_helpers import (
     graphics_source_context_path,
     load_picture_display_source_context,
     picture_display_path_warnings,
     resolve_graphics_companion_path,
 )
-from ..graphics.picture_display_paths import correlate_picture_display_records
+from ..graphics.picture_display_paths import PictureDisplayOccurrence, correlate_picture_display_records
 from ..graphics.validation import GraphicsValidationResult, validate_graphics_file
 from ..validation.policy import validate_basepicture_strict
 from ..validation.shared import (
@@ -49,6 +47,19 @@ class SyntaxValidationResult:
     column: int | None = None
     warnings: tuple[str, ...] = ()
     warning_notices: tuple[ValidationNotice, ...] = ()
+
+
+class _ParseErrorDetails(Protocol):
+    """The part of a described parse failure this module reports."""
+
+    @property
+    def message(self) -> str: ...
+
+    @property
+    def line(self) -> int | None: ...
+
+    @property
+    def column(self) -> int | None: ...
 
 
 class CodeMode(Enum):
@@ -74,10 +85,6 @@ def code_ext_candidates(mode: CodeMode) -> tuple[str, ...]:
 
 def deps_ext_candidates(mode: CodeMode) -> tuple[str, ...]:
     return (deps_ext(mode),) if mode is CodeMode.OFFICIAL else (deps_ext(mode), ".z")
-
-
-def graphics_ext_candidates(mode: CodeMode) -> tuple[str, ...]:
-    return (".y",) if mode is CodeMode.OFFICIAL else (".g", ".y")
 
 
 def normalize_code_mode(mode: CodeMode | str | None) -> CodeMode | None:
@@ -120,14 +127,6 @@ def graphics_validation_to_syntax_result(
         warnings=tuple(combined_warnings),
         warning_notices=tuple(notice_warnings),
     )
-
-
-@lru_cache(maxsize=1)
-def create_sl_parser() -> Lark:
-    # Lark parser instances are reusable across parses; building one costs ~100ms+ even with
-    # sattline_parser's own on-disk grammar cache, and every load_project_graph() call built a
-    # fresh one. Cache it for the lifetime of the process instead.
-    return parser_core_create_parser()
 
 
 def parse_source_text(
@@ -181,22 +180,22 @@ def validate_single_file_syntax(
     code_path: Path,
     *,
     mode: CodeMode | str | None = None,
-    load_source_text_fn: Callable[..., str] = load_source_text,
     source_text_for_parse_fn: Callable[..., str] = source_text_for_parse,
     parser_core_parse_source_text_fn: Callable[..., BasePicture] = parser_core_parse_source_text,
-    validate_transformed_basepicture_fn: Callable[..., None] = validate_basepicture_strict,
-    describe_parse_error_fn: Callable[[UnexpectedInput, str], Any] = describe_parse_error,
+    validate_transformed_basepicture_fn: Callable[[BasePicture], None] = validate_basepicture_strict,
+    describe_parse_error_fn: Callable[[UnexpectedInput, str], _ParseErrorDetails] = describe_parse_error,
     validate_graphics_file_fn: Callable[[Path], GraphicsValidationResult] = validate_graphics_file,
     graphics_source_context_path_fn: Callable[[Path], Path | None] = graphics_source_context_path,
     load_picture_display_source_context_fn: Callable[[Path], BasePicture | None] = load_picture_display_source_context,
-    correlate_picture_display_records_fn: Callable[..., Any] = correlate_picture_display_records,
+    correlate_picture_display_records_fn: Callable[..., tuple[PictureDisplayOccurrence, ...]] = (
+        correlate_picture_display_records
+    ),
     picture_display_path_warnings_fn: Callable[..., tuple[ValidationNotice, ...]] = picture_display_path_warnings,
     resolve_graphics_companion_path_fn: Callable[..., Path | None] = resolve_graphics_companion_path,
     extract_error_position_fn: Callable[[Exception], tuple[int | None, int | None]] = extract_error_position,
     graphics_validation_to_syntax_result_fn: Callable[
         ..., SyntaxValidationResult
     ] = graphics_validation_to_syntax_result,
-    coerce_validation_notice_fn: Callable[[ValidationWarning], ValidationNotice] = coerce_validation_notice,
     structural_validation_error_cls: type[StructuralValidationError] = StructuralValidationError,
 ) -> SyntaxValidationResult:
     target_path = Path(code_path)
@@ -204,27 +203,40 @@ def validate_single_file_syntax(
         result = validate_graphics_file_fn(target_path)
         source_context = graphics_source_context_path_fn(target_path)
         warnings: tuple[ValidationNotice, ...] = ()
-        if (
-            source_context is not None
-            and (basepic := load_picture_display_source_context_fn(source_context)) is not None
-        ):
-            occurrences = correlate_picture_display_records_fn(
-                basepic, tuple(getattr(result, "picture_display_records", ()))
-            )
-            warnings = picture_display_path_warnings_fn(basepic, occurrences)
+        if source_context is not None:
+            basepic = load_picture_display_source_context_fn(source_context)
+            if basepic is None:
+                # A paired body that cannot be parsed would otherwise skip the
+                # whole path-diagnostic class without a trace. Name the skipped
+                # check so the gap is visible in the validation report.
+                warnings = (
+                    ValidationNotice(
+                        message=(
+                            "PictureDisplay path checks were skipped: the paired source file "
+                            f"{source_context.name!r} could not be parsed."
+                        )
+                    ),
+                )
+            else:
+                occurrences = correlate_picture_display_records_fn(
+                    basepic, tuple(getattr(result, "picture_display_records", ()))
+                )
+                warnings = picture_display_path_warnings_fn(
+                    basepic,
+                    occurrences,
+                    capacities=STANDARD_STRING_CAPACITIES,
+                )
         return graphics_validation_to_syntax_result_fn(target_path, result, warnings=warnings)
 
-    src = ""
     parse_src = ""
-    validation_warnings: list[ValidationWarning] = []
     try:
         # Parse the text the parser reads, so compressed sources keep their
         # original character coordinates in spans and diagnostics.
         parse_src = source_text_for_parse_fn(target_path)
         basepic = parser_core_parse_source_text_fn(parse_src, log_failures=False)
-        validate_transformed_basepicture_fn(basepic, warning_sink=validation_warnings.append)
+        validate_transformed_basepicture_fn(basepic)
     except UnexpectedInput as exc:
-        details = describe_parse_error_fn(exc, parse_src or src)
+        details = describe_parse_error_fn(exc, parse_src)
         return SyntaxValidationResult(
             file_path=target_path,
             ok=False,
@@ -232,7 +244,6 @@ def validate_single_file_syntax(
             message=details.message,
             line=details.line,
             column=details.column,
-            warning_notices=tuple(coerce_validation_notice_fn(warning) for warning in validation_warnings),
         )
     except VisitError as exc:
         line, column = extract_error_position_fn(exc)
@@ -244,7 +255,6 @@ def validate_single_file_syntax(
             message=message,
             line=line,
             column=column,
-            warning_notices=tuple(coerce_validation_notice_fn(warning) for warning in validation_warnings),
         )
     except structural_validation_error_cls as exc:
         line, column = extract_error_position_fn(exc)
@@ -255,7 +265,6 @@ def validate_single_file_syntax(
             message=str(exc),
             line=line,
             column=column,
-            warning_notices=tuple(coerce_validation_notice_fn(warning) for warning in validation_warnings),
         )
     except (OSError, RuntimeError, ValueError) as exc:
         line, column = extract_error_position_fn(exc)
@@ -267,27 +276,24 @@ def validate_single_file_syntax(
             message=str(exc),
             line=line,
             column=column,
-            warning_notices=tuple(coerce_validation_notice_fn(warning) for warning in validation_warnings),
         )
     except Exception as exc:
         line, column = extract_error_position_fn(exc)
         if line is None and column is None:
             raise
-        stage = "parse" if line is not None or column is not None else "validation"
         return SyntaxValidationResult(
             file_path=target_path,
             ok=False,
-            stage=stage,
+            stage="parse",
             message=str(exc),
             line=line,
             column=column,
-            warning_notices=tuple(coerce_validation_notice_fn(warning) for warning in validation_warnings),
         )
 
     companion_path = resolve_graphics_companion_path_fn(target_path, mode=mode)
     if companion_path is not None and companion_path != target_path:
         graphics_result = validate_graphics_file_fn(companion_path)
-        graphics_warnings = [*validation_warnings]
+        graphics_warnings: list[ValidationWarning] = []
         with contextlib.suppress(AttributeError):
             graphics_warnings.extend(
                 picture_display_path_warnings_fn(
@@ -295,6 +301,7 @@ def validate_single_file_syntax(
                     correlate_picture_display_records_fn(
                         basepic, tuple(getattr(graphics_result, "picture_display_records", ()))
                     ),
+                    capacities=STANDARD_STRING_CAPACITIES,
                 )
             )
         return graphics_validation_to_syntax_result_fn(
@@ -307,20 +314,4 @@ def validate_single_file_syntax(
         file_path=target_path,
         ok=True,
         stage="ok",
-        warnings=tuple(coerce_validation_notice_fn(warning).message for warning in validation_warnings),
-        warning_notices=tuple(coerce_validation_notice_fn(warning) for warning in validation_warnings),
-    )
-
-
-def raise_syntax_validation_failure(
-    result: SyntaxValidationResult,
-    *,
-    structural_validation_error_cls: type[StructuralValidationError] = StructuralValidationError,
-) -> None:
-    if result.ok:
-        return
-    raise structural_validation_error_cls(
-        result.message or "Syntax validation failed",
-        line=result.line,
-        column=result.column,
     )

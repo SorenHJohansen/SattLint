@@ -31,7 +31,7 @@ LOCALVARIABLES
 
 SUBMODULES
    Panel Invocation
-      ( 0.1 : InVar_ PanelX , -0.5 : InVar_ PanelY , 0.0 , 0.4 : InVar_ PanelW , 0.3 : InVar_ PanelH
+      ( 0.1 : InVar_ "PanelX" , -0.5 : InVar_ "PanelY" , 0.0 , 0.4 : InVar_ "PanelW" , 0.3 : InVar_ "PanelH"
        ) : PanelType;
 
 ModuleDef

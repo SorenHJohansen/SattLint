@@ -2,28 +2,38 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Sequence
 
-from sattlint.parser_api import Variable, VarRef, get_function_signature
+from sattlint.parser_api import SLExpression, Variable, VarRef
 
-from ._reset_path_state import WriteKey, WriteMap
+from ...core.call_signatures import resolve_call_signature
+from ...utils.casefolding import identifier_key
+from ._reset_path_state import PathState, WriteKey, WriteMap
 
 
 def _path_covers_write(reset_writes: WriteMap, key: WriteKey) -> bool:
-    var_key, _field_key = key
-    return key in reset_writes or (var_key, "") in reset_writes
+    var_key, field_key = key
+    if key in reset_writes or (var_key, "") in reset_writes:
+        return True
+    if not field_key:
+        return False
+    # Resetting a record (or a field subtree) clears every field beneath it.
+    return any(
+        reset_var == var_key and bool(reset_field) and field_key.startswith(f"{reset_field}.")
+        for reset_var, reset_field in reset_writes
+    )
 
 
-def _record_mode_write(target: Any, env: dict[str, Variable], state: Any) -> None:
+def _record_mode_write(target: VarRef, env: dict[str, Variable], state: PathState) -> None:
     bucket = state.reset_writes if state.reset_state == "reset" else state.run_writes
     _record_write(target, env, bucket)
 
 
 def _record_mode_function_call_writes(
     fn_name: str,
-    args: list[Any],
+    args: Sequence[SLExpression],
     env: dict[str, Variable],
-    state: Any,
+    state: PathState,
 ) -> None:
     bucket = state.reset_writes if state.reset_state == "reset" else state.run_writes
     _record_function_call_writes(fn_name, args, env, bucket)
@@ -38,7 +48,7 @@ def _split_var_ref(full_ref: str) -> tuple[str, str]:
     return base, field_path
 
 
-def _record_write(target: Any, env: dict[str, Variable], out: WriteMap) -> None:
+def _record_write(target: object, env: dict[str, Variable], out: WriteMap) -> None:
     if not isinstance(target, VarRef):
         return
     full_ref = target.name
@@ -47,27 +57,26 @@ def _record_write(target: Any, env: dict[str, Variable], out: WriteMap) -> None:
     base, field_path = _split_var_ref(full_ref)
     if not base:
         return
-    var = env.get(base.casefold())
+    var = env.get(identifier_key(base))
     if var is None:
         return
     field_path = field_path or ""
-    out[(var.name.casefold(), field_path.casefold())] = (var, field_path)
+    out[(identifier_key(var.name), identifier_key(field_path))] = (var, field_path)
 
 
 def _record_function_call_writes(
     fn_name: str,
-    args: list[Any],
+    args: Sequence[object],
     env: dict[str, Variable],
     out: WriteMap,
 ) -> None:
-    sig = get_function_signature(fn_name)
-    if sig is None:
+    signature = resolve_call_signature(fn_name)
+    if signature is None:
         return
     for idx, arg in enumerate(args):
-        if idx >= len(sig.parameters):
+        if idx >= len(signature.parameters):
             break
-        direction = sig.parameters[idx].direction
-        if direction not in ("out", "inout"):
+        if not signature.parameters[idx].is_output:
             continue
         if isinstance(arg, VarRef):
             _record_write(arg, env, out)

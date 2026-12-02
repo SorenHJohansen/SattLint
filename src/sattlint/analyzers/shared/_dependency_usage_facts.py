@@ -1,29 +1,26 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sattlint.parser_api import (
     Assignment,
     BasePicture,
+    CodeItem,
     FuncCall,
     FuncCallStmt,
     IfStmt,
     ModuleCode,
     ModuleTypeDef,
-    SFCAlternative,
-    SFCParallel,
-    SFCStep,
-    SFCSubsequence,
-    SFCTransition,
-    SFCTransitionSub,
+    SLExpression,
     VarRef,
-    get_function_signature,
     walk,
 )
 
+from ...core.call_signatures import resolve_call_signature
 from ...resolution.scope import ScopeContext
+from ...utils.casefolding import identifier_key
 from .._dependency_usage_scope_support import DependencyUsageScopeSupportMixin
+from .statement_sites import BlockKind, iter_statement_sites
 
 
 @dataclass(frozen=True)
@@ -49,6 +46,7 @@ class CallFact:
 class StatementFact:
     module_path: tuple[str, ...]
     site: str
+    block_kind: BlockKind
     reads: tuple[FactRef, ...]
     writes: tuple[FactRef, ...]
     calls: tuple[CallFact, ...]
@@ -103,7 +101,7 @@ class DependencyUsageFactCollector(DependencyUsageScopeSupportMixin):
         context: ScopeContext,
         module_path: list[str],
     ) -> None:
-        typedef_key = moduletype.name.casefold()
+        typedef_key = identifier_key(moduletype.name)
         if typedef_key in self._active_typedefs:
             return
         self._active_typedefs.add(typedef_key)
@@ -121,48 +119,16 @@ class DependencyUsageFactCollector(DependencyUsageScopeSupportMixin):
     ) -> None:
         if modulecode is None:
             return
-        for equation in modulecode.equationblocks or []:
-            site = f"equation block {equation.name!r}"
-            for statement in equation.code or []:
-                self._append_statement_fact(statement, context, module_path, site)
-        for sequence in modulecode.sequences or []:
-            self._walk_sequence_nodes(sequence.code or [], context, module_path, sequence.name or "")
-
-    def _walk_sequence_nodes(
-        self,
-        nodes: Sequence[object],
-        context: ScopeContext,
-        module_path: list[str],
-        sequence_name: str,
-    ) -> None:
-        for node in nodes:
-            if isinstance(node, SFCStep):
-                for phase, statements in (
-                    ("ENTER", node.code.enter or []),
-                    ("ACTIVE", node.code.active or []),
-                    ("EXIT", node.code.exit or []),
-                ):
-                    site = f"sequence {sequence_name!r} step {node.name!r} {phase}"
-                    for statement in statements:
-                        self._append_statement_fact(statement, context, module_path, site)
-                continue
-            if isinstance(node, SFCTransition) and node.condition is not None:
-                site = f"sequence {sequence_name!r} transition {node.name!r} condition"
-                self._append_statement_fact(node.condition, context, module_path, site)
-                continue
-            if isinstance(node, SFCAlternative | SFCParallel):
-                for branch in node.branches or []:
-                    self._walk_sequence_nodes(branch, context, module_path, sequence_name)
-                continue
-            if isinstance(node, SFCSubsequence | SFCTransitionSub):
-                self._walk_sequence_nodes(node.body or [], context, module_path, sequence_name)
+        for event in iter_statement_sites(modulecode):
+            self._append_statement_fact(event.node, context, module_path, event.site, event.block_kind)
 
     def _append_statement_fact(
         self,
-        node: object,
+        node: CodeItem | SLExpression,
         context: ScopeContext,
         module_path: list[str],
         site: str,
+        block_kind: BlockKind,
     ) -> None:
         reads: list[FactRef] = []
         writes: list[FactRef] = []
@@ -184,6 +150,7 @@ class DependencyUsageFactCollector(DependencyUsageScopeSupportMixin):
             StatementFact(
                 module_path=tuple(module_path),
                 site=site,
+                block_kind=block_kind,
                 reads=tuple(reads),
                 writes=tuple(writes),
                 calls=tuple(calls),
@@ -298,13 +265,13 @@ class DependencyUsageFactCollector(DependencyUsageScopeSupportMixin):
     ) -> None:
         call_name = call.name
         args = list(call.args) if call.args else []
-        signature = get_function_signature(call_name)
+        signature = resolve_call_signature(call_name)
         resolved_args: list[FactRef | None] = []
         for index, argument in enumerate(args):
-            direction = "in"
-            if signature is not None and index < len(signature.parameters):
-                direction = signature.parameters[index].direction
-            if direction in {"in", "in var", "inout"}:
+            parameter = (
+                signature.parameters[index] if signature is not None and index < len(signature.parameters) else None
+            )
+            if parameter is None or parameter.is_input:
                 self._collect_node_facts(
                     argument,
                     context,
@@ -316,7 +283,12 @@ class DependencyUsageFactCollector(DependencyUsageScopeSupportMixin):
                 )
             resolved = self._resolve_ref(argument, context)
             resolved_args.append(resolved)
-            if direction in {"out", "inout"} and resolved is not None and resolved.key not in seen_writes:
+            if (
+                parameter is not None
+                and parameter.is_output
+                and resolved is not None
+                and resolved.key not in seen_writes
+            ):
                 seen_writes.add(resolved.key)
                 writes.append(resolved)
         calls.append(CallFact(function_name=call_name, args=tuple(resolved_args)))
@@ -342,7 +314,7 @@ class DependencyUsageFactCollector(DependencyUsageScopeSupportMixin):
             state_access=state_access,
             decl_module_path=tuple(decl_path),
             has_initializer=variable.init_value is not None,
-            is_moduleparameter=variable.name.casefold()
+            is_moduleparameter=identifier_key(variable.name)
             in self._moduleparameter_keys_by_context.get(id(declaring_context), set()),
         )
 
@@ -365,12 +337,12 @@ class DependencyUsageFactCollector(DependencyUsageScopeSupportMixin):
         field_path: str,
         state_access: str | None,
     ) -> tuple[str, ...]:
-        segments = [segment.casefold() for segment in module_path]
-        segments.append(variable_name.casefold())
+        segments = [identifier_key(segment) for segment in module_path]
+        segments.append(identifier_key(variable_name))
         if field_path:
-            segments.extend(segment.casefold() for segment in field_path.split(".") if segment)
+            segments.extend(identifier_key(segment) for segment in field_path.split(".") if segment)
         if state_access:
-            segments.append(f"__state__:{state_access.casefold()}")
+            segments.append(f"__state__:{identifier_key(state_access)}")
         return tuple(segments)
 
 

@@ -11,16 +11,16 @@
         ],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
-                "finding_count": 8,
+                "finding_count": 15,
                 "rule_counts": {
                     "semantic.condition-always-false": 3,
                     "semantic.never-read-write": 1,
                     "semantic.read-only-non-const": 1,
-                    "semantic.unreachable-branch": 3
+                    "semantic.unreachable-branch": 3,
+                    "magic_number": 7
                 }
             }
         },

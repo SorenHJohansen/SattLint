@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
-from sattlint.parser_api import FuncCall, VarRef, get_function_signature, walk
+from sattlint.parser_api import FuncCall, VarRef, walk
 from sattlint.resolution.scope import ScopeContext
+
+from ...core.call_signatures import resolve_call_signature
+from ...utils.casefolding import identifier_key
 
 EffectKey = tuple[str, ...]
 ResolveEffectKey = Callable[[str, ScopeContext], EffectKey | None]
+
+_VARIABLE_COPY_BUILTINS = frozenset({identifier_key("copyvariable"), identifier_key("copyvarnosort")})
+_INIT_VARIABLE_BUILTIN = identifier_key("initvariable")
 
 
 def _var_name_from_mapping(node: object) -> str | None:
@@ -19,7 +25,7 @@ def _var_name_from_mapping(node: object) -> str | None:
 
 def collect_function_input_effect_keys(
     fn_name: str | None,
-    args: list[object],
+    args: Sequence[object],
     context: ScopeContext,
     *,
     resolve_effect_key: ResolveEffectKey,
@@ -37,23 +43,23 @@ def collect_function_input_effect_keys(
             )
         return input_sources
 
-    fn_key = fn_name.casefold()
-    if fn_key in {"copyvariable", "copyvarnosort"}:
+    fn_key = identifier_key(fn_name)
+    if fn_key in _VARIABLE_COPY_BUILTINS:
         full_ref = _var_name_from_mapping(args[0]) if args else None
         if full_ref is not None:
             key = resolve_effect_key(full_ref, context)
             return {key} if key is not None else set()
         return set()
 
-    if fn_key == "initvariable":
+    if fn_key == _INIT_VARIABLE_BUILTIN:
         full_ref = _var_name_from_mapping(args[1]) if len(args) >= 2 else None
         if full_ref is not None:
             key = resolve_effect_key(full_ref, context)
             return {key} if key is not None else set()
         return set()
 
-    sig = get_function_signature(fn_name)
-    if sig is None:
+    signature = resolve_call_signature(fn_name)
+    if signature is None:
         fallback_sources: set[EffectKey] = set()
         for arg in args:
             fallback_sources.update(
@@ -67,10 +73,8 @@ def collect_function_input_effect_keys(
 
     signature_sources: set[EffectKey] = set()
     for idx, arg in enumerate(args):
-        direction = "in"
-        if idx < len(sig.parameters):
-            direction = sig.parameters[idx].direction
-        if direction not in {"in", "in var", "inout"}:
+        parameter = signature.parameters[idx] if idx < len(signature.parameters) else None
+        if parameter is not None and not parameter.is_input:
             continue
         signature_sources.update(
             collect_expression_effect_sources(

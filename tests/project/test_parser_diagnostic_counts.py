@@ -1,0 +1,182 @@
+"""Parser diagnostics SattLint accepts or stops on are counted, not dropped.
+
+The loader deliberately keeps some parser codes out of the load result, and a
+target's own errors stop the load at the first one. Both paths must leave a
+count behind, because a report that omits them makes a partly analyzed target
+look complete.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from sattline_parser import Diagnostic, DiagnosticCode, parse_source_text
+from sattline_parser.models.ast_model import BasePicture
+from sattline_parser.project import SattLineProgram, SattLineProject
+
+from sattlint.core.syntax import CodeMode
+from sattlint.models.project_graph import ProjectGraph
+from sattlint.project.parser_adapter import ParserProjectBinding, convert_project_into_graph
+
+_SMALL_PROGRAM = (
+    '"SyntaxVersion"\n'
+    '"OriginalFileDate"\n'
+    '"ProgramDate"\n'
+    "BasePicture Invocation (0.0,0.0,0.0,1.0,1.0) : MODULEDEFINITION DateCode_ 1\n"
+    "ModuleDef\n"
+    "ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )\n"
+    "ENDDEF (*BasePicture*);\n"
+)
+
+
+def _code() -> BasePicture:
+    return parse_source_text(_SMALL_PROGRAM)
+
+
+def _diagnostic(code: DiagnosticCode, message: str) -> Diagnostic:
+    return Diagnostic(code, message)
+
+
+def _program(
+    name: str,
+    *,
+    dependencies: tuple[str, ...] = (),
+    diagnostics: tuple[Diagnostic, ...] = (),
+    source_path: Path | None = None,
+) -> SattLineProgram:
+    return SattLineProgram(
+        name=name,
+        code=_code(),
+        dependencies=dependencies,
+        diagnostics=diagnostics,
+        source_path=source_path,
+    )
+
+
+def _binding(program_dir: Path) -> ParserProjectBinding:
+    return ParserProjectBinding(
+        program_dir=program_dir,
+        other_lib_dirs=(),
+        abb_lib_dir=None,
+        mode=CodeMode.DRAFT,
+    )
+
+
+def test_suppressed_diagnostics_are_counted_per_code_without_failing_the_load() -> None:
+    program_dir = Path("/tmp/base/prg")
+    root = _program(
+        "A",
+        source_path=program_dir / "A.s",
+        diagnostics=(
+            _diagnostic(DiagnosticCode.UNDEFINED_VARIABLE, "undefined 'vMissing'"),
+            _diagnostic(DiagnosticCode.UNDEFINED_VARIABLE, "undefined 'vOther'"),
+            _diagnostic(DiagnosticCode.UNKNOWN_DATATYPE_NAME, "unknown datatype 'Missing'"),
+        ),
+    )
+    graph = ProjectGraph()
+
+    convert_project_into_graph(
+        SattLineProject.from_programs({"A": root}),
+        graph,
+        binding=_binding(program_dir),
+        root_name="A",
+    )
+
+    assert set(graph.ast_by_name) == {"A"}
+    assert graph.failures == {}
+    assert graph.suppressed_diagnostics == {"UNDEFINED_VARIABLE": 2, "UNKNOWN_DATATYPE_NAME": 1}
+    assert graph.root_diagnostics == {}
+
+
+def test_a_dependency_diagnostic_is_reported_as_a_notice_when_not_suppressed() -> None:
+    program_dir = Path("/tmp/base/prg")
+    dependency = _program(
+        "Dep",
+        source_path=program_dir / "Dep.s",
+        diagnostics=(_diagnostic(DiagnosticCode.DUPLICATE_VARIABLE_NAME, "duplicate variable 'vA'"),),
+    )
+    root = _program("R", dependencies=("Dep",), source_path=program_dir / "R.s")
+    graph = ProjectGraph()
+
+    convert_project_into_graph(
+        SattLineProject.from_programs({"Dep": dependency, "R": root}),
+        graph,
+        binding=_binding(program_dir),
+        root_name="R",
+    )
+
+    assert set(graph.ast_by_name) == {"Dep", "R"}
+    assert graph.suppressed_diagnostics == {}
+    assert graph.root_diagnostics == {}
+    assert any("duplicate variable" in warning for warning in graph.warnings)
+
+
+def test_a_suppressed_dependency_diagnostic_is_counted_not_reported_as_a_notice() -> None:
+    program_dir = Path("/tmp/base/prg")
+    dependency = _program(
+        "Dep",
+        source_path=program_dir / "Dep.s",
+        diagnostics=(_diagnostic(DiagnosticCode.UNKNOWN_MODULETYPE_NAME, "unknown moduletype 'Missing'"),),
+    )
+    root = _program("R", dependencies=("Dep",), source_path=program_dir / "R.s")
+    graph = ProjectGraph()
+
+    convert_project_into_graph(
+        SattLineProject.from_programs({"Dep": dependency, "R": root}),
+        graph,
+        binding=_binding(program_dir),
+        root_name="R",
+    )
+
+    assert set(graph.ast_by_name) == {"Dep", "R"}
+    assert graph.suppressed_diagnostics == {"UNKNOWN_MODULETYPE_NAME": 1}
+    assert graph.warnings == []
+
+
+def test_every_root_diagnostic_is_counted_while_the_first_still_decides() -> None:
+    program_dir = Path("/tmp/base/prg")
+    first = _diagnostic(DiagnosticCode.DUPLICATE_VARIABLE_NAME, "duplicate variable 'vA'")
+    second = _diagnostic(DiagnosticCode.DUPLICATE_RECORD_FIELD_NAME, "duplicate field 'fA'")
+    root = _program("A", source_path=program_dir / "A.s", diagnostics=(first, second))
+    graph = ProjectGraph()
+
+    convert_project_into_graph(
+        SattLineProject.from_programs({"A": root}),
+        graph,
+        binding=_binding(program_dir),
+        root_name="A",
+    )
+
+    assert graph.ast_by_name == {}
+    assert graph.root_diagnostics == {"DUPLICATE_VARIABLE_NAME": 1, "DUPLICATE_RECORD_FIELD_NAME": 1}
+    assert sum(graph.root_diagnostics.values()) == 2
+    assert graph.suppressed_diagnostics == {}
+    failure = graph.failures["A"]
+    assert first.message in failure.message
+    assert second.message not in failure.message
+
+
+def test_a_suppressed_code_is_never_counted_as_a_root_error() -> None:
+    program_dir = Path("/tmp/base/prg")
+    root = _program(
+        "A",
+        source_path=program_dir / "A.s",
+        diagnostics=(
+            _diagnostic(DiagnosticCode.PARAMETER_MAPPING_TARGET_UNKNOWN, "unknown mapping target 'x'"),
+            _diagnostic(DiagnosticCode.DUPLICATE_SIBLING_SUBMODULE, "duplicate sibling 'M'"),
+        ),
+    )
+    graph = ProjectGraph()
+
+    convert_project_into_graph(
+        SattLineProject.from_programs({"A": root}),
+        graph,
+        binding=_binding(program_dir),
+        root_name="A",
+    )
+
+    assert graph.root_diagnostics == {}
+    assert graph.suppressed_diagnostics == {
+        "PARAMETER_MAPPING_TARGET_UNKNOWN": 1,
+        "DUPLICATE_SIBLING_SUBMODULE": 1,
+    }

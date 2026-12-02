@@ -2,10 +2,10 @@
 "Original file date: ---"
 "Program date: 2026-04-23-12:00:00.000, name: GlobalParamMap"
 (* Covers mixed GLOBAL and non-global parameter mappings on the same submodule.
-   Some parameters are mapped from the caller's local variables (normal mapping)
-   while others are mapped from GLOBAL variables (GLOBAL keyword before the name).
-   Both mapping styles appear in the same parameter list.
-   Expected: strict syntax-check passes. *)
+   'Setpoint' and 'Gain' map from caller locals, while 'SharedBias' maps from
+   the root global 'GlobalBias' through the GLOBAL keyword.
+   No selectable analyzer distinguishes a GLOBAL-mapped source from a normal
+   mapping today, so this case stays schema-only until one does. *)
 
 BasePicture Invocation
    ( 0.0 , 0.0 , 0.0 , 1.0 , 1.0
@@ -37,6 +37,7 @@ LOCALVARIABLES
    LocalSetpoint: real  := 75.0;
    LocalGain: real  := 0.5;
    LocalEnable: boolean  := True;
+   GlobalBias: real  := 0.0;
 
 SUBMODULES
    Ctrl Invocation
@@ -50,7 +51,8 @@ SUBMODULES
 ModuleDef
 ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )
 ModuleCode
-   EQUATIONBLOCK Main COORD 0.0, 0.0 OBJSIZE 1.0, 1.0 :
+   EQUATIONBLOCK Main COORD 0.0 , 0.0 OBJSIZE 1.0 , 1.0 :
       LocalSetpoint = LocalSetpoint + 0.1;
+      GlobalBias = LocalGain;
 
 ENDDEF (*BasePicture*);

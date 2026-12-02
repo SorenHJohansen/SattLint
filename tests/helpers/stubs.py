@@ -1,4 +1,3 @@
-# pyright: reportAssignmentType=false
 """Typed test stubs for reusable dynamic helpers.
 
 Prefer these helpers over ad hoc ``SimpleNamespace`` or inline lambda doubles
@@ -12,7 +11,10 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypedDict
+
+from sattlint.models.load_timings import LoadTimings
+from sattlint.models.project_graph import GraphicsAttachments
+from sattlint.utils.casefolding import unit_key
 
 
 def _string_list() -> list[str]:
@@ -43,14 +45,6 @@ def _nested_float_dict() -> dict[str, dict[str, float]]:
     return {}
 
 
-class RealContext(TypedDict):
-    cfg: dict[str, Any]
-    var_name: str
-    module_path: str
-    module_var: str
-    module_name: str
-
-
 @dataclass(slots=True)
 class NamedHeader:
     name: str
@@ -73,20 +67,71 @@ class RootOriginStub:
         return None if self.source_path is None else self.source_path.name
 
 
+def _root_origin_dict() -> dict[str, RootOriginStub]:
+    return {}
+
+
+def _graphics_attachments_dict() -> dict[str, GraphicsAttachments]:
+    return {}
+
+
 @dataclass(slots=True)
 class AnalysisGraphStub:
     ast_by_name: dict[str, object] = field(default_factory=_object_dict)
-    root_origins: dict[str, RootOriginStub] = field(default_factory=_object_dict)
+    root_origins: dict[str, RootOriginStub] = field(default_factory=_root_origin_dict)
     missing: list[str] = field(default_factory=_string_list)
     unavailable_libraries: set[str] = field(default_factory=_string_set)
     warnings: list[str] = field(default_factory=_string_list)
     source_files: set[Path] = field(default_factory=_path_set)
+    failures: dict[str, object] = field(default_factory=_object_dict)
+    graphics_attachments: dict[str, GraphicsAttachments] = field(default_factory=_graphics_attachments_dict)
     analysis_cache_key: str | None = None
     analysis_manifest_files: frozenset[Path] = field(default_factory=_path_frozenset)
     load_stage_timings: dict[str, float] = field(default_factory=_float_dict)
     load_stage_timings_by_program: dict[str, dict[str, float]] = field(default_factory=_nested_float_dict)
     graphics_load_timings: dict[str, float] = field(default_factory=_float_dict)
     graphics_load_timings_by_program: dict[str, dict[str, float]] = field(default_factory=_nested_float_dict)
+
+    @property
+    def timings(self) -> LoadTimings:
+        """The flat timing fields as the value the loader records into.
+
+        The stub predates that value and keeps its fields flat, so the view
+        shares the stub's dictionaries instead of copying them.
+        """
+        return LoadTimings(
+            load_stage_timings=self.load_stage_timings,
+            load_stage_timings_by_program=self.load_stage_timings_by_program,
+            graphics_load_timings=self.graphics_load_timings,
+            graphics_load_timings_by_program=self.graphics_load_timings_by_program,
+        )
+
+    def program_for(self, name: str) -> object | None:
+        """The indexed program, matched the way the real graph matches it."""
+        try:
+            return self.ast_by_name[name]
+        except KeyError:
+            pass
+        wanted = unit_key(name)
+        for indexed_name, picture in self.ast_by_name.items():
+            if unit_key(indexed_name) == wanted:
+                return picture
+        return None
+
+    def program_name_for(self, bp: object) -> str:
+        """The indexed name that owns ``bp``, mirroring the real graph's fallback."""
+        for name, picture in self.ast_by_name.items():
+            if picture is bp:
+                return name
+        program_name = getattr(bp, "program_name", None)
+        if isinstance(program_name, str) and program_name:
+            return program_name
+        header = getattr(bp, "header", None)
+        header_name = getattr(header, "name", None)
+        if isinstance(header_name, str) and header_name:
+            return header_name
+        name = getattr(bp, "name", None)
+        return name if isinstance(name, str) else ""
 
     def record_root_origin(
         self,
@@ -95,10 +140,10 @@ class AnalysisGraphStub:
         source_path: Path | None = None,
         library_name: str | None = None,
     ) -> None:
-        self.root_origins[name.casefold()] = RootOriginStub(source_path=source_path, library_name=library_name)
+        self.root_origins[unit_key(name)] = RootOriginStub(source_path=source_path, library_name=library_name)
 
     def root_origin_for_name(self, name: str) -> RootOriginStub | None:
-        return self.root_origins.get(name.casefold())
+        return self.root_origins.get(unit_key(name))
 
     def root_origin_for_basepicture(self, bp: object) -> RootOriginStub | None:
         header = getattr(bp, "header", None)
@@ -178,7 +223,6 @@ __all__ = [
     "NamedObject",
     "NoOpWriter",
     "NullWriter",
-    "RealContext",
     "RecordingWriter",
     "make_input",
     "named_object",

@@ -16,8 +16,9 @@ from sattlint.parser_api import (
 )
 
 from ..resolution.common import resolve_moduletype_def_strict, varname_base
+from ..resolution.context_builder import build_frame_scope
 from ..resolution.scope import ScopeContext
-from ..utils.casefolding import casefold_key
+from ..utils.casefolding import identifier_key
 from .shared.variable_utils import matches_root_origin
 
 
@@ -57,6 +58,7 @@ class _DependencyUsageScopeState(Protocol):
         module_path: list[str],
         current_library: str | None,
         parent_context: ScopeContext | None,
+        current_file: str | None = None,
     ) -> ScopeContext: ...
 
     def _build_parameter_mappings(
@@ -99,17 +101,19 @@ class DependencyUsageScopeSupportMixin:
         module_path: list[str],
         current_library: str | None,
         parent_context: ScopeContext | None,
+        current_file: str | None = None,
     ) -> ScopeContext:
         context = ScopeContext(
-            env={casefold_key(variable.name): variable for variable in variables},
+            env={identifier_key(variable.name): variable for variable in variables},
             param_mappings=param_mappings,
             module_path=module_path.copy(),
             display_module_path=module_path.copy(),
             current_library=current_library,
+            current_file=current_file,
             parent_context=parent_context,
         )
         self._moduleparameter_keys_by_context[id(context)] = {
-            casefold_key(variable.name) for variable in (moduleparameters or [])
+            identifier_key(variable.name) for variable in (moduleparameters or [])
         }
         return context
 
@@ -123,7 +127,7 @@ class DependencyUsageScopeSupportMixin:
             if mapping.is_source_global:
                 continue
             target_name = varname_base(mapping.target)
-            if not target_name:
+            if not target_name:  # pragma: no cover - a mapping always names a target
                 continue
             source = mapping.source
             if not isinstance(source, VarRef):
@@ -132,7 +136,7 @@ class DependencyUsageScopeSupportMixin:
             source_var, field_prefix, decl_path, decl_display_path = parent_context.resolve_variable(full_source)
             if source_var is None:
                 continue
-            resolved[target_name.casefold()] = (
+            resolved[identifier_key(target_name)] = (
                 source_var,
                 field_prefix,
                 decl_path,
@@ -156,26 +160,20 @@ class DependencyUsageScopeSupportMixin:
                     module_path=child_path,
                     current_library=parent_context.current_library,
                     parent_context=parent_context,
+                    current_file=getattr(parent_context, "current_file", None),
                 )
                 self._walk_module_code(child.modulecode, child_context, child_path)
                 self._walk_modules(child.submodules or [], child_context, child_path)
                 continue
 
             if isinstance(child, FrameModule):
-                frame_context = ScopeContext(
-                    env=parent_context.env,
-                    param_mappings=parent_context.param_mappings,
-                    module_path=child_path.copy(),
-                    display_module_path=child_path.copy(),
-                    current_library=parent_context.current_library,
-                    parent_context=parent_context,
+                frame_context = build_frame_scope(
+                    child,
+                    parent_context,
+                    child_path,
+                    child_path.copy(),
                 )
-                # Frame modules reuse their parent environment. Keep the parent
-                # module-parameter keys visible so inherited parameters are still
-                # classified as contract values, not uninitialized locals.
-                self._moduleparameter_keys_by_context[id(frame_context)] = set(
-                    self._moduleparameter_keys_by_context.get(id(parent_context), set())
-                )
+                self._moduleparameter_keys_by_context[id(frame_context)] = set(frame_context.moduleparameter_keys)
                 self._walk_module_code(child.modulecode, frame_context, child_path)
                 self._walk_modules(child.submodules or [], frame_context, child_path)
                 continue
@@ -193,8 +191,10 @@ class DependencyUsageScopeSupportMixin:
                 self.bp,
                 instance.moduletype_name,
                 current_library=parent_context.current_library,
+                current_file=getattr(parent_context, "current_file", None),
                 unavailable_libraries=self._unavailable_libraries,
                 library_dependencies=getattr(self, "library_dependencies", None),
+                source_dependencies=getattr(self, "source_dependencies", None),
             )
         except ValueError:
             return
@@ -212,6 +212,7 @@ class DependencyUsageScopeSupportMixin:
             module_path=child_path,
             current_library=moduletype.origin_lib or parent_context.current_library,
             parent_context=parent_context,
+            current_file=moduletype.origin_file or parent_context.current_file,
         )
         self._walk_typedef(moduletype, typedef_context, child_path)
 

@@ -1,14 +1,22 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any
 
+from .string_capacities import standard_string_capacities_dict
 from .types import ConfigDict, ConfigOverrideDict
 
 
 @dataclass(frozen=True, slots=True)
 class TopLevelConfigField:
-    default: Any
+    """One top-level configuration key: its built-in value and its purpose.
+
+    Values are heterogeneous (lists, strings, tables), so the field holds them
+    as ``object``; ``DEFAULT_CONFIG`` stays ``dict[str, Any]`` because callers
+    index into it and narrow each section themselves.
+    """
+
+    default: object
     description: str
     affects_project_cache: bool = False
 
@@ -16,8 +24,12 @@ class TopLevelConfigField:
 TOP_LEVEL_CONFIG_FIELDS: dict[str, TopLevelConfigField] = {
     "analyzed_programs_and_libraries": TopLevelConfigField(
         [],
-        "Names of program or library units to analyze.",
-        affects_project_cache=True,
+        (
+            "Names of program or library units to analyze. Selecting a different list does not change "
+            "a target's parsed graph: the cache key names that target explicitly, so a filtered run "
+            "reuses the same entry."
+        ),
+        affects_project_cache=False,
     ),
     "mode": TopLevelConfigField(
         "official", "Controls whether official or draft file extensions are resolved.", affects_project_cache=True
@@ -33,6 +45,14 @@ TOP_LEVEL_CONFIG_FIELDS: dict[str, TopLevelConfigField] = {
     "other_lib_dirs": TopLevelConfigField(
         [],
         "Additional dependency library directories searched after the primary program and ABB roots.",
+        affects_project_cache=True,
+    ),
+    "string_capacities": TopLevelConfigField(
+        standard_string_capacities_dict(),
+        (
+            "Required capacity of each SattLine string datatype. Every project file states the table "
+            "explicitly; it feeds string inference, validation, and the analysis cache key."
+        ),
         affects_project_cache=True,
     ),
     "run_history": TopLevelConfigField(
@@ -72,10 +92,9 @@ DEFAULT_CONFIG: dict[str, Any] = {key: field.default for key, field in TOP_LEVEL
 PROJECT_CACHE_CONFIG_KEYS = tuple(key for key, field in TOP_LEVEL_CONFIG_FIELDS.items() if field.affects_project_cache)
 
 
-def _typed_dict_keys(typed_dict_cls: type[object]) -> frozenset[str]:
-    required = cast(frozenset[str], getattr(typed_dict_cls, "__required_keys__", frozenset[str]()))
-    optional = cast(frozenset[str], getattr(typed_dict_cls, "__optional_keys__", frozenset[str]()))
-    return required | optional
+def _typed_dict_keys(typed_dict_cls: type[ConfigDict] | type[ConfigOverrideDict]) -> frozenset[str]:
+    """Every key a TypedDict declares, required and optional, inherited included."""
+    return typed_dict_cls.__required_keys__ | typed_dict_cls.__optional_keys__
 
 
 def _assert_top_level_config_contract() -> None:

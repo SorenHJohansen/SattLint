@@ -11,11 +11,10 @@
         ],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
-                "finding_count": 6,
+                "finding_count": 5,
                 "rule_counts": {
                     "semantic.condition-always-true": 1,
                     "semantic.unused-variable": 1,

@@ -1,0 +1,41 @@
+{
+    "case_id": "analyzer-dataflow-code-quality",
+    "target_file": "../semantic/workspace/CodeQuality.s",
+    "mode": "analyzer-dataflow",
+    "expectation": {
+        "expected_finding_ids": [
+            "dataflow.condition_always_true",
+            "dataflow.conflicting_constants",
+            "dataflow.dead_overwrite",
+            "dataflow.self_compare_condition",
+            "dataflow.unreachable_branch"
+        ],
+        "artifact_fragments": {
+            "status.json": {
+                "execution_status": "ok",
+                "missing_dependency_count": 0,
+                "analyzer_key": "dataflow"
+            },
+            "summary.json": {
+                "analyzer_key": "dataflow",
+                "finding_count": 5,
+                "rule_counts": {
+                    "dataflow.condition_always_true": 1,
+                    "dataflow.conflicting_constants": 1,
+                    "dataflow.dead_overwrite": 1,
+                    "dataflow.self_compare_condition": 1,
+                    "dataflow.unreachable_branch": 1
+                }
+            }
+        },
+        "forbidden_finding_ids": [
+            "corpus.execution-error",
+            "syntax.parse"
+        ]
+    },
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
+    ]
+}

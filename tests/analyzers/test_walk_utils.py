@@ -27,7 +27,7 @@ def test_every_parser_module_container_with_submodules_is_known() -> None:
     # SingleModule and FrameModule are recursed by the walk itself.
     assert containers == {"BasePicture", "SingleModule", "FrameModule", "ModuleTypeDef"}
 
-    nested_union = NestedModule.__value__  # pyright: ignore[reportAttributeAccessIssue]
+    nested_union = NestedModule.__value__
     assert set(get_args(nested_union)) == {ast.SingleModule, ast.FrameModule, ast.ModuleTypeInstance}
 
 

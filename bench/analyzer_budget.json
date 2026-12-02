@@ -1,0 +1,65 @@
+{
+  "analyzers": {
+    "alarm-integrity": {
+      "ms": 2.514,
+      "ratio": 0.004933
+    },
+    "comment-code": {
+      "ms": 9.78,
+      "ratio": 0.019468
+    },
+    "cyclomatic-complexity": {
+      "ms": 1.695,
+      "ratio": 0.003321
+    },
+    "dataflow": {
+      "ms": 96.37,
+      "ratio": 0.231778
+    },
+    "datatype-fields": {
+      "ms": 43.802,
+      "ratio": 0.093523
+    },
+    "icf": {
+      "ms": 0.027,
+      "ratio": 5.3e-05
+    },
+    "library-contracts": {
+      "ms": 0.432,
+      "ratio": 0.000844
+    },
+    "module-layout": {
+      "ms": 1.213,
+      "ratio": 0.002374
+    },
+    "moduletype-usage": {
+      "ms": 3.937,
+      "ratio": 0.007747
+    },
+    "picture-display-paths": {
+      "ms": 0.104,
+      "ratio": 0.000203
+    },
+    "same-cycle": {
+      "ms": 10.055,
+      "ratio": 0.020026
+    },
+    "sfc": {
+      "ms": 3.548,
+      "ratio": 0.006976
+    },
+    "string-capacity": {
+      "ms": 10.771,
+      "ratio": 0.021483
+    },
+    "string-style": {
+      "ms": 8.452,
+      "ratio": 0.01678
+    },
+    "variables": {
+      "ms": 319.455,
+      "ratio": 1.657784
+    }
+  },
+  "schema_version": 1
+}

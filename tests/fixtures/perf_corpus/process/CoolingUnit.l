@@ -1,0 +1,3 @@
+TemperatureSensor
+Valve
+Motor

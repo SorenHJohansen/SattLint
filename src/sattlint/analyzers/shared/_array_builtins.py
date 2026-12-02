@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ...resolution import AccessKind
+from ...utils.casefolding import identifier_key
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,11 +47,13 @@ _ARRAY_BUILTIN_SPECS: dict[str, ArrayBuiltinSpec] = {
     ),
 }
 
+_ARRAY_BUILTIN_SPECS_BY_KEY = {identifier_key(name): spec for name, spec in _ARRAY_BUILTIN_SPECS.items()}
+
 
 def get_dynamic_array_builtin_spec(fn_name: str | None) -> ArrayBuiltinSpec | None:
     if not fn_name:
         return None
-    return _ARRAY_BUILTIN_SPECS.get(fn_name.casefold())
+    return _ARRAY_BUILTIN_SPECS_BY_KEY.get(identifier_key(fn_name))
 
 
 __all__ = ["ArrayBuiltinSpec", "get_dynamic_array_builtin_spec"]

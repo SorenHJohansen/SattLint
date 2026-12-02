@@ -1,0 +1,33 @@
+{
+    "case_id": "analyzer-string-literal-overflow",
+    "target_file": "../semantic/analyzer/StringLiteralOverflow.s",
+    "mode": "analyzer-string-capacity",
+    "expectation": {
+        "expected_finding_ids": [
+            "string_capacity.literal_overflow"
+        ],
+        "artifact_fragments": {
+            "status.json": {
+                "execution_status": "ok",
+                "missing_dependency_count": 0,
+                "analyzer_key": "string-capacity"
+            },
+            "summary.json": {
+                "analyzer_key": "string-capacity",
+                "finding_count": 1,
+                "rule_counts": {
+                    "string_capacity.literal_overflow": 1
+                }
+            }
+        },
+        "forbidden_finding_ids": [
+            "corpus.execution-error",
+            "syntax.parse"
+        ]
+    },
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
+    ]
+}

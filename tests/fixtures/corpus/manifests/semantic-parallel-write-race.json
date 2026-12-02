@@ -8,13 +8,18 @@
         ],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
                 "rule_counts": {
-                    "semantic.parallel-write-race": 1
-                }
+                    "semantic.parallel-write-race": 1,
+                    "semantic.condition-always-false": 1,
+                    "semantic.condition-always-true": 1,
+                    "dataflow.non_state_multi_site": 1,
+                    "magic_number": 2,
+                    "semantic.never-read-write": 1
+                },
+                "finding_count": 7
             }
         },
         "forbidden_finding_ids": [

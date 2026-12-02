@@ -1,15 +1,21 @@
+# pyright: reportPrivateUsage=false, reportUnusedClass=false
+# The setup leaves expose their private helpers and shared widget classes for
+# the UI to share by design, and the app imports the mixin rather than this
+# module using it.
+
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol
+
+from textual.css.query import NoMatches, WrongType
+from textual.widgets import ListView
 
 from ._app_textual_setup_actions import (
     _activate_view,
-    _prompt_setup_filter,
     _prompt_setup_value,
     _remove_other_lib_dir,
-    _run_app_module_cfg_action,
-    _set_setup_filter_text,
 )
 from ._app_textual_setup_display import (
     _OUTPUT_TITLE_SPINNER_FRAMES,
@@ -21,13 +27,9 @@ from ._app_textual_setup_display import (
     _output_retention_lines,
     _output_retention_note,
     _selected_setup_candidate,
-    _setup_candidate_display_paths,
-    _setup_candidate_status,
     _setup_candidates,
-    _setup_filter_value,
     _status_text,
     _summary_text,
-    _visible_configured_target_names,
 )
 from ._app_textual_setup_targets import (
     _add_selected_setup_target,
@@ -44,7 +46,6 @@ from ._app_textual_setup_targets import (
     _remove_selected_setup_target,
     _replace_setup_list_value,
     _set_setup_candidate_by_name,
-    _setup_browser_detail_text,
     _setup_has_targets,
     _setup_note_text,
     _show_help_modal,
@@ -52,17 +53,55 @@ from ._app_textual_setup_targets import (
     _toggle_setup_mode,
     on_list_view_highlighted,
 )
-from ._app_textual_shared import _TEXTUAL_QUERY_ERRORS, _TEXTUAL_STATIC, _SetupTargetCandidate
+from ._app_textual_shared import _CompatStatic, _SetupTargetCandidate
+
+if TYPE_CHECKING:
+    from textual.visual import VisualType
 
 
-def _output_title_spinner_frame(self: Any) -> str | None:
+class _UpdatableWidget(Protocol):
+    def update(self, content: VisualType, *, layout: bool = True) -> None: ...
+
+
+class _IntervalTimer(Protocol):
+    def pause(self) -> None: ...
+    def resume(self) -> None: ...
+
+
+class _SetupOutputHost(Protocol):
+    """The app state and seams the session output title helpers act on."""
+
+    _busy: bool
+    _active_job_action_id: str | None
+    _output_title_spinner_frame_index: int
+    _output_title_spinner_timer: _IntervalTimer | None
+    _output_title_spinner_running: bool
+
+    def _active_job_text(self) -> str | None: ...
+    def _active_job_elapsed_text(self) -> str | None: ...
+    def _output_retention_note(self) -> str: ...
+    def _refresh_status_progress(self) -> None: ...
+    def _output_title_spinner_frame(self) -> str | None: ...
+    def _output_title_text(self) -> str: ...
+    def _advance_output_title_spinner(self) -> None: ...
+    def query_one(self, selector: str, expect_type: type[_UpdatableWidget]) -> _UpdatableWidget: ...
+    def set_interval(
+        self,
+        interval: float,
+        callback: Callable[[], None],
+        *,
+        pause: bool = False,
+    ) -> _IntervalTimer: ...
+
+
+def _output_title_spinner_frame(self: _SetupOutputHost) -> str | None:
     if not self._busy or self._active_job_action_id != "action-analyze":
         return None
     frame_index = int(getattr(self, "_output_title_spinner_frame_index", 0))
     return _OUTPUT_TITLE_SPINNER_FRAMES[frame_index % len(_OUTPUT_TITLE_SPINNER_FRAMES)]
 
 
-def _output_title_text(self: Any) -> str:
+def _output_title_text(self: _SetupOutputHost) -> str:
     active_job_text = self._active_job_text()
     if active_job_text is None:
         return f"Session output{self._output_retention_note()}"
@@ -76,18 +115,19 @@ def _output_title_text(self: Any) -> str:
     )
 
 
-def _advance_output_title_spinner(self: Any) -> None:
+def _advance_output_title_spinner(self: _SetupOutputHost) -> None:
     if not self._busy or self._active_job_action_id != "action-analyze":
         return
     frame_index = int(getattr(self, "_output_title_spinner_frame_index", 0)) + 1
     self._output_title_spinner_frame_index = frame_index
+    self._refresh_status_progress()
     try:
-        self.query_one("#output-title", _TEXTUAL_STATIC).update(self._output_title_text())
-    except _TEXTUAL_QUERY_ERRORS:
+        self.query_one("#output-title", _CompatStatic).update(self._output_title_text())
+    except (NoMatches, WrongType):
         return
 
 
-def _sync_output_title_spinner(self: Any) -> None:
+def _sync_output_title_spinner(self: _SetupOutputHost) -> None:
     spinner_timer = getattr(self, "_output_title_spinner_timer", None)
     animate_spinner = self._busy and self._active_job_action_id == "action-analyze"
     created_timer = spinner_timer is None
@@ -117,11 +157,7 @@ if TYPE_CHECKING:
     class _TextualSetupMixin:
         def _setup_candidates(self) -> tuple[_SetupTargetCandidate, ...]: ...
         def _selected_setup_candidate(self) -> _SetupTargetCandidate | None: ...
-        def _setup_candidate_status(self, candidate: _SetupTargetCandidate) -> str: ...
-        def _setup_candidate_display_paths(self, candidate: _SetupTargetCandidate) -> tuple[Path, ...]: ...
         def _configured_target_names(self) -> tuple[str, ...]: ...
-        def _setup_filter_value(self) -> str: ...
-        def _visible_configured_target_names(self) -> tuple[str, ...]: ...
         def _summary_text(self) -> str: ...
         def _status_text(self) -> str: ...
         def _active_job_text(self) -> str | None: ...
@@ -147,14 +183,13 @@ if TYPE_CHECKING:
         def _setup_note_text(self) -> str: ...
         def _refresh_setup_target_list(self) -> None: ...
         def _refresh_setup_settings_labels(self) -> None: ...
-        def on_list_view_highlighted(self, event: Any) -> None: ...
-        def _setup_browser_detail_text(self) -> str: ...
-        def _add_selected_setup_target(self, target_name: str | None) -> None: ...
-        def _remove_selected_setup_target(self, target_name: str | None) -> None: ...
-        def _add_target_from_path(self, _selected_path: object) -> None: ...
+        def on_list_view_highlighted(self, event: ListView.Highlighted) -> None: ...
+        def _add_selected_setup_target(self, target_name: str | None = None) -> None: ...
+        def _remove_selected_setup_target(self, target_name: str | None = None) -> None: ...
+        def _add_target_from_path(self, _selected_path: Path) -> None: ...
         def _open_dir_picker(self, field_key: str, *, label: str, is_list: bool = False) -> None: ...
         def _apply_setup_dir_choice(
-            self, field_key: str, selected_path: object, *, label: str, is_list: bool
+            self, field_key: str, selected_path: Path, *, label: str, is_list: bool
         ) -> None: ...
         def _open_file_browser(self) -> None: ...
         def _open_raw_file_browser(self) -> None: ...
@@ -163,20 +198,8 @@ if TYPE_CHECKING:
         def _toggle_setup_mode(self) -> None: ...
         def _setup_has_targets(self) -> bool: ...
         def _targets_action_allowed(self, _action_text: str) -> bool: ...
-        def _run_app_module_cfg_action(
-            self,
-            _attr_name: str,
-            _label: str,
-            *,
-            action_id: str,
-            require_targets: bool = False,
-            action_text: str | None = None,
-            marks_dirty: bool = False,
-        ) -> None: ...
         def _prompt_setup_value(self, field_key: str, *, label: str, is_list: bool = False) -> None: ...
         def _remove_other_lib_dir(self) -> None: ...
-        def _set_setup_filter_text(self, raw_text: object) -> None: ...
-        def _prompt_setup_filter(self) -> None: ...
         def _activate_view(self, view_name: str) -> None: ...
 else:
 
@@ -185,11 +208,7 @@ else:
 
         _setup_candidates = _setup_candidates
         _selected_setup_candidate = _selected_setup_candidate
-        _setup_candidate_status = _setup_candidate_status
-        _setup_candidate_display_paths = _setup_candidate_display_paths
         _configured_target_names = _configured_target_names
-        _setup_filter_value = _setup_filter_value
-        _visible_configured_target_names = _visible_configured_target_names
         _summary_text = _summary_text
         _status_text = _status_text
         _active_job_text = _active_job_text
@@ -209,7 +228,6 @@ else:
         _refresh_setup_target_list = _refresh_setup_target_list
         _refresh_setup_settings_labels = _refresh_setup_settings_labels
         on_list_view_highlighted = on_list_view_highlighted
-        _setup_browser_detail_text = _setup_browser_detail_text
         _add_selected_setup_target = _add_selected_setup_target
         _remove_selected_setup_target = _remove_selected_setup_target
         _add_target_from_path = _add_target_from_path
@@ -222,9 +240,6 @@ else:
         _toggle_setup_mode = _toggle_setup_mode
         _setup_has_targets = _setup_has_targets
         _targets_action_allowed = _targets_action_allowed
-        _run_app_module_cfg_action = _run_app_module_cfg_action
         _prompt_setup_value = _prompt_setup_value
         _remove_other_lib_dir = _remove_other_lib_dir
-        _set_setup_filter_text = _set_setup_filter_text
-        _prompt_setup_filter = _prompt_setup_filter
         _activate_view = _activate_view

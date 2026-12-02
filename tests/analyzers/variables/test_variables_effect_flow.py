@@ -1,16 +1,17 @@
-# pyright: reportUnknownMemberType=false, reportUnknownParameterType=false, reportMissingParameterType=false, reportUnknownArgumentType=false, reportUnknownLambdaType=false, reportPrivateUsage=false, reportUnusedFunction=false
+# pyright: reportPrivateUsage=false
 """Focused tests for effect-flow helper coverage and mapping propagation."""
 
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Callable
 from types import SimpleNamespace
 
+import pytest
 from sattline_parser.ast import BinOp, FuncCall, MappingSource
 from sattline_parser.models.ast_model import (
-    ModuleHeader,
     ParameterMapping,
-    Simple_DataType,
+    ScalarDatatype,
     Variable,
     VarRef,
 )
@@ -18,19 +19,43 @@ from sattline_parser.models.ast_model import (
 from sattlint.analyzers.variables import _variables_effect_flow as effect_flow_module
 from sattlint.analyzers.variables import _variables_effect_sources as effect_sources_module
 from sattlint.analyzers.variables._variables_effect_flow import EffectFlowTracker
+from sattlint.core import call_signatures as call_signatures_module
 from sattlint.resolution import AccessKind
 from sattlint.resolution.scope import ScopeContext
-
-
-def _hdr(name: str) -> ModuleHeader:
-    return ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0))
+from sattlint.utils.casefolding import identifier_key
 
 
 def _varref(name: str) -> VarRef:
     return VarRef(name=name)
 
 
-def _string_source(text: str) -> VarRef:
+def _missing_signature(name: str) -> None:
+    """No builtin signature for any name."""
+    return None
+
+
+def _two_direction_signature(name: str) -> object:
+    """A two-parameter signature for one function name only."""
+    if name == "SignedFn":
+        return SimpleNamespace(
+            parameters=[
+                SimpleNamespace(direction="in"),
+                SimpleNamespace(direction="out"),
+            ]
+        )
+    return None
+
+
+def _missing_aware_ref_text(raw: object) -> str | None:
+    """Ref text that reports one deliberately unresolvable name as missing."""
+    if isinstance(raw, VarRef) and raw.name == "Missing":
+        return None
+    if isinstance(raw, VarRef):
+        return raw.name
+    return str(raw)
+
+
+def string_source(text: str) -> VarRef:
     return VarRef(name=text)
 
 
@@ -56,28 +81,37 @@ class _UsageRecorder:
         self.field_reads: list[tuple[str, tuple[str, ...]]] = []
         self.field_writes: list[tuple[str, tuple[str, ...]]] = []
 
-    def mark_read(self, path: list[str], *, ui: bool = False) -> None:
-        path_tuple = tuple(path)
+    def mark_read(self, module_path: list[str], *, ui: bool = False) -> None:
+        path_tuple = tuple(module_path)
         self.read_paths.append(path_tuple)
         if ui:
             self.ui_read_paths.append(path_tuple)
 
-    def mark_ui_read(self, path: list[str]) -> None:
-        self.mark_read(path, ui=True)
+    def mark_ui_read(self, module_path: list[str]) -> None:
+        self.mark_read(module_path, ui=True)
 
-    def mark_written(self, path: list[str]) -> None:
-        self.write_paths.append(tuple(path))
+    def mark_written(self, module_path: list[str]) -> None:
+        self.write_paths.append(tuple(module_path))
 
-    def mark_field_read(self, field_path: str, path: list[str], *, ui: bool = False) -> None:
+    def mark_field_read(self, field_path: str, location: list[str], *, ui: bool = False) -> None:
         if ui:
-            self.ui_read_paths.append(tuple(path))
-        self.field_reads.append((field_path, tuple(path)))
+            self.ui_read_paths.append(tuple(location))
+        self.field_reads.append((field_path, tuple(location)))
 
-    def mark_field_written(self, field_path: str, path: list[str]) -> None:
-        self.field_writes.append((field_path, tuple(path)))
+    def mark_field_written(self, field_path: str, location: list[str]) -> None:
+        self.field_writes.append((field_path, tuple(location)))
 
 
-def _build_tracker(*, lookup_global=None):
+def build_tracker(
+    *,
+    lookup_global: Callable[[str], Variable | None] | None = None,
+) -> tuple[
+    EffectFlowTracker,
+    defaultdict[tuple[str, ...], set[tuple[str, ...]]],
+    set[tuple[str, ...]],
+    dict[str, _UsageRecorder],
+    list[tuple[AccessKind, tuple[tuple[str, ...], str, str], tuple[str, ...], str]],
+]:
     edges: defaultdict[tuple[str, ...], set[tuple[str, ...]]] = defaultdict(set)
     effect_flow_display_names: dict[tuple[str, ...], str] = {}
     external_effect_sinks: set[tuple[str, ...]] = set()
@@ -111,7 +145,7 @@ def _build_tracker(*, lookup_global=None):
     return tracker, edges, external_effect_sinks, usage_by_name, access_calls
 
 
-def _context(
+def scope_context(
     *,
     env: dict[str, Variable],
     param_mappings: dict[str, tuple[Variable, str, list[str], list[str]]] | None = None,
@@ -120,8 +154,8 @@ def _context(
 ) -> ScopeContext:
     path = module_path or ["Root"]
     return ScopeContext(
-        env=env,
-        param_mappings=param_mappings or {},
+        env={identifier_key(name): variable for name, variable in env.items()},
+        param_mappings={identifier_key(name): value for name, value in (param_mappings or {}).items()},
         module_path=path,
         display_module_path=path.copy(),
         parent_context=parent_context,
@@ -143,17 +177,17 @@ class _ResolveContext(ScopeContext):
         return self._result
 
 
-def test_effect_source_helpers_cover_fallback_and_signature_paths(monkeypatch) -> None:
-    source = Variable(name="Source", datatype=Simple_DataType.INTEGER)
-    target = Variable(name="Target", datatype=Simple_DataType.INTEGER)
-    mapped = Variable(name="Mapped", datatype=Simple_DataType.INTEGER)
-    tracker, _edges, _external, _usage, _access = _build_tracker()
-    context = _context(
-        env={"source": source, "target": target},
+def test_effect_source_helpers_cover_fallback_and_signature_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
+    target = Variable(name="Target", datatype=ScalarDatatype.INTEGER)
+    mapped = Variable(name="Mapped", datatype=ScalarDatatype.INTEGER)
+    tracker, _edges, _external, _usage, _access = build_tracker()
+    context = scope_context(
+        env={identifier_key("Source"): source, identifier_key("Target"): target},
         param_mappings={"mapped": (mapped, "inner", ["Decl"], ["Decl"])},
     )
 
-    def _signature(name: str):
+    def _signature(name: str) -> object:
         if name == "SignedFn":
             return SimpleNamespace(
                 parameters=[
@@ -164,7 +198,7 @@ def test_effect_source_helpers_cover_fallback_and_signature_paths(monkeypatch) -
             )
         return None
 
-    monkeypatch.setattr(effect_sources_module, "get_function_signature", _signature)
+    monkeypatch.setattr(call_signatures_module, "get_function_signature", _signature)
 
     no_name_sources = effect_sources_module.collect_function_input_effect_keys(
         None,
@@ -190,18 +224,18 @@ def test_effect_source_helpers_cover_fallback_and_signature_paths(monkeypatch) -
         resolve_effect_key=tracker.resolve_effect_key,
     )
 
-    expected = {("root", "source"), ("decl", "mapped")}
+    expected = {("ROOT", "SOURCE"), ("DECL", "MAPPED")}
     assert no_name_sources == expected
     assert unknown_sources == expected
     assert signed_sources == expected
     assert expression_sources == expected
 
 
-def test_effect_source_helpers_cover_guard_returns_and_missing_resolution(monkeypatch) -> None:
-    source = Variable(name="Source", datatype=Simple_DataType.INTEGER)
-    context = _context(env={"source": source})
+def test_effect_source_helpers_cover_guard_returns_and_missing_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
+    context = scope_context(env={"source": source})
 
-    monkeypatch.setattr(effect_sources_module, "get_function_signature", lambda _name: None)
+    monkeypatch.setattr(call_signatures_module, "get_function_signature", _missing_signature)
 
     assert (
         effect_sources_module.collect_expression_effect_sources(
@@ -241,9 +275,9 @@ def test_effect_source_helpers_cover_guard_returns_and_missing_resolution(monkey
 
 
 def test_effect_flow_tracker_initvariable_inputs_include_source_only() -> None:
-    source = Variable(name="Source", datatype=Simple_DataType.INTEGER)
-    target = Variable(name="Target", datatype=Simple_DataType.INTEGER)
-    context = _context(env={"source": source, "target": target})
+    source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
+    target = Variable(name="Target", datatype=ScalarDatatype.INTEGER)
+    context = scope_context(env={"source": source, "target": target})
     tracker = EffectFlowTracker(
         effect_flow_edges={},
         effect_flow_display_names={},
@@ -266,31 +300,31 @@ def test_effect_flow_tracker_initvariable_inputs_include_source_only() -> None:
         context,
     )
 
-    assert sources == {("root", "source")}
-    assert init_sources == {("root", "source")}
+    assert sources == {("ROOT", "SOURCE")}
+    assert init_sources == {("ROOT", "SOURCE")}
 
 
 def test_effect_flow_tracker_resolve_and_assignment_helpers_cover_local_mapped_and_missing() -> None:
-    local = Variable(name="Local", datatype=Simple_DataType.INTEGER)
-    target = Variable(name="Target", datatype=Simple_DataType.INTEGER)
-    mapped = Variable(name="Mapped", datatype=Simple_DataType.INTEGER)
-    tracker, edges, _external, _usage, _access = _build_tracker(
+    local = Variable(name="Local", datatype=ScalarDatatype.INTEGER)
+    target = Variable(name="Target", datatype=ScalarDatatype.INTEGER)
+    mapped = Variable(name="Mapped", datatype=ScalarDatatype.INTEGER)
+    tracker, edges, _external, _usage, _access = build_tracker(
         lookup_global=lambda name: local if name == "fallback" else None
     )
-    context = _context(
+    context = scope_context(
         env={"local": local, "target": target},
         param_mappings={"mapped": (mapped, "inner", ["Decl"], ["Decl"])},
     )
-    resolved = Variable(name="Resolved", datatype=Simple_DataType.INTEGER)
+    resolved = Variable(name="Resolved", datatype=ScalarDatatype.INTEGER)
     resolved_context = _ResolveContext((resolved, "deep", ["Decl"], ["Decl"]))
     missing_context = _ResolveContext((None, "", ["Root"], ["Root"]))
 
-    assert tracker.resolve_effect_key("Local.Member", context) == ("root", "local")
-    assert tracker.resolve_effect_key("Resolved.Member", resolved_context) == ("decl", "resolved")
+    assert tracker.resolve_effect_key("Local.Member", context) == ("ROOT", "LOCAL")
+    assert tracker.resolve_effect_key("Resolved.Member", resolved_context) == ("DECL", "RESOLVED")
     assert tracker.resolve_effect_key("Missing", missing_context) is None
-    assert tracker.resolve_local_effect_key("Local.Member", context) == ("root", "local")
+    assert tracker.resolve_local_effect_key("Local.Member", context) == ("ROOT", "LOCAL")
     assert tracker.resolve_local_effect_key("Unknown.Member", context) is None
-    assert tracker.resolve_mapped_effect_source_key("Mapped.Value", context) == ("decl", "mapped")
+    assert tracker.resolve_mapped_effect_source_key("Mapped.Value", context) == ("DECL", "MAPPED")
     assert tracker.resolve_mapped_effect_source_key("Unknown.Value", context) is None
 
     non_global_mapping = ParameterMapping(
@@ -310,14 +344,13 @@ def test_effect_flow_tracker_resolve_and_assignment_helpers_cover_local_mapped_a
         source_literal=None,
     )
 
-    assert tracker.mapping_source_effect_key(non_global_mapping, parent_env={"local": local}, parent_context=None) == (
-        "local",
-        "local",
-    )
+    assert tracker.mapping_source_effect_key(
+        non_global_mapping, parent_env={identifier_key("Local"): local}, parent_context=None
+    ) == ("LOCAL", "LOCAL")
     assert tracker.mapping_source_effect_key(invalid_mapping, parent_env={}, parent_context=None) is None
 
-    tracker.record_effect_flow(None, ("root", "target"))
-    tracker.record_effect_flow(("root", "source"), None)
+    tracker.record_effect_flow(None, ("ROOT", "TARGET"))
+    tracker.record_effect_flow(("ROOT", "SOURCE"), None)
     assert dict(edges) == {}
 
     tracker.record_assignment_effect_flow(
@@ -327,16 +360,16 @@ def test_effect_flow_tracker_resolve_and_assignment_helpers_cover_local_mapped_a
     )
 
     assert edges == {
-        ("root", "local"): {("root", "target")},
-        ("decl", "mapped"): {("root", "target")},
+        ("ROOT", "LOCAL"): {("ROOT", "TARGET")},
+        ("DECL", "MAPPED"): {("ROOT", "TARGET")},
     }
 
 
 def test_effect_flow_tracker_mapping_source_effect_key_covers_string_parent_and_missing_cases() -> None:
-    parent_local = Variable(name="ParentLocal", datatype=Simple_DataType.INTEGER)
-    parent_global = Variable(name="ParentGlobal", datatype=Simple_DataType.INTEGER)
-    tracker, _edges, _external, _usage, _access = _build_tracker()
-    parent_context = _context(
+    parent_local = Variable(name="ParentLocal", datatype=ScalarDatatype.INTEGER)
+    parent_global = Variable(name="ParentGlobal", datatype=ScalarDatatype.INTEGER)
+    tracker, _edges, _external, _usage, _access = build_tracker()
+    parent_context = scope_context(
         env={"parentlocal": parent_local, "parentglobal": parent_global},
         module_path=["Root", "Parent"],
     )
@@ -346,7 +379,7 @@ def test_effect_flow_tracker_mapping_source_effect_key_covers_string_parent_and_
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=True,
-        source=_string_source("ParentGlobal.Member"),
+        source=string_source("ParentGlobal.Member"),
         source_literal=None,
     )
     missing_global = ParameterMapping(
@@ -354,7 +387,7 @@ def test_effect_flow_tracker_mapping_source_effect_key_covers_string_parent_and_
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=True,
-        source=_string_source(""),
+        source=string_source(""),
         source_literal=None,
     )
     unknown_global = ParameterMapping(
@@ -362,7 +395,7 @@ def test_effect_flow_tracker_mapping_source_effect_key_covers_string_parent_and_
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=True,
-        source=_string_source("Unknown.Member"),
+        source=string_source("Unknown.Member"),
         source_literal=None,
     )
     local_string = ParameterMapping(
@@ -370,7 +403,7 @@ def test_effect_flow_tracker_mapping_source_effect_key_covers_string_parent_and_
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=False,
-        source=_string_source("ParentLocal.Member"),
+        source=string_source("ParentLocal.Member"),
         source_literal=None,
     )
     missing_local = ParameterMapping(
@@ -378,7 +411,7 @@ def test_effect_flow_tracker_mapping_source_effect_key_covers_string_parent_and_
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=False,
-        source=_string_source(""),
+        source=string_source(""),
         source_literal=None,
     )
     unknown_local = ParameterMapping(
@@ -386,7 +419,7 @@ def test_effect_flow_tracker_mapping_source_effect_key_covers_string_parent_and_
         source_type=MappingSource.VARIABLE,
         is_duration=False,
         is_source_global=False,
-        source=_string_source("Unknown.Member"),
+        source=string_source("Unknown.Member"),
         source_literal=None,
     )
 
@@ -394,32 +427,34 @@ def test_effect_flow_tracker_mapping_source_effect_key_covers_string_parent_and_
     assert local_string.source == _varref("ParentLocal.Member")
 
     assert tracker.mapping_source_effect_key(global_string, parent_env={}, parent_context=parent_context) == (
-        "root",
-        "parent",
-        "parentglobal",
+        "ROOT",
+        "PARENT",
+        "PARENTGLOBAL",
     )
     assert tracker.mapping_source_effect_key(missing_global, parent_env={}, parent_context=parent_context) is None
     assert tracker.mapping_source_effect_key(unknown_global, parent_env={}, parent_context=parent_context) is None
     assert tracker.mapping_source_effect_key(local_string, parent_env={}, parent_context=parent_context) == (
-        "root",
-        "parent",
-        "parentlocal",
+        "ROOT",
+        "PARENT",
+        "PARENTLOCAL",
     )
     assert tracker.mapping_source_effect_key(missing_local, parent_env={}, parent_context=None) is None
     assert tracker.mapping_source_effect_key(unknown_local, parent_env={}, parent_context=None) is None
 
 
-def test_effect_flow_tracker_record_function_call_effect_flow_covers_special_and_signature_paths(monkeypatch) -> None:
-    source = Variable(name="Source", datatype=Simple_DataType.INTEGER)
-    target = Variable(name="Target", datatype=Simple_DataType.INTEGER)
-    mapped = Variable(name="Mapped", datatype=Simple_DataType.INTEGER)
-    tracker, edges, _external, _usage, _access = _build_tracker()
-    context = _context(
-        env={"source": source, "target": target},
+def test_effect_flow_tracker_record_function_call_effect_flow_covers_special_and_signature_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
+    target = Variable(name="Target", datatype=ScalarDatatype.INTEGER)
+    mapped = Variable(name="Mapped", datatype=ScalarDatatype.INTEGER)
+    tracker, edges, _external, _usage, _access = build_tracker()
+    context = scope_context(
+        env={identifier_key("Source"): source, identifier_key("Target"): target},
         param_mappings={"mapped": (mapped, "inner", ["Decl"], ["Decl"])},
     )
 
-    def _signature(name: str):
+    def _signature(name: str) -> object:
         if name == "SignedFn":
             return SimpleNamespace(
                 parameters=[
@@ -430,7 +465,7 @@ def test_effect_flow_tracker_record_function_call_effect_flow_covers_special_and
             )
         return None
 
-    monkeypatch.setattr(effect_flow_module, "get_function_signature", _signature)
+    monkeypatch.setattr(call_signatures_module, "get_function_signature", _signature)
 
     tracker.record_function_call_effect_flow(None, [], context)
     tracker.record_function_call_effect_flow("CopyVariable", [_varref("Source")], context)
@@ -438,7 +473,7 @@ def test_effect_flow_tracker_record_function_call_effect_flow_covers_special_and
     assert dict(edges) == {}
 
     tracker.record_function_call_effect_flow("InitVariable", [_varref("Target"), _varref("Source")], context)
-    assert edges == {("root", "source"): {("root", "target")}}
+    assert edges == {("ROOT", "SOURCE"): {("ROOT", "TARGET")}}
 
     edges.clear()
     tracker.record_function_call_effect_flow(
@@ -448,29 +483,22 @@ def test_effect_flow_tracker_record_function_call_effect_flow_covers_special_and
     )
     tracker.record_function_call_effect_flow("UnknownFn", [_varref("Source")], context)
 
-    assert ("root", "target") in edges[("root", "source")]
-    assert ("decl", "mapped") in edges[("root", "source")]
-    assert ("decl", "mapped") in edges[("decl", "mapped")]
+    assert ("ROOT", "TARGET") in edges[("ROOT", "SOURCE")]
+    assert ("DECL", "MAPPED") in edges[("ROOT", "SOURCE")]
+    assert ("DECL", "MAPPED") in edges[("DECL", "MAPPED")]
 
 
-def test_effect_flow_tracker_record_function_call_effect_flow_ignores_unresolved_outputs(monkeypatch) -> None:
-    source = Variable(name="Source", datatype=Simple_DataType.INTEGER)
-    tracker, edges, _external, _usage, _access = _build_tracker()
-    context = _context(env={"source": source})
+def test_effect_flow_tracker_record_function_call_effect_flow_ignores_unresolved_outputs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
+    tracker, edges, _external, _usage, _access = build_tracker()
+    context = scope_context(env={"source": source})
 
     monkeypatch.setattr(
-        effect_flow_module,
+        call_signatures_module,
         "get_function_signature",
-        lambda name: (
-            SimpleNamespace(
-                parameters=[
-                    SimpleNamespace(direction="in"),
-                    SimpleNamespace(direction="out"),
-                ]
-            )
-            if name == "SignedFn"
-            else None
-        ),
+        _two_direction_signature,
     )
 
     tracker.record_function_call_effect_flow("InitVariable", [_varref("Source")], context)
@@ -485,20 +513,16 @@ def test_effect_flow_tracker_record_function_call_effect_flow_ignores_unresolved
     assert dict(edges) == {}
 
 
-def test_effect_flow_tracker_special_function_paths_ignore_unreadable_var_refs(monkeypatch) -> None:
-    source = Variable(name="Source", datatype=Simple_DataType.INTEGER)
-    target = Variable(name="Target", datatype=Simple_DataType.INTEGER)
-    tracker, edges, _external, _usage, _access = _build_tracker()
-    context = _context(env={"source": source, "target": target})
+def test_effect_flow_tracker_special_function_paths_ignore_unreadable_var_refs(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
+    target = Variable(name="Target", datatype=ScalarDatatype.INTEGER)
+    tracker, edges, _external, _usage, _access = build_tracker()
+    context = scope_context(env={"source": source, "target": target})
 
     monkeypatch.setattr(
         effect_flow_module,
         "_var_ref_text",
-        lambda raw: (
-            None
-            if isinstance(raw, VarRef) and raw.name == "Missing"
-            else (raw.name if isinstance(raw, VarRef) else str(raw))
-        ),
+        _missing_aware_ref_text,
     )
 
     tracker.record_function_call_effect_flow("CopyVariable", [_varref("Missing"), _varref("Target")], context)
@@ -509,10 +533,10 @@ def test_effect_flow_tracker_special_function_paths_ignore_unreadable_var_refs(m
 
 def test_effect_flow_tracker_records_dynamic_array_edges() -> None:
     array_var = Variable(name="Arr", datatype="ArrayObject")
-    source = Variable(name="Source", datatype=Simple_DataType.INTEGER)
-    target = Variable(name="Target", datatype=Simple_DataType.INTEGER)
-    tracker, edges, _external, _usage, _access = _build_tracker()
-    context = _context(env={"arr": array_var, "source": source, "target": target})
+    source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
+    target = Variable(name="Target", datatype=ScalarDatatype.INTEGER)
+    tracker, edges, _external, _usage, _access = build_tracker()
+    context = scope_context(env={"arr": array_var, "source": source, "target": target})
 
     tracker.record_function_call_effect_flow(
         "CreateArray",
@@ -530,5 +554,5 @@ def test_effect_flow_tracker_records_dynamic_array_edges() -> None:
         context,
     )
 
-    assert ("root", "arr") in edges[("root", "source")]
-    assert ("root", "target") in edges[("root", "arr")]
+    assert ("ROOT", "ARR") in edges[("ROOT", "SOURCE")]
+    assert ("ROOT", "TARGET") in edges[("ROOT", "ARR")]

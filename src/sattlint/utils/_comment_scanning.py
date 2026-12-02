@@ -27,6 +27,7 @@ _KEYWORD_SEQTRANSITION = const.GRAMMAR_VALUE_SEQTRANSITION.casefold()
 _KEYWORD_SUBSEQTRANSITION = const.GRAMMAR_VALUE_SUBSEQTRANSITION.casefold()
 _KEYWORD_ENDSUBSEQTRANSITION = const.GRAMMAR_VALUE_ENDSUBSEQTRANSITION.casefold()
 _KEYWORD_SEQFORK = const.GRAMMAR_VALUE_SEQFORK.casefold()
+_KEYWORD_RECORD = const.GRAMMAR_VALUE_RECORD_KW.casefold()
 _MODULE_PATH_BREAK_KEYWORDS = frozenset(
     {
         _KEYWORD_MODULEDEFINITION,
@@ -39,6 +40,31 @@ _MODULE_PATH_BREAK_KEYWORDS = frozenset(
         _KEYWORD_LOCALVARIABLES,
     }
 )
+
+
+@dataclass(frozen=True, slots=True)
+class CommentScanHit:
+    """One code-like comment found inside a module-code section.
+
+    ``start_offset`` and ``end_offset`` are the comment's character range in the
+    scanned text, so an AST span can be matched against it. The structure fields
+    are the text scan's own reading of the enclosing module code; a caller that
+    holds a parsed tree attributes the comment from the AST instead and uses
+    these only when no node contains the comment.
+    """
+
+    start_line: int
+    end_line: int
+    start_col: int
+    end_col: int
+    start_offset: int
+    end_offset: int
+    text: str
+    indicators: tuple[str, ...]
+    module_path: tuple[str, ...]
+    equation_name: str | None
+    sequence_name: str | None
+    step_name: str | None
 
 
 @dataclass
@@ -56,10 +82,7 @@ def scan_comments_with_code[THit](  # noqa: PLR0915
     is_identifier_start: Callable[[str], bool],
     consume_identifier: Callable[[str, int], tuple[str, int]],
     comment_code_indicators: Callable[[str], tuple[str, ...]],
-    hit_factory: Callable[
-        [int, int, int, int, str, tuple[str, ...], tuple[str, ...], str | None, str | None, str | None],
-        THit,
-    ],
+    hit_factory: Callable[[CommentScanHit], THit],
 ) -> list[THit]:
     hits: list[THit] = []
     n = len(text)
@@ -71,6 +94,7 @@ def scan_comments_with_code[THit](  # noqa: PLR0915
     col = 1
     comment_start_line = 1
     comment_start_col = 1
+    comment_start_offset = 0
     comment_text: list[str] = []
     module_stack: list[str] = []
     module_code_paths: list[tuple[str, ...]] = []
@@ -78,6 +102,10 @@ def scan_comments_with_code[THit](  # noqa: PLR0915
     candidate_definition_name: str | None = None
     pending_definition_name: str | None = None
     pending_definition_mode: str | None = None
+    # A ``Name = RECORD`` typedef opens a block that also ends with ENDDEF. That
+    # ENDDEF closes the typedef, not a module definition, so it must not pop the
+    # module stack.
+    record_typedef_open = False
 
     while i < n:
         ch = text[i]
@@ -120,6 +148,8 @@ def scan_comments_with_code[THit](  # noqa: PLR0915
                             continue
                         if token_cf == _KEYWORD_MODULEDEFINITION and pending_definition_name is not None:
                             module_stack.append(f"TypeDef:{pending_definition_name}")
+                        elif token_cf == _KEYWORD_RECORD:
+                            record_typedef_open = True
                         pending_definition_name = None
                         pending_definition_mode = None
 
@@ -133,11 +163,16 @@ def scan_comments_with_code[THit](  # noqa: PLR0915
                         continue
 
                     if token_cf == _KEYWORD_ENDDEF:
-                        if module_code_paths and len(module_code_paths[-1]) == len(typed_module_stack):
-                            module_code_paths.pop()
-                            module_code_contexts.pop()
-                        if typed_module_stack:
-                            typed_module_stack.pop()
+                        if record_typedef_open:
+                            record_typedef_open = False
+                        else:
+                            # Compare the full path: two nested modules can have
+                            # the same depth but belong to different definitions.
+                            if module_code_paths and module_code_paths[-1] == tuple(typed_module_stack):
+                                module_code_paths.pop()
+                                module_code_contexts.pop()
+                            if typed_module_stack:
+                                typed_module_stack.pop()
                         candidate_definition_name = None
                         pending_definition_name = None
                         pending_definition_mode = None
@@ -201,8 +236,6 @@ def scan_comments_with_code[THit](  # noqa: PLR0915
                             _KEYWORD_SEQFORK,
                         }:
                             current_context.step_name = None
-                            if current_context.pending_name_kind == "step":
-                                current_context.pending_name_kind = None
                             candidate_definition_name = None
                             i = token_end
                             col += len(token)
@@ -244,6 +277,7 @@ def scan_comments_with_code[THit](  # noqa: PLR0915
                     depth = 1
                     comment_start_line = line
                     comment_start_col = col
+                    comment_start_offset = i
                     i += 2
                     col += 2
                     continue
@@ -258,7 +292,7 @@ def scan_comments_with_code[THit](  # noqa: PLR0915
                     if next_ch == string_quote:
                         line, col, extra = advance_position(ch, next_ch, line, col)
                         i += 1 + extra
-                        if next_ch is not None:
+                        if next_ch is not None:  # pragma: no branch - equal to a non-empty quote
                             line, col, extra = advance_position(next_ch, None, line, col)
                             i += 1 + extra
                         continue
@@ -291,16 +325,20 @@ def scan_comments_with_code[THit](  # noqa: PLR0915
                         if indicators:
                             hits.append(
                                 hit_factory(
-                                    comment_start_line,
-                                    line,
-                                    comment_start_col,
-                                    col,
-                                    "".join(comment_text),
-                                    indicators,
-                                    module_code_paths[-1],
-                                    current_context.equation_name,
-                                    current_context.sequence_name,
-                                    current_context.step_name,
+                                    CommentScanHit(
+                                        start_line=comment_start_line,
+                                        end_line=line,
+                                        start_col=comment_start_col,
+                                        end_col=col,
+                                        start_offset=comment_start_offset,
+                                        end_offset=i,
+                                        text="".join(comment_text),
+                                        indicators=indicators,
+                                        module_path=module_code_paths[-1],
+                                        equation_name=current_context.equation_name,
+                                        sequence_name=current_context.sequence_name,
+                                        step_name=current_context.step_name,
+                                    )
                                 )
                             )
                     comment_text = []

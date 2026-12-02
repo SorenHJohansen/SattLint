@@ -4,8 +4,12 @@
 (* Covers case-insensitive identifier matching.
    SattLine identifiers compare case-insensitively via casefold().
    A single variable 'counter' is declared and then accessed in three
-   different case forms in the same equation block — all refer to the
-   same variable, so the last assignment wins each scan cycle.
+   different case forms in the same equation block, so all refer to the
+   same variable and the last assignment wins each scan cycle.
+   'Limit' is declared with an initializer and never written, then read as
+   'LIMIT'. Under case-insensitive identity the read reaches the declared
+   variable and the analyzer reports it as read-only but not const. A
+   case-sensitive lookup would leave it unused and change the finding.
    Expected: strict syntax-check passes. *)
 
 BasePicture Invocation
@@ -14,6 +18,7 @@ BasePicture Invocation
 
 LOCALVARIABLES
    counter: integer  := 0;
+   Limit: integer  := 5;
    Output: integer  := 0;
 
 ModuleDef
@@ -23,6 +28,6 @@ ModuleCode
       counter = counter + 1;
       Counter = Counter + 10;
       COUNTER = COUNTER + 100;
-      Output = counter;
+      Output = LIMIT + counter;
 
 ENDDEF (*BasePicture*);

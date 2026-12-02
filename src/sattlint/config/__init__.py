@@ -9,6 +9,7 @@ of truth for the top-level config contract (asserted at import in
 from __future__ import annotations
 
 import os as _os
+from collections.abc import Mapping
 
 from . import io as _config_io_module
 from . import validation as _config_validation_module
@@ -22,6 +23,8 @@ target_exists = _config_validation_module.target_exists
 validate_config = _config_validation_module.validate_config
 validate_effective_config = _config_validation_module.validate_effective_config
 validate_loaded_config = _config_validation_module.validate_loaded_config
+config_dir_location = _config_io_module.config_dir_location
+config_path_location = _config_io_module.config_path_location
 get_config_path = _config_io_module.get_config_path
 get_projects_dir = _config_io_module.get_projects_dir
 load_config = _config_io_module.load_config
@@ -34,7 +37,7 @@ _configured_targets = configured_targets
 _validation_errors_by_key = validation_errors_by_key
 
 
-def self_check(cfg: ConfigDict) -> bool:
+def self_check(cfg: Mapping[str, object]) -> bool:
     from ._self_check import self_check as _self_check  # noqa: PLC0415
 
     return _self_check(cfg)
@@ -45,6 +48,8 @@ __all__ = [
     "ConfigDict",
     "ConfigValidationError",
     "ConfigValidationResult",
+    "config_dir_location",
+    "config_path_location",
     "configured_targets",
     "get_config_path",
     "get_projects_dir",

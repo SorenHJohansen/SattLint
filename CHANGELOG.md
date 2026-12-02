@@ -10,6 +10,341 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Added
 
+- The analyzer corpus asserts exact finding counts for every family. A finding
+  that is not named in the manifest fails the case instead of widening what the
+  suite accepts.
+- A project corpus family loads multi-unit `.slproj` files through the
+  production pipeline and pins exact counts per target. It covers a library
+  that depends on another library that a program depends on, library targets
+  with reverse consumers, missing dependencies, private types, and two roots
+  that declare one name.
+- Shared analyzer findings carry a line and column when the analyzer knows
+  the statement, so text output and `sattlint show` print a position. A
+  module-level finding with no single site stays null.
+- The Results view marks findings as acknowledged for the selected run and
+  stores the acknowledged keys in a small `<run-id>.acknowledged` sidecar.
+  Acknowledged rows are dimmed and marked, and a module whose findings are all
+  acknowledged is marked in the tree. The baseline remains the durable,
+  checked-in record of accepted findings.
+- `sattlint runs list --verify` parses every stored record instead of trusting
+  its summary sidecar, so a damaged record with a valid sidecar is reported as
+  skipped instead of listed as healthy. The default listing remains the fast
+  sidecar path.
+- `sattlint runs show` reports the report class each analyzer produced as
+  `report_kind`, matching the stored run record.
+
+### Changed
+
+- Workspace corpus cases declare the full finding count and may name an explicit
+  set of unpinned findings. A case with no rule counts is no longer accepted.
+- Stored run records hold what the Results view renders plus the small fields
+  the CLI reports: run identity, status, targets, analyzers, findings and their
+  details, failure detail, selected analyzer keys, per-analyzer counts and
+  durations, and the output line count. Session output text, module trees, and
+  stage timings are no longer persisted, so records shrink from tens of
+  megabytes to the size of their findings. The Results view rebuilds the module
+  tree from finding module paths.
+- `sattlint runs list` reads the summary sidecars and parses a record only when
+  its sidecar is missing or invalid, so listing no longer parses every stored
+  finding.
+- Stored run records are validated strictly when read: `finished_at` is
+  required, and a non-object entry in a target, analyzer, finding, failure, or
+  module bucket makes the record unreadable instead of silently dropping the
+  entry. New records also carry the report class each analyzer produced.
+- A `.slproj` value under `[analysis]` that JSON cannot represent, such as a
+  TOML date, is rejected at load instead of being converted to a string.
+- A non-string `mode` reports `mode must be a string` instead of raising.
+
+- Analyzers walk only the analyzed target's own module-type definitions plus
+  the transitive closure of types its module tree invokes. Dependency types
+  from the loaded library closure remain available for resolution and reverse
+  lookup, but code the target never invokes no longer produces findings. Every
+  module type is instantiated in the unit that defines it, so a target-owned
+  type resolves to that instance. A type with no instance in the analyzed
+  picture is dependency code; its findings are dropped instead of being reported
+  under a synthetic `TypeDef:` path. Analysis report cache entries from the old
+  namespace are invalidated.
+- The Results view labels each root with the analyzed target name, strips
+  analyzer kind suffixes such as `<BP>` and `<FM>` from module labels, shows
+  only `[error]` severity, and no longer prints source paths or line numbers.
+- `--module` accepts a configured target name as the root of a filter, so
+  `--module Target` and `--module Target.Pump` return the target's findings.
+  A raw analyzer path without the target prefix still works.
+- `--output` documents are written to a temporary sibling and published with an
+  atomic replace, so a failed run leaves the previous document, or no document,
+  instead of a truncated one.
+- A repeated configured target produces a warning that names each duplicate and
+  the spelling that was kept, and `project check` reports `ok (warnings)`.
+  `project show` and `project targets` report the same count.
+- Cache keys and entries carry a resolution foundation version, and the AST
+  warm-up validates the manifest instead of trusting its presence, so a
+  resolution change or a changed source rebuilds instead of reusing stale data.
+- An empty or relative XDG base directory is treated as unset and falls back to
+  the home default, so cache and configuration paths stay absolute.
+- The configuration self-check accepts any `PathLike` root value and reports a
+  malformed value instead of stringifying it into a plausible path.
+- Finding source attribution uses the graph's loaded unit name, so a parsed
+  picture whose header keeps the `BasePicture` keyword is attributed to its
+  target rather than to the keyword.
+
+### Removed
+
+- Configured roots are no longer confined to the directory that holds the
+  `.slproj` file. `program_dir`, `ABB_lib_dir`, `icf_dir`, and `other_lib_dirs`
+  may point at any location, so a project stored in the shared projects folder
+  can analyze sources elsewhere. Loading no longer warns about absolute roots or
+  raw values with a `..` component. The `allow_external_roots` key is gone; a
+  file that still carries it loads with the usual unknown-key warning.
+- The **Open Configuration** dialog no longer shows a typed-path field. Open a
+  configuration from the list or use Browse.
+- The interactive shell has no list filters. The Results view no longer filters
+  a run by analyzer, severity, or module, the Analyze view no longer narrows its
+  analyzer list by typed text, and the Setup view no longer filters configured
+  target names. The `f`, `s`, `m`, and `r` keybindings, the filter prompts, the
+  Clear filter control, and the filter help text are gone. CLI filtering is
+  unchanged.
+- Textual and Rich are required dependencies. The optional-dependency probe,
+  the `has_textual` export, and the fallback import block are removed.
+
+### Fixed
+
+- Cross-unit module-type resolution keeps same-named definitions from different
+  units separate. A private type invoked outside its declaring unit is refused,
+  and two libraries that declare one name report ambiguity instead of silently
+  selecting one. Analysis report and resolution cache generations are bumped.
+- Tab and Shift+Tab move focus at the app level and inside an open interaction
+  pane. The pane actions previously called focus methods that do not exist on a
+  widget, so pressing them raised `AttributeError`.
+- A chained comparison in a dataflow condition evaluates every link against
+  the previous operand instead of comparing the first operand with each right
+  side.
+- Guarded equation writes that provably cannot run in the same scan are no
+  longer reported as a lost write, so complementary guards such as
+  `Mode == 1` and `Mode == 2` produce no multi-site finding.
+- SFC duplicate transition guard detection compares reordered equivalent
+  comparisons, such as `Mode < 2` and `2 > Mode`, as the same guard.
+- Dependency parameter writes are recorded at their real site, including a
+  conditional or sequence site, instead of one continuous site.
+- Dataflow finds a whole-record write in one module and a field write in a
+  sibling, and resolves a `GLOBAL`-sourced parameter mapping to the declaration
+  it writes.
+- One member of an uninstantiated module-type cycle is walked, so mutually
+  recursive types are no longer skipped.
+- The `InsertString` third argument is modelled as a character count, so a
+  capacity check no longer treats it as a cursor position.
+- A per-run-only analyzer selection no longer requires configured targets.
+  Targets are required only when the selection includes a per-target analyzer.
+- A report generation written by another process is kept while it is still
+  being written instead of being pruned.
+- A large run no longer stores zero findings. The old bounds dropped every
+  finding before dropping the module tree, so a run with many findings and a
+  large tree was saved without the results it was meant to keep.
+
+## [2026.11.6] - 2026-11-29
+
+SattLint 2026.11.6 pairs with `sattline-parser==2026.11.9`. Version 2026.11.5
+was never released, so this section covers every change since 2026.11.4.
+
+### Security
+
+- Human-facing output treats project text as untrusted. Terminal and Results
+  view labels replace C0, DEL, C1, and Unicode format characters with a visible
+  `?`, so an escape sequence or bidirectional override in a target, module, or
+  finding name cannot change the terminal or hide text. Change Review Markdown
+  picks a code fence longer than any backtick run in the source, so a snippet
+  cannot close its block and inject a heading. Configuration warnings on stderr
+  and the shell's output pane and error dialog pass through the same sanitizer.
+  JSON and NDJSON output keep the original values.
+- The cache directory is no longer a trust boundary. A project graph manifest now
+  carries its own magic and HMAC-SHA256 signature under the same key as the
+  payload, and both the payload and the manifest record the cache key they belong
+  to, so a writer who can reach the cache directory cannot pair a signed old
+  payload with a fresh-looking file snapshot or copy one target's entry onto
+  another target's key. The signing key is read only from a regular file of the
+  expected size that the current user owns and that group and other cannot read or
+  write; a symlink, a foreign owner, or a wider mode makes the entry a miss
+  instead of being followed. Cached pickles are decoded by a restricted unpickler
+  that resolves only the SattLint and parser model modules and named standard
+  library objects, with introspection helpers and code builders refused, so a
+  crafted payload cannot call a process launch or another arbitrary global. Cache
+  keys now include the cached model version and the key schema moved to 3, so
+  entries written before this release are not reused and an older manifest is
+  discarded. Manifest digests are streamed in bounded chunks, so proving a
+  multi-gigabyte companion unchanged never loads it whole. The AST cache also
+  applies its payload budget after each save instead of only at startup.
+- A project file cannot silently point the tool at an unrelated directory.
+  `program_dir`, `ABB_lib_dir`, `icf_dir`, and every `other_lib_dirs` entry must
+  resolve under the directory that contains the `.slproj` file. An external
+  root fails to load with a message that names the raw value, the resolved
+  path, the project root, and the `allow_external_roots = true` opt in. Loading
+  warns about absolute roots and raw values with a `..` component, including
+  ones that still resolve inside the project.
+- Generated artifacts and diagnostics are owner-only and bounded. Change Review
+  creates its dedicated output directory with mode `0700`, narrows an existing
+  broader directory, and writes both artifacts atomically with mode `0600`. The
+  profile log lives in a `0700` directory, is created with mode `0600`, and is
+  capped at 8 MiB: before an append would exceed the cap it rotates to
+  `profile.jsonl.1`. The log is opened without following a symlink and is
+  written only when the opened descriptor is a regular file. A stored run keeps
+  at most 2,000 output lines and 512 KiB of output text, caps each analyzer
+  summary at 4,000 characters, and caps the serialized record at 8 MiB. When
+  session output is not enough, stored findings are dropped target-first and
+  then module trees, while each analyzer keeps its reported `issue_count`. A
+  shortened record carries `truncated: true` and a `truncation_note` naming what
+  was cut, including how many findings were stored versus reported, so an
+  oversized diagnostic is never stored silently. The `findings` and `show` run
+  payloads carry the same `truncated` and `truncation_note` fields, and their
+  text header names the truncation, so a reduced finding set is never presented
+  as complete.
+
+### Added
+
+- A new `library-contracts` analyzer checks documented library module
+  contracts. It reports a PBIOLib hardware `Name` parameter that does not match
+  the instance name, and a `DispHeader.Usage` value outside `Control`, `Master`,
+  or empty. Values supplied by variables are skipped.
+- `alarm-integrity` composes message and event tags before comparing them.
+  `OpMessage*`, `EventP2`, `EventP3`, and `RegularSystemAlarm` parts are joined
+  from their parameter mappings, so two sources that compose the same tag in one
+  declaring scope are reported as `alarm.duplicate_message_tag` or
+  `alarm.duplicate_event_tag`. Different prefix references stay distinct, and a
+  fully literal tag is also compared across declaring scopes.
+- Analysis input size limits. `[analysis].source_byte_limit` (default 8 MiB)
+  refuses a target before the parser reads a source file that is too large,
+  `[analysis].icf_byte_limit` (default 16 MiB) bounds the ICF read, and
+  `[analysis].project_byte_limit` (default 512 MiB) bounds the combined source
+  size over every configured root. A refused load names the file or total and
+  the setting to raise, and the run continues instead of aborting. ICF
+  reference parsing is now a linear scan instead of a backtracking regular
+  expression, so a long colon-free line cannot stall the analyzer. A direct
+  call to the ICF parser also applies the default limit instead of reading an
+  unbounded file.
+- An ICF file above the configured limit is reported as its own finding, and
+  the source preflight counts exactly the code extensions the parser accepts
+  for the configured mode.
+- Findings can carry a source location. JSON output gains optional `file`,
+  `line`, `column`, and `end_line` fields, and text, Markdown, and the Results
+  view show the location when an analyzer records one. Missing locations stay
+  `null` instead of being invented. The headless CLI JSON contract moves from
+  `schema_version` 1 to 2 to carry the added finding fields.
+- Findings carry a severity of `error`, `warning`, or `info`, assigned per
+  finding kind so correctness defects and style advice stay apart. `analyze`
+  and `findings` add a `by_severity` count to their summaries, text lines gain a
+  severity tag, `show` reports the severity, and JSON finding payloads carry a
+  `severity` field. `--fail-on` now accepts `error`, `warning`, `any`, and
+  `none`; the default remains `any`, and `--fail-on warning` is the recommended
+  CI gate. The analyze summary names the threshold as `fail_on`.
+- Analysis can compare a run with a checked-in `.sattlint-baseline.json`.
+  `analyze --baseline` reports added, moved, changed, stale, and unchanged
+  findings and fails only on new or more severe ones at the `--fail-on`
+  threshold. `baseline update` accepts the current findings and prunes stale
+  entries, and `baseline diff` reports the comparison without writing. Finding
+  identities now use an unambiguous encoding, so delimiter-like text in a
+  finding cannot collide with another finding.
+- The checked-in `.sattlint-baseline.json` has its own `schema_version: 1`,
+  separate from the CLI JSON schema.
+- `sattlint review` generates the Change Review JSON and Markdown artifacts
+  without the TUI. It reuses the same application seam, creates a missing output
+  directory, defaults to every configured target, and exits `0` for a complete
+  review, `1` for a partial one, and `2` when nothing was generated.
+- `sattlint runs list`, `runs show`, and `runs prune` inspect stored run history.
+  A failed analysis is stored with a failed status and its per-target or
+  per-analyzer detail, so it becomes `latest` instead of leaving an older
+  success in place. `findings --run latest` refuses a failed or unreadable
+  newest record with exit `2`.
+- `sattlint project targets`, `project init`, and `project check` support the
+  first setup: targets are listed with their inferred kind and resolved path,
+  init writes a minimal version 2 file, and check validates the schema, roots,
+  and target identity. Duplicate names in one root warn, while the same name in
+  two roots, a retained file suffix, and a missing target are errors.
+- `sattlint analyze --format sarif` and `sattlint findings --format sarif`
+  export SARIF 2.1.0 for code scanning. Severity maps to SARIF levels, the rule
+  ID is the finding rule or analyzer plus kind, and a finding without a location
+  stays a document-level result instead of receiving a fake position.
+- `findings --kind` accepts documented finding labels as well as kind keys,
+  and rejects an unknown value with exit `2`. Text finding lines name the
+  target, and `--group-by target` groups by it.
+- A benchmark harness under `bench/` generates deterministic projects at run
+  time and measures cold, warm, and `--no-cache` analysis. CI gates on
+  warm-over-cold, 200-over-50, and per-line ratios; a nightly self-hosted job
+  applies a 25 percent absolute budget. The harness self-check proves a
+  synthetic regression fails the evaluator.
+- A warm target can now be reported without loading its graph when every
+  selected analyzer report is valid for the current file snapshot. The shared
+  discovery lookup and the presented-form report cache cut the 200-unit warm
+  `--no-save` benchmark from about 3.5 seconds to about 0.8 seconds. A saved run
+  builds the module tree and keeps the normal load path.
+
+- The shell's status bar now reports live analysis progress: percentage
+  complete, an estimated time left, the target and analyzer currently running,
+  and elapsed time, next to the open project's name and its configured target
+  count. The analysis child process emits typed progress records on stderr,
+  which the shell parses; `sattlint analyze --progress` exposes the same stream
+  to scripts.
+- The Analyze view can cancel a running analysis with **Cancel run** or `Esc`.
+  The analysis child process is stopped together with the analyzer workers it
+  forked, and the run is discarded unless it had already finished saving. Quit
+  also stops a running analysis before leaving, and never waits for an analyzer
+  to finish.
+- A comprehensive documentation set under `docs/`, indexed from
+  `docs/README.md`, covering installation, project files, configuration, the
+  CLI, analyzers, architecture, loading, the analysis pipeline, semantics,
+  caching, run history, Change Review, the interactive UI, development,
+  testing, CI, and troubleshooting.
+- The documentation checker now validates heading anchors, requires every
+  page under `docs/` to be linked from `docs/README.md`, and verifies that the
+  root README points at the documentation index. The same checker runs as a
+  pre-commit hook when Markdown changes.
+- A project file can select its analyzers with a top-level `analyzers = [...]`
+  list, so a checked-in project reproduces a run. `--analyzer` still wins over
+  the project list, and `sattlint project show` reports the selection.
+- Per-target analyzers run in a forked worker pool when a target selects more
+  than one, with `sattlint analyze --jobs N` controlling the worker count. The
+  parent loads the target once and the workers inherit that graph, so a run is
+  no longer limited to one core while printing the same sections in the same
+  order. Analyzers that share work run as one job: `datatype-fields` reuses the
+  views `variables` publishes instead of repeating the variable traversal.
+- The variable analyzer only sweeps dependency module types that can reach the
+  analyzed library's declarations, instead of walking every module type in the
+  merged view. On a large project that is 54 types instead of 1879 and turns
+  the dominant phase from 16 seconds into 50 milliseconds.
+- `sattlint analyze --refresh-ast` rebuilds each target's parsed project graph
+  while still reusing the parser's per-file cache.
+- `findings` text grouping prints analyzer and finding labels instead of
+  machine identifiers, and NDJSON output starts with an envelope record that
+  carries the run, filters, summary, and groups.
+- Change Review reports module parameter connection changes, such as a
+  submodule parameter remapped to another source, with the connection text on
+  both sides.
+- The Results view marks modules that own findings, separates module-parameter
+  findings from local-variable findings, and lets a finding be acknowledged for
+  the selected run with a checkmark and dimmed text. Clicking a module now shows
+  its findings without collapsing the tree.
+  A module that owns findings turns green once every finding it owns is
+  acknowledged, and the color follows each acknowledgement toggle.
+- Two opt-in string analyzers, both scoped to the analyzed unit: module types
+  from dependency libraries are not walked even when the analyzed tree
+  instantiates them, so a finding never describes code this project does not
+  own. `string-capacity` reports literal initializers,
+  assignments, parameter mappings, and string-procedure writes that exceed a
+  declared string capacity. `string-style` suggests a narrower string datatype
+  when every literal a local receives fits, and names the string-specific copy
+  procedure when a generic copy is used between strings. Both resolve only
+  literals and same-module locals: no value is carried across a module boundary
+  or a branch, so a module costs its own statements instead of a whole-program
+  fixed point.
+- The SFC analyzer reports a fork that jumps back to the step it belongs to,
+  and a fork that targets an element in another sequence.
+- The variable analyzer reports Secure candidates: local numeric or boolean
+  values that are written in a step and later read by a transition guard, so a
+  restart before that transition could lose them. OpSave values are no longer
+  reported as missing a reset; instead, a reset path that writes an OpSave value
+  is reported as reset contamination.
+- A `module-layout` analyzer. It checks that each module's clipping rectangle
+  has area and an origin at the center or bottom-left corner, that clipping and
+  placed module sizes follow the drawing grid, that placement is aligned to the
+  containing module's grid, and that no graphics or interactor object sits
+  entirely outside the visible area. Geometry driven by variables is skipped.
 - `SECURITY.md`, `SUPPORT.md`, `CODE_OF_CONDUCT.md`, and `FEATURE_GUIDE.md`
   document the security intake, the stable and preview surfaces, community
   expectations, and the headless command reference.
@@ -17,16 +352,561 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   that does not exist.
 - A question issue template, and a dependency audit job in CI.
 - `uv.lock` pins the development environment that CI installs.
+- A module type usage analyzer reports module types the analyzed target defines
+  but no loaded consumer invokes, following source-level dependencies across
+  programs.
+- The Results view groups findings by the persisted module hierarchy and shows
+  the selected module's findings as plain text with expandable detail.
+- The SFC checks report a sequence that does not begin with an initial step.
 
 ### Changed
 
+- The performance benchmark now analyzes the committed branch-heavy corpus and
+  gates peak RSS, wall time, and each analyzer's share of analyzer time. The
+  analyzer registry, the generated benchmark list, the fixture project, and
+  `bench/analyzer_budget.json` must name the same set, so a new analyzer cannot
+  stay outside the gate.
+- Analyzers now run one at a time in the parent process. The forked worker pool
+  was slower in every benchmark scenario, so it and the `--jobs` option are
+  removed. The declared analyzer order is preserved, with `variables` and
+  `datatype-fields` hoisted adjacent so the second pass reuses the first.
+- `--version` and `--help` no longer import the command tree, Textual UI,
+  Change Review, analyzer registry, or worker code, cutting their startup from
+  about 284 ms to 39 ms.
+- Installation uses `pipx install sattlint` as the primary path, with a
+  dedicated virtual environment as the fallback. The bare `pip install --user`
+  recommendation is gone from the readme, the getting started page, and the
+  troubleshooting page.
+- The package declares Linux and Windows support instead of the untested
+  OS-independent claim, lists Python 3.14, and bounds `rich` below the next
+  major (`<16`) to match the tested release.
+- A missing shell stylesheet now falls back to a minimal stylesheet and logs a
+  warning instead of failing at import, so an installation with incomplete
+  package data still starts. CI asserts the wheel carries the stylesheet and
+  the package assets.
+- CI builds the wheel and the sdist twice with a fixed `SOURCE_DATE_EPOCH`
+  and a pinned build backend, compares the wheels byte for byte and the sdist
+  members by content, installs both artifacts on Python 3.13 and 3.14, checks
+  the expected sdist and wheel contents, checks that a release tag is an
+  ancestor of `main`, and serializes every publish run.
+- The shell's **Open Configuration** dialog accepts a typed path and offers
+  **Browse**, so a checked-in `.slproj` opens from its own directory. **New
+  Configuration** defaults to the current directory instead of the configuration
+  folder, and the former Output view is now **Change Review**.
+- The user configuration carries `schema_version = 1`. Unknown keys survive a
+  read and write, and a file written by a newer version is refused rather than
+  overwritten. `project show` renders the effective analysis settings with
+  defaults resolved, and filesystem validation checks optional ICF and library
+  directories only when a selected analyzer or target needs them.
+- The documentation adds an adoption page with a runnable CI workflow, SARIF
+  upload, baseline, and Change Review artifacts, plus the new project commands
+  in the getting started path and feature guide.
+
+- Project discovery prefers a literal `.slproj` and otherwise accepts the only
+  `*.slproj` file in the nearest ancestor directory. Two or more named files is
+  an error that lists the candidates and asks for `--project`, and an explicit
+  `--project` skips discovery. `findings` and `show` resolve `latest` within the
+  discovered project and refuse the lookup when no project is found.
+- `sattlint analyze` runs per-target analyzers in order by default. Pass
+  `--jobs 0` to pick a worker count from the CPU count, or `--jobs N` for an
+  explicit number of forked workers.
+- Upgraded `sattline-parser` to `2026.11.9` and pinned it exactly, with
+  `uv.lock` regenerated.
+- Reverse-library consumers load in one parser pass that keeps every consumer
+  that succeeds, so one broken consumer no longer discards the healthy ones or
+  forces their shared closure to be parsed again.
+- Project-layer unit names, origin matching, and picture-display module-type
+  matching use the parser's language identity instead of Unicode case folding,
+  so `Library` and `library` still match while `Straße` and `STRASSE` stay
+  distinct.
+- Change Review slices source lines with the parser's line rule (CRLF, LF, and a
+  lone CR), so snippets line up with the spans the parser reports, and its
+  source-file keys use the same language identity.
+- `sattlint analyze --no-cache` now means what it always documented: ignore
+  stored analyzer reports. It no longer discards the parsed project graph or the
+  parser's per-file cache, which made a one-target run re-parse for over two
+  minutes where a cached load takes seconds. Rebuilding the graph is now an
+  explicit `--refresh-ast`.
+- Project files are version 2 and must declare a top-level
+  `[string_capacities]` table with `identstring`, `tagstring`, `string`,
+  `linestring`, and `maxstring` as positive integers. A missing table, a
+  missing or unknown key, and a non-positive value are load errors that name
+  the problem, and a version 1 project is rejected with a message naming the
+  table and the standard values (15, 30, 40, 80, 140). The values feed string
+  inference and validation, PictureDisplay path resolution, and the project
+  cache key, so changing a capacity invalidates cached results.
+- String inference stops as soon as its string values stop changing, even when
+  an unrelated integer counter keeps growing. A value whose known/unknown status
+  oscillated between passes is reported as unknown instead of being recomputed
+  until the pass limit. The PictureDisplay path analyzer benefits from the
+  shorter run.
+- Analyzer selection is always explicit. A run names its analyzers with
+  `--analyzer` or the project's `analyzers` list; a run that names none fails
+  with an error that lists every selectable analyzer, in both the CLI and the
+  Textual Analyze view. The Analyze view preselects the project's list when a
+  configuration is opened.
+- Record layouts resolve per library, so two libraries that define the same
+  record name keep their own fields and leaf paths. When a name is declared
+  by more than one library and the caller cannot decide, the analyzer warns
+  and treats the type as a leaf instead of guessing a layout or failing the
+  run.
+- Run timing values are typed inside the run pipeline while the stored run
+  record keeps its existing JSON shape, and the run collector is split into
+  execution, record, and result seams without changing cancellation,
+  streaming, or persistence.
+- Root symbol paths are qualified by the program's identity, and record
+  definitions are stored by library, name, and file, so the project graph no
+  longer overwrites a same-named record from another library. Field expansion
+  still resolves through one type graph per project. Failure detail is carried by
+  the typed failure record instead of being re-read from prose markers, and the
+  unused workspace-discovery surface is gone.
+- Reset-contamination classifies compound guards, so a reset written under
+  `NOT Seq.Reset AND Guard` is reported as a reset rather than run code. A
+  shared procedure-status sink names every call binding, shadowing includes
+  module parameters, and compound-condition flags travel as a typed record.
+- Per-typedef usage facts are keyed by library and type name, aliases propagate
+  deepest link first so mapping chains no longer depend on link order, and the
+  datatype leaf-path rule is shared by both callers instead of living twice with
+  different cycle and unknown-record behavior.
+- String inference reads SFC step, branch, and subsequence code, and a frame
+  module scope is built from its own parameters and locals.
+- Cross-site dataflow scanning groups accesses by symbol path instead of
+  comparing every pair and re-walking the module tree, with unchanged findings.
+- Frame modules get one scope builder shared by the analyzer, the semantic
+  snapshot, and dependency-usage resolution, so all three agree on parameters,
+  parent chain, and keys.
+- The CLI streams NDJSON records as they are produced, uses one JSON document
+  encoder for stdout, NDJSON, and the stderr error envelope, treats blank filter
+  values, a negative `--limit`, and `--exact-module` without `--module` as usage
+  errors, and reports project settings, version, and config path in text.
+- Report sections are rendered from the same set that is counted, table widths
+  follow the rendered cells, ordering is case-insensitive where identifiers are,
+  and an empty module path has a single label.
+- Cache payloads are signed before their manifests are published, cache and run
+  files are owner-only, the signing key lives outside the cache root, a read
+  never creates it, and a manifest is validated before its payload is
+  unpickled. An empty file set stores no entry, and cache-keying carries an
+  explicit schema version.
+- Run ids must be a single path segment, unsafe ids are rejected, listing a run
+  store never writes, orphan sidecars are pruned, and corrupt scalar fields
+  reject the record instead of degrading silently.
+- The TUI keeps the open project path separate from the user configuration path,
+  so a run started before a project is opened is no longer attributed to the
+  configuration file. Session-log trimming keeps the reader's position, error
+  dialogs do not stack, focus returns after a dialog, and the guidance notes
+  render again.
+- Change Review resolves a relative output folder against the configuration
+  directory, names artifacts from the review's UTC timestamp, searches block
+  headers case-insensitively, reads each source file once, and keeps blocks and
+  calls that stopped being touched in the related context.
+- The unreachable foundation analysis cache and its disk-restore path are gone;
+  per-run memoization stays. Cache keys carry an explicit schema version and
+  read the installed parser release from the parser surface; the key payload is
+  canonical JSON, and lookup-root order stays significant because an earlier
+  root wins during discovery.
+- Config validation asks the parser's own code-discovery surface whether a
+  target exists instead of restating the extension table.
+- The reference index keys occurrences by library and file, so a query cannot
+  return a definition from another library that has a same-named file.
+- Problem records are rebuilt rather than mutated: typedef path rewriting
+  returns new issues and hits, and no frozen record is changed in place.
+- Analyzer direction checks use the call-parameter predicates instead of seven
+  separately hardcoded direction sets.
+- The plugin registry rejects a duplicate key and lists analyzers in canonical
+  order, so import order no longer decides the catalogue.
+- ICF drift is rendered from structured records instead of parsing the
+  producer's wording with regular expressions.
+- Analyzer output streams to the UI as each line is produced, and the
+  completion message distinguishes failure and cancellation.
+- Assets load on demand with an empty-text fallback instead of at import time.
+- Missing libraries are recorded as typed failure entries rather than prose, and
+  a companion code body that cannot be parsed warns and names the skipped path
+  checks.
+- Root origins are keyed by program name, so a project with several programs
+  reports each target's own source file and library. A graph with unavailable
+  libraries or target failures is no longer cached, and an unusable cache
+  directory degrades to running without a cache at every entry point.
+- `.slproj` values are validated against the project defaults: missing keys take
+  their defaults, wrong types raise a project error at exit 2, and unknown keys
+  are reported and ignored.
+- `--rule` matches a finding's rule ID and falls back to its kind. The analyzer
+  catalogue no longer publishes the always-empty `rule_ids` field.
+- The CLI writes UTF-8 with backslash escapes when stdout or stderr cannot
+  encode a character, reports an output-file failure at exit 2, treats a closed
+  pipe as exit 141, and reports an invalid `--ui` value without a traceback.
+- Config and project saves are atomic, and saving settings no longer requires
+  the configured directories to exist.
+- Run records are written atomically with collision-free ids; per-run analyzer
+  findings are stored in a separate project-level bucket instead of a phantom
+  target. The run-record schema is version 2.
+- Reverse consumers are discovered for every analyzed target, not only for
+  targets the loader classifies as libraries by their location. The scan
+  prefers the mode's dependency sidecar (`.l` in draft, `.z` in official) and
+  falls back to the other one when a program has no preferred sidecar, so a
+  program that exists in only one body family still contributes its uses.
+- Module-type usage treats a type as unused when it has no invocation at all,
+  or exactly one invocation and that invocation is its declaring file. Two or
+  more invocations count as use, wherever they occur, and the analyzed target's
+  program/library label no longer changes the result.
+- The reset-contamination and implicit-latch scans now cover module-type
+  instances and their nested modules exactly once, with a recursion guard.
+  Read-before-write findings name the variable in text reports, and
+  spec-compliance typedef findings use the `TypeDef:` path tag.
+- A plugin analyzer cannot claim a built-in analyzer key, and the cached
+  analyzer catalogue rebuilds whenever the plugin registry changes.
+- The interactive shell configures logging before it starts, and only a
+  boolean `debug` value enables debug output.
+- Boolean latch path merging deduplicates and caps its frontier like the
+  non-boolean reset scan, so a wide parallel fan-out cannot grow without
+  bound. Mapped string literals take their capacity from the target datatype
+  instead of always assuming `MAXSTRING`.
+- The semantic index records single-module parameters and locals with their
+  own symbol kinds, and module-type instance parameters and locals likewise,
+  matching the typedef path.
 - CI installs the locked environment with `uv sync --frozen`, runs a Markdown
   style gate, and cancels superseded pull request runs.
 - The release workflow validates the package version against the tag, accepts
-  a manual dispatch version, and skips artifacts that already exist on PyPI.
+  a manual dispatch version, and fails instead of silently skipping an artifact
+  that already exists on PyPI.
 - The pull request template, issue templates, and release notes in
   `CONTRIBUTING.md` match the shipped commands.
 - The pinned Ruff version matches the pre-commit hook revision.
+- Upgraded `sattline-parser` to `2026.11.6` and pinned it exactly, with
+  `uv.lock` regenerated. The parser renames `Simple_DataType` to
+  `ScalarDatatype`, stores module layout blocks as the singular `moduledef` and
+  `modulecode` fields, and removes the interim graphics payload classes. The
+  2026.11.6 delta is additive for this codebase: no imported name or signature
+  changed except for new keyword fields and new project helpers.
+- Project loading is all or nothing. A missing or unparseable body, sidecar, or
+  companion now fails the target with a message that names the artifact,
+  instead of dropping the program silently. SattLint catches the parser load
+  errors at every load seam, reports the failure, and continues with the next
+  analyzed target.
+- Every cache version is bumped, so an entry written before the parser upgrade
+  is rejected rather than decoded into the new model.
+- A declared dependency that is not present is no longer recorded as a missing
+  library, because the parser refuses to return a partial project.
+- A module type definition no longer carries parameter mappings, so the
+  variables analyzer checks mappings only on submodules and module-type
+  instances, which is where the grammar allows them.
+- Dependency sidecar lookup is requester independent and pairs a sidecar with
+  the selected body's own prefix, matching the parser's ordered roots.
+- The unknown parameter mapping target rule stays with SattLint's variables
+  analyzer, so a root that carries that finding is still indexed.
+- The Analyze view no longer offers a Cancel control that could not stop a
+  running analysis, since the analysis pipeline has no cancellation checkpoint.
+- A companion is paired only with the artifact family of its body, and companion
+  stems match case-insensitively, following the parser rules.
+- PictureDisplay path diagnosis is computed once per target and reused by the
+  analyzer instead of being repeated.
+- The unused SFC parallel-write collector and contract-index subsystem are
+  removed.
+- The same-cycle shared access rule is removed; its findings repeated the
+  parallel-branch rules and fired on ordinary module interaction. The
+  parallel read/write and parallel write rules stay.
+- Cyclomatic complexity defaults, parameter mapping checks, read-before-write,
+  state-reset, and parallel-branch analysis were tightened to drop false
+  positives.
+
+### Removed
+
+- `findings --rule` is gone. No analyzer sets a rule identifier, so the flag
+  advertised a filter that could only repeat `--kind`; `--kind` still accepts a
+  kind key or its documented label and still rejects an unknown value with exit
+  code 2.
+- `analyzers list` publishes only behavior-backed fields: key, name,
+  description, category, and default severity. Acceptance-test paths, fixture
+  paths, implementation buckets, artifact dependencies, delivery scope labels,
+  enablement and the baseline and incremental capability flags are gone, and
+  the internal delivery templates that carried them are deleted.
+- The per-run acknowledgement sidecar and its Results view controls are
+  removed. Accepted findings belong in the checked-in baseline.
+- The corpus differential helper and its test are removed. Baseline diff and
+  headless Change Review cover run comparison.
+- Unreferenced modules are deleted: the repository-path helper and a redundant
+  UI re-export module that only repeated the package surface. The variable-usage
+  reporting helpers that only tests imported move into the test helpers, so the
+  package no longer contains a module that only tests import.
+
+- The engineering-spec compliance analyzer and its `analysis.spec_compliance`
+  prefix settings, and the module version-drift analyzer with its comparison
+  helpers. Stored runs still render their findings. Analyzer report caches are
+  invalidated for the remaining analyzers.
+- The default analyzer set (`--analyzer` is now always required or comes from
+  the project file).
+- The unused tracing module, the unreachable foundation-cache store, the unused
+  workspace-discovery subsystem, the duplicate comment-hit model, and the
+  test-only second loader. Corpus and crash-sweep tests now exercise the
+  production project loader.
+
+### Fixed
+
+- Implicit-latch path collection no longer grows exponentially on long
+  sequences of IF/ELSE statements. The existing 64-state frontier cap now
+  applies after every statement and at sequential branch returns, so a unit
+  with many branches completes with bounded memory instead of stalling the
+  `variables` analyzer.
+- ICF reference parsing still drops one value prefix and recovers the reference
+  in text such as `note F::Program:Path`, but a value that would lose its colon
+  after the prefix is removed, such as `Program:Module.Note::x`, keeps its full
+  path instead of being dropped.
+- A run no longer hangs when an analyzer worker process dies before it reports.
+  Every analyzer that has not answered yet finishes with a failed result that
+  names the lost worker, so the run exits with those diagnostics instead of
+  waiting forever. Stopping a run early still terminates its workers promptly.
+
+- A run where one target fails to load now reports the successful targets'
+  findings and marks the failed target instead of discarding the whole result.
+  The command exits 2, the partial run is not saved to history, failure reports
+  are capped at 12 entries per section, an unreadable file is reported as a read
+  error, and parser positions reach the machine-readable diagnostic.
+- The analysis child process no longer imports modules from the analyzed
+  project directory, so a project file named like the package cannot run code
+  inside it.
+- A bare `sattlint` prints the usage and exits 2 when stdin or stdout is not a
+  terminal, instead of starting the interactive shell and writing escape
+  sequences into a pipe.
+- Picture display path analysis reads tuple-shaped parser collections again,
+  and string inference, latch scanning, magic-number walking, and cyclomatic
+  complexity walk both list and tuple child collections.
+- Magic-number and record-component-order findings no longer leak into the
+  opt-in datatype-field analyzer, so selecting both analyzers does not
+  duplicate findings.
+- Implicit-latch detection now respects a clear before or after the branch, a
+  branch that ends false, a record field, and a reset in the sequence init
+  step. A flag that is genuinely only set is still reported.
+- Never-cleared alarm findings use the alarm source's condition mapping instead
+  of the variable name, and root globals are merged across modules so a clear
+  in a sibling module counts.
+- Dataflow no longer treats an interactor's `OutVar_` write, a builtin output
+  argument, or a cross-module write to a root global as a constant fact.
+- A step's outgoing transition guard also reaches the first transition of an
+  `ALTERNATIVESEQ` branch, and a forward fork target is not reported as
+  unreachable.
+- Reset contamination is detected in code declared directly on the
+  BasePicture, not only inside submodules and module types.
+- The Results view includes per-run analyzer findings, keeps findings with
+  different payloads in separate rows, and acknowledges them separately.
+- `latest` refuses to fall back to another project's run, old-schema run files
+  are pruned, and clearing acknowledgements reports a failed removal.
+- The analyzer corpus executes manifests by `mode` instead of file-name prefix,
+  rejects duplicate JSON keys and count drift, runs with the cache disabled,
+  and covers the datatype-field and module-type-usage analyzers.
+- PictureDisplay paths to external `.wmf` and `.emf` assets are skipped
+  silently instead of being reported as unresolved, and they no longer emit a
+  graphics validation warning.
+- Value-widget bindings (`TextBox_`, `CheckBox_`, `OptBut_`, `ComBut_`) count as
+  reads as well as writes, so a variable displayed only by a widget is no
+  longer reported as never read.
+- A variable wired into an out-of-origin or unresolved submodule is treated as
+  consumed and is no longer reported as unused or never read. This applies to
+  locals and module parameters.
+- Reads in cyclic equation blocks are no longer reported as read-before-write;
+  equation-block writes still initialize later step reads.
+- A step's outgoing transition is evaluated before that step's `EXITCODE`, so a
+  reset written on exit no longer makes the guard look permanently false.
+- A `:Old` read is no longer folded to the declaration default after the
+  variable has been written, so a scan-history check is not reported as an
+  always-false condition.
+- A condition is no longer folded to a constant when it reads an unmapped
+  module parameter of a library target, a local a submodule writes through a
+  parameter mapping, or an `OpSave` declaration initializer that only applies to
+  the first start.
+- Reset contamination recognizes a module's own `Reset`/`ResetOld` block, does
+  not treat a sequence whose `.Reset` is externally driven as a reset path, and
+  lets a reset of a record field clear its nested fields.
+- An unused module-type parameter is not reported when the analyzed target is a
+  library, because the connecting program outside the target consumes it.
+- The datatype duplication finding now reports field groups that several record
+  datatypes repeat, suggesting a nested record, instead of counting variables
+  that share a complex type.
+- Non-State multi-site writes treat equations guarded by different
+  ``NOT <Seq>.Reset`` flags as mutually exclusive, so sibling operation
+  equations no longer look like concurrent writers.
+- An enable flag that defaults to True is not reported as an unsafe startup
+  default when the thing it enables is an alarm, warning, message, log, or
+  display rather than equipment or logic.
+- Non-state multi-site findings require two write sites that can run in the
+  same scan, use canonical module paths, and no longer treat a terminal step as
+  a self-loop. Same-cycle reports an invoked parallel node once.
+- Datatype-field findings are reported only for datatypes and fields with no
+  consumer in the scanned workspace; a module that leaves some fields untouched
+  no longer produces per-instance read-only or never-read findings.
+- ICF programs are derived from each file's entries instead of the filename, so
+  a multi-program file validates each referenced program. The journal-parameter
+  record-completeness rule is removed; the identity rule covers the
+  DCStoMES/MEStoMES groups only.
+- Module-type usage is decided by the reverse consumer closure, including
+  transitive consumers and the ABB root. One consumer suppresses the finding,
+  and `PRIVATE_` definitions are never reported.
+- Module cyclomatic complexity is the worst nested scope, not the sum of every
+  equation block and step.
+- SFC branch checks ignore the empty terminal step that closes a parallel
+  branch and compare transition guards only between sibling alternative
+  branches. An alarm is considered cleared when a submodule writes its bound
+  parameter to `False`.
+- A datatype that nothing declares or uses is reported once as an unused
+  datatype; once a field is touched, the report names the unused fields.
+- A failed analyzer names only the exception type in run history, CI output,
+  and the UI; the full exception text appears when debug is enabled.
+- Findings carry the scope in `context` and a parameter mapping in `relation`
+  instead of overloading one key with both meanings.
+- A completed run keeps its findings when one analyzer fails; only the failing
+  analyzer is reported. Duplicate module-type names resolve within their own
+  library, and datatype-field findings stay inside the analyzed target.
+- The UI treats view text as plain text, so a message with brackets cannot lose
+  text or abort the error dialog.
+- File-open, new-configuration, and quit actions respect the busy and modal
+  guards, and an analysis run snapshots its configuration and project path.
+- Configured targets are matched case-insensitively for the self-check, and a
+  wrong-typed config value is rejected at load instead of failing later.
+- A newly added ICF file invalidates the cached report. The unreachable
+  foundation cache is gone, so there is no separate store left to clear.
+- A failed program index no longer leaves root origins, record or module-type
+  definitions, dependency edges, or a source file behind for a program that is
+  reported as failed.
+- ICF validation recognises an already-loaded program by its program name
+  instead of the literal `BasePicture` keyword, so the in-memory program is
+  reused.
+- The parser dependency moves to 2026.11.7: a `SUBSEQUENCE`, `SUBSEQSTEP`, or
+  `SUBSEQTRANSITION` wrapper may reuse the name of an element inside its own
+  body without a false duplicate-name finding. Sibling steps and transitions
+  must still be unique.
+- Change Review continues with the remaining targets when one target fails and
+  names every failure; it reports an error only when every target fails.
+- An analyzer filter hides entries without clearing their selection, so the
+  selection survives filtering and returns when the filter is cleared.
+- A second interaction request waits for the active one instead of being
+  completed as a denial, and cancelling a prompt or confirmation no longer runs
+  the submission handler. Escape no longer re-saves a value or reports an empty
+  name.
+- Change Review source snippets are decoded with the parser's source reader, so
+  compressed and byte-coded files keep exact character offsets.
+- The AST refresh modal renders a bounded status tail and can always be closed,
+  including while a rebuild is still running.
+- A run with a failed analyzer is saved to run history with that analyzer marked
+  failed, instead of being discarded, so the other analyzers' findings stay
+  reviewable.
+- Module-type resolution prefers the definition declared in the same source
+  file, hides `PRIVATE_` types from other units, and follows the unit's
+  dependency sidecar before the shared library folder. Duplicate type names in
+  one library folder therefore resolve instead of failing the analyzer.
+- Datatype-field findings stay inside the analyzed target. Dependency and
+  reverse-consumer typedef bodies still contribute usage evidence, but no longer
+  produce findings, and a `TypeDef:` path is only rewritten to an invocation
+  inside the target rather than into another loaded unit.
+- A rebuilt target or project list keeps its highlight, so Open and Remove stay
+  enabled and act on the visible selection.
+- Change Review compares datatypes, block, step and sequence names, and module
+  paths case-insensitively, like the language does.
+- Change Review reports steps with no code and steps nested in alternative,
+  parallel or subsequence bodies as membership changes.
+- Change Review snippet lookup is keyed by library and file, so same-named
+  files in different libraries no longer read the wrong source.
+- Change Review pairs reordered and shifted statements by position and target,
+  so a changed `IF` block is one change instead of an add plus a remove, and an
+  inserted statement does not misalign the statements after it.
+- Change Review keeps a transition's own span (including a literal condition)
+  and derives block spans from their statements.
+- Record-field declarations retain their initializer and modifiers in Change
+  Review.
+- Frame-module code is indexed in the frame's own variable scope, so its
+  references and call signatures are visible to Change Review.
+- Read-only findings no longer include constant fields, and a parameter mapping
+  that targets a name outside the declared list is no longer reported.
+- The Results view hides empty module branches and keeps a finding's site,
+  duplicate count, and previous writes visible.
+- A reverse-library consumer that cannot load no longer discards the selected
+  library's analysis. The batch falls back to one load per consumer, records the
+  failing consumer, and keeps the library findings.
+- ICF analysis reports a load-failure issue when a referenced program cannot be
+  loaded instead of raising out of the analyzer.
+- An AST refresh reports a target that cannot load and continues with the rest
+  of the analyzed targets.
+- An unknown parameter mapping target is reported for a mapping from a global
+  source as well, matching the parser rule.
+- An analyzer that raises now fails the command instead of producing an empty
+  finding set with a zero exit code, and the failed run is not persisted.
+- An unusable cache directory degrades to running without a cache instead of
+  aborting analysis, and a cache write error no longer fails a target.
+- An empty target list is reported as a configuration error instead of an
+  internal error.
+- `import sattlint.runs` works on its own; the application package no longer
+  imports run persistence eagerly.
+- A misspelled configuration key warns instead of being silently discarded.
+- Interactive startup reports a malformed configuration cleanly instead of
+  printing a traceback.
+- Repeated modules with parameter mappings no longer report false drift caused
+  by differing source positions, and datatype names compare case-insensitively.
+- A module type instance resolves its body against the type's own library
+  instead of the caller's library.
+- A same-named datatype declared in different case no longer produces two
+  entries with load-order dependent field resolution.
+- An unknown PictureDisplay asset path can no longer resolve outside the
+  program directory, and very large asset paths are rejected.
+- The analysis summary counts loaded targets rather than the per-run analyzer
+  pseudo-target.
+- Run history records the project file, so adding or removing a target no
+  longer hides earlier runs, and two projects with the same target names no
+  longer share entries.
+- The output log trims in batches instead of rebuilding the whole widget for
+  every line once retention is reached.
+- A failed setup save marks the project dirty instead of reporting the values as
+  saved, and the file-browser add path no longer mutates the config before the
+  duplicate-target check.
+- Deleting a stored analysis run asks for confirmation.
+- The Results view no longer presents an older stored run as the result of a run
+  that was not saved.
+- Moving through stored runs no longer reads and rebuilds on every highlight.
+- The AST refresh status fallback no longer touches widgets from a worker
+  thread.
+- Text reports use section labels instead of internal kind identifiers.
+- The corpus harness fails on a missing target instead of skipping, counts every
+  emitted finding, and every manifest family is schema checked.
+- The release smoke, the Markdown gate, and the contributor documentation now
+  describe what the workflows actually run.
+- A blank `program_dir` is no longer treated as the process working
+  directory. A project that leaves the root empty cannot let a same-named
+  source beside the invocation shadow a configured library body, and the cache
+  versions are bumped so an entry built under the old search is not reused.
+- The input-size preflight counts only the source files the parser indexes:
+  one directory level per root, and each file once when configured roots
+  overlap. A valid project is no longer refused for a nested file or a
+  double-counted root.
+- The variables analyzer passes the containing unit and its dependency
+  sidecar into module-type resolution, so duplicate type names in one library
+  resolve for parameter mapping checks, shadowing, and typedef analysis
+  instead of being treated as external.
+- The ICF analyzer's batch load carries the graph's unavailable libraries,
+  so a reference that resolves through a missing library is reported as a
+  dependency skip instead of an unresolved path.
+- A sibling module that clears a root alarm flag now suppresses the
+  never-cleared finding. A child local that shadows the root name is no
+  longer mistaken for a write to the root global.
+- A text CLI error prints its message once instead of also dumping the detail
+  mapping, and `--output ""` is rejected like the other path options.
+- `baseline update` and `baseline diff` reject a run recorded against another
+  project, so one project's baseline cannot take another project's identities.
+- The Results view clears its tree and finding text when the open project is
+  removed, and a run with only project-wide analyzers no longer creates and
+  prunes the analyzer report cache it would never read.
+- A skipped run record explains a missing `latest` only when it belongs to the
+  queried project, and its message reads as complete sentences.
+- A missing optional root or ICF directory no longer disables the AST and
+  report caches. Only existing paths enter the manifest, and the cache key
+  records whether each configured root exists, so creating or removing one
+  still invalidates the entry.
+- A load session's proven-target skip set applies only when the loader
+  resolves the same roots, so a second configuration with the same target
+  names cannot make its targets vanish.
+- Target discovery follows the parser's root order and drops a later root
+  whose directory name is already present, so it no longer lists a target
+  the loader can never resolve.
+- A child analysis that fails every target keeps the per-target failures and
+  their count from its error envelope instead of reporting one synthetic
+  `analysis` failure.
+- Abandoned cache temporary files are removed during cleanup, and an empty
+  manifest is a cache miss instead of an entry that can never go stale.
 
 ## [2026.11.4] - 2026-11-12
 

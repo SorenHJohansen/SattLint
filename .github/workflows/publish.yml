@@ -7,12 +7,19 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Expected package version (for example 2026.11.4); checked against the package metadata"
+        description: "Expected package version (for example the release version); checked against the package metadata"
         required: false
         type: string
 
 permissions:
   contents: read
+
+concurrency:
+  # Every publish run shares one group, so a tag push and a manual dispatch
+  # cannot race each other. The later run waits instead of cancelling a publish
+  # that may already be uploading.
+  group: publish-pypi
+  cancel-in-progress: false
 
 jobs:
   gate:
@@ -20,12 +27,21 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   build:
+    name: Build distributions
     needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # The same fixed epoch the packaging job uses. The published wheel must be
+      # the byte-reproducible wheel CI validated, not a fresh build with the
+      # build instant stamped into it.
+      SOURCE_DATE_EPOCH: "1735689600"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The tag ancestry check needs the commit history back to main.
+          fetch-depth: 0
 
       - name: Set up Python 3.13
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -39,7 +55,7 @@ jobs:
           cache-dependency-glob: "uv.lock"
 
       - name: Install the locked dev environment
-        run: uv sync --frozen --extra dev
+        run: uv sync --locked --extra dev
 
       # A release may not publish a package whose internal version differs from
       # the git tag (or the explicitly supplied workflow_dispatch version).
@@ -58,22 +74,60 @@ jobs:
           fi
           echo "Version consistency OK: ${package_version}"
 
+      # A tag push also runs this inside the reusable CI gate. A manual dispatch
+      # has no tag ref, so the release build checks its requested version here;
+      # without a supplied version there is nothing to check.
+      - name: Check the release has a dated changelog section
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            version="${GITHUB_REF#refs/tags/v}"
+          else
+            version="${{ inputs.version }}"
+          fi
+          if [[ -z "${version}" ]]; then
+            echo "No dispatch version supplied; skipping the changelog check"
+            exit 0
+          fi
+          uv run --frozen python - "${version}" <<'PY'
+          import sys
+
+          from tests.test_release_state import changelog_sections, release_problems
+
+          version = sys.argv[1]
+          problems = release_problems(f"v{version}", changelog_sections())
+          for problem in problems:
+              print(f"::error::{problem}")
+          sys.exit(1 if problems else 0)
+          PY
+
+      # A release tag must point at a commit that is already on main. A tag on
+      # a side branch would publish code that never passed the main gate.
+      - name: Check the tag is on main
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+            echo "::error::Release tag ${GITHUB_REF_NAME} is not an ancestor of main"
+            exit 1
+          fi
+          echo "Tag ${GITHUB_REF_NAME} is on main"
+
       - name: Build distributions
         run: uv run --frozen python -m build
 
       - name: Check distribution metadata
         run: uv run --frozen python -m twine check dist/*
 
-      - name: Clean-wheel smoke
-        shell: bash
-        run: |
-          python -m venv /tmp/clean-venv
-          /tmp/clean-venv/bin/pip install dist/*.whl
-          /tmp/clean-venv/bin/python -c "import sattlint; assert sattlint.__version__; print('version', sattlint.__version__)"
-          /tmp/clean-venv/bin/python -c "import sattlint.ui; print('ui package importable')"
-          /tmp/clean-venv/bin/python -c "from sattlint.cli.startup import cli; print('entry point reachable')"
+      # Requirement 2 of the release contract: the wheel carries exactly the
+      # expected assets and stylesheet, and neither archive carries tests,
+      # documentation, scripts, or generated egg-info.
+      - name: Verify the distribution contents
+        run: uv run --frozen python scripts/check_release_artifacts.py contents dist
 
-      - name: Upload distributions
+      - name: Upload unvalidated distributions
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           if-no-files-found: error
@@ -82,9 +136,62 @@ jobs:
             dist/*.whl
             dist/*.tar.gz
 
-  publish:
-    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+  validate:
+    name: Validate the built distributions
     needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Download the distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: pypi-dist-${{ github.run_id }}
+          path: dist
+
+      - name: Verify the distribution contents
+        run: python scripts/check_release_artifacts.py contents dist
+
+      # Both the wheel and the sdist are installed into their own clean
+      # environment. Each install must expose the same commands, carry the
+      # repository's own asset bytes, and analyze a generated project.
+      - name: Install and analyze each archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          for artifact in dist/*.whl dist/*.tar.gz; do
+            python scripts/check_release_artifacts.py install-smoke "${artifact}"
+          done
+
+      - name: Record the validated checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p checksums
+          sha256sum dist/*.whl dist/*.tar.gz > checksums/SHA256SUMS
+          cat checksums/SHA256SUMS
+
+      - name: Upload the validated distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          if-no-files-found: error
+          name: pypi-dist-verified-${{ github.run_id }}
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+            checksums/SHA256SUMS
+
+  publish:
+    name: Publish to PyPI
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: pypi-release
@@ -92,14 +199,24 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - name: Download distributions
+      # The verified artifact holds exactly the files the validation job
+      # installed and analyzed. The checksum file proves they arrived intact.
+      - name: Download the validated distributions
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: pypi-dist-${{ github.run_id }}
-          path: dist
+          name: pypi-dist-verified-${{ github.run_id }}
+          path: .
+
+      - name: Verify the validated checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum --check checksums/SHA256SUMS
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist
-          skip-existing: true
+          # A re-run must publish the new artifact or fail; silently skipping an
+          # existing version would report success without a release.
+          skip-existing: false

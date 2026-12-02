@@ -5,48 +5,182 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import io
 import json
 import os
 import pickle
 import secrets
-import shutil
-from collections.abc import Iterable, Mapping
+import stat
+import uuid
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Protocol, TypedDict, runtime_checkable
 
+from .. import parser_api
 from ..config.defaults import PROJECT_CACHE_CONFIG_KEYS
-from .classes import AnalysisReportCache, ASTCache, FoundationCache
+from ..config.paths import absolute_env_dir
+from ..types import JsonValue
+from ..utils.casefolding import unit_key
+from .classes import AnalysisReportCache, ASTCache
+from .decoding import as_int, as_mapping, as_object_collection, as_sequence, as_str
 from .manager import (
     CacheManager,
     build_analysis_report_cache,
     build_ast_cache,
     get_cache_manager,
-    prune_cache_dir,
 )
 
 __all__ = [
     "ANALYSIS_REPORT_CACHE_VERSION",
+    "CACHE_FOUNDATION_VERSION",
+    "CACHE_KEY_SCHEMA_VERSION",
+    "CACHE_MODEL_VERSION",
     "CACHE_VERSION",
     "ASTCache",
     "AnalysisReportCache",
     "CacheManager",
+    "CacheManifest",
     "CachePruneResult",
-    "FoundationCache",
+    "CacheableReport",
+    "ManifestDocument",
+    "ManifestEntry",
     "build_analysis_report_cache",
     "build_ast_cache",
+    "cache_dir_location",
+    "cacheable_report_payload",
     "compute_analysis_report_cache_key",
-    "compute_foundation_cache_key",
     "get_cache_dir",
+    "get_cache_dir_or_none",
     "get_cache_manager",
-    "prune_cache_dir",
+    "payloads_over_budget",
+    "snapshot_manifest",
 ]
 
-CACHE_VERSION = 16  # Bump when cached AST semantics or attached graphics companion record shapes change.
-ANALYSIS_REPORT_CACHE_VERSION = 4
+#: One manifest entry: the modification instant, the size, and the SHA-256 of the
+#: exact bytes the cached payload was built from.
+type ManifestEntry = tuple[int, int, str]
+
+#: One manifest maps every tracked source path to its recorded revision.
+type CacheManifest = dict[str, ManifestEntry]
+
+
+class ManifestDocument(TypedDict):
+    """The signed body of a manifest file, typed once when it is read.
+
+    The body names the cache key it belongs to, so a manifest copied onto
+    another key is not trusted for that key either, and it carries the source
+    snapshot the paired payload was built from.
+    """
+
+    cache_key: str
+    files: Mapping[str, ManifestEntry]
+
+
+CACHE_VERSION = (
+    20  # Bump when cached AST semantics, manifest entries, or attached graphics companion record shapes change.
+)
+# Bumped to 9 with the blank-root fix: an entry built when an empty program_dir
+# searched the process working directory must not be replayed.
+# Bumped to 10 when the file snapshot moved into a signed manifest beside the
+# payload: an entry without one cannot be proven current before it is unpickled.
+ANALYSIS_REPORT_CACHE_VERSION = 10
+#: A parsed project graph is tens to hundreds of megabytes and every distinct
+#: directory setting and target produces its own entry, so abandoned
+#: configurations would otherwise accumulate without limit. The least recently
+#: used payloads are dropped once the family exceeds this budget.
+CACHE_PAYLOAD_BUDGET_BYTES = 4 * 1024**3
+#: Entries written more recently than this are never evicted, so a working set
+#: that is being produced cannot lose its cache to a single oversized sibling.
+CACHE_EVICTION_MIN_AGE_SECONDS = 7 * 24 * 60 * 60
 _PICKLE_CACHE_MAGIC = b"SATTLINT-PICKLE-V1\n"
-_PICKLE_HMAC_KEY_NAME = ".pickle-hmac-key"
+_MANIFEST_CACHE_MAGIC = b"SATTLINT-MANIFEST-V2\n"
+_SIGNATURE_HEX_LENGTH = hashlib.sha256().digest_size * 2
+_PICKLE_HMAC_KEY_NAME = ".sattlint-cache-key"
+#: The key lives in a directory of its own inside the SattLint cache tree, so a
+#: cache clear or a directory copy cannot carry it along with the entries it
+#: signs, and no payload glob matches it.
+_PICKLE_HMAC_KEY_DIR_NAME = "signing"
 _PICKLE_HMAC_SIZE = 32
+#: A single cache entry larger than this is refused instead of read into memory.
+#: An AST graph, a report, and a manifest are all far below it.
+MAX_CACHE_ENTRY_BYTES = 64 * 1024 * 1024
+#: The descriptor flags every cache entry open uses. ``O_NONBLOCK`` makes the
+#: open return instead of waiting, so a FIFO entry is refused by the
+#: regular-file check instead of blocking the process. ``O_NOFOLLOW`` is absent
+#: on Windows, where the reparse-point check refuses a link instead.
+#: ``O_BINARY`` keeps the Windows C runtime from translating newlines and from
+#: treating a ``0x1a`` byte inside a pickle as end of file: an entry is bytes on
+#: every platform, and a text-mode read would truncate a payload and turn it
+#: into a silent cache miss.
+_CACHE_ENTRY_FLAGS = (
+    os.O_RDONLY
+    | getattr(os, "O_BINARY", 0)
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_CLOEXEC", 0)
+    | getattr(os, "O_NONBLOCK", 0)
+)
+#: How many bytes of a manifest the startup prune reads to see its header.
+_MANIFEST_HEAD_BYTES = len(_MANIFEST_CACHE_MAGIC) + _SIGNATURE_HEX_LENGTH + 1
+#: Windows reports a symlink or another reparse point through
+#: ``st_file_attributes``, where ``lstat`` alone cannot see a junction.
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+
+#: Module prefixes whose classes a cached project graph and report can hold.
+#: SattLint rewrites every cacheable model, so its own package is allowed.
+_ALLOWED_PICKLE_MODULE_PREFIXES = ("sattlint", "sattline_parser")
+#: Read size for a manifest digest. Hashing streams the file, so a rejected or
+#: oversized source is never loaded whole just to prove it is unchanged.
+_HASH_CHUNK_BYTES = 1024 * 1024
+#: Stdlib modules the parser and report models use in their pickle state.
+#: Submodules are covered by the prefix rule below.
+_ALLOWED_PICKLE_MODULES = frozenset(
+    {
+        "builtins",
+        "collections",
+        "copyreg",
+        "dataclasses",
+        "datetime",
+        "decimal",
+        "enum",
+        "ntpath",
+        "pathlib",
+        "posixpath",
+        "re",
+        "uuid",
+    }
+)
+#: Explicitly allowed names for modules that also expose code-building globals.
+#: A prefix rule over these modules would admit ``types.CodeType`` and the
+#: ``functools`` helpers that can wrap an arbitrary callable.
+_ALLOWED_PICKLE_MODULE_NAMES: dict[str, frozenset[str]] = {
+    "functools": frozenset({"partial"}),
+    "types": frozenset({"MappingProxyType"}),
+}
+#: Builtins a legitimate payload needs. ``find_class`` hands the pickler a
+#: callable, so the set is explicit rather than every builtin.
+_ALLOWED_PICKLE_BUILTINS = frozenset(
+    {
+        "bool",
+        "bytearray",
+        "bytes",
+        "classmethod",
+        "complex",
+        "dict",
+        "float",
+        "frozenset",
+        "int",
+        "list",
+        "object",
+        "property",
+        "range",
+        "set",
+        "slice",
+        "staticmethod",
+        "str",
+        "tuple",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -59,18 +193,30 @@ class CachePruneResult:
     def removed_entries(self) -> int:
         return self.ast_payload_entries + self.ast_manifest_entries + self.analysis_report_entries
 
-    def combine(self, other: CachePruneResult) -> CachePruneResult:
-        return CachePruneResult(
-            ast_payload_entries=self.ast_payload_entries + other.ast_payload_entries,
-            ast_manifest_entries=self.ast_manifest_entries + other.ast_manifest_entries,
-            analysis_report_entries=self.analysis_report_entries + other.analysis_report_entries,
-        )
-
 
 def _as_mapping(value: object) -> Mapping[str, object] | None:
-    if not isinstance(value, Mapping):
-        return None
-    return cast(Mapping[str, object], value)
+    """A decoded payload mapping, or ``None`` when the value is not one."""
+    return value if as_mapping(value) else None
+
+
+@runtime_checkable
+class CacheableReport(Protocol):
+    """A report that can hand the report cache a smaller durable projection."""
+
+    def cache_payload(self) -> object: ...
+
+
+def cacheable_report_payload(report: object) -> object:
+    """The form of ``report`` the report cache persists.
+
+    A report may carry run-scoped evidence that is far larger than its findings and
+    is regenerated by whichever analyzer needs it. Such a report offers
+    :meth:`CacheableReport.cache_payload`; only that projection is written, so a
+    cache hit restores the findings without paying for evidence no reader asks for.
+    """
+    if isinstance(report, CacheableReport):
+        return report.cache_payload()
+    return report
 
 
 def _safe_stat(path: Path) -> os.stat_result | None:
@@ -80,81 +226,285 @@ def _safe_stat(path: Path) -> os.stat_result | None:
         return None
 
 
-def _matches_stat_snapshot(path: Path, *, mtime_ns: object, size: object) -> bool:
-    if not isinstance(mtime_ns, int) or not isinstance(size, int):
+def _read_regular_entry(path: Path, *, read_limit: int, size_limit: int = MAX_CACHE_ENTRY_BYTES) -> bytes | None:
+    """Read a bounded prefix of a regular, unlinked cache entry.
+
+    A cache entry is untrusted storage. A symlink can point at another user's
+    file, a FIFO has no bytes but blocks every reader forever, and an oversized
+    file would be allocated whole before any header could refuse it. ``lstat``
+    refuses a link or a non-regular entry, the open uses ``O_NOFOLLOW`` and
+    ``O_NONBLOCK`` so a swapped link or a FIFO is refused without waiting, and
+    ``fstat`` re-checks the descriptor that was actually opened. Every failure
+    is a cache miss, never an error.
+
+    ``read_limit`` bounds how much is returned and ``size_limit`` how large the
+    entry may be at all, so a caller that only needs a header still refuses an
+    entry that is too large to ever be read.
+    """
+    try:
+        link_info = path.lstat()
+    except OSError:
+        return None
+    if _is_symlink_or_reparse_point(link_info) or not stat.S_ISREG(link_info.st_mode):
+        return None
+    if link_info.st_size > size_limit:
+        return None
+    try:
+        fd = os.open(path, _CACHE_ENTRY_FLAGS)
+    except OSError:
+        return None
+    chunks: list[bytes] = []
+    try:
+        info = os.fstat(fd)
+        if _is_symlink_or_reparse_point(info) or not stat.S_ISREG(info.st_mode) or info.st_size > size_limit:
+            return None
+        remaining = read_limit
+        while remaining > 0:
+            chunk = os.read(fd, min(remaining, 1 << 16))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        data = b"".join(chunks)
+        # A whole-entry read must have read the whole entry: a shorter result
+        # means the file was truncated or replaced mid-read.
+        if read_limit >= size_limit and os.fstat(fd).st_size != len(data):
+            return None
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    return data
+
+
+def _manifest_has_expected_shape(path: Path) -> bool:
+    """Whether *path* holds a manifest header this module could have written.
+
+    The startup prune only needs to know that a payload is paired with
+    something that is a signed manifest, not that the signature verifies. A
+    manifest written for another key or recording an older snapshot is still a
+    real entry, and verifying every manifest made constructing the cache read
+    the whole family. The keyed read remains the only place a manifest is
+    trusted.
+    """
+    head = _read_regular_entry(path, read_limit=_MANIFEST_HEAD_BYTES)
+    if head is None:
         return False
+    signature, _body = _read_signed_envelope(head, _MANIFEST_CACHE_MAGIC)
+    return signature is not None
+
+
+def payloads_over_budget(payloads: Sequence[Path], now: float) -> list[Path]:
+    """The least recently used payloads to drop so a cache family fits its budget.
+
+    ``payloads`` is the family's payload set. Entries written within
+    :data:`CACHE_EVICTION_MIN_AGE_SECONDS` are never returned, so a working set
+    being produced cannot be evicted by an unlucky total; when those alone
+    exceed the budget the cache stays over it until an entry ages out.
+    """
+    entries: list[tuple[float, int, Path]] = []
+    total = 0
+    for path in payloads:
+        stat_result = _safe_stat(path)
+        if stat_result is None:
+            continue
+        entries.append((stat_result.st_mtime, stat_result.st_size, path))
+        total += stat_result.st_size
+    if total <= CACHE_PAYLOAD_BUDGET_BYTES:
+        return []
+
+    eviction_cutoff = now - CACHE_EVICTION_MIN_AGE_SECONDS
+    over_budget: list[Path] = []
+    for modified_at, size, path in sorted(entries):
+        if total <= CACHE_PAYLOAD_BUDGET_BYTES:
+            break
+        if modified_at > eviction_cutoff:
+            continue
+        over_budget.append(path)
+        total -= size
+    return over_budget
+
+
+def _source_digest(path: Path) -> str | None:
+    """SHA-256 of the bytes on disk, or of a directory's entry names.
+
+    A manifest records the ICF directory itself so a newly added file
+    invalidates the entry. A directory has no bytes to hash, so its digest
+    covers the sorted names it holds: adding or removing an entry changes it.
+    A regular file is hashed in bounded chunks, so proving a multi-gigabyte
+    companion unchanged never holds the whole file in memory.
+    """
+    try:
+        if path.is_dir():
+            return hashlib.sha256("\0".join(sorted(entry.name for entry in path.iterdir())).encode()).hexdigest()
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(_HASH_CHUNK_BYTES), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def _matches_source_identity(path: Path, entry: ManifestEntry) -> bool:
+    """Whether *path* still holds the revision *entry* describes.
+
+    ``(mtime_ns, size)`` is the cheap filter; a match is confirmed by hashing
+    the current bytes, so an edit that keeps the size and lands inside the
+    filesystem's modification granularity is still a miss.
+    """
+    mtime_ns, size, digest = entry
     stat_result = _safe_stat(path)
-    if stat_result is None:
+    if stat_result is None or stat_result.st_mtime_ns != mtime_ns or stat_result.st_size != size:
         return False
-    return stat_result.st_mtime_ns == mtime_ns and stat_result.st_size == size
+    current_digest = _source_digest(path)
+    return current_digest is not None and hmac.compare_digest(current_digest, digest)
 
 
-def _snapshot_manifest(files: Iterable[Path]) -> dict[str, tuple[int, int]] | None:
-    manifest: dict[str, tuple[int, int]] = {}
+def _manifest_entry(value: object) -> ManifestEntry | None:
+    """One recorded revision, or ``None`` when the value is not one."""
+    if not as_sequence(value) or len(value) != 3:
+        return None
+    mtime_ns, size, digest = value
+    if not as_int(mtime_ns) or not as_int(size) or not as_str(digest):
+        return None
+    return (mtime_ns, size, digest)
+
+
+def _manifest_document(loaded: object) -> ManifestDocument | None:
+    """The signed body as a typed document, or ``None`` when a field is not one.
+
+    A body that omits the cache key or the snapshot, or that records a revision
+    which is not three values, is not a document this reader trusts.
+    """
+    if not as_mapping(loaded):
+        return None
+    cache_key = loaded.get("cache_key")
+    raw_files = loaded.get("files")
+    if not as_str(cache_key) or not as_mapping(raw_files):
+        return None
+    files: dict[str, ManifestEntry] = {}
+    for path_str, raw_entry in raw_files.items():
+        entry = _manifest_entry(raw_entry)
+        if entry is None:
+            return None
+        files[path_str] = entry
+    return ManifestDocument(cache_key=cache_key, files=files)
+
+
+def _snapshot_manifest(files: Iterable[Path]) -> CacheManifest | None:
+    manifest: CacheManifest = {}
     for path in files:
         stat_result = _safe_stat(path)
         if stat_result is None:
             return None
-        manifest[str(path)] = (stat_result.st_mtime_ns, stat_result.st_size)
-    return manifest
+        digest = _source_digest(path)
+        if digest is None:
+            return None
+        manifest[str(path)] = (stat_result.st_mtime_ns, stat_result.st_size, digest)
+    # Nothing to validate against means nothing can ever go stale, so an empty
+    # file set is not a cache entry at all.
+    return manifest or None
 
 
-def _load_manifest_payload(path: Path) -> dict[str, tuple[int, int]] | None:
+def snapshot_manifest(files: Iterable[Path]) -> CacheManifest | None:
+    """The manifest *files* describe right now, or ``None`` when one is unreadable.
+
+    A caller that is about to do expensive work captures this first and hands it
+    to the cache's ``save``, so a file that changes in between cannot be paired
+    with a result built from the older bytes.
+    """
+    return _snapshot_manifest(files)
+
+
+def _load_manifest_payload(path: Path, *, cache_key: str) -> CacheManifest | None:
+    """Read a manifest signed for ``cache_key``, or ``None`` when it is untrusted.
+
+    The payload and the manifest are both signed, and both carry the cache key
+    they belong to: otherwise a writer who can reach the cache directory could
+    copy one target's entry onto another key and have the next run accept the
+    wrong graph. A missing or untrusted key, a bad magic, an entry for another
+    key, a wrong signature length, and a signature mismatch are all a cache
+    miss, never an error.
+    """
+    raw_bytes = _read_regular_entry(path, read_limit=MAX_CACHE_ENTRY_BYTES)
+    if raw_bytes is None:
+        return None
+
+    signature, body = _read_signed_envelope(raw_bytes, _MANIFEST_CACHE_MAGIC)
+    if signature is None:
+        return None
+
+    key = _read_pickle_hmac_key(_pickle_hmac_key_path())
+    if key is None:
+        return None
+
+    expected_signature = hmac.new(key, body, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(signature, expected_signature):
+        return None
+
     try:
-        with path.open("r", encoding="utf-8") as handle:
-            loaded = json.load(handle)
-    except (OSError, json.JSONDecodeError):
+        loaded = json.loads(body)
+    except ValueError:
         return None
 
-    if not isinstance(loaded, dict):
+    document = _manifest_document(loaded)
+    if document is None or document["cache_key"] != cache_key:
         return None
-
-    manifest: dict[str, tuple[int, int]] = {}
-    for raw_path, raw_meta in cast(dict[object, object], loaded).items():
-        if not isinstance(raw_path, str):
-            return None
-        if not isinstance(raw_meta, list | tuple):
-            return None
-        meta_values = cast(list[object] | tuple[object, ...], raw_meta)
-        if len(meta_values) != 2:
-            return None
-        mtime, size = meta_values
-        if not isinstance(mtime, int) or not isinstance(size, int):
-            return None
-        manifest[raw_path] = (mtime, size)
-
-    return manifest
+    return dict(document["files"])
 
 
 def _validate_manifest(files: object) -> bool:
-    if not isinstance(files, dict):
+    if not as_mapping(files) or not files:
         return False
-    for path_str, manifest in cast(dict[object, object], files).items():
-        if not isinstance(path_str, str):
-            return False
-        if not isinstance(manifest, tuple):
-            return False
-        manifest_tuple = cast(tuple[object, ...], manifest)
-        if len(manifest_tuple) != 2:
-            return False
-        mtime, size = manifest_tuple
-        if not _matches_stat_snapshot(Path(path_str), mtime_ns=mtime, size=size):
+    for path_str, raw_entry in files.items():
+        entry = _manifest_entry(raw_entry)
+        if entry is None or not _matches_source_identity(Path(path_str), entry):
             return False
 
     return True
 
 
+def _pickle_global_is_allowed(module: str, name: str) -> bool:
+    """Whether a cached payload may reference ``module.name``."""
+    if module == "builtins":
+        return name in _ALLOWED_PICKLE_BUILTINS
+    allowed_names = _ALLOWED_PICKLE_MODULE_NAMES.get(module)
+    if allowed_names is not None:
+        return name in allowed_names
+    if any(module == prefix or module.startswith(f"{prefix}.") for prefix in _ALLOWED_PICKLE_MODULE_PREFIXES):
+        return True
+    return any(module == allowed or module.startswith(f"{allowed}.") for allowed in _ALLOWED_PICKLE_MODULES)
+
+
+class _RestrictedUnpickler(pickle.Unpickler):
+    """An unpickler that resolves only the globals a cache payload uses.
+
+    A pickle is executable code, and the signature only proves the file came
+    from whoever holds the key. Restricting ``find_class`` keeps a crafted
+    payload from reaching an arbitrary callable such as a process launch, even
+    if it carries a valid signature. A disallowed global raises
+    :class:`pickle.UnpicklingError`, which the caller treats as a cache miss.
+    """
+
+    def find_class(self, module: str, name: str) -> object:
+        if not _pickle_global_is_allowed(module, name):
+            raise pickle.UnpicklingError(f"cache payload references a disallowed global: {module}.{name}")
+        return super().find_class(module, name)
+
+
 def _load_pickle_payload(path: Path) -> object | None:
-    try:
-        payload_bytes = path.read_bytes()
-    except OSError:
+    payload_bytes = _read_regular_entry(path, read_limit=MAX_CACHE_ENTRY_BYTES)
+    if payload_bytes is None:
         return None
 
     signature, pickled_payload = _read_signed_pickle_envelope(payload_bytes)
     if signature is None:
         return None
 
-    key = _load_or_create_pickle_hmac_key(path.parent)
+    # Reading never creates the key: a payload whose key is absent cannot be
+    # verified, so the entry is a miss rather than a reason to write state.
+    key = _read_pickle_hmac_key(_pickle_hmac_key_path())
     if key is None:
         return None
 
@@ -163,26 +513,56 @@ def _load_pickle_payload(path: Path) -> object | None:
         return None
 
     try:
-        return pickle.loads(pickled_payload)
-    except (pickle.UnpicklingError, TypeError, AttributeError, EOFError, ModuleNotFoundError, ValueError):
+        return _RestrictedUnpickler(io.BytesIO(pickled_payload)).load()
+    except (pickle.UnpicklingError, TypeError, AttributeError, EOFError, ImportError, ValueError):
         return None
 
 
-def _pickle_hmac_key_path(directory: Path) -> Path:
-    return directory / _PICKLE_HMAC_KEY_NAME
+def _current_user_token() -> str:
+    """A path component that separates one account's key from another's.
+
+    The cache directory is normally per user, but a shared ``XDG_CACHE_HOME``
+    (a shared home, a CI account, a container mount) puts several writers in one
+    tree. The platform user id names the writer where the platform reports one.
+    """
+    getuid = getattr(os, "getuid", None)
+    if getuid is None:  # pragma: no cover - Windows has no user ids
+        return "default"
+    return f"uid-{getuid()}"
 
 
-def _load_or_create_pickle_hmac_key(directory: Path) -> bytes | None:
-    key_path = _pickle_hmac_key_path(directory)
+def _pickle_hmac_key_path() -> Path:
+    """The key file, kept inside the SattLint cache directory for this user.
+
+    The key used to sit one level above the cache root, which on a shared home
+    or CI account is a directory several users and jobs write to: an untrusted
+    key there was removed and replaced, so one writer silently invalidated
+    every other writer's entries. Keeping it in a per-user directory inside the
+    SattLint cache tree makes it survive a cache clear and keeps two accounts
+    from reaching one key.
+    """
+    return cache_dir_location() / _PICKLE_HMAC_KEY_DIR_NAME / _current_user_token() / _PICKLE_HMAC_KEY_NAME
+
+
+def _load_or_create_pickle_hmac_key() -> bytes | None:
+    key_path = _pickle_hmac_key_path()
     existing_key = _read_pickle_hmac_key(key_path)
     if existing_key is not None:
         return existing_key
-    if key_path.exists() and not _remove_file(key_path):
+    # An entry that exists but cannot be trusted is left where it is. Another
+    # writer may own it, and removing it would invalidate the entries that
+    # writer signed; caching is refused instead, so no payload is ever signed
+    # by a key this run did not create.
+    if _directory_entry_exists(key_path):
         return None
 
-    directory.mkdir(parents=True, exist_ok=True)
+    try:
+        key_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        key_path.parent.chmod(0o700)
+    except OSError:
+        return None
     key = secrets.token_bytes(_PICKLE_HMAC_SIZE)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(key_path, flags, 0o600)
     except FileExistsError:
@@ -202,42 +582,126 @@ def _load_or_create_pickle_hmac_key(directory: Path) -> bytes | None:
     return key
 
 
-def _read_pickle_hmac_key(path: Path) -> bytes | None:
+def _directory_entry_exists(path: Path) -> bool:
+    """Whether *path* names a directory entry, without following a link."""
     try:
-        key = path.read_bytes()
+        path.lstat()
+    except OSError:
+        return False
+    return True
+
+
+def _is_symlink_or_reparse_point(info: os.stat_result) -> bool:
+    """Whether a directory entry redirects to another path.
+
+    ``lstat`` reports a POSIX symlink through the mode. On Windows a junction
+    or other reparse point is reported through ``st_file_attributes`` instead.
+    """
+    if stat.S_ISLNK(info.st_mode):
+        return True
+    return bool(getattr(info, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _key_file_is_trusted(info: os.stat_result) -> bool:
+    """Whether *info* describes a key file only this user can have written.
+
+    POSIX ownership and permission bits are enforced where the platform
+    reports them: the key must be regular, the expected size, owned by the
+    current user, and inaccessible to group and other. Windows reports neither
+    a useful ``st_uid`` nor a POSIX owner mode, so only the checks that exist
+    there apply: a regular file that is not a reparse point.
+    """
+    if not stat.S_ISREG(info.st_mode) or _is_symlink_or_reparse_point(info):
+        return False
+    if info.st_size != _PICKLE_HMAC_SIZE:
+        return False
+    current_uid = getattr(os, "getuid", None)
+    if current_uid is None:
+        return True
+    if info.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        return False
+    return getattr(info, "st_uid", -1) == current_uid()
+
+
+def _read_pickle_hmac_key(path: Path) -> bytes | None:
+    """Read the signing key, or ``None`` when the file cannot be trusted.
+
+    The key decides what the cache trusts, so its location is checked before
+    its bytes: a symlink, a foreign owner, or a group or world readable mode
+    lets another user supply a payload and a matching signature. ``lstat``
+    rejects a link up front, the descriptor is opened with ``O_NOFOLLOW`` and
+    ``O_NONBLOCK`` (so a planted FIFO is refused instead of waited on), and the
+    opened descriptor is rechecked with ``fstat``, so a link swapped in between
+    the two calls is still refused.
+    """
+    try:
+        link_info = path.lstat()
     except OSError:
         return None
+    if _is_symlink_or_reparse_point(link_info):
+        return None
+
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        if not _key_file_is_trusted(os.fstat(fd)):
+            return None
+        key = os.read(fd, _PICKLE_HMAC_SIZE + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
     if len(key) != _PICKLE_HMAC_SIZE:
         return None
     return key
 
 
-def _read_signed_pickle_envelope(payload_bytes: bytes) -> tuple[str | None, bytes]:
-    if not payload_bytes.startswith(_PICKLE_CACHE_MAGIC):
+def _read_signed_envelope(payload_bytes: bytes, magic: bytes) -> tuple[str | None, bytes]:
+    """Split one signed envelope into its hex signature and body.
+
+    A body that does not start with *magic*, a missing separator, or a
+    signature of the wrong length is not an envelope this module wrote.
+    """
+    if not payload_bytes.startswith(magic):
         return None, b""
 
-    remainder = payload_bytes[len(_PICKLE_CACHE_MAGIC) :]
-    signature, separator, pickled_payload = remainder.partition(b"\n")
-    if separator != b"\n" or len(signature) != hashlib.sha256().digest_size * 2:
+    remainder = payload_bytes[len(magic) :]
+    signature, separator, body = remainder.partition(b"\n")
+    if separator != b"\n" or len(signature) != _SIGNATURE_HEX_LENGTH:
         return None, b""
 
     try:
-        return signature.decode("ascii"), pickled_payload
+        return signature.decode("ascii"), body
     except UnicodeDecodeError:
         return None, b""
 
 
+def _read_signed_pickle_envelope(payload_bytes: bytes) -> tuple[str | None, bytes]:
+    return _read_signed_envelope(payload_bytes, _PICKLE_CACHE_MAGIC)
+
+
 def _save_pickle_payload(path: Path, payload: object) -> None:
-    key = _load_or_create_pickle_hmac_key(path.parent)
+    key = _load_or_create_pickle_hmac_key()
     if key is None:
-        raise OSError(f"Could not create pickle HMAC key for {path.parent}")
+        raise OSError(f"Could not create the cache signing key for {path}")
 
     pickled_payload = pickle.dumps(payload, protocol=pickle.HIGHEST_PROTOCOL)
     signature = hmac.new(key, pickled_payload, hashlib.sha256).hexdigest().encode("ascii")
-    temp_path = path.with_name(f"{path.name}.tmp")
+    temp_path = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
 
     try:
-        with temp_path.open("wb") as handle:
+        fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+        with os.fdopen(fd, "wb") as handle:
             handle.write(_PICKLE_CACHE_MAGIC)
             handle.write(signature)
             handle.write(b"\n")
@@ -258,67 +722,68 @@ def _remove_file(path: Path) -> bool:
     return True
 
 
-def _legacy_cache_dir() -> Path:
-    xdg_config_home = os.environ.get("XDG_CONFIG_HOME")
-    base = Path(xdg_config_home) if xdg_config_home is not None else Path.home() / ".config"
-    return base / "sattlint" / "cache"
+def _save_manifest_payload(path: Path, manifest: CacheManifest, *, cache_key: str) -> None:
+    """Write a manifest atomically, owner-only, signed for ``cache_key``.
 
+    The payload is signed; an unsigned manifest beside it is the weak link,
+    because a writer who can replace the manifest can pair a signed old payload
+    with a fresh-looking file snapshot. The signature covers the JSON body, and
+    the body names the cache key it belongs to, so a manifest copied onto
+    another key is not trusted for that key either.
+    """
+    key = _load_or_create_pickle_hmac_key()
+    if key is None:
+        raise OSError(f"Could not create the cache signing key for {path}")
 
-def _merge_cache_directories(source: Path, destination: Path) -> None:
-    for child in source.iterdir():
-        target = destination / child.name
-        if child.is_dir():
-            if target.exists():
-                if target.is_dir():
-                    _merge_cache_directories(child, target)
-            else:
-                shutil.move(str(child), str(target))
-                continue
-            try:
-                child.rmdir()
-            except OSError:
-                continue
-            continue
-
-        if target.exists():
-            continue
-        shutil.move(str(child), str(target))
-
-
-def _migrate_legacy_cache_dir(cache_dir: Path) -> None:
-    legacy_cache_dir = _legacy_cache_dir()
-    if legacy_cache_dir == cache_dir or not legacy_cache_dir.exists():
-        return
-
-    cache_dir.parent.mkdir(parents=True, exist_ok=True)
-    if not cache_dir.exists():
-        try:
-            legacy_cache_dir.rename(cache_dir)
-            return
-        except OSError:
-            pass
-
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    _merge_cache_directories(legacy_cache_dir, cache_dir)
+    body = json.dumps(
+        {"cache_key": cache_key, "files": manifest},
+        ensure_ascii=True,
+        indent=2,
+        sort_keys=True,
+    ).encode("utf-8")
+    signature = hmac.new(key, body, hashlib.sha256).hexdigest().encode("ascii")
+    temp_path = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     try:
-        legacy_cache_dir.rmdir()
+        fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(_MANIFEST_CACHE_MAGIC)
+            handle.write(signature)
+            handle.write(b"\n")
+            handle.write(body)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, path)
     except OSError:
-        return
+        _remove_file(temp_path)
+        raise
+
+
+def cache_dir_location() -> Path:
+    """The cache directory path without creating it."""
+    if os.name == "nt":
+        base = absolute_env_dir("APPDATA") or Path.home() / "AppData" / "Roaming"
+        return base / "sattlint" / "cache"
+    base = absolute_env_dir("XDG_CACHE_HOME") or Path.home() / ".cache"
+    return base / "sattlint"
 
 
 def get_cache_dir() -> Path:
-    if os.name == "nt":
-        appdata = os.environ.get("APPDATA")
-        base = Path(appdata) if appdata is not None else Path.home() / "AppData" / "Roaming"
-        cache_dir = base / "sattlint" / "cache"
-    else:
-        xdg_cache_home = os.environ.get("XDG_CACHE_HOME")
-        base = Path(xdg_cache_home) if xdg_cache_home is not None else Path.home() / ".cache"
-        cache_dir = base / "sattlint"
-        _migrate_legacy_cache_dir(cache_dir)
-
+    cache_dir = cache_dir_location()
     cache_dir.mkdir(parents=True, exist_ok=True)
     return cache_dir
+
+
+def get_cache_dir_or_none() -> Path | None:
+    """The cache directory, or ``None`` when it cannot be created.
+
+    Every caller that persists something degrades to running without a cache
+    instead of aborting the invocation, so the unusable-directory path has one
+    spelling and one place to test.
+    """
+    try:
+        return get_cache_dir()
+    except OSError:
+        return None
 
 
 def _normalize_cache_dir(cache_dir: Path) -> Path:
@@ -329,12 +794,102 @@ def _normalize_cache_dir(cache_dir: Path) -> Path:
         return expanded
 
 
-PROJECT_CACHE_SCHEMA_VERSION = "2026-11-12-project-graph-parser-2026-11-4"
-ANALYSIS_REPORT_CACHE_SCHEMA_VERSION = "2026-11-12-analyzer-settings"
-# Phase E: the analysis foundation (type graph + typedef/moduletype/datatype indices + symbol
-# skeleton) is a pure function of the parsed ASTs, so it is content-addressable. This version
-# must be bumped whenever the serialized foundation shape or its derivation changes.
-FOUNDATION_CACHE_SCHEMA_VERSION = "2026-11-12-root-parameters"
+# One schema tag for every cache key. The parser version is read from the installed
+# parser rather than embedded by hand, so a parser upgrade invalidates the key on its
+# own; bump this tag only when the key's inputs or their encoding change.
+# Version 2 adds the project's [string_capacities] table to the key.
+# Version 3 adds the cached model version and the signed manifest.
+CACHE_KEY_SCHEMA_VERSION = 3
+#: The shape of the project and AST model a cache entry holds. A pickle is decoded
+#: against the classes loaded now, so an entry written by a build with a different
+#: model shape must miss even when the key schema is unchanged. Bump this when a
+#: cached model class gains, loses, or reorders a field. Version 2 added the
+#: source span to analyzer issues, which a cached report is decoded into.
+CACHE_MODEL_VERSION = 2
+#: The resolution foundation a cached entry was resolved with: symbol tables, the
+#: type graph, scope lookup, and the module-type index. A change there changes the
+#: findings without changing the shape of a cached record, so it needs its own
+#: version rather than a model bump. Bump this when the modules under
+#: ``sattlint/resolution`` change behavior; ``tests/cache/test_resolution_cache_versions.py``
+#: pins their digest and fails until this is bumped. Version 1 introduced it;
+#: version 2 added the diagnostic-free probe for callers that test prefixes;
+#: version 3 keeps every same-named module-type definition visible to resolution.
+CACHE_FOUNDATION_VERSION = 3
+_ANALYSIS_REPORT_ANALYZER_VERSIONS = {
+    "comment-code": "2026-12-02-object-narrowing",
+    "cyclomatic-complexity": "2026-12-02-object-narrowing",
+    "sfc": "2026-12-02-sfc-compare-guards",
+    "variables": "2026-12-02-object-narrowing",
+    "datatype-fields": "2026-12-02-object-narrowing",
+    "moduletype-usage": "2026-12-02-object-narrowing",
+    "module-layout": "2026-12-02-object-narrowing",
+    "picture-display-paths": "2026-12-02-object-narrowing",
+    "icf": "2026-12-02-object-narrowing",
+    "dataflow": "2026-12-02-object-narrowing",
+    "same-cycle": "2026-12-02-sfc-compare-guards",
+    "alarm-integrity": "2026-12-02-object-narrowing",
+    "library-contracts": "2026-12-02-object-narrowing",
+    "string-capacity": "2026-12-02-object-narrowing",
+    "string-style": "2026-12-02-object-narrowing",
+}
+# The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
+# derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol
+# objects from a different parse than the one the analyzers hold, so identity-based lookups
+# silently miss. AST reuse is the supported cold-start saving.
+
+_SINGLE_PATH_CONFIG_KEYS = frozenset({"program_dir", "ABB_lib_dir", "icf_dir"})
+_PATH_LIST_CONFIG_KEYS = frozenset({"other_lib_dirs"})
+
+
+def _canonical_cache_path(raw_value: object) -> str:
+    """A path as the cache sees it: expanded, trimmed, and whatever the user meant."""
+    text = str(raw_value).strip()
+    if not text:
+        return ""
+    try:
+        return str(Path(text).expanduser())
+    except (OSError, RuntimeError):
+        return text
+
+
+def _canonical_cache_path_list(raw_value: object) -> list[str]:
+    """Path list with duplicates dropped, keeping the first position.
+
+    Order stays significant because the parser searches earlier roots first; a
+    repeated root is the only ordering the parser itself folds away.
+    """
+    if not as_sequence(raw_value):
+        return [_canonical_cache_path(raw_value)]
+    paths: list[str] = []
+    seen: set[str] = set()
+    for raw_path in raw_value:
+        path = _canonical_cache_path(raw_path)
+        if not path or path in seen:
+            continue
+        seen.add(path)
+        paths.append(path)
+    return paths
+
+
+def _canonical_cache_value(raw_value: object) -> JsonValue:
+    """A JSON-encodable value with a stable encoding for types ``repr`` orders badly."""
+    if raw_value is None or isinstance(raw_value, bool | int | float | str):
+        return raw_value
+    if isinstance(raw_value, Path):
+        return str(raw_value)
+    if as_mapping(raw_value):
+        return {str(key): _canonical_cache_value(value) for key, value in raw_value.items()}
+    if as_object_collection(raw_value):
+        converted = [_canonical_cache_value(item) for item in raw_value]
+        return sorted(converted, key=repr) if isinstance(raw_value, set | frozenset) else converted
+    # Config has only string-keyed mappings, but a non-string key must keep repr so the key does not drift.
+    return repr(raw_value)
+
+
+def _cache_key_digest(payload: object) -> str:
+    """Hash a key payload: JSON with sorted object keys and no incidental spacing."""
+    serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=repr)
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
 def compute_cache_key(cfg: Mapping[str, object], *, analysis_target: str | None = None) -> str:
@@ -342,14 +897,47 @@ def compute_cache_key(cfg: Mapping[str, object], *, analysis_target: str | None 
     Fast cache key based only on configuration.
     File changes are handled by manifest validation.
     """
-    h = hashlib.sha256()
-    h.update(PROJECT_CACHE_SCHEMA_VERSION.encode())
-    h.update(repr(analysis_target).encode())
+    payload: dict[str, object] = {
+        "schema": CACHE_KEY_SCHEMA_VERSION,
+        "model": CACHE_MODEL_VERSION,
+        "foundation": CACHE_FOUNDATION_VERSION,
+        "parser": parser_api.PARSER_VERSION,
+        # A target is a parser-owned name, so differently spelled requests for
+        # one unit must produce one entry; the parser decides which spellings
+        # are the same name.
+        "target": unit_key(str(analysis_target).strip()) if analysis_target is not None else None,
+    }
+    for key in PROJECT_CACHE_CONFIG_KEYS:
+        raw_value = cfg.get(key)
+        if key in _SINGLE_PATH_CONFIG_KEYS:
+            payload[key] = _canonical_cache_path(raw_value)
+        elif key in _PATH_LIST_CONFIG_KEYS:
+            payload[key] = _canonical_cache_path_list(raw_value)
+        elif key == "mode":
+            # The loader accepts the mode case-insensitively, so the key must too.
+            payload[key] = str(raw_value or "").strip().casefold()
+        else:
+            payload[key] = _canonical_cache_value(raw_value)
+    payload["root_state"] = _root_state_fingerprint(cfg)
+    return _cache_key_digest(payload)
 
-    for k in PROJECT_CACHE_CONFIG_KEYS:
-        h.update(repr(cfg.get(k)).encode())
 
-    return h.hexdigest()
+def _root_state_fingerprint(cfg: Mapping[str, object]) -> list[list[JsonValue]]:
+    """Whether each configured root exists, so a missing root can be cached."""
+    entries: list[list[JsonValue]] = []
+    raw_dirs: list[object] = [cfg.get("program_dir"), cfg.get("ABB_lib_dir"), cfg.get("icf_dir")]
+    other_dirs = cfg.get("other_lib_dirs")
+    if as_object_collection(other_dirs):
+        raw_dirs.extend(other_dirs)
+    seen: set[str] = set()
+    for raw_dir in raw_dirs:
+        text = _canonical_cache_path(raw_dir)
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        entry: list[JsonValue] = [text, Path(text).expanduser().is_dir()]
+        entries.append(entry)
+    return entries
 
 
 def compute_analysis_report_cache_key(
@@ -365,12 +953,23 @@ def compute_analysis_report_cache_key(
     a stable form; non-JSON values fall back to ``repr`` so an unrepresentable
     value still invalidates the cache instead of silently sharing an entry.
     """
-    h = hashlib.sha256()
-    h.update(ANALYSIS_REPORT_CACHE_SCHEMA_VERSION.encode())
-    h.update(project_cache_key.encode("utf-8", errors="ignore"))
-    h.update(analyzer_key.encode("utf-8", errors="ignore"))
-    h.update(_analysis_settings_fingerprint(analysis_settings).encode("utf-8", errors="ignore"))
-    return h.hexdigest()
+    payload: dict[str, object] = {
+        "schema": CACHE_KEY_SCHEMA_VERSION,
+        "model": CACHE_MODEL_VERSION,
+        "foundation": CACHE_FOUNDATION_VERSION,
+        "parser": parser_api.PARSER_VERSION,
+        "project": project_cache_key,
+        "analyzer": analyzer_key,
+        "analyzer_version": _ANALYSIS_REPORT_ANALYZER_VERSIONS.get(analyzer_key),
+        # The analyzer input is now the invoked-type scope, not the full
+        # dependency namespace; reports cached under the old view must not be
+        # reused. Generation 3 also covers the presented-cache switch to the
+        # scoped picture, so an entry written against the full project view is
+        # never replayed.
+        "analysis_scope": 3,
+        "settings": _analysis_settings_fingerprint(analysis_settings),
+    }
+    return _cache_key_digest(payload)
 
 
 def _analysis_settings_fingerprint(analysis_settings: object) -> str:
@@ -380,21 +979,3 @@ def _analysis_settings_fingerprint(analysis_settings: object) -> str:
         return json.dumps(analysis_settings, sort_keys=True, default=repr, separators=(",", ":"))
     except (TypeError, ValueError):
         return repr(analysis_settings)
-
-
-def compute_foundation_cache_key(project_cache_key: str, source_manifest: Mapping[str, tuple[int, int]]) -> str:
-    """Content-derived key for the cached analysis foundation.
-
-    Distinct from the rule/config-derived report key (see keep_foundation_key_distinct in the
-    architecture doc): editing a source file changes this key, while changing a lint rule must not.
-    The manifest is the same source-content/mtime snapshot the AST cache keys on, so foundation
-    staleness risk matches the already-proven AST cache.
-    """
-    h = hashlib.sha256()
-    h.update(FOUNDATION_CACHE_SCHEMA_VERSION.encode())
-    h.update(project_cache_key.encode("utf-8", errors="ignore"))
-    for path in sorted(source_manifest):
-        h.update(path.encode("utf-8", errors="ignore"))
-        h.update(b"\x00")
-        h.update(repr(source_manifest[path]).encode())
-    return h.hexdigest()

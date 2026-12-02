@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from itertools import product
-from typing import Any, cast
 
 from sattlint.parser_api import (
     Assignment,
+    CodeItem,
     FuncCallStmt,
     IfStmt,
     SFCAlternative,
+    SFCBodyItem,
     SFCParallel,
     SFCStep,
     SFCSubsequence,
@@ -20,7 +21,12 @@ from sattlint.parser_api import (
     VarRef,
 )
 
+from ...utils.casefolding import identifier_key
+from ..shared.ast_node_helpers import is_object_sequence
 from ._reset_path_state import WriteKey, WriteMap
+
+_SET_BOOLEAN_VALUE = identifier_key("setbooleanvalue")
+_BOOLEAN_TYPE_KEY = identifier_key("boolean")
 
 
 def _new_boolean_write_map() -> dict[WriteKey, tuple[Variable, str]]:
@@ -49,18 +55,18 @@ def boolean_path_covers_false(false_writes: WriteMap, key: WriteKey) -> bool:
 
 
 def collect_boolean_stmt_block_paths(
-    statements: list[Any],
+    statements: Sequence[CodeItem],
     env: dict[str, Variable],
     states: list[BooleanPathState],
 ) -> list[BooleanPathState]:
     next_states = states
     for statement in statements:
-        next_states = collect_boolean_stmt_paths(statement, env, next_states)
+        next_states = compact_boolean_path_states(collect_boolean_stmt_paths(statement, env, next_states))
     return next_states
 
 
 def collect_boolean_stmt_paths(
-    obj: Any,
+    obj: object,
     env: dict[str, Variable],
     states: list[BooleanPathState],
 ) -> list[BooleanPathState]:
@@ -88,7 +94,7 @@ def collect_boolean_stmt_paths(
                 )
             else:
                 branch_states.append(state.clone())
-        return branch_states or states
+        return compact_boolean_path_states(branch_states) or states
 
     if isinstance(obj, Assignment):
         assigned_states: list[BooleanPathState] = []
@@ -106,9 +112,9 @@ def collect_boolean_stmt_paths(
             call_states.append(next_state)
         return call_states or states
 
-    if isinstance(obj, list):
+    if is_object_sequence(obj):
         next_states = states
-        for item in cast(list[Any], obj):
+        for item in obj:
             next_states = collect_boolean_stmt_paths(item, env, next_states)
         return next_states
 
@@ -116,18 +122,18 @@ def collect_boolean_stmt_paths(
 
 
 def collect_boolean_seq_block_paths(
-    nodes: list[Any],
+    nodes: Sequence[SFCBodyItem],
     env: dict[str, Variable],
     states: list[BooleanPathState],
 ) -> list[BooleanPathState]:
     next_states = states
     for node in nodes:
-        next_states = collect_boolean_seq_node_paths(node, env, next_states)
+        next_states = compact_boolean_path_states(collect_boolean_seq_node_paths(node, env, next_states))
     return next_states
 
 
 def collect_boolean_seq_node_paths(
-    node: Any,
+    node: object,
     env: dict[str, Variable],
     states: list[BooleanPathState],
 ) -> list[BooleanPathState]:
@@ -152,7 +158,7 @@ def collect_boolean_seq_node_paths(
                         [state.clone()],
                     )
                 )
-        return alternative_states or states
+        return compact_boolean_path_states(alternative_states) or states
 
     if isinstance(node, SFCParallel):
         if not node.branches:
@@ -176,85 +182,193 @@ def collect_boolean_seq_node_paths(
     return states
 
 
+_LATCH_FRONTIER_LIMIT = 64
+
+
+def _boolean_write_fingerprint(
+    bucket: dict[WriteKey, tuple[Variable, str]],
+) -> tuple[tuple[WriteKey, str, str], ...]:
+    return tuple(sorted((key, identifier_key(entry[0].name), entry[1]) for key, entry in bucket.items()))
+
+
+def _boolean_state_fingerprint(
+    state: BooleanPathState,
+) -> tuple[tuple[tuple[WriteKey, str, str], ...], tuple[tuple[WriteKey, str, str], ...]]:
+    return (
+        _boolean_write_fingerprint(state.true_writes),
+        _boolean_write_fingerprint(state.false_writes),
+    )
+
+
+def compact_boolean_path_states(
+    states: list[BooleanPathState],
+    *,
+    limit: int = _LATCH_FRONTIER_LIMIT,
+) -> list[BooleanPathState]:
+    if len(states) <= 1:
+        return states
+
+    distinct: dict[
+        tuple[tuple[tuple[WriteKey, str, str], ...], tuple[tuple[WriteKey, str, str], ...]],
+        BooleanPathState,
+    ] = {}
+    for state in states:
+        distinct.setdefault(_boolean_state_fingerprint(state), state)
+
+    exact_states = list(distinct.values())
+    if len(exact_states) <= limit:
+        return exact_states
+
+    # A fan-out of this size is unusual. Collapsing the frontier keeps the
+    # analysis bounded. A true write is a may fact: it survives if any path
+    # writes it. A false write is a must fact: it survives only if every path
+    # writes it, otherwise a genuine latch on another path would be hidden.
+    merged = BooleanPathState(true_writes={}, false_writes=dict(exact_states[0].false_writes))
+    for state in exact_states:
+        merged.true_writes.update(state.true_writes)
+        merged.false_writes = {key: entry for key, entry in merged.false_writes.items() if key in state.false_writes}
+    return [merged]
+
+
 def merge_boolean_parallel_branch_results(
     branch_results: list[list[BooleanPathState]],
+    *,
+    limit: int = _LATCH_FRONTIER_LIMIT,
 ) -> list[BooleanPathState]:
     if not branch_results:
         return []
 
-    merged_states: list[BooleanPathState] = []
-    for combo in product(*branch_results):
-        merged = combo[0].clone()
-        for branch_state in combo[1:]:
-            merged.true_writes.update(branch_state.true_writes)
-            merged.false_writes.update(branch_state.false_writes)
-        merged_states.append(merged)
-    return merged_states
+    frontier = compact_boolean_path_states(branch_results[0], limit=limit)
+    for branch in branch_results[1:]:
+        branch_frontier = compact_boolean_path_states(branch, limit=limit)
+        next_frontier: list[BooleanPathState] = []
+        for left in frontier:
+            for right in branch_frontier:
+                merged = left.clone()
+                merged.true_writes.update(right.true_writes)
+                merged.false_writes.update(right.false_writes)
+                next_frontier.append(merged)
+        frontier = compact_boolean_path_states(next_frontier, limit=limit)
+        if not frontier:
+            break
+    return frontier
 
 
 def record_boolean_assignment(
-    target: Any,
-    expr: Any,
+    target: object,
+    expr: object,
     env: dict[str, Variable],
     state: BooleanPathState,
 ) -> None:
     bool_value = literal_boolean(expr)
     if bool_value is None:
+        clear_boolean_write(target, env, state)
         return
-    record_boolean_write(target, env, state.true_writes if bool_value else state.false_writes)
+    if bool_value:
+        _record_and_clear_opposite(target, env, state.true_writes, state.false_writes)
+    else:
+        _record_and_clear_opposite(target, env, state.false_writes, state.true_writes)
+
+
+def _record_and_clear_opposite(
+    target: object,
+    env: dict[str, Variable],
+    bucket: WriteMap,
+    opposite: WriteMap,
+) -> None:
+    key = record_boolean_write(target, env, bucket)
+    if key is not None:
+        opposite.pop(key, None)
+
+
+def clear_boolean_write(target: object, env: dict[str, Variable], state: BooleanPathState) -> None:
+    """Forget both verdicts for a non-literal write, so a prior fact cannot win."""
+    key = boolean_write_key(target, env)
+    if key is None:
+        return
+    state.true_writes.pop(key, None)
+    state.false_writes.pop(key, None)
 
 
 def record_boolean_function_call(
     function_name: str,
-    args: list[Any],
+    args: Sequence[object],
     env: dict[str, Variable],
     state: BooleanPathState,
 ) -> None:
-    if function_name.casefold() != "setbooleanvalue" or len(args) < 2:
+    if identifier_key(function_name) != _SET_BOOLEAN_VALUE or len(args) < 2:
         return
     bool_value = literal_boolean(args[1])
     if bool_value is None:
+        clear_boolean_write(args[0], env, state)
         return
-    record_boolean_write(args[0], env, state.true_writes if bool_value else state.false_writes)
+    if bool_value:
+        _record_and_clear_opposite(args[0], env, state.true_writes, state.false_writes)
+    else:
+        _record_and_clear_opposite(args[0], env, state.false_writes, state.true_writes)
 
 
-def literal_boolean(expr: Any) -> bool | None:
+def literal_boolean(expr: object) -> bool | None:
     if isinstance(expr, bool):
         return expr
     return None
 
 
-def record_boolean_write(target: Any, env: dict[str, Variable], out: WriteMap) -> None:
-    if not isinstance(target, VarRef):
-        return
-    full_ref = target.name
+def _as_var_ref(target: object) -> VarRef | None:
+    return target if isinstance(target, VarRef) else None
+
+
+def boolean_write_key(target: object, env: dict[str, Variable]) -> WriteKey | None:
+    var_ref = _as_var_ref(target)
+    if var_ref is None:
+        return None
+    full_ref = var_ref.name
     if not full_ref:
-        return
+        return None
     base, field_path = split_var_ref(full_ref)
-    if not base or field_path:
-        return
-    variable = env.get(base.casefold())
-    if variable is None or variable.datatype_text.casefold() != "boolean":
-        return
-    out[(variable.name.casefold(), "")] = (variable, "")
+    if not base:
+        return None
+    variable = env.get(identifier_key(base))
+    if variable is None:
+        return None
+    if not field_path and identifier_key(variable.datatype_text) != _BOOLEAN_TYPE_KEY:
+        return None
+    return (identifier_key(variable.name), identifier_key(field_path))
+
+
+def record_boolean_write(target: object, env: dict[str, Variable], out: WriteMap) -> WriteKey | None:
+    var_ref = _as_var_ref(target)
+    if var_ref is None:
+        return None
+    key = boolean_write_key(var_ref, env)
+    if key is None:
+        return None
+    base, field_path = split_var_ref(var_ref.name)
+    variable = env.get(identifier_key(base))
+    if variable is None:  # pragma: no cover - boolean_write_key already resolved it
+        return None
+    out[key] = (variable, field_path)
+    return key
 
 
 def split_var_ref(var_ref: str) -> tuple[str, str]:
     if not var_ref:
         return "", ""
-    if "." not in var_ref:
-        return var_ref, ""
-    return tuple(var_ref.split(".", 1))  # type: ignore[return-value]
+    base, _, field_path = var_ref.partition(".")
+    return base, field_path
 
 
 __all__ = [
     "BooleanPathState",
     "all_boolean_paths_cover_false",
     "boolean_path_covers_false",
+    "boolean_write_key",
+    "clear_boolean_write",
     "collect_boolean_seq_block_paths",
     "collect_boolean_seq_node_paths",
     "collect_boolean_stmt_block_paths",
     "collect_boolean_stmt_paths",
+    "compact_boolean_path_states",
     "literal_boolean",
     "merge_boolean_parallel_branch_results",
     "record_boolean_assignment",

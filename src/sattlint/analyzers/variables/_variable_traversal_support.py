@@ -5,7 +5,8 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, cast
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, TypeGuard, cast
 
 from sattlint.parser_api import (
     BinOp,
@@ -16,18 +17,21 @@ from sattlint.parser_api import (
     IntLiteral,
     LitStringTail,
     NotOp,
+    ScalarDatatype,
+    SLExpression,
+    Tail,
     TernaryOp,
     UnaryOp,
     Variable,
     VarRef,
     VarTail,
-    get_function_signature,
 )
 
-from ...reporting.variables_report import IssueKind, VariableIssue
-from ...resolution import AccessKind
+from ...core.call_signatures import resolve_call_signature
+from ...reporting.variables_report import IssueKind, RecordComponentOrderIssue
+from ...resolution import AccessKind, resolve_record
 from ...resolution.scope import ScopeContext
-from ...utils.casefolding import is_anytype_name
+from ...utils.casefolding import identifier_key, is_anytype_name
 from ..shared._array_builtins import get_dynamic_array_builtin_spec
 from ._variable_traversal_objects import (
     _walk_graph_object,
@@ -38,6 +42,8 @@ from ._variable_traversal_objects import (
     _walk_moduledef,
     _walk_typedef_groupconn,
 )
+from ._variables_access import _reference_library
+from ._variables_contracts import should_collect_issue_kind as _should_collect_issue_kind
 
 if TYPE_CHECKING:
     from . import VariablesAnalyzer
@@ -60,32 +66,38 @@ _IGNORED_INTERACT_TAIL_BASENAMES = {
     "windowcontent",
 }
 
-_IGNORED_GRAPHICS_TAIL_BASENAMES = {
-    "abs_",
-    "bool_value",
-    "centeraligned",
-    "decimal_",
-    "digits_",
-    "duration_value",
-    "int_value",
-    "leftaligned",
-    "real_value",
-    "relative_",
-    "rightaligned",
-    "setapp_",
-    *_IGNORED_BOOLEAN_CONSTANT_BASENAMES,
-    *_IGNORED_INTERACT_TAIL_BASENAMES,
-}
+_IGNORED_GRAPHICS_TAIL_BASENAMES = frozenset(
+    identifier_key(name)
+    for name in {
+        "abs_",
+        "bool_value",
+        "centeraligned",
+        "decimal_",
+        "digits_",
+        "duration_value",
+        "int_value",
+        "leftaligned",
+        "real_value",
+        "relative_",
+        "rightaligned",
+        "setapp_",
+        *_IGNORED_BOOLEAN_CONSTANT_BASENAMES,
+        *_IGNORED_INTERACT_TAIL_BASENAMES,
+    }
+)
+
+_VARIABLE_COPY_BUILTINS = frozenset({identifier_key("copyvariable"), identifier_key("copyvarnosort")})
+_INIT_VARIABLE_BUILTIN = identifier_key("initvariable")
 
 _POSITIONAL_RECORD_COMPONENT_BUILTINS: dict[str, str] = {
-    "getrecordcomponent": "reads",
-    "getrecordcompnosort": "reads",
-    "putrecordcomponent": "writes",
-    "putrecordcompnosort": "writes",
+    identifier_key("getrecordcomponent"): "reads",
+    identifier_key("getrecordcompnosort"): "reads",
+    identifier_key("putrecordcomponent"): "writes",
+    identifier_key("putrecordcompnosort"): "writes",
 }
 
 
-def _var_name_of(value: Any) -> str | None:
+def _var_name_of(value: object) -> str | None:
     if isinstance(value, VarRef):
         return value.name or None
     return None
@@ -104,13 +116,14 @@ def _repath_context(
         display_module_path=display_module_path,
         moduleparameter_keys=context.moduleparameter_keys,
         current_library=context.current_library,
+        current_file=context.current_file,
         parent_context=context,
     )
 
 
 def _handle_status_argument(
     self: VariablesAnalyzer,
-    status: Any,
+    status: Tail,
     context: ScopeContext,
     path: list[str],
     *,
@@ -131,7 +144,7 @@ def _handle_status_argument(
 
 def _walk_extra_call_arguments(
     self: VariablesAnalyzer,
-    args: list[Any],
+    args: Sequence[Tail],
     context: ScopeContext,
     path: list[str],
     *,
@@ -142,7 +155,7 @@ def _walk_extra_call_arguments(
         self._walk_stmt_or_expr(extra, context, path, is_ui_read=is_ui_read)
 
 
-def _literal_component_index(value: Any) -> int | None:
+def _literal_component_index(value: object) -> int | None:
     if isinstance(value, IntLiteral | int) and not isinstance(value, bool):
         return int(value)
     return None
@@ -157,11 +170,12 @@ def _record_component_field_name(
     fn_name: str,
     syntactic_ref: str,
     path: list[str],
+    library: str | None = None,
 ) -> str | None:
     if component_index <= 0:
         return None
 
-    current_type: object = variable.datatype
+    current_type: ScalarDatatype | str = variable.datatype
     if field_path:
         try:
             current_type = self._strict_datatype_at_field_prefix(
@@ -171,6 +185,7 @@ def _record_component_field_name(
                 syntactic_ref=syntactic_ref,
                 resolved_var_name=variable.name,
                 use_path=path,
+                library=library,
             )
         except ValueError:
             return None
@@ -180,7 +195,12 @@ def _record_component_field_name(
     if not isinstance(current_type, str):
         return None
 
-    record_type = self.type_graph.record(current_type)
+    record_type = resolve_record(
+        self.type_graph,
+        current_type,
+        library=library,
+        on_ambiguity=self._warn_ambiguous_record,
+    )
     if record_type is None:
         return None
 
@@ -193,11 +213,13 @@ def _record_component_field_name(
 def _append_record_component_order_issue(
     self: VariablesAnalyzer,
     fn_name: str,
-    args: list[Any],
+    args: Sequence[Tail],
     context: ScopeContext,
     path: list[str],
 ) -> None:
     if len(args) < 2:
+        return
+    if not _should_collect_issue_kind(self, IssueKind.RECORD_COMPONENT_ORDER_DEPENDENCE):
         return
 
     record_ref = _var_name_of(args[0])
@@ -208,7 +230,7 @@ def _append_record_component_order_issue(
     if variable is None:
         return
 
-    fn_key = fn_name.casefold()
+    fn_key = identifier_key(fn_name)
     action = _POSITIONAL_RECORD_COMPONENT_BUILTINS.get(fn_key)
     if action is None:
         return
@@ -220,7 +242,7 @@ def _append_record_component_order_issue(
     if datatype_name is None:
         return
 
-    datatype_key = datatype_name.casefold()
+    datatype_key = identifier_key(datatype_name)
     if datatype_key in self._record_component_order_datatypes_seen:
         return
 
@@ -234,6 +256,7 @@ def _append_record_component_order_issue(
             fn_name=fn_name,
             syntactic_ref=record_ref,
             path=path,
+            library=_reference_library(context),
         )
         if field_name is None:
             role = f"{role} (index {component_index})"
@@ -242,8 +265,7 @@ def _append_record_component_order_issue(
 
     self._record_component_order_datatypes_seen.add(datatype_key)
     self.append_issue(
-        VariableIssue(
-            kind=IssueKind.RECORD_COMPONENT_ORDER_DEPENDENCE,
+        RecordComponentOrderIssue(
             module_path=path.copy(),
             variable=variable,
             datatype_name=datatype_name,
@@ -257,7 +279,7 @@ def _append_record_component_order_issue(
 def _handle_function_call(  # noqa: PLR0915
     self: VariablesAnalyzer,
     fn_name: str | None,
-    args: list[Any],
+    args: Sequence[Tail],
     context: ScopeContext,
     path: list[str],
     *,
@@ -271,11 +293,11 @@ def _handle_function_call(  # noqa: PLR0915
 
     self._record_procedure_status_bindings(fn_name, args or [], context)
     self._record_ignorable_output_bindings(fn_name, args or [], context)
-    fn_key = fn_name.casefold()
+    fn_key = identifier_key(fn_name)
     if fn_key in _POSITIONAL_RECORD_COMPONENT_BUILTINS:
         _append_record_component_order_issue(self, fn_name, args or [], context, path)
 
-    if fn_key in ("copyvariable", "copyvarnosort"):
+    if fn_key in _VARIABLE_COPY_BUILTINS:
         if len(args or []) < 2:
             raise ValueError(f"{fn_name}: expected at least 2 arguments (Source, Destination)")
 
@@ -313,7 +335,7 @@ def _handle_function_call(  # noqa: PLR0915
         self._record_function_call_effect_flow(fn_name, args or [], context)
         return
 
-    if fn_key == "initvariable":
+    if fn_key == _INIT_VARIABLE_BUILTIN:
         if len(args or []) < 1:
             raise ValueError(f"{fn_name}: expected at least 1 argument (Rec)")
 
@@ -416,16 +438,15 @@ def _handle_function_call(  # noqa: PLR0915
         self._record_function_call_effect_flow(fn_name, args or [], context)
         return
 
-    sig = get_function_signature(fn_name)
-    if sig is None:
+    signature = resolve_call_signature(fn_name)
+    if signature is None:
         for argument in args or []:
             self._walk_stmt_or_expr(argument, context, path, is_ui_read=is_ui_read)
         return
 
     for idx, arg in enumerate(args or []):
-        direction = "in"
-        if idx < len(sig.parameters):
-            direction = sig.parameters[idx].direction
+        parameter = signature.parameters[idx] if idx < len(signature.parameters) else None
+        direction = parameter.direction if parameter is not None else "in"
 
         full_name = _var_name_of(arg)
         if full_name is not None:
@@ -466,9 +487,14 @@ def _handle_function_call(  # noqa: PLR0915
     self._record_function_call_effect_flow(fn_name, args or [], context)
 
 
+def _is_expression_tail(tail: Tail | None) -> TypeGuard[SLExpression]:
+    """True for a computed expression tail rather than a literal leaf."""
+    return isinstance(tail, BinOp | BoolOp | Compare | FuncCall | NotOp | TernaryOp | UnaryOp | VarRef)
+
+
 def _walk_output_tail(
     self: VariablesAnalyzer,
-    tail: Any,
+    tail: Tail | None,
     context: ScopeContext,
     path: list[str],
     *,
@@ -483,10 +509,10 @@ def _walk_output_tail(
             self._mark_ref_access(name, context, path, AccessKind.WRITE, is_ui_read=is_ui_read)
         return
 
-    if isinstance(tail, LitStringTail | IntLiteral | FloatLiteral | int | float | bool):
+    if isinstance(tail, LitStringTail | IntLiteral | FloatLiteral | int | float | bool | str):
         return
 
-    if isinstance(tail, BinOp | BoolOp | Compare | FuncCall | NotOp | TernaryOp | UnaryOp | VarRef):
+    if _is_expression_tail(tail):
         self._walk_stmt_or_expr(tail, context, path, is_ui_read=is_ui_read)
         return
 
@@ -495,7 +521,7 @@ def _walk_output_tail(
 
 def _walk_tail(
     self: VariablesAnalyzer,
-    tail: Any,
+    tail: Tail | None,
     context: ScopeContext,
     path: list[str],
     *,
@@ -520,10 +546,10 @@ def _walk_tail(
         self._mark_var_by_basename(name.split(".", 1)[0], context.env, path, is_ui_read=is_ui_read)
         return
 
-    if isinstance(tail, LitStringTail | IntLiteral | FloatLiteral | int | float | bool):
+    if isinstance(tail, LitStringTail | IntLiteral | FloatLiteral | int | float | bool | str):
         return
 
-    if isinstance(tail, BinOp | BoolOp | Compare | FuncCall | NotOp | TernaryOp | UnaryOp | VarRef):
+    if _is_expression_tail(tail):
         self._walk_stmt_or_expr(tail, context, path, is_ui_read=is_ui_read)
         return
 
@@ -540,7 +566,7 @@ def _mark_var_by_basename(
 ) -> None:
     if not base_name:
         return
-    normalized = base_name.casefold()
+    normalized = identifier_key(base_name)
     if normalized in _IGNORED_GRAPHICS_TAIL_BASENAMES:
         return
     variable = env.get(normalized)

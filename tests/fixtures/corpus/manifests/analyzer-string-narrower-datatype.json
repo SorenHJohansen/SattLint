@@ -1,0 +1,33 @@
+{
+    "case_id": "analyzer-string-narrower-datatype",
+    "target_file": "../semantic/analyzer/StringNarrowerDatatype.s",
+    "mode": "analyzer-string-style",
+    "expectation": {
+        "expected_finding_ids": [
+            "string_style.narrower_datatype"
+        ],
+        "artifact_fragments": {
+            "status.json": {
+                "execution_status": "ok",
+                "missing_dependency_count": 0,
+                "analyzer_key": "string-style"
+            },
+            "summary.json": {
+                "analyzer_key": "string-style",
+                "finding_count": 1,
+                "rule_counts": {
+                    "string_style.narrower_datatype": 1
+                }
+            }
+        },
+        "forbidden_finding_ids": [
+            "corpus.execution-error",
+            "syntax.parse"
+        ]
+    },
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
+    ]
+}

@@ -1,34 +1,56 @@
+# pyright: reportPrivateUsage=false, reportIncompatibleMethodOverride=false
+# The shell assembles the UI's private mixins and shared widget classes by
+# design, and its synchronous quit/back actions intentionally override Textual's
+# async ones.
+
 from __future__ import annotations
 
 import asyncio
-import threading
-from collections.abc import Callable
-from typing import Any, ClassVar
+from collections import deque
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, ClassVar
 
+from textual.app import App, ComposeResult
+from textual.containers import Horizontal, Vertical
+from textual.widgets import Button, Footer, ListView
+
+from ..analyzers.framework import AnalyzerSpec
+from ..cli.interaction import MenuInteraction
 from ..config.types import ConfigDict
-from ._app_textual_actions import _TextualActionsMixin
+from ..project import SattLintProjectFile
+from ..runs import RunRecord, RunSummary
+from ._app_textual_actions import (
+    _FocusTarget,
+    _InteractionPane,
+    _PendingInteraction,
+    _ResponseCallback,
+    _TextualActionsMixin,
+)
 from ._app_textual_analyze import _TextualAnalyzeMixin
-from ._app_textual_results import ResultsGroupBy, _TextualResultsMixin
+from ._app_textual_progress import _AnalysisProgressState, _TextualProgressMixin
+from ._app_textual_results import _TextualResultsMixin
 from ._app_textual_settings import _TextualSettingsMixin
 from ._app_textual_setup import _TextualSetupMixin
 from ._app_textual_shared import (
-    _TEXTUAL_APP,
-    _TEXTUAL_BUTTON,
-    _TEXTUAL_COMPOSE_RESULT,
-    _TEXTUAL_FOOTER,
-    _TEXTUAL_HORIZONTAL,
-    _TEXTUAL_LIST_VIEW,
-    _TEXTUAL_STATIC,
-    _TEXTUAL_VERTICAL,
     APP_SHELL_BINDINGS,
     DEFAULT_SHELL_TITLE,
     MENU_DEFINITIONS,
     TEXTUAL_SHELL_CSS,
+    InteractionRequest,
     TextualInteractionBridge,
+    _CompatStatic,
     _SessionOutputLog,
     _ShellViewState,
 )
 from ._app_textual_widgets import _MenubarWidget
+
+if TYPE_CHECKING:
+    from textual.binding import BindingType
+
+    from ..application.cancellation import AnalysisCancellation
+    from ._app_textual_results import _FindingsReport, _ModuleNavigation, _ModuleSelection, _ResultsTree
+    from ._app_textual_setup import _IntervalTimer
 
 _DEFAULT_VIEW_REGISTRY: dict[str, _ShellViewState] = {
     "analyze": _ShellViewState(
@@ -55,394 +77,401 @@ _DEFAULT_VIEW_REGISTRY: dict[str, _ShellViewState] = {
         description="Click targets to add or remove them, then adjust directories and runtime settings inline.",
         note="Changes are saved automatically to the configuration file.",
     ),
-    "help": _ShellViewState(
-        action_id="action-help",
-        title="Help",
-        description="See first-run guidance and the recommended workflow for setup and analysis.",
-        note="Open the guide to review the recommended setup and analysis workflow.",
-    ),
     "output": _ShellViewState(
         action_id="action-output",
-        title="Output",
+        title="Change Review",
         description="Generate Change Review artifacts for the configured project.",
-        note="",
+        note="Open the JSON and Markdown artifacts from the review output directory.",
     ),
 }
 
 
-if _TEXTUAL_APP is not None:
-    _SessionOutputWidget: Any = _SessionOutputLog
+class SattLintTextualAppImpl(
+    _TextualSetupMixin,
+    _TextualActionsMixin,
+    _TextualAnalyzeMixin,
+    _TextualProgressMixin,
+    _TextualSettingsMixin,
+    _TextualResultsMixin,
+    App[None],
+):
+    """Owns the main Textual shell by composing the setup, actions, analyze, settings, and results mixins."""
 
-    class SattLintTextualAppImpl(
-        _TextualSetupMixin,
-        _TextualActionsMixin,
-        _TextualAnalyzeMixin,
-        _TextualSettingsMixin,
-        _TextualResultsMixin,
-        _TEXTUAL_APP,
-    ):
-        """Owns the main Textual shell by composing the setup, actions, analyze, settings, and results mixins."""
+    TITLE = DEFAULT_SHELL_TITLE
 
-        TITLE = DEFAULT_SHELL_TITLE
+    BINDINGS: ClassVar[list[BindingType]] = [*APP_SHELL_BINDINGS]
 
-        BINDINGS: ClassVar[list[tuple[str, str, str]]] = APP_SHELL_BINDINGS
+    _VIEW_REGISTRY: ClassVar[dict[str, _ShellViewState]] = _DEFAULT_VIEW_REGISTRY
+    _VIEW_ACTIONS: ClassVar[dict[str, str]] = {
+        state.action_id: view_name for view_name, state in _DEFAULT_VIEW_REGISTRY.items()
+    }
 
-        _VIEW_REGISTRY: ClassVar[dict[str, _ShellViewState]] = _DEFAULT_VIEW_REGISTRY
-        _VIEW_ACTIONS: ClassVar[dict[str, str]] = {
-            state.action_id: view_name for view_name, state in _DEFAULT_VIEW_REGISTRY.items() if view_name != "help"
-        }
+    CSS = TEXTUAL_SHELL_CSS
 
-        CSS = TEXTUAL_SHELL_CSS
+    @property
+    def _dirty(self) -> bool:
+        """Whether the project or the app settings have unsaved changes."""
+        return self._project_dirty or self._app_settings_unsaved
 
-        def __init__(
-            self,
-            *,
-            cfg: ConfigDict,
-            summarize_targets_fn: Any,
-            get_help_text_fn: Any | None = None,
-            save_config_fn: Any,
-            config_path: Any,
-            quit_app_error: type[BaseException],
-            analysis_handlers: dict[str, Callable[..., Any]] | None = None,
-            get_enabled_analyzers_fn: Any | None = None,
-            ensure_ast_cache_fn: Any | None = None,
-        ) -> None:
-            super().__init__()
-            self._analysis_handlers = analysis_handlers or {}
-            self._get_enabled_analyzers_fn = get_enabled_analyzers_fn
-            self._ensure_ast_cache_fn = ensure_ast_cache_fn
-            self._cfg = cfg
-            self._app_only_cfg = dict(cfg)
-            self._summarize_targets_fn = summarize_targets_fn
-            self._get_help_text_fn = get_help_text_fn
-            self._save_config_fn = save_config_fn
-            self._config_path = config_path
-            self._quit_app_error = quit_app_error
-            self._busy = False
-            self._dirty = False
-            self._active_view = "analyze"
-            self._active_job_action_id: str | None = None
-            self._active_job_label: str | None = None
-            self._active_job_started_at: float | None = None
-            self._active_job_cancel_event: threading.Event | None = None
-            self._active_job_cancel_requested = False
-            self._active_job_thread: threading.Thread | None = None
-            self._active_job_worker: Any | None = None
-            self._project: Any | None = None
-            self._ast_refresh_pending = False
-            self._analyze_focused_entry_id: str | None = None
-            self._analyze_selected_entry_ids: set[str] = set()
-            self._analyze_filter_text = ""
-            self._analyze_help_shown = False
-            self._suppress_analyze_events = False
-            self._selected_run_record = None
-            self._results_run_summaries: list[object] = []
-            self._results_tree_widget = None
-            self._results_show_empty_analyzers_flag = False
-            self._results_group_by_flag: ResultsGroupBy = "analyzer"
-            self._setup_candidate_index = 0
-            self._setup_filter_text = ""
-            self._setup_target_names_list: list[str] = []
-            self._selected_configured_target: str | None = None
-            self._active_request = None
-            self._active_request_callback: Any = None
-            self._interaction_pane: Any = None
-            self._pending_ui_tasks: set[asyncio.Task[Any]] = set()
-            self._last_output_line: str | None = None
-            self._session_output_lines: list[str] = []
-            self._session_output_dropped_line_count = 0
-            self._pending_error_target_name: str | None = None
-            self._last_output_target_name: str | None = None
+    @_dirty.setter
+    def _dirty(self, value: bool) -> None:
+        # A direct write describes the project configuration. A successful
+        # app-settings save clears its own flag in the settings view.
+        self._project_dirty = bool(value)
 
-        def compose(self) -> _TEXTUAL_COMPOSE_RESULT:  # noqa: PLR0915
-            with _TEXTUAL_VERTICAL(id="top-bar"):
-                yield _MenubarWidget(menus=MENU_DEFINITIONS)
-                with _TEXTUAL_HORIZONTAL(id="nav-tabs"):
-                    yield _TEXTUAL_STATIC("Analyze", id="nav-tab-analyze", classes="nav-tab")
-                    yield _TEXTUAL_STATIC("Results", id="nav-tab-results", classes="nav-tab")
-                    yield _TEXTUAL_STATIC("Configuration Settings", id="nav-tab-setup", classes="nav-tab")
-                    yield _TEXTUAL_STATIC("App Settings", id="nav-tab-settings", classes="nav-tab")
-                    yield _TEXTUAL_STATIC("Output", id="nav-tab-output", classes="nav-tab")
-            with _TEXTUAL_VERTICAL(id="content-host"):
-                with _TEXTUAL_VERTICAL(id="workspace-host"):  # noqa: SIM117
-                    with _TEXTUAL_VERTICAL(id="view-pane"):
-                        yield _TEXTUAL_STATIC("", id="view-title")
-                        with _TEXTUAL_VERTICAL(id="view-host"):
-                            with _TEXTUAL_HORIZONTAL(id="view-header"):
-                                with _TEXTUAL_VERTICAL(id="view-side-actions"):  # noqa: SIM117
-                                    with _TEXTUAL_HORIZONTAL(id="analyze-actions-primary", classes="is-hidden"):
-                                        with _TEXTUAL_HORIZONTAL(id="analyze-run-zone"):
-                                            yield _TEXTUAL_BUTTON(
-                                                "Run selected analyses",
-                                                id="analyze-run-selected",
-                                                classes="raised-button toolbar-button",
-                                            )
-                                            yield _TEXTUAL_BUTTON(
-                                                "Cancel running",
-                                                id="analyze-cancel-running",
-                                                classes="raised-button toolbar-button",
-                                            )
-                                        with _TEXTUAL_HORIZONTAL(id="analyze-selection-zone"):
-                                            yield _TEXTUAL_BUTTON(
-                                                "Clear output",
-                                                id="analyze-clear-output",
-                                                classes="raised-button toolbar-button",
-                                            )
-                                with _TEXTUAL_VERTICAL(id="view-copy"):
-                                    yield _TEXTUAL_STATIC("", id="view-description")
-                                    yield _TEXTUAL_STATIC("", id="view-note")
-                            with _TEXTUAL_HORIZONTAL(id="analyze-split-body"):
-                                with _TEXTUAL_VERTICAL(id="analyze-browser", classes="is-hidden"):  # noqa: SIM117
-                                    with _TEXTUAL_VERTICAL(id="analyze-browser-left"):
-                                        with _TEXTUAL_HORIZONTAL(id="analyze-list-actions", classes="is-hidden"):
-                                            yield _TEXTUAL_BUTTON(
-                                                "Select all",
-                                                id="analyze-select-all",
-                                                classes="raised-button",
-                                            )
-                                            yield _TEXTUAL_BUTTON(
-                                                "Clear selection",
-                                                id="analyze-clear-selection",
-                                                classes="raised-button",
-                                            )
-                                        with _TEXTUAL_VERTICAL(id="analyze-list-host"):
-                                            pass
-                                with _TEXTUAL_VERTICAL(id="output-pane"):
-                                    yield _TEXTUAL_STATIC("Session output", id="output-title")
-                                    yield _SessionOutputWidget(id="output")
-                        with _TEXTUAL_HORIZONTAL(id="setup-browser", classes="is-hidden"):
-                            with _TEXTUAL_VERTICAL(id="setup-targets-section"):
-                                with _TEXTUAL_HORIZONTAL(id="setup-targets-actions"):
-                                    yield _TEXTUAL_BUTTON("Add", id="setup-target-browse", classes="raised-button")
-                                    yield _TEXTUAL_BUTTON(
-                                        "Remove", id="setup-target-remove", classes="raised-button", disabled=True
-                                    )
-                                with _TEXTUAL_VERTICAL(id="setup-targets-col"):
-                                    yield _TEXTUAL_STATIC("Analysis Targets", id="setup-targets-title")
-                                    with _TEXTUAL_VERTICAL(id="setup-target-inner"):
-                                        yield _TEXTUAL_LIST_VIEW(id="setup-target-listview")
-                            with _TEXTUAL_VERTICAL(id="setup-settings-section"):  # noqa: SIM117
-                                with _TEXTUAL_VERTICAL(id="setup-settings-col"):
-                                    with _TEXTUAL_VERTICAL(id="setup-group-program", classes="settings-group-box"):
-                                        yield _TEXTUAL_STATIC("Program Folder", classes="settings-card-title")
-                                        with _TEXTUAL_HORIZONTAL(classes="setup-row"):
-                                            yield _TEXTUAL_BUTTON(
-                                                "Change folder",
-                                                id="setup-edit-program-dir",
-                                                classes="raised-button setup-row-button",
-                                            )
-                                            yield _TEXTUAL_STATIC(
-                                                "", id="setup-label-program-dir", classes="setup-row-label"
-                                            )
-                                    with _TEXTUAL_VERTICAL(id="setup-group-abb", classes="settings-group-box"):
-                                        yield _TEXTUAL_STATIC("ABB Library", classes="settings-card-title")
-                                        with _TEXTUAL_HORIZONTAL(classes="setup-row"):
-                                            yield _TEXTUAL_BUTTON(
-                                                "Change folder",
-                                                id="setup-edit-abb-dir",
-                                                classes="raised-button setup-row-button",
-                                            )
-                                            yield _TEXTUAL_STATIC(
-                                                "", id="setup-label-abb-dir", classes="setup-row-label"
-                                            )
-                                    with _TEXTUAL_VERTICAL(id="setup-group-other", classes="settings-group-box"):
-                                        yield _TEXTUAL_STATIC("Other Libraries", classes="settings-card-title")
-                                        with _TEXTUAL_HORIZONTAL(classes="setup-row"):
-                                            yield _TEXTUAL_BUTTON(
-                                                "Add",
-                                                id="setup-edit-other-lib-dirs",
-                                                classes="raised-button setup-row-button",
-                                            )
-                                            yield _TEXTUAL_BUTTON(
-                                                "Remove",
-                                                id="setup-edit-other-lib-dirs-remove",
-                                                classes="raised-button setup-row-button",
-                                            )
-                                            yield _TEXTUAL_STATIC(
-                                                "", id="setup-label-other-dirs", classes="setup-row-label"
-                                            )
-                                    with _TEXTUAL_VERTICAL(id="setup-group-icf", classes="settings-group-box"):
-                                        yield _TEXTUAL_STATIC("ICF Folder", classes="settings-card-title")
-                                        with _TEXTUAL_HORIZONTAL(classes="setup-row"):
-                                            yield _TEXTUAL_BUTTON(
-                                                "Change folder",
-                                                id="setup-edit-icf-dir",
-                                                classes="raised-button setup-row-button",
-                                            )
-                                            yield _TEXTUAL_STATIC(
-                                                "", id="setup-label-icf-dir", classes="setup-row-label"
-                                            )
-                                    with _TEXTUAL_VERTICAL(id="setup-group-mode", classes="settings-group-box"):
-                                        yield _TEXTUAL_STATIC("Mode & Config", classes="settings-card-title")
-                                        with _TEXTUAL_HORIZONTAL(classes="setup-row"):
-                                            yield _TEXTUAL_BUTTON(
-                                                "Switch mode",
-                                                id="setup-toggle-mode",
-                                                classes="raised-button setup-row-button",
-                                            )
-                                            yield _TEXTUAL_STATIC("", id="setup-label-mode", classes="setup-row-label")
-                        with _TEXTUAL_HORIZONTAL(id="settings-browser", classes="is-hidden"):  # noqa: SIM117
-                            with _TEXTUAL_VERTICAL(id="settings-settings-section"):
-                                with _TEXTUAL_VERTICAL(id="settings-settings-col"):
-                                    with _TEXTUAL_HORIZONTAL(id="settings-cards-row"):
-                                        with _TEXTUAL_VERTICAL(
-                                            id="settings-group-run-history", classes="settings-group-box"
-                                        ):
-                                            yield _TEXTUAL_STATIC("Run History", classes="settings-card-title")
-                                            with _TEXTUAL_VERTICAL(classes="settings-row"):
-                                                yield _TEXTUAL_BUTTON(
-                                                    "Save run history",
-                                                    id="settings-toggle-run-history",
-                                                    classes="raised-button settings-row-button",
-                                                )
-                                                yield _TEXTUAL_STATIC(
-                                                    "", id="settings-label-run-history", classes="setup-row-label"
-                                                )
-                                            with _TEXTUAL_VERTICAL(classes="settings-row"):
-                                                yield _TEXTUAL_BUTTON(
-                                                    "Keep last N runs",
-                                                    id="settings-edit-run-history-limit",
-                                                    classes="raised-button settings-row-button",
-                                                )
-                                                yield _TEXTUAL_STATIC(
-                                                    "",
-                                                    id="settings-label-run-history-limit",
-                                                    classes="setup-row-label",
-                                                )
-                                        with _TEXTUAL_VERTICAL(
-                                            id="settings-group-output", classes="settings-group-box"
-                                        ):
-                                            yield _TEXTUAL_STATIC("Output & Logging", classes="settings-card-title")
-                                            with _TEXTUAL_VERTICAL(classes="settings-row"):
-                                                yield _TEXTUAL_BUTTON(
-                                                    "Debug logging",
-                                                    id="settings-toggle-debug",
-                                                    classes="raised-button settings-row-button",
-                                                )
-                                                yield _TEXTUAL_STATIC(
-                                                    "", id="settings-label-debug", classes="setup-row-label"
-                                                )
-                                            with _TEXTUAL_VERTICAL(classes="settings-row"):
-                                                yield _TEXTUAL_BUTTON(
-                                                    "Session output retention",
-                                                    id="settings-edit-output-retention",
-                                                    classes="raised-button settings-row-button",
-                                                )
-                                                yield _TEXTUAL_STATIC(
-                                                    "",
-                                                    id="settings-label-output-retention",
-                                                    classes="setup-row-label",
-                                                )
-                                    with _TEXTUAL_VERTICAL(id="settings-group-review", classes="settings-group-box"):
-                                        yield _TEXTUAL_STATIC("Change Review", classes="settings-card-title")
-                                        with _TEXTUAL_VERTICAL(classes="settings-row"):
-                                            yield _TEXTUAL_BUTTON(
-                                                "Review output folder",
-                                                id="settings-edit-review-output-dir",
+    def __init__(  # noqa: PLR0915 - the shell owns a lot of small pieces of session state
+        self,
+        *,
+        cfg: ConfigDict,
+        summarize_targets_fn: Callable[[ConfigDict], str],
+        get_help_text_fn: Callable[[ConfigDict], str] | None = None,
+        save_config_fn: Callable[[Path, ConfigDict], None],
+        config_path: Path | None,
+        quit_app_error: type[BaseException],
+        analysis_handlers: dict[str, Callable[..., object]] | None = None,
+        get_enabled_analyzers_fn: Callable[[], Sequence[AnalyzerSpec]] | None = None,
+        ensure_ast_cache_fn: Callable[..., bool] | None = None,
+    ) -> None:
+        super().__init__()
+        self._analysis_handlers = analysis_handlers or {}
+        self._get_enabled_analyzers_fn = get_enabled_analyzers_fn
+        self._ensure_ast_cache_fn = ensure_ast_cache_fn
+        self._cfg = cfg
+        self._app_only_cfg: ConfigDict = cfg.copy()
+        self._summarize_targets_fn = summarize_targets_fn
+        self._get_help_text_fn = get_help_text_fn
+        self._save_config_fn = save_config_fn
+        # ``_config_path`` always names the user config file. The open
+        # project file lives in ``_project_path`` so a run started before
+        # any project is opened is not attributed to the user config.
+        self._config_path = config_path
+        self._project_path: Path | None = None
+        self._quit_app_error = quit_app_error
+        self._busy = False
+        # Project changes are saved to the project file; app settings are
+        # saved to the user config. Keeping them apart stops a successful
+        # app save from claiming an unsaved project is saved.
+        self._project_dirty = False
+        self._app_settings_unsaved = False
+        self._quitting = False
+        self._active_cancellation: AnalysisCancellation | None = None
+        self._cancel_requested = False
+        self._active_view = "analyze"
+        self._active_job_action_id: str | None = None
+        self._active_job_label: str | None = None
+        self._active_job_started_at: float | None = None
+        self._project: SattLintProjectFile | None = None
+        self._ast_refresh_pending = False
+        self._analyze_focused_entry_id: str | None = None
+        self._analyze_selected_entry_ids: set[str] = set()
+        self._analyze_help_shown = False
+        self._suppress_analyze_events = False
+        self._selected_run_record: RunRecord | None = None
+        self._results_run_summaries: list[RunSummary] = []
+        self._results_empty_state_written = False
+        self._results_tree_widget: _ResultsTree | None = None
+        self._results_pending_run_id: str | None = None
+        self._results_findings_widget: _FindingsReport | None = None
+        self._selected_results_module: _ModuleSelection | None = None
+        self._results_show_empty_analyzers_flag = False
+        self._results_acknowledged: frozenset[str] = frozenset()
+        self._results_navigation: _ModuleNavigation | None = None
+        self._results_tree_render_key: str | None = None
+        self._results_tree_run_id: str | None = None
+        self._setup_candidate_index = 0
+        self._setup_target_names_list: list[str] = []
+        self._selected_configured_target: str | None = None
+        self._active_request: InteractionRequest | None = None
+        self._active_request_callback: _ResponseCallback | None = None
+        self._interaction_pane: _InteractionPane | None = None
+        self._interaction_previous_focus: _FocusTarget | None = None
+        self._error_modal_active = False
+        self._pending_interactions: deque[_PendingInteraction] | None = deque()
+        self._pending_ui_tasks: set[asyncio.Task[None]] | None = set()
+        self._last_output_line: str | None = None
+        self._session_output_lines: list[str] = []
+        self._session_output_dropped_line_count = 0
+        self._pending_error_target_name: str | None = None
+        self._last_output_target_name: str | None = None
+        self._analysis_progress: _AnalysisProgressState | None = None
+        self._output_title_spinner_frame_index = 0
+        self._output_title_spinner_timer: _IntervalTimer | None = None
+        self._output_title_spinner_running = False
+        self._startup_output = ""
+        self._analyze_help_entry_id: str | None = None
+        self._status_progress_rendered: str | None = None
+
+    def compose(self) -> ComposeResult:  # noqa: PLR0915
+        with Vertical(id="top-bar"):
+            yield _MenubarWidget(menus=MENU_DEFINITIONS)
+            with Horizontal(id="nav-tabs"):
+                yield _CompatStatic("Analyze", id="nav-tab-analyze", classes="nav-tab")
+                yield _CompatStatic("Results", id="nav-tab-results", classes="nav-tab")
+                yield _CompatStatic("Configuration Settings", id="nav-tab-setup", classes="nav-tab")
+                yield _CompatStatic("App Settings", id="nav-tab-settings", classes="nav-tab")
+                yield _CompatStatic("Change Review", id="nav-tab-output", classes="nav-tab")
+        with Vertical(id="content-host"):
+            with Vertical(id="workspace-host"):  # noqa: SIM117
+                with Vertical(id="view-pane"):
+                    yield _CompatStatic("", id="view-title")
+                    with Vertical(id="view-host"):
+                        with Horizontal(id="view-header"):
+                            with Vertical(id="view-side-actions"):  # noqa: SIM117
+                                with Horizontal(id="analyze-actions-primary", classes="is-hidden"):
+                                    with Horizontal(id="analyze-run-zone"):
+                                        yield Button(
+                                            "Run selected analyses",
+                                            id="analyze-run-selected",
+                                            classes="raised-button toolbar-button",
+                                        )
+                                        yield Button(
+                                            "Cancel run",
+                                            id="analyze-cancel-run",
+                                            classes="raised-button toolbar-button",
+                                            disabled=True,
+                                        )
+                                    with Horizontal(id="analyze-selection-zone"):
+                                        yield Button(
+                                            "Clear output",
+                                            id="analyze-clear-output",
+                                            classes="raised-button toolbar-button",
+                                        )
+                            with Vertical(id="view-copy"):
+                                yield _CompatStatic("", id="view-description")
+                                yield _CompatStatic("", id="view-note")
+                        with Horizontal(id="analyze-split-body"):
+                            with Vertical(id="analyze-browser", classes="is-hidden"):  # noqa: SIM117
+                                with Vertical(id="analyze-browser-left"):
+                                    with Horizontal(id="analyze-list-actions", classes="is-hidden"):
+                                        yield Button(
+                                            "Select all",
+                                            id="analyze-select-all",
+                                            classes="raised-button",
+                                        )
+                                        yield Button(
+                                            "Clear selection",
+                                            id="analyze-clear-selection",
+                                            classes="raised-button",
+                                        )
+                                    with Vertical(id="analyze-list-host"):
+                                        pass
+                            with Vertical(id="output-pane"):
+                                yield _CompatStatic("Session output", id="output-title")
+                                yield _SessionOutputLog(id="output")
+                    with Horizontal(id="setup-browser", classes="is-hidden"):
+                        with Vertical(id="setup-targets-section"):
+                            with Horizontal(id="setup-targets-actions"):
+                                yield Button("Add", id="setup-target-browse", classes="raised-button")
+                                yield Button("Remove", id="setup-target-remove", classes="raised-button", disabled=True)
+                            with Vertical(id="setup-targets-col"):
+                                yield _CompatStatic("Analysis Targets", id="setup-targets-title")
+                                with Vertical(id="setup-target-inner"):
+                                    yield ListView(id="setup-target-listview")
+                        with Vertical(id="setup-settings-section"):  # noqa: SIM117
+                            with Vertical(id="setup-settings-col"):
+                                with Vertical(id="setup-group-program", classes="settings-group-box"):
+                                    yield _CompatStatic("Program Folder", classes="settings-card-title")
+                                    with Horizontal(classes="setup-row"):
+                                        yield Button(
+                                            "Change folder",
+                                            id="setup-edit-program-dir",
+                                            classes="raised-button setup-row-button",
+                                        )
+                                        yield _CompatStatic("", id="setup-label-program-dir", classes="setup-row-label")
+                                with Vertical(id="setup-group-abb", classes="settings-group-box"):
+                                    yield _CompatStatic("ABB Library", classes="settings-card-title")
+                                    with Horizontal(classes="setup-row"):
+                                        yield Button(
+                                            "Change folder",
+                                            id="setup-edit-abb-dir",
+                                            classes="raised-button setup-row-button",
+                                        )
+                                        yield _CompatStatic("", id="setup-label-abb-dir", classes="setup-row-label")
+                                with Vertical(id="setup-group-other", classes="settings-group-box"):
+                                    yield _CompatStatic("Other Libraries", classes="settings-card-title")
+                                    with Horizontal(classes="setup-row"):
+                                        yield Button(
+                                            "Add",
+                                            id="setup-edit-other-lib-dirs",
+                                            classes="raised-button setup-row-button",
+                                        )
+                                        yield Button(
+                                            "Remove",
+                                            id="setup-edit-other-lib-dirs-remove",
+                                            classes="raised-button setup-row-button",
+                                        )
+                                        yield _CompatStatic("", id="setup-label-other-dirs", classes="setup-row-label")
+                                with Vertical(id="setup-group-icf", classes="settings-group-box"):
+                                    yield _CompatStatic("ICF Folder", classes="settings-card-title")
+                                    with Horizontal(classes="setup-row"):
+                                        yield Button(
+                                            "Change folder",
+                                            id="setup-edit-icf-dir",
+                                            classes="raised-button setup-row-button",
+                                        )
+                                        yield _CompatStatic("", id="setup-label-icf-dir", classes="setup-row-label")
+                                with Vertical(id="setup-group-mode", classes="settings-group-box"):
+                                    yield _CompatStatic("Mode & Config", classes="settings-card-title")
+                                    with Horizontal(classes="setup-row"):
+                                        yield Button(
+                                            "Switch mode",
+                                            id="setup-toggle-mode",
+                                            classes="raised-button setup-row-button",
+                                        )
+                                        yield _CompatStatic("", id="setup-label-mode", classes="setup-row-label")
+                    with Horizontal(id="settings-browser", classes="is-hidden"):  # noqa: SIM117
+                        with Vertical(id="settings-settings-section"):
+                            with Vertical(id="settings-settings-col"):
+                                with Horizontal(id="settings-cards-row"):
+                                    with Vertical(id="settings-group-run-history", classes="settings-group-box"):
+                                        yield _CompatStatic("Run History", classes="settings-card-title")
+                                        with Vertical(classes="settings-row"):
+                                            yield Button(
+                                                "Run history",
+                                                id="settings-toggle-run-history",
                                                 classes="raised-button settings-row-button",
                                             )
-                                            yield _TEXTUAL_STATIC(
-                                                "", id="settings-label-review-output-dir", classes="setup-row-label"
+                                            yield _CompatStatic(
+                                                "", id="settings-label-run-history", classes="setup-row-label"
                                             )
-                        with _TEXTUAL_HORIZONTAL(id="results-browser", classes="is-hidden"):
-                            with _TEXTUAL_VERTICAL(id="results-runs-section"):
-                                with _TEXTUAL_HORIZONTAL(id="results-runs-actions"):
-                                    yield _TEXTUAL_BUTTON(
-                                        "Delete run",
-                                        id="results-delete-run",
-                                        classes="raised-button results-header-button",
-                                        disabled=True,
-                                    )
-                                with _TEXTUAL_VERTICAL(id="results-runs-col"):
-                                    yield _TEXTUAL_STATIC("Previous Runs", id="results-runs-title")
-                                    yield _TEXTUAL_LIST_VIEW(id="results-runs-list")
-                            with _TEXTUAL_VERTICAL(id="results-detail-section"):
-                                with _TEXTUAL_HORIZONTAL(id="results-tabs"):
-                                    yield _TEXTUAL_BUTTON(
-                                        "Group: Analyzer",
-                                        id="results-toggle-group",
-                                        classes="raised-button results-header-button",
-                                    )
-                                    yield _TEXTUAL_BUTTON(
-                                        "Expand all",
-                                        id="results-expand-all",
-                                        classes="raised-button results-header-button",
-                                    )
-                                    yield _TEXTUAL_BUTTON(
-                                        "Collapse all",
-                                        id="results-collapse-all",
-                                        classes="raised-button results-header-button",
-                                    )
-                                with _TEXTUAL_VERTICAL(id="results-tree-host"):
-                                    pass
-                        with _TEXTUAL_HORIZONTAL(id="output-browser", classes="is-hidden"):  # noqa: SIM117
-                            with _TEXTUAL_VERTICAL(id="output-section"):
-                                with _TEXTUAL_VERTICAL(id="output-group", classes="settings-group-box"):
-                                    yield _TEXTUAL_STATIC("Change Review", classes="settings-card-title")
-                                    yield _TEXTUAL_STATIC(
-                                        "Generate a Change Review for the configured project. The review "
-                                        "summarizes what changed across the analyzed targets and is written "
-                                        "as JSON and Markdown into the configured review output folder.",
-                                        id="output-description",
-                                    )
-                                    with _TEXTUAL_VERTICAL(classes="settings-row"):
-                                        yield _TEXTUAL_BUTTON(
-                                            "Generate Change Review",
-                                            id="output-generate-change-review",
+                                        with Vertical(classes="settings-row"):
+                                            yield Button(
+                                                "Run history limit",
+                                                id="settings-edit-run-history-limit",
+                                                classes="raised-button settings-row-button",
+                                            )
+                                            yield _CompatStatic(
+                                                "",
+                                                id="settings-label-run-history-limit",
+                                                classes="setup-row-label",
+                                            )
+                                    with Vertical(id="settings-group-output", classes="settings-group-box"):
+                                        yield _CompatStatic("Output & Logging", classes="settings-card-title")
+                                        with Vertical(classes="settings-row"):
+                                            yield Button(
+                                                "Debug logging",
+                                                id="settings-toggle-debug",
+                                                classes="raised-button settings-row-button",
+                                            )
+                                            yield _CompatStatic(
+                                                "", id="settings-label-debug", classes="setup-row-label"
+                                            )
+                                        with Vertical(classes="settings-row"):
+                                            yield Button(
+                                                "Session output retention",
+                                                id="settings-edit-output-retention",
+                                                classes="raised-button settings-row-button",
+                                            )
+                                            yield _CompatStatic(
+                                                "",
+                                                id="settings-label-output-retention",
+                                                classes="setup-row-label",
+                                            )
+                                with Vertical(id="settings-group-review", classes="settings-group-box"):
+                                    yield _CompatStatic("Change Review", classes="settings-card-title")
+                                    with Vertical(classes="settings-row"):
+                                        yield Button(
+                                            "Review output folder",
+                                            id="settings-edit-review-output-dir",
                                             classes="raised-button settings-row-button",
                                         )
-                with _TEXTUAL_VERTICAL(id="interaction-host"):
-                    pass
-            with _TEXTUAL_HORIZONTAL(id="status-bar"):
-                yield _TEXTUAL_STATIC("", id="status-project")
-                yield _TEXTUAL_STATIC("", id="status-summary", classes="summary-strip")
-            yield _TEXTUAL_FOOTER()
+                                        yield _CompatStatic(
+                                            "", id="settings-label-review-output-dir", classes="setup-row-label"
+                                        )
+                    with Horizontal(id="results-browser", classes="is-hidden"):
+                        with Vertical(id="results-runs-section"):
+                            with Horizontal(id="results-runs-actions"):
+                                yield Button(
+                                    "Delete run",
+                                    id="results-delete-run",
+                                    classes="raised-button results-header-button",
+                                    disabled=True,
+                                )
+                            with Vertical(id="results-runs-col"):
+                                yield _CompatStatic("Previous Runs", id="results-runs-title")
+                                yield ListView(id="results-runs-list")
+                        with Vertical(id="results-detail-section"):
+                            with Horizontal(id="results-tabs"):
+                                yield Button(
+                                    "Expand all",
+                                    id="results-expand-all",
+                                    classes="raised-button results-header-button",
+                                )
+                                yield Button(
+                                    "Collapse all",
+                                    id="results-collapse-all",
+                                    classes="raised-button results-header-button",
+                                )
+                            with Horizontal(id="results-module-browser"):
+                                with Vertical(id="results-tree-host"):
+                                    yield _CompatStatic("Modules", classes="results-pane-title")
+                                with Vertical(id="results-findings-host"):
+                                    yield _CompatStatic("Findings", classes="results-pane-title")
+                    with Horizontal(id="output-browser", classes="is-hidden"):  # noqa: SIM117
+                        with Vertical(id="output-section"):
+                            with Vertical(id="output-group", classes="settings-group-box"):
+                                yield _CompatStatic("Change Review", classes="settings-card-title")
+                                yield _CompatStatic(
+                                    "Generate a Change Review for the configured project. The review "
+                                    "summarizes what changed across the analyzed targets and is written "
+                                    "as JSON and Markdown into the configured review output folder.",
+                                    id="output-description",
+                                )
+                                with Vertical(classes="settings-row"):
+                                    yield Button(
+                                        "Generate Change Review",
+                                        id="output-generate-change-review",
+                                        classes="raised-button settings-row-button",
+                                    )
+            with Vertical(id="interaction-host"):
+                pass
+        with Horizontal(id="status-bar"):
+            yield _CompatStatic("", id="status-project")
+            yield _CompatStatic("", id="status-progress")
+            yield _CompatStatic("", id="status-summary", classes="summary-strip")
+        yield Footer()
 
-        def on_mount(self) -> None:
-            self._refresh_summary()
-            self._refresh_view()
-            self._refresh_shell_state()
-            self._clear_session_output()
-            self._write_output(
-                "Welcome to SattLint.\n\n"
-                "No configuration is open yet. Use Open Configuration or New Configuration from the File menu "
-                "to load or create a configuration, then configure its setup and run analyses."
-            )
-            self._analyze_help_shown = True
-            self._focus_startup_control()
+    def on_mount(self) -> None:
+        self._refresh_summary()
+        self._refresh_view()
+        self._refresh_shell_state()
+        self._clear_session_output()
+        self._write_output(
+            "Welcome to SattLint.\n\n"
+            "No configuration is open yet. Use Open Configuration or New Configuration in the top bar "
+            "to load or create a configuration, then configure its setup and run analyses."
+        )
+        self._analyze_help_shown = True
+        self._focus_startup_control()
 
-        def _view_state(self, view_name: str) -> _ShellViewState:
-            return self._VIEW_REGISTRY.get(view_name, self._VIEW_REGISTRY["analyze"])
+    def _view_state(self, view_name: str) -> _ShellViewState:
+        return self._VIEW_REGISTRY.get(view_name, self._VIEW_REGISTRY["analyze"])
 
-    SattLintTextualAppImpl.__name__ = "SattLintTextualApp"
-    SattLintTextualAppImpl.__qualname__ = "SattLintTextualApp"
-    SattLintTextualApp = SattLintTextualAppImpl
-else:  # pragma: no cover - optional dependency path
-    SattLintTextualApp: Any = None
+
+SattLintTextualAppImpl.__name__ = "SattLintTextualApp"
+SattLintTextualAppImpl.__qualname__ = "SattLintTextualApp"
+SattLintTextualApp = SattLintTextualAppImpl
 
 
 def run_textual_shell(
     cfg: ConfigDict,
     *,
-    summarize_targets_fn: Any,
-    get_help_text_fn: Any | None = None,
-    save_config_fn: Any,
-    config_path: Any,
+    summarize_targets_fn: Callable[[ConfigDict], str],
+    get_help_text_fn: Callable[[ConfigDict], str] | None = None,
+    save_config_fn: Callable[[Path, ConfigDict], None],
+    config_path: Path | None,
     quit_app_error: type[BaseException],
-    analysis_handler_fns: dict[str, Callable[..., Any]] | None = None,
-    get_enabled_analyzers_fn: Any | None = None,
-    has_analyzed_targets_fn: Any | None = None,
-    ensure_ast_cache_fn: Any | None = None,
-    set_textual_menu_interaction_fn: Any | None = None,
-    clear_textual_menu_interaction_fn: Any | None = None,
+    analysis_handlers: dict[str, Callable[..., object]] | None = None,
+    get_enabled_analyzers_fn: Callable[[], Sequence[AnalyzerSpec]] | None = None,
+    has_analyzed_targets_fn: Callable[[ConfigDict], bool] | None = None,
+    ensure_ast_cache_fn: Callable[..., bool] | None = None,
+    set_textual_menu_interaction_fn: Callable[[MenuInteraction | None], None] | None = None,
+    clear_textual_menu_interaction_fn: Callable[[], None] | None = None,
 ) -> None:
-    if _TEXTUAL_APP is None:
-        raise RuntimeError("Textual UI requested, but textual is not installed")
-
     textual_app = SattLintTextualApp(
         cfg=cfg,
         summarize_targets_fn=summarize_targets_fn,
-        analysis_handlers=analysis_handler_fns,
+        analysis_handlers=analysis_handlers,
         get_enabled_analyzers_fn=get_enabled_analyzers_fn,
         ensure_ast_cache_fn=ensure_ast_cache_fn,
         get_help_text_fn=get_help_text_fn,

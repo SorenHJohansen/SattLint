@@ -8,11 +8,18 @@
    - Unary minus on a variable (-A)
    - Unary minus on the right operand (A * -B)
    - Division and combined expressions
+   The final condition only holds when multiplication binds tighter than
+   addition: A + B * C is 2 + 12 = 14, while a left-to-right flattening would
+   give (2 + 3) * 4 = 20. The analyzer therefore has to report the guard as
+   always true; a flattening parser would report it always false instead.
    Expected: strict syntax-check passes. *)
 
 BasePicture Invocation
    ( 0.0 , 0.0 , 0.0 , 1.0 , 1.0
     ) : MODULEDEFINITION DateCode_ 1
+
+MODULEPARAMETERS
+   Gain: real  := 1.0;
 
 LOCALVARIABLES
    A: real  := 2.0;
@@ -35,5 +42,8 @@ ModuleCode
       R4 = A * -B;
       R5 = A / B + C * -A;
       R6 = A + B * -C + A / (B + C);
+      IF A + B * C == 14.0 THEN
+         R6 = R6 + Gain;
+      ENDIF;
 
 ENDDEF (*BasePicture*);

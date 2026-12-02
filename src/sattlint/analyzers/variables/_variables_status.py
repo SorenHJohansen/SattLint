@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol
 
 from sattlint.parser_api import Variable, VarRef
 
 from ...core.call_signatures import CallParameter, resolve_call_signature
 from ...models.usage import VariableUsage
 from ...resolution.scope import ScopeContext
+from ...utils.casefolding import identifier_key
+from ._variables_mapping_refs import ordered_alias_links
 
 if TYPE_CHECKING:
     from . import VariablesAnalyzer
@@ -19,7 +22,7 @@ _IGNORABLE_OUTPUT_PARAMETERS: dict[str, frozenset[str]] = {
     # SearchRecComponent returns the boolean success signal directly.
     # The FoundRec out slot is required by the builtin signature, but callers
     # commonly use it as a scratch sink when they only care whether a match exists.
-    "searchreccomponent": frozenset({"foundrec"}),
+    identifier_key("searchreccomponent"): frozenset({identifier_key("foundrec")}),
 }
 
 
@@ -70,7 +73,7 @@ def _bind_ignorable_output(
 def _record_procedure_status_bindings(
     self: VariablesAnalyzer,
     fn_name: str,
-    args: list[Any],
+    args: Sequence[object],
     context: ScopeContext,
 ) -> None:
     signature = resolve_call_signature(fn_name)
@@ -96,23 +99,23 @@ def _record_procedure_status_bindings(
 def _record_ignorable_output_bindings(
     self: VariablesAnalyzer,
     fn_name: str,
-    args: list[Any],
+    args: Sequence[object],
     context: ScopeContext,
 ) -> None:
     signature = resolve_call_signature(fn_name)
     if signature is None:
         return
 
-    ignorable_parameters = _IGNORABLE_OUTPUT_PARAMETERS.get(fn_name.casefold())
+    ignorable_parameters = _IGNORABLE_OUTPUT_PARAMETERS.get(identifier_key(fn_name))
     if not ignorable_parameters:
         return
 
     for index, parameter in enumerate(signature.parameters):
         if index >= len(args):
             continue
-        if parameter.direction not in {"out", "inout"}:
+        if not parameter.is_output:
             continue
-        if parameter.name.casefold() not in ignorable_parameters:
+        if identifier_key(parameter.name) not in ignorable_parameters:
             continue
 
         argument = args[index]
@@ -124,7 +127,7 @@ def _record_ignorable_output_bindings(
 
 
 def _propagate_procedure_status_bindings(self: VariablesAnalyzer) -> None:
-    for source_var, target_var, mapping_name in self.alias_links:
+    for source_var, target_var, mapping_name in ordered_alias_links(self.alias_links):
         propagated: list[_ProcedureStatusBinding] = []
         for binding in self.procedure_status_bindings.get(id(target_var), []):
             field_path = binding.field_path
@@ -150,6 +153,10 @@ def _propagate_procedure_status_bindings(self: VariablesAnalyzer) -> None:
                 source_bindings.append(binding)
 
 
+def _binding_source_label(binding: _ProcedureStatusBinding) -> str:
+    return f"{binding.call_name!r} parameter {binding.parameter_name!r}"
+
+
 def _procedure_status_issue(
     self: VariablesAnalyzer,
     variable: Variable,
@@ -161,18 +168,21 @@ def _procedure_status_issue(
     if usage.non_ui_read:
         return None
 
-    binding = bindings[0]
     channel_label = (
-        "procedure status output" if binding.channel_kind == "status" else "procedure async-operation handle"
+        "procedure status output"
+        if any(binding.channel_kind == "status" for binding in bindings)
+        else "procedure async-operation handle"
     )
+    sources = ", ".join(_binding_source_label(binding) for binding in bindings)
+    field_path = next((binding.field_path for binding in bindings if binding.field_path), None)
     if usage.ui_read:
         return (
-            f"{channel_label} from {binding.call_name!r} parameter {binding.parameter_name!r} is only surfaced through UI wiring and is not checked in control logic.",
-            binding.field_path,
+            f"{channel_label} from {sources} is only surfaced through UI wiring and is not checked in control logic.",
+            field_path,
         )
     return (
-        f"{channel_label} from {binding.call_name!r} parameter {binding.parameter_name!r} is ignored after the procedure writes it.",
-        binding.field_path,
+        f"{channel_label} from {sources} is ignored after the procedure writes it.",
+        field_path,
     )
 
 
@@ -184,9 +194,20 @@ def _has_ignorable_output_binding(self: VariablesAnalyzer, variable: Variable) -
     return id(variable) in self.ignorable_output_variable_ids
 
 
-class VariablesStatusMixin:
+def _has_out_of_origin_consumer(self: VariablesAnalyzer, variable: Variable) -> bool:
+    """Whether a child outside the analyzed origin consumes this variable's value.
+
+    A mapping actual is proof of use even when the child's parameters never appear
+    in its body: the contract is real but its definition is not the analyzed origin,
+    so the analyzer cannot see the read.
+    """
+    variable_ids = getattr(self, "out_of_origin_consumer_variable_ids", None)
+    return variable_ids is not None and id(variable) in variable_ids
+
+
+class VariablesStatusMixin(Protocol):
     def _bind_procedure_status(
-        self: Any,
+        self: VariablesAnalyzer,
         full_ref: str,
         *,
         call_name: str,
@@ -196,7 +217,7 @@ class VariablesStatusMixin:
         _bind_procedure_status(self, full_ref, call_name=call_name, parameter=parameter, context=context)
 
     def _bind_ignorable_output(
-        self: Any,
+        self: VariablesAnalyzer,
         full_ref: str,
         *,
         context: ScopeContext,
@@ -204,42 +225,46 @@ class VariablesStatusMixin:
         _bind_ignorable_output(self, full_ref, context=context)
 
     def _record_procedure_status_bindings(
-        self: Any,
+        self: VariablesAnalyzer,
         fn_name: str,
-        args: list[Any],
+        args: Sequence[object],
         context: ScopeContext,
     ) -> None:
         _record_procedure_status_bindings(self, fn_name, args, context)
 
     def _record_ignorable_output_bindings(
-        self: Any,
+        self: VariablesAnalyzer,
         fn_name: str,
-        args: list[Any],
+        args: Sequence[object],
         context: ScopeContext,
     ) -> None:
         _record_ignorable_output_bindings(self, fn_name, args, context)
 
-    def _propagate_procedure_status_bindings(self: Any) -> None:
+    def _propagate_procedure_status_bindings(self: VariablesAnalyzer) -> None:
         _propagate_procedure_status_bindings(self)
 
     def _procedure_status_issue(
-        self: Any,
+        self: VariablesAnalyzer,
         variable: Variable,
         usage: VariableUsage,
     ) -> tuple[str, str | None] | None:
         return _procedure_status_issue(self, variable, usage)
 
-    def _has_procedure_status_binding(self: Any, variable: Variable) -> bool:
+    def _has_procedure_status_binding(self: VariablesAnalyzer, variable: Variable) -> bool:
         return _has_procedure_status_binding(self, variable)
 
-    def _has_ignorable_output_binding(self: Any, variable: Variable) -> bool:
+    def _has_ignorable_output_binding(self: VariablesAnalyzer, variable: Variable) -> bool:
         return _has_ignorable_output_binding(self, variable)
+
+    def _has_out_of_origin_consumer(self: VariablesAnalyzer, variable: Variable) -> bool:
+        return _has_out_of_origin_consumer(self, variable)
 
 
 ProcedureStatusBinding = _ProcedureStatusBinding
 bind_ignorable_output = _bind_ignorable_output
 bind_procedure_status = _bind_procedure_status
 has_ignorable_output_binding = _has_ignorable_output_binding
+has_out_of_origin_consumer = _has_out_of_origin_consumer
 has_procedure_status_binding = _has_procedure_status_binding
 procedure_status_issue = _procedure_status_issue
 propagate_procedure_status_bindings = _propagate_procedure_status_bindings
@@ -252,6 +277,7 @@ __all__ = [
     "bind_ignorable_output",
     "bind_procedure_status",
     "has_ignorable_output_binding",
+    "has_out_of_origin_consumer",
     "has_procedure_status_binding",
     "procedure_status_issue",
     "propagate_procedure_status_bindings",

@@ -1,22 +1,504 @@
-# pyright: reportUnknownVariableType=false, reportUnknownMemberType=false, reportUnknownParameterType=false, reportMissingParameterType=false, reportUnknownArgumentType=false, reportUnknownLambdaType=false, reportPrivateUsage=false, reportAttributeAccessIssue=false
+# pyright: reportPrivateUsage=false, reportUnknownLambdaType=false, reportUnknownArgumentType=false
+import asyncio
+import os
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import cast
+
+import pytest
+from rich.style import Style
+from rich.text import Text
+from textual.css.query import NoMatches
+from textual.widgets import ListView, Tree
+from textual.widgets._tree import TreeNode
 
 from sattlint.application.findings import AnalysisFinding
-from sattlint.runs import RunAnalyzerRecord, RunRecord, RunTargetRecord
-from sattlint.ui import _app_textual_results as app_textual_results_module
-from sattlint.ui import _app_textual_settings as app_textual_settings_module
+from sattlint.runs import (
+    RunAnalyzerRecord,
+    RunModuleRecord,
+    RunRecord,
+    RunSummary,
+    RunTargetRecord,
+)
+from sattlint.runs.finding_keys import finding_acknowledgement_key
+from sattlint.ui import _app_textual_results as results_module
+from sattlint.ui import _app_textual_settings as settings_module
+from sattlint.ui import _app_textual_setup_targets as app_textual_setup_targets_module
+from sattlint.utils.casefolding import identifier_key
+from tests.helpers.app_textual_support import (
+    isolate_app_config_path,
+    isolate_textual_projects,
+    make_textual_app,
+)
+
+# Re-export the autouse fixtures so pytest registers them for this module.
+__all__ = [
+    "isolate_app_config_path",
+    "isolate_textual_projects",
+]
+
+
+def _label_text[NodeData](node: TreeNode[NodeData]) -> Text:
+    """The node label as Rich text, which is how the Results view sets it."""
+    label = node.label
+    assert isinstance(label, Text)
+    return label
+
+
+def _selection[NodeData](node: TreeNode[NodeData]) -> results_module._ModuleSelection:
+    """The module selection a Results tree node carries."""
+    data = node.data
+    assert isinstance(data, results_module._ModuleSelection)
+    return data
+
+
+def _results_host(app_instance: SimpleNamespace) -> results_module._ResultsHost:
+    """The duck-typed Results double, as the host protocol the helpers take."""
+    return cast(results_module._ResultsHost, app_instance)
+
+
+def _record() -> RunRecord:
+    return RunRecord(
+        run_id="r1",
+        started_at="s",
+        finished_at="f",
+        project_tag="Root",
+        targets=(
+            RunTargetRecord(
+                target_name="Root",
+                module=RunModuleRecord(
+                    name="Lib:Root",
+                    kind="SingleModule",
+                    children=(
+                        RunModuleRecord(
+                            name="InlineLager",
+                            moduletype_name="InlineLager",
+                            children=(
+                                RunModuleRecord(
+                                    name="L1",
+                                    kind="FrameModule",
+                                    children=(RunModuleRecord(name="L2", kind="FrameModule"),),
+                                ),
+                            ),
+                        ),
+                        RunModuleRecord(name="Empty", kind="SingleModule"),
+                    ),
+                ),
+                analyzers=(
+                    RunAnalyzerRecord(
+                        key="variables",
+                        name="Variable issues",
+                        status="completed",
+                        findings=(
+                            AnalysisFinding(kind="unused", message="m", module_path=("Root", "InlineLager", "L1")),
+                        ),
+                    ),
+                    RunAnalyzerRecord(key="sfc", name="SFC checks", status="completed"),
+                ),
+            ),
+        ),
+    )
+
+
+def test_module_navigation_includes_project_level_analyzers() -> None:
+    record = replace(
+        _record(),
+        targets=(),
+        project_analyzers=(
+            RunAnalyzerRecord(
+                key="icf",
+                name="ICF configuration",
+                status="completed",
+                findings=(AnalysisFinding(kind="icf.unresolved_path", message="m", module_path=("Prog",)),),
+            ),
+        ),
+    )
+    tree = results_module._new_results_tree()
+
+    selection = results_module._populate_module_navigation(tree, record).first_selection
+
+    assert selection is not None
+    assert selection.target.target_name == "Project"
+    assert _label_text(tree.root.children[0]).plain == "Project"
+
+
+def test_module_navigation_merges_single_child_chains_but_keeps_findings_selectable() -> None:
+    record = _record()
+    tree = results_module._new_results_tree()
+    selection = results_module._populate_module_navigation(tree, record).first_selection
+
+    assert selection is not None
+    root = tree.root.children[0]
+    assert _label_text(root).plain == "Root"
+    assert len(root.children) == 1
+    intermediate = root.children[0]
+    assert _label_text(intermediate).plain == "InlineLager.L1"
+    assert _selection(intermediate).path == ("Root", "InlineLager", "L1")
+    assert list(intermediate.children) == []
+
+    assert (
+        "Variable issues"
+        in results_module._module_findings_report(_selection(intermediate), show_empty_analyzers=False).plain
+    )
+    empty_record = replace(record, targets=(replace(record.targets[0], analyzers=()),))
+    assert results_module._populate_module_navigation(tree, empty_record).first_selection is None
+    assert list(tree.root.children) == []
+
+
+def test_module_findings_keep_sites_duplicates_and_details() -> None:
+    first = AnalysisFinding(
+        kind="unused",
+        message="[Root.InlineLager.L1] never read",
+        module_path=("Root", "InlineLager", "L1"),
+        rule_id="VAR-1",
+        data={"site": "EQ:Control", "context": "Spare"},
+        explanation="Unused declaration.",
+        suggestion="Delete it.",
+    )
+    record = _record()
+    analyzer = replace(record.targets[0].analyzers[0], findings=(first, first))
+    record = replace(record, targets=(replace(record.targets[0], analyzers=(analyzer,)),))
+    tree = results_module._new_results_tree()
+    results_module._populate_module_navigation(tree, record)
+    selected_module = tree.root.children[0].children[0]
+    report = results_module._module_findings_report(_selection(selected_module), show_empty_analyzers=False)
+    assert report.spans
+    assert any(span.style == "bold #001ba3" for span in report.spans)
+    assert any(span.style == "bold #674600" for span in report.spans)
+    report = report.plain
+    assert "Variable issues\nUnused variable (2)" in report
+    assert "Spare \u00d72" in report
+    assert "VAR-1" not in report
+    assert "(variables)" not in report
+    assert "Equation Control" in report
+    assert "never read" not in report
+    expanded = results_module._module_findings_report(
+        _selection(selected_module), show_empty_analyzers=False, expanded_details=frozenset({0})
+    ).plain
+    assert "never read" in expanded
+    assert "Why it matters:" not in report
+    assert "Suggested fix:" not in report
+    assert first.explanation is not None
+    assert first.suggestion is not None
+    assert first.explanation not in report
+    assert first.suggestion not in report
+
+
+def test_module_findings_report_omits_the_source_location() -> None:
+    finding = AnalysisFinding(
+        kind="unused",
+        message="declaration",
+        module_path=("Root",),
+        file="programs/Demo.s",
+        line=12,
+        column=4,
+        data={"context": "Param", "site": "EQ:Control"},
+    )
+    target = RunTargetRecord(
+        target_name="Root",
+        analyzers=(
+            RunAnalyzerRecord(key="variables", name="Variable issues", status="completed", findings=(finding,)),
+        ),
+    )
+    selection = results_module._ModuleSelection(target, ("Root",), {})
+
+    report = results_module._module_findings_report(selection, show_empty_analyzers=False).plain
+
+    assert "  Param\n  Equation Control" in report
+    assert "programs/Demo.s:12:4" not in report
+
+    expanded = results_module._module_findings_report(
+        selection, show_empty_analyzers=False, expanded_details=frozenset({0})
+    ).plain
+    assert "Location:" not in expanded
+    assert "programs/Demo.s:12:4" not in expanded
+
+
+def test_module_labels_strip_analyzer_kind_suffixes() -> None:
+    target = RunTargetRecord(
+        target_name="Lib",
+        analyzers=(
+            RunAnalyzerRecord(
+                key="variables",
+                name="Variable issues",
+                status="completed",
+                findings=(
+                    AnalysisFinding(
+                        kind="unused",
+                        message="m",
+                        module_path=("BasePicture<BP>", "L1<FM>", "Step<SM>"),
+                    ),
+                ),
+            ),
+        ),
+    )
+    record = RunRecord(run_id="r1", started_at="s", finished_at="f", project_tag="", targets=(target,))
+    tree = results_module._new_results_tree()
+
+    results_module._populate_module_navigation(tree, record)
+
+    root = tree.root.children[0]
+    assert _label_text(root).plain == "Lib"
+    assert [_label_text(child).plain for child in root.children] == ["L1.Step"]
+
+
+def test_results_report_shows_error_severity_only() -> None:
+    findings = (
+        AnalysisFinding(kind="dataflow.dead_overwrite", message="error one", module_path=("Root",)),
+        AnalysisFinding(kind="unused", message="warning one", module_path=("Root",)),
+    )
+    target = RunTargetRecord(
+        target_name="Root",
+        analyzers=(RunAnalyzerRecord(key="variables", name="Variable issues", status="completed", findings=findings),),
+    )
+    selection = results_module._ModuleSelection(target, ("Root",), {})
+
+    report = results_module._module_findings_report(selection, show_empty_analyzers=False).plain
+
+    assert "[error]" in report
+    assert "[warning]" not in report
+    assert "[info]" not in report
+
+
+def test_module_navigation_prunes_empty_subtrees_before_merging_paths() -> None:
+    root_module = RunModuleRecord(
+        name="Root",
+        children=(
+            RunModuleRecord(
+                name="Parent",
+                children=(
+                    RunModuleRecord(name="EmptyBranch", children=(RunModuleRecord(name="EmptyLeaf"),)),
+                    RunModuleRecord(name="Active", children=(RunModuleRecord(name="Leaf"),)),
+                ),
+            ),
+        ),
+    )
+    finding = AnalysisFinding(kind="unused", message="unused field", module_path=("root", "parent", "active", "leaf"))
+    target = RunTargetRecord(
+        target_name="Root",
+        module=root_module,
+        analyzers=(
+            RunAnalyzerRecord(key="variables", name="Variable issues", status="completed", findings=(finding,)),
+        ),
+    )
+    tree = results_module._new_results_tree()
+    results_module._populate_module_navigation(
+        tree, RunRecord(run_id="r1", started_at="s", finished_at="f", project_tag="Root", targets=(target,))
+    )
+
+    branches = list(tree.root.children[0].children)
+    assert len(branches) == 1
+    assert _label_text(branches[0]).plain == "Parent.Active.Leaf"
+    assert list(branches[0].children) == []
+    assert (
+        "unused field"
+        in results_module._module_findings_report(_selection(branches[0]), show_empty_analyzers=False).plain
+    )
+
+
+def test_datatype_field_findings_show_each_field_and_omit_completed_status() -> None:
+    findings = tuple(
+        AnalysisFinding(
+            kind="unused_datatype_field",
+            message=f"[BasePicture.DataType:MixStepTextType] datatype 'MixStepTextType'.{field}",
+            module_path=("BasePicture", "DataType:MixStepTextType"),
+            data={"context": "datatype field"},
+        )
+        for field in ("DeliveryFail", "NotEmpty", "PrepareMix")
+    )
+    target = RunTargetRecord(
+        target_name="AlphaLib",
+        analyzers=(RunAnalyzerRecord(key="variables", name="Variable issues", status="completed", findings=findings),),
+    )
+    tree = results_module._new_results_tree()
+    results_module._populate_module_navigation(
+        tree, RunRecord(run_id="r1", started_at="s", finished_at="f", project_tag="", targets=(target,))
+    )
+    report = results_module._module_findings_report(
+        _selection(tree.root.children[0].children[0]), show_empty_analyzers=False
+    )
+    report = report.plain
+    assert report.startswith("Variable issues\nUnused datatype field (3)")
+    assert "  DeliveryFail" in report
+    assert "  NotEmpty" in report
+    assert "  PrepareMix" in report
+    assert "datatype 'MixStepTextType'" not in report
+
+
+def test_read_only_field_label_preserves_field_name() -> None:
+    finding = AnalysisFinding(
+        kind="field_read_only",
+        message="[Root] localvariable 'InletInit'.Plant.Boolean1 (TransferInfoType)",
+        data={"context": "InletInit", "variable_name": "InletInit", "field_path": "Plant.Boolean1"},
+    )
+    assert results_module._context_label(finding) == "InletInit.Plant.Boolean1"
+    legacy = replace(finding, data={"context": "InletInit"})
+    assert "Plant.Boolean1" in results_module._context_label(legacy)
+
+
+def test_module_navigation_shows_only_invoked_type_and_keeps_its_findings() -> None:
+    root = RunModuleRecord(
+        name="Lib:BasePicture",
+        kind="SingleModule",
+        children=(
+            RunModuleRecord(
+                name="StartMaster",
+                kind="FrameModule",
+                children=(
+                    RunModuleRecord(name="ChangeLog", kind="SingleModule"),
+                    RunModuleRecord(
+                        name="InlineLager",
+                        moduletype_name="InlineLager",
+                        children=(
+                            RunModuleRecord(
+                                name="L1",
+                                kind="FrameModule",
+                                children=(RunModuleRecord(name="L2", kind="FrameModule"),),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    direct = AnalysisFinding(kind="unused", message="a", module_path=("BasePicture", "InlineLager", "L1", "L2"))
+    invoked = AnalysisFinding(
+        kind="unused", message="b", module_path=("BasePicture", "StartMaster", "InlineLager", "L1", "L2")
+    )
+    target = RunTargetRecord(
+        target_name="Lib",
+        module=root,
+        analyzers=(
+            RunAnalyzerRecord(key="variables", name="Variable issues", status="completed", findings=(direct, invoked)),
+        ),
+    )
+    record = RunRecord(run_id="r1", started_at="s", finished_at="f", project_tag="", targets=(target,))
+    tree = results_module._new_results_tree()
+    results_module._populate_module_navigation(tree, record)
+
+    start_master = tree.root.children[0].children[0]
+    assert _label_text(start_master).plain == "StartMaster.InlineLager.L1.L2"
+    assert len(tree.root.children[0].children) == 1
+    inline = start_master
+    report = results_module._module_findings_report(_selection(inline), show_empty_analyzers=False)
+    assert "  a" in report.plain.splitlines()
+    assert "  b" in report.plain.splitlines()
+
+    legacy = replace(record, targets=(replace(target, module=None),))
+    results_module._populate_module_navigation(tree, legacy)
+    assert [_label_text(child).plain for child in tree.root.children[0].children] == ["StartMaster.InlineLager.L1.L2"]
+    assert _selection(tree.root.children[0].children[0]).path == _selection(inline).path
+
+
+def test_legacy_run_builds_navigation_from_finding_paths() -> None:
+    record = replace(
+        _record(),
+        targets=(
+            RunTargetRecord(
+                target_name="Root",
+                analyzers=(
+                    RunAnalyzerRecord(
+                        key="variables",
+                        name="Variable issues",
+                        status="completed",
+                        findings=(AnalysisFinding(kind="unused", message="m", module_path=("Root", "A", "B")),),
+                    ),
+                ),
+            ),
+        ),
+    )
+    tree = results_module._new_results_tree()
+    results_module._populate_module_navigation(tree, record)
+    root = tree.root.children[0]
+    assert _label_text(root).plain == "Root"
+    assert _selection(root.children[0]).path == ("Root", "A", "B")
+
+    assert "Variable issues" in results_module._module_findings_report(
+        _selection(root.children[0]), show_empty_analyzers=False
+    )
+
+
+def test_show_empty_analyzers_only_at_target_root() -> None:
+    record = _record()
+    tree = results_module._new_results_tree()
+    selection = results_module._populate_module_navigation(tree, record).first_selection
+    assert selection is not None
+    assert results_module._module_findings_report(selection, show_empty_analyzers=True).plain == (
+        "SFC checks\n  No findings"
+    )
+    empty_selection = results_module._ModuleSelection(record.targets[0], ("Root", "Empty"), {})
+    assert (
+        results_module._module_findings_report(empty_selection, show_empty_analyzers=True).plain
+        == "No findings for this module"
+    )
+
+
+def test_findings_rich_formatting_preserves_literal_brackets() -> None:
+    finding = AnalysisFinding(
+        kind="unused",
+        message="[Root] expression is unused",
+        module_path=("Root",),
+        data={"context": "Values[Index] [bold]literal[/bold]"},
+    )
+    target = RunTargetRecord(
+        target_name="Root",
+        analyzers=(
+            RunAnalyzerRecord(key="variables", name="Variable issues", status="completed", findings=(finding,)),
+        ),
+    )
+    selection = results_module._ModuleSelection(target, ("Root",), {})
+
+    report = results_module._module_findings_report(selection, show_empty_analyzers=False)
+
+    assert "Values[Index] [bold]literal[/bold]" in report.plain
+
+
+def test_finding_locations_use_readable_names_without_losing_branches() -> None:
+    assert (
+        results_module._readable_site("SQ:PhaseSequence > STEP:Stop:ENTER") == "PhaseSequence \u203a Stop \u203a Enter"
+    )
+    assert (
+        results_module._readable_site("SQ:Run > ALT:BRANCH:0 > TRANS:Ready")
+        == "Run \u203a Alternative 1 \u203a Transition Ready"
+    )
+    assert results_module._readable_site("PAR:BRANCH:1") == "Parallel branch 2"
+    assert results_module._readable_site("Custom site") == "Custom site"
+
+
+def test_finding_details_preserve_previous_writes_and_mapping_endpoints() -> None:
+    finding = AnalysisFinding(
+        kind="unused",
+        message="Spare is unused",
+        data={
+            "context": "Spare",
+            "previous_sites": ["SQ:Run > STEP:Start:ENTER"],
+            "target_display_name": "Target.Field",
+            "source_display_name": "Source.Field",
+        },
+    )
+    assert results_module._finding_details(finding) == [
+        "Previous write: Run \u203a Start \u203a Enter",
+        "Target: Target.Field",
+        "Source: Source.Field",
+    ]
+
+
+def test_generic_finding_context_does_not_repeat_category() -> None:
+    finding = AnalysisFinding(
+        kind="min_max_mapping_mismatch",
+        message="[Root] maximum mapped to minimum",
+        data={"context": "Min/Max mapping mismatch"},
+    )
+
+    assert results_module._finding_label(finding) == "maximum mapped to minimum"
+    assert results_module._finding_details(finding) == []
 
 
 def _settings_app(cfg: object) -> SimpleNamespace:
     seen_messages: list[str] = []
-
-    app_instance = SimpleNamespace(
-        _cfg=cfg,
-        _dirty=False,
-        _active_request=None,
-        _active_view="settings",
-    )
+    app_instance = SimpleNamespace(_cfg=cfg, _dirty=False, _active_request=None, _active_view="settings")
     app_instance._write_output = lambda text: seen_messages.append(str(text))
     app_instance._report_error = lambda title, message: seen_messages.append(str(message))
     app_instance._mark_settings_changed = lambda message: seen_messages.append(str(message))
@@ -29,11 +511,18 @@ def _settings_app(cfg: object) -> SimpleNamespace:
     return app_instance
 
 
+def _settings_host(app_instance: SimpleNamespace) -> settings_module._SettingsHost:
+    """The duck-typed settings double, as the host protocol the helpers take."""
+    return cast(settings_module._SettingsHost, app_instance)
+
+
 def test_toggle_app_section_flag_updates_nested_config() -> None:
     cfg = {"run_history": {"enabled": True, "limit": 50}}
     app_instance = _settings_app(cfg)
 
-    app_textual_settings_module._toggle_app_section_flag(app_instance, "run_history", "enabled", label="run history")
+    settings_module._toggle_app_section_flag(
+        _settings_host(app_instance), "run_history", "enabled", label="run history"
+    )
 
     assert cfg["run_history"]["enabled"] is False
 
@@ -42,7 +531,7 @@ def test_toggle_app_debug_updates_config() -> None:
     cfg = {"debug": False}
     app_instance = _settings_app(cfg)
 
-    app_textual_settings_module._toggle_app_debug(app_instance)
+    settings_module._toggle_app_debug(_settings_host(app_instance))
 
     assert cfg["debug"] is True
 
@@ -51,13 +540,13 @@ def test_prompt_app_int_applies_valid_response() -> None:
     cfg = {"output": {"retention_lines": 4000}}
     app_instance = _settings_app(cfg)
 
-    def _fake_present(request: object, on_response_fn: Any = None) -> None:
+    def _fake_present(request: object, on_response_fn: Callable[[object], object] | None = None) -> None:
         assert on_response_fn is not None
         on_response_fn("8000")
 
     app_instance.present_request = _fake_present
 
-    app_textual_settings_module._prompt_app_int(app_instance, "output", "retention_lines", label="retention")
+    settings_module._prompt_app_int(_settings_host(app_instance), "output", "retention_lines", label="retention")
 
     assert cfg["output"]["retention_lines"] == 8000
 
@@ -66,577 +555,933 @@ def test_prompt_app_int_rejects_invalid_response() -> None:
     cfg = {"output": {"retention_lines": 4000}}
     app_instance = _settings_app(cfg)
 
-    def _fake_present(request: object, on_response_fn: Any = None) -> None:
+    def _fake_present(request: object, on_response_fn: Callable[[object], object] | None = None) -> None:
         assert on_response_fn is not None
         on_response_fn("nope")
 
     app_instance.present_request = _fake_present
 
-    app_textual_settings_module._prompt_app_int(app_instance, "output", "retention_lines", label="retention")
+    settings_module._prompt_app_int(_settings_host(app_instance), "output", "retention_lines", label="retention")
 
     assert cfg["output"]["retention_lines"] == 4000
     assert any("positive integer" in message for message in app_instance._seen_messages)
 
 
-def test_results_tree_builds_run_hierarchy() -> None:
-    record = RunRecord(
-        run_id="r1",
+def _tree_render_app(messages: list[str]) -> SimpleNamespace:
+    findings_report = SimpleNamespace(
+        update=lambda *_args, **_kwargs: None,
+        set_selection=lambda *_args, **_kwargs: None,
+    )
+    app_instance = SimpleNamespace(
+        _selected_run_record=None,
+        _results_tree_widget=SimpleNamespace(),
+        _results_tree_render_key=None,
+        _results_tree_run_id=None,
+        _results_pending_run_id=None,
+        _results_findings_widget=findings_report,
+        _results_show_empty_analyzers_flag=False,
+        _selected_results_module=None,
+    )
+    app_instance._write_output = lambda text: messages.append(str(text))
+    app_instance._report_error = lambda title, message: messages.append(str(message))
+    app_instance._refresh_shell_state = lambda: None
+    app_instance._results_show_empty_analyzers = lambda: False
+    return app_instance
+
+
+def _run_record(run_id: str) -> RunRecord:
+    return RunRecord(
+        run_id=run_id,
         started_at="2026-09-06T10:00:00Z",
         finished_at="2026-09-06T10:05:00Z",
         project_tag="RootProgram",
-        targets=(
-            RunTargetRecord(
-                target_name="RootProgram",
-                is_library=False,
-                analyzers=(
-                    RunAnalyzerRecord(
-                        key="variables",
-                        name="Variable issues",
-                        status="completed",
-                        findings=(
-                            AnalysisFinding(
-                                kind="unused",
-                                message="declared but never read",
-                                module_path=("RootProgram", "StartMaster"),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-        ),
     )
 
-    tree = app_textual_results_module._build_run_tree(record)
 
-    assert tree is not None
-    root_children = list(tree.root.children)
-    assert len(root_children) == 1
-    target_node = root_children[0]
-    assert target_node.data is record.targets[0]
-    analyzer_node = next(iter(target_node.children))
-    assert analyzer_node.data is record.targets[0].analyzers[0]
-    kind_node = next(iter(analyzer_node.children))
-    assert kind_node.data is None
-    module_node = next(iter(kind_node.children))
-    assert module_node.data == "RootProgram.StartMaster"
-    assert module_node.label.plain == "RootProgram.StartMaster"
-    finding_node = next(iter(module_node.children))
-    assert finding_node.data == record.targets[0].analyzers[0].findings[0]
+def test_results_tree_announces_shown_results_only_when_the_run_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    messages: list[str] = []
+    populated: list[str] = []
+    app_instance = _tree_render_app(messages)
+
+    def record_populated(_tree: object, record: RunRecord, **_kwargs: object) -> results_module._ModuleNavigation:
+        populated.append(record.run_id)
+        return results_module._ModuleNavigation()
+
+    monkeypatch.setattr(results_module, "_populate_module_navigation", record_populated)
+    announcement = "Select a module to inspect its findings."
+
+    results_module._render_results_tree(_results_host(app_instance), _run_record("r1"))
+
+    assert populated == ["r1"]
+    assert messages == [announcement]
+
+    results_module._render_results_tree(_results_host(app_instance), _run_record("r1"))
+
+    assert populated == ["r1"]
+    assert messages == [announcement]
+
+    results_module._render_results_tree(_results_host(app_instance), _run_record("r2"))
+
+    assert populated == ["r1", "r2"]
+    assert messages == [announcement, announcement]
 
 
-def test_results_tree_groups_findings_by_kind() -> None:
-    record = RunRecord(
-        run_id="r1",
-        started_at="s",
-        finished_at="f",
-        project_tag="RootProgram",
-        targets=(
-            RunTargetRecord(
-                target_name="RootProgram",
-                is_library=False,
-                analyzers=(
-                    RunAnalyzerRecord(
-                        key="variables",
-                        name="Variable issues",
-                        status="completed",
-                        findings=(
-                            AnalysisFinding(
-                                kind="unused",
-                                message="declared but never read",
-                                module_path=("RootProgram", "A"),
-                            ),
-                            AnalysisFinding(
-                                kind="unused",
-                                message="assigned but never read",
-                                module_path=("RootProgram", "B"),
-                            ),
-                            AnalysisFinding(
-                                kind="shadowed",
-                                message="shadows an outer variable",
-                                module_path=("RootProgram", "B"),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-        ),
+def test_results_highlight_defers_and_coalesces_run_loads(monkeypatch: pytest.MonkeyPatch) -> None:
+    summaries = [SimpleNamespace(run_id="r1"), SimpleNamespace(run_id="r2")]
+    deferred: list[Callable[[], object]] = []
+    loaded: list[str] = []
+    rendered: list[str] = []
+    app_instance = SimpleNamespace(
+        _results_run_summaries=summaries,
+        _results_tree_run_id=None,
+        _results_pending_run_id=None,
+    )
+    app_instance.call_after_refresh = lambda callback: deferred.append(callback)
+    app_instance._render_selected_run = lambda: rendered.append(app_instance._selected_run_record.run_id)
+    app_instance._apply_pending_results_run_selection = lambda: results_module._apply_pending_results_run_selection(
+        _results_host(app_instance)
+    )
+    app_instance._request_results_run_selection = lambda run_id: results_module._request_results_run_selection(
+        _results_host(app_instance), run_id
+    )
+    monkeypatch.setattr(
+        results_module,
+        "load_run",
+        lambda run_id: loaded.append(run_id) or SimpleNamespace(run_id=run_id),
     )
 
-    tree = app_textual_results_module._build_run_tree(record)
+    setup_host = cast(app_textual_setup_targets_module._SetupTargetsHost, app_instance)
+    for index in (0, 1):
+        app_textual_setup_targets_module.on_results_runs_list_highlighted(
+            setup_host,
+            cast(ListView.Highlighted, SimpleNamespace(list_view=SimpleNamespace(index=index))),
+        )
 
-    assert tree is not None
-    analyzer_node = next(iter(tree.root.children[0].children))
-    kind_nodes = list(analyzer_node.children)
-    assert [node.label.plain for node in kind_nodes] == ["Unused variable (2)", "Shadowed (1)"]
+    assert loaded == []
+    assert len(deferred) == 2
 
-    unused_kind, shadowed_kind = kind_nodes
-    unused_root = next(iter(unused_kind.children))
-    assert unused_root.data == "RootProgram"
-    unused_modules = list(unused_root.children)
-    assert [node.data for node in unused_modules] == ["RootProgram.A", "RootProgram.B"]
-    shadow_module = next(iter(shadowed_kind.children))
-    assert shadow_module.data == "RootProgram.B"
-    assert shadow_module.label.plain == "RootProgram.B"
-    assert len(list(unused_modules[0].children)) == 1
-    assert len(list(unused_modules[1].children)) == 1
-    assert len(list(shadow_module.children)) == 1
+    for callback in deferred:
+        callback()
+
+    assert loaded == ["r2"]
+    assert rendered == ["r2"]
 
 
-def test_results_tree_collapses_identical_findings_to_one_path() -> None:
-    record = RunRecord(
-        run_id="r1",
-        started_at="s",
-        finished_at="f",
-        project_tag="RootProgram",
-        targets=(
-            RunTargetRecord(
-                target_name="RootProgram",
-                is_library=False,
-                analyzers=(
-                    RunAnalyzerRecord(
-                        key="variables",
-                        name="Variable issues",
-                        status="completed",
-                        findings=(
-                            AnalysisFinding(
-                                kind="typedef",
-                                message="never used",
-                                module_path=("RootProgram", "A", "Pump_1"),
-                            ),
-                            AnalysisFinding(
-                                kind="typedef",
-                                message="never used",
-                                module_path=("RootProgram", "A", "Pump_2"),
-                            ),
-                            AnalysisFinding(
-                                kind="typedef",
-                                message="never used",
-                                module_path=("RootProgram", "A", "Pump_3"),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-        ),
+def test_delete_selected_run_asks_before_removing_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    messages: list[str] = []
+    deleted: list[str] = []
+    presented: list[tuple[object, Callable[[object], object] | None]] = []
+    app_instance = SimpleNamespace(_selected_run_record=_run_record("r1"), _active_request=None)
+    app_instance._write_output = lambda text: messages.append(str(text))
+    app_instance._refresh_results_view = lambda: None
+    app_instance._refresh_shell_state = lambda: None
+
+    def _present(request: object, on_response_fn: Callable[[object], object] | None = None) -> None:
+        presented.append((request, on_response_fn))
+
+    app_instance.present_request = _present
+    monkeypatch.setattr(
+        results_module,
+        "delete_run",
+        lambda run_id: deleted.append(run_id) or True,
     )
 
-    tree = app_textual_results_module._build_run_tree(record)
+    results_module._delete_selected_run(_results_host(app_instance))
 
-    assert tree is not None
-    analyzer_node = next(iter(tree.root.children[0].children))
-    kind_node = next(iter(analyzer_node.children))
-    assert kind_node.label.plain == "Typedef (3)"
-    root_branch = next(iter(kind_node.children))
-    assert root_branch.data == "RootProgram.A.Pump_1"
-    assert root_branch.label.plain == "RootProgram.A.Pump_1"
-    leaf = next(iter(root_branch.children))
-    assert leaf.data.kind == "typedef"
-    assert "3 occurrences" in leaf.label.plain
+    assert deleted == []
+    assert len(presented) == 1
+    request, callback = presented[0]
+    assert callback is not None
+    assert getattr(request, "kind", None) == "confirm"
+    assert "cannot be undone" in getattr(request, "message", "")
+
+    callback(False)
+
+    assert deleted == []
+    assert messages == ["Delete canceled."]
+    assert app_instance._selected_run_record is not None
+
+    callback(True)
+
+    assert deleted == ["r1"]
+    assert app_instance._selected_run_record is None
+    assert messages[-1] == "Deleted run 2026-09-06 10:05:00."
 
 
-def test_results_tree_keeps_identical_findings_at_distinct_sites() -> None:
-    first = AnalysisFinding(
-        kind="dataflow.condition_always_false",
-        message="Condition 'False' is always false at this point.",
-        module_path=("RootProgram", "MixingAfl", "PhaseLogic"),
-        data={"site": "SQ:PhaseSequence > TRANS:Tr12"},
-    )
-    second = AnalysisFinding(
-        kind="dataflow.condition_always_false",
-        message="Condition 'False' is always false at this point.",
-        module_path=("RootProgram", "MixingAfl", "PhaseLogic"),
-        data={"site": "SQ:PhaseSequence > TRANS:Tr47"},
-    )
-    record = RunRecord(
-        run_id="r1",
-        started_at="s",
-        finished_at="f",
-        project_tag="RootProgram",
-        targets=(
-            RunTargetRecord(
-                target_name="RootProgram",
-                is_library=False,
-                analyzers=(
-                    RunAnalyzerRecord(
-                        key="dataflow",
-                        name="Dataflow",
-                        status="completed",
-                        findings=(first, second),
-                    ),
-                ),
-            ),
-        ),
-    )
-
-    tree = app_textual_results_module._build_run_tree(record)
-
-    assert tree is not None
-    analyzer_node = next(iter(tree.root.children[0].children))
-    kind_node = next(iter(analyzer_node.children))
-    module_node = next(iter(kind_node.children))
-    assert module_node.data == "RootProgram.MixingAfl.PhaseLogic"
-    site_nodes = list(module_node.children)
-    assert [node.label.plain for node in site_nodes] == [
-        "SQ:PhaseSequence > TRANS:Tr12",
-        "SQ:PhaseSequence > TRANS:Tr47",
+def test_results_run_summaries_match_the_project_path_and_drop_legacy_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    summaries = [
+        SimpleNamespace(run_id="same-path", project_path="/p/a.slproj", project_tag="RootProgram"),
+        SimpleNamespace(run_id="other-path", project_path="/p/b.slproj", project_tag="RootProgram"),
+        SimpleNamespace(run_id="legacy", project_path="", project_tag="RootProgram"),
+        SimpleNamespace(run_id="legacy-other", project_path="", project_tag="AnotherProgram"),
     ]
-    assert [next(iter(node.children)).data for node in site_nodes] == [first, second]
-
-
-def test_results_tree_renders_site_node_and_finding_leaf() -> None:
-    record = RunRecord(
-        run_id="r1",
-        started_at="s",
-        finished_at="f",
-        project_tag="RootProgram",
-        targets=(
-            RunTargetRecord(
-                target_name="RootProgram",
-                is_library=False,
-                analyzers=(
-                    RunAnalyzerRecord(
-                        key="variables",
-                        name="Variable issues",
-                        status="completed",
-                        findings=(
-                            AnalysisFinding(
-                                kind="string_mapping_mismatch",
-                                message="[RootProgram.Child] parameter mapping type mismatch",
-                                module_path=("RootProgram", "Child"),
-                                data={"site": "Child : ChildType", "context": "TargetVal => SourceVal"},
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-        ),
+    monkeypatch.setattr(results_module, "list_runs", lambda: list(summaries))
+    app_instance = SimpleNamespace(
+        _cfg={"analyzed_programs_and_libraries": ["RootProgram"]},
+        _project_path=Path("/p/a.slproj"),
     )
+    app_instance._current_project_path = lambda: results_module._current_project_path(_results_host(app_instance))
 
-    tree = app_textual_results_module._build_run_tree(record)
+    assert [summary.run_id for summary in results_module._results_run_summaries(_results_host(app_instance))] == [
+        "same-path",
+    ]
 
-    assert tree is not None
-    analyzer_node = next(iter(tree.root.children[0].children))
-    kind_node = next(iter(analyzer_node.children))
-    module_node = next(iter(kind_node.children))
-    assert module_node.data == "RootProgram.Child"
-    site_node = next(iter(module_node.children))
-    assert site_node.label.plain == "Child : ChildType"
-    leaf = next(iter(site_node.children))
-    assert leaf.data.kind == "string_mapping_mismatch"
-    assert "TargetVal => SourceVal" in leaf.label.plain
-    assert "[RootProgram.Child]" not in leaf.label.plain
-    assert not list(leaf.children)
+    app_instance._project_path = None
+    assert results_module._results_run_summaries(_results_host(app_instance)) == ()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX path rules keep case-different names distinct")
+def test_results_run_summaries_keep_case_different_project_paths_apart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    summaries = [
+        SimpleNamespace(run_id="different-case", project_path="/P/A.SLPROJ", project_tag="RootProgram"),
+    ]
+    monkeypatch.setattr(results_module, "list_runs", lambda: list(summaries))
+    app_instance = SimpleNamespace(
+        _cfg={"analyzed_programs_and_libraries": ["RootProgram"]},
+        _project_path=Path("/p/a.slproj"),
+    )
+    app_instance._current_project_path = lambda: results_module._current_project_path(_results_host(app_instance))
+
+    assert results_module._results_run_summaries(_results_host(app_instance)) == ()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows path rules fold case")
+def test_results_run_summaries_match_a_case_variant_on_a_case_insensitive_platform(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    summaries = [
+        SimpleNamespace(run_id="different-case", project_path="C:/Work/A.SLPROJ", project_tag="RootProgram"),
+    ]
+    monkeypatch.setattr(results_module, "list_runs", lambda: list(summaries))
+    app_instance = SimpleNamespace(
+        _cfg={"analyzed_programs_and_libraries": ["RootProgram"]},
+        _project_path=Path(r"C:\work\a.slproj"),
+    )
+    app_instance._current_project_path = lambda: results_module._current_project_path(_results_host(app_instance))
+
+    assert [summary.run_id for summary in results_module._results_run_summaries(_results_host(app_instance))] == [
+        "different-case",
+    ]
+
+
+def test_project_path_key_follows_the_platform_path_rule() -> None:
+    raw_path = "/P/A.SLPROJ"
+
+    assert results_module._project_path_key(raw_path) == os.path.normcase(str(Path(raw_path).resolve()))
+
+
+def test_results_empty_state_is_reported_once_per_open_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    messages: list[str] = []
+    app_instance = SimpleNamespace(
+        _results_run_summaries=[],
+        _results_empty_state_written=False,
+        _selected_run_record=None,
+        _selected_results_module=None,
+        _results_tree_run_id=None,
+        _results_tree_render_key=None,
+        _results_tree_widget=None,
+        _results_findings_widget=None,
+    )
+    app_instance._refresh_results_runs_list = lambda: None
+    app_instance._write_output = lambda text: messages.append(str(text))
+
+    results_module._refresh_results_view(_results_host(app_instance))
+    results_module._refresh_results_view(_results_host(app_instance))
+
+    assert messages == ["No saved runs for this configuration. Run analyses from the Analyze view."]
+
+
+def test_results_tree_expand_and_collapse_use_public_node_state() -> None:
+    tree = results_module._new_results_tree()
+    child = tree.root.add("child")
+    grandchild = child.add("grandchild")
+
+    app_instance = SimpleNamespace(_results_tree_widget=tree, _write_output=lambda _text: None)
+
+    results_module._expand_all_results(_results_host(app_instance))
+    assert child.is_expanded is True
+    assert grandchild.is_expanded is True
+
+    results_module._collapse_all_results(_results_host(app_instance))
+    assert child.is_expanded is False
+    assert grandchild.is_expanded is False
+    assert tree.root.is_expanded is True
+
+
+def test_results_tree_label_width_is_cached_per_label() -> None:
+    tree = results_module._new_results_tree()
+    node = tree.root.add("A module label")
+
+    first = tree.get_label_width(node)
+    second = tree.get_label_width(node)
+
+    assert first == second
+
+    node.label = "A considerably longer module label"
+    assert tree.get_label_width(node) > first
+    assert first >= len("A module label")
+
+
+def test_results_tree_does_not_toggle_expansion_when_selecting_a_node() -> None:
+    tree = results_module._new_results_tree()
+    parent = tree.root.add("parent")
+    parent.add("child")
+    parent.expand()
+
+    assert tree.auto_expand is False
+    event = Tree.NodeSelected(parent)
+    tree._expand_node_on_select(event)
+    assert parent.is_expanded is True
+
+
+def test_results_tree_accents_nodes_that_own_findings() -> None:
+    tree = results_module._new_results_tree()
+    results_module._populate_module_navigation(tree, _record())
+
+    root = tree.root.children[0]
+    intermediate = root.children[0]
+
+    assert _label_text(root).style == ""
+    assert _label_text(intermediate).style == "bold #674600"
+
+
+def test_results_tree_disallows_expanding_childless_nodes() -> None:
+    tree = results_module._new_results_tree()
+    results_module._populate_module_navigation(tree, _record())
+
+    root = tree.root.children[0]
+    leaf = root.children[0]
+
+    assert list(leaf.children) == []
+    assert root.allow_expand is True
     assert leaf.allow_expand is False
 
 
-def test_results_tree_finding_node_is_leaf_preserving_detail_data() -> None:
+def test_results_tree_renders_a_dot_for_leaf_nodes() -> None:
+    tree = results_module._new_results_tree()
+    branch = tree.root.add("branch")
+    leaf = branch.add("leaf")
+    results_module._mark_leaf_nodes(tree.root)
+
+    leaf_label = tree.render_label(leaf, Style(), Style()).plain
+    branch_label = tree.render_label(branch, Style(), Style()).plain
+
+    assert leaf_label == "\u2022 leaf"
+    assert branch_label == f"{tree.ICON_NODE}branch"
+    assert tree.get_label_width(leaf) == len("leaf") + 2
+
+
+def test_finding_groups_split_local_variables_and_module_parameters() -> None:
+    findings = tuple(
+        AnalysisFinding(
+            kind="unused",
+            message="declaration",
+            module_path=("Root",),
+            data={"context": context, "declaration_role": role} if role is not None else {"context": context},
+        )
+        for context, role in (
+            ("Param", "moduleparameter"),
+            ("Local", "localvariable"),
+            ("Unknown", None),
+        )
+    )
+    target = RunTargetRecord(
+        target_name="Root",
+        analyzers=(RunAnalyzerRecord(key="variables", name="Variable issues", status="completed", findings=findings),),
+    )
+    selection = results_module._ModuleSelection(target, ("Root",), {})
+
+    report = results_module._module_findings_report(selection, show_empty_analyzers=False).plain
+
+    assert "Unused module parameter (1)\n  Param" in report
+    assert "Unused local variable (1)\n  Local" in report
+    assert "Unused variable (1)\n  Unknown" in report
+
+
+def test_finding_groups_keep_distinct_data_payloads() -> None:
+    findings = (
+        AnalysisFinding(
+            kind="dataflow.dead_overwrite",
+            message="overwritten",
+            module_path=("Root",),
+            data={"site": "EQ:Main", "previous_sites": ["EQ:A"]},
+        ),
+        AnalysisFinding(
+            kind="dataflow.dead_overwrite",
+            message="overwritten",
+            module_path=("Root",),
+            data={"site": "EQ:Main", "previous_sites": ["EQ:B"]},
+        ),
+    )
+    analyzer = RunAnalyzerRecord(
+        key="dataflow",
+        name="Dataflow",
+        status="completed",
+        findings=findings,
+    )
+
+    groups = results_module._finding_groups(analyzer)
+
+    assert len(groups) == 1
+    assert len(groups[0][2]) == 2
+
+
+def test_finding_role_without_recorded_data_has_no_group() -> None:
+    finding = AnalysisFinding(
+        kind="unused",
+        message="[Root] localvariable  'Legacy' (integer)",
+        module_path=("Root",),
+        data={"context": "Legacy"},
+    )
+
+    assert results_module._finding_declaration_role(finding) is None
+
+
+def test_normalized_finding_path_matches_names_by_language_identity() -> None:
+    analyzer = RunAnalyzerRecord(key="variables", name="Variable issues", status="completed", findings=())
+    target = RunTargetRecord(target_name="Library", analyzers=(analyzer,))
+    finding = AnalysisFinding(kind="unused", message="m", module_path=("LIBRARY", "Child"))
+
+    assert results_module._normalized_finding_path(target, "Library", finding, analyzer) == ("Library", "Child")
+
+
+def test_normalized_finding_path_keeps_names_unicode_folding_merges_apart() -> None:
+    analyzer = RunAnalyzerRecord(key="variables", name="Variable issues", status="completed", findings=())
+    target = RunTargetRecord(target_name="Straße", analyzers=(analyzer,))
+    finding = AnalysisFinding(kind="unused", message="m", module_path=("STRASSE", "Child"))
+
+    assert results_module._normalized_finding_path(target, "Straße", finding, analyzer) == (
+        "Straße",
+        "STRASSE",
+        "Child",
+    )
+
+
+def test_module_path_keys_treat_identity_names_as_one_branch() -> None:
+    assert results_module._module_path_key(("Library", "Child")) == results_module._module_path_key(
+        ("library", "CHILD")
+    )
+    assert results_module._module_path_key(("Straße",)) != results_module._module_path_key(("STRASSE",))
+
+
+def test_report_model_marks_and_exposes_acknowledged_findings() -> None:
+    record = _record()
+    target = record.targets[0]
+    selection = results_module._ModuleSelection(
+        target,
+        ("Root", "InlineLager", "L1"),
+        results_module._module_path_aliases(target, "Root"),
+    )
+
+    model = results_module._build_report_model(selection, show_empty_analyzers=False)
+    assert len(model.acknowledgement_keys) == 1
+    assert "Acknowledge" in model.render().plain
+    assert "\u2713" not in model.render().plain
+
+    acknowledged = results_module._build_report_model(
+        selection,
+        show_empty_analyzers=False,
+        acknowledged=frozenset(model.acknowledgement_keys),
+    )
+    assert "\u2713" in acknowledged.render().plain
+    assert "Unacknowledge" in acknowledged.render().plain
+
+
+def test_results_tree_marks_a_module_green_when_all_its_findings_are_acknowledged() -> None:
+    record = _record()
+    finding = record.targets[0].analyzers[0].findings[0]
+    key = finding_acknowledgement_key(target_name="Root", analyzer_key="variables", finding=finding)
+    tree = results_module._new_results_tree()
+
+    navigation = results_module._populate_module_navigation(tree, record, acknowledged=frozenset({key}))
+
+    module_key = (identifier_key("Root"), results_module._module_path_key(("Root", "InlineLager", "L1")))
+    assert _label_text(navigation.nodes[module_key]).style == "bold #1b7f3a"
+    assert (
+        _label_text(navigation.nodes[(identifier_key("Root"), results_module._module_path_key(("Root",)))]).style == ""
+    )
+
+
+def test_refresh_results_module_colors_recolors_after_acknowledgement() -> None:
+    record = _record()
+    finding = record.targets[0].analyzers[0].findings[0]
+    key = finding_acknowledgement_key(target_name="Root", analyzer_key="variables", finding=finding)
+    tree = results_module._new_results_tree()
+    navigation = results_module._populate_module_navigation(tree, record)
+    app_instance = SimpleNamespace(_results_navigation=navigation, _selected_run_record=record)
+
+    module_key = (identifier_key("Root"), results_module._module_path_key(("Root", "InlineLager", "L1")))
+    results_module._refresh_results_module_colors(_results_host(app_instance), frozenset({key}))
+    assert _label_text(navigation.nodes[module_key]).style == "bold #1b7f3a"
+
+    results_module._refresh_results_module_colors(_results_host(app_instance), frozenset())
+    assert _label_text(navigation.nodes[module_key]).style == "bold #674600"
+
+
+def test_acknowledgement_colours_do_not_leak_between_targets() -> None:
+    finding = AnalysisFinding(kind="unused", message="m", module_path=("BasePicture",))
+
+    def target(name: str) -> RunTargetRecord:
+        return RunTargetRecord(
+            target_name=name,
+            analyzers=(
+                RunAnalyzerRecord(
+                    key="variables",
+                    name="Variable issues",
+                    status="completed",
+                    findings=(finding,),
+                ),
+            ),
+        )
+
     record = RunRecord(
         run_id="r1",
         started_at="s",
         finished_at="f",
-        project_tag="RootProgram",
-        targets=(
-            RunTargetRecord(
-                target_name="RootProgram",
-                is_library=False,
-                analyzers=(
-                    RunAnalyzerRecord(
-                        key="variables",
-                        name="Variable issues",
-                        status="completed",
-                        findings=(
-                            AnalysisFinding(
-                                kind="unused",
-                                message="declared but never read",
-                                module_path=("RootProgram",),
-                                data={"context": "Spare"},
-                                explanation="Stale declarations add noise.",
-                                suggestion="Delete the declaration.",
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-        ),
+        project_tag="",
+        targets=(target("First"), target("Second")),
+    )
+    key = finding_acknowledgement_key(target_name="First", analyzer_key="variables", finding=finding)
+    tree = results_module._new_results_tree()
+
+    navigation = results_module._populate_module_navigation(tree, record)
+
+    path_key = results_module._module_path_key(("BasePicture",))
+    first = navigation.nodes[(identifier_key("First"), path_key)]
+    second = navigation.nodes[(identifier_key("Second"), path_key)]
+    assert _label_text(first).style == "bold #674600"
+    assert _label_text(second).style == "bold #674600"
+
+    results_module._refresh_results_module_colors(
+        _results_host(SimpleNamespace(_results_navigation=navigation, _selected_run_record=record)),
+        frozenset({key}),
     )
 
-    tree = app_textual_results_module._build_run_tree(record)
-
-    assert tree is not None
-    analyzer_node = next(iter(tree.root.children[0].children))
-    kind_node = next(iter(analyzer_node.children))
-    root_branch = next(iter(kind_node.children))
-    finding_node = next(iter(root_branch.children))
-    assert finding_node.data.kind == "unused"
-    assert finding_node.data.explanation == "Stale declarations add noise."
-    assert finding_node.data.suggestion == "Delete the declaration."
-    assert not list(finding_node.children)
-    assert finding_node.allow_expand is False
+    assert _label_text(first).style == "bold #1b7f3a"
+    assert _label_text(second).style == "bold #674600"
 
 
-def test_results_tree_merges_identical_site_nodes_for_separate_findings() -> None:
+def test_toggle_results_acknowledgement_persists_the_new_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    saved: list[tuple[str, set[str]]] = []
+    messages: list[str] = []
+    monkeypatch.setattr(
+        results_module,
+        "save_run_acknowledgements",
+        lambda run_id, keys: saved.append((run_id, set(keys))) or True,
+    )
+    app_instance = SimpleNamespace(
+        _results_tree_run_id="r1",
+        _results_acknowledged=frozenset(),
+        _results_findings_widget=SimpleNamespace(set_acknowledged=lambda *_args, **_kwargs: None),
+        _results_navigation=None,
+        _selected_run_record=None,
+    )
+    app_instance._write_output = lambda text: messages.append(str(text))
+
+    results_module._toggle_results_acknowledgement(_results_host(app_instance), "r1", "key-a")
+
+    assert app_instance._results_acknowledged == frozenset({"key-a"})
+    assert saved == [("r1", {"key-a"})]
+    assert messages == ["Acknowledged finding."]
+
+    results_module._toggle_results_acknowledgement(_results_host(app_instance), "r1", "key-a")
+
+    assert app_instance._results_acknowledged == frozenset()
+    assert saved[-1] == ("r1", set())
+    assert messages[-1] == "Acknowledgement cleared."
+
+
+def test_empty_run_timestamp_is_preserved() -> None:
+    assert results_module._format_run_timestamp("") == ""
+
+
+def test_datatype_finding_label_uses_the_datatype_name() -> None:
+    finding = AnalysisFinding(
+        kind="unused_datatype",
+        message="[Root.DataType:Config] datatype 'Config' is never used",
+        module_path=("Root", "DataType:Config"),
+    )
+
+    assert results_module._context_label(finding) == "Config"
+
+
+def test_declaration_role_label_names_the_role_for_other_kinds() -> None:
+    label = results_module._finding_group_label("field_read_only", "moduleparameter")
+
+    assert label == "Field read only \u2014 module parameter"
+
+
+def test_module_navigation_adds_paths_missing_from_the_module_tree() -> None:
     record = RunRecord(
         run_id="r1",
         started_at="s",
         finished_at="f",
-        project_tag="RootProgram",
+        project_tag="Root",
         targets=(
             RunTargetRecord(
-                target_name="RootProgram",
-                is_library=False,
+                target_name="Root",
+                module=RunModuleRecord(name="Root", children=(RunModuleRecord(name="A"),)),
                 analyzers=(
                     RunAnalyzerRecord(
                         key="variables",
                         name="Variable issues",
                         status="completed",
-                        findings=(
-                            AnalysisFinding(
-                                kind="magic_number",
-                                message="[RootProgram.LoopLogic] magic number 1",
-                                module_path=("RootProgram", "LoopLogic"),
-                                data={"site": "EQ:Control", "context": "Output = 1"},
-                            ),
-                            AnalysisFinding(
-                                kind="magic_number",
-                                message="[RootProgram.LoopLogic] magic number 2",
-                                module_path=("RootProgram", "LoopLogic"),
-                                data={"site": "EQ:Control", "context": "Output = 2"},
-                            ),
-                        ),
+                        findings=(AnalysisFinding(kind="unused", message="m", module_path=("Root", "A", "B", "C")),),
                     ),
                 ),
             ),
         ),
     )
+    tree = results_module._new_results_tree()
 
-    tree = app_textual_results_module._build_run_tree(record)
+    results_module._populate_module_navigation(tree, record)
 
-    assert tree is not None
-    analyzer_node = next(iter(tree.root.children[0].children))
-    kind_node = next(iter(analyzer_node.children))
-    module_node = next(iter(kind_node.children))
-    assert module_node.label.plain == "RootProgram.LoopLogic"
-    site_nodes = list(module_node.children)
-    assert len(site_nodes) == 1
-    assert site_nodes[0].label.plain == "EQ:Control"
-    assert len(list(site_nodes[0].children)) == 2
+    root = tree.root.children[0]
+    assert [_label_text(node).plain for node in root.children] == ["A"]
+    assert [_label_text(node).plain for node in root.children[0].children] == ["B"]
+    assert [_label_text(node).plain for node in root.children[0].children[0].children] == ["C"]
+    assert _selection(root.children[0].children[0].children[0]).path == ("Root", "A", "B", "C")
 
 
-def test_results_tree_hides_empty_analyzers_by_default() -> None:
-    record = RunRecord(
-        run_id="r1",
-        started_at="s",
-        finished_at="f",
-        project_tag="RootProgram",
-        targets=(
-            RunTargetRecord(
-                target_name="RootProgram",
-                is_library=False,
-                analyzers=(
-                    RunAnalyzerRecord(
-                        key="variables",
-                        name="Variable issues",
-                        status="completed",
-                        findings=(AnalysisFinding(kind="unused", message="m", module_path=("RootProgram",)),),
-                    ),
-                    RunAnalyzerRecord(key="sfc", name="SFC checks", status="completed", findings=()),
-                ),
-            ),
-        ),
+def test_findings_report_ignores_actions_before_a_selection() -> None:
+    toggles: list[tuple[str, str]] = []
+    report = results_module._FindingsReport(
+        "",
+        on_toggle_ack=lambda run_id, key: toggles.append((run_id, key)),
+        markup=False,
     )
 
-    hidden = app_textual_results_module._build_run_tree(record)
-    assert hidden is not None
-    target_node = hidden.root.children[0]
-    assert [child.data.key for child in target_node.children] == ["variables"]
+    assert report.build_count == 0
 
-    shown = app_textual_results_module._build_run_tree(record, show_empty_analyzers=True)
-    assert shown is not None
-    target_node = shown.root.children[0]
-    assert [child.data.key for child in target_node.children] == ["variables", "sfc"]
+    report.set_acknowledged(frozenset(), run_id="r1")
+    report._rebuild()
+    report._refresh_report()
+    report.action_toggle_ack(0)
 
-
-def test_results_tree_returns_none_without_textual() -> None:
-    original = app_textual_results_module._TEXTUAL_TREE
-    app_textual_results_module._TEXTUAL_TREE = None
-    try:
-        record = RunRecord(run_id="r1", started_at="s", finished_at="f", project_tag="")
-        assert app_textual_results_module._build_run_tree(record) is None
-    finally:
-        app_textual_results_module._TEXTUAL_TREE = original
+    assert report.build_count == 0
+    assert toggles == []
 
 
-def test_run_tree_top_level_is_one_node_per_target() -> None:
-    record = RunRecord(
-        run_id="r1",
-        started_at="s",
-        finished_at="2026-09-06T10:05:00Z",
-        project_tag="RootProgram",
-        targets=(
-            RunTargetRecord(
-                target_name="RootProgram",
-                is_library=False,
-                analyzers=(
-                    RunAnalyzerRecord(
-                        key="variables",
-                        name="Variable issues",
-                        status="completed",
-                        findings=(AnalysisFinding(kind="unused", message="msg", module_path=("RootProgram",)),),
-                    ),
-                ),
-            ),
-        ),
+def test_apply_results_list_index_ignores_an_out_of_range_index() -> None:
+    list_view = SimpleNamespace(children=[object()], index=0)
+
+    results_module._apply_results_list_index(cast(ListView, list_view), 5)
+
+    assert list_view.index == 0
+
+
+def test_refresh_results_runs_list_returns_when_the_list_is_missing() -> None:
+    query_error = NoMatches
+
+    def _raise_lookup_error(*_args: object, **_kwargs: object) -> object:
+        raise query_error("no results list")
+
+    host = SimpleNamespace(query_exactly_one=_raise_lookup_error)
+
+    results_module._refresh_results_runs_list(_results_host(host))
+
+
+def test_acknowledgement_toggle_ignores_other_runs() -> None:
+    messages: list[str] = []
+    host = SimpleNamespace(
+        _results_tree_run_id="r1",
+        _results_acknowledged=frozenset(),
+        _write_output=messages.append,
     )
 
-    tree = app_textual_results_module._build_run_tree(record)
-    assert tree is not None
-    assert str(tree.root.label) == ""
-    assert [child.data.target_name for child in tree.root.children] == ["RootProgram"]
+    results_module._toggle_results_acknowledgement(_results_host(host), "r2", "key")
+    results_module._toggle_results_acknowledgement(_results_host(host), "", "key")
+
+    assert messages == []
 
 
-def test_results_tree_keeps_branch_points_when_merging_module_chains() -> None:
-    record = RunRecord(
-        run_id="r1",
-        started_at="s",
-        finished_at="f",
-        project_tag="RootProgram",
-        targets=(
-            RunTargetRecord(
-                target_name="RootProgram",
-                is_library=False,
-                analyzers=(
-                    RunAnalyzerRecord(
-                        key="variables",
-                        name="Variable issues",
-                        status="completed",
-                        findings=(
-                            AnalysisFinding(kind="unused", message="first", module_path=("RootProgram", "A", "One")),
-                            AnalysisFinding(kind="unused", message="second", module_path=("RootProgram", "A", "Two")),
-                        ),
-                    ),
-                ),
-            ),
-        ),
+def test_acknowledgement_reports_a_cache_write_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(results_module, "save_run_acknowledgements", lambda _run_id, _keys: False)
+    messages: list[str] = []
+    host = SimpleNamespace(
+        _results_tree_run_id="r1",
+        _results_acknowledged=frozenset(),
+        _results_findings_widget=None,
+        _results_navigation=None,
+        _selected_run_record=None,
+        _write_output=messages.append,
     )
 
-    tree = app_textual_results_module._build_run_tree(record)
+    results_module._toggle_results_acknowledgement(_results_host(host), "r1", "key")
 
-    assert tree is not None
-    kind_node = next(iter(next(iter(tree.root.children[0].children)).children))
-    root_branch = next(iter(kind_node.children))
-    assert root_branch.label.plain == "RootProgram.A"
-    assert [node.label.plain for node in root_branch.children] == ["One", "Two"]
+    assert host._results_acknowledged == frozenset({"key"})
+    assert messages == ["Acknowledged finding. It could not be saved to the cache."]
 
 
-def test_results_tree_groups_findings_by_module_across_analyzers() -> None:
-    record = RunRecord(
-        run_id="r1",
-        started_at="s",
-        finished_at="f",
-        project_tag="RootProgram",
-        targets=(
-            RunTargetRecord(
-                target_name="RootProgram",
-                is_library=False,
-                analyzers=(
-                    RunAnalyzerRecord(
-                        key="variables",
-                        name="Variable issues",
-                        status="completed",
-                        findings=(
-                            AnalysisFinding(kind="unused", message="m1", module_path=("RootProgram", "A")),
-                            AnalysisFinding(kind="unused", message="m2", module_path=("RootProgram", "A", "Sub")),
-                        ),
-                    ),
-                    RunAnalyzerRecord(
-                        key="patterns",
-                        name="Pattern checks",
-                        status="completed",
-                        findings=(
-                            AnalysisFinding(kind="magic_number", message="m3", module_path=("RootProgram", "A")),
-                        ),
-                    ),
-                ),
-            ),
-        ),
+def test_project_path_key_survives_a_resolution_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    expected = os.path.normcase(str(Path("runs/../w7d.slproj").expanduser()))
+
+    def _fail_resolve(_path: Path) -> Path:
+        raise OSError("path unavailable")
+
+    monkeypatch.setattr(results_module.Path, "resolve", _fail_resolve)
+
+    assert results_module._project_path_key("runs/../w7d.slproj") == expected
+
+
+def test_toggle_show_empty_analyzers_flips_the_flag_and_rerenders() -> None:
+    messages: list[str] = []
+    renders: list[bool] = []
+    host = SimpleNamespace(_results_show_empty_analyzers_flag=False)
+    host._write_output = messages.append
+    host._render_selected_run = lambda: renders.append(True)
+    host._results_show_empty_analyzers = lambda: host._results_show_empty_analyzers_flag
+
+    assert results_module._results_show_empty_analyzers(_results_host(host)) is False
+
+    results_module._toggle_results_show_empty_analyzers(_results_host(host))
+    assert host._results_show_empty_analyzers_flag is True
+    assert messages == ["Now showing analyzers with no findings."]
+
+    results_module._toggle_results_show_empty_analyzers(_results_host(host))
+    assert host._results_show_empty_analyzers_flag is False
+    assert messages[-1] == "Hiding analyzers with no findings."
+    assert renders == [True, True]
+
+
+def test_expand_and_collapse_all_report_when_no_tree_is_loaded() -> None:
+    messages: list[str] = []
+    host = SimpleNamespace(_results_tree_widget=None, _write_output=messages.append)
+
+    results_module._expand_all_results(_results_host(host))
+    results_module._collapse_all_results(_results_host(host))
+
+    assert messages == ["No analysis results are available yet."] * 2
+
+
+def test_refresh_results_view_reports_an_unloadable_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    errors: list[tuple[str, str]] = []
+    summary = RunSummary.from_record(_record())
+    host = SimpleNamespace(_results_run_summaries=[summary], _selected_run_record=None)
+    host._refresh_results_runs_list = lambda: None
+    host._report_error = lambda title, message: errors.append((title, message))
+    monkeypatch.setattr(results_module, "load_run", lambda _run_id: None)
+
+    results_module._refresh_results_view(_results_host(host))
+
+    assert host._selected_run_record is None
+    assert errors == [("Could not load run", "That run could not be loaded.")]
+
+
+def test_delete_selected_run_reports_no_selection() -> None:
+    messages: list[str] = []
+    host = SimpleNamespace(_selected_run_record=None, _write_output=messages.append)
+
+    results_module._delete_selected_run(_results_host(host))
+
+    assert messages == ["No run is selected."]
+
+
+def test_delete_selected_run_ignores_an_active_request() -> None:
+    presented: list[object] = []
+    host = SimpleNamespace(
+        _selected_run_record=_record(),
+        _active_request=object(),
+        present_request=lambda *_args, **_kwargs: presented.append(object()),
     )
 
-    tree = app_textual_results_module._build_run_tree(record, group_by="module")
+    results_module._delete_selected_run(_results_host(host))
 
-    assert tree is not None
-    target_node = next(iter(tree.root.children))
-    module_node = next(iter(target_node.children))
-    assert module_node.data == "RootProgram.A"
-    analyzer_nodes = [node for node in module_node.children if not isinstance(node.data, str)]
-    assert [node.data.key for node in analyzer_nodes] == ["variables", "patterns"]
-    variables_node, patterns_node = analyzer_nodes
-    assert [node.label.plain for node in variables_node.children] == ["Unused variable (1)"]
-    assert [node.label.plain for node in patterns_node.children] == ["Magic number (1)"]
-
-    sub_module = next(node for node in module_node.children if node.data == "RootProgram.A.Sub")
-    assert sub_module.label.plain == "Sub"
-    sub_analyzers = list(sub_module.children)
-    assert [node.data.key for node in sub_analyzers] == ["variables"]
+    assert presented == []
 
 
-def test_results_tree_module_grouping_lists_empty_analyzers_when_requested() -> None:
-    record = RunRecord(
-        run_id="r1",
-        started_at="s",
-        finished_at="f",
-        project_tag="RootProgram",
-        targets=(
-            RunTargetRecord(
-                target_name="RootProgram",
-                is_library=False,
-                analyzers=(
-                    RunAnalyzerRecord(
-                        key="variables",
-                        name="Variable issues",
-                        status="completed",
-                        findings=(AnalysisFinding(kind="unused", message="m", module_path=("RootProgram",)),),
-                    ),
-                    RunAnalyzerRecord(key="sfc", name="SFC checks", status="completed", findings=()),
-                ),
-            ),
-        ),
+def test_delete_selected_run_reports_a_failed_delete(monkeypatch: pytest.MonkeyPatch) -> None:
+    messages: list[str] = []
+    callbacks: list[Callable[[object], object] | None] = []
+    host = SimpleNamespace(
+        _selected_run_record=_record(),
+        _active_request=None,
+        _write_output=messages.append,
+        present_request=lambda _request, on_response_fn=None: callbacks.append(on_response_fn),
+    )
+    monkeypatch.setattr(results_module, "delete_run", lambda _run_id: False)
+
+    results_module._delete_selected_run(_results_host(host))
+
+    assert len(callbacks) == 1
+    assert callbacks[0] is not None
+    callbacks[0](True)
+
+    assert messages == ["That run could not be deleted."]
+    assert host._selected_run_record is not None
+
+
+def test_request_results_run_selection_skips_current_and_pending_runs() -> None:
+    deferred: list[Callable[[], object]] = []
+    host = SimpleNamespace(_results_tree_run_id="r1", _results_pending_run_id=None)
+    host.call_after_refresh = deferred.append
+    host._apply_pending_results_run_selection = lambda: None
+
+    results_module._request_results_run_selection(_results_host(host), "")
+    results_module._request_results_run_selection(_results_host(host), "r1")
+    assert deferred == []
+
+    results_module._request_results_run_selection(_results_host(host), "r2")
+    assert len(deferred) == 1
+
+    host._results_pending_run_id = "r3"
+    results_module._request_results_run_selection(_results_host(host), "r3")
+    assert len(deferred) == 1
+
+
+def test_apply_pending_results_run_selection_reports_a_missing_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    errors: list[tuple[str, str]] = []
+    host = SimpleNamespace(_results_pending_run_id="r9", _results_tree_run_id=None)
+    host._report_error = lambda title, message: errors.append((title, message))
+    monkeypatch.setattr(results_module, "load_run", lambda _run_id: None)
+
+    results_module._apply_pending_results_run_selection(_results_host(host))
+
+    assert host._results_pending_run_id is None
+    assert errors == [("Could not load run", "That run could not be loaded.")]
+
+
+def test_render_selected_run_does_nothing_without_a_record() -> None:
+    results_module._render_selected_run(_results_host(SimpleNamespace(_selected_run_record=None)))
+
+
+def test_tree_selection_handler_ignores_nodes_without_a_module() -> None:
+    event = cast(
+        "Tree.NodeSelected[results_module._ResultsNodeData]",
+        SimpleNamespace(node=SimpleNamespace(data=None)),
     )
 
-    tree = app_textual_results_module._build_run_tree(record, group_by="module", show_empty_analyzers=True)
-
-    assert tree is not None
-    target_node = next(iter(tree.root.children))
-    no_findings_node = next(node for node in target_node.children if node.label.plain == "No findings (1)")
-    assert [node.data.key for node in no_findings_node.children] == ["sfc"]
+    results_module.on_tree_node_selected(_results_host(SimpleNamespace()), event)
 
 
-def test_results_tree_module_grouping_auto_expands_single_child_chains() -> None:
-    record = RunRecord(
-        run_id="r1",
-        started_at="s",
-        finished_at="f",
-        project_tag="RootProgram",
-        targets=(
-            RunTargetRecord(
-                target_name="RootProgram",
-                is_library=False,
-                analyzers=(
-                    RunAnalyzerRecord(
-                        key="variables",
-                        name="Variable issues",
-                        status="completed",
-                        findings=(AnalysisFinding(kind="unused", message="m", module_path=("RootProgram", "A", "B")),),
-                    ),
-                ),
-            ),
-        ),
-    )
+def test_select_results_module_records_the_selection_without_a_findings_pane() -> None:
+    selection = results_module._ModuleSelection(_record().targets[0], ("Root",), {})
+    host = SimpleNamespace(_selected_results_module=None, _results_findings_widget=None)
 
-    tree = app_textual_results_module._build_run_tree(record, group_by="module")
+    results_module._select_results_module(_results_host(host), selection)
 
-    assert tree is not None
-    target_node = next(iter(tree.root.children))
-    module_node = next(iter(target_node.children))
-    assert module_node.label.plain == "RootProgram.A.B"
-    assert target_node.is_expanded is True
-    assert module_node.is_expanded is True
+    assert host._selected_results_module is selection
+
+
+def _project_record(run_id: str, project_path: str, *, finished_at: str) -> RunRecord:
+    return replace(_record(), run_id=run_id, finished_at=finished_at, project_path=project_path)
+
+
+def test_textual_results_run_list_tracks_the_selected_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    project_path = tmp_path / "w7d.slproj"
+    first = _project_record("w7d-run-1", str(project_path), finished_at="2026-09-06T10:05:00Z")
+    second = _project_record("w7d-run-2", str(project_path), finished_at="2026-09-06T11:05:00Z")
+    summaries = (RunSummary.from_record(first), RunSummary.from_record(second))
+    records = {first.run_id: first, second.run_id: second}
+
+    async def _run() -> None:
+        app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Root"]})
+        app_instance._project_path = project_path
+        monkeypatch.setattr(results_module, "list_runs", lambda: summaries)
+        monkeypatch.setattr(results_module, "load_run", lambda run_id: records.get(run_id))
+
+        async with app_instance.run_test(size=(140, 40)) as pilot:
+            await pilot.press("ctrl+2")
+            await pilot.pause()
+
+            runs_list = app_instance.query_one("#results-runs-list", ListView)
+            assert [child.has_class("-highlight") for child in runs_list.children] == [True, False]
+            assert runs_list.index == 0
+
+            app_instance._selected_run_record = second
+            app_instance._refresh_results_runs_list()
+            await pilot.pause()
+            assert runs_list.index == 1
+
+            app_instance._selected_run_record = replace(second, run_id="w7d-missing")
+            app_instance._refresh_results_runs_list()
+            await pilot.pause()
+            assert runs_list.index == 0
+
+            app_instance._selected_run_record = second
+            app_instance._refresh_results_view()
+            await pilot.pause()
+            assert app_instance._selected_run_record.run_id == "w7d-run-2"
+
+            monkeypatch.setattr(results_module, "list_runs", lambda: ())
+            app_instance._refresh_results_view()
+            await pilot.pause()
+
+            assert len(runs_list.children) == 0
+            tree = app_instance._results_tree_widget
+            assert tree is not None
+            assert "No matching runs" in str(tree.root.label)
+            findings_report = app_instance._results_findings_widget
+            assert findings_report is not None
+            assert "No findings" in str(findings_report.renderable)
+            assert app_instance._session_output_lines[-1] == (
+                "No saved runs for this configuration. Run analyses from the Analyze view."
+            )
+
+    asyncio.run(_run())
+
+
+def test_textual_results_rerender_and_acknowledgement_controls(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    project_path = tmp_path / "w7d.slproj"
+    record = _project_record("w7d-run-1", str(project_path), finished_at="2026-09-06T10:05:00Z")
+    summary = RunSummary.from_record(record)
+
+    async def _run() -> None:
+        saved: list[tuple[str, set[str]]] = []
+        app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Root"]})
+        app_instance._project_path = project_path
+        monkeypatch.setattr(results_module, "list_runs", lambda: (summary,))
+        monkeypatch.setattr(results_module, "load_run", lambda run_id: record if run_id == record.run_id else None)
+        monkeypatch.setattr(results_module, "load_run_acknowledgements", lambda _run_id: frozenset())
+        monkeypatch.setattr(
+            results_module,
+            "save_run_acknowledgements",
+            lambda run_id, keys: saved.append((run_id, set(keys))) or True,
+        )
+
+        async with app_instance.run_test(size=(140, 40)) as pilot:
+            await pilot.press("ctrl+2")
+            await pilot.pause()
+
+            tree = app_instance._results_tree_widget
+            findings_report = app_instance._results_findings_widget
+            assert tree is not None
+            assert findings_report is not None
+
+            tree.select_node(tree.root.children[0].children[0])
+            await pilot.pause()
+            renderable = findings_report.renderable
+            assert isinstance(renderable, Text)
+            assert "Variable issues" in renderable.plain
+            build_count = findings_report.build_count
+
+            app_instance._render_results_tree(record)
+            await pilot.pause()
+            assert app_instance._selected_results_module is not None
+            assert findings_report.build_count == build_count + 1
+
+            findings_report.action_toggle_ack(0)
+            await pilot.pause()
+            assert len(saved) == 1
+            assert saved[0][0] == record.run_id
+            assert len(saved[0][1]) == 1
+            assert "Acknowledged finding." in app_instance._session_output_lines
+            acknowledged = findings_report.renderable
+            assert isinstance(acknowledged, Text)
+            assert "\u2713" in acknowledged.plain
+            assert findings_report.build_count == build_count + 2
+
+            findings_report.set_acknowledged(frozenset(), run_id=record.run_id)
+            await pilot.pause()
+            cleared = findings_report.renderable
+            assert isinstance(cleared, Text)
+            assert "\u2713" not in cleared.plain
+            assert findings_report.build_count == build_count + 3
+
+    asyncio.run(_run())

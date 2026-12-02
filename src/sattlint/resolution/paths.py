@@ -6,14 +6,12 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Literal
 
-
-def _cf(s: str) -> str:
-    return s.casefold()
+from ..utils.casefolding import identifier_key
 
 
 @cache
 def _key_for_segments(segments: tuple[str, ...]) -> tuple[str, ...]:
-    return tuple(_cf(s) for s in segments)
+    return tuple(identifier_key(segment) for segment in segments)
 
 
 type CanonicalPathKey = tuple[str, ...]
@@ -25,7 +23,7 @@ class CanonicalPath:
 
     Semantics:
     - `segments` preserves original spelling for display/debug.
-    - `key()` returns the casefolded `CanonicalPathKey` used by resolution and snapshot indexes.
+    - `key()` returns the language identifier key tuple used by resolution and snapshot indexes.
     - Indexes intentionally store `CanonicalPathKey` tuples rather than `CanonicalPath` objects.
 
     Canonical paths are rooted at the module-instance path, then the root variable,
@@ -49,7 +47,7 @@ class CanonicalPath:
 def path_startswith_casefold(location: list[str], prefix: list[str]) -> bool:
     if len(location) < len(prefix):
         return False
-    return all(location[index].casefold() == segment.casefold() for index, segment in enumerate(prefix))
+    return all(identifier_key(location[index]) == identifier_key(segment) for index, segment in enumerate(prefix))
 
 
 def is_external_to_module(location_path: list[str], module_path: list[str]) -> bool:

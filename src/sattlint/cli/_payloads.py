@@ -6,11 +6,21 @@ checked by Pyright instead of being assembled from untyped dicts.
 
 from __future__ import annotations
 
-from typing import Literal, TypedDict
+from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
-from ..analyzers.catalog import AnalyzerMetadataDict
+from ..analyzers.registry import AnalyzerMetadataDict
+from ..types import JsonObject
 
-type GroupBy = Literal["none", "module", "analyzer", "kind"]
+if TYPE_CHECKING:
+    from ..application.findings import Severity
+    from ..config.string_capacities import StringCapacitiesDict
+    from ..project.support import LoadFailureKind
+
+type GroupBy = Literal["none", "module", "analyzer", "target", "kind"]
+
+type FailOn = Literal["error", "warning", "any", "none"]
+
+type BaselineEntryStatus = Literal["unchanged", "moved", "changed", "added", "stale"]
 
 
 class ErrorInfo(TypedDict):
@@ -43,6 +53,10 @@ class ProjectInfo(TypedDict):
     slproj_version: int
     mode: str
     targets: list[str]
+    # Problems with the configured target list, such as a name listed twice.
+    warnings: list[str]
+    analyzers: list[str]
+    string_capacities: StringCapacitiesDict
     analysis: dict[str, object]
     paths: ProjectPaths
     config: ConfigInfo
@@ -58,7 +72,7 @@ class ProjectShowPayload(TypedDict):
 
 
 class AnalyzerInfo(AnalyzerMetadataDict):
-    default: bool
+    """One selectable analyzer. Selection is per run, so there is no default."""
 
 
 class AnalyzersListPayload(TypedDict):
@@ -73,6 +87,7 @@ class FindingPayload(TypedDict):
     analyzer: str
     analyzer_name: str
     kind: str
+    severity: Severity
     rule_id: str | None
     module_path: list[str]
     module: str
@@ -81,8 +96,12 @@ class FindingPayload(TypedDict):
     message: str
     explanation: str | None
     suggestion: str | None
+    file: str | None
+    line: int | None
+    column: int | None
+    end_line: int | None
     occurrence_count: int
-    data: dict[str, object]
+    data: JsonObject
 
 
 class RunPayload(TypedDict):
@@ -90,8 +109,11 @@ class RunPayload(TypedDict):
     started_at: str
     finished_at: str
     project_tag: str
+    project_path: str
     selected_analyzers: list[str]
     cancelled: bool
+    truncated: bool
+    truncation_note: str
 
 
 class FindingSummary(TypedDict):
@@ -100,12 +122,43 @@ class FindingSummary(TypedDict):
     by_analyzer: dict[str, int]
     by_kind: dict[str, int]
     by_module: dict[str, int]
+    by_severity: dict[str, int]
+
+
+class FailedTargetCompletenessPayload(TypedDict):
+    """One target the run could not analyze, and why."""
+
+    target: str
+    kind: LoadFailureKind
+    # The first line of the load failure: enough to act on without repeating
+    # the full bounded failure list the payload already carries.
+    reason: str
+
+
+class CompletenessPayload(TypedDict):
+    """How much of the configured target set one run actually analyzed.
+
+    ``suppressed_parser_diagnostics`` counts, per parser diagnostic name, the
+    reports SattLint accepted instead of failing the load. They never become
+    findings, so an empty finding list alone does not make a target clean.
+    ``analyzed_from_cache`` names analyzed targets whose reports were proven
+    current without parsing the target again, so their parser diagnostics were
+    not recounted by this run; the counts come from the run that did.
+    """
+
+    analyzed: list[str]
+    analyzed_from_cache: list[str]
+    failed: list[FailedTargetCompletenessPayload]
+    suppressed_parser_diagnostics: dict[str, int]
+    unavailable_libraries: list[str]
 
 
 class AnalyzeSummary(FindingSummary, total=False):
     total_findings: int
     targets: int
     analyzers: int
+    fail_on: FailOn
+    completeness: CompletenessPayload
 
 
 class FindingsSummary(FindingSummary, total=False):
@@ -124,6 +177,68 @@ class AnalyzeProject(TypedDict):
     targets: list[str]
 
 
+class TargetLoadFailurePayload(TypedDict):
+    """One target the loader could not prepare for analysis."""
+
+    target: str
+    kind: LoadFailureKind
+    message: str
+    path: str | None
+    line: int | None
+    column: int | None
+
+
+class BaselineDiffEntryPayload(TypedDict):
+    """One non-unchanged entry in a baseline comparison."""
+
+    status: BaselineEntryStatus
+    identity: str
+    analyzer: str
+    kind: str
+    severity: Severity
+    module: str
+    file: str | None
+    line: int | None
+    message: str
+    # A moved entry carries where the matched baseline entry used to be.
+    previous_file: NotRequired[str | None]
+    previous_line: NotRequired[int | None]
+    # A changed entry carries the severity the baseline accepted.
+    previous_severity: NotRequired[Severity]
+
+
+class BaselineBlockPayload(TypedDict):
+    """The comparison counts and records added to an analyze document."""
+
+    path: str
+    added: int
+    moved: int
+    changed: int
+    stale: int
+    unchanged: int
+    entries: list[BaselineDiffEntryPayload]
+
+
+class BaselineUpdatePayload(TypedDict):
+    schema_version: int
+    command: str
+    path: str
+    entry_count: int
+    generated_by: str
+    created: str
+    # Present only when a previous baseline existed and was compared.
+    added: NotRequired[int]
+    pruned: NotRequired[int]
+
+
+class BaselineDiffPayload(TypedDict):
+    schema_version: int
+    command: str
+    path: str
+    run: RunPayload
+    baseline: BaselineBlockPayload
+
+
 class AnalyzePayload(TypedDict):
     schema_version: int
     command: str
@@ -133,6 +248,27 @@ class AnalyzePayload(TypedDict):
     selected_analyzers: list[str]
     summary: AnalyzeSummary
     findings: list[FindingPayload]
+    # Present only when some targets loaded and some failed. The run is a
+    # partial result, is not stored in run history, and exits 2.
+    failures: NotRequired[list[TargetLoadFailurePayload]]
+    failed_targets: NotRequired[int]
+    # Present only when the run was compared with a baseline.
+    baseline: NotRequired[BaselineBlockPayload]
+
+
+class RunAnalyzerPayload(TypedDict):
+    """One analyzer entry in a stored run's detail payload."""
+
+    target: str
+    key: str
+    name: str
+    status: str
+    finding_count: int
+    issue_count: int | None
+    duration_ms: float | None
+    summary: str | None
+    skip_reason: str | None
+    report_kind: str | None
 
 
 class FindingsFilters(TypedDict):
@@ -141,7 +277,6 @@ class FindingsFilters(TypedDict):
     module: list[str]
     exact_module: bool
     kind: list[str]
-    rule: list[str]
     group_by: GroupBy
     limit: int | None
 
@@ -169,9 +304,17 @@ __all__ = [
     "AnalyzeSummary",
     "AnalyzerInfo",
     "AnalyzersListPayload",
+    "BaselineBlockPayload",
+    "BaselineDiffEntryPayload",
+    "BaselineDiffPayload",
+    "BaselineEntryStatus",
+    "BaselineUpdatePayload",
+    "CompletenessPayload",
     "ConfigInfo",
     "ErrorInfo",
     "ErrorPayload",
+    "FailOn",
+    "FailedTargetCompletenessPayload",
     "FindingGroup",
     "FindingPayload",
     "FindingSummary",
@@ -182,6 +325,8 @@ __all__ = [
     "ProjectInfo",
     "ProjectPaths",
     "ProjectShowPayload",
+    "RunAnalyzerPayload",
     "RunPayload",
     "ShowPayload",
+    "TargetLoadFailurePayload",
 ]

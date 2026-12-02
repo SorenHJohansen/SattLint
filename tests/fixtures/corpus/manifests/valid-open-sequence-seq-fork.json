@@ -1,26 +1,37 @@
 {
-  "case_id": "valid-open-sequence-seq-fork",
-  "target_file": "../valid/OpenSequenceSeqFork.s",
-  "mode": "workspace",
-  "expectation": {
-    "expected_finding_ids": [],
-    "artifact_fragments": {
-      "status.json": {
-        "execution_status": "ok",
-        "missing_dependency_count": 0
-      },
-      "summary.json": {
-        "missing_dependencies": []
-      }
+    "case_id": "valid-open-sequence-seq-fork",
+    "target_file": "../valid/OpenSequenceSeqFork.s",
+    "mode": "workspace",
+    "expectation": {
+        "expected_finding_ids": [
+            "semantic.condition-always-false",
+            "semantic.read-only-non-const",
+            "semantic.unreachable-transition",
+            "sfc_cross_sequence_fork"
+        ],
+        "artifact_fragments": {
+            "status.json": {
+                "missing_dependency_count": 0
+            },
+            "summary.json": {
+                "finding_count": 9,
+                "rule_counts": {
+                    "semantic.condition-always-false": 2,
+                    "semantic.read-only-non-const": 1,
+                    "semantic.unreachable-transition": 1,
+                    "sfc_cross_sequence_fork": 1,
+                    "magic_number": 4
+                }
+            }
+        },
+        "forbidden_finding_ids": [
+            "corpus.execution-error",
+            "syntax.parse"
+        ]
     },
-    "forbidden_finding_ids": [
-      "corpus.execution-error",
-      "syntax.parse"
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
     ]
-  },
-  "required_artifacts": [
-    "findings.json",
-    "status.json",
-    "summary.json"
-  ]
 }

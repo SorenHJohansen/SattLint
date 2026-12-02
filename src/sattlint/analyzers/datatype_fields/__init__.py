@@ -15,10 +15,10 @@ from typing import Any
 from sattlint.parser_api import BasePicture
 
 from ...reporting.variables_report import DATATYPE_FIELD_ANALYSIS_KINDS, VariablesReport
-from ..framework import AnalysisContext
+from ..framework import AnalysisContext, FieldUsageOnlyAnalyzer, published_variable_analyzer
 from ..variables import analyze_variables as _analyze_variables_impl
 
-__all__ = ["analyze_datatype_fields"]
+__all__ = ["analyze_datatype_fields", "run"]
 
 
 def analyze_datatype_fields(
@@ -35,7 +35,17 @@ def analyze_datatype_fields(
     Delegates to :func:`analyze_variables` with the three datatype-field kinds
     explicitly selected. Reverse-consumer loading is driven by
     ``analyzed_target_is_library`` exactly like the ``variables`` analyzer.
+
+    When a full variable analyzer is already published on the shared context,
+    this run only needs field evidence: it skips access-graph, per-access
+    location, and effect-flow bookkeeping and leaves the full analyzer in place
+    for later checks.
     """
+    shared_artifacts = analysis_context.shared_artifacts if analysis_context is not None else None
+    published = published_variable_analyzer(None if shared_artifacts is None else shared_artifacts.variable_analyzer)
+    reuse_full_variables = published is not None and not (
+        isinstance(published, FieldUsageOnlyAnalyzer) and published.field_usage_only
+    )
     return _analyze_variables_impl(
         base_picture,
         analysis_context=analysis_context,
@@ -46,4 +56,18 @@ def analyze_datatype_fields(
         selected_issue_kinds=frozenset(DATATYPE_FIELD_ANALYSIS_KINDS),
         config=config,
         status_update_fn=status_update_fn,
+        field_usage_only=reuse_full_variables,
+        publish_shared_artifacts=not reuse_full_variables,
+    )
+
+
+def run(context: AnalysisContext) -> VariablesReport:
+    """Run the analyzer from the registry's single context contract."""
+    return analyze_datatype_fields(
+        context.base_picture,
+        analysis_context=context,
+        debug=context.debug,
+        unavailable_libraries=context.unavailable_libraries,
+        analyzed_target_is_library=context.target_is_library,
+        config=context.config,
     )

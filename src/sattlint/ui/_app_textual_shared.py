@@ -2,137 +2,132 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 import os
+from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Protocol, TypeGuard, overload
+
+from textual import constants as _textual_constants
+from textual.widgets import RichLog, Static
 
 from ..cli.interaction import MenuInteraction
 from ..config.types import ConfigDict
 from ..core.syntax import CodeMode, code_ext_candidates, normalize_code_mode
+from ..project.root_order import ordered_roots
+from ..utils.casefolding import identifier_key
+
+if TYPE_CHECKING:
+    from textual.visual import VisualType
+    from textual.widget import Widget
+
+log = logging.getLogger(__name__)
+
+#: The value a modal hands back: a menu key or prompt text, a confirmation, or
+#: ``None`` when the request ended without a choice.
+type _InteractionResponse = str | bool | None
 
 APP_SHELL_BINDINGS: list[tuple[str, str, str]] = [
     ("ctrl+1", "show_analyze", "Analyze"),
     ("ctrl+2", "show_results", "Results"),
     ("ctrl+3", "show_setup", "Configuration Settings"),
     ("ctrl+4", "show_settings", "App Settings"),
-    ("ctrl+5", "show_output", "Output"),
+    ("ctrl+5", "show_output", "Change Review"),
+    ("escape", "cancel_run", "Cancel run"),
     ("ctrl+c", "copy_output", "Copy Output"),
     ("tab", "focus_next_control", "Next"),
     ("shift+tab", "focus_previous_control", "Prev"),
 ]
 
-_SessionOutputLog: type[Any] | None = None
-_TEXTUAL_COLOR_SYSTEM_ENV = "TEXTUAL_COLOR_SYSTEM"
+_COLOR_SYSTEM_ENV = "TEXTUAL_COLOR_SYSTEM"
 
-# Prefer 24-bit color for the Textual shell unless the caller explicitly overrides it.
-os.environ.setdefault(_TEXTUAL_COLOR_SYSTEM_ENV, "truecolor")
-
-try:
-    from textual.app import App as _ImportedTextualApp  # type: ignore[import-untyped]
-    from textual.app import ComposeResult as _ImportedComposeResult  # type: ignore[import-untyped]
-    from textual.containers import Horizontal as _ImportedHorizontal  # type: ignore[import-untyped]
-    from textual.containers import Vertical as _ImportedVertical  # type: ignore[import-untyped]
-    from textual.css.query import NoMatches as _ImportedNoMatches  # type: ignore[import-untyped]
-    from textual.css.query import WrongType as _ImportedWrongType  # type: ignore[import-untyped]
-    from textual.screen import ModalScreen as _ImportedModalScreen  # type: ignore[import-untyped]
-    from textual.widgets import Button as _ImportedButton  # type: ignore[import-untyped]
-    from textual.widgets import DirectoryTree as _ImportedDirectoryTree  # type: ignore[import-untyped]
-    from textual.widgets import Footer as _ImportedFooter  # type: ignore[import-untyped]
-    from textual.widgets import Input as _ImportedInput  # type: ignore[import-untyped]
-    from textual.widgets import ListItem as _ImportedListItem  # type: ignore[import-untyped]
-    from textual.widgets import ListView as _ImportedListView  # type: ignore[import-untyped]
-    from textual.widgets import Log as _ImportedLog  # type: ignore[import-untyped]
-    from textual.widgets import RichLog as _ImportedRichLog  # type: ignore[import-untyped]
-    from textual.widgets import SelectionList as _ImportedSelectionList  # type: ignore[import-untyped]
-    from textual.widgets import Static as _ImportedStatic  # type: ignore[import-untyped]
-    from textual.widgets import TextArea as _ImportedTextArea  # type: ignore[import-untyped]
-    from textual.widgets import Tree as _ImportedTree  # type: ignore[import-untyped]
-    from textual.widgets.option_list import (
-        OptionDoesNotExist as _ImportedOptionDoesNotExist,  # type: ignore[import-untyped]
-    )
-except ImportError:  # pragma: no cover - optional dependency path
-    _TEXTUAL_APP: Any = None
-    _TEXTUAL_COMPOSE_RESULT: Any = Any
-    _TEXTUAL_QUERY_ERRORS: tuple[type[BaseException], ...] = (LookupError, AttributeError, TypeError)
-    _TEXTUAL_HORIZONTAL: Any = None
-    _TEXTUAL_VERTICAL: Any = None
-    _TEXTUAL_MODAL_SCREEN: Any = object
-    _TEXTUAL_BUTTON: Any = None
-    _TEXTUAL_DIRECTORY_TREE: Any = None
-    _TEXTUAL_FOOTER: Any = None
-    _TEXTUAL_INPUT: Any = None
-    _TEXTUAL_LIST_ITEM: Any = None
-    _TEXTUAL_LIST_VIEW: Any = None
-    _TEXTUAL_LOG: Any = None
-    _TEXTUAL_OPTION_LIST_ERRORS: tuple[type[BaseException], ...] = (LookupError,)
-    _TEXTUAL_RICH_LOG: Any = None
-    _TEXTUAL_SELECTION_LIST: Any = None
-    _TEXTUAL_STATIC: Any = None
-    _TEXTUAL_TEXT_AREA: Any = None
-    _TEXTUAL_TREE: Any = None
-else:
-
-    class _CompatStatic(_ImportedStatic):  # pyright: ignore[reportUntypedBaseClass]
-        @property
-        def renderable(self) -> object:
-            return self.content
-
-    _TEXTUAL_APP = _ImportedTextualApp
-    _TEXTUAL_COMPOSE_RESULT = _ImportedComposeResult
-    _TEXTUAL_QUERY_ERRORS = (_ImportedNoMatches, _ImportedWrongType)
-    _TEXTUAL_HORIZONTAL = _ImportedHorizontal
-    _TEXTUAL_VERTICAL = _ImportedVertical
-    _TEXTUAL_MODAL_SCREEN = _ImportedModalScreen
-    _TEXTUAL_BUTTON = _ImportedButton
-    _TEXTUAL_DIRECTORY_TREE = _ImportedDirectoryTree
-    _TEXTUAL_FOOTER = _ImportedFooter
-    _TEXTUAL_INPUT = _ImportedInput
-    _TEXTUAL_LIST_ITEM = _ImportedListItem
-    _TEXTUAL_LIST_VIEW = _ImportedListView
-    _TEXTUAL_LOG = _ImportedLog
-    _TEXTUAL_OPTION_LIST_ERRORS = (_ImportedOptionDoesNotExist,)
-    _TEXTUAL_RICH_LOG = _ImportedRichLog
-    _TEXTUAL_SELECTION_LIST = _ImportedSelectionList
-    _TEXTUAL_STATIC = _CompatStatic
-    _TEXTUAL_TEXT_AREA = _ImportedTextArea
-    _TEXTUAL_TREE = _ImportedTree
+# Prefer 24-bit color for the Textual shell unless the caller explicitly
+# overrides it. Textual reads the environment once into a module constant when
+# it is first imported, which can happen before this package, so set the
+# constant the app reads as well.
+_COLOR_SYSTEM = os.environ.setdefault(_COLOR_SYSTEM_ENV, "truecolor")
+_textual_constants.COLOR_SYSTEM = _COLOR_SYSTEM
 
 
-if _TEXTUAL_RICH_LOG is not None:
+class _CompatStatic(Static):
+    def __init__(
+        self,
+        content: VisualType = "",
+        *,
+        expand: bool = False,
+        shrink: bool = False,
+        markup: bool = False,
+        name: str | None = None,
+        id: str | None = None,
+        classes: str | None = None,
+        disabled: bool = False,
+    ) -> None:
+        # Static parses Rich markup by default, and the UI feeds it
+        # untrusted text such as exception messages, project paths, and file
+        # names. A bracketed message would lose text or raise MarkupError
+        # exactly when the error dialog is needed, so plain text is the
+        # default here. Callers that want markup pass ``markup=True``.
+        super().__init__(
+            content,
+            expand=expand,
+            shrink=shrink,
+            markup=markup,
+            name=name,
+            id=id,
+            classes=classes,
+            disabled=disabled,
+        )
 
-    class _RichSessionOutputLog(_TEXTUAL_RICH_LOG):
-        def __init__(self, *, id: str | None = None, classes: str | None = None) -> None:
-            super().__init__(id=id, classes=classes, wrap=True, highlight=False, markup=False, auto_scroll=False)
-            self._plain_text_parts: list[str] = []
-            self.read_only = True
-            self.show_line_numbers = False
-
-        @property
-        def text(self) -> str:
-            return "".join(self._plain_text_parts)
-
-        @property
-        def selected_text(self) -> str:
-            return ""
-
-        def append_plain_text(self, text: str) -> None:
-            if text:
-                self._plain_text_parts.append(text)
-
-    _SessionOutputLog = _RichSessionOutputLog
+    @property
+    def renderable(self) -> VisualType:
+        return self.content
 
 
-else:
-    _SessionOutputLog = None
+class _SessionOutputLog(RichLog):
+    def __init__(self, *, id: str | None = None, classes: str | None = None) -> None:
+        super().__init__(id=id, classes=classes, wrap=True, highlight=False, markup=False, auto_scroll=False)
+        self._plain_text_parts: list[str] = []
+        self.read_only = True
+        self.show_line_numbers = False
+
+    @property
+    def text(self) -> str:
+        return "".join(self._plain_text_parts)
+
+    @property
+    def selected_text(self) -> str:
+        return ""
+
+    def append_plain_text(self, text: str) -> None:
+        if text:
+            self._plain_text_parts.append(text)
 
 
-def has_textual() -> bool:
-    return _TEXTUAL_APP is not None
+class _QueryHost(Protocol):
+    """The DOM-node surface this module relies on for widget lookups."""
+
+    @overload
+    def query_exactly_one(self, selector: str) -> Widget: ...
+
+    @overload
+    def query_exactly_one[WidgetT](self, selector: str, expect_type: type[WidgetT]) -> WidgetT: ...
 
 
-def _query_required(widget_owner: Any, selector: str, expected_type: Any | None = None) -> Any:
+@overload
+def _query_required(widget_owner: _QueryHost, selector: str) -> Widget: ...
+
+
+@overload
+def _query_required[WidgetT: Widget](
+    widget_owner: _QueryHost, selector: str, expected_type: type[WidgetT]
+) -> WidgetT: ...
+
+
+def _query_required[WidgetT: Widget](
+    widget_owner: _QueryHost, selector: str, expected_type: type[WidgetT] | None = None
+) -> Widget:
     if expected_type is None:
         return widget_owner.query_exactly_one(selector)
     return widget_owner.query_exactly_one(selector, expected_type)
@@ -140,6 +135,31 @@ def _query_required(widget_owner: Any, selector: str, expected_type: Any | None 
 
 DEFAULT_SHELL_TITLE = "SattLint"
 _ANALYZER_LIST_ID_PREFIX = "analyze-section-"
+
+#: A minimal stylesheet for an installation whose package data is incomplete.
+#: Textual runs with its own defaults, so the shell must not fail to import over
+#: a missing file; this keeps the screen background and text readable.
+DEFAULT_SHELL_CSS = """Screen {
+    background: $background;
+    color: $foreground;
+}
+"""
+
+
+def load_shell_css(css_path: Path | None = None) -> str:
+    """Read the packaged shell stylesheet, or return the fallback.
+
+    A wheel built without its package data, or a trimmed installation, can be
+    missing ``app_textual.tcss``. The shell then loses its authored layout but
+    still starts, which is preferable to failing at import time.
+    """
+    path = css_path if css_path is not None else Path(__file__).with_name("app_textual.tcss")
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        log.warning("Shell stylesheet %s is missing; using the minimal fallback.", path)
+        return DEFAULT_SHELL_CSS
+
 
 MENU_DEFINITIONS: list[tuple[str, str]] = [
     ("Open Configuration", "menu-file-open-project"),
@@ -150,10 +170,10 @@ MENU_DEFINITIONS: list[tuple[str, str]] = [
 
 NO_PROJECT_NOTICE = (
     "No configuration is open.\n\n"
-    "Use Open Configuration or New Configuration from the File menu to load or create a "
-    "configuration before analyzing, viewing results, or changing the setup."
+    "Use Open Configuration or New Configuration in the top bar to load or create a "
+    "configuration before analyzing, viewing results, or changing the configuration settings."
 )
-TEXTUAL_SHELL_CSS = Path(__file__).with_name("app_textual.tcss").read_text(encoding="utf-8")
+TEXTUAL_SHELL_CSS = load_shell_css()
 
 
 @dataclass(frozen=True)
@@ -184,22 +204,23 @@ class InteractionRequest:
 
     kind: str
     title: str | None = None
-    options: tuple[Any, ...] = ()
+    options: tuple[_MenuOption, ...] = ()
     message: str | None = None
     default: str | None = None
     intro: str | None = None
     note: str | None = None
-    response: object | None = None
-    result_future: Future[object | None] = field(default_factory=Future, repr=False)
+    response: _InteractionResponse = None
+    cancelled: bool = False
+    result_future: Future[_InteractionResponse] = field(default_factory=Future[_InteractionResponse], repr=False)
 
 
 class TextualInteractionBridge:
     """Adapts the shared CLI interaction protocol onto the Textual request/response UI."""
 
-    def __init__(self, *, submit_request_fn: Any) -> None:
+    def __init__(self, *, submit_request_fn: Callable[[InteractionRequest], None]) -> None:
         self._submit_request_fn = submit_request_fn
 
-    def _request(self, request: InteractionRequest) -> object:
+    def _request(self, request: InteractionRequest) -> _InteractionResponse:
         try:
             self._submit_request_fn(request)
         except BaseException as exc:
@@ -208,7 +229,7 @@ class TextualInteractionBridge:
             raise
         return request.result_future.result()
 
-    async def _request_async(self, request: InteractionRequest) -> object:
+    async def _request_async(self, request: InteractionRequest) -> _InteractionResponse:
         try:
             self._submit_request_fn(request)
         except BaseException as exc:
@@ -228,7 +249,7 @@ class TextualInteractionBridge:
     def choose_menu_option(
         self,
         title: str,
-        options: list[Any] | tuple[Any, ...],
+        options: list[_MenuOption] | tuple[_MenuOption, ...],
         *,
         intro: str | None = None,
         note: str | None = None,
@@ -247,7 +268,7 @@ class TextualInteractionBridge:
     async def choose_menu_option_async(
         self,
         title: str,
-        options: list[Any] | tuple[Any, ...],
+        options: list[_MenuOption] | tuple[_MenuOption, ...],
         *,
         intro: str | None = None,
         note: str | None = None,
@@ -289,7 +310,7 @@ class TextualInteractionBridge:
 
 
 class _TextualOutput(io.TextIOBase):
-    def __init__(self, *, emit_text_fn: Any) -> None:
+    def __init__(self, *, emit_text_fn: Callable[[str], None]) -> None:
         self._emit_text_fn = emit_text_fn
 
     def write(self, text: str) -> int:
@@ -301,8 +322,8 @@ class _TextualOutput(io.TextIOBase):
         return None
 
 
-def _menu_option_keys(options: tuple[Any, ...]) -> tuple[str, ...]:
-    return tuple(str(getattr(option, "key", "")).strip().casefold() for option in options if getattr(option, "key", ""))
+def _menu_option_keys(options: tuple[_MenuOption, ...]) -> tuple[str, ...]:
+    return tuple(option.key.strip().casefold() for option in options if option.key)
 
 
 def advance_menu_choice_buffer(
@@ -359,11 +380,16 @@ def _stringify_value(value: object | None) -> str:
     return "" if value is None else str(value)
 
 
+def _is_object_list(value: object | None) -> TypeGuard[list[object]]:
+    """Narrow an untyped config value to a list whose elements are only read."""
+    return isinstance(value, list)
+
+
 def _stringify_list_values(values: object | None) -> tuple[str, ...]:
-    if not isinstance(values, list):
+    if not _is_object_list(values):
         return ()
     result: list[str] = []
-    for item in cast(list[object], values):
+    for item in values:
         text = _stringify_value(item).strip()
         if text:
             result.append(text)
@@ -371,24 +397,14 @@ def _stringify_list_values(values: object | None) -> tuple[str, ...]:
 
 
 def _config_directory_paths(cfg: ConfigDict) -> tuple[Path, ...]:
-    other_dirs = cast(list[object], cfg.get("other_lib_dirs", []))
+    other_dirs = cfg.get("other_lib_dirs", [])
     values = [
-        _stringify_value(cast(object | None, cfg.get("program_dir", ""))),
-        _stringify_value(cast(object | None, cfg.get("ABB_lib_dir", ""))),
+        _stringify_value(cfg.get("program_dir", "")),
         *(_stringify_value(value) for value in other_dirs),
+        _stringify_value(cfg.get("ABB_lib_dir", "")),
     ]
-    paths: list[Path] = []
-    seen: set[str] = set()
-    for value in values:
-        text = value.strip()
-        if not text:
-            continue
-        key = text.casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        paths.append(Path(text))
-    return tuple(paths)
+    roots = [Path(text).expanduser() for value in values if (text := value.strip())]
+    return ordered_roots(roots)
 
 
 def _setup_candidate_is_available(cfg: ConfigDict, files: tuple[Path, ...]) -> bool:
@@ -409,7 +425,7 @@ def discover_setup_target_candidates(cfg: ConfigDict) -> tuple[_SetupTargetCandi
         if not directory.exists() or not directory.is_dir():
             continue
         try:
-            entries = sorted(directory.iterdir(), key=lambda path: path.name.casefold())
+            entries = sorted(directory.iterdir(), key=lambda path: identifier_key(path.name))
         except OSError:
             continue
 
@@ -419,25 +435,21 @@ def discover_setup_target_candidates(cfg: ConfigDict) -> tuple[_SetupTargetCandi
             suffix = entry.suffix.casefold()
             if suffix not in preview_extensions:
                 continue
-            key = entry.stem.casefold()
+            key = identifier_key(entry.stem)
             preview_files_by_stem.setdefault(key, []).append(entry)
             if suffix in candidate_program_extensions:
                 candidate_keys.add(key)
 
     candidates: list[_SetupTargetCandidate] = []
     for key in candidate_keys:
-        discovered_files = preview_files_by_stem.get(key, [])
-        if not discovered_files:
-            continue
+        discovered_files = preview_files_by_stem[key]
 
         def _preview_sort_key(path: Path) -> tuple[int, str, str]:
             resolved = path.resolve()
             parent_rank = directory_order.get(resolved.parent, len(directory_order))
-            return (parent_rank, resolved.name.casefold(), resolved.as_posix().casefold())
+            return (parent_rank, identifier_key(resolved.name), resolved.as_posix().casefold())
 
         unique_files = tuple(sorted({path.resolve() for path in discovered_files}, key=_preview_sort_key))
-        if not unique_files:
-            continue
         candidates.append(
             _SetupTargetCandidate(
                 name=unique_files[0].stem,
@@ -446,4 +458,37 @@ def discover_setup_target_candidates(cfg: ConfigDict) -> tuple[_SetupTargetCandi
             )
         )
 
-    return tuple(sorted(candidates, key=lambda candidate: candidate.name.casefold()))
+    return tuple(sorted(candidates, key=lambda candidate: identifier_key(candidate.name)))
+
+
+# The sibling UI modules import these helpers and widget classes, which per-file
+# unused analysis cannot see. Listing them here states the module's real surface.
+__all__ = [
+    "APP_SHELL_BINDINGS",
+    "DEFAULT_SHELL_CSS",
+    "DEFAULT_SHELL_TITLE",
+    "MENU_DEFINITIONS",
+    "NO_PROJECT_NOTICE",
+    "TEXTUAL_SHELL_CSS",
+    "_ANALYZER_LIST_ID_PREFIX",
+    "InteractionRequest",
+    "TextualInteractionBridge",
+    "_CompatStatic",
+    "_InteractionResponse",
+    "_MenuOption",
+    "_QueryHost",
+    "_SessionOutputLog",
+    "_SetupTargetCandidate",
+    "_ShellViewState",
+    "_TextualOutput",
+    "_config_directory_paths",
+    "_menu_option_keys",
+    "_query_required",
+    "_stringify_list_values",
+    "_stringify_value",
+    "advance_menu_choice_buffer",
+    "discover_setup_target_candidates",
+    "interaction_ledger_text",
+    "load_shell_css",
+    "resolve_shell_title",
+]

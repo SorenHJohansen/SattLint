@@ -1,0 +1,14 @@
+slproj_version = 2
+analyzed_programs_and_libraries = ["App", "MiddleLib", "LeafLib"]
+analyzers = ["variables", "datatype-fields", "moduletype-usage"]
+mode = "draft"
+program_dir = "programs"
+ABB_lib_dir = ""
+other_lib_dirs = ["libs_middle", "libs_leaf"]
+
+[string_capacities]
+identstring = 15
+tagstring = 30
+string = 40
+linestring = 80
+maxstring = 140

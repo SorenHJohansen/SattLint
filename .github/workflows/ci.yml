@@ -6,6 +6,8 @@ on:
   push:
     branches:
       - main
+  schedule:
+    - cron: "0 4 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -18,6 +20,7 @@ permissions:
 jobs:
   linux-gate:
     name: Linux gate
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -36,7 +39,7 @@ jobs:
           cache-dependency-glob: "uv.lock"
 
       - name: Install the locked dev environment
-        run: uv sync --frozen --extra dev
+        run: uv sync --locked --extra dev
 
       - name: Ruff lint
         run: uv run --frozen ruff check .
@@ -47,10 +50,47 @@ jobs:
       - name: Pyright on production code and tests
         run: uv run --frozen pyright src/sattlint tests
 
+      # The changelog and the package version must name the same release. This
+      # runs on its own so a mismatch fails with a named check instead of inside
+      # the full suite.
+      - name: Release state check
+        run: uv run --frozen python -m pytest tests/test_release_state.py -q
+
+      # Only a tagged build compares against a tag, so ordinary branch and pull
+      # request runs keep the candidate [Unreleased] semantics. A tag must name
+      # the package version, and that version must already have a dated
+      # changelog section.
+      - name: Check the tag has a dated changelog section
+        if: github.ref_type == 'tag'
+        run: |
+          uv run --frozen python - <<'PY'
+          import os
+          import sys
+
+          from tests.test_release_state import changelog_sections, release_problems
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          problems = release_problems(tag, changelog_sections())
+          for problem in problems:
+              print(f"::error::{problem}")
+          if problems:
+              sys.exit(1)
+          print(f"Tag {tag} matches the package version and has a dated changelog section")
+          PY
+
+      # Ruff, Pyright, and the docs check run above or in their own job; the
+      # remaining hooks keep whitespace, end-of-file, YAML/TOML,
+      # merge-conflict, line-ending and large-file checks on CI instead of only
+      # on developer machines.
+      - name: Pre-commit hygiene hooks
+        env:
+          SKIP: ruff,ruff-format,pyright,docs-check
+        run: uv run --frozen pre-commit run --all-files --show-diff-on-failure
+
       - name: Full pytest with coverage
         run: >-
           uv run --frozen python -m pytest -q --tb=short --cov=sattlint
-          --cov-report=term-missing --cov-fail-under=80
+          --cov-branch --cov-report=term-missing --cov-fail-under=100
 
       - name: Package smoke (clean wheel install)
         run: |
@@ -61,8 +101,192 @@ jobs:
           /tmp/clean-venv/bin/python -c "import sattlint.ui; print('ui package importable')"
           /tmp/clean-venv/bin/python -c "from sattlint.cli.startup import cli; print('entry point reachable')"
 
+  # The ratio gate catches caching and scaling regressions without an absolute
+  # wall-clock limit, which would flake on a shared runner. The generated
+  # project and every cache live under a temporary directory.
+  benchmark:
+    name: Benchmark ratios
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Require the benchmark unit template
+        run: |
+          if [[ ! -f bench/unit_template.s ]]; then
+            echo "::error::bench/unit_template.s is missing from the checkout; .gitignore must not ignore it"
+            exit 1
+          fi
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install the locked dev environment
+        run: uv sync --locked --extra dev
+
+      - name: Pyright on the benchmark harness
+        run: uv run --frozen pyright bench
+
+      # Proves the gate fails on a synthetic regression before spending time on
+      # a real measurement.
+      - name: Benchmark gate self-check
+        timeout-minutes: 1
+        run: uv run --frozen python -m bench.run_benchmark --self-check
+
+      - name: Benchmark ratio gate
+        timeout-minutes: 5
+        run: >-
+          uv run --frozen python -m bench.run_benchmark
+          --json-out "$RUNNER_TEMP/benchmark.json"
+
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: benchmark-results
+          path: ${{ runner.temp }}/benchmark.json
+          if-no-files-found: ignore
+
+  # Absolute times are only comparable on one fixed machine. This nightly job
+  # runs on the repository's benchmark runner and allows a 25 percent growth
+  # over the checked-in medians. Refresh the baseline on that runner after a
+  # hardware or dependency change.
+  benchmark-budget:
+    name: Benchmark absolute budget
+    if: github.event_name == 'schedule'
+    # The repository's nightly budget runner is its single self-hosted Linux
+    # x86_64 runner. Absolute medians are only compared there.
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Require the benchmark unit template
+        run: |
+          if [[ ! -f bench/unit_template.s ]]; then
+            echo "::error::bench/unit_template.s is missing from the checkout; .gitignore must not ignore it"
+            exit 1
+          fi
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install the locked dev environment
+        run: uv sync --locked --extra dev
+
+      - name: Benchmark absolute budget
+        timeout-minutes: 15
+        run: >-
+          uv run --frozen python -m bench.run_benchmark
+          --absolute-budget
+          --json-out "$RUNNER_TEMP/benchmark-budget.json"
+
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: benchmark-budget-results
+          path: ${{ runner.temp }}/benchmark-budget.json
+          if-no-files-found: ignore
+
+  packaging:
+    name: Packaging (Python ${{ matrix.python-version }})
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.14"]
+    env:
+      # A fixed epoch makes the wheel byte-reproducible; the sdist backend
+      # stamps its archive metadata with the build instant, so its members are
+      # compared by content instead.
+      SOURCE_DATE_EPOCH: "1735689600"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install the pinned build frontend
+        run: python -m pip install "build==1.6.1" "twine==7.0.0"
+
+      - name: Build both distributions twice
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m build --outdir dist-a
+          python -m build --outdir dist-b
+          # The wheel is byte-identical under a fixed SOURCE_DATE_EPOCH.
+          for wheel in dist-a/*.whl; do
+            cmp "${wheel}" "dist-b/$(basename "${wheel}")"
+          done
+          # The sdist backend stamps the archive metadata with the build
+          # instant, so compare the members and their bytes instead.
+          python - <<'PY'
+          import glob
+          import hashlib
+          import tarfile
+
+          def contents(pattern):
+              path = glob.glob(pattern)[0]
+              with tarfile.open(path) as archive:
+                  return {
+                      member.name: hashlib.sha256(archive.extractfile(member).read()).hexdigest()
+                      for member in archive.getmembers()
+                      if member.isfile()
+                  }
+
+          assert contents("dist-a/*.tar.gz") == contents("dist-b/*.tar.gz")
+          print("sdist member contents are identical")
+          PY
+
+      - name: Check distribution metadata
+        run: python -m twine check dist-a/*
+
+      # Both artifacts must install and expose the same commands, carry the
+      # repository's own assets, and analyze a generated project on every
+      # supported interpreter. Installing the sdist proves it carries the
+      # package data, not just the wheel.
+      - name: Install and analyze the wheel and the sdist
+        shell: bash
+        run: |
+          set -euo pipefail
+          for artifact in dist-a/*.whl dist-a/*.tar.gz; do
+            python scripts/check_release_artifacts.py install-smoke "${artifact}"
+          done
+
+      # The archives must carry exactly the expected assets and stylesheet, and
+      # must leave tests, documentation, scripts, and generated egg-info out.
+      - name: Verify the distribution contents
+        run: python scripts/check_release_artifacts.py contents dist-a
+
   windows-gate:
     name: Windows gate
+    if: github.event_name != 'schedule'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -81,7 +305,7 @@ jobs:
           cache-dependency-glob: "uv.lock"
 
       - name: Install the locked dev environment
-        run: uv sync --frozen --extra dev
+        run: uv sync --locked --extra dev
 
       - name: Ruff lint
         run: uv run --frozen ruff check .
@@ -107,6 +331,7 @@ jobs:
 
   fuzz-smoke:
     name: Fuzz smoke (SattLint-owned readers)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -124,8 +349,18 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
 
+      # atheris publishes manylinux x86_64 wheels only. Fail with a clear
+      # message if the job ever moves to another architecture or OS rather than
+      # letting dependency resolution fail with an unrelated error.
+      - name: Require a Linux x86_64 runner
+        run: |
+          if [ "$(uname -s)/$(uname -m)" != "Linux/x86_64" ]; then
+            echo "::error::the fuzz extra requires a Linux x86_64 runner (atheris wheels)"
+            exit 1
+          fi
+
       - name: Install the locked fuzz environment
-        run: uv sync --frozen --extra fuzz
+        run: uv sync --locked --extra fuzz
 
       - name: ICF reader fuzz smoke
         run: uv run --frozen python scripts/fuzz/icf_fuzzer.py -runs=200000 -max_len=4096 -timeout=5
@@ -135,6 +370,7 @@ jobs:
 
   dependency-audit:
     name: Dependency audit
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -153,13 +389,14 @@ jobs:
           cache-dependency-glob: "uv.lock"
 
       - name: Install the locked dev environment
-        run: uv sync --frozen --extra dev
+        run: uv sync --locked --extra dev
 
       - name: Audit the locked dependency set
         run: uv run --frozen pip-audit
 
   docs:
     name: Docs
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -168,11 +405,6 @@ jobs:
 
       - name: Markdown style
         uses: DavidAnson/markdownlint-cli2-action@696eb3f2509270d7b882d2aa68347bc676e7af34 # v25.0.0
-        with:
-          globs: |
-            *.md
-            docs/**/*.md
-            .github/**/*.md
 
       - name: Set up Python 3.13
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

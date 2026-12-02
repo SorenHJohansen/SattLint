@@ -8,13 +8,16 @@
         ],
         "artifact_fragments": {
             "status.json": {
-                "execution_status": "ok",
                 "missing_dependency_count": 0
             },
             "summary.json": {
                 "rule_counts": {
-                    "semantic.dead-overwrite": 1
-                }
+                    "semantic.dead-overwrite": 1,
+                    "magic_number": 1,
+                    "semantic.never-read-write": 1,
+                    "semantic.read-only-non-const": 1
+                },
+                "finding_count": 4
             }
         },
         "forbidden_finding_ids": [

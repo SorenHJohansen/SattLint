@@ -9,250 +9,76 @@ layered refactor.
 from __future__ import annotations
 
 import io
-import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import redirect_stdout
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
-from time import perf_counter
 from typing import Any, cast
 
 from sattlint.parser_api import BasePicture
 
 from .. import config as config_module
-from ..analyzers import catalog as analysis_catalog_module
-from ..analyzers import dispatch as analysis_dispatch_module
-from ..analyzers.framework import (
-    AnalysisSharedArtifacts,
-    SimpleReport,
-    build_analysis_context,
-)
-from ..analyzers.shared.instance_paths import rewrite_typedef_paths
-from ..cache import AnalysisReportCache, compute_analysis_report_cache_key, get_cache_dir
+from ..analyzers import registry as analysis_dispatch_module
+from ..analyzers.framework import AnalyzerSpec
+from ..cache import AnalysisReportCache, compute_analysis_report_cache_key, get_cache_dir_or_none
+from ..cache.decoding import as_object_mapping
 from ..config.types import ConfigDict
+from ..config.validation import target_exists
 from ..core import profiling as profiling_module
 from ..core.debug import debug_enabled
+from ..core.progress import AnalysisProgressEvent, ProgressCallback, ProgressPhase
 from ..core.terminal import flush_stdout
 from ..models.project_graph import ProjectGraph
 from ..project import cache as report_cache_module
-from ..reporting.target_report import normalize_report_target_name
-from ..runs import (
-    DEFAULT_RUN_HISTORY_LIMIT,
-    RunAnalyzerRecord,
-    RunRecord,
-    RunTargetRecord,
-    get_runs_dir,
-    prune_runs,
-    save_run,
-)
+from ..project import loading as project_loading_module
+from ..project.support import LoadFailureDetail
+from ..utils.casefolding import unit_key
+from . import checks_execution, checks_records
 from . import output as output_module
 from . import project as project_application
-from .findings import AnalysisFinding, extract_report_findings
+from .checks_execution import TargetExecution, partition_analyzers, run_per_run_analyzer
+from .checks_records import build_run_record
+from .checks_results import (
+    AnalyzerFailure,
+    ChecksAnalyzerResult,
+    ChecksRunResult,
+    ChecksTargetResult,
+    LoadFailureLog,
+    TargetCompleteness,
+    TargetLoadFailure,
+    build_run_result,
+)
+
+__all__ = [
+    "AnalyzerFailure",
+    "ChecksAnalyzerResult",
+    "ChecksRunResult",
+    "ChecksTargetResult",
+    "TargetCompleteness",
+    "TargetLoadFailure",
+    "_iter_loaded_projects",
+    "build_run_record",
+    "collect_run_checks_result",
+    "run_checks",
+    "run_checks_result",
+]
 
 LoadedProject = project_application.LoadedProject
-
-
-@dataclass(frozen=True, slots=True)
-class ChecksAnalyzerResult:
-    key: str
-    name: str
-    status: str
-    summary: str | None = None
-    report_kind: str | None = None
-    issue_count: int | None = None
-    findings: tuple[AnalysisFinding, ...] = ()
-    duration_ms: float | None = None
-    phase_timings_ms: tuple[dict[str, object], ...] = ()
-    skip_reason: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class ChecksTargetResult:
-    target_name: str
-    is_library: bool
-    analyzers: tuple[ChecksAnalyzerResult, ...]
-    stage_timings_ms: dict[str, float] | None = None
-    graphics_timings_ms: dict[str, float] | None = None
-    analyzer_bottleneck: dict[str, object] | None = None
-    analyzer_phase_bottleneck: dict[str, object] | None = None
-    shared_artifact_profile: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class TargetLoadFailure:
-    target_name: str
-    message: str
-
-
-@dataclass(frozen=True, slots=True)
-class ChecksRunResult:
-    output_lines: tuple[str, ...]
-    targets: tuple[ChecksTargetResult, ...] = ()
-    selected_analyzers: tuple[str, ...] = ()
-    cancelled: bool = False
-    run_id: str | None = None
-    failures: tuple[TargetLoadFailure, ...] = ()
-
-
-def _issue_count_for_report(report: object) -> int | None:
-    issues = getattr(report, "issues", None)
-    if not isinstance(issues, list):
-        return None
-    return len(cast(list[object], issues))
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
-def _run_history_enabled(cfg: ConfigDict) -> bool:
-    run_history = cast(object, cfg.get("run_history"))
-    if isinstance(run_history, dict):
-        mapping = cast(dict[str, object], run_history)
-        return bool(mapping.get("enabled", True))
-    return True
-
-
-def _run_history_limit(cfg: ConfigDict) -> int:
-    run_history = cast(object, cfg.get("run_history"))
-    if isinstance(run_history, dict):
-        mapping = cast(dict[str, object], run_history)
-        limit = mapping.get("limit", DEFAULT_RUN_HISTORY_LIMIT)
-        if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
-            return limit
-    return DEFAULT_RUN_HISTORY_LIMIT
-
-
-def _project_tag(cfg: ConfigDict) -> str:
-    targets = cast(object, cfg.get("analyzed_programs_and_libraries", []))
-    if isinstance(targets, list):
-        return ", ".join(str(target) for target in cast(list[object], targets) if str(target).strip())
-    return ""
-
-
-def _run_analyzer_record(result: ChecksAnalyzerResult) -> RunAnalyzerRecord:
-    return RunAnalyzerRecord(
-        key=result.key,
-        name=result.name,
-        status=result.status,
-        summary=result.summary,
-        report_kind=result.report_kind,
-        issue_count=result.issue_count,
-        findings=result.findings,
-        duration_ms=result.duration_ms,
-        phase_timings_ms=result.phase_timings_ms,
-        skip_reason=result.skip_reason,
-    )
-
-
-def _run_target_record(result: ChecksTargetResult) -> RunTargetRecord:
-    return RunTargetRecord(
-        target_name=result.target_name,
-        is_library=result.is_library,
-        analyzers=tuple(_run_analyzer_record(analyzer) for analyzer in result.analyzers),
-        stage_timings_ms=result.stage_timings_ms,
-        graphics_timings_ms=result.graphics_timings_ms,
-    )
-
-
-def build_run_record(result: ChecksRunResult, cfg: ConfigDict, *, started_at: str | None = None) -> RunRecord:
-    """Convert a checks run result into a persisted run record."""
-    return RunRecord(
-        run_id="",
-        started_at=started_at or _utc_now_iso(),
-        finished_at=_utc_now_iso(),
-        project_tag=_project_tag(cfg),
-        selected_analyzers=result.selected_analyzers,
-        targets=tuple(_run_target_record(target) for target in result.targets),
-        output_lines=result.output_lines,
-    )
-
-
-def _persist_run_result(result: ChecksRunResult, cfg: ConfigDict, *, started_at: str) -> RunRecord | None:
-    if result.cancelled or result.failures or not _run_history_enabled(cfg):
-        return None
-    runs_dir = get_runs_dir()
-    record = build_run_record(result, cfg, started_at=started_at)
-    try:
-        stored = save_run(record, runs_dir=runs_dir)
-    except OSError:
-        return None
-    prune_runs(runs_dir, limit=_run_history_limit(cfg))
-    return stored
-
-
-def _get_enabled_analyzers() -> list[Any]:
-    return cast(list[Any], analysis_catalog_module.get_default_cli_analyzers())
-
-
-def _analysis_status_text(target_name: str, spec: Any) -> str:
-    return f"Analyzing {target_name}: {spec.name} ({spec.key})"
-
-
-def _profile_analyzers_enabled() -> bool:
-    return os.environ.get("SATTLINT_PROFILE_ANALYZERS", "").strip().casefold() in {"1", "true", "yes", "on"}
-
-
-def _shared_artifact_profile_text(target_name: str, shared_artifacts: AnalysisSharedArtifacts) -> str:
-    counters = shared_artifacts.counters
-    return (
-        "Analyzer reuse profile for "
-        f"{target_name}: shared-artifact-holders={counters.shared_artifact_holders_created}, "
-        f"variable-foundation-builds={counters.variable_foundation_builds}, "
-        f"variable-root-traversals={counters.variable_root_traversals}, "
-        f"local-env-builds={counters.local_env_builds}"
-    )
 
 
 def _iter_loaded_projects(
     cfg: ConfigDict,
     *,
-    use_cache: bool = True,
-    failure_sink: Callable[[str, str], None] | None = None,
+    refresh_ast: bool = False,
+    failure_sink: Callable[[str, LoadFailureDetail], None] | None = None,
     emit_output_fn: Callable[..., None] | None = None,
+    progress_fn: ProgressCallback | None = None,
 ) -> Iterator[LoadedProject]:
     return project_application.iter_loaded_projects(
         cfg,
-        use_cache=use_cache,
+        refresh_ast=refresh_ast,
         failure_sink=failure_sink,
         emit_output_fn=project_application.emit_output if emit_output_fn is None else emit_output_fn,
-    )
-
-
-def _run_per_run_analyzer(
-    spec: Any,
-    cfg: ConfigDict,
-) -> ChecksAnalyzerResult | None:
-    started_at = perf_counter()
-    try:
-        context = build_analysis_context(
-            cast(BasePicture, None),
-            debug=debug_enabled(cfg),
-            config=cfg,
-            create_shared_artifacts=True,
-        )
-        report = analysis_dispatch_module.run_registry_analyzer(spec, context)
-    except Exception as exc:  # noqa: BLE001 - a per-run failure should not abort the run
-        return ChecksAnalyzerResult(
-            key=spec.key,
-            name=str(getattr(spec, "name", spec.key)),
-            status="failed",
-            summary=f"{getattr(spec, 'name', spec.key)} failed: {exc}",
-            issue_count=0,
-            duration_ms=round((perf_counter() - started_at) * 1000, 3),
-        )
-    typed_report = cast(SimpleReport, report)
-    summary_text = typed_report.summary()
-    findings = extract_report_findings(typed_report, default_name=str(getattr(spec, "name", spec.key)))
-    return ChecksAnalyzerResult(
-        key=spec.key,
-        name=str(getattr(spec, "name", spec.key)),
-        status="completed",
-        summary=summary_text,
-        report_kind=type(report).__name__,
-        issue_count=_issue_count_for_report(report),
-        findings=findings,
-        duration_ms=round((perf_counter() - started_at) * 1000, 3),
+        progress_fn=progress_fn,
     )
 
 
@@ -260,54 +86,273 @@ def _target_is_library(cfg: ConfigDict, project_bp: BasePicture, graph: ProjectG
     return project_application.target_is_library(cfg, project_bp, graph)
 
 
-def _rewrite_typedef_issue_paths(report: object, base_picture: BasePicture, graph: ProjectGraph) -> None:
-    issues = getattr(report, "issues", None)
-    if isinstance(issues, list):
-        rewrite_typedef_paths(cast(list[object], issues), base_picture, graph)
+def _missing_configured_targets(cfg: ConfigDict) -> tuple[str, ...]:
+    """Configured targets whose source the loader cannot find."""
+    return tuple(
+        target_name
+        for target_name in project_application.get_analyzed_targets(cfg)
+        if not target_exists(target_name, cfg)
+    )
+
+
+def _self_check_config(cfg: ConfigDict, missing: tuple[str, ...]) -> ConfigDict:
+    """The configuration the preflight should judge.
+
+    A missing target is a per-target load failure, reported beside the targets
+    that did load. The preflight must not abort the whole run for it, so it
+    judges the configuration for the targets that can be loaded. The full
+    configuration still reaches the loader, which records the missing target as
+    a failure and finishes the others.
+    """
+    if not missing:
+        return cfg
+    missing_keys = {unit_key(name) for name in missing}
+    remaining = [
+        target_name
+        for target_name in project_application.get_analyzed_targets(cfg)
+        if unit_key(target_name) not in missing_keys
+    ]
+    return cast(ConfigDict, {**cfg, "analyzed_programs_and_libraries": remaining})
 
 
 def _run_self_check_preflight(
     cfg: ConfigDict,
     *,
-    self_check_fn: Callable[[ConfigDict], bool] | None,
+    self_check_fn: Callable[[Mapping[str, object]], bool] | None,
+    selected_analyzers: tuple[str, ...] = (),
 ) -> tuple[bool, list[str]]:
     if self_check_fn is None:
         return True, []
+    # The merged config deliberately omits the selected analyzer list, but the
+    # self-check needs it to decide whether an optional directory is required.
+    # ``analyzers`` is injected from the project for checks and is not a
+    # persisted config key, so the table stays a plain mapping.
+    check_cfg: Mapping[str, object] = {**cfg, "analyzers": list(selected_analyzers)}
     buffer = io.StringIO()
     with redirect_stdout(buffer):
-        ok = self_check_fn(cfg)
+        ok = self_check_fn(check_cfg)
     lines = [line for line in buffer.getvalue().splitlines() if line.strip()]
     return ok, lines
 
 
-def collect_run_checks_result(  # noqa: PLR0915
+def _emit_self_check_failure(
+    lines: list[str],
+    emit_line: Callable[[str], None],
+) -> None:
+    for self_check_line in lines:
+        emit_line(self_check_line)
+    emit_line("❌ Self-check failed. Analysis aborted before the checks pipeline started.")
+    emit_line("Fix the reported issues and rerun.")
+    flush_stdout()
+
+
+def _iter_per_run_analyzer_results(
+    analyzers: list[AnalyzerSpec],
+    cfg: ConfigDict,
+    emit_line: Callable[[str], None],
+    *,
+    profiler: profiling_module.ProfileRecorder | None = None,
+    progress: ProgressCallback | None = None,
+) -> Iterator[ChecksTargetResult]:
+    """Yield each per-run result as soon as it finishes.
+
+    A cancellation in a later analyzer must keep the results already produced,
+    so the caller appends as it iterates instead of receiving one final tuple.
+    """
+    analyzer_total = len(analyzers)
+    for analyzer_index, per_run_spec in enumerate(analyzers, start=1):
+        if progress is not None:
+            progress(
+                AnalysisProgressEvent(
+                    phase=ProgressPhase.ANALYZING,
+                    project_wide_total=analyzer_total,
+                    analyzer_index=analyzer_index,
+                    analyzer_name=str(getattr(per_run_spec, "name", per_run_spec.key)),
+                    analyzer_key=per_run_spec.key,
+                    project_wide=True,
+                )
+            )
+        per_run_result = run_per_run_analyzer(per_run_spec, cfg)
+        if profiler is not None:
+            profiler.emit(
+                operation="checks",
+                target_name=str(getattr(per_run_spec, "name", per_run_spec.key)),
+                duration_ms=per_run_result.duration_ms or 0.0,
+                success=per_run_result.status == "completed",
+                payload={"analyzer_timings_ms": {per_run_result.key: per_run_result.duration_ms or 0.0}},
+            )
+        emit_line(f"\n=== {per_run_result.name} ({per_run_result.key}) ===")
+        if per_run_result.summary:
+            emit_line(per_run_result.summary)
+        yield ChecksTargetResult(
+            target_name=str(getattr(per_run_spec, "name", per_run_spec.key)),
+            is_library=False,
+            analyzers=(per_run_result,),
+            is_pseudo=True,
+        )
+
+
+#: Reserved report-cache entry that carries a target's parser-diagnostic counts.
+#: The key space is the analyzer key space, so the reserved name is not a
+#: selectable analyzer and can never collide with a real report.
+_COMPLETENESS_ENTRY_KEY = "@target-completeness"
+
+
+@dataclass(frozen=True, slots=True)
+class _TargetCompletenessRecord:
+    """The parser-diagnostic counts one target's load produced.
+
+    A warm run reports a target from its proven-current analyzer reports without
+    loading the graph, so it cannot recount what the parser dropped. The counts
+    ride beside those reports under their own key, which keeps a warm report as
+    truthful as the cold run that produced it.
+    """
+
+    suppressed_diagnostics: dict[str, int]
+    unavailable_libraries: tuple[str, ...]
+
+
+def _completeness_cache_key(
+    report_cache_key: Callable[[str, str], str],
+    project_key: str,
+) -> str:
+    return report_cache_key(project_key, _COMPLETENESS_ENTRY_KEY)
+
+
+def _save_completeness_record(
+    report_cache: AnalysisReportCache | None,
+    *,
+    report_cache_key: Callable[[str, str], str],
+    graph: ProjectGraph,
+    record: _TargetCompletenessRecord,
+) -> None:
+    """Store one target's counts beside the reports they belong to, best effort."""
+    if report_cache is None:
+        return
+    if not record.suppressed_diagnostics and not record.unavailable_libraries:
+        # An empty record carries no information a consumer needs, and writing
+        # it would pay a second manifest snapshot for every complete target.
+        return
+    metadata = report_cache_module.graph_analysis_cache_metadata(graph)
+    if metadata is None:
+        return
+    project_key, manifest_files = metadata
+    report_cache.save(
+        _completeness_cache_key(report_cache_key, project_key),
+        report=record,
+        files=manifest_files,
+        presented=True,
+    )
+
+
+def _load_completeness_record(
+    report_cache: AnalysisReportCache | None,
+    *,
+    report_cache_key: Callable[[str, str], str],
+    project_key: str,
+) -> _TargetCompletenessRecord | None:
+    if report_cache is None:
+        return None
+    payload = report_cache.load(_completeness_cache_key(report_cache_key, project_key))
+    payload_map = payload if as_object_mapping(payload) else None
+    if payload_map is None:
+        return None
+    record = payload_map.get("report")
+    return record if isinstance(record, _TargetCompletenessRecord) else None
+
+
+class _CompletenessLog:
+    """Collects what each target's load left unanalyzed, in target order."""
+
+    def __init__(self) -> None:
+        self._entries: dict[str, TargetCompleteness] = {}
+
+    def record_loaded(self, target_name: str, graph: ProjectGraph) -> _TargetCompletenessRecord:
+        # A graph from an older cache or a test double may predate these fields,
+        # so an absent value counts as "nothing recorded" rather than a crash.
+        suppressed = dict(cast(dict[str, int], getattr(graph, "suppressed_diagnostics", {})))
+        unavailable = tuple(sorted(cast(set[str], getattr(graph, "unavailable_libraries", set[str]()))))
+        self._entries[unit_key(target_name)] = TargetCompleteness(
+            target_name=target_name,
+            suppressed_diagnostics=dict(suppressed),
+            unavailable_libraries=unavailable,
+        )
+        return _TargetCompletenessRecord(
+            suppressed_diagnostics=dict(suppressed),
+            unavailable_libraries=unavailable,
+        )
+
+    def record_from_cache(self, target_name: str, record: _TargetCompletenessRecord | None) -> None:
+        self._entries[unit_key(target_name)] = TargetCompleteness(
+            target_name=target_name,
+            suppressed_diagnostics={} if record is None else dict(record.suppressed_diagnostics),
+            unavailable_libraries=() if record is None else record.unavailable_libraries,
+            from_cache=True,
+        )
+
+    def snapshot(self) -> tuple[TargetCompleteness, ...]:
+        return tuple(self._entries.values())
+
+
+def _iter_tracked_projects(
+    projects: Iterator[LoadedProject],
+    *,
+    completeness: _CompletenessLog,
+    report_cache: AnalysisReportCache | None,
+    report_cache_key: Callable[[str, str], str],
+) -> Iterator[LoadedProject]:
+    """Record each target's load completeness, then let its graph go.
+
+    The save runs after the consumer moved past the target, while this frame
+    still holds the graph, so no graph outlives the target it was loaded for.
+    """
+    for target_name, project_bp, graph in projects:
+        record = completeness.record_loaded(target_name, graph)
+        yield target_name, project_bp, graph
+        _save_completeness_record(
+            report_cache,
+            report_cache_key=report_cache_key,
+            graph=graph,
+            record=record,
+        )
+        del project_bp, graph
+
+
+def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state in one place
     cfg: ConfigDict,
     selected_keys: list[str] | None,
     *,
     use_cache: bool = True,
+    refresh_ast: bool = False,
     persist_run: bool = False,
+    project_path: str = "",
     iter_loaded_projects_fn: Callable[..., Iterator[LoadedProject]] | None = None,
     get_enabled_analyzers_fn: Callable[[], list[Any]] | None = None,
     target_is_library_fn: Callable[[ConfigDict, BasePicture, ProjectGraph], bool] | None = None,
-    self_check_fn: Callable[[ConfigDict], bool] | None = None,
+    self_check_fn: Callable[[Mapping[str, object]], bool] | None = None,
+    emit_output: Callable[[str], None] | None = None,
+    progress: ProgressCallback | None = None,
 ) -> ChecksRunResult:
-    if iter_loaded_projects_fn is None:
-        iter_loaded_projects_fn = _iter_loaded_projects
-    if get_enabled_analyzers_fn is None:
-        get_enabled_analyzers_fn = _get_enabled_analyzers
-    if target_is_library_fn is None:
-        target_is_library_fn = _target_is_library
+    resolved_iter_loaded_projects = (
+        _iter_loaded_projects if iter_loaded_projects_fn is None else iter_loaded_projects_fn
+    )
+    resolved_enabled_analyzers = (
+        checks_execution.get_enabled_analyzers if get_enabled_analyzers_fn is None else get_enabled_analyzers_fn
+    )
+    resolved_target_is_library = _target_is_library if target_is_library_fn is None else target_is_library_fn
+    resolved_self_check = config_module.self_check if self_check_fn is None else self_check_fn
 
-    run_started_at = _utc_now_iso()
+    run_started_at = checks_records.utc_now_iso()
     output_lines: list[str] = []
     target_results: list[ChecksTargetResult] = []
-    load_failures: list[TargetLoadFailure] = []
+    load_failures = LoadFailureLog()
+    completeness_log = _CompletenessLog()
 
     def emit_line(message: object) -> None:
-        output_lines.append(str(message))
-
-    def record_load_failure(target_name: str, message: str) -> None:
-        load_failures.append(TargetLoadFailure(target_name=target_name, message=message))
+        text = str(message)
+        output_lines.append(text)
+        if emit_output is not None:
+            emit_output(text)
 
     analysis_settings = cfg.get("analysis")
 
@@ -319,242 +364,196 @@ def collect_run_checks_result(  # noqa: PLR0915
         )
 
     analyzers = list(
-        analysis_dispatch_module.get_cli_dispatch_analyzers(
-            selected_keys=selected_keys,
-            get_enabled_analyzers_fn=get_enabled_analyzers_fn,
+        cast(
+            list[AnalyzerSpec],
+            analysis_dispatch_module.get_cli_dispatch_analyzers(
+                selected_keys=selected_keys,
+                get_enabled_analyzers_fn=resolved_enabled_analyzers,
+            ),
         )
     )
     selected_analyzer_keys = tuple(spec.key for spec in analyzers)
 
     if not analyzers:
         emit_line("❌ No matching checks found")
-        return ChecksRunResult(
-            output_lines=tuple(output_lines),
+        return build_run_result(
+            output_lines=output_lines,
+            targets=(),
             selected_analyzers=selected_analyzer_keys,
+            completeness=completeness_log.snapshot(),
         )
 
-    per_target_analyzers = [spec for spec in analyzers if getattr(spec, "scope", "per-target") == "per-target"]
-    per_run_analyzers = [spec for spec in analyzers if getattr(spec, "scope", "per-target") == "per-run"]
+    per_target_analyzers, per_run_analyzers = partition_analyzers(analyzers)
 
-    if self_check_fn is None:
-        self_check_fn = config_module.self_check
-    self_check_ok, self_check_lines = _run_self_check_preflight(cfg, self_check_fn=self_check_fn)
+    missing_targets = _missing_configured_targets(cfg) if per_target_analyzers else ()
+    self_check_ok, self_check_lines = _run_self_check_preflight(
+        _self_check_config(cfg, missing_targets),
+        self_check_fn=resolved_self_check,
+        selected_analyzers=selected_analyzer_keys,
+    )
     if not self_check_ok:
-        output_lines.extend(self_check_lines)
-        output_lines.extend(
-            [
-                "❌ Self-check failed. Analysis aborted before the checks pipeline started.",
-                "Fix the reported issues and rerun.",
-            ]
-        )
-        flush_stdout()
-        return ChecksRunResult(
-            output_lines=tuple(output_lines),
+        _emit_self_check_failure(self_check_lines, emit_line)
+        return build_run_result(
+            output_lines=output_lines,
+            targets=(),
             selected_analyzers=selected_analyzer_keys,
+            completeness=completeness_log.snapshot(),
         )
 
     emit_line("\n--- Running checks ---")
     flush_stdout()
-    report_cache = report_cache_module.create_analysis_report_cache(
-        cfg,
-        use_cache=use_cache,
-        debug_enabled_fn=debug_enabled,
-        analysis_report_cache_cls=AnalysisReportCache,
-        get_cache_dir_fn=get_cache_dir,
-    )
-    profiler = profiling_module.create_profiler()
-    try:
-        for target_name, project_bp, graph in iter_loaded_projects_fn(
+    target_names = project_application.get_analyzed_targets(cfg) if per_target_analyzers else []
+    target_total = len(target_names)
+    if progress is not None:
+        progress(
+            AnalysisProgressEvent(
+                phase=ProgressPhase.START,
+                target_total=target_total,
+                analyzer_total=len(per_target_analyzers),
+                project_wide_total=len(per_run_analyzers),
+            )
+        )
+    report_cache: AnalysisReportCache | None = None
+    if per_target_analyzers:
+        report_cache = report_cache_module.create_analysis_report_cache(
             cfg,
             use_cache=use_cache,
-            failure_sink=record_load_failure,
+            debug_enabled_fn=debug_enabled,
+            analysis_report_cache_cls=AnalysisReportCache,
+            get_cache_dir_fn=get_cache_dir_or_none,
+        )
+    profiler = profiling_module.create_profiler()
+    # A per-run-only selection has no per-target analyzer, so loading the
+    # project would pay the full parse cost for nothing.
+    projects: Iterator[LoadedProject]
+    if per_target_analyzers and progress is not None:
+        projects = resolved_iter_loaded_projects(
+            cfg,
+            refresh_ast=refresh_ast,
+            failure_sink=load_failures.record,
             emit_output_fn=emit_line,
-        ):
-            target_analyzers: list[ChecksAnalyzerResult] = []
-            target_started_at = perf_counter()
-            analyzer_timings_ms: dict[str, float] = {}
-            analyzer_phase_timings_ms: dict[str, list[dict[str, object]]] = {}
-            stage_timings_ms = profiling_module.normalize_named_timings_ms(
-                getattr(graph, "load_stage_timings", None), scale=1000.0
+            progress_fn=progress,
+        )
+    elif per_target_analyzers:
+        projects = resolved_iter_loaded_projects(
+            cfg,
+            refresh_ast=refresh_ast,
+            failure_sink=load_failures.record,
+            emit_output_fn=emit_line,
+        )
+    else:
+        projects = iter(())
+    loaded_projects = _iter_tracked_projects(
+        projects,
+        completeness=completeness_log,
+        report_cache=report_cache,
+        report_cache_key=report_cache_key,
+    )
+    execution = TargetExecution(
+        cfg=cfg,
+        analyzers=tuple(analyzers),
+        per_target_analyzers=tuple(per_target_analyzers),
+        report_cache=report_cache,
+        report_cache_key=report_cache_key,
+        profiler=profiler,
+        target_is_library_fn=resolved_target_is_library,
+        emit_line=emit_line,
+        build_module_tree=persist_run,
+        progress=progress,
+    )
+    try:
+        with project_loading_module.parser_discovery_session(cfg, targets=target_names):
+            # A target whose selected analyzers all have a proven-current report
+            # is reported from the cache. Its parser index is shared with the
+            # targets that still have to load, so one discovery scan serves the
+            # whole run.
+            probes = checks_execution.probe_cached_targets(
+                cfg,
+                target_names,
+                execution=execution,
+                project_cache_key_fn=project_application.cache_key_for_target,
+                refresh_ast=refresh_ast,
             )
-            graphics_timings_ms = profiling_module.normalize_named_timings_ms(
-                getattr(graph, "graphics_load_timings", None),
-                scale=1000.0,
-            )
-            is_library = target_is_library_fn(cfg, project_bp, graph)
-            context = build_analysis_context(
-                project_bp,
-                graph=graph,
-                debug=debug_enabled(cfg),
-                target_is_library=is_library,
-                config=cfg,
-                create_shared_artifacts=True,
-            )
-            emit_line(f"\n=== Target: {target_name} ===")
-            flush_stdout()
-            for spec in per_target_analyzers:
-                emit_line(f"\n=== {spec.name} ({spec.key}) ===")
-                flush_stdout()
-                analyzer_started_at = perf_counter()
-                try:
-                    report = output_module.run_with_live_status(
-                        _analysis_status_text(target_name, spec),
-                        lambda spec=spec, context=context, graph=graph: (
-                            report_cache_module.run_with_analysis_report_cache(
-                                graph,
-                                report_cache=report_cache,
-                                analyzer_cache_key=spec.key,
-                                run_fn=lambda spec=spec, context=context: (
-                                    analysis_dispatch_module.run_registry_analyzer(spec, context)
-                                ),
-                                compute_analysis_report_cache_key_fn=report_cache_key,
-                            )
-                        ),
-                    )
-                except KeyboardInterrupt:
-                    analyzer_timings_ms[spec.key] = round((perf_counter() - analyzer_started_at) * 1000, 3)
-                    target_analyzers.append(
-                        ChecksAnalyzerResult(
-                            key=spec.key,
-                            name=str(spec.name),
-                            status="cancelled",
-                            duration_ms=analyzer_timings_ms[spec.key],
-                        )
-                    )
-                    profiler.emit(
-                        operation="checks",
-                        target_name=target_name,
-                        duration_ms=(perf_counter() - target_started_at) * 1000,
-                        cancelled=True,
-                        payload={
-                            "selected_analyzers": [selected.key for selected in analyzers],
-                            "analyzer_timings_ms": dict(analyzer_timings_ms),
-                        },
-                    )
-                    target_results.append(
-                        ChecksTargetResult(
-                            target_name=target_name,
-                            is_library=is_library,
-                            analyzers=tuple(target_analyzers),
-                            stage_timings_ms=stage_timings_ms or None,
-                            graphics_timings_ms=graphics_timings_ms or None,
-                        )
-                    )
-                    return ChecksRunResult(
-                        output_lines=tuple(output_lines),
-                        targets=tuple(target_results),
-                        selected_analyzers=selected_analyzer_keys,
-                        cancelled=True,
-                        failures=tuple(load_failures),
-                    )
-                analyzer_timings_ms[spec.key] = round((perf_counter() - analyzer_started_at) * 1000, 3)
-                _rewrite_typedef_issue_paths(report, context.base_picture, graph)
-                phase_timings_ms = profiling_module.normalize_phase_timings_ms(getattr(report, "phase_timings", None))
-                if phase_timings_ms:
-                    analyzer_phase_timings_ms[spec.key] = phase_timings_ms
-                report = normalize_report_target_name(report, target_name)
-                summary_text = report.summary()
-                findings = extract_report_findings(report, default_name=target_name)
-                emit_line(summary_text)
-                target_analyzers.append(
-                    ChecksAnalyzerResult(
-                        key=spec.key,
-                        name=str(spec.name),
-                        status="completed",
-                        summary=summary_text,
-                        report_kind=type(report).__name__,
-                        issue_count=_issue_count_for_report(report),
-                        findings=findings,
-                        duration_ms=analyzer_timings_ms[spec.key],
-                        phase_timings_ms=tuple(analyzer_phase_timings_ms.get(spec.key, [])),
-                    )
+            for probe_name in probes:
+                # A cached target's graph is never loaded, so its counts come
+                # from the entry the cold run stored beside those reports.
+                completeness_log.record_from_cache(
+                    probe_name,
+                    _load_completeness_record(
+                        report_cache,
+                        report_cache_key=report_cache_key,
+                        project_key=project_application.cache_key_for_target(cfg, probe_name),
+                    ),
                 )
-            analyzer_bottleneck = profiling_module.bottleneck_from_named_timings(analyzer_timings_ms, kind="analyzer")
-            analyzer_phase_bottleneck: dict[str, object] | None = None
-            for analyzer_key, phase_timings in analyzer_phase_timings_ms.items():
-                candidate = profiling_module.bottleneck_from_phase_timings(
-                    phase_timings,
-                    kind="analyzer-phase",
-                    extra_fields={"analyzer_key": analyzer_key},
-                )
-                if candidate is None:
-                    continue
-                if analyzer_phase_bottleneck is None or (
-                    cast(float, candidate["duration_ms"]) > cast(float, analyzer_phase_bottleneck["duration_ms"])
+            with project_loading_module.parser_discovery_session(
+                cfg,
+                targets=target_names,
+                skip_targets=tuple(probes),
+            ):
+                for completed_targets, outcome in enumerate(
+                    checks_execution.iter_target_outcomes(
+                        target_names,
+                        loaded_projects,
+                        execution=execution,
+                        cached=probes,
+                    ),
+                    start=1,
                 ):
-                    analyzer_phase_bottleneck = candidate
-            payload: dict[str, object] = {
-                "selected_analyzers": [spec.key for spec in analyzers],
-                "analyzer_timings_ms": dict(analyzer_timings_ms),
-            }
-            if stage_timings_ms:
-                payload["stage_timings_ms"] = stage_timings_ms
-            if graphics_timings_ms:
-                payload["graphics_timings_ms"] = graphics_timings_ms
-            if analyzer_phase_timings_ms:
-                payload["analyzer_phase_timings_ms"] = dict(analyzer_phase_timings_ms)
-            if analyzer_bottleneck is not None:
-                payload["analyzer_bottleneck"] = analyzer_bottleneck
-                payload["bottleneck_kind"] = "analyzer"
-                payload["bottleneck"] = analyzer_bottleneck
-            if analyzer_phase_bottleneck is not None:
-                payload["analyzer_phase_bottleneck"] = analyzer_phase_bottleneck
-                payload["bottleneck_kind"] = "analyzer-phase"
-                payload["bottleneck"] = analyzer_phase_bottleneck
-            profiler.emit(
-                operation="checks",
-                target_name=target_name,
-                duration_ms=(perf_counter() - target_started_at) * 1000,
-                success=True,
-                payload=payload,
-            )
-            shared_artifact_profile: str | None = None
-            if _profile_analyzers_enabled() and context.shared_artifacts is not None:
-                shared_artifact_profile = _shared_artifact_profile_text(target_name, context.shared_artifacts)
-                emit_line(shared_artifact_profile)
-            target_results.append(
-                ChecksTargetResult(
-                    target_name=target_name,
-                    is_library=is_library,
-                    analyzers=tuple(target_analyzers),
-                    stage_timings_ms=stage_timings_ms or None,
-                    graphics_timings_ms=graphics_timings_ms or None,
-                    analyzer_bottleneck=analyzer_bottleneck,
-                    analyzer_phase_bottleneck=analyzer_phase_bottleneck,
-                    shared_artifact_profile=shared_artifact_profile,
-                )
-            )
-        for per_run_spec in per_run_analyzers:
-            per_run_result = _run_per_run_analyzer(per_run_spec, cfg)
-            if per_run_result is None:
-                continue
-            emit_line(f"\n=== {per_run_result.name} ({per_run_result.key}) ===")
-            if per_run_result.summary:
-                emit_line(per_run_result.summary)
-            target_results.append(
-                ChecksTargetResult(
-                    target_name=str(getattr(per_run_spec, "name", per_run_spec.key)),
-                    is_library=False,
-                    analyzers=(per_run_result,),
-                )
-            )
+                    target_results.append(outcome.target)
+                    if progress is not None and not outcome.cancelled:
+                        progress(
+                            AnalysisProgressEvent(
+                                phase=ProgressPhase.TARGET_COMPLETE,
+                                target_total=target_total,
+                                analyzer_total=len(per_target_analyzers),
+                                project_wide_total=len(per_run_analyzers),
+                                target_index=completed_targets,
+                                target_name=outcome.target.target_name,
+                            )
+                        )
+                    if outcome.cancelled:
+                        return build_run_result(
+                            output_lines=output_lines,
+                            targets=target_results,
+                            selected_analyzers=selected_analyzer_keys,
+                            cancelled=True,
+                            failures=load_failures.snapshot(),
+                            completeness=completeness_log.snapshot(),
+                        )
+        for per_run_result in _iter_per_run_analyzer_results(
+            per_run_analyzers,
+            cfg,
+            emit_line,
+            profiler=profiler,
+            progress=progress,
+        ):
+            target_results.append(per_run_result)
     except KeyboardInterrupt:
-        return ChecksRunResult(
-            output_lines=tuple(output_lines),
-            targets=tuple(target_results),
+        return build_run_result(
+            output_lines=output_lines,
+            targets=target_results,
             selected_analyzers=selected_analyzer_keys,
             cancelled=True,
-            failures=tuple(load_failures),
+            failures=load_failures.snapshot(),
+            completeness=completeness_log.snapshot(),
         )
 
-    result = ChecksRunResult(
-        output_lines=tuple(output_lines),
-        targets=tuple(target_results),
+    result = build_run_result(
+        output_lines=output_lines,
+        targets=target_results,
         selected_analyzers=selected_analyzer_keys,
-        failures=tuple(load_failures),
+        failures=load_failures.snapshot(),
+        completeness=completeness_log.snapshot(),
     )
     if persist_run:
-        stored = _persist_run_result(result, cfg, started_at=run_started_at)
+        # ``persist_run_result`` keeps a cancelled run or a run with unloaded
+        # targets out of history; that rule lives in one place.
+        stored = checks_records.persist_run_result(
+            result,
+            cfg,
+            started_at=run_started_at,
+            project_path=project_path,
+        )
         if stored is not None:
             result = replace(result, run_id=stored.run_id)
     return result
@@ -565,25 +564,29 @@ def run_checks_result(
     selected_keys: list[str] | None,
     *,
     use_cache: bool = True,
+    refresh_ast: bool = False,
     persist_run: bool = True,
+    project_path: str = "",
     iter_loaded_projects_fn: Callable[..., Iterator[LoadedProject]] | None = None,
     get_enabled_analyzers_fn: Callable[[], list[Any]] | None = None,
     target_is_library_fn: Callable[[ConfigDict, BasePicture, ProjectGraph], bool] | None = None,
-    self_check_fn: Callable[[ConfigDict], bool] | None = None,
+    self_check_fn: Callable[[Mapping[str, object]], bool] | None = None,
+    emit_output: Callable[[str], None] | None = None,
 ) -> ChecksRunResult:
-    result = collect_run_checks_result(
+    emit = output_module.emit_output if emit_output is None else emit_output
+    return collect_run_checks_result(
         cfg,
         selected_keys,
         use_cache=use_cache,
+        refresh_ast=refresh_ast,
         persist_run=persist_run,
+        project_path=project_path,
         iter_loaded_projects_fn=iter_loaded_projects_fn,
         get_enabled_analyzers_fn=get_enabled_analyzers_fn,
         target_is_library_fn=target_is_library_fn,
         self_check_fn=self_check_fn,
+        emit_output=emit,
     )
-    for line in result.output_lines:
-        output_module.emit_output(line)
-    return result
 
 
 def run_checks(
@@ -591,21 +594,27 @@ def run_checks(
     selected_keys: list[str] | None,
     *,
     use_cache: bool = True,
+    refresh_ast: bool = False,
+    project_path: str = "",
     iter_loaded_projects_fn: Callable[..., Iterator[LoadedProject]] | None = None,
     get_enabled_analyzers_fn: Callable[[], list[Any]] | None = None,
     target_is_library_fn: Callable[[ConfigDict, BasePicture, ProjectGraph], bool] | None = None,
     pause_fn: Callable[[], None] | None = None,
-    self_check_fn: Callable[[ConfigDict], bool] | None = None,
+    self_check_fn: Callable[[Mapping[str, object]], bool] | None = None,
+    emit_output: Callable[[str], None] | None = None,
 ) -> None:
     result = run_checks_result(
         cfg,
         selected_keys,
         use_cache=use_cache,
+        refresh_ast=refresh_ast,
         persist_run=True,
+        project_path=project_path,
         iter_loaded_projects_fn=iter_loaded_projects_fn,
         get_enabled_analyzers_fn=get_enabled_analyzers_fn,
         target_is_library_fn=target_is_library_fn,
         self_check_fn=self_check_fn,
+        emit_output=emit_output,
     )
     if result.cancelled:
         output_module.handle_analysis_cancellation(pause_fn=pause_fn)

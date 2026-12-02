@@ -2,20 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from threading import Lock
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from sattlint.parser_api import ModuleTypeDef, Variable
 
-from ... import cache as cache_module
 from ...resolution import TypeGraph
-from ...resolution.access_graph import AccessGraph
-from ...resolution.scope import ScopeContext
-from ..shared._contract_index import ContractIndex, ContractIndexKey
 
 if TYPE_CHECKING:
-    from ..variables._usage_tracker import UsageTracker
+    from ..variables._variables_contracts import TypedefUsageKey
 
 
 @dataclass(slots=True)
@@ -35,120 +31,70 @@ class VariableAnalysisArtifacts:
     any_var_index: dict[str, tuple[Variable, ...]]
 
 
-@dataclass(frozen=True, slots=True)
-class CollectedViews:
-    """The one instance-aware collection pass, exposed for derived analyzers.
+@runtime_checkable
+class PublishedVariableAnalyzer(Protocol):
+    """The usage facts a fully-run variable analyzer publishes to its peers.
 
-    Populated once by the canonical ``variables`` analyzer after ``run()`` so layered
-    consumers (sfc, and cheap derived issue-kind analyzers) read typed collected
-    state instead of re-running the instance traversal or reaching into analyzer internals.
+    Analyzers that run after the ``variables`` analyzer read these tables
+    instead of re-walking the instance tree. The protocol lives here so the
+    framework never has to import ``variables`` at runtime; consumers narrow the
+    holder's ``object``-typed slot through :func:`published_variable_analyzer`.
     """
 
-    access_graph: AccessGraph | None = None
-    usage_tracker: UsageTracker | None = None
-    alias_links: tuple[tuple[Variable, Variable, str], ...] = ()
-    effect_flow_edges: dict[tuple[str, ...], tuple[tuple[str, ...], ...]] | None = None
-    effect_flow_display_names: dict[tuple[str, ...], str] | None = None
-    contexts_by_module_path: dict[tuple[str, ...], ScopeContext] | None = None
-    root_env: dict[str, Variable] | None = None
-    typedef_index: dict[str, tuple[ModuleTypeDef, ...]] | None = None
+    param_reads_by_typedef: dict[TypedefUsageKey, set[str]]
+    param_writes_by_typedef: dict[TypedefUsageKey, set[str]]
+
+
+def published_variable_analyzer(value: object) -> PublishedVariableAnalyzer | None:
+    """The published variable analyzer, or ``None`` when nothing usable was published."""
+    if isinstance(value, PublishedVariableAnalyzer):
+        return value
+    return None
+
+
+@runtime_checkable
+class FieldUsageOnlyAnalyzer(Protocol):
+    """A published variable analyzer that ran in reduced field-usage mode.
+
+    That mode skips the access graph, per-access locations, and effect-flow
+    bookkeeping, so a later analyzer may only reuse its field evidence and must
+    run the full walk itself. An analyzer without this flag is a full run.
+    """
+
+    field_usage_only: bool
 
 
 @dataclass(slots=True)
 class AnalysisSharedArtifacts:
     variable_analysis: VariableAnalysisArtifacts | None = None
-    collected_views: CollectedViews | None = None
     local_variable_envs: dict[int, dict[str, Variable]] = field(default_factory=lambda: {})
     counters: AnalysisPerformanceCounters = field(default_factory=AnalysisPerformanceCounters)
     # The canonical, fully-run VariablesAnalyzer for the current target (populated by the
     # `variables` analyzer). Consumers such as sfc read its collected state
     # (`usage_tracker`, `_alias_links`, `access_graph`, ...) instead of re-running the instance
-    # traversal. Typed as Any to avoid a framework -> variables dependency cycle.
-    variable_analyzer: Any = None
-    # Phase E persistent-foundation cache support. `foundation_cache` is the disk store (created
-    # lazily from the user cache dir), typed as Any to keep framework -> app coupling nil. The
-    # project cache key + source-content manifest are seeded by the app orchestration layer; when
-    # all three are present, `ensure_foundation()` restores the foundation from disk instead of
-    # re-deriving it. Any source change alters the content-derived key and simply misses.
-    foundation_cache: Any = None
-    foundation_project_cache_key: str | None = None
-    foundation_source_manifest: dict[str, tuple[int, int]] | None = None
-    # The immutable, snapshot-scoped contract index (lazily built) plus the policy key it was
-    # built for. Only the deeply-immutable `ContractIndex` is ever published here -- never the
-    # mutable session provider analyzer, which stays internal to the builder.
-    contract_index: ContractIndex | None = None
-    contract_index_key: ContractIndexKey | None = None
-    _contract_index_lock: Any = field(default_factory=lambda: Lock(), init=False)
+    # traversal. Held as ``object`` because the framework must not depend on ``variables``;
+    # consumers narrow it with `published_variable_analyzer`.
+    variable_analyzer: object = None
 
-    def ensure_foundation(self, build_fn: Any) -> VariableAnalysisArtifacts | None:
+    def ensure_foundation(self, build_fn: Callable[[], VariableAnalysisArtifacts]) -> VariableAnalysisArtifacts:
         """Lazily materialize the analysis foundation (type graph + indices + symbol skeleton).
 
         Mirrors `AnalysisContext.ensure_*`: only computes when an analyzer actually asks, then
-        memoizes on this holder. When persistent-cache data is seeded, prefers a disk restore over
-        a rebuild and persists newly-built foundations for the next cold run. The foundation must be
-        treated as read-only shared state by consumers (never mutated).
+        memoizes on this holder. The foundation is scoped to one run and one parse: it holds
+        ``Variable`` and ``ModuleTypeDef`` instances, so it is never restored from or persisted to
+        disk. A consumer must treat it as read-only shared state (never mutate it).
         """
-        if self.variable_analysis is not None:
-            return self.variable_analysis
-
-        if (
-            self.foundation_cache is None
-            and self.foundation_project_cache_key is not None
-            and self.foundation_source_manifest is not None
-        ):
-            self.foundation_cache = cache_module.FoundationCache(cache_module.get_cache_dir())
-
-        foundation_cache: Any = self.foundation_cache
-        project_cache_key: str | None = self.foundation_project_cache_key
-        source_manifest: dict[str, tuple[int, int]] | None = self.foundation_source_manifest
-        cache_key: str | None = None
-        if foundation_cache is not None and project_cache_key is not None and source_manifest is not None:
-            cache_key = cache_module.compute_foundation_cache_key(project_cache_key, source_manifest)
-
-        restored: VariableAnalysisArtifacts | None = None
-        if foundation_cache is not None and cache_key is not None:
-            payload = foundation_cache.load(cache_key)
-            if isinstance(payload, VariableAnalysisArtifacts):
-                restored = payload
-
-        if restored is not None:
-            self.variable_analysis = restored
-            return restored
-
-        built = build_fn()
-        self.variable_analysis = built
-        self.counters.variable_foundation_builds += 1
-        if foundation_cache is not None and cache_key is not None:
-            foundation_cache.save(cache_key, built)
-        return built
-
-    def ensure_contract_index(
-        self,
-        key: ContractIndexKey,
-        build_fn: Any,
-    ) -> ContractIndex | None:
-        """Lazily materialize the immutable contract index for one policy key.
-
-        Built at most once per :class:`ContractIndexKey`; a later request for a different
-        policy key rebuilds. Only the immutable :class:`ContractIndex` is stored and returned
-        -- the transient session provider is never published, so no caller can observe or
-        mutate in-progress per-typedef summaries. A building lock makes concurrent requests
-        for the same key wait for completion rather than observing a partial result.
-        """
-        with self._contract_index_lock:
-            if self.contract_index is not None and self.contract_index_key == key:
-                return self.contract_index
-            index = build_fn()
-            if index is None:
-                return None
-            self.contract_index = index
-            self.contract_index_key = key
-            return index
+        if self.variable_analysis is None:
+            self.variable_analysis = build_fn()
+            self.counters.variable_foundation_builds += 1
+        return self.variable_analysis
 
 
 __all__ = [
     "AnalysisPerformanceCounters",
     "AnalysisSharedArtifacts",
-    "CollectedViews",
+    "FieldUsageOnlyAnalyzer",
+    "PublishedVariableAnalyzer",
     "VariableAnalysisArtifacts",
+    "published_variable_analyzer",
 ]

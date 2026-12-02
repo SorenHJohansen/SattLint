@@ -1,0 +1,33 @@
+{
+    "case_id": "analyzer-sfc-missing-initial-step",
+    "target_file": "../edge_cases/LegacySequenceNoInitStep.s",
+    "mode": "analyzer-sfc",
+    "expectation": {
+        "expected_finding_ids": [
+            "sfc_missing_initial_step"
+        ],
+        "artifact_fragments": {
+            "status.json": {
+                "execution_status": "ok",
+                "missing_dependency_count": 0,
+                "analyzer_key": "sfc"
+            },
+            "summary.json": {
+                "analyzer_key": "sfc",
+                "finding_count": 1,
+                "rule_counts": {
+                    "sfc_missing_initial_step": 1
+                }
+            }
+        },
+        "forbidden_finding_ids": [
+            "corpus.execution-error",
+            "syntax.parse"
+        ]
+    },
+    "required_artifacts": [
+        "findings.json",
+        "status.json",
+        "summary.json"
+    ]
+}

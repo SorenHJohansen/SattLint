@@ -1,0 +1,14 @@
+slproj_version = 2
+analyzed_programs_and_libraries = ["App"]
+analyzers = ["variables", "moduletype-usage"]
+mode = "draft"
+program_dir = "programs"
+ABB_lib_dir = ""
+other_lib_dirs = ["libs_owner"]
+
+[string_capacities]
+identstring = 15
+tagstring = 30
+string = 40
+linestring = 80
+maxstring = 140

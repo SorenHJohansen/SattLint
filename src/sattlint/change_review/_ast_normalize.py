@@ -15,7 +15,12 @@ from __future__ import annotations
 
 from dataclasses import Field, fields, is_dataclass
 from enum import Enum
-from typing import cast
+
+from ..cache.decoding import as_object_dict, as_object_set, as_sequence
+
+#: One span-normalized node of a fingerprint: a primitive leaf, ``None`` for a
+#: field a shape could not resolve, or a nested tuple.
+type AstFragment = str | int | float | bool | tuple[AstFragment, ...] | None
 
 #: Fields the parser does not mark as layout, but Change Review treats as
 #: presentation-only. Comment streams are the product policy; ``span`` and
@@ -35,26 +40,34 @@ def _field_is_ignored(field: Field[object]) -> bool:
     return bool(field.metadata.get("layout")) or field.name in _SATTLINT_IGNORED_FIELDS
 
 
-def normalize_ast_value(value: object) -> object:
+def normalize_ast_value(value: object) -> AstFragment:
     """Return a canonical, hashable fingerprint with spans/layout stripped."""
-    if value is None or isinstance(value, (bool, int, float, str)):
-        return value
+    if value is None:
+        # Tagged so every normalized value is a tuple: dict keys and values are
+        # sorted by their normalized form, and ``None`` would not compare.
+        return ("none",)
 
+    # Enum members of ``StrEnum`` and ``IntEnum`` are instances of ``str`` and
+    # ``int``, so the kind tag has to be decided before the primitive check.
+    # Primitive leaves are tagged by kind so ``True`` and ``1`` stay distinct.
     if isinstance(value, Enum):
         return ("enum", type(value).__name__, value.name)
 
-    if isinstance(value, tuple):
-        typed_items = cast(tuple[object, ...], value)
-        return ("tuple", tuple(normalize_ast_value(item) for item in typed_items))
+    if isinstance(value, (bool, int, float, str)):
+        return ("prim", type(value).__name__, value)
 
-    if isinstance(value, list):
-        typed_items = cast(list[object], value)
-        return ("list", tuple(normalize_ast_value(item) for item in typed_items))
+    if as_sequence(value):
+        tag = "tuple" if isinstance(value, tuple) else "list"
+        return (tag, tuple(normalize_ast_value(item) for item in value))
 
-    if isinstance(value, dict):
-        typed_items = cast(dict[object, object], value)
+    if as_object_set(value):
+        # Set iteration order is arbitrary, so sort the normalized members.
+        normalized_set = tuple(normalize_ast_value(item) for item in value)
+        return ("set", tuple(sorted(normalized_set, key=repr)))
+
+    if as_object_dict(value):
         normalized_items = tuple(
-            sorted((normalize_ast_value(key), normalize_ast_value(item)) for key, item in typed_items.items())
+            sorted((normalize_ast_value(key), normalize_ast_value(item)) for key, item in value.items())
         )
         return ("dict", normalized_items)
 
@@ -71,18 +84,29 @@ def normalize_ast_value(value: object) -> object:
     return ("other", type(value).__name__, repr(value))
 
 
-def _field_value(fields: tuple[tuple[str, object], ...], name: str) -> object | None:
-    for field_name, value in fields:
+def _field_pairs(fields_value: AstFragment) -> list[tuple[AstFragment, AstFragment]]:
+    """The two-element entries of a normalized field list, ignoring malformed ones."""
+    if not as_sequence(fields_value):
+        return []
+    pairs: list[tuple[AstFragment, AstFragment]] = []
+    for entry in fields_value:
+        if as_sequence(entry) and len(entry) == 2:
+            pairs.append((entry[0], entry[1]))
+    return pairs
+
+
+def _field_value(fields_value: AstFragment, name: str) -> AstFragment:
+    for field_name, value in _field_pairs(fields_value):
         if field_name == name:
             return value
     return None
 
 
-def _primitive_shape(value: object) -> object:
+def _primitive_shape(value: AstFragment) -> AstFragment:
     return ("value", type(value).__name__)
 
 
-def statement_shape(fingerprint: object) -> object:
+def statement_shape(fingerprint: AstFragment) -> AstFragment:
     """Coarse structural shape of a statement fingerprint.
 
     Leaf expression values are collapsed to their type so that two statements
@@ -95,14 +119,10 @@ def statement_shape(fingerprint: object) -> object:
     if not fingerprint:
         return ("value", "tuple")
 
-    typed = cast(tuple[object, ...], fingerprint)
-    kind = typed[0]
-    if kind == "dc" and len(typed) == 3:
-        node_kind = str(typed[1])
-        raw_fields = typed[2]
-        field_items: tuple[tuple[str, object], ...] = (
-            cast(tuple[tuple[str, object], ...], raw_fields) if isinstance(raw_fields, tuple) else ()
-        )
+    kind = fingerprint[0]
+    if kind == "dc" and len(fingerprint) == 3:
+        node_kind = str(fingerprint[1])
+        field_items = fingerprint[2]
         if node_kind == "VarRef":
             return ("varref", _field_value(field_items, "name"))
         if node_kind == "Assignment":
@@ -121,25 +141,25 @@ def statement_shape(fingerprint: object) -> object:
             )
         if node_kind == "FuncCall":
             raw_args = _field_value(field_items, "args")
-            args = cast(tuple[object, ...], raw_args) if isinstance(raw_args, tuple) else ()
+            args = raw_args if as_sequence(raw_args) else ()
             return ("call", _field_value(field_items, "name"), len(args))
         if node_kind in {"BoolOp", "NotOp", "Compare", "BinOp", "UnaryOp", "TernaryOp"}:
             return ("expr", node_kind, statement_shape(_field_value(field_items, "op")))
-        return ("dc", node_kind, tuple(statement_shape(value) for _, value in field_items))
+        return ("dc", node_kind, tuple(statement_shape(value) for _, value in _field_pairs(field_items)))
 
-    if kind in {"tuple", "list"} and len(typed) == 2:
-        raw_items = typed[1]
-        items = cast(tuple[object, ...], raw_items) if isinstance(raw_items, tuple) else ()
+    if kind in {"tuple", "list"} and len(fingerprint) == 2:
+        raw_items = fingerprint[1]
+        items = raw_items if as_sequence(raw_items) else ()
         return (kind, tuple(statement_shape(value) for value in items))
 
-    if kind == "dict" and len(typed) == 2:
-        raw_items = typed[1]
-        if not isinstance(raw_items, tuple):
-            return ("dict", ())
-        items = cast(tuple[tuple[object, object], ...], raw_items)
-        return ("dict", tuple(sorted((statement_shape(key), statement_shape(value)) for key, value in items)))
+    if kind == "dict" and len(fingerprint) == 2:
+        raw_items = fingerprint[1]
+        return (
+            "dict",
+            tuple(sorted((statement_shape(key), statement_shape(value)) for key, value in _field_pairs(raw_items))),
+        )
 
     if kind == "enum":
-        return ("enum", typed[1])
+        return ("enum", fingerprint[1])
 
     return ("other", kind)

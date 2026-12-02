@@ -3,41 +3,49 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol
 
-from sattlint.parser_api import ParameterMapping, Simple_DataType, Variable
+from sattlint.parser_api import ParameterMapping, ScalarDatatype, Variable
 
 from ...resolution.common import varname_base
-from ...utils.casefolding import casefold_key
+from ...utils.casefolding import identifier_key, unit_equal, unit_key
 
 if TYPE_CHECKING:
     from ..variables import VariablesAnalyzer
 
+_MMS_READ_WRITE = identifier_key("mmsreadwrite")
+_INPUT_VARIABLE = identifier_key("inputvariable")
+_OUTPUT_VARIABLE = identifier_key("outputvariable")
+_MMS_READ_TARGETS = frozenset(
+    identifier_key(name) for name in {"localvariable", "outputvariable", "error", "mmsreaderror"}
+)
+_MMS_WRITE_TARGETS = frozenset(identifier_key(name) for name in {"localvariable", "writedata", "inputvariable"})
+
 
 def is_const_candidate(self: VariablesAnalyzer, variable: Variable) -> bool:
     return (
-        isinstance(variable.datatype, Simple_DataType)
-        and variable.datatype is not Simple_DataType.TIME
-        and variable.datatype is not Simple_DataType.DURATION
+        isinstance(variable.datatype, ScalarDatatype)
+        and variable.datatype is not ScalarDatatype.TIME
+        and variable.datatype is not ScalarDatatype.DURATION
         and not bool(variable.opsave)
         and not bool(variable.secure)
     )
 
 
 def external_mapping_usage(moduletype_name: str, target_name: str | None) -> tuple[bool, bool] | None:
-    mt_key = moduletype_name.casefold()
-    target_key = target_name.casefold() if target_name is not None else ""
+    mt_key = identifier_key(moduletype_name)
+    target_key = identifier_key(target_name) if target_name is not None else ""
 
-    if mt_key == "mmsreadwrite":
-        if target_key == "inputvariable":
+    if mt_key == _MMS_READ_WRITE:
+        if target_key == _INPUT_VARIABLE:
             return (True, False)
-        if target_key == "outputvariable":
+        if target_key == _OUTPUT_VARIABLE:
             return (False, True)
 
-    if mt_key.startswith("mmsread") and target_key in {"localvariable", "outputvariable", "error", "mmsreaderror"}:
+    if mt_key.startswith("MMSREAD") and target_key in _MMS_READ_TARGETS:
         return (False, True)
 
-    if mt_key.startswith("mmswrite") and target_key in {"localvariable", "writedata", "inputvariable"}:
+    if mt_key.startswith("MMSWRITE") and target_key in _MMS_WRITE_TARGETS:
         return (True, False)
 
     return None
@@ -49,9 +57,9 @@ def same_origin_file_stem(origin_file: str | None, root_origin: str | None) -> b
     if not root_origin:
         return False
     try:
-        return Path(origin_file).stem.casefold() == Path(root_origin).stem.casefold()
+        return unit_equal(Path(origin_file).stem, Path(root_origin).stem)
     except (TypeError, ValueError):
-        return origin_file.rsplit(".", 1)[0].casefold() == root_origin.rsplit(".", 1)[0].casefold()
+        return unit_equal(origin_file.rsplit(".", 1)[0], root_origin.rsplit(".", 1)[0])
 
 
 def matches_root_origin(
@@ -65,17 +73,17 @@ def matches_root_origin(
     if root_origin_lib and origin_lib and not origin_file:
         # Merged dependency ASTs can drop origin_file while still preserving origin_lib.
         # Treat foreign-library definitions as out of scope for both program and library targets.
-        return origin_lib.casefold() == root_origin_lib.casefold()
+        return unit_equal(origin_lib, root_origin_lib)
 
     if analyzed_target_is_library and root_origin_lib and origin_lib:
         try:
-            root_stem = Path(root_origin).stem.casefold() if root_origin else None
+            root_stem = unit_key(Path(root_origin).stem) if root_origin else None
         except (TypeError, ValueError):
-            root_stem = root_origin.rsplit(".", 1)[0].casefold() if root_origin else None
+            root_stem = unit_key(root_origin.rsplit(".", 1)[0]) if root_origin else None
 
         # Only treat the library name as authoritative when it identifies the root file itself.
-        if root_stem and root_origin_lib.casefold() == root_stem:
-            return origin_lib.casefold() == root_origin_lib.casefold()
+        if root_stem and unit_key(root_origin_lib) == root_stem:
+            return unit_equal(origin_lib, root_origin_lib)
 
     if not origin_file:
         return True
@@ -88,7 +96,7 @@ def merge_variable_env(
 ) -> dict[str, Variable]:
     merged = dict(env)
     for variable in variables or []:
-        merged[casefold_key(variable.name)] = variable
+        merged[identifier_key(variable.name)] = variable
     return merged
 
 
@@ -96,8 +104,8 @@ def mapping_target_name(mapping: ParameterMapping) -> str | None:
     return varname_base(mapping.target)
 
 
-class VariablesConstMixin:
-    def _is_const_candidate(self: Any, variable: Variable) -> bool:
+class VariablesConstMixin(Protocol):
+    def _is_const_candidate(self: VariablesAnalyzer, variable: Variable) -> bool:
         return is_const_candidate(self, variable)
 
 
