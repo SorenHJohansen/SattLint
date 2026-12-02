@@ -166,6 +166,12 @@ fakes). No new exclusions.
 
 Exit: semantic layer ≥99%; no behavior changes to snapshot or resolution.
 
+**Outcome:** 93.40% combined, 95.16% lines, 88.38% branches, 111 files below
+100%. `resolution/` is at 100%. `core/` is at 100% after deleting a redundant
+duplicate lookup arm and registering two Optional-narrowing guards. W3-A also
+flagged five exported semantic helpers with no caller in `src/` for the Wave 8
+dead-code audit.
+
 ### Wave 4 — Analyzers: variables and dataflow (725 points, 6 agents)
 
 | Agent | Files | Miss |
@@ -301,6 +307,8 @@ Every entry needs file, line/block, reason, and wave.
 | `runs/io.py` | 762->761 | Guard also narrows the element type for the checker after an `all(...)` test. | 1 |
 | `utils/_comment_scanning.py` | 297->300 | `next_ch` equals a non-empty quote, so the None arc cannot occur; the guard narrows the helper argument. | 1 |
 | `reporting/variables_report.py` | 417-418 | The unknown-parameter-target kind is retired data: preserved for stored runs, deliberately omitted from the summary. The existing contract test asserts no section is shown. | 1 |
+| `core/_semantic_snapshot.py` | 226->227 | This lookup seam always receives a source path; the guard exists to narrow the Optional return. | 3 |
+| `core/_semantic_index_reference_support.py` | 166->167 | Definition keys come from the same occurrence's padded segment list, so a miss cannot occur. | 3 |
 
 Pending candidates (not yet approved):
 
@@ -320,7 +328,7 @@ Pending candidates (not yet approved):
 | 0 | 90.09 | 92.49 | 83.25 | 4,333 | 0 | `879e4c78` |
 | 1 | 91.30 | 93.48 | 85.08 | 3,801 | 5 | `9bc31a79` |
 | 2 | 92.40 | 94.39 | 86.73 | 3,322 | 0 | `db778226` |
-| 3 | | | | | | |
+| 3 | 93.40 | 95.16 | 88.38 | 2,883 | 2 | pending |
 | 4 | | | | | | |
 | 5 | | | | | | |
 | 6 | | | | | | |

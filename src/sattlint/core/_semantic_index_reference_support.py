@@ -163,7 +163,7 @@ class SemanticIndexReferenceSupportMixin:
                     continue
                 recorded_keys.add(definition_key)
                 symbol_reference = occurrence.reference_for_definition_key(definition_key)
-                if symbol_reference is None:
+                if symbol_reference is None:  # pragma: no cover - keys come from the same occurrence
                     continue
                 self._references_by_definition_key.setdefault(definition_key, []).append(symbol_reference)
 

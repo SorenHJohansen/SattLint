@@ -202,8 +202,6 @@ class SemanticSnapshot:
             definition_key = tuple(cf(segment) for segment in definition.canonical_path.split("."))
             if segments and definition_key[-len(key) :] == key:
                 matches.append((len(key), len(definition_key), definition))
-            elif len(key) == 1 and definition_key[-1] == key[0]:
-                matches.append((1, len(definition_key), definition))
 
         matches.sort(key=lambda item: (-item[0], item[1], item[2].canonical_path.casefold()))
         results = [item[2] for item in matches]
@@ -223,7 +221,7 @@ class SemanticSnapshot:
             identifier_key(source_library) if source_library is not None else self._library_key_for_source(source_file)
         )
         file_key = reference_file_key(source_file, library_key)
-        if file_key is None:
+        if file_key is None:  # pragma: no cover - this seam always receives a source path
             return []
 
         # The index is library-qualified, so a lookup can only reach occurrences

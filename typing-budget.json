@@ -2106,6 +2106,13 @@
     "pyright": 0,
     "type_ignore": 1
   },
+  "tests/core/test_core_infrastructure_coverage.py": {
+    "any": 0,
+    "cast": 5,
+    "object": 16,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/core/test_memory.py": {
     "any": 0,
     "cast": 0,
@@ -2113,10 +2120,24 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/core/test_resolution_coverage.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 1,
+    "pyright": 0,
+    "type_ignore": 0
+  },
   "tests/core/test_semantic_file_index.py": {
     "any": 0,
     "cast": 0,
     "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/core/test_semantic_index_coverage.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 1,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2127,7 +2148,21 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/core/test_semantic_index_reference_support_coverage.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/core/test_semantic_invariants.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/core/test_semantic_snapshot_coverage.py": {
     "any": 0,
     "cast": 0,
     "object": 0,
