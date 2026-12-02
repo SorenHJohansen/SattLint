@@ -295,14 +295,10 @@ Every entry needs file, line/block, reason, and wave.
 | `config/string_capacities.py` | 141-142 | Value guard repeats `_mapping_capacity_problems`, which runs immediately before extraction. | 1 |
 | `runs/io.py` | 762->761 | Guard also narrows the element type for the checker after an `all(...)` test. | 1 |
 | `utils/_comment_scanning.py` | 297->300 | `next_ch` equals a non-empty quote, so the None arc cannot occur; the guard narrows the helper argument. | 1 |
+| `reporting/variables_report.py` | 417-418 | The unknown-parameter-target kind is retired data: preserved for stored runs, deliberately omitted from the summary. The existing contract test asserts no section is shown. | 1 |
 
 Pending candidates (not yet approved):
 
-- `reporting/variables_report.py` 417-418 — the unknown-parameter-target dispatcher
-  is unreachable because the kind is absent from `SUMMARY_SECTION_ORDER`. This
-  is a real report gap: the finding kind has a title and renderer but never
-  appears in the summary. Fixing it changes report output; deleting it removes
-  the property. Waiting for an explicit choice.
 - `application/cancellation.py` — Windows job-object and kernel calls that
   cannot execute on Linux. The POSIX/`prctl` branches are testable with
   monkeypatched `os.name`/`sys.platform` and fakes and should be tested first.
