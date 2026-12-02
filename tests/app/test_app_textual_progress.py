@@ -11,6 +11,7 @@ import pytest
 from sattlint import ui as app_textual
 from sattlint.core.progress import AnalysisProgressEvent, ProgressPhase
 from sattlint.ui import _app_textual_progress as progress_module
+from sattlint.ui import _app_textual_shared as shared_module
 from tests.helpers.app_textual_support import (
     isolate_app_config_path,
     isolate_textual_projects,
@@ -224,5 +225,263 @@ def test_status_bar_progress_is_empty_when_idle() -> None:
             await pilot.pause()
 
             assert str(app_instance.query_one("#status-progress").renderable) == ""
+
+    asyncio.run(_run())
+
+
+def test_percent_is_unknown_before_the_run_reports_any_work() -> None:
+    assert progress_module._analysis_progress_percent(_state(phase=ProgressPhase.START)) is None
+
+
+@pytest.mark.parametrize(
+    "state_kwargs",
+    [
+        # The reported scope has no total, so there is nothing to extrapolate.
+        {
+            "phase": ProgressPhase.ANALYZING,
+            "target_total": 0,
+            "analyzer_total": 0,
+            "analyzer_index": 2,
+        },
+        # The scope just started, so no elapsed time can be divided yet.
+        {
+            "phase": ProgressPhase.ANALYZING,
+            "target_total": 0,
+            "analyzer_total": 4,
+            "project_wide_total": 4,
+            "project_wide": True,
+            "analyzer_index": 2,
+        },
+    ],
+)
+def test_eta_is_unknown_when_the_current_scope_has_no_measurable_progress(
+    state_kwargs: dict[str, object],
+) -> None:
+    state = _state(**state_kwargs)
+
+    assert progress_module._analysis_eta_seconds(state, now=100.0, run_started_at=100.0) is None
+
+
+def test_eta_for_project_wide_analyzers_ignores_target_padding() -> None:
+    state = _state(
+        phase=ProgressPhase.ANALYZING,
+        target_total=0,
+        analyzer_total=0,
+        project_wide_total=4,
+        analyzer_index=3,
+        project_wide=True,
+    )
+
+    assert progress_module._analysis_eta_seconds(state, now=130.0, run_started_at=100.0) == 30.0
+
+
+@pytest.mark.parametrize(
+    ("state_kwargs", "expected"),
+    [
+        (
+            {"phase": ProgressPhase.START},
+            "Starting analysis",
+        ),
+        (
+            {
+                "phase": ProgressPhase.LOADING,
+                "target_total": 2,
+                "target_index": 1,
+                "target_name": "TargetA",
+            },
+            "Loading target 1/2 TargetA",
+        ),
+        (
+            {
+                "phase": ProgressPhase.ANALYZING,
+                "target_total": 2,
+                "target_index": 1,
+                "target_name": "TargetA",
+                "analyzer_total": 3,
+                "analyzer_index": 2,
+            },
+            "Target 1/2 TargetA · analyzer 2/3",
+        ),
+        (
+            {
+                "phase": ProgressPhase.ANALYZING,
+                "target_total": 2,
+                "target_index": 1,
+                "target_name": "TargetA",
+                "analyzer_total": 3,
+                "analyzer_index": 2,
+                "analyzer_name": "Comment code",
+            },
+            "Target 1/2 TargetA · analyzer 2/3 Comment code",
+        ),
+        (
+            {
+                "phase": ProgressPhase.ANALYZING,
+                "project_wide": True,
+                "project_wide_total": 3,
+                "analyzer_index": 1,
+            },
+            "Project-wide 1/3",
+        ),
+        (
+            {
+                "phase": ProgressPhase.ANALYZING,
+                "project_wide": True,
+                "project_wide_total": 3,
+                "analyzer_index": 1,
+                "analyzer_name": "Unused variables",
+            },
+            "Project-wide 1/3 Unused variables",
+        ),
+        (
+            {
+                "phase": ProgressPhase.TARGET_COMPLETE,
+                "target_total": 2,
+                "target_index": 1,
+                "target_name": "TargetA",
+            },
+            "Completed target 1/2 TargetA",
+        ),
+    ],
+)
+def test_phase_text_describes_each_analysis_step(state_kwargs: dict[str, object], expected: str) -> None:
+    assert progress_module._analysis_phase_text(_state(**state_kwargs)) == expected
+
+
+def test_status_bar_omits_a_percent_until_the_run_reports_work() -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            app_instance._busy = True
+            app_instance._reset_analysis_progress()
+            app_instance._apply_analysis_progress(AnalysisProgressEvent(phase=ProgressPhase.START))
+            app_instance._refresh_status_progress()
+            await pilot.pause()
+
+            text = str(app_instance.query_one("#status-progress").renderable)
+            assert text.startswith("estimating")
+            assert "%" not in text
+            assert "Starting analysis" in text
+            assert "elapsed" in text
+
+    asyncio.run(_run())
+
+
+def test_status_bar_shows_a_known_eta_once_the_last_target_finishes() -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            app_instance._busy = True
+            app_instance._active_job_started_at = time.monotonic() - 5
+            app_instance._reset_analysis_progress()
+            app_instance._apply_analysis_progress(
+                AnalysisProgressEvent(phase=ProgressPhase.START, target_total=1, analyzer_total=2)
+            )
+            app_instance._apply_analysis_progress(
+                AnalysisProgressEvent(
+                    phase=ProgressPhase.LOADING, target_total=1, target_index=1, target_name="TargetA"
+                )
+            )
+            app_instance._apply_analysis_progress(
+                AnalysisProgressEvent(
+                    phase=ProgressPhase.ANALYZING,
+                    target_total=1,
+                    target_name="TargetA",
+                    analyzer_total=2,
+                    analyzer_index=1,
+                )
+            )
+            app_instance._apply_analysis_progress(
+                AnalysisProgressEvent(
+                    phase=ProgressPhase.TARGET_COMPLETE,
+                    target_total=1,
+                    target_index=1,
+                    target_name="TargetA",
+                )
+            )
+            app_instance._refresh_status_progress()
+            await pilot.pause()
+
+            text = str(app_instance.query_one("#status-progress").renderable)
+            assert "99%" in text
+            assert "~0:00 left" in text
+            assert "Completed target 1/1 TargetA" in text
+
+    asyncio.run(_run())
+
+
+def test_target_completion_without_a_started_target_keeps_the_run_percent() -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            app_instance._busy = True
+            app_instance._reset_analysis_progress()
+            app_instance._apply_analysis_progress(
+                AnalysisProgressEvent(phase=ProgressPhase.START, target_total=1, analyzer_total=2)
+            )
+            app_instance._apply_analysis_progress(
+                AnalysisProgressEvent(
+                    phase=ProgressPhase.TARGET_COMPLETE,
+                    target_total=1,
+                    target_index=1,
+                    target_name="TargetA",
+                )
+            )
+            app_instance._refresh_status_progress()
+            await pilot.pause()
+
+            text = str(app_instance.query_one("#status-progress").renderable)
+            assert "0%" in text
+            assert "estimating" in text
+            assert "Completed target 1/1 TargetA" in text
+
+    asyncio.run(_run())
+
+
+def test_status_bar_refresh_stops_when_the_progress_widget_is_absent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    query_error = shared_module._TEXTUAL_QUERY_ERRORS[0]
+
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            app_instance._busy = True
+            app_instance._active_job_label = "Indexing"
+            app_instance._active_job_started_at = time.monotonic() - 2
+            app_instance._reset_analysis_progress()
+            app_instance._status_progress_rendered = "previous"
+
+            def _missing_widget(_selector: str, _expect_type: object | None = None) -> object:
+                raise query_error("no progress widget")
+
+            monkeypatch.setattr(app_instance, "query_one", _missing_widget)
+            app_instance._refresh_status_progress()
+
+            assert app_instance._status_progress_rendered == "previous"
 
     asyncio.run(_run())

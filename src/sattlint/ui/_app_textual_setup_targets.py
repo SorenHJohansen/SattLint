@@ -153,10 +153,11 @@ def _refresh_setup_target_list(self: _SetupTargetsHost) -> None:
 
     highlight_index: int | None = None
     if self._selected_configured_target is not None:
-        for index, name in enumerate(configured_targets):
-            if identifier_key(name) == identifier_key(self._selected_configured_target):
-                highlight_index = index
-                break
+        selected_key = identifier_key(self._selected_configured_target)
+        highlight_index = next(
+            (index for index, name in enumerate(configured_targets) if identifier_key(name) == selected_key),
+            None,
+        )
 
     existing_labels = [
         str(getattr(next(iter(child.children), _TEXTUAL_STATIC("")), "renderable", "")) for child in lv.children
@@ -371,11 +372,10 @@ def _open_raw_file_browser(self: _SetupTargetsHost) -> None:
             seen.add(p)
     for raw_dir in _stringify_list_values(self._cfg.get("other_lib_dirs")):
         ds = raw_dir.strip()
-        if ds:
-            p = Path(ds)
-            if p.exists() and p not in seen:
-                start_paths.append(p)
-                seen.add(p)
+        p = Path(ds)
+        if p.exists() and p not in seen:
+            start_paths.append(p)
+            seen.add(p)
     if not start_paths:
         start_paths = [Path.home()]
 
@@ -429,10 +429,7 @@ def _apply_setup_dir_choice(
 ) -> None:
     if is_list:
         values = list(_stringify_list_values(self._cfg.get(field_key)))
-        new_values = [*values, str(selected_path)]
-        if _stringify_list_values(self._cfg.get(field_key)) == tuple(new_values):
-            return
-        self._cfg[field_key] = new_values
+        self._cfg[field_key] = [*values, str(selected_path)]
     else:
         new_value = str(selected_path)
         if self._cfg.get(field_key) == new_value:

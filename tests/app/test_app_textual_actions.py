@@ -10,14 +10,21 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from collections.abc import Callable
+from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from rich.rule import Rule
 from rich.text import Text
 
 from sattlint import ui as app_textual
+from sattlint.config.string_capacities import standard_string_capacities_dict
+from sattlint.project import DEFAULT_PROJECT_DICT, SattLintProjectFile, init_project
+from sattlint.ui import _app_textual_actions as app_textual_actions_module
+from sattlint.ui import _app_textual_shared as app_textual_shared_module
+from sattlint.ui import _app_textual_widgets as app_textual_widgets_module
 from tests.helpers.app_textual_support import (
     isolate_app_config_path,
     isolate_textual_projects,
@@ -655,5 +662,1173 @@ def test_textual_lowering_output_retention_trims_the_live_log_immediately() -> N
             assert app_instance._session_output_lines[0] == "line 200"
             assert app_instance._session_output_dropped_line_count == 200
             assert len(app_instance._session_output_lines) <= 101
+
+    asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# Output rendering
+# ---------------------------------------------------------------------------
+
+
+def test_textual_styled_output_text_falls_back_when_rich_text_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(app_textual_actions_module, "_RichText", None)
+
+    rendered = app_textual_actions_module._styled_output_text(("Plain ", ""), ("text", ""))
+
+    assert rendered == "Plain text"
+
+
+def test_textual_render_target_header_falls_back_without_rich_rule(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(app_textual_actions_module, "_RichRule", None)
+
+    rendered = app_textual_actions_module._render_output_line("=== Target: DemoLib ===")
+
+    assert rendered == "Target: DemoLib"
+
+
+def test_textual_render_phase_header_falls_back_without_rich_rule(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(app_textual_actions_module, "_RichRule", None)
+
+    rendered = app_textual_actions_module._render_output_line("[2/5] Loading")
+
+    assert rendered == "[2/5] Loading"
+
+
+def test_textual_render_phase_header_uses_a_rule() -> None:
+    rendered = app_textual_actions_module._render_output_line("[2/5] Loading")
+
+    assert isinstance(rendered, Rule)
+    assert "[2/5] Loading" in str(rendered.title)
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("Validation warnings: 2", "Validation warnings: 2"),
+        ("Issues: 0", "Issues: 0"),
+        ("Issues: 3", "Issues: 3"),
+        ("Target: DemoLib", "Target: DemoLib"),
+        ("Moduletype:", "Moduletype:"),
+        ("SingleModule:", "SingleModule:"),
+        ("1. Run analysis", "1. Run analysis"),
+        ("   2. Nested step", "   2. Nested step"),
+        ("No warnings found.", "No warnings found."),
+        ("- plain bullet", "- plain bullet"),
+        ("- [warning] check this", "- [warning] check this"),
+        ("* star bullet", "* star bullet"),
+        ("    indented detail", "    indented detail"),
+    ],
+)
+def test_textual_render_output_line_styles_each_line_shape(line: str, expected: str) -> None:
+    rendered = app_textual_actions_module._render_output_line(line)
+
+    assert isinstance(rendered, Text)
+    assert str(rendered) == expected
+
+
+def test_textual_append_output_line_without_rich_pane_still_writes() -> None:
+    app_instance = make_textual_app()
+    written: list[object] = []
+
+    def _write(content: object, *, scroll_end: bool = True) -> None:
+        written.append(content)
+
+    widget = SimpleNamespace(write=_write)
+
+    result = app_textual_actions_module._append_output_line_to_widget(
+        app_instance, cast(Any, widget), "plain line", previous_line="previous line"
+    )
+
+    assert result == "plain line"
+    assert len(written) == 1
+    assert str(written[0]) == "plain line"
+
+
+# ---------------------------------------------------------------------------
+# Interaction queue and task helpers
+# ---------------------------------------------------------------------------
+
+
+def test_textual_pending_interaction_queue_is_created_lazily() -> None:
+    app_instance = make_textual_app()
+    app_instance._pending_interactions = None
+
+    queue = app_textual_actions_module._pending_interaction_queue(app_instance)
+
+    assert app_instance._pending_interactions is queue
+    assert list(queue) == []
+    assert app_textual_actions_module._pending_interaction_queue(app_instance) is queue
+
+
+class _CancelledTask:
+    def __init__(self) -> None:
+        self.callbacks: list[Callable[[object], object]] = []
+        self.exception_called = False
+
+    def add_done_callback(self, callback: Callable[[object], object]) -> None:
+        self.callbacks.append(callback)
+
+    def cancelled(self) -> bool:
+        return True
+
+    def exception(self) -> BaseException | None:
+        self.exception_called = True
+        raise AssertionError("a cancelled task must not be inspected")
+
+    def finish(self) -> None:
+        for callback in tuple(self.callbacks):
+            callback(self)
+
+
+def test_textual_track_ui_task_creates_set_and_skips_cancelled_tasks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    app_instance._pending_ui_tasks = None
+    reported: list[tuple[str, str]] = []
+    monkeypatch.setattr(app_instance, "_report_error", lambda title, message: reported.append((title, message)))
+    task = _CancelledTask()
+
+    app_textual_actions_module._track_ui_task(app_instance, cast(Any, task))
+
+    assert app_instance._pending_ui_tasks == {task}
+
+    task.finish()
+
+    assert app_instance._pending_ui_tasks == set()
+    assert task.exception_called is False
+    assert reported == []
+
+
+@pytest.mark.parametrize("with_fallback", [True, False])
+def test_textual_schedule_coroutine_falls_back_when_no_loop_is_running(
+    monkeypatch: pytest.MonkeyPatch, with_fallback: bool
+) -> None:
+    app_instance = make_textual_app()
+    fallbacks: list[str] = []
+
+    def _no_loop() -> asyncio.AbstractEventLoop:
+        raise RuntimeError("no running loop")
+
+    monkeypatch.setattr(asyncio, "get_running_loop", _no_loop)
+    fallback: Callable[[], None] | None = (lambda: fallbacks.append("fallback")) if with_fallback else None
+
+    app_instance._schedule_ui_coroutine(lambda: "never scheduled", fallback_fn=fallback)
+
+    assert fallbacks == (["fallback"] if with_fallback else [])
+
+
+def test_textual_complete_request_keeps_an_already_resolved_result() -> None:
+    app_instance = make_textual_app()
+    request = app_textual_shared_module.InteractionRequest(kind="confirm", message="Continue?")
+
+    app_textual_actions_module._complete_request(app_instance, request, "first")
+    app_textual_actions_module._complete_request(app_instance, request, "second")
+
+    assert request.response == "second"
+    assert request.result_future.result() == "first"
+
+
+def test_textual_resolve_request_ignores_a_request_it_does_not_own() -> None:
+    app_instance = make_textual_app()
+    active = app_textual_shared_module.InteractionRequest(kind="confirm", message="Active?")
+    stale = app_textual_shared_module.InteractionRequest(kind="confirm", message="Stale?")
+    app_instance._active_request = active
+
+    app_textual_actions_module._resolve_request(app_instance, stale, True)
+
+    assert app_instance._active_request is active
+    assert stale.result_future.done() is False
+
+    app_instance._active_request = None
+
+
+def test_textual_resolve_request_without_a_pane_still_completes() -> None:
+    app_instance = make_textual_app()
+    request = app_textual_shared_module.InteractionRequest(kind="confirm", message="Continue?")
+    responses: list[object] = []
+    app_instance._active_request = request
+    app_instance._active_request_callback = responses.append
+    app_instance._interaction_pane = None
+    app_instance._interaction_previous_focus = None
+
+    app_textual_actions_module._resolve_request(app_instance, request, True)
+
+    assert app_instance._active_request is None
+    assert request.result_future.result() is True
+    assert responses == [True]
+
+
+# ---------------------------------------------------------------------------
+# Summary and output helpers
+# ---------------------------------------------------------------------------
+
+
+def test_textual_project_label_falls_back_when_the_file_is_named_for_the_suffix(tmp_path: Path) -> None:
+    project = SattLintProjectFile(path=tmp_path / ".slproj", data=DEFAULT_PROJECT_DICT)
+
+    assert app_textual_actions_module._project_display_name(project) == tmp_path.name
+
+
+def test_textual_project_label_prefers_the_named_configuration_file_stem(tmp_path: Path) -> None:
+    project = SattLintProjectFile(path=tmp_path / "named.slproj", data=DEFAULT_PROJECT_DICT)
+
+    assert app_textual_actions_module._project_display_name(project) == "named"
+
+
+def test_textual_refresh_summary_returns_before_querying_without_children(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+
+    def _unexpected_query(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("an empty shell must not query widgets")
+
+    monkeypatch.setattr(app_instance, "query_one", _unexpected_query)
+
+    app_instance._refresh_summary()
+
+
+def test_textual_refresh_summary_survives_missing_status_widgets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            progress: list[str] = []
+            shown: list[tuple[str, str]] = []
+            monkeypatch.setattr(app_instance, "_refresh_status_progress", lambda: progress.append("progress"))
+            base_query = app_instance.query_one
+            missing_error = app_textual_shared_module._TEXTUAL_QUERY_ERRORS[0]
+
+            def _missing_project(selector: str, *args: object, **kwargs: object) -> object:
+                if selector == "#status-project":
+                    raise missing_error("missing project widget")
+                return base_query(selector, *args, **kwargs)
+
+            monkeypatch.setattr(app_instance, "query_one", _missing_project)
+
+            app_instance._refresh_summary()
+
+            assert progress == []
+
+            project_widget = SimpleNamespace(update=lambda text: shown.append(("project", str(text))))
+
+            def _missing_summary(selector: str, *args: object, **kwargs: object) -> object:
+                if selector == "#status-project":
+                    return project_widget
+                if selector == "#status-summary":
+                    raise missing_error("missing summary widget")
+                return base_query(selector, *args, **kwargs)
+
+            monkeypatch.setattr(app_instance, "query_one", _missing_summary)
+
+            app_instance._refresh_summary()
+
+            assert progress == ["progress"]
+            assert shown
+            assert shown[0][0] == "project"
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("=== Target: DemoLib ===", True),
+        ("[1/2] Loading", True),
+        ("--- Section ---", True),
+        ("plain line", False),
+        ("", False),
+    ],
+)
+def test_textual_section_header_detection(line: str, expected: bool) -> None:
+    assert app_textual_actions_module._looks_like_section_header(line) is expected
+
+
+@pytest.mark.parametrize("text", ["", "   ", "=== Target: Other ===", "[1/2] Loading", "--- Section ---"])
+def test_textual_pending_target_error_ignores_section_output(text: str) -> None:
+    app_instance = make_textual_app()
+    app_instance._pending_error_target_name = "DemoLib"
+
+    assert app_textual_actions_module._capture_error_modal_output(app_instance, text) is None
+    assert app_instance._pending_error_target_name is None
+
+
+def test_textual_write_output_ignores_empty_text() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            app_instance._clear_session_output()
+
+            app_instance._write_output("")
+
+            assert app_instance._session_output_lines == []
+            assert getattr(app_instance.query_one("#output"), "text", "") == ""
+
+    asyncio.run(_run())
+
+
+def test_textual_clear_output_and_refocus_without_analyzer_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            base_query = app_instance.query_one
+            missing_error = app_textual_shared_module._TEXTUAL_QUERY_ERRORS[0]
+            analyzer_selector = f"#{app_textual_shared_module._ANALYZER_LIST_ID_PREFIX}analyzers"
+
+            def _missing_analyzer(selector: str, *args: object, **kwargs: object) -> object:
+                if selector == analyzer_selector:
+                    raise missing_error("missing analyzer list")
+                return base_query(selector, *args, **kwargs)
+
+            monkeypatch.setattr(app_instance, "query_one", _missing_analyzer)
+            focused: list[object] = []
+            monkeypatch.setattr(app_instance, "set_focus", lambda widget: focused.append(widget))
+
+            app_instance._clear_output_and_refocus()
+
+            assert focused == [None]
+
+    asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# Action dispatch and copy/back behavior
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("action_name", "delegate_name", "expected_argument", "has_argument"),
+    [
+        ("action_show_help", "_handle_toolbar_action", "action-help", True),
+        ("action_toggle_results_empty", "_toggle_results_show_empty_analyzers", None, False),
+        ("action_quit_shell", "_handle_toolbar_action", "action-quit", True),
+    ],
+)
+def test_textual_action_handlers_delegate_to_their_target(
+    monkeypatch: pytest.MonkeyPatch,
+    action_name: str,
+    delegate_name: str,
+    expected_argument: object,
+    has_argument: bool,
+) -> None:
+    app_instance = make_textual_app()
+    calls: list[object] = []
+
+    if has_argument:
+
+        def _with_argument(value: object) -> None:
+            calls.append(value)
+
+        monkeypatch.setattr(app_instance, delegate_name, _with_argument)
+    else:
+
+        def _without_argument() -> None:
+            calls.append("called")
+
+        monkeypatch.setattr(app_instance, delegate_name, _without_argument)
+
+    getattr(app_instance, action_name)()
+
+    assert calls == ([expected_argument] if has_argument else ["called"])
+
+
+def test_textual_copy_output_survives_a_missing_output_pane(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+    written: list[str] = []
+    copied: list[str] = []
+    missing_error = app_textual_shared_module._TEXTUAL_QUERY_ERRORS[0]
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "copy_to_clipboard", lambda text: copied.append(text))
+    monkeypatch.setattr(
+        app_instance,
+        "query_one",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(missing_error("missing output")),
+    )
+
+    app_instance.action_copy_output()
+
+    assert written == []
+    assert copied == []
+
+
+def test_textual_copy_output_reports_empty_output_and_copies_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    written: list[str] = []
+    copied: list[str] = []
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "copy_to_clipboard", lambda text: copied.append(text))
+
+    empty = SimpleNamespace(selected_text="", text="")
+    monkeypatch.setattr(app_instance, "query_one", lambda *_args, **_kwargs: empty)
+
+    app_instance.action_copy_output()
+
+    assert written == ["Nothing is available in Session output yet."]
+    assert copied == []
+
+    selected = SimpleNamespace(selected_text="abc", text="abcdef")
+    monkeypatch.setattr(app_instance, "query_one", lambda *_args, **_kwargs: selected)
+
+    app_instance.action_copy_output()
+
+    assert copied == ["abc"]
+    assert written[-1] == "Copied 3 character(s) from Session output."
+
+
+@pytest.mark.parametrize(
+    ("interaction_active", "active_view", "expected"),
+    [
+        (True, "results", []),
+        (False, "analyze", []),
+        (False, "results", ["analyze"]),
+    ],
+)
+def test_textual_back_action_returns_to_analyze(
+    monkeypatch: pytest.MonkeyPatch,
+    interaction_active: bool,
+    active_view: str,
+    expected: list[str],
+) -> None:
+    app_instance = make_textual_app()
+    activated: list[str] = []
+    monkeypatch.setattr(app_instance, "_activate_view", lambda name: activated.append(name))
+    app_instance._active_request = (
+        app_textual_shared_module.InteractionRequest(kind="confirm", message="Open?") if interaction_active else None
+    )
+    app_instance._active_view = active_view
+
+    app_instance.action_back()
+
+    assert activated == expected
+
+
+def test_textual_cancel_run_is_silent_while_quitting(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+    app_instance._quitting = True
+    cancelled: list[dict[str, object]] = []
+    app_instance._active_cancellation = cast(Any, SimpleNamespace(cancel=lambda **kwargs: cancelled.append(kwargs)))
+    monkeypatch.setattr(
+        app_instance,
+        "_write_output",
+        lambda _text: (_ for _ in ()).throw(AssertionError("a quitting shell must stay silent")),
+    )
+
+    app_instance.action_cancel_run()
+
+    assert cancelled == []
+
+
+# ---------------------------------------------------------------------------
+# Starting an action
+# ---------------------------------------------------------------------------
+
+
+def test_textual_start_action_refuses_while_busy(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+    app_instance._busy = True
+    written: list[str] = []
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(
+        app_instance,
+        "_start_action_thread",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("must not start a busy action")),
+    )
+
+    app_instance._start_action("Run selected analyses", lambda: None, action_id="action-analyze")
+
+    assert written == ["Another action is still running. Wait for it to finish first."]
+
+
+@pytest.mark.parametrize(
+    ("raised", "expected_outputs", "expect_exit"),
+    [
+        (RuntimeError("quit requested"), [], True),
+        (KeyboardInterrupt(), ["Run selected analyses interrupted."], False),
+    ],
+)
+def test_textual_start_action_handles_quit_errors_and_interrupts(
+    monkeypatch: pytest.MonkeyPatch,
+    raised: BaseException,
+    expected_outputs: list[str],
+    expect_exit: bool,
+) -> None:
+    app_instance = make_textual_app()
+    written: list[str] = []
+    exits: list[str] = []
+    finished: list[object] = []
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
+    monkeypatch.setattr(app_instance, "_clear_session_output", lambda: None)
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "exit", lambda: exits.append("exit"))
+    monkeypatch.setattr(app_instance, "_finish_action", lambda *_args, **_kwargs: finished.append("finished"))
+    monkeypatch.setattr(
+        app_instance,
+        "call_from_thread",
+        lambda callback, *args, **kwargs: callback(*args, **kwargs),
+    )
+
+    def _run_inline(work: Callable[[], object], *, label: str, action_id: str) -> threading.Thread:
+        assert label == "Run selected analyses"
+        assert action_id == "action-analyze"
+        work()
+        return threading.Thread(target=lambda: None)
+
+    monkeypatch.setattr(app_instance, "_start_action_thread", _run_inline)
+
+    def _action() -> None:
+        raise raised
+
+    app_instance._start_action("Run selected analyses", _action, action_id="action-analyze")
+
+    assert written[0] == "Starting Run selected analyses... Live output is shown in this panel."
+    assert written[1:] == expected_outputs
+    assert exits == (["exit"] if expect_exit else [])
+    assert len(finished) == 1
+
+
+# ---------------------------------------------------------------------------
+# Results placeholder and AST refresh completion
+# ---------------------------------------------------------------------------
+
+
+def test_textual_results_no_project_resets_tree_findings_and_state() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app(project=False)
+        resets: list[tuple[str, object | None]] = []
+        updates: list[object] = []
+        tree = SimpleNamespace(reset=lambda label, *, data: resets.append((label, data)))
+        findings = SimpleNamespace(update=lambda content: updates.append(content))
+        app_instance._results_tree_widget = cast(Any, tree)
+        app_instance._results_findings_widget = cast(Any, findings)
+        app_instance._results_run_summaries = cast(Any, [object()])
+        app_instance._selected_run_record = cast(Any, object())
+        app_instance._selected_results_module = object()
+        app_instance._results_tree_run_id = "run-1"
+        app_instance._results_tree_render_key = "key-1"
+        app_instance._results_acknowledged = frozenset({"run-1"})
+        app_instance._results_navigation = object()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            app_instance._show_results_no_project()
+            await pilot.pause()
+
+            assert resets == [(app_textual_shared_module.NO_PROJECT_NOTICE, None)]
+            assert updates == [app_textual_shared_module.NO_PROJECT_NOTICE]
+            assert app_instance._results_run_summaries == []
+            assert app_instance._selected_run_record is None
+            assert app_instance._selected_results_module is None
+            assert app_instance._results_tree_run_id is None
+            assert app_instance._results_tree_render_key is None
+            assert app_instance._results_acknowledged == frozenset()
+            assert app_instance._results_navigation is None
+            item = next(iter(app_instance.query_one("#results-runs-list").children))
+            notice = str(next(iter(item.children)).renderable)
+            assert app_textual_shared_module.NO_PROJECT_NOTICE in notice
+
+    asyncio.run(_run())
+
+
+def test_textual_ast_refresh_failure_reports_issues_without_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    written: list[str] = []
+    refreshed: list[Callable[[], object]] = []
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "call_after_refresh", lambda callback: refreshed.append(callback))
+
+    result = app_textual_widgets_module._AstRefreshModalResult(ok=False, output="")
+
+    app_instance._finish_project_ast_refresh(result)
+
+    assert written == ["AST cache refresh reported issues. You can continue; the cache will rebuild on demand."]
+    assert app_instance._ast_refresh_pending is False
+    assert len(refreshed) == 1
+
+
+# ---------------------------------------------------------------------------
+# Project picker and configuration deletion
+# ---------------------------------------------------------------------------
+
+
+def test_textual_open_project_browser_starts_in_the_projects_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    app_instance = make_textual_app()
+    projects_dir = tmp_path / "picker-projects"
+    projects_dir.mkdir()
+    monkeypatch.setattr(app_textual_actions_module.config_module, "get_projects_dir", lambda: projects_dir)
+    pushed: list[tuple[object, object | None]] = []
+    monkeypatch.setattr(app_instance, "push_screen", lambda screen, callback=None: pushed.append((screen, callback)))
+
+    app_instance._open_project_browser()
+
+    assert len(pushed) == 1
+    screen, _callback = pushed[0]
+    assert isinstance(screen, app_textual_widgets_module._ProjectPickerScreen)
+    assert screen._projects_dir == projects_dir
+
+
+def test_textual_open_project_browser_falls_back_to_the_working_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    app_instance = make_textual_app()
+    monkeypatch.setattr(
+        app_textual_actions_module.config_module,
+        "get_projects_dir",
+        lambda: tmp_path / "missing-projects",
+    )
+    pushed: list[tuple[object, object | None]] = []
+    monkeypatch.setattr(app_instance, "push_screen", lambda screen, callback=None: pushed.append((screen, callback)))
+
+    app_instance._open_project_browser()
+
+    screen, _callback = pushed[0]
+    assert isinstance(screen, app_textual_widgets_module._ProjectPickerScreen)
+    assert screen._projects_dir == Path.cwd().resolve()
+
+
+def _captured_project_picker_callback(
+    monkeypatch: pytest.MonkeyPatch, app_instance: Any, projects_dir: Path
+) -> Callable[[object], None]:
+    monkeypatch.setattr(app_textual_actions_module.config_module, "get_projects_dir", lambda: projects_dir)
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        app_instance,
+        "push_screen",
+        lambda _screen, callback=None: captured.update(callback=callback),
+    )
+    app_instance._open_project_browser()
+    callback = captured["callback"]
+    assert callable(callback)
+    return cast(Callable[[object], None], callback)
+
+
+def test_textual_project_picker_open_loads_the_selected_project(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    app_instance = make_textual_app()
+    project = init_project(tmp_path / "picked" / ".slproj")
+    loaded: list[object] = []
+    written: list[str] = []
+    reports: list[tuple[str, str]] = []
+    monkeypatch.setattr(app_instance, "_load_project_object", lambda value: loaded.append(value))
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "_report_error", lambda title, message: reports.append((title, message)))
+
+    callback = _captured_project_picker_callback(monkeypatch, app_instance, tmp_path)
+
+    callback(project.path)
+
+    assert [getattr(value, "path", None) for value in loaded] == [project.path]
+    assert written == [f"Opened configuration: {project.path.name}"]
+    assert reports == []
+
+
+def test_textual_project_picker_open_reports_a_load_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    app_instance = make_textual_app()
+    loaded: list[object] = []
+    reports: list[tuple[str, str]] = []
+    monkeypatch.setattr(app_instance, "_load_project_object", lambda value: loaded.append(value))
+    monkeypatch.setattr(app_instance, "_report_error", lambda title, message: reports.append((title, message)))
+
+    callback = _captured_project_picker_callback(monkeypatch, app_instance, tmp_path)
+
+    callback(tmp_path / "broken" / ".slproj")
+
+    assert loaded == []
+    assert len(reports) == 1
+    assert reports[0][0] == "Failed to load configuration"
+    assert reports[0][1].startswith("Failed to load configuration:")
+
+
+def test_textual_project_picker_routes_deletes_and_ignores_other_results(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    app_instance = make_textual_app()
+    written: list[str] = []
+    deleted: list[Path] = []
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "_confirm_delete_configuration", lambda path: deleted.append(path))
+
+    callback = _captured_project_picker_callback(monkeypatch, app_instance, tmp_path)
+    target = tmp_path / "gone.slproj"
+
+    callback(None)
+    callback("not a project result")
+
+    assert deleted == []
+
+    callback(("delete", target))
+
+    assert deleted == [target]
+    assert written == []
+
+
+def test_textual_delete_configuration_cancel_keeps_the_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    project_path = cast(Path, app_instance._project.path)
+    written: list[str] = []
+    opened: list[str] = []
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "_open_project_browser", lambda: opened.append("open"))
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.update(callback=on_response_fn),
+    )
+
+    app_instance._confirm_delete_configuration(project_path)
+
+    callback = cast(Callable[[object], None], captured["callback"])
+    callback(False)
+
+    assert written == ["Delete canceled."]
+    assert project_path.is_file()
+    assert opened == []
+
+
+def test_textual_delete_open_configuration_clears_the_project(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    project_path = cast(Path, app_instance._project.path)
+    app_instance._dirty = True
+    app_instance._analyze_selected_entry_ids.add("variables")
+    written: list[str] = []
+    opened: list[str] = []
+    for name in ("_clear_session_output", "_refresh_summary", "_refresh_view", "_refresh_shell_state"):
+        monkeypatch.setattr(app_instance, name, lambda: None)
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "_open_project_browser", lambda: opened.append("open"))
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.update(callback=on_response_fn),
+    )
+
+    app_instance._confirm_delete_configuration(project_path)
+
+    callback = cast(Callable[[object], None], captured["callback"])
+    callback(True)
+
+    assert project_path.exists() is False
+    assert app_instance._project is None
+    assert app_instance._project_path is None
+    assert app_instance._cfg == app_instance._app_only_cfg
+    assert app_instance._dirty is False
+    assert app_instance._analyze_selected_entry_ids == set()
+    assert written[-1] == f"Deleted configuration: {project_path.name}"
+    assert opened == ["open"]
+
+
+def test_textual_delete_other_configuration_keeps_the_open_project(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    app_instance = make_textual_app()
+    current_project = app_instance._project
+    other_project = init_project(tmp_path / "other" / ".slproj")
+    written: list[str] = []
+    opened: list[str] = []
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "_open_project_browser", lambda: opened.append("open"))
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.update(callback=on_response_fn),
+    )
+
+    app_instance._confirm_delete_configuration(other_project.path)
+
+    callback = cast(Callable[[object], None], captured["callback"])
+    callback(True)
+
+    assert other_project.path.exists() is False
+    assert app_instance._project is current_project
+    assert written[-1] == f"Deleted configuration: {other_project.path.name}"
+    assert opened == ["open"]
+
+
+def test_textual_delete_configuration_reports_a_failed_unlink(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    app_instance = make_textual_app()
+    missing_path = tmp_path / "missing.slproj"
+    reports: list[tuple[str, str]] = []
+    opened: list[str] = []
+    monkeypatch.setattr(app_instance, "_report_error", lambda title, message: reports.append((title, message)))
+    monkeypatch.setattr(app_instance, "_open_project_browser", lambda: opened.append("open"))
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.update(callback=on_response_fn),
+    )
+
+    app_instance._confirm_delete_configuration(missing_path)
+
+    callback = cast(Callable[[object], None], captured["callback"])
+    callback(True)
+
+    assert len(reports) == 1
+    assert reports[0][0] == "Failed to delete configuration"
+    assert reports[0][1].startswith("Failed to delete configuration:")
+    assert opened == []
+
+
+# ---------------------------------------------------------------------------
+# New configuration path resolution
+# ---------------------------------------------------------------------------
+
+
+def test_textual_new_project_ignores_an_active_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app(project=False)
+    app_instance._active_request = app_textual_shared_module.InteractionRequest(kind="prompt", message="Already asking")
+    presented: list[object] = []
+    monkeypatch.setattr(app_instance, "present_request", lambda *args, **kwargs: presented.append(args))
+
+    app_instance._new_project()
+
+    assert presented == []
+
+
+def test_textual_new_project_resolves_directory_and_named_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app(project=False)
+    captured: dict[str, object] = {}
+    loaded: list[SattLintProjectFile] = []
+    written: list[str] = []
+    reports: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.update(callback=on_response_fn),
+    )
+    monkeypatch.setattr(app_instance, "_load_project_object", lambda project: loaded.append(project))
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "_report_error", lambda title, message: reports.append((title, message)))
+    (Path.cwd() / "nested").mkdir()
+    (Path.cwd() / "absolute-dir").mkdir()
+
+    app_instance._new_project()
+
+    callback = cast(Callable[[object], None], captured["callback"])
+    callback(str(Path.cwd() / "nested") + "/")
+    callback("./")
+    callback(str(Path.cwd() / "absolute-dir"))
+    callback(str(Path.cwd() / "named.slproj"))
+
+    expected_paths = [
+        Path.cwd() / "nested" / "project.slproj",
+        Path.cwd() / "project.slproj",
+        Path.cwd() / "absolute-dir" / "project.slproj",
+        Path.cwd() / "named.slproj",
+    ]
+    assert [project.path for project in loaded] == [path.resolve() for path in expected_paths]
+    for path in expected_paths:
+        assert path.is_file()
+    assert len(written) == len(expected_paths)
+    assert reports == []
+
+
+# ---------------------------------------------------------------------------
+# JSON/narrowing helpers
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, False),
+        ("not a pair", False),
+        (("delete",), False),
+        (("delete", Path("/tmp/x"), "extra"), False),
+        (("delete", Path("/tmp/x")), True),
+        (("delete", "/tmp/x"), False),
+        (("open", Path("/tmp/x")), False),
+    ],
+)
+def test_textual_is_delete_request(value: object, expected: bool) -> None:
+    assert app_textual_actions_module._is_delete_request(value) is expected
+
+
+@pytest.mark.parametrize("value", [None, True, 7, 1.5, "text"])
+def test_textual_json_value_copy_preserves_scalars(value: object) -> None:
+    assert app_textual_actions_module._json_value_copy(value) == value
+
+
+def test_textual_json_value_copy_copies_lists_and_mappings() -> None:
+    copied = app_textual_actions_module._json_value_copy([1, {"a": [2]}])
+    keyed = app_textual_actions_module._json_value_copy({1: "value"})
+
+    assert copied == [1, {"a": [2]}]
+    assert keyed == {"1": "value"}
+
+
+@pytest.mark.parametrize("value", [object(), {1, 2}, Path("/tmp")])
+def test_textual_json_value_copy_rejects_non_json_values(value: object) -> None:
+    with pytest.raises(ValueError, match="not a value a project file can hold"):
+        app_textual_actions_module._json_value_copy(value)
+
+
+def test_textual_json_object_copy_returns_empty_for_non_mappings() -> None:
+    assert app_textual_actions_module._json_object_copy(None) == {}
+    assert app_textual_actions_module._json_object_copy([1]) == {}
+    assert app_textual_actions_module._json_object_copy({"analysis": {"x": 1}}) == {"analysis": {"x": 1}}
+
+
+def test_textual_persist_project_reports_invalid_string_capacities(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    capacities = standard_string_capacities_dict()
+    capacities["string"] = 0
+    app_instance._cfg["string_capacities"] = capacities
+    reports: list[tuple[str, str]] = []
+    monkeypatch.setattr(app_instance, "_report_error", lambda title, message: reports.append((title, message)))
+
+    assert app_instance._persist_project() is False
+    assert len(reports) == 1
+    assert reports[0][0] == "Failed to save configuration"
+
+
+# ---------------------------------------------------------------------------
+# Save-configuration routing
+# ---------------------------------------------------------------------------
+
+
+def test_textual_save_configuration_uses_app_settings_in_the_settings_view(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    app_instance = make_textual_app()
+    app_instance._active_view = "settings"
+    app_instance._app_settings_unsaved = True
+    written: list[str] = []
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+
+    app_instance.action_save_config()
+
+    assert app_instance._app_settings_unsaved is False
+    assert written == ["App settings saved to your user config."]
+    assert (tmp_path / "config.toml").is_file()
+
+
+def test_textual_save_configuration_persists_the_open_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+    app_instance._active_view = "analyze"
+    written: list[str] = []
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+
+    monkeypatch.setattr(app_instance, "_persist_project", lambda: True)
+
+    app_instance.action_save_config()
+
+    assert written == ["Configuration saved."]
+
+    written.clear()
+    monkeypatch.setattr(app_instance, "_persist_project", lambda: False)
+
+    app_instance.action_save_config()
+
+    assert written == []
+
+
+def test_textual_save_configuration_without_any_path_is_a_no_op(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app(project=False)
+    app_instance._active_view = "analyze"
+    app_instance._config_path = None
+    written: list[str] = []
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+
+    app_instance.action_save_config()
+
+    assert written == []
+
+
+def test_textual_save_configuration_writes_the_user_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    saved: list[tuple[Path, object]] = []
+    app_instance = make_textual_app(
+        project=False,
+        save_config_fn=lambda path, cfg: saved.append((path, cfg)),
+    )
+    app_instance._active_view = "analyze"
+    app_instance._config_path = tmp_path / "user.toml"
+    app_instance._dirty = True
+    written: list[str] = []
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+
+    app_instance.action_save_config()
+
+    assert len(saved) == 1
+    assert saved[0][0] == tmp_path / "user.toml"
+    assert app_instance._dirty is False
+    assert written == ["Configuration saved."]
+
+
+def test_textual_save_configuration_reports_a_value_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def _save(_path: Path, _cfg: object) -> None:
+        raise ValueError("bad value")
+
+    app_instance = make_textual_app(project=False, save_config_fn=_save)
+    app_instance._active_view = "analyze"
+    app_instance._config_path = tmp_path / "user.toml"
+    reports: list[tuple[str, str]] = []
+    monkeypatch.setattr(app_instance, "_report_error", lambda title, message: reports.append((title, message)))
+
+    app_instance.action_save_config()
+
+    assert reports == [("Save failed", "Save failed: bad value")]
+
+
+# ---------------------------------------------------------------------------
+# Shell state refresh and nav-tab clicks
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("missing_selector", ["#results-delete-run", "#results-runs-list"])
+def test_textual_shell_state_survives_missing_optional_results_widgets(
+    monkeypatch: pytest.MonkeyPatch, missing_selector: str
+) -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            base_query = app_instance.query_one
+            missing_error = app_textual_shared_module._TEXTUAL_QUERY_ERRORS[0]
+
+            def _missing(selector: str, *args: object, **kwargs: object) -> object:
+                if selector == missing_selector:
+                    raise missing_error(f"missing {selector}")
+                return base_query(selector, *args, **kwargs)
+
+            monkeypatch.setattr(app_instance, "query_one", _missing)
+
+            app_instance._refresh_shell_state()
+            await pilot.pause()
+
+            assert app_instance._active_view == "analyze"
+
+    asyncio.run(_run())
+
+
+def test_textual_shell_state_leaves_unrelated_selection_lists_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            unrelated = SimpleNamespace(id="unrelated-list", disabled=False)
+            monkeypatch.setattr(app_instance, "query", lambda _selector: [unrelated])
+            app_instance._busy = True
+
+            app_instance._refresh_shell_state()
+
+            assert unrelated.disabled is False
+
+    asyncio.run(_run())
+
+
+def test_textual_clicking_a_nav_tab_activates_that_view() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            assert app_instance._active_view == "analyze"
+
+            await pilot.click("#nav-tab-results")
+            await pilot.pause()
+
+            assert app_instance._active_view == "results"
+            assert app_instance.query_one("#nav-tab-results").has_class("nav-tab-active") is True
+
+    asyncio.run(_run())
+
+
+def test_textual_nav_click_ignores_guards_and_unrelated_widgets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    activated: list[str] = []
+    monkeypatch.setattr(app_instance, "_activate_view", lambda name: activated.append(name))
+
+    app_instance.on_click(cast(Any, SimpleNamespace(widget=None)))
+    assert activated == []
+
+    app_instance._busy = True
+    app_instance.on_click(cast(Any, SimpleNamespace(widget=SimpleNamespace(id="nav-tab-setup"))))
+    app_instance._busy = False
+    assert activated == []
+
+    app_instance._active_request = app_textual_shared_module.InteractionRequest(kind="confirm", message="Open?")
+    app_instance.on_click(cast(Any, SimpleNamespace(widget=SimpleNamespace(id="nav-tab-setup"))))
+    app_instance._active_request = None
+    assert activated == []
+
+    app_instance.on_click(cast(Any, SimpleNamespace(widget=SimpleNamespace(id="unrelated-widget"))))
+    assert activated == []
+
+    app_instance.on_click(cast(Any, SimpleNamespace(widget=SimpleNamespace(id="nav-tab-results"))))
+    assert activated == ["results"]
+
+
+def test_textual_refresh_view_survives_a_missing_analyze_list_actions_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            list_actions = app_instance.query_one("#analyze-list-actions")
+            list_actions.add_class("is-hidden")
+            base_query = app_instance.query_one
+            missing_error = app_textual_shared_module._TEXTUAL_QUERY_ERRORS[0]
+
+            def _missing(selector: str, *args: object, **kwargs: object) -> object:
+                if selector == "#analyze-list-actions":
+                    raise missing_error("missing analyze list actions")
+                return base_query(selector, *args, **kwargs)
+
+            monkeypatch.setattr(app_instance, "query_one", _missing)
+
+            app_instance._refresh_view()
+            await pilot.pause()
+
+            assert list_actions.has_class("is-hidden") is True
 
     asyncio.run(_run())

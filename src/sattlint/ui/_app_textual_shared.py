@@ -505,9 +505,7 @@ def discover_setup_target_candidates(cfg: ConfigDict) -> tuple[_SetupTargetCandi
 
     candidates: list[_SetupTargetCandidate] = []
     for key in candidate_keys:
-        discovered_files = preview_files_by_stem.get(key, [])
-        if not discovered_files:
-            continue
+        discovered_files = preview_files_by_stem[key]
 
         def _preview_sort_key(path: Path) -> tuple[int, str, str]:
             resolved = path.resolve()
@@ -515,8 +513,6 @@ def discover_setup_target_candidates(cfg: ConfigDict) -> tuple[_SetupTargetCandi
             return (parent_rank, identifier_key(resolved.name), resolved.as_posix().casefold())
 
         unique_files = tuple(sorted({path.resolve() for path in discovered_files}, key=_preview_sort_key))
-        if not unique_files:
-            continue
         candidates.append(
             _SetupTargetCandidate(
                 name=unique_files[0].stem,

@@ -639,3 +639,224 @@ def test_textual_analyze_running_note_offers_cancellation() -> None:
     app_instance._cancel_requested = True
 
     assert "Cancelling the run." in app_instance._analyze_note_text()
+
+
+def test_textual_execute_analyzers_reports_missing_targets(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[object, ...]] = []
+    emitted: list[str] = []
+    app_instance = make_textual_app(
+        cfg={"analyzed_programs_and_libraries": []},
+        analysis_handlers={"run_checks_result": lambda *_args: calls.append(_args)},
+    )
+    monkeypatch.setattr(app_instance, "_emit_output_from_thread", emitted.append)
+
+    app_instance._execute_analyzers(("timing",))
+
+    assert calls == []
+    assert emitted == [
+        "Running 1 selected analyzer(s).",
+        "No configured analysis targets are available.",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("result_fields", "expected_problem"),
+    [
+        (
+            {"failures": (SimpleNamespace(target_name="Broken"),)},
+            "1 target(s) could not be loaded (Broken)",
+        ),
+        (
+            {"analyzer_failures": (SimpleNamespace(analyzer_name="Alpha"),)},
+            "1 analyzer(s) failed (Alpha)",
+        ),
+        (
+            {
+                "failures": (SimpleNamespace(target_name="Broken"),),
+                "total_failed_targets": 3,
+                "analyzer_failures": (
+                    SimpleNamespace(analyzer_name="Alpha"),
+                    SimpleNamespace(analyzer_name="Beta"),
+                ),
+            },
+            "3 target(s) could not be loaded (Broken); 2 analyzer(s) failed (Alpha, Beta)",
+        ),
+    ],
+    ids=["target-failures", "analyzer-failures", "both"],
+)
+def test_textual_execute_analyzers_reports_every_run_problem(
+    monkeypatch: pytest.MonkeyPatch,
+    result_fields: dict[str, object],
+    expected_problem: str,
+) -> None:
+    emitted: list[str] = []
+    app_instance = make_textual_app(
+        cfg={"analyzed_programs_and_libraries": ["TargetA"]},
+        analysis_handlers={
+            "run_checks_result": lambda _cfg, _keys, fields=result_fields: SimpleNamespace(
+                cancelled=False, run_id=None, **fields
+            )
+        },
+    )
+    monkeypatch.setattr(app_instance, "_emit_output_from_thread", emitted.append)
+    monkeypatch.setattr(app_instance, "_call_on_ui", lambda *_args, **_kwargs: None)
+
+    app_instance._execute_analyzers(("timing",))
+
+    assert emitted[-1] == f"Analysis finished with problems: {expected_problem}. Review the output above."
+
+
+def test_textual_clear_selected_analyzers_without_a_selection_only_clears_the_output() -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            app_instance._write_output("extra output")
+            await pilot.pause()
+            app_instance._analyze_selected_entry_ids.clear()
+
+            app_instance._clear_selected_analyzers()
+            await pilot.pause()
+
+            assert app_instance._analyze_selected_entry_ids == set()
+            assert getattr(app_instance.query_one("#output"), "text", "") == ""
+
+    asyncio.run(_run())
+
+
+def test_textual_generate_change_review_stops_without_configured_targets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": []})
+    messages: list[str] = []
+    starts: list[str] = []
+    monkeypatch.setattr(app_instance, "_write_output", messages.append)
+    monkeypatch.setattr(
+        app_instance,
+        "_start_action",
+        lambda label, _action_fn, *, action_id, marks_dirty=False, clear_dirty_on_success=False, cancellable=False: (
+            starts.append(label)
+        ),
+    )
+
+    app_instance._run_generate_change_review()
+
+    assert starts == []
+    assert messages == ["No configured analysis targets are available for analysis."]
+
+
+def test_textual_generate_change_review_stops_when_setup_has_no_targets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": []})
+    messages: list[str] = []
+    starts: list[str] = []
+    monkeypatch.setattr(app_instance, "_targets_action_allowed", lambda _action: True)
+    monkeypatch.setattr(app_instance, "_write_output", messages.append)
+    monkeypatch.setattr(
+        app_instance,
+        "_start_action",
+        lambda label, _action_fn, *, action_id, marks_dirty=False, clear_dirty_on_success=False, cancellable=False: (
+            starts.append(label)
+        ),
+    )
+
+    app_instance._run_generate_change_review()
+
+    assert starts == []
+    assert messages == ["No configured analysis targets are available for Change Review."]
+
+
+def test_textual_execute_generate_change_review_uses_the_open_project_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+
+    def handler(cfg: object, targets: object) -> str:
+        captured["cfg"] = cfg
+        captured["targets"] = targets
+        return "Review written to /tmp/review.md"
+
+    app_instance = make_textual_app(
+        cfg={"analyzed_programs_and_libraries": ["TargetA", "TargetB"]},
+        analysis_handlers={"generate_change_review": handler},
+    )
+    emitted: list[str] = []
+    monkeypatch.setattr(app_instance, "_emit_output_from_thread", emitted.append)
+
+    app_instance._execute_generate_change_review()
+
+    assert captured["cfg"] is app_instance._cfg
+    assert captured["targets"] == ["TargetA", "TargetB"]
+    assert emitted == [
+        "Generating Change Review for the configured project...",
+        "Review written to /tmp/review.md",
+    ]
+
+
+def test_textual_execute_generate_change_review_accepts_explicit_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+
+    def handler(cfg: object, targets: object) -> str:
+        captured["cfg"] = cfg
+        captured["targets"] = targets
+        return "Review written to /tmp/explicit.md"
+
+    app_instance = make_textual_app(
+        analysis_handlers={"generate_change_review": handler},
+    )
+    emitted: list[str] = []
+    monkeypatch.setattr(app_instance, "_emit_output_from_thread", emitted.append)
+    explicit_cfg: dict[str, object] = {"analyzed_programs_and_libraries": ["ExplicitTarget"]}
+
+    app_instance._execute_generate_change_review(explicit_cfg, ["ExplicitTarget"])
+
+    assert captured["cfg"] is explicit_cfg
+    assert captured["targets"] == ["ExplicitTarget"]
+    assert emitted[-1] == "Review written to /tmp/explicit.md"
+
+
+def test_textual_execute_generate_change_review_reports_an_unavailable_generator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app(
+        cfg={"analyzed_programs_and_libraries": ["TargetA"]},
+        analysis_handlers={},
+    )
+    emitted: list[str] = []
+    monkeypatch.setattr(app_instance, "_emit_output_from_thread", emitted.append)
+
+    app_instance._execute_generate_change_review()
+
+    assert emitted == [
+        "Generating Change Review for the configured project...",
+        "The Change Review generator is unavailable in the current Textual session.",
+    ]
+
+
+def test_textual_execute_generate_change_review_reports_a_generation_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def handler(_cfg: object, _targets: object) -> str:
+        raise ValueError("output directory is unavailable")
+
+    app_instance = make_textual_app(
+        cfg={"analyzed_programs_and_libraries": ["TargetA"]},
+        analysis_handlers={"generate_change_review": handler},
+    )
+    emitted: list[str] = []
+    monkeypatch.setattr(app_instance, "_emit_output_from_thread", emitted.append)
+
+    app_instance._execute_generate_change_review()
+
+    assert emitted == [
+        "Generating Change Review for the configured project...",
+        "Change Review failed: output directory is unavailable",
+    ]

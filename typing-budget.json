@@ -1813,23 +1813,30 @@
     "type_ignore": 0
   },
   "tests/app/test_app_textual_actions.py": {
-    "any": 13,
-    "cast": 0,
-    "object": 16,
+    "any": 26,
+    "cast": 20,
+    "object": 76,
     "pyright": 1,
     "type_ignore": 4
   },
   "tests/app/test_app_textual_analyze_run.py": {
     "any": 1,
     "cast": 0,
-    "object": 16,
+    "object": 27,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_app_textual_analyze_view.py": {
-    "any": 0,
+    "any": 2,
     "cast": 0,
-    "object": 1,
+    "object": 4,
+    "pyright": 1,
+    "type_ignore": 1
+  },
+  "tests/app/test_app_textual_app_coverage.py": {
+    "any": 4,
+    "cast": 0,
+    "object": 0,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1857,15 +1864,15 @@
   "tests/app/test_app_textual_progress.py": {
     "any": 0,
     "cast": 0,
-    "object": 2,
+    "object": 6,
     "pyright": 1,
     "type_ignore": 1
   },
   "tests/app/test_app_textual_results.py": {
-    "any": 6,
-    "cast": 5,
-    "object": 7,
-    "pyright": 2,
+    "any": 9,
+    "cast": 7,
+    "object": 11,
+    "pyright": 4,
     "type_ignore": 0
   },
   "tests/app/test_app_textual_run_history.py": {
@@ -1876,9 +1883,9 @@
     "type_ignore": 0
   },
   "tests/app/test_app_textual_settings.py": {
-    "any": 2,
-    "cast": 0,
-    "object": 3,
+    "any": 7,
+    "cast": 2,
+    "object": 25,
     "pyright": 1,
     "type_ignore": 1
   },
@@ -1889,10 +1896,24 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/app/test_app_textual_setup_coverage.py": {
+    "any": 25,
+    "cast": 4,
+    "object": 13,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/app/test_app_textual_setup_paths.py": {
     "any": 14,
     "cast": 0,
     "object": 9,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/app/test_app_textual_shared_coverage.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 1,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1911,11 +1932,11 @@
     "type_ignore": 0
   },
   "tests/app/test_app_textual_widgets.py": {
-    "any": 7,
-    "cast": 1,
-    "object": 5,
+    "any": 23,
+    "cast": 10,
+    "object": 36,
     "pyright": 1,
-    "type_ignore": 0
+    "type_ignore": 3
   },
   "tests/app/test_application_checks_coverage.py": {
     "any": 2,

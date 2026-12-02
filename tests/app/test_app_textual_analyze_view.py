@@ -1,4 +1,4 @@
-# pyright: reportPrivateUsage=false, reportUnknownLambdaType=false
+# pyright: reportPrivateUsage=false, reportUnknownLambdaType=false, reportUnknownArgumentType=false
 """Analyzer selection and the Analyze view."""
 
 from __future__ import annotations
@@ -6,12 +6,15 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
+from textual.widgets import SelectionList
 
 from sattlint import ui as app_textual
 from sattlint.project.io import init_project, load_project, save_project
 from sattlint.ui import _app_textual_analyze as app_textual_analyze_module
+from sattlint.ui import _app_textual_shared as app_textual_shared_module
 from tests.helpers.app_textual_support import (
     isolate_app_config_path,
     isolate_textual_projects,
@@ -572,3 +575,629 @@ def test_textual_project_load_preselects_the_project_analyzers(tmp_path: Path) -
             assert app_instance._analyze_selected_entry_ids == {"timing"}
 
     asyncio.run(_run())
+
+
+def _analyzer_spec(key: str, *, name: str = "", description: str = "", category: str = "") -> SimpleNamespace:
+    return SimpleNamespace(key=key, name=name, description=description, category=category)
+
+
+def _two_analyzer_app() -> Any:
+    return make_textual_app(
+        get_enabled_analyzers_fn=lambda: [
+            _analyzer_spec("timing", name="Timing", description="Scan-cycle timing hazards", category="correctness"),
+            _analyzer_spec(
+                "state-inference",
+                name="State inference",
+                description="Detect incorrect state inference.",
+                category="correctness",
+            ),
+        ]
+    )
+
+
+def test_textual_analyzer_selection_toggle_updates_state_and_session_output() -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    async def _run() -> None:
+        app_instance = _two_analyzer_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            selection_list = app_instance.query_one("#analyze-section-analyzers")
+            selection_list.select("state-inference")
+            app_instance.on_selection_list_selection_toggled(SelectionList.SelectionToggled(selection_list, 0))
+            await pilot.pause()
+
+            assert app_instance._analyze_selected_entry_ids == {"state-inference"}
+            assert app_instance._analyze_focused_entry_id == "state-inference"
+            output_text = getattr(app_instance.query_one("#output"), "text", "")
+            assert "Analyzer: State inference" in output_text
+            assert app_instance.query_one("#analyze-run-selected").disabled is False
+
+            # Suppressed events leave the selection alone.
+            app_instance._suppress_analyze_events = True
+            try:
+                selection_list.select("timing")
+                app_instance.on_selection_list_selection_toggled(SelectionList.SelectionToggled(selection_list, 1))
+                await pilot.pause()
+            finally:
+                app_instance._suppress_analyze_events = False
+
+            assert app_instance._analyze_selected_entry_ids == {"state-inference"}
+
+            # A selection list from another view never feeds the analyzer state.
+            other_list = SimpleNamespace(id="results-runs", selected=["timing"], highlighted=0)
+            app_instance.on_selection_list_selection_toggled(SimpleNamespace(selection_list=other_list))
+            await pilot.pause()
+
+            assert app_instance._analyze_selected_entry_ids == {"state-inference"}
+
+    asyncio.run(_run())
+
+
+def test_textual_analyzer_selection_toggle_without_a_highlighted_row_keeps_the_focused_help() -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    async def _run() -> None:
+        app_instance = _two_analyzer_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            focused_before = app_instance._analyze_focused_entry_id
+            assert focused_before == "state-inference"
+
+            selection_list = _SelectionListStub(
+                widget_id="analyze-section-analyzers",
+                highlighted=None,
+                selected=("timing",),
+            )
+            app_instance.on_selection_list_selection_toggled(SimpleNamespace(selection_list=selection_list))
+            await pilot.pause()
+
+            assert app_instance._analyze_selected_entry_ids == {"timing"}
+            assert app_instance._analyze_focused_entry_id == focused_before
+            output_text = getattr(app_instance.query_one("#output"), "text", "")
+            assert "Analyzer: State inference" in output_text
+
+    asyncio.run(_run())
+
+
+def test_textual_analyzer_selection_highlight_updates_the_help_panel_once() -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    async def _run() -> None:
+        app_instance = _two_analyzer_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            selection_list = app_instance.query_one("#analyze-section-analyzers")
+
+            # Suppressed events are ignored.
+            app_instance._suppress_analyze_events = True
+            try:
+                selection_list.focus()
+                selection_list.highlighted = 1
+                app_instance.on_selection_list_selection_highlighted(
+                    SelectionList.SelectionHighlighted(selection_list, 1)
+                )
+                await pilot.pause()
+            finally:
+                app_instance._suppress_analyze_events = False
+
+            assert app_instance._analyze_focused_entry_id != "timing"
+
+            # An unfocused list does not move the help panel.
+            unfocused_list = SimpleNamespace(id="analyze-section-analyzers", has_focus=False, highlighted=1)
+            app_instance.on_selection_list_selection_highlighted(SimpleNamespace(selection_list=unfocused_list))
+            await pilot.pause()
+            assert app_instance._analyze_focused_entry_id != "timing"
+
+            # A list with no highlight selected does not move the help panel.
+            no_highlight_list = SimpleNamespace(id="analyze-section-analyzers", has_focus=True, highlighted=None)
+            app_instance.on_selection_list_selection_highlighted(SimpleNamespace(selection_list=no_highlight_list))
+            await pilot.pause()
+            assert app_instance._analyze_focused_entry_id != "timing"
+
+            # The real highlight path moves focus and writes the help text.
+            app_instance.set_focus(None)
+            await pilot.pause()
+            selection_list.focus()
+            await pilot.pause()
+            selection_list.highlighted = 1
+            app_instance.on_selection_list_selection_highlighted(SelectionList.SelectionHighlighted(selection_list, 1))
+            await pilot.pause()
+
+            assert app_instance._analyze_focused_entry_id == "timing"
+            output_text = getattr(app_instance.query_one("#output"), "text", "")
+            assert output_text.count("Analyzer: Timing") == 1
+
+            # Highlighting the already-focused entry does not duplicate the help text.
+            app_instance.on_selection_list_selection_highlighted(SelectionList.SelectionHighlighted(selection_list, 1))
+            await pilot.pause()
+
+            assert output_text_count(app_instance, "Analyzer: Timing") == 1
+
+    asyncio.run(_run())
+
+
+def output_text_count(app_instance: Any, needle: str) -> int:
+    output = app_instance.query_one("#output")  # type: ignore[attr-defined]
+    return getattr(output, "text", "").count(needle)
+
+
+@pytest.mark.parametrize(
+    ("specs", "expected"),
+    [
+        (
+            [
+                _analyzer_spec("alpha-key", name="Alpha", description="Alpha description", category="correctness"),
+            ],
+            (("alpha-key", "Alpha", "Alpha description", "correctness"),),
+        ),
+        (
+            (_analyzer_spec("tuple-key", name="Tuple", description="Tuple description", category="style"),),
+            (("tuple-key", "Tuple", "Tuple description", "style"),),
+        ),
+        ([_analyzer_spec("")], ()),
+        ("not-an-analyzer-sequence", ()),
+        (None, ()),
+    ],
+    ids=["list", "tuple", "empty-key", "unsupported", "unavailable"],
+)
+def test_textual_available_analyzer_items_accepts_registry_shapes(
+    specs: object, expected: tuple[tuple[str, str, str, str], ...]
+) -> None:
+    app_instance = make_textual_app(get_enabled_analyzers_fn=lambda: specs)
+
+    items = app_instance._available_analyzer_items()
+
+    assert tuple((item.entry_id, item.label, item.description, item.category) for item in items) == expected
+
+
+def test_textual_available_analyzer_items_pretty_prints_a_key_and_defaults_the_category() -> None:
+    app_instance = make_textual_app(
+        get_enabled_analyzers_fn=lambda: [_analyzer_spec("commented-out-code", description="")]
+    )
+
+    items = app_instance._available_analyzer_items()
+
+    assert tuple((item.entry_id, item.label, item.description, item.category) for item in items) == (
+        ("commented-out-code", "Commented Out Code", "", "correctness"),
+    )
+
+
+def test_textual_analyzer_entry_lookup_reports_unknown_and_missing_entries() -> None:
+    app_instance = make_textual_app(
+        get_enabled_analyzers_fn=lambda: [_analyzer_spec("timing", name="Timing", category="correctness")]
+    )
+
+    assert app_instance._analyzer_entry(None) is None
+    assert app_instance._analyzer_entry("not-an-analyzer") is None
+    assert app_instance._analyzer_entry("timing").label == "Timing"
+
+
+class _SelectionListStub:
+    """A minimal selection-list surface for the defensive branch tests."""
+
+    def __init__(
+        self,
+        *,
+        widget_id: str | None,
+        highlighted: int | None = None,
+        option_value: str = "",
+        option_error: bool = False,
+        selected: tuple[str, ...] = (),
+    ) -> None:
+        self.id = widget_id
+        self.highlighted = highlighted
+        self.selected = selected
+        self._option_value = option_value
+        self._option_error = option_error
+
+    def get_option_at_index(self, _index: int) -> SimpleNamespace:
+        if self._option_error:
+            raise app_textual_shared_module._TEXTUAL_OPTION_LIST_ERRORS[0]("missing option")
+        return SimpleNamespace(value=self._option_value)
+
+
+@pytest.mark.parametrize(
+    ("stub", "expected"),
+    [
+        (_SelectionListStub(widget_id="results-runs", highlighted=0, option_value="timing"), None),
+        (_SelectionListStub(widget_id="analyze-section-analyzers", highlighted=None), None),
+        (_SelectionListStub(widget_id="analyze-section-analyzers", highlighted=-1), None),
+        (
+            _SelectionListStub(widget_id="analyze-section-analyzers", highlighted=0, option_error=True),
+            None,
+        ),
+        (_SelectionListStub(widget_id="analyze-section-analyzers", highlighted=0, option_value=" timing "), "timing"),
+        (_SelectionListStub(widget_id="analyze-section-analyzers", highlighted=0, option_value=""), None),
+    ],
+    ids=["foreign-list", "no-highlight", "negative-highlight", "missing-option", "value", "blank-value"],
+)
+def test_textual_highlighted_entry_lookup_handles_absent_widget_state(
+    stub: _SelectionListStub, expected: str | None
+) -> None:
+    app_instance = make_textual_app()
+
+    assert app_instance._selection_list_highlighted_entry_id(stub) == expected
+
+
+def test_textual_section_id_from_list_only_matches_analyzer_lists() -> None:
+    app_instance = make_textual_app()
+
+    assert app_instance._analyze_section_id_from_list(SimpleNamespace(id="results-runs")) is None
+    assert app_instance._analyze_section_id_from_list(SimpleNamespace(id=None)) is None
+    assert app_instance._analyze_section_id_from_list(SimpleNamespace(id="analyze-section-analyzers")) == "analyzers"
+
+
+def test_textual_sync_selection_ignores_foreign_selection_lists() -> None:
+    app_instance = make_textual_app(
+        get_enabled_analyzers_fn=lambda: [_analyzer_spec("timing", name="Timing", category="correctness")]
+    )
+    app_instance._analyze_selected_entry_ids = {"timing"}
+
+    synced = app_instance._sync_analyze_selection_from_selection_list(
+        _SelectionListStub(widget_id="results-runs", selected=("state-inference",))
+    )
+
+    assert synced is False
+    assert app_instance._analyze_selected_entry_ids == {"timing"}
+
+
+def test_textual_analyzer_entry_description_explains_a_missing_selection() -> None:
+    app_instance = make_textual_app()
+
+    assert app_instance._analyzer_entry_description(None) == ("Select an analyzer on the left to see what it reports.")
+
+
+def test_textual_list_rebuild_highlights_the_focused_entry_without_scrolling_away() -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    async def _run() -> None:
+        app_instance = _two_analyzer_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            selection_list = app_instance.query_one("#analyze-section-analyzers")
+            first = app_textual_analyze_module._AnalyzerItem("timing", "Timing (updated)", "", "correctness")
+            second = app_textual_analyze_module._AnalyzerItem(
+                "state-inference", "State inference (updated)", "", "correctness"
+            )
+
+            app_instance._analyze_focused_entry_id = None
+            app_instance._update_analyze_selection_list(selection_list, (first, second))
+            assert selection_list.highlighted == 0
+
+            app_instance._analyze_focused_entry_id = "state-inference"
+            app_instance._update_analyze_selection_list(
+                selection_list,
+                (
+                    app_textual_analyze_module._AnalyzerItem("timing", "Timing (rebuilt)", "", "correctness"),
+                    app_textual_analyze_module._AnalyzerItem(
+                        "state-inference", "State inference (rebuilt)", "", "correctness"
+                    ),
+                ),
+            )
+            assert selection_list.highlighted == 1
+
+            app_instance._analyze_focused_entry_id = "not-an-analyzer"
+            app_instance._update_analyze_selection_list(
+                selection_list,
+                (
+                    app_textual_analyze_module._AnalyzerItem("timing", "Timing (final)", "", "correctness"),
+                    app_textual_analyze_module._AnalyzerItem(
+                        "state-inference", "State inference (final)", "", "correctness"
+                    ),
+                ),
+            )
+            assert selection_list.highlighted == 0
+
+    asyncio.run(_run())
+
+
+def test_textual_list_update_with_no_items_clears_options_without_highlighting() -> None:
+    app_instance = make_textual_app()
+    selection_list = SelectionList(("A", "a", False), id="analyze-section-analyzers")
+
+    app_instance._update_analyze_selection_list(selection_list, ())
+
+    assert selection_list.option_count == 0
+
+
+def test_textual_analyze_list_without_a_project_shows_the_open_configuration_notice() -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    async def _run() -> None:
+        app_instance = make_textual_app(project=False)
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            app_instance._refresh_analyze_list()
+            await pilot.pause()
+            app_instance._refresh_analyze_list()
+            await pilot.pause()
+
+            host = app_instance.query_one("#analyze-list-host")
+            assert len(host.children) == 1
+            assert "No configuration is open." in str(host.children[0].renderable)
+
+    asyncio.run(_run())
+
+
+def test_textual_analyze_list_restores_the_section_title_when_it_was_removed() -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            get_enabled_analyzers_fn=lambda: [
+                _analyzer_spec("timing", name="Timing", description="Scan-cycle timing hazards")
+            ]
+        )
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            app_instance.query_one("#analyze-section-title").remove()
+            await pilot.pause()
+
+            app_instance._refresh_analyze_list()
+            await pilot.pause()
+
+            assert str(app_instance.query_one("#analyze-section-title").renderable) == "Analyzers"
+            assert app_instance.query_one("#analyze-section-analyzers").option_count == 1
+
+    asyncio.run(_run())
+
+
+def test_textual_analyze_list_rebuilds_after_its_widgets_are_removed() -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            get_enabled_analyzers_fn=lambda: [
+                _analyzer_spec("timing", name="Timing", description="Scan-cycle timing hazards")
+            ]
+        )
+        app_instance._analyze_focused_entry_id = "timing"
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            await app_instance.query_one("#analyze-section-title").remove()
+            await app_instance.query_one("#analyze-section-analyzers").remove()
+            await pilot.pause()
+
+            container = app_instance.query_one("#analyze-list-host")
+            await container.mount(app_textual_shared_module._TEXTUAL_STATIC("stale", id="stale-marker"))
+            await pilot.pause()
+
+            app_instance._refresh_analyze_list()
+            await pilot.pause()
+
+            assert list(app_instance.query("#stale-marker")) == []
+
+            assert str(app_instance.query_one("#analyze-section-title").renderable) == "Analyzers"
+            note_texts = [str(widget.renderable) for widget in app_instance.query(".analyze-section-note")]
+            assert note_texts == [
+                "Select one or more analyzers to run. Opening a configuration preselects the "
+                "analyzers from its project file, and a run needs at least one selection."
+            ]
+            selection_list = app_instance.query_one("#analyze-section-analyzers")
+            assert selection_list.option_count == 1
+            assert selection_list.highlighted == 0
+
+    asyncio.run(_run())
+
+
+def test_textual_analyze_list_skips_the_note_for_a_section_without_a_description(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    async def _run() -> None:
+        app_instance = make_textual_app(get_enabled_analyzers_fn=lambda: [])
+        section = app_textual_analyze_module._AnalyzerSectionSpec("analyzers", "Analyzers", "")
+        monkeypatch.setattr(app_instance, "_analyzer_section_groups", lambda: ((section, ()),))
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            await app_instance.query_one("#analyze-list-host").remove_children()
+            await pilot.pause()
+
+            app_instance._refresh_analyze_list()
+            await pilot.pause()
+
+            assert str(app_instance.query_one("#analyze-section-title").renderable) == "Analyzers"
+            assert list(app_instance.query(".analyze-section-note")) == []
+            assert app_instance.query_one("#analyze-section-analyzers").option_count == 0
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    ("focused_entry_id", "expected_highlight"),
+    [(None, 0), ("not-an-analyzer", 0), ("timing", 1)],
+    ids=["no-focused-entry", "unknown-focused-entry", "focused-entry"],
+)
+def test_textual_analyze_list_rebuild_highlights_the_expected_entry(
+    monkeypatch: pytest.MonkeyPatch, focused_entry_id: str | None, expected_highlight: int
+) -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    async def _run() -> None:
+        app_instance = _two_analyzer_app()
+        monkeypatch.setattr(app_instance, "_normalize_analyze_state", lambda: None)
+        app_instance._analyze_focused_entry_id = focused_entry_id
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            await app_instance.query_one("#analyze-list-host").remove_children()
+            await pilot.pause()
+
+            app_instance._refresh_analyze_list()
+            await pilot.pause()
+
+            selection_list = app_instance.query_one("#analyze-section-analyzers")
+            assert selection_list.option_count == 2
+            assert selection_list.highlighted == expected_highlight
+
+    asyncio.run(_run())
+
+
+def test_textual_focused_analyzer_help_handles_multiline_fields_in_the_output_widget() -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            get_enabled_analyzers_fn=lambda: [
+                _analyzer_spec(
+                    "timing",
+                    name="Timing",
+                    description="First line\nSecond line",
+                    category="Group\nSub",
+                )
+            ]
+        )
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            app_instance._analyze_focused_entry_id = "timing"
+            app_instance._write_focused_entry_to_output()
+            await pilot.pause()
+
+            assert app_instance._session_output_lines[-6:] == [
+                "Analyzer: Timing",
+                "Category: Group",
+                "  Sub",
+                "",
+                "Description: First line",
+                "  Second line",
+            ]
+            output_text = getattr(app_instance.query_one("#output"), "text", "")
+            assert "Category: Group\n  Sub" in output_text
+            assert "Description: First line\n  Second line" in output_text
+
+    asyncio.run(_run())
+
+
+class _WriteOnlyOutput:
+    """An output widget without the plain-text mirror the real log provides."""
+
+    def __init__(self) -> None:
+        self.writes: list[tuple[object, bool | None]] = []
+
+    def write(self, content: object, *, scroll_end: bool | None = None) -> None:
+        self.writes.append((content, scroll_end))
+
+
+def test_textual_focused_analyzer_help_writes_multiline_fields_without_a_plain_text_mirror(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    item = app_textual_analyze_module._AnalyzerItem("timing", "Timing", "", "Group\nSub")
+    output = _WriteOnlyOutput()
+
+    monkeypatch.setattr(app_instance, "_analyzer_entry", lambda _entry_id: item)
+    monkeypatch.setattr(app_instance, "_analyzer_entry_description", lambda _item: "First line\nSecond line")
+    monkeypatch.setattr(app_instance, "query_one", lambda _selector: output)
+    app_instance._session_output_lines.clear()
+    app_instance._analyze_help_entry_id = None
+
+    app_instance._write_focused_entry_to_output()
+
+    assert app_instance._session_output_lines == [
+        "Analyzer: Timing",
+        "Category: Group",
+        "  Sub",
+        "",
+        "Description: First line",
+        "  Second line",
+    ]
+    assert [str(content) for content, _scroll in output.writes] == [
+        "Analyzer: Timing",
+        "Category: Group",
+        "  Sub",
+        "",
+        "Description: First line",
+        "  Second line",
+    ]
+
+
+def test_textual_focused_analyzer_help_omits_empty_category_and_description(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    item = app_textual_analyze_module._AnalyzerItem("timing", "Timing", "", "")
+    output = _WriteOnlyOutput()
+
+    monkeypatch.setattr(app_instance, "_analyzer_entry", lambda _entry_id: item)
+    monkeypatch.setattr(app_instance, "_analyzer_entry_description", lambda _item: "")
+    monkeypatch.setattr(app_instance, "query_one", lambda _selector: output)
+    app_instance._session_output_lines.clear()
+    app_instance._analyze_help_entry_id = None
+
+    app_instance._write_focused_entry_to_output()
+
+    assert app_instance._session_output_lines == ["Analyzer: Timing"]
+    assert [str(content) for content, _scroll in output.writes] == ["Analyzer: Timing"]
+
+
+def test_textual_focused_analyzer_help_reports_when_no_analyzer_is_available() -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    async def _run() -> None:
+        app_instance = make_textual_app(get_enabled_analyzers_fn=lambda: [])
+        app_instance._analyze_selected_entry_ids.clear()
+        app_instance._analyze_help_entry_id = None
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            app_instance._write_focused_entry_to_output()
+            await pilot.pause()
+
+            output_text = getattr(app_instance.query_one("#output"), "text", "")
+            assert "Select an analyzer on the left to see what it reports." in output_text
+
+    asyncio.run(_run())
+
+
+def test_textual_run_selected_analyzers_stops_without_configured_targets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": []})
+    messages: list[str] = []
+    starts: list[str] = []
+
+    monkeypatch.setattr(app_instance, "_write_output", messages.append)
+    monkeypatch.setattr(
+        app_instance,
+        "_start_action",
+        lambda label, _action_fn, *, action_id, marks_dirty=False, clear_dirty_on_success=False, cancellable=False: (
+            starts.append(label)
+        ),
+    )
+
+    app_instance._run_selected_analyzers()
+
+    assert starts == []
+    assert messages == ["No configured analysis targets are available for analysis."]

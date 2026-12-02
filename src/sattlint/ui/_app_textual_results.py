@@ -375,8 +375,7 @@ def _finding_groups(
         roles = sorted(role_order[kind], key=_declaration_role_sort_key)
         for role in roles:
             items = [(representatives[key], counts[key]) for key in order if key[0] == kind and key[1] == role]
-            if items:
-                groups.append((kind, role, items))
+            groups.append((kind, role, items))
     return groups
 
 

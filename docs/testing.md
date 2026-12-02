@@ -133,10 +133,10 @@ between test modules.
 ## Coverage
 
 CI enforces an aggregate line-and-branch coverage floor on the Linux gate that
-ratchets upward as coverage work lands. The broader project target is 100
-percent focused coverage for the touched slice. Coverage is necessary but not
-sufficient: a test that executes a line without asserting behavior does not
-prove the contract.
+ratchets upward as coverage work lands; the suite currently covers 100% of
+lines and branches. The broader project target is 100 percent focused coverage
+for the touched slice. Coverage is necessary but not sufficient: a test that
+executes a line without asserting behavior does not prove the contract.
 
 ## Fuzzing
 

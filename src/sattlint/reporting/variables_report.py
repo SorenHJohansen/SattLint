@@ -414,7 +414,7 @@ class VariablesReport:
             return self.hidden_global_coupling
         if kind is IssueKind.HIGH_FAN_IN_OUT:
             return self.high_fan_in_out
-        if kind is IssueKind.UNKNOWN_PARAMETER_TARGET:
+        if kind is IssueKind.UNKNOWN_PARAMETER_TARGET:  # pragma: no cover - retired kind is not in summary order
             return self.unknown_parameter_targets
         if kind is IssueKind.STRING_MAPPING_MISMATCH:
             return self.string_mapping_mismatch

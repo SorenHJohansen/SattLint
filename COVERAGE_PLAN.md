@@ -30,6 +30,11 @@ Definition of done:
    result, finding, artifact, or documented exception contract.
 5. Full verification passes: Ruff, format check, Pyright, full pytest.
 
+**Achieved (2026-12-02):** 100.00% lines, 100.00% branches, 0 miss points,
+5,940 passed / 4 skipped. Every exclusion in section 7 names the validating
+seam that makes the branch unreachable; dead code found by the sweep was
+deleted rather than excluded.
+
 "Reasonably possible" means targeting 100% while accepting a small, explicit
 exclusion register for platform-only and import-boundary code. Unreachable
 code is deleted rather than excluded.
@@ -249,6 +254,11 @@ messages, and workers; assert rendered/screen state, not just that handlers run.
 
 Exit: UI ≥98% (async/message handlers may leave a few), no flaky tests.
 
+**Outcome:** 99.97% before cleanup, then 100% lines, branches, and combined
+after deleting five redundant UI guards, covering `python -m sattlint` through a
+subprocess test, and excluding the interpreter entry guard. All UI modules are
+at 100%.
+
 ### Wave 8 — Residual closure and ratchet (2-3 agents)
 
 - Re-run the authoritative gate and list every remaining miss.
@@ -258,6 +268,13 @@ Exit: UI ≥98% (async/message handlers may leave a few), no flaky tests.
 - Set the final CI floor to achieved combined minus 0.25, rounded down.
 - Update `docs/testing.md` coverage section and this plan's progress ledger.
 - Final `/verify`, reviewer pass, commit.
+
+**Outcome:** the last residual was the interpreter entry guard; a subprocess
+test proves `python -m sattlint` exits 2, and the guard is registered because
+the parent coverage process cannot record the child. The final gate reports
+100.00% lines, 100.00% branches, 0 miss points, 5,940 passed / 4 skipped. CI
+floor is 99.9. Remaining decisions (SFC compare algebra, unused semantic
+helpers) are recorded as post-coverage cleanup, not coverage debt.
 
 ## 5. Subagent brief template
 
@@ -323,6 +340,7 @@ Every entry needs file, line/block, reason, and wave.
 | `runs/io.py` | 762->761 | Guard also narrows the element type for the checker after an `all(...)` test. | 1 |
 | `utils/_comment_scanning.py` | 297->300 | `next_ch` equals a non-empty quote, so the None arc cannot occur; the guard narrows the helper argument. | 1 |
 | `reporting/variables_report.py` | 417-418 | The unknown-parameter-target kind is retired data: preserved for stored runs, deliberately omitted from the summary. The existing contract test asserts no section is shown. | 1 |
+| `__main__.py` | 5-6 | `python -m sattlint` entry guard; a subprocess test proves the exit path but the parent coverage run cannot record it. | 7 |
 | `core/_semantic_snapshot.py` | 226->227 | This lookup seam always receives a source path; the guard exists to narrow the Optional return. | 3 |
 | `core/_semantic_index_reference_support.py` | 166->167 | Definition keys come from the same occurrence's padded segment list, so a miss cannot occur. | 3 |
 | `analyzers/dataflow/_dataflow_non_state_sites.py` | 799->803 | The full name only exists for a reference the same scope already resolved. | 4 |
@@ -380,8 +398,8 @@ Pending candidates (not yet approved):
 | 4 | 95.05 | 96.32 | 91.44 | 2,158 | 24 | `98f79a49` |
 | 5 | 96.55 | 97.37 | 94.21 | 1,502 | 24 | `d364f5b8` |
 | 6 | 97.78 | 98.21 | 96.54 | 968 | 24 | `57996ce0` |
-| 7 | | | | | | |
-| 8 | | | | | | |
+| 7 | 100.00 | 100.00 | 100.00 | 0 | 4 | pending |
+| 8 | 100.00 | 100.00 | 100.00 | 0 | 0 | pending |
 
 ## 9. Triage table (filled in Wave 0)
 

@@ -156,3 +156,16 @@ def test_project_show_does_not_load_change_review_or_the_ui(tmp_path: Path) -> N
 
     assert outcome["status"] == 0
     assert outcome["loaded"] == []
+
+
+def test_python_m_sattlint_without_a_terminal_prints_usage_and_exits_2() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "sattlint"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert result.returncode == 2
+    assert "usage" in (result.stdout + result.stderr).lower()

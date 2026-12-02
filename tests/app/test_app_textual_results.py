@@ -1,4 +1,5 @@
 # pyright: reportPrivateUsage=false, reportUnknownLambdaType=false, reportUnknownArgumentType=false
+import asyncio
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -11,11 +12,13 @@ from rich.text import Text
 from textual.widgets import ListView, Tree
 from textual.widgets._tree import TreeNode
 
+from sattlint import ui as app_textual
 from sattlint.application.findings import AnalysisFinding
 from sattlint.runs import (
     RunAnalyzerRecord,
     RunModuleRecord,
     RunRecord,
+    RunSummary,
     RunTargetRecord,
 )
 from sattlint.runs.finding_keys import finding_acknowledgement_key
@@ -23,6 +26,17 @@ from sattlint.ui import _app_textual_results as results_module
 from sattlint.ui import _app_textual_settings as settings_module
 from sattlint.ui import _app_textual_setup_targets as app_textual_setup_targets_module
 from sattlint.utils.casefolding import identifier_key
+from tests.helpers.app_textual_support import (
+    isolate_app_config_path,
+    isolate_textual_projects,
+    make_textual_app,
+)
+
+# Re-export the autouse fixtures so pytest registers them for this module.
+__all__ = [
+    "isolate_app_config_path",
+    "isolate_textual_projects",
+]
 
 
 def _label_text[NodeData](node: TreeNode[NodeData]) -> Text:
@@ -1079,3 +1093,404 @@ def test_toggle_results_acknowledgement_persists_the_new_set(monkeypatch: pytest
     assert app_instance._results_acknowledged == frozenset()
     assert saved[-1] == ("r1", set())
     assert messages[-1] == "Acknowledgement cleared."
+
+
+def test_empty_run_timestamp_is_preserved() -> None:
+    assert results_module._format_run_timestamp("") == ""
+
+
+def test_datatype_finding_label_uses_the_datatype_name() -> None:
+    finding = AnalysisFinding(
+        kind="unused_datatype",
+        message="[Root.DataType:Config] datatype 'Config' is never used",
+        module_path=("Root", "DataType:Config"),
+    )
+
+    assert results_module._context_label(finding) == "Config"
+
+
+def test_declaration_role_label_names_the_role_for_other_kinds() -> None:
+    label = results_module._finding_group_label("field_read_only", "moduleparameter")
+
+    assert label == "Field read only \u2014 module parameter"
+
+
+def test_module_navigation_adds_paths_missing_from_the_module_tree() -> None:
+    record = RunRecord(
+        run_id="r1",
+        started_at="s",
+        finished_at="f",
+        project_tag="Root",
+        targets=(
+            RunTargetRecord(
+                target_name="Root",
+                module=RunModuleRecord(name="Root", children=(RunModuleRecord(name="A"),)),
+                analyzers=(
+                    RunAnalyzerRecord(
+                        key="variables",
+                        name="Variable issues",
+                        status="completed",
+                        findings=(AnalysisFinding(kind="unused", message="m", module_path=("Root", "A", "B", "C")),),
+                    ),
+                ),
+            ),
+        ),
+    )
+    tree = results_module._new_results_tree()
+
+    results_module._populate_module_navigation(tree, record)
+
+    root = tree.root.children[0]
+    assert [_label_text(node).plain for node in root.children] == ["A"]
+    assert [_label_text(node).plain for node in root.children[0].children] == ["B"]
+    assert [_label_text(node).plain for node in root.children[0].children[0].children] == ["C"]
+    assert _selection(root.children[0].children[0].children[0]).path == ("Root", "A", "B", "C")
+
+
+def test_findings_report_ignores_actions_before_a_selection() -> None:
+    toggles: list[tuple[str, str]] = []
+    report = results_module._FindingsReport(
+        "",
+        on_toggle_ack=lambda run_id, key: toggles.append((run_id, key)),
+        markup=False,
+    )
+
+    assert report.build_count == 0
+
+    report.set_acknowledged(frozenset(), run_id="r1")
+    report._rebuild()  # pyright: ignore[reportPrivateUsage]
+    report._refresh_report()  # pyright: ignore[reportPrivateUsage]
+    report.action_toggle_ack(0)
+
+    assert report.build_count == 0
+    assert toggles == []
+
+
+def test_apply_results_list_index_ignores_an_out_of_range_index() -> None:
+    list_view = SimpleNamespace(children=[object()], index=0)
+
+    results_module._apply_results_list_index(cast(Any, list_view), 5)
+
+    assert list_view.index == 0
+
+
+def test_refresh_results_runs_list_returns_when_the_list_is_missing() -> None:
+    query_error = results_module._TEXTUAL_QUERY_ERRORS[0]
+
+    def _raise_lookup_error(*_args: object, **_kwargs: object) -> object:
+        raise query_error("no results list")
+
+    host = SimpleNamespace(query_exactly_one=_raise_lookup_error)
+
+    results_module._refresh_results_runs_list(_results_host(host))
+
+
+def test_acknowledgement_toggle_ignores_other_runs() -> None:
+    messages: list[str] = []
+    host = SimpleNamespace(
+        _results_tree_run_id="r1",
+        _results_acknowledged=frozenset(),
+        _write_output=messages.append,
+    )
+
+    results_module._toggle_results_acknowledgement(_results_host(host), "r2", "key")
+    results_module._toggle_results_acknowledgement(_results_host(host), "", "key")
+
+    assert messages == []
+
+
+def test_acknowledgement_reports_a_cache_write_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(results_module, "save_run_acknowledgements", lambda _run_id, _keys: False)
+    messages: list[str] = []
+    host = SimpleNamespace(
+        _results_tree_run_id="r1",
+        _results_acknowledged=frozenset(),
+        _results_findings_widget=None,
+        _results_navigation=None,
+        _selected_run_record=None,
+        _write_output=messages.append,
+    )
+
+    results_module._toggle_results_acknowledgement(_results_host(host), "r1", "key")
+
+    assert host._results_acknowledged == frozenset({"key"})
+    assert messages == ["Acknowledged finding. It could not be saved to the cache."]
+
+
+def test_project_path_key_survives_a_resolution_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    expected = os.path.normcase(str(Path("runs/../w7d.slproj").expanduser()))
+
+    def _fail_resolve(_path: Path) -> Path:
+        raise OSError("path unavailable")
+
+    monkeypatch.setattr(results_module.Path, "resolve", _fail_resolve)
+
+    assert results_module._project_path_key("runs/../w7d.slproj") == expected
+
+
+def test_toggle_show_empty_analyzers_flips_the_flag_and_rerenders() -> None:
+    messages: list[str] = []
+    renders: list[bool] = []
+    host = SimpleNamespace(_results_show_empty_analyzers_flag=False)
+    host._write_output = messages.append
+    host._render_selected_run = lambda: renders.append(True)
+    host._results_show_empty_analyzers = lambda: host._results_show_empty_analyzers_flag
+
+    assert results_module._results_show_empty_analyzers(_results_host(host)) is False
+
+    results_module._toggle_results_show_empty_analyzers(_results_host(host))
+    assert host._results_show_empty_analyzers_flag is True
+    assert messages == ["Now showing analyzers with no findings."]
+
+    results_module._toggle_results_show_empty_analyzers(_results_host(host))
+    assert host._results_show_empty_analyzers_flag is False
+    assert messages[-1] == "Hiding analyzers with no findings."
+    assert renders == [True, True]
+
+
+def test_expand_and_collapse_all_report_when_no_tree_is_loaded() -> None:
+    messages: list[str] = []
+    host = SimpleNamespace(_results_tree_widget=None, _write_output=messages.append)
+
+    results_module._expand_all_results(_results_host(host))
+    results_module._collapse_all_results(_results_host(host))
+
+    assert messages == ["No analysis results are available yet."] * 2
+
+
+def test_refresh_results_view_reports_an_unloadable_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    errors: list[tuple[str, str]] = []
+    summary = RunSummary.from_record(_record())
+    host = SimpleNamespace(_results_run_summaries=[summary], _selected_run_record=None)
+    host._refresh_results_runs_list = lambda: None
+    host._report_error = lambda title, message: errors.append((title, message))
+    monkeypatch.setattr(results_module, "load_run", lambda _run_id: None)
+
+    results_module._refresh_results_view(_results_host(host))
+
+    assert host._selected_run_record is None
+    assert errors == [("Could not load run", "That run could not be loaded.")]
+
+
+def test_delete_selected_run_reports_no_selection() -> None:
+    messages: list[str] = []
+    host = SimpleNamespace(_selected_run_record=None, _write_output=messages.append)
+
+    results_module._delete_selected_run(_results_host(host))
+
+    assert messages == ["No run is selected."]
+
+
+def test_delete_selected_run_ignores_an_active_request() -> None:
+    presented: list[object] = []
+    host = SimpleNamespace(
+        _selected_run_record=_record(),
+        _active_request=object(),
+        present_request=lambda *_args, **_kwargs: presented.append(object()),
+    )
+
+    results_module._delete_selected_run(_results_host(host))
+
+    assert presented == []
+
+
+def test_delete_selected_run_reports_a_failed_delete(monkeypatch: pytest.MonkeyPatch) -> None:
+    messages: list[str] = []
+    callbacks: list[Any] = []
+    host = SimpleNamespace(
+        _selected_run_record=_record(),
+        _active_request=None,
+        _write_output=messages.append,
+        present_request=lambda _request, on_response_fn=None: callbacks.append(on_response_fn),
+    )
+    monkeypatch.setattr(results_module, "delete_run", lambda _run_id: False)
+
+    results_module._delete_selected_run(_results_host(host))
+
+    assert len(callbacks) == 1
+    assert callbacks[0] is not None
+    callbacks[0](True)
+
+    assert messages == ["That run could not be deleted."]
+    assert host._selected_run_record is not None
+
+
+def test_request_results_run_selection_skips_current_and_pending_runs() -> None:
+    deferred: list[Any] = []
+    host = SimpleNamespace(_results_tree_run_id="r1", _results_pending_run_id=None)
+    host.call_after_refresh = deferred.append
+    host._apply_pending_results_run_selection = lambda: None
+
+    results_module._request_results_run_selection(_results_host(host), "")
+    results_module._request_results_run_selection(_results_host(host), "r1")
+    assert deferred == []
+
+    results_module._request_results_run_selection(_results_host(host), "r2")
+    assert len(deferred) == 1
+
+    host._results_pending_run_id = "r3"
+    results_module._request_results_run_selection(_results_host(host), "r3")
+    assert len(deferred) == 1
+
+
+def test_apply_pending_results_run_selection_reports_a_missing_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    errors: list[tuple[str, str]] = []
+    host = SimpleNamespace(_results_pending_run_id="r9", _results_tree_run_id=None)
+    host._report_error = lambda title, message: errors.append((title, message))
+    monkeypatch.setattr(results_module, "load_run", lambda _run_id: None)
+
+    results_module._apply_pending_results_run_selection(_results_host(host))
+
+    assert host._results_pending_run_id is None
+    assert errors == [("Could not load run", "That run could not be loaded.")]
+
+
+def test_render_selected_run_does_nothing_without_a_record() -> None:
+    results_module._render_selected_run(_results_host(SimpleNamespace(_selected_run_record=None)))
+
+
+def test_render_results_tree_reports_when_textual_tree_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    messages: list[str] = []
+    monkeypatch.setattr(results_module, "_TEXTUAL_TREE", None)
+
+    results_module._render_results_tree(_results_host(SimpleNamespace(_write_output=messages.append)), _record())
+
+    assert messages == ["Results tree is unavailable in the current Textual session."]
+
+
+def test_tree_selection_handler_ignores_nodes_without_a_module() -> None:
+    event = cast(
+        "Tree.NodeSelected[results_module._ResultsNodeData]",
+        SimpleNamespace(node=SimpleNamespace(data=None)),
+    )
+
+    results_module.on_tree_node_selected(_results_host(SimpleNamespace()), event)
+
+
+def test_select_results_module_records_the_selection_without_a_findings_pane() -> None:
+    selection = results_module._ModuleSelection(_record().targets[0], ("Root",), {})
+    host = SimpleNamespace(_selected_results_module=None, _results_findings_widget=None)
+
+    results_module._select_results_module(_results_host(host), selection)
+
+    assert host._selected_results_module is selection
+
+
+def _project_record(run_id: str, project_path: str, *, finished_at: str) -> RunRecord:
+    return replace(_record(), run_id=run_id, finished_at=finished_at, project_path=project_path)
+
+
+def test_textual_results_run_list_tracks_the_selected_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    project_path = tmp_path / "w7d.slproj"
+    first = _project_record("w7d-run-1", str(project_path), finished_at="2026-09-06T10:05:00Z")
+    second = _project_record("w7d-run-2", str(project_path), finished_at="2026-09-06T11:05:00Z")
+    summaries = (RunSummary.from_record(first), RunSummary.from_record(second))
+    records = {first.run_id: first, second.run_id: second}
+
+    async def _run() -> None:
+        app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Root"]})
+        app_instance._project_path = project_path
+        monkeypatch.setattr(results_module, "list_runs", lambda: summaries)
+        monkeypatch.setattr(results_module, "load_run", lambda run_id: records.get(run_id))
+
+        async with app_instance.run_test(size=(140, 40)) as pilot:
+            await pilot.press("ctrl+2")
+            await pilot.pause()
+
+            runs_list = app_instance.query_one("#results-runs-list", ListView)
+            assert [child.has_class("-highlight") for child in runs_list.children] == [True, False]
+            assert runs_list.index == 0
+
+            app_instance._selected_run_record = second
+            app_instance._refresh_results_runs_list()
+            await pilot.pause()
+            assert runs_list.index == 1
+
+            app_instance._selected_run_record = replace(second, run_id="w7d-missing")
+            app_instance._refresh_results_runs_list()
+            await pilot.pause()
+            assert runs_list.index == 0
+
+            app_instance._selected_run_record = second
+            app_instance._refresh_results_view()
+            await pilot.pause()
+            assert app_instance._selected_run_record.run_id == "w7d-run-2"
+
+            monkeypatch.setattr(results_module, "list_runs", lambda: ())
+            app_instance._refresh_results_view()
+            await pilot.pause()
+
+            assert len(runs_list.children) == 0
+            tree = app_instance._results_tree_widget
+            assert tree is not None
+            assert "No matching runs" in str(tree.root.label)
+            findings_report = app_instance._results_findings_widget
+            assert findings_report is not None
+            assert "No findings" in str(findings_report.renderable)
+            assert app_instance._session_output_lines[-1] == (
+                "No saved runs for this configuration. Run analyses from the Analyze view."
+            )
+
+    asyncio.run(_run())
+
+
+def test_textual_results_rerender_and_acknowledgement_controls(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    if not app_textual.has_textual():
+        pytest.skip("Textual not installed")
+
+    project_path = tmp_path / "w7d.slproj"
+    record = _project_record("w7d-run-1", str(project_path), finished_at="2026-09-06T10:05:00Z")
+    summary = RunSummary.from_record(record)
+
+    async def _run() -> None:
+        saved: list[tuple[str, set[str]]] = []
+        app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Root"]})
+        app_instance._project_path = project_path
+        monkeypatch.setattr(results_module, "list_runs", lambda: (summary,))
+        monkeypatch.setattr(results_module, "load_run", lambda run_id: record if run_id == record.run_id else None)
+        monkeypatch.setattr(results_module, "load_run_acknowledgements", lambda _run_id: frozenset())
+        monkeypatch.setattr(
+            results_module,
+            "save_run_acknowledgements",
+            lambda run_id, keys: saved.append((run_id, set(keys))) or True,
+        )
+
+        async with app_instance.run_test(size=(140, 40)) as pilot:
+            await pilot.press("ctrl+2")
+            await pilot.pause()
+
+            tree = app_instance._results_tree_widget
+            findings_report = app_instance._results_findings_widget
+            assert tree is not None
+            assert findings_report is not None
+
+            tree.select_node(tree.root.children[0].children[0])
+            await pilot.pause()
+            assert "Variable issues" in findings_report.renderable.plain
+            build_count = findings_report.build_count
+
+            app_instance._render_results_tree(record)
+            await pilot.pause()
+            assert app_instance._selected_results_module is not None
+            assert findings_report.build_count == build_count + 1
+
+            findings_report.action_toggle_ack(0)
+            await pilot.pause()
+            assert len(saved) == 1
+            assert saved[0][0] == record.run_id
+            assert len(saved[0][1]) == 1
+            assert "Acknowledged finding." in app_instance._session_output_lines
+            assert "\u2713" in findings_report.renderable.plain
+            assert findings_report.build_count == build_count + 2
+
+            findings_report.set_acknowledged(frozenset(), run_id=record.run_id)
+            await pilot.pause()
+            assert "\u2713" not in findings_report.renderable.plain
+            assert findings_report.build_count == build_count + 3
+
+    asyncio.run(_run())
