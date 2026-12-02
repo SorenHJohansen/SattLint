@@ -1,16 +1,14 @@
-# pyright: reportPrivateUsage=false, reportUnusedClass=false
-# The UI modules share private setup helpers and widget aliases by design, and
-# the settings mixin assigns these module-level functions as class attributes
-# rather than calling them, so per-file analysis cannot see their consumers.
+# pyright: reportPrivateUsage=false
+# The UI modules share private setup helpers and widget aliases by design.
 
 """App-level Settings view editing behavior."""
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from contextlib import suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, overload
+from typing import TYPE_CHECKING, Protocol
 
 from rich.text import Text
 from textual.containers import Horizontal, Vertical
@@ -33,6 +31,7 @@ from ._app_textual_shared import (
     InteractionRequest,
     _CompatStatic,
     _InteractionResponse,
+    _SessionOutputLog,
 )
 from ._app_textual_widgets import _FileBrowserScreen
 
@@ -54,21 +53,21 @@ class _SettingsHost(Protocol):
     """The app state and seams the app-level Settings helpers act on."""
 
     _cfg: ConfigDict
-    _app_only_cfg: ConfigObjectMap
     _active_request: InteractionRequest | None
     _app_settings_unsaved: bool
-    children: Sequence[Widget]
 
-    @overload
-    def query_one(self, selector: str) -> _WidgetHandle: ...
+    @property
+    def _app_only_cfg(self) -> ConfigObjectMap: ...
 
-    @overload
-    def query_one[WidgetT](self, selector: str, expect_type: type[WidgetT]) -> WidgetT: ...
+    @property
+    def children(self) -> Sequence[Widget]: ...
 
-    def call_after_refresh(self, callback: Callable[[], None]) -> None: ...
+    def query_one[WidgetT: Widget](self, selector: str, expect_type: type[WidgetT]) -> WidgetT: ...
+
+    def call_after_refresh(self, callback: Callable[..., object], *args: object) -> bool: ...
     def push_screen[ScreenResultT](
         self, screen: Screen[ScreenResultT], callback: Callable[[ScreenResultT | None], None]
-    ) -> None: ...
+    ) -> object: ...
     def present_request(
         self,
         request: InteractionRequest,
@@ -77,7 +76,7 @@ class _SettingsHost(Protocol):
     async def present_request_async(self, request: InteractionRequest) -> _InteractionResponse: ...
     def _schedule_ui_coroutine(
         self,
-        coroutine_factory: Callable[[], Awaitable[None]],
+        coroutine_factory: Callable[[], Coroutine[object, object, None]],
         *,
         fallback_fn: Callable[[], None] | None = None,
     ) -> None: ...
@@ -143,7 +142,7 @@ def _refresh_string_capacity_labels(self: _SettingsHost) -> None:
 def _ensure_string_capacity_editor(self: _SettingsHost) -> None:
     """Mount the String Capacities card into Configuration Settings once."""
     try:
-        self.query_one(f"#{_CAPACITY_GROUP_ID}")
+        self.query_one(f"#{_CAPACITY_GROUP_ID}", Vertical)
     except (NoMatches, WrongType):
         pass
     else:
@@ -297,7 +296,7 @@ def _apply_output_retention(self: _SettingsHost) -> None:
     if not self.children:
         return
     try:
-        output_widget = self.query_one("#output")
+        output_widget = self.query_one("#output", _SessionOutputLog)
     except (NoMatches, WrongType):
         return
     if self._trim_session_output_lines():
@@ -430,45 +429,26 @@ def _queue_app_text_prompt(self: _SettingsHost, key: str, subkey: str, *, label:
     )
 
 
-if TYPE_CHECKING:
+class _TextualSettingsMixin:
+    """Provides the app-level Settings view editing behavior."""
 
-    class _TextualSettingsMixin:
-        def _refresh_settings_labels(self) -> None: ...
-        def _settings_note_text(self) -> str: ...
-        def _refresh_string_capacity_labels(self) -> None: ...
-        def _ensure_string_capacity_editor(self) -> None: ...
-        def _prompt_string_capacity(self, key: str, *, label: str) -> None: ...
-        def _handle_string_capacity_button(self, button_id: str) -> bool: ...
-        def _mark_settings_changed(self, message: str) -> None: ...
-        def _apply_output_retention(self) -> None: ...
-        def _open_review_output_dir_picker(self) -> None: ...
-        def _toggle_app_section_flag(self, key: str, subkey: str, *, label: str) -> None: ...
-        def _toggle_app_debug(self) -> None: ...
-        def _prompt_app_int(self, key: str, subkey: str, *, label: str) -> None: ...
-        async def _prompt_app_int_async(self, key: str, subkey: str, *, label: str) -> None: ...
-        def _queue_app_int_prompt(self, key: str, subkey: str, *, label: str) -> None: ...
-        def _prompt_app_text(self, key: str, subkey: str, *, label: str, message: str) -> None: ...
-        async def _prompt_app_text_async(self, key: str, subkey: str, *, label: str, message: str) -> None: ...
-        def _queue_app_text_prompt(self, key: str, subkey: str, *, label: str, message: str) -> None: ...
-else:
+    _refresh_settings_labels = _refresh_settings_labels
+    _settings_note_text = _settings_note_text
+    _refresh_string_capacity_labels = _refresh_string_capacity_labels
+    _ensure_string_capacity_editor = _ensure_string_capacity_editor
+    _prompt_string_capacity = _prompt_string_capacity
+    _handle_string_capacity_button = _handle_string_capacity_button
+    _mark_settings_changed = _mark_settings_changed
+    _apply_output_retention = _apply_output_retention
+    _open_review_output_dir_picker = _open_review_output_dir_picker
+    _toggle_app_section_flag = _toggle_app_section_flag
+    _toggle_app_debug = _toggle_app_debug
+    _prompt_app_int = _prompt_app_int
+    _prompt_app_int_async = _prompt_app_int_async
+    _queue_app_int_prompt = _queue_app_int_prompt
+    _prompt_app_text = _prompt_app_text
+    _prompt_app_text_async = _prompt_app_text_async
+    _queue_app_text_prompt = _queue_app_text_prompt
 
-    class _TextualSettingsMixin:
-        """Provides the app-level Settings view editing behavior."""
 
-        _refresh_settings_labels = _refresh_settings_labels
-        _settings_note_text = _settings_note_text
-        _refresh_string_capacity_labels = _refresh_string_capacity_labels
-        _ensure_string_capacity_editor = _ensure_string_capacity_editor
-        _prompt_string_capacity = _prompt_string_capacity
-        _handle_string_capacity_button = _handle_string_capacity_button
-        _mark_settings_changed = _mark_settings_changed
-        _apply_output_retention = _apply_output_retention
-        _open_review_output_dir_picker = _open_review_output_dir_picker
-        _toggle_app_section_flag = _toggle_app_section_flag
-        _toggle_app_debug = _toggle_app_debug
-        _prompt_app_int = _prompt_app_int
-        _prompt_app_int_async = _prompt_app_int_async
-        _queue_app_int_prompt = _queue_app_int_prompt
-        _prompt_app_text = _prompt_app_text
-        _prompt_app_text_async = _prompt_app_text_async
-        _queue_app_text_prompt = _queue_app_text_prompt
+__all__ = ["_TextualSettingsMixin"]

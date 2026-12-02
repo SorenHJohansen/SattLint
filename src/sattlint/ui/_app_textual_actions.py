@@ -1,9 +1,6 @@
 # pyright: reportPrivateUsage=false, reportUnusedClass=false
 # The UI modules share the private widget classes, the analyzer list id prefix,
-# the query helpers, and the config narrowing guards by design. The actions
-# mixin assigns the module-level helpers below as class attributes instead of
-# calling them, and _TextualActionsMixin exists only in the type-checking
-# branch, so the per-file unused checks cannot see these uses.
+# the query helpers, and the config narrowing guards by design.
 
 from __future__ import annotations
 
@@ -17,7 +14,7 @@ from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from concurrent.futures import CancelledError as _FutureCancelledError
 from contextlib import redirect_stderr, redirect_stdout, suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, Self, TypeGuard, overload
+from typing import TYPE_CHECKING, ClassVar, Protocol, TypeGuard, overload
 
 from rich.rule import Rule
 from rich.text import Text
@@ -61,6 +58,7 @@ from ._app_textual_shared import (
     _InteractionResponse,
     _query_required,
     _QueryHost,
+    _SessionOutputLog,
     _ShellViewState,
     _stringify_list_values,
     _TextualOutput,
@@ -107,16 +105,17 @@ type _PendingInteraction = tuple[InteractionRequest, _ResponseCallback | None]
 class _FocusTarget(Protocol):
     """A mounted control the shell can hand focus back to."""
 
-    is_mounted: bool
+    @property
+    def is_mounted(self) -> bool: ...
 
-    def focus(self) -> None: ...
+    def focus(self) -> object: ...
 
 
 class _ScreenFocus(Protocol):
     """The screen focus API the Tab and Shift+Tab actions use."""
 
-    def focus_next(self) -> None: ...
-    def focus_previous(self) -> None: ...
+    def focus_next(self) -> object: ...
+    def focus_previous(self) -> object: ...
 
 
 class _WidgetHandle(Protocol):
@@ -128,26 +127,24 @@ class _WidgetHandle(Protocol):
     helpers do not fall back to ``Any`` for every one of them.
     """
 
-    id: str | None
-    disabled: bool
-    text: str
-    selected_text: str
-    is_vertical_scroll_end: bool
-    scroll_y: int
+    @property
+    def text(self) -> str: ...
 
-    def set_class(self, add: bool, *class_names: str) -> None: ...
-    def clear(self) -> None: ...
-    def write(self, content: object, *, scroll_end: bool | None = None) -> Self: ...
-    def scroll_to(self, *, y: int | float, animate: bool) -> None: ...
-    def scroll_end(self, *, animate: bool) -> None: ...
+    @property
+    def selected_text(self) -> str: ...
+
+    def set_class(self, add: bool, *class_names: str) -> object: ...
+    def clear(self) -> object: ...
+    def write(self, content: object, *, scroll_end: bool | None = None) -> object: ...
+    def scroll_to(self, *, y: int | float, animate: bool) -> object: ...
+    def scroll_end(self, *, animate: bool) -> object: ...
     def append_plain_text(self, text: str) -> None: ...
-    def update(self, content: VisualType) -> None: ...
 
 
 class _ResultsTreeHandle(Protocol):
     """The results tree surface the no-configuration placeholder resets."""
 
-    def reset(self, label: str, *, data: None = None) -> None: ...
+    def reset(self, label: str, *, data: None = None) -> object: ...
 
 
 class _FindingsWidgetHandle(Protocol):
@@ -169,12 +166,20 @@ class _ActionsHost(_QueryHost, Protocol):
     _quit_app_error: type[BaseException]
     _startup_output: str
 
-    children: Sequence[Widget]
-    focused: _FocusTarget | None
+    @property
+    def children(self) -> Sequence[Widget]: ...
+
+    @property
+    def focused(self) -> _FocusTarget | None: ...
+
+    @property
+    def _dirty(self) -> bool: ...
+
+    @_dirty.setter
+    def _dirty(self, value: bool) -> None: ...
 
     _active_view: str
     _busy: bool
-    _dirty: bool
     _quitting: bool
     _cancel_requested: bool
     _error_modal_active: bool
@@ -205,29 +210,30 @@ class _ActionsHost(_QueryHost, Protocol):
     _selected_run_record: RunRecord | None
     _results_run_summaries: list[RunSummary]
     _results_empty_state_written: bool
-    _results_tree_widget: _ResultsTreeHandle | None
-    _results_findings_widget: _FindingsWidgetHandle | None
+
+    @property
+    def _results_tree_widget(self) -> _ResultsTreeHandle | None: ...
+
+    @property
+    def _results_findings_widget(self) -> _FindingsWidgetHandle | None: ...
+
     _results_tree_run_id: str | None
     _results_tree_render_key: str | None
     _results_acknowledged: frozenset[str]
     _results_navigation: _ModuleNavigation | None
     _selected_results_module: _ModuleSelection | None
 
-    _VIEW_ACTIONS: dict[str, str]
+    _VIEW_ACTIONS: ClassVar[dict[str, str]]
+
+    def query_one[WidgetT: Widget](self, selector: str, expect_type: type[WidgetT]) -> WidgetT: ...
 
     @overload
-    def query_one(self, selector: str) -> _WidgetHandle: ...
-
-    @overload
-    def query_one[WidgetT](self, selector: str, expect_type: type[WidgetT]) -> WidgetT: ...
-
-    @overload
-    def query(self, selector: str) -> Iterable[_WidgetHandle]: ...
+    def query(self, selector: str) -> Iterable[Widget]: ...
 
     @overload
     def query[WidgetT: Widget](self, selector: type[WidgetT]) -> Iterable[WidgetT]: ...
 
-    def call_after_refresh(self, callback: Callable[[], None]) -> None: ...
+    def call_after_refresh(self, callback: Callable[..., object], *args: object) -> bool: ...
     def call_from_thread[ReturnT](
         self, callback: Callable[..., ReturnT], *args: object, **kwargs: object
     ) -> ReturnT: ...
@@ -235,10 +241,11 @@ class _ActionsHost(_QueryHost, Protocol):
         self,
         screen: Screen[ScreenResultT],
         callback: Callable[[ScreenResultT | None], None] | None = None,
-    ) -> None: ...
+    ) -> object: ...
     def set_focus(self, widget: Widget | None) -> None: ...
 
-    screen: _ScreenFocus
+    @property
+    def screen(self) -> _ScreenFocus: ...
 
     def copy_to_clipboard(self, text: str) -> None: ...
     def exit(self, result: None = None) -> None: ...
@@ -705,7 +712,7 @@ def _report_error(self: _ActionsHost, title: str, message: str) -> None:
 
 
 def _write_output(self: _ActionsHost, text: str) -> None:
-    output_widget = self.query_one("#output")
+    output_widget = self.query_one("#output", _SessionOutputLog)
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     if not normalized:
         return
@@ -759,7 +766,7 @@ def _emit_output_from_thread(self: _ActionsHost, text: str) -> None:
 
 
 def _clear_session_output(self: _ActionsHost) -> None:
-    output_widget = self.query_one("#output")
+    output_widget = self.query_one("#output", _SessionOutputLog)
 
     self._clear_output_widget(output_widget)
     self._session_output_lines.clear()
@@ -859,7 +866,7 @@ def action_toggle_results_empty(self: _ActionsHost) -> None:
 
 def action_copy_output(self: _ActionsHost) -> None:
     try:
-        output_widget = self.query_one("#output")
+        output_widget = self.query_one("#output", _SessionOutputLog)
     except (NoMatches, WrongType):
         return
 
@@ -1433,7 +1440,7 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
     if not tuple(self.children):
         return
     output_title_widget = _query_required(self, "#output-title", _CompatStatic)
-    output_widget = self.query_one("#output")
+    output_widget = self.query_one("#output", _SessionOutputLog)
     interaction_host = _query_required(self, "#interaction-host", Vertical)
     analyze_run_selected_button = _query_required(self, "#analyze-run-selected", Button)
     analyze_cancel_run_button = _query_required(self, "#analyze-cancel-run", Button)

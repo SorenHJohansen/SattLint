@@ -1,4 +1,4 @@
-# pyright: reportPrivateUsage=false, reportUnusedFunction=false
+# pyright: reportPrivateUsage=false
 # The UI modules share private helpers by design, and the Setup mixin assigns
 # these free functions into the app class instead of calling them here.
 
@@ -24,8 +24,13 @@ class _SetupActionHost(Protocol):
     _active_request: InteractionRequest | None
     _active_view: str
     _cfg: ConfigDict
-    _dirty: bool
     _setup_candidate_index: int
+
+    @property
+    def _dirty(self) -> bool: ...
+
+    @_dirty.setter
+    def _dirty(self, value: bool) -> None: ...
 
     def present_request(
         self,
@@ -137,3 +142,10 @@ def _activate_view(self: _SetupActionHost, view_name: str) -> None:
     self._refresh_view()
     self._set_active_action(None)
     self._refresh_shell_state()
+
+
+__all__ = [
+    "_activate_view",
+    "_prompt_setup_value",
+    "_remove_other_lib_dir",
+]

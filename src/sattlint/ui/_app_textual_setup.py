@@ -1,7 +1,7 @@
 # pyright: reportPrivateUsage=false, reportUnusedClass=false
 # The setup leaves expose their private helpers and shared widget classes for
-# the UI to share by design, and the app imports the conditional mixin rather
-# than this module using it.
+# the UI to share by design, and the app imports the mixin rather than this
+# module using it.
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from textual.css.query import NoMatches, WrongType
+from textual.widgets import ListView
 
 from ._app_textual_setup_actions import (
     _activate_view,
@@ -56,7 +57,6 @@ from ._app_textual_shared import _CompatStatic, _SetupTargetCandidate
 
 if TYPE_CHECKING:
     from textual.visual import VisualType
-    from textual.widgets import ListView
 
 
 class _UpdatableWidget(Protocol):

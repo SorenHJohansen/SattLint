@@ -1,4 +1,4 @@
-# pyright: reportPrivateUsage=false, reportUnusedClass=false
+# pyright: reportPrivateUsage=false
 # The UI modules share private helpers by design, and the conditional mixin is
 # imported by the app module rather than used inside this file.
 
@@ -258,22 +258,14 @@ def _refresh_status_progress(self: _ProgressHost) -> None:
     widget.update(text)
 
 
-if TYPE_CHECKING:
+class _TextualProgressMixin:
+    """Renders live analysis progress into the shell's status bar."""
 
-    class _TextualProgressMixin:
-        def _analysis_progress_text(self) -> str: ...
-        def _apply_analysis_progress(self, event: AnalysisProgressEvent) -> None: ...
-        def _reset_analysis_progress(self) -> None: ...
-        def _receive_analysis_progress(self, event: AnalysisProgressEvent) -> None: ...
-        def _refresh_status_progress(self) -> None: ...
+    _analysis_progress_text = _analysis_progress_text
+    _apply_analysis_progress = _apply_analysis_progress
+    _reset_analysis_progress = _reset_analysis_progress
+    _receive_analysis_progress = _receive_analysis_progress
+    _refresh_status_progress = _refresh_status_progress
 
-else:
 
-    class _TextualProgressMixin:
-        """Renders live analysis progress into the shell's status bar."""
-
-        _analysis_progress_text = _analysis_progress_text
-        _apply_analysis_progress = _apply_analysis_progress
-        _reset_analysis_progress = _reset_analysis_progress
-        _receive_analysis_progress = _receive_analysis_progress
-        _refresh_status_progress = _refresh_status_progress
+__all__ = ["_TextualProgressMixin"]

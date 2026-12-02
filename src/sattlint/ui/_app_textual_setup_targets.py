@@ -1,4 +1,4 @@
-# pyright: reportPrivateUsage=false, reportUnusedFunction=false
+# pyright: reportPrivateUsage=false
 # The UI modules share private setup helpers and widget classes by design, and
 # the Setup mixin assigns these module-level functions as class attributes
 # instead of calling them.
@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypeVar
@@ -47,13 +47,18 @@ class _SetupTargetsHost(Protocol):
     """The app state and seams the Setup target helpers act on."""
 
     _cfg: ConfigDict
-    _dirty: bool
     _setup_candidate_index: int
     _setup_target_names_list: list[str]
     _selected_configured_target: str | None
-    _results_run_summaries: Sequence[RunSummary]
+    _results_run_summaries: list[RunSummary]
     _results_tree_run_id: str | None
     _get_help_text_fn: Callable[[ConfigDict], str] | None
+
+    @property
+    def _dirty(self) -> bool: ...
+
+    @_dirty.setter
+    def _dirty(self, value: bool) -> None: ...
 
     def _configured_target_names(self) -> tuple[str, ...]: ...
     def _setup_candidates(self) -> tuple[_SetupTargetCandidate, ...]: ...
@@ -491,3 +496,31 @@ def _targets_action_allowed(self: _SetupTargetsHost, action_text: str) -> bool:
         return True
     self._write_output(f"No configured analysis targets are available for {action_text}.")
     return False
+
+
+__all__ = [
+    "_SetupTargetsHost",
+    "_add_selected_setup_target",
+    "_add_target_from_path",
+    "_apply_setup_dir_choice",
+    "_apply_setup_target_index",
+    "_is_target_configured",
+    "_mark_setup_changed",
+    "_open_dir_picker",
+    "_open_file_browser",
+    "_open_help_popup",
+    "_open_raw_file_browser",
+    "_refresh_setup_settings_labels",
+    "_refresh_setup_target_list",
+    "_remove_selected_setup_target",
+    "_replace_setup_list_value",
+    "_selected_setup_target_index",
+    "_set_setup_candidate_by_name",
+    "_setup_has_targets",
+    "_setup_note_text",
+    "_show_help_modal",
+    "_targets_action_allowed",
+    "_toggle_setup_mode",
+    "on_list_view_highlighted",
+    "on_results_runs_list_highlighted",
+]

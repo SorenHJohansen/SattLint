@@ -1,6 +1,3 @@
-# pyright: reportPrivateUsage=false
-# The UI package shares the private query helpers and widget classes by design.
-
 from __future__ import annotations
 
 import logging

@@ -1,10 +1,8 @@
-# pyright: reportPrivateUsage=false, reportUnusedClass=false
+# pyright: reportPrivateUsage=false
 # The Analyze mixin shares the private widget classes, the analyzer list id
 # prefix, the shared query protocol and helpers (_QueryHost, _query_required,
 # _stringify_value), and the label/value renderable (_label_value_renderable)
-# with its sibling UI modules by design. _TextualAnalyzeMixin exists only in the
-# type-checking branch and is imported by the app module rather than used inside
-# this file, so the per-file unused check cannot see that use.
+# with its sibling UI modules by design.
 
 from __future__ import annotations
 
@@ -13,7 +11,7 @@ from collections.abc import Callable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, Self, overload
+from typing import TYPE_CHECKING, Protocol, Self
 from weakref import WeakKeyDictionary
 
 from textual.containers import Vertical
@@ -51,10 +49,14 @@ _ANALYZE_OPTIONS_CACHE: WeakKeyDictionary[_AnalyzerSelectionList, list[tuple[str
 class _AnalyzerSpecLike(Protocol):
     """The analyzer metadata the Select view reads from the registry."""
 
-    key: str
-    name: str
-    description: str
-    category: str
+    @property
+    def key(self) -> str: ...
+    @property
+    def name(self) -> str: ...
+    @property
+    def description(self) -> str: ...
+    @property
+    def category(self) -> str: ...
 
 
 class _SessionOutputWidget(Protocol):
@@ -89,13 +91,22 @@ class _AnalyzerItem:
 _NO_RUN_ITEMS: tuple[object, ...] = ()
 
 
+class _StartupFocusHost(Protocol):
+    """The shell seams the startup focus helper acts on."""
+
+    _suppress_analyze_events: bool
+
+    def query_one[WidgetT: Widget](self, selector: str, expect_type: type[WidgetT]) -> WidgetT: ...
+    def call_after_refresh(self, callback: Callable[..., object], *args: object) -> bool: ...
+    def set_focus(self, widget: Widget | None) -> None: ...
+
+
 class _AnalyzeHost(_QueryHost, Protocol):
     """The app state and seams the Analyze helpers act on."""
 
     _cfg: ConfigDict
     _project_path: Path | None
     _analysis_handlers: dict[str, Callable[..., object]]
-    _get_enabled_analyzers_fn: Callable[[], Sequence[_AnalyzerSpecLike]] | None
     _analyze_focused_entry_id: str | None
     _analyze_selected_entry_ids: set[str]
     _analyze_help_shown: bool
@@ -103,14 +114,10 @@ class _AnalyzeHost(_QueryHost, Protocol):
     _suppress_analyze_events: bool
     _session_output_lines: list[str]
 
-    @overload
+    @property
+    def _get_enabled_analyzers_fn(self) -> Callable[[], Sequence[_AnalyzerSpecLike]] | None: ...
+
     def query_one(self, selector: str) -> _SessionOutputWidget: ...
-
-    @overload
-    def query_one[WidgetT](self, selector: str, expect_type: type[WidgetT]) -> WidgetT: ...
-
-    def call_after_refresh(self, callback: Callable[..., None], *args: object) -> None: ...
-    def set_focus(self, widget: Widget | None = None) -> None: ...
 
     def _write_output(self, text: str) -> None: ...
     def _emit_output_from_thread(self, text: str) -> None: ...
@@ -197,7 +204,7 @@ def on_selection_list_selection_highlighted(self: _AnalyzeHost, event: Selection
     self._refresh_shell_state()
 
 
-def _focus_startup_control(self: _AnalyzeHost) -> None:
+def _focus_startup_control(self: _StartupFocusHost) -> None:
     try:
         selection_list: SelectionList[str] = self.query_one(
             f"#{_ANALYZER_LIST_ID_PREFIX}analyzers", _SELECTION_LIST_TYPE
@@ -667,78 +674,37 @@ def _execute_generate_change_review(
     self._emit_output_from_thread(str(summary))
 
 
-if TYPE_CHECKING:
+class _TextualAnalyzeMixin:
+    """Provides direct analyzer selection and execution behavior."""
 
-    class _TextualAnalyzeMixin:
-        def on_selection_list_selection_toggled(self, event: SelectionList.SelectionToggled[str]) -> None: ...
-        def on_selection_list_selection_highlighted(self, event: SelectionList.SelectionHighlighted[str]) -> None: ...
-        def _focus_startup_control(self) -> None: ...
-        def _available_analyzer_items(self) -> tuple[_AnalyzerItem, ...]: ...
-        def _analyzer_items(self) -> tuple[_AnalyzerItem, ...]: ...
-        def _analyzer_section_groups(self) -> tuple[tuple[_AnalyzerSectionSpec, tuple[_AnalyzerItem, ...]], ...]: ...
-        def _analyzer_entry_ids(self) -> tuple[str, ...]: ...
-        def _ordered_analyzer_entry_ids(self) -> tuple[str, ...]: ...
-        def _analyzer_entry(self, entry_id: str | None) -> _AnalyzerItem | None: ...
-        def _normalize_analyze_state(self) -> None: ...
-        def _seed_analyze_selection(self, keys: Sequence[str]) -> None: ...
-        def _ordered_selected_analyze_entry_ids(self) -> tuple[str, ...]: ...
-        def _selected_analyzer_keys(self) -> tuple[str, ...]: ...
-        def _analyze_section_list_id(self, section_id: str) -> str: ...
-        def _analyze_section_id_from_list(self, selection_list: _AnalyzerSelectionList) -> str | None: ...
-        def _selection_list_highlighted_entry_id(self, selection_list: _AnalyzerSelectionList) -> str | None: ...
-        def _sync_analyze_selection_from_selection_list(self, selection_list: _AnalyzerSelectionList) -> bool: ...
-        def _update_analyze_selection_list(
-            self, selection_list: _AnalyzerSelectionList, items: tuple[_AnalyzerItem, ...]
-        ) -> None: ...
-        def _refresh_analyze_list(self) -> None: ...
-        def _analyzer_entry_description(self, item: _AnalyzerItem | None) -> str: ...
-        def _write_focused_entry_to_output(self) -> None: ...
-        def _run_selected_analyzers(self) -> None: ...
-        def _execute_analyzers(
-            self,
-            selected_keys: tuple[str, ...],
-            *,
-            cfg: ConfigDict | None = None,
-            project_path: str | None = None,
-            cancellation: AnalysisCancellation | None = None,
-        ) -> None: ...
-        def _finish_analysis_run(self, result: object) -> None: ...
-        def _clear_selected_analyzers(self) -> None: ...
-        def _select_all_analyzers(self) -> None: ...
-        def _run_generate_change_review(self) -> None: ...
-        def _execute_generate_change_review(
-            self, cfg: ConfigDict | None = None, targets: Sequence[str] | None = None
-        ) -> None: ...
-else:
+    on_selection_list_selection_toggled = on_selection_list_selection_toggled
+    on_selection_list_selection_highlighted = on_selection_list_selection_highlighted
+    _focus_startup_control = _focus_startup_control
+    _available_analyzer_items = _available_analyzer_items
+    _analyzer_items = _analyzer_items
+    _analyzer_section_groups = _analyzer_section_groups
+    _analyzer_entry_ids = _analyzer_entry_ids
+    _ordered_analyzer_entry_ids = _ordered_analyzer_entry_ids
+    _analyzer_entry = _analyzer_entry
+    _normalize_analyze_state = _normalize_analyze_state
+    _seed_analyze_selection = _seed_analyze_selection
+    _ordered_selected_analyze_entry_ids = _ordered_selected_analyze_entry_ids
+    _selected_analyzer_keys = _selected_analyzer_keys
+    _analyze_section_list_id = _analyze_section_list_id
+    _analyze_section_id_from_list = _analyze_section_id_from_list
+    _selection_list_highlighted_entry_id = _selection_list_highlighted_entry_id
+    _sync_analyze_selection_from_selection_list = _sync_analyze_selection_from_selection_list
+    _update_analyze_selection_list = _update_analyze_selection_list
+    _refresh_analyze_list = _refresh_analyze_list
+    _analyzer_entry_description = _analyzer_entry_description
+    _write_focused_entry_to_output = _write_focused_entry_to_output
+    _run_selected_analyzers = _run_selected_analyzers
+    _execute_analyzers = _execute_analyzers
+    _finish_analysis_run = _finish_analysis_run
+    _clear_selected_analyzers = _clear_selected_analyzers
+    _select_all_analyzers = _select_all_analyzers
+    _run_generate_change_review = _run_generate_change_review
+    _execute_generate_change_review = _execute_generate_change_review
 
-    class _TextualAnalyzeMixin:
-        """Provides direct analyzer selection and execution behavior."""
 
-        on_selection_list_selection_toggled = on_selection_list_selection_toggled
-        on_selection_list_selection_highlighted = on_selection_list_selection_highlighted
-        _focus_startup_control = _focus_startup_control
-        _available_analyzer_items = _available_analyzer_items
-        _analyzer_items = _analyzer_items
-        _analyzer_section_groups = _analyzer_section_groups
-        _analyzer_entry_ids = _analyzer_entry_ids
-        _ordered_analyzer_entry_ids = _ordered_analyzer_entry_ids
-        _analyzer_entry = _analyzer_entry
-        _normalize_analyze_state = _normalize_analyze_state
-        _seed_analyze_selection = _seed_analyze_selection
-        _ordered_selected_analyze_entry_ids = _ordered_selected_analyze_entry_ids
-        _selected_analyzer_keys = _selected_analyzer_keys
-        _analyze_section_list_id = _analyze_section_list_id
-        _analyze_section_id_from_list = _analyze_section_id_from_list
-        _selection_list_highlighted_entry_id = _selection_list_highlighted_entry_id
-        _sync_analyze_selection_from_selection_list = _sync_analyze_selection_from_selection_list
-        _update_analyze_selection_list = _update_analyze_selection_list
-        _refresh_analyze_list = _refresh_analyze_list
-        _analyzer_entry_description = _analyzer_entry_description
-        _write_focused_entry_to_output = _write_focused_entry_to_output
-        _run_selected_analyzers = _run_selected_analyzers
-        _execute_analyzers = _execute_analyzers
-        _finish_analysis_run = _finish_analysis_run
-        _clear_selected_analyzers = _clear_selected_analyzers
-        _select_all_analyzers = _select_all_analyzers
-        _run_generate_change_review = _run_generate_change_review
-        _execute_generate_change_review = _execute_generate_change_review
+__all__ = ["_TextualAnalyzeMixin"]

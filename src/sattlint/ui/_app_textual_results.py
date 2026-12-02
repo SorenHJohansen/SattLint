@@ -1,9 +1,6 @@
-# pyright: reportPrivateUsage=false, reportUnusedFunction=false, reportUnusedClass=false
+# pyright: reportPrivateUsage=false
 # The UI modules share the private query helper and the _QueryHost protocol by
-# design. The Results mixin assigns the module-level helpers below as class
-# attributes instead of calling them, the findings report builder is reached
-# only from the test suite, and _TextualResultsMixin exists only in the
-# type-checking branch, so the per-file unused checks cannot see these uses.
+# design.
 
 from __future__ import annotations
 
@@ -1000,7 +997,7 @@ class _ResultsHost(_QueryHost, Protocol):
     _selected_results_module: _ModuleSelection | None
     _results_show_empty_analyzers_flag: bool
 
-    def call_after_refresh(self, callback: Callable[[], None]) -> None: ...
+    def call_after_refresh(self, callback: Callable[..., object], *args: object) -> bool: ...
     def present_request(
         self, request: InteractionRequest, on_response_fn: Callable[[_InteractionResponse], None] | None = None
     ) -> None: ...
@@ -1373,41 +1370,24 @@ def _delete_selected_run(self: _ResultsHost) -> None:
     )
 
 
-if TYPE_CHECKING:
+class _TextualResultsMixin:
+    """Provides the Results view: run selection and the results tree."""
 
-    class _TextualResultsMixin:
-        def on_tree_node_selected(self, event: _TreeBase.NodeSelected[_ResultsNodeData]) -> None: ...
-        def on_tree_node_highlighted(self, event: _TreeBase.NodeHighlighted[_ResultsNodeData]) -> None: ...
-        def _current_project_path(self) -> str: ...
-        def _refresh_results_runs_list(self) -> None: ...
-        def _render_results_tree(self, record: RunRecord) -> None: ...
-        def _render_selected_run(self) -> None: ...
-        def _toggle_results_acknowledgement(self, run_id: str, key: str) -> None: ...
-        def _request_results_run_selection(self, run_id: str) -> None: ...
-        def _apply_pending_results_run_selection(self) -> None: ...
-        def _expand_all_results(self) -> None: ...
-        def _collapse_all_results(self) -> None: ...
-        def _results_show_empty_analyzers(self) -> bool: ...
-        def _toggle_results_show_empty_analyzers(self) -> None: ...
-        def _delete_selected_run(self) -> None: ...
-        def _refresh_results_view(self) -> None: ...
-else:
+    on_tree_node_selected = on_tree_node_selected
+    on_tree_node_highlighted = on_tree_node_highlighted
+    _current_project_path = _current_project_path
+    _refresh_results_runs_list = _refresh_results_runs_list
+    _render_results_tree = _render_results_tree
+    _render_selected_run = _render_selected_run
+    _toggle_results_acknowledgement = _toggle_results_acknowledgement
+    _request_results_run_selection = _request_results_run_selection
+    _apply_pending_results_run_selection = _apply_pending_results_run_selection
+    _expand_all_results = _expand_all_results
+    _collapse_all_results = _collapse_all_results
+    _results_show_empty_analyzers = _results_show_empty_analyzers
+    _toggle_results_show_empty_analyzers = _toggle_results_show_empty_analyzers
+    _delete_selected_run = _delete_selected_run
+    _refresh_results_view = _refresh_results_view
 
-    class _TextualResultsMixin:
-        """Provides the Results view: run selection and the results tree."""
 
-        on_tree_node_selected = on_tree_node_selected
-        on_tree_node_highlighted = on_tree_node_highlighted
-        _current_project_path = _current_project_path
-        _refresh_results_runs_list = _refresh_results_runs_list
-        _render_results_tree = _render_results_tree
-        _render_selected_run = _render_selected_run
-        _toggle_results_acknowledgement = _toggle_results_acknowledgement
-        _request_results_run_selection = _request_results_run_selection
-        _apply_pending_results_run_selection = _apply_pending_results_run_selection
-        _expand_all_results = _expand_all_results
-        _collapse_all_results = _collapse_all_results
-        _results_show_empty_analyzers = _results_show_empty_analyzers
-        _toggle_results_show_empty_analyzers = _toggle_results_show_empty_analyzers
-        _delete_selected_run = _delete_selected_run
-        _refresh_results_view = _refresh_results_view
+__all__ = ["_TextualResultsMixin", "_module_findings_report"]

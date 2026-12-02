@@ -961,7 +961,7 @@
   "src/sattlint/ui/_app_textual_actions.py": {
     "any": 0,
     "cast": 0,
-    "object": 22,
+    "object": 34,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -989,14 +989,14 @@
   "src/sattlint/ui/_app_textual_results.py": {
     "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 2,
     "pyright": 1,
     "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_settings.py": {
     "any": 0,
     "cast": 0,
-    "object": 2,
+    "object": 7,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1032,14 +1032,14 @@
     "any": 0,
     "cast": 0,
     "object": 5,
-    "pyright": 1,
+    "pyright": 0,
     "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_widgets.py": {
     "any": 0,
     "cast": 0,
     "object": 10,
-    "pyright": 1,
+    "pyright": 0,
     "type_ignore": 0
   },
   "src/sattlint/utils/casefolding.py": {

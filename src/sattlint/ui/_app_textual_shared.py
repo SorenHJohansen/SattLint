@@ -1,7 +1,3 @@
-# pyright: reportUnusedFunction=false, reportUnusedClass=false
-# The private helpers and widget classes here are imported by sibling UI
-# modules, which per-file analysis cannot see.
-
 from __future__ import annotations
 
 import asyncio
@@ -458,3 +454,36 @@ def discover_setup_target_candidates(cfg: ConfigDict) -> tuple[_SetupTargetCandi
         )
 
     return tuple(sorted(candidates, key=lambda candidate: identifier_key(candidate.name)))
+
+
+# The sibling UI modules import these helpers and widget classes, which per-file
+# unused analysis cannot see. Listing them here states the module's real surface.
+__all__ = [
+    "APP_SHELL_BINDINGS",
+    "DEFAULT_SHELL_CSS",
+    "DEFAULT_SHELL_TITLE",
+    "MENU_DEFINITIONS",
+    "NO_PROJECT_NOTICE",
+    "TEXTUAL_SHELL_CSS",
+    "_ANALYZER_LIST_ID_PREFIX",
+    "InteractionRequest",
+    "TextualInteractionBridge",
+    "_CompatStatic",
+    "_InteractionResponse",
+    "_MenuOption",
+    "_QueryHost",
+    "_SessionOutputLog",
+    "_SetupTargetCandidate",
+    "_ShellViewState",
+    "_TextualOutput",
+    "_config_directory_paths",
+    "_menu_option_keys",
+    "_query_required",
+    "_stringify_list_values",
+    "_stringify_value",
+    "advance_menu_choice_buffer",
+    "discover_setup_target_candidates",
+    "interaction_ledger_text",
+    "load_shell_css",
+    "resolve_shell_title",
+]

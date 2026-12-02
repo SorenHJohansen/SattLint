@@ -19,7 +19,7 @@ from ..analyzers.framework import AnalyzerSpec
 from ..cli.interaction import MenuInteraction
 from ..config.types import ConfigDict
 from ..project import SattLintProjectFile
-from ..runs import RunSummary
+from ..runs import RunRecord, RunSummary
 from ._app_textual_actions import (
     _FocusTarget,
     _InteractionPane,
@@ -48,7 +48,9 @@ from ._app_textual_widgets import _MenubarWidget
 if TYPE_CHECKING:
     from textual.binding import BindingType
 
-    from ._app_textual_results import _ModuleNavigation
+    from ..application.cancellation import AnalysisCancellation
+    from ._app_textual_results import _FindingsReport, _ModuleNavigation, _ModuleSelection, _ResultsTree
+    from ._app_textual_setup import _IntervalTimer
 
 _DEFAULT_VIEW_REGISTRY: dict[str, _ShellViewState] = {
     "analyze": _ShellViewState(
@@ -135,7 +137,7 @@ class SattLintTextualAppImpl(
         self._get_enabled_analyzers_fn = get_enabled_analyzers_fn
         self._ensure_ast_cache_fn = ensure_ast_cache_fn
         self._cfg = cfg
-        self._app_only_cfg = dict(cfg)
+        self._app_only_cfg: ConfigDict = cfg.copy()
         self._summarize_targets_fn = summarize_targets_fn
         self._get_help_text_fn = get_help_text_fn
         self._save_config_fn = save_config_fn
@@ -152,7 +154,7 @@ class SattLintTextualAppImpl(
         self._project_dirty = False
         self._app_settings_unsaved = False
         self._quitting = False
-        self._active_cancellation = None
+        self._active_cancellation: AnalysisCancellation | None = None
         self._cancel_requested = False
         self._active_view = "analyze"
         self._active_job_action_id: str | None = None
@@ -164,13 +166,13 @@ class SattLintTextualAppImpl(
         self._analyze_selected_entry_ids: set[str] = set()
         self._analyze_help_shown = False
         self._suppress_analyze_events = False
-        self._selected_run_record = None
+        self._selected_run_record: RunRecord | None = None
         self._results_run_summaries: list[RunSummary] = []
         self._results_empty_state_written = False
-        self._results_tree_widget = None
+        self._results_tree_widget: _ResultsTree | None = None
         self._results_pending_run_id: str | None = None
-        self._results_findings_widget = None
-        self._selected_results_module = None
+        self._results_findings_widget: _FindingsReport | None = None
+        self._selected_results_module: _ModuleSelection | None = None
         self._results_show_empty_analyzers_flag = False
         self._results_acknowledged: frozenset[str] = frozenset()
         self._results_navigation: _ModuleNavigation | None = None
@@ -184,14 +186,17 @@ class SattLintTextualAppImpl(
         self._interaction_pane: _InteractionPane | None = None
         self._interaction_previous_focus: _FocusTarget | None = None
         self._error_modal_active = False
-        self._pending_interactions: deque[_PendingInteraction] = deque()
-        self._pending_ui_tasks: set[asyncio.Task[None]] = set()
+        self._pending_interactions: deque[_PendingInteraction] | None = deque()
+        self._pending_ui_tasks: set[asyncio.Task[None]] | None = set()
         self._last_output_line: str | None = None
         self._session_output_lines: list[str] = []
         self._session_output_dropped_line_count = 0
         self._pending_error_target_name: str | None = None
         self._last_output_target_name: str | None = None
         self._analysis_progress: _AnalysisProgressState | None = None
+        self._output_title_spinner_frame_index = 0
+        self._output_title_spinner_timer: _IntervalTimer | None = None
+        self._output_title_spinner_running = False
 
     def compose(self) -> ComposeResult:  # noqa: PLR0915
         with Vertical(id="top-bar"):

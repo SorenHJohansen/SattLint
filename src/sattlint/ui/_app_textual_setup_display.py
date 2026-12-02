@@ -1,4 +1,4 @@
-# pyright: reportPrivateUsage=false, reportUnusedFunction=false
+# pyright: reportPrivateUsage=false
 # The UI modules share private helpers by design, and the setup mixin assigns
 # these module-level functions as class attributes rather than calling them.
 
@@ -37,9 +37,14 @@ class _SetupDisplayHost(Protocol):
     _active_job_label: str | None
     _active_job_action_id: str | None
     _active_job_started_at: float | None
-    _dirty: bool
     _session_output_dropped_line_count: int
     _cancel_requested: bool
+
+    @property
+    def _dirty(self) -> bool: ...
+
+    @_dirty.setter
+    def _dirty(self, value: bool) -> None: ...
 
     def _setup_candidates(self) -> tuple[_SetupTargetCandidate, ...]: ...
     def _configured_target_names(self) -> tuple[str, ...]: ...
@@ -189,3 +194,29 @@ def _analyze_note_text(self: _SetupDisplayHost) -> str:
         return "Select one or more analyzers below to run."
     label = "analyzer" if len(selected) == 1 else "analyzers"
     return f"{len(selected)} {label} selected. Use Run selected analyzers."
+
+
+__all__ = [
+    "_DEFAULT_SESSION_OUTPUT_RETENTION_LINES",
+    "_OUTPUT_TITLE_SPINNER_FRAMES",
+    "_OUTPUT_TITLE_SPINNER_INTERVAL_SECONDS",
+    "_SETUP_DETAIL_STYLE",
+    "_SETUP_VALUE_STYLE",
+    "_SetupDisplayHost",
+    "_active_job_elapsed_text",
+    "_active_job_text",
+    "_analyze_note_text",
+    "_configured_target_names",
+    "_output_retention_lines",
+    "_output_retention_note",
+    "_retention_lines_from_table",
+    "_selected_setup_candidate",
+    "_setup_candidates",
+    "_setup_mode_text",
+    "_setup_other_dirs_text",
+    "_setup_path_text",
+    "_setup_toggle_text",
+    "_setup_value_text",
+    "_status_text",
+    "_summary_text",
+]
