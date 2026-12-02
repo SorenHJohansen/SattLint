@@ -211,7 +211,7 @@ def _normalize_compare_guard(left: object, operator: str, right: object) -> obje
 
 
 def _normalize_guard_signature(expr: object) -> object:
-    from sattlint.parser_api import BoolOp, NotOp, VarRef  # noqa: PLC0415
+    from sattlint.parser_api import BoolOp, Compare, NotOp, VarRef  # noqa: PLC0415
 
     if isinstance(expr, bool):
         return ("bool", expr)
@@ -230,6 +230,9 @@ def _normalize_guard_signature(expr: object) -> object:
                 return ("var", identifier_key(full_name), state_access.casefold())
             return ("var", identifier_key(full_name))
         return ("text", _expr_text(expr).casefold())
+
+    if isinstance(expr, Compare):
+        return _normalize_compare_guard(expr.left, expr.op, expr.right)
 
     if isinstance(expr, NotOp):
         return _complement_signature(_normalize_guard_signature(expr.operand))

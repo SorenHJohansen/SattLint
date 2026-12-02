@@ -818,7 +818,7 @@ CACHE_FOUNDATION_VERSION = 3
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "comment-code": "2026-12-02-object-narrowing",
     "cyclomatic-complexity": "2026-12-02-object-narrowing",
-    "sfc": "2026-12-02-object-narrowing",
+    "sfc": "2026-12-02-sfc-compare-guards",
     "variables": "2026-12-02-object-narrowing",
     "datatype-fields": "2026-12-02-object-narrowing",
     "moduletype-usage": "2026-12-02-object-narrowing",
@@ -826,7 +826,7 @@ _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "picture-display-paths": "2026-12-02-object-narrowing",
     "icf": "2026-12-02-object-narrowing",
     "dataflow": "2026-12-02-object-narrowing",
-    "same-cycle": "2026-12-02-object-narrowing",
+    "same-cycle": "2026-12-02-sfc-compare-guards",
     "alarm-integrity": "2026-12-02-object-narrowing",
     "library-contracts": "2026-12-02-object-narrowing",
     "string-capacity": "2026-12-02-object-narrowing",

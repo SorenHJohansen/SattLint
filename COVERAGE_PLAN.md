@@ -368,25 +368,21 @@ Every entry needs file, line/block, reason, and wave.
 | `project/models.py` | 108->113 | `to_config_dict` always supplies an `analysis` mapping. | 6 |
 | `ui/_app_textual_widgets.py` | 46 | Private Textual import guard; it only runs on a Textual version outside the pinned `>=8.2.7,<9` range. | post-8 |
 
-Pending candidates (not yet approved):
+Resolved after Wave 8:
 
-- `analyzers/sfc/_sfc_guard_logic.py` — `_normalize_guard_signature` now falls
-  back to formatted text for comparison expressions, while the compare algebra
-  (`_normalize_compare_guard`, `_compare_literal_values`,
-  `_signature_literal_value`, `_invert_compare_operator`, the compare arms in
-  `_complement_signature`) has no caller. Restoring a `Compare` arm would make
-  reordered equivalent guards match again; deleting the algebra would remove
-  the behavior. Decision deferred to the Wave 8 audit.
-- `core/_semantic_helpers.py` — five exported helpers have no caller in `src/`:
-  `format_workspace_snapshot_failure`, `format_name_list`, `path_startswith`,
-  `normalize_mode`, `child_module_items`. Decide between an external/editor API
-  seam and deletion.
-- `application/cancellation.py` — Windows job-object and kernel calls that
-  cannot execute on Linux. The POSIX/`prctl` branches are testable with
-  monkeypatched `os.name`/`sys.platform` and fakes and should be tested first.
-- `core/terminal.py` — Windows console default; test the wrapper directly.
-- `__main__.py` — interpreter entry guard; prefer a subprocess test.
-- No blanket file exclusions are planned.
+- `analyzers/sfc/_sfc_guard_logic.py` — the compare algebra is wired. A
+  `Compare` condition now normalizes through `_normalize_compare_guard`, so
+  reordered equivalent guards such as `Mode < 2` and `2 > Mode` are reported as
+  duplicates. The SFC report-cache marker is bumped.
+- `core/_semantic_helpers.py` — the five formatting/query helpers are kept as
+  the internal surface. They have no in-tree caller today, but they are covered
+  by behavior tests and are the documented formatting seam rather than dead
+  code.
+- `application/cancellation.py`, `core/terminal.py`, and `__main__.py` — the
+  POSIX and wrapper paths are tested; the foreign-platform and interpreter
+  entry branches are in the exclusion register above.
+
+No blanket file exclusions are planned.
 
 
 ## 8. Progress ledger

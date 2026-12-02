@@ -374,7 +374,10 @@ def test_normalize_compare_guard_folds_literals_and_orders_operands(
             ),
             ("and", (("var", "FLAG"), ("var", "PERMIT"), ("var", "READY"))),
         ),
-        (Compare(left=_varref("Permit"), op="==", right=True), ("text", "permit == true")),
+        (
+            Compare(left=_varref("Permit"), op="==", right=True),
+            ("compare", "==", ("bool", True), ("var", "PERMIT")),
+        ),
         (BinOp(left=_varref("A"), op="+", right=IntLiteral(1)), ("text", "(a + 1)")),
     ],
 )
@@ -421,7 +424,7 @@ def test_duplicate_leading_guards_from_the_parsed_fixture_are_reported() -> None
         "branch_indices": [1, 2],
         "transition_names": ["TrA", "TrB"],
         "conditions": ["Selector == 1", "Selector == 1"],
-        "normalized_guard": "('text', 'selector == 1')",
+        "normalized_guard": "('compare', '==', ('int', 1), ('var', 'SELECTOR'))",
         "site": "SQ:Alt",
         "context": "Selector == 1 OR Selector == 1",
     }
@@ -736,3 +739,19 @@ def test_empty_issue_selection_collects_nothing() -> None:
     )
 
     assert analyze_sfc(bp, selected_issue_kinds=frozenset()).issues == []
+
+
+def test_reordered_equivalent_compare_guards_are_reported() -> None:
+    """`Mode < 2` and `2 > Mode` are the same guard in a different order."""
+    issues = _guard_issues(
+        [
+            _duplicate_pair(
+                Compare(left=_varref("Mode"), op="<", right=IntLiteral(2)),
+                Compare(left=IntLiteral(2), op=">", right=_varref("Mode")),
+            )
+        ]
+    )
+
+    assert len(issues) == 1
+    assert issues[0].data is not None
+    assert issues[0].data["normalized_guard"] == "('compare', '>', ('int', 2), ('var', 'MODE'))"

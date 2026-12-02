@@ -93,12 +93,12 @@ PINS: dict[str, tuple[str, str]] = {
         "98bee06441c883cb0583f033adef9e28e3374152fa07b8a72b5203dd0f650b49",
     ),
     "same-cycle": (
-        "2026-12-02-object-narrowing",
-        "1eb333f73eaa01c92cf42a7fd3f108e0279e75d9667b4de48de1905b5dd7719c",
+        "2026-12-02-sfc-compare-guards",
+        "d5dc1778abd343a9a86e17389c1df748f6b2cd7fc1c519fcf7cefce6cf785859",
     ),
     "sfc": (
-        "2026-12-02-object-narrowing",
-        "990191cdbf7ed22fb4e105c177e4bbd56edc7648151bef6c632173f9ca02ff76",
+        "2026-12-02-sfc-compare-guards",
+        "b634666c567ca65948c78811f7ebebe658d85f97264dce17023eadec170ae312",
     ),
     "string-capacity": (
         "2026-12-02-object-narrowing",
