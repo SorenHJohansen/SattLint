@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from sattline_parser.models.ast_model import Variable
+import pytest
+from sattline_parser.models.ast_model import ScalarDatatype, Variable
 
 from sattlint.reporting import _variables_report_rendering as rendering
 from sattlint.reporting.target_report import normalize_report_target_name
@@ -11,13 +12,20 @@ from sattlint.reporting.variables_report import (
     _SECTION_RENDERERS,
     DatatypeDuplicationIssue,
     IssueKind,
+    MagicNumberIssue,
     MinMaxMappingMismatchIssue,
     NestedRecordCandidateIssue,
+    ReadBeforeWriteIssue,
     RecordComponentOrderIssue,
+    ResetContaminationIssue,
+    UnknownParameterTargetIssue,
+    UnusedDatatypeFieldIssue,
+    UnusedDatatypeIssue,
     UnusedIssue,
     VariableIssue,
     VariablesReport,
 )
+from sattlint.types import VariableId
 
 
 def _variable(name: str, datatype: str = "Integer") -> Variable:
@@ -151,3 +159,169 @@ def test_target_name_normalization_renames_both_label_shapes() -> None:
     assert normalize_report_target_name("plain", "Demo") == "plain"
     assert normalize_report_target_name(report, "") is report
     assert report.basepicture_name == "Demo"
+
+
+def test_min_max_table_with_target_types_reports_declared_and_missing_types() -> None:
+    issues = [
+        MinMaxMappingMismatchIssue(
+            module_path=["BasePicture", "TypeDef:PicklistType"],
+            variable=_variable("LevelMax", "real"),
+            source_variable=_variable("LevelMin", "integer"),
+            role="moduleparameter",
+        ),
+        MinMaxMappingMismatchIssue(
+            module_path=["BasePicture", "Leaf"],
+            variable=_variable("TargetB", "real"),
+            role="moduleparameter",
+        ),
+    ]
+
+    lines: list[str] = []
+    rendering.render_table_issue_rows(lines, issues, True, include_target_type=True)
+
+    header, separator, first_row, second_row = lines
+    assert header.startswith("        Location")
+    assert "Source Var  Type" in header
+    assert "Target Var  Type" in header
+    assert len(separator) == len(header.strip()) + len("        ")
+    assert first_row.split() == [
+        "BasePicture.TypeDef:PicklistType",
+        "LevelMin",
+        "integer",
+        "=>",
+        "LevelMax",
+        "real",
+    ]
+    assert second_row.split() == ["BasePicture.Leaf", "?", "?", "=>", "TargetB", "real"]
+    assert first_row.index("LevelMin") == header.index("Source Var")
+    assert first_row.index("integer") == header.index("Type")
+    assert first_row.index("LevelMax") == header.index("Target Var")
+    target_type_column = header.index("Type", header.index("Target Var"))
+    assert first_row.index("real") == target_type_column
+    assert second_row.index("real") == target_type_column
+
+
+@pytest.mark.parametrize(
+    ("init_value", "init_is_duration", "expected_init_text"),
+    [
+        ({"Time_Value": "12:00"}, False, "'12:00'"),
+        ({"Time_Value": None}, False, "{'Time_Value': None}"),
+        ({"Other": "1"}, False, "{'Other': '1'}"),
+        ("Draft", False, "'Draft'"),
+        ("5s", True, "5s"),
+    ],
+)
+def test_local_variable_init_values_render_literals_and_duration_text(
+    init_value: dict[str, str | None] | str,
+    init_is_duration: bool,
+    expected_init_text: str,
+) -> None:
+    variable = Variable(
+        name="Count",
+        datatype=ScalarDatatype.INTEGER,
+        init_value=init_value,
+        init_is_duration=init_is_duration,
+    )
+    issue = UnusedIssue(module_path=["BasePicture", "Unit"], variable=variable, role="localvariable")
+
+    assert (
+        rendering.format_issue(issue) == f"BasePicture.Unit :: localvariable Count (integer, init={expected_init_text})"
+    )
+
+
+def test_reset_contamination_issue_appends_sequence_and_reset_variable() -> None:
+    issue = ResetContaminationIssue(
+        module_path=["BasePicture", "Unit"],
+        variable=_variable("Counter"),
+        role="state",
+        sequence_name="Fill",
+        reset_variable=VariableId("ResetValue"),
+    )
+
+    assert rendering.format_issue(issue) == (
+        "BasePicture.Unit :: Counter (integer) | state | sequence=Fill | reset=ResetValue"
+    )
+
+
+def test_datatype_issues_render_field_and_whole_type_names() -> None:
+    lines: list[str] = []
+    rendering.render_formatted_issue_rows(
+        lines,
+        [
+            UnusedDatatypeFieldIssue(
+                module_path=["BasePicture", "Unit"],
+                datatype_name="RecipeType",
+                field_path="Speed",
+            ),
+            UnusedDatatypeIssue(module_path=["BasePicture", "Unit"], datatype_name="RecipeType"),
+        ],
+        True,
+    )
+
+    assert lines == [
+        "        * BasePicture.Unit :: RecipeType.Speed",
+        "        * BasePicture.Unit :: RecipeType.?",
+    ]
+
+
+def test_magic_number_without_recorded_span_renders_unknown_position() -> None:
+    issue = MagicNumberIssue(module_path=["BasePicture", "Unit"], literal_value=42)
+
+    assert rendering.format_issue(issue) == "BasePicture.Unit :: 42 (line ?, col ?)"
+
+
+def test_role_only_issues_render_their_role_and_fall_back_to_issue() -> None:
+    assert (
+        rendering.format_issue(
+            ReadBeforeWriteIssue(
+                module_path=["BasePicture", "Unit"],
+                role="state",
+                site="Unit",
+                context="startup",
+            )
+        )
+        == "BasePicture.Unit :: state"
+    )
+    assert (
+        rendering.format_issue(
+            ReadBeforeWriteIssue(module_path=["BasePicture", "Unit"], site="Unit", context="startup")
+        )
+        == "BasePicture.Unit :: issue"
+    )
+    assert (
+        rendering.format_issue(UnknownParameterTargetIssue(module_path=["BasePicture", "Unit"], role="moduleparameter"))
+        == "BasePicture.Unit :: moduleparameter"
+    )
+
+
+def test_unlisted_issue_kind_renders_its_machine_kind() -> None:
+    issue = NestedRecordCandidateIssue(
+        module_path=["BasePicture", "Unit"],
+        field_names=("Speed", "Torque"),
+        record_names=("DriveType",),
+    )
+
+    assert rendering.format_issue(issue) == "BasePicture.Unit :: datatype_duplication"
+
+
+def test_record_component_order_skips_non_record_issues_and_anytype() -> None:
+    lines: list[str] = []
+    rendering.append_record_component_order_dependence(
+        lines,
+        "Sorting-sensitive datatypes",
+        [
+            UnusedIssue(module_path=["BasePicture", "Unit"], variable=_variable("Counter")),
+            RecordComponentOrderIssue(
+                module_path=["BasePicture", "Unit"],
+                variable=_variable("Recipe", "AnyType"),
+                datatype_name="AnyType",
+            ),
+            RecordComponentOrderIssue(
+                module_path=["BasePicture", "Unit"],
+                variable=_variable("Recipe", "RecipeType"),
+                datatype_name="RecipeType",
+            ),
+        ],
+    )
+
+    assert lines == ["  - Sorting-sensitive datatypes (1):", "      * RecipeType"]

@@ -181,9 +181,15 @@ def test_malformed_json_is_rejected(tmp_path: Path) -> None:
     [
         ("line", "twelve"),
         ("severity", "fatal"),
+        ("severity", 5),
         ("module_path", "Demo.A"),
+        ("module_path", ["Demo", 5]),
         ("file", 4),
         ("identity", ""),
+        ("rule_id", 5),
+        ("analyzer", 5),
+        ("kind", 5),
+        ("message", 5),
     ],
 )
 def test_wrong_field_type_is_rejected(tmp_path: Path, field: str, value: object) -> None:
@@ -424,3 +430,136 @@ def test_ambiguous_secondary_matches_become_added_and_stale() -> None:
     assert [entry.identity for entry in diff.added] == ["f_c"]
     assert [entry.identity for entry in diff.stale] == ["f_a", "f_b"]
     assert diff.moved == ()
+
+
+def test_identity_exposes_the_dotted_module_path() -> None:
+    entry = _entry(module_path=("Demo", "A", "Step"))
+
+    assert entry.module == "Demo.A.Step"
+
+
+def test_an_entry_round_trips_through_its_payload() -> None:
+    entry = _entry(symbol="Counter", rule_id="R1", context="declaration")
+
+    assert BaselineEntry.from_dict(entry.to_dict()) == entry
+
+
+def test_an_entry_payload_decodes_blank_optional_text_as_absent() -> None:
+    document = _entry_document(rule_id="   ", symbol="", context="\t")
+
+    entry = BaselineEntry.from_dict(document)
+
+    assert entry.rule_id is None
+    assert entry.symbol is None
+    assert entry.context is None
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("identity", "", "'identity' must be a non-empty string"),
+        ("severity", "fatal", "'severity' must be 'error', 'warning', or 'info'"),
+        ("line", 0, "'line' must be a positive integer or null"),
+        ("file", 5, "'file' must be a string or null"),
+        ("rule_id", 5, "'rule_id' must be a string or null"),
+        ("symbol", 5, "'symbol' must be a string or null"),
+        ("context", 5, "'context' must be a string or null"),
+    ],
+)
+def test_save_rejects_an_entry_with_a_corrupt_field(
+    tmp_path: Path,
+    field: str,
+    value: object,
+    message: str,
+) -> None:
+    entry = _entry("f_a")
+    object.__setattr__(entry, field, value)
+    baseline = Baseline(
+        generated_by="sattlint 2026.11.6",
+        created="2026-11-27T10:00:00.000Z",
+        entries=(entry,),
+    )
+
+    with pytest.raises(BaselineWriteError, match=message):
+        save_baseline(baseline, tmp_path / "baseline.json")
+
+
+def test_an_added_error_finding_fails_the_error_threshold() -> None:
+    diff = diff_baseline(_baseline(), [_entry("f_a", severity="error")])
+
+    assert baseline_fails(diff, "error") is True
+    assert baseline_fails(diff, "warning") is True
+    assert baseline_fails(diff, "any") is True
+    assert baseline_fails(diff, "none") is False
+
+
+def test_relative_source_file_keeps_only_the_name_of_a_windows_absolute_path(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+
+    assert relative_source_file(r"C:\work\Demo.s", root) == "Demo.s"
+
+
+def test_a_document_that_is_not_an_object_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "baseline.json"
+    path.write_text("[]", encoding="utf-8")
+
+    with pytest.raises(BaselineInvalidError, match="must contain a JSON object"):
+        load_baseline(path)
+
+
+def test_entries_that_are_not_a_list_are_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "baseline.json"
+    _write_document(path, entries="not a list")
+
+    with pytest.raises(BaselineInvalidError, match="'entries' must be a list"):
+        load_baseline(path)
+
+
+def test_an_entry_that_is_not_an_object_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "baseline.json"
+    _write_document(path, entries=[4])
+
+    with pytest.raises(BaselineInvalidError, match="entry 0 must be an object"):
+        load_baseline(path)
+
+
+def test_a_baseline_that_cannot_be_read_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "baseline.json"
+    path.write_text("{}", encoding="utf-8")
+    path.chmod(0)
+    try:
+        with pytest.raises(BaselineInvalidError, match="could not be read"):
+            load_baseline(path)
+    finally:
+        path.chmod(0o600)
+
+
+def test_a_document_without_generator_text_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "baseline.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": BASELINE_SCHEMA_VERSION,
+                "created": "2026-11-27T10:00:00.000Z",
+                "entries": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(BaselineInvalidError, match="'generated_by' must be a non-empty string"):
+        load_baseline(path)
+
+
+def test_a_baseline_that_cannot_be_written_reports_a_write_error(tmp_path: Path) -> None:
+    directory = tmp_path / "locked"
+    directory.mkdir()
+    directory.chmod(0o500)
+    try:
+        with pytest.raises(BaselineWriteError, match="could not be written"):
+            save_baseline(_baseline(_entry()), directory / "baseline.json")
+    finally:
+        directory.chmod(0o700)
+
+    assert list(directory.iterdir()) == []

@@ -8,6 +8,7 @@ from sattline_parser.models.ast_model import ScalarDatatype, SourceSpan, Variabl
 
 from sattlint.models._variable_issues import (
     DatatypeDuplicationIssue,
+    DatatypeIssue,
     DuplicateLocation,
     FieldNeverReadIssue,
     FieldReadOnlyIssue,
@@ -18,6 +19,7 @@ from sattlint.models._variable_issues import (
     IssueKind,
     MagicNumberIssue,
     MinMaxMappingMismatchIssue,
+    NestedRecordCandidateIssue,
     NeverReadIssue,
     ProcedureStatusIssue,
     ReadBeforeWriteIssue,
@@ -144,6 +146,25 @@ def test_datatype_records_carry_a_datatype_name() -> None:
 
     assert str(unused) == "[Root] datatype 'Payload'"
     assert str(unused_field) == "[Root] datatype 'Payload'.Value"
+
+
+def test_datatype_issue_base_renders_only_its_module_path() -> None:
+    issue = DatatypeIssue(module_path=["Root", "Panel"], datatype_name="Payload")
+
+    assert str(issue) == "[Root.Panel]"
+
+
+def test_nested_record_candidate_lists_its_fields_and_records() -> None:
+    issue = NestedRecordCandidateIssue(
+        module_path=["Root", "Panel"],
+        field_names=("Sp", "Mode"),
+        record_names=("AxisRecord", "DriveRecord"),
+    )
+
+    assert issue.kind is IssueKind.DATATYPE_DUPLICATION
+    assert str(issue) == (
+        "[Root.Panel] fields 'Sp', 'Mode' repeat in AxisRecord, DriveRecord; extract them into a nested record"
+    )
 
 
 def test_standalone_records_carry_their_own_payload() -> None:

@@ -1,3 +1,4 @@
+# pyright: reportPrivateUsage=false
 """Focused tests for run-history persistence."""
 
 import json
@@ -13,6 +14,8 @@ from sattlint.application.findings import AnalysisFinding
 from sattlint.cli._findings import flat_findings
 from sattlint.core.timings import NamedTimings, PhaseTiming
 from sattlint.runs import (
+    RUN_RECORD_SCHEMA_VERSION,
+    PruneReport,
     RunAnalyzerRecord,
     RunFailure,
     RunHistoryPolicy,
@@ -27,6 +30,7 @@ from sattlint.runs import (
     prune_runs,
     prune_unreadable_runs,
     run_history_policy,
+    runs_dir_location,
     save_run,
     save_run_acknowledgements,
     save_run_for_history,
@@ -1159,3 +1163,479 @@ def test_save_run_for_history_still_cleans_unreadable_records_globally(tmp_path:
     assert stored is not None
     assert not broken.exists()
     assert {summary.run_id for summary in list_runs(runs_dir=tmp_path)} == {stored.run_id, kept_b.run_id}
+
+
+def test_runs_dir_location_is_the_cache_child_without_creating_it(tmp_path: Path) -> None:
+    location = runs_dir_location()
+
+    assert location == tmp_path / "cache" / "runs"
+    assert not location.exists()
+
+
+def _record_with_findings_in_every_bucket() -> RunRecord:
+    def _analyzer(key: str, *messages: str) -> RunAnalyzerRecord:
+        return RunAnalyzerRecord(
+            key=key,
+            name=key,
+            status="completed",
+            findings=tuple(
+                AnalysisFinding(kind="unused", message=message, module_path=("Demo",)) for message in messages
+            ),
+        )
+
+    return RunRecord(
+        run_id="run-1",
+        started_at="2026-01-01T00:00:00Z",
+        finished_at="2026-01-01T00:00:01Z",
+        project_tag="Demo",
+        targets=(
+            RunTargetRecord(
+                target_name="Demo",
+                analyzers=(_analyzer("variables", "first"), _analyzer("dataflow")),
+            ),
+        ),
+        project_analyzers=(_analyzer("project-a", "second", "third"), _analyzer("project-b")),
+    )
+
+
+def test_dropping_findings_cuts_target_analyzers_before_project_analyzers() -> None:
+    record = _record_with_findings_in_every_bucket()
+
+    bounded = runs_io._drop_findings(record, 2)
+
+    target_analyzers = bounded.targets[0].analyzers
+    assert [finding.message for finding in target_analyzers[0].findings] == []
+    assert target_analyzers[1].findings == ()
+    project_analyzers = bounded.project_analyzers
+    assert [finding.message for finding in project_analyzers[0].findings] == ["second"]
+    assert project_analyzers[1].findings == ()
+    # The bounded record is a copy; the caller's record keeps every finding.
+    assert len(record.targets[0].analyzers[0].findings) == 1
+    assert len(record.project_analyzers[0].findings) == 2
+
+
+def test_a_record_with_no_dropped_findings_is_returned_unchanged() -> None:
+    record = _record_with_findings_in_every_bucket()
+
+    assert runs_io._with_stored_findings(record, 0, 4) is record
+
+
+def test_an_oversized_record_without_findings_is_marked_truncated(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cap = 2048
+    monkeypatch.setattr(runs_io, "RUN_RECORD_MAX_BYTES", cap)
+    record = RunRecord(
+        run_id="",
+        started_at="2026-01-01T00:00:00Z",
+        finished_at="2026-01-01T00:00:01Z",
+        project_tag="Demo",
+        project_analyzers=(RunAnalyzerRecord(key="variables", name="x" * 4096, status="completed"),),
+    )
+
+    stored = save_run(record, runs_dir=tmp_path)
+
+    assert stored.truncated is True
+    assert stored.truncation_note is not None
+    assert f"still exceeds {cap} bytes" in stored.truncation_note
+    assert stored.project_analyzers[0].name == "x" * 4096
+    assert (tmp_path / f"{stored.run_id}.json").stat().st_size > cap
+
+
+def test_an_oversized_record_drops_findings_that_cannot_fit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cap = 2048
+    monkeypatch.setattr(runs_io, "RUN_RECORD_MAX_BYTES", cap)
+    finding = AnalysisFinding(kind="unused", message="declared but never read", module_path=("Demo",))
+    record = RunRecord(
+        run_id="",
+        started_at="2026-01-01T00:00:00Z",
+        finished_at="2026-01-01T00:00:01Z",
+        project_tag="Demo",
+        project_analyzers=(
+            RunAnalyzerRecord(
+                key="variables",
+                name="x" * 4096,
+                status="completed",
+                findings=(finding,),
+            ),
+        ),
+    )
+
+    stored = save_run(record, runs_dir=tmp_path)
+
+    assert stored.truncated is True
+    assert stored.project_analyzers[0].findings == ()
+    assert stored.truncation_note is not None
+    assert "stored 0 of 1 findings" in stored.truncation_note
+    assert f"still exceeds {cap} bytes" in stored.truncation_note
+
+
+def test_save_run_regenerates_an_id_that_collides_with_a_stored_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    existing = save_run(
+        RunRecord(
+            run_id="20260101T000000000000Z-fixed",
+            started_at="2026-01-01T00:00:00Z",
+            finished_at="2026-01-01T00:00:01Z",
+            project_tag="Demo",
+        ),
+        runs_dir=tmp_path,
+    )
+    generated = iter(["20260101T000000000000Z-fixed", "20990101T000000000000Z-unique"])
+    monkeypatch.setattr(runs_io, "_generate_run_id", lambda: next(generated))
+
+    stored = save_run(
+        RunRecord(
+            run_id="../escape",
+            started_at="2026-01-01T00:00:00Z",
+            finished_at="2026-01-01T00:00:01Z",
+            project_tag="Demo",
+        ),
+        runs_dir=tmp_path,
+    )
+
+    assert stored.run_id == "20990101T000000000000Z-unique"
+    assert (tmp_path / f"{existing.run_id}.json").exists()
+    assert (tmp_path / f"{stored.run_id}.json").exists()
+
+
+def test_prune_with_a_negative_limit_keeps_every_record(tmp_path: Path) -> None:
+    record = save_run(_sample_record(), runs_dir=tmp_path)
+
+    assert prune_runs(tmp_path, limit=-1) == 0
+    assert load_run(record.run_id, runs_dir=tmp_path) is not None
+
+
+def test_prune_on_a_missing_runs_directory_removes_nothing(tmp_path: Path) -> None:
+    assert prune_runs(tmp_path / "missing", limit=5) == 0
+
+
+def test_prune_unreadable_on_a_missing_runs_directory_reports_nothing(tmp_path: Path) -> None:
+    report = prune_unreadable_runs(runs_dir=tmp_path / "missing")
+
+    assert report == PruneReport()
+    assert report.kept == 0
+
+
+def test_prune_unreadable_leaves_a_record_path_that_cannot_be_removed(tmp_path: Path) -> None:
+    blocked = tmp_path / "0000blocked.json"
+    blocked.mkdir()
+
+    report = prune_unreadable_runs(runs_dir=tmp_path)
+
+    assert report.removed == 0
+    assert report.unreadable == 0
+    assert blocked.is_dir()
+
+
+def test_prune_unreadable_continues_when_a_readable_record_cannot_be_removed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    old = _save_project_run(tmp_path, "20260101T000000000000Z-a1", "/work/a.slproj")
+    new = _save_project_run(tmp_path, "20260102T000000000000Z-a2", "/work/a.slproj")
+    locked = tmp_path / f"{old.run_id}.json"
+    original_unlink = Path.unlink
+
+    def _unlink(path: Path, missing_ok: bool = False) -> None:
+        if path == locked:
+            raise OSError("locked record")
+        original_unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", _unlink)
+
+    report = prune_unreadable_runs(runs_dir=tmp_path, keep=0, project_path="/work/a.slproj")
+
+    assert report.removed == 1
+    assert report.over_limit == 1
+    assert report.kept == 1
+    assert report.removed_run_ids == (new.run_id,)
+    assert locked.exists()
+
+
+def test_save_run_for_history_returns_none_without_a_usable_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runs_io, "get_runs_dir_or_none", lambda: None)
+
+    stored = save_run_for_history(_sample_record(), policy=RunHistoryPolicy(), runs_dir=None)
+
+    assert stored is None
+
+
+def test_save_run_for_history_returns_none_when_the_record_cannot_be_written(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _refuse(*_args: object, **_kwargs: object) -> RunRecord:
+        raise OSError("disk is full")
+
+    monkeypatch.setattr(runs_io, "save_run", _refuse)
+
+    stored = save_run_for_history(_sample_record(), policy=RunHistoryPolicy(), runs_dir=tmp_path)
+
+    assert stored is None
+    assert list(tmp_path.glob("*.json")) == []
+
+
+def test_delete_run_returns_false_when_the_record_cannot_be_removed(tmp_path: Path) -> None:
+    run_id = "20260101T000000000000Z-blocked"
+    blocked = tmp_path / f"{run_id}.json"
+    blocked.mkdir()
+
+    assert delete_run(run_id, runs_dir=tmp_path) is False
+    assert blocked.is_dir()
+
+
+@pytest.mark.parametrize(
+    "sidecar",
+    [
+        "not json",
+        "[]",
+        {"run_id": "x", "started_at": "s", "project_path": ""},
+        {"run_id": "x", "started_at": "s", "project_path": "", "occurrences": 1, "target_count": "many"},
+    ],
+    ids=["invalid-json", "not-an-object", "no-count", "corrupt-count"],
+)
+def test_an_unusable_summary_sidecar_falls_back_to_the_record(tmp_path: Path, sidecar: object) -> None:
+    record = save_run(_sample_record(), runs_dir=tmp_path)
+    text = sidecar if isinstance(sidecar, str) else json.dumps(sidecar)
+    (tmp_path / f"{record.run_id}.summary").write_text(text, encoding="utf-8")
+
+    summaries = list_runs(runs_dir=tmp_path)
+
+    assert [summary.run_id for summary in summaries] == [record.run_id]
+    assert summaries[0].issue_count == 1
+
+
+def test_acknowledgements_reject_an_id_that_is_not_a_file_name(tmp_path: Path) -> None:
+    assert load_run_acknowledgements("../escape", runs_dir=tmp_path) == frozenset()
+    assert save_run_acknowledgements("../escape", {"key-a"}, runs_dir=tmp_path) is False
+
+
+def test_saving_acknowledgements_fails_when_the_sidecar_cannot_be_written(tmp_path: Path) -> None:
+    run_id = "20260101T000000000000Z-blocked"
+    (tmp_path / f"{run_id}.acknowledged").mkdir()
+
+    assert save_run_acknowledgements(run_id, {"key-a"}, runs_dir=tmp_path) is False
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+@pytest.mark.parametrize("payload", [{}, "text"], ids=["object", "text"])
+def test_an_acknowledgement_sidecar_that_is_not_a_list_means_no_acknowledgements(
+    tmp_path: Path,
+    payload: object,
+) -> None:
+    record = save_run(_sample_record(), runs_dir=tmp_path)
+    (tmp_path / f"{record.run_id}.acknowledged").write_text(json.dumps(payload), encoding="utf-8")
+
+    assert load_run_acknowledgements(record.run_id, runs_dir=tmp_path) == frozenset()
+
+
+def test_only_string_acknowledgement_keys_are_loaded(tmp_path: Path) -> None:
+    record = save_run(_sample_record(), runs_dir=tmp_path)
+    (tmp_path / f"{record.run_id}.acknowledged").write_text(json.dumps([5, "key-a", None]), encoding="utf-8")
+
+    assert load_run_acknowledgements(record.run_id, runs_dir=tmp_path) == frozenset({"key-a"})
+
+
+def test_a_failed_record_write_leaves_no_temp_file(tmp_path: Path) -> None:
+    target = tmp_path / "record.json"
+
+    with pytest.raises(TypeError):
+        runs_io._atomic_write_json(target, object())
+
+    assert not target.exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_save_run_survives_a_summary_sidecar_that_cannot_be_written(tmp_path: Path) -> None:
+    run_id = "20260101T000000000000Z-summary"
+    (tmp_path / f"{run_id}.summary").mkdir()
+
+    stored = save_run(
+        RunRecord(
+            run_id=run_id,
+            started_at="2026-01-01T00:00:00Z",
+            finished_at="2026-01-01T00:00:01Z",
+            project_tag="Demo",
+        ),
+        runs_dir=tmp_path,
+    )
+
+    assert stored.run_id == run_id
+    assert (tmp_path / f"{run_id}.json").exists()
+    assert [summary.run_id for summary in list_runs(runs_dir=tmp_path)] == [run_id]
+
+
+def test_a_run_file_that_is_not_a_json_object_is_skipped(tmp_path: Path) -> None:
+    (tmp_path / "0000list.json").write_text("[]", encoding="utf-8")
+
+    scan = scan_runs(runs_dir=tmp_path)
+
+    assert scan.summaries == ()
+    assert [(entry.run_id, entry.reason, entry.detail) for entry in scan.skipped] == [
+        ("0000list", "unreadable", "the file is not a JSON object")
+    ]
+
+
+def test_a_record_with_a_corrupt_unrequired_field_is_skipped_with_the_reason(tmp_path: Path) -> None:
+    run_id = "20260101T000000000000Z-corrupt"
+    payload = _sample_record().to_dict()
+    payload["run_id"] = run_id
+    payload["cancelled"] = "yes"
+    (tmp_path / f"{run_id}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    scan = scan_runs(runs_dir=tmp_path)
+
+    assert scan.summaries == ()
+    [skipped] = scan.skipped
+    assert skipped.reason == "unreadable"
+    assert skipped.detail == "run field 'cancelled' must be a boolean"
+
+
+def test_verified_listing_reports_an_unreadable_record_without_a_sidecar(tmp_path: Path) -> None:
+    (tmp_path / "0000broken.json").write_text("not json", encoding="utf-8")
+
+    scan = scan_runs(runs_dir=tmp_path, verify=True)
+
+    assert scan.summaries == ()
+    [skipped] = scan.skipped
+    assert skipped.run_id == "0000broken"
+    assert skipped.reason == "unreadable"
+    assert skipped.detail == "the file is not valid JSON"
+    assert skipped.project_path == ""
+
+
+def test_a_record_nested_beyond_the_bucket_limit_is_unreadable(tmp_path: Path) -> None:
+    run_id = "20260101T000000000000Z-nested"
+    node: dict[str, object] = {"name": "Leaf"}
+    for _ in range(runs_io._MAX_BUCKET_DEPTH + 2):
+        node = {"module": node}
+    payload: dict[str, object] = {
+        "schema_version": RUN_RECORD_SCHEMA_VERSION,
+        "run_id": run_id,
+        "started_at": "2026-01-01T00:00:00Z",
+        "finished_at": "2026-01-01T00:00:01Z",
+        "project_tag": "Demo",
+        "targets": [node],
+    }
+    (tmp_path / f"{run_id}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    scan = scan_runs(runs_dir=tmp_path)
+
+    assert scan.summaries == ()
+    [skipped] = scan.skipped
+    assert skipped.reason == "unreadable"
+    assert "nested too deeply" in skipped.detail
+
+
+def test_a_nested_bucket_that_is_not_a_list_is_unreadable(tmp_path: Path) -> None:
+    run_id = "20260101T000000000000Z-bucket"
+    payload = _sample_record().to_dict()
+    payload["run_id"] = run_id
+    payload["targets"] = [{"target_name": "Demo", "analyzers": [{"key": "variables", "findings": "bad"}]}]
+    (tmp_path / f"{run_id}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    scan = scan_runs(runs_dir=tmp_path)
+
+    assert scan.summaries == ()
+    [skipped] = scan.skipped
+    assert skipped.detail == "field 'targets[0].analyzers[0].findings' must be a list"
+
+
+def test_a_legacy_record_with_a_module_tree_loads_it(tmp_path: Path) -> None:
+    run_id = "20260101T000000000000Z-module"
+    payload = _sample_record().to_dict()
+    payload["run_id"] = run_id
+    payload["targets"] = [
+        {
+            "target_name": "Demo",
+            "is_library": False,
+            "module": {
+                "name": "Demo",
+                "kind": "SingleModule",
+                "moduletype_name": "DemoType",
+                "children": [{"name": "Step", "kind": "FrameModule", "moduletype_name": None, "children": []}],
+            },
+            "analyzers": [],
+        }
+    ]
+    (tmp_path / f"{run_id}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    record = load_run(run_id, runs_dir=tmp_path)
+
+    assert record is not None
+    module = record.targets[0].module
+    assert module is not None
+    assert (module.name, module.kind, module.moduletype_name) == ("Demo", "SingleModule", "DemoType")
+    assert module.children[0].name == "Step"
+
+
+def test_a_record_with_a_non_text_project_tag_is_unreadable(tmp_path: Path) -> None:
+    run_id = "20260101T000000000000Z-tag"
+    payload = _sample_record().to_dict()
+    payload["run_id"] = run_id
+    payload["project_tag"] = 5
+    (tmp_path / f"{run_id}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    scan = scan_runs(runs_dir=tmp_path)
+
+    assert scan.summaries == ()
+    assert scan.skipped[0].detail == "required field 'project_tag' must be a string"
+
+
+def test_a_record_with_a_non_list_targets_bucket_is_unreadable(tmp_path: Path) -> None:
+    run_id = "20260101T000000000000Z-targets"
+    payload = _sample_record().to_dict()
+    payload["run_id"] = run_id
+    payload["targets"] = "Demo"
+    (tmp_path / f"{run_id}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    scan = scan_runs(runs_dir=tmp_path)
+
+    assert scan.summaries == ()
+    assert scan.skipped[0].detail == "required field 'targets' must be a list"
+
+
+def test_prune_runs_skips_a_record_that_cannot_be_removed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    old = save_run(
+        RunRecord(
+            run_id="20260101T000000000000Z-old",
+            started_at="2026-01-01T00:00:00Z",
+            finished_at="2026-01-01T00:00:01Z",
+            project_tag="Demo",
+        ),
+        runs_dir=tmp_path,
+    )
+    newest = save_run(
+        RunRecord(
+            run_id="20260102T000000000000Z-newest",
+            started_at="2026-01-02T00:00:00Z",
+            finished_at="2026-01-02T00:00:01Z",
+            project_tag="Demo",
+        ),
+        runs_dir=tmp_path,
+    )
+    locked = tmp_path / f"{old.run_id}.json"
+    original_unlink = Path.unlink
+
+    def _unlink(path: Path, missing_ok: bool = False) -> None:
+        if path == locked:
+            raise OSError("locked record")
+        original_unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", _unlink)
+
+    assert prune_runs(tmp_path, limit=1) == 0
+    assert locked.exists()
+    assert load_run(newest.run_id, runs_dir=tmp_path) is not None

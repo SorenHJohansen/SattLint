@@ -72,6 +72,15 @@ def test_deprecated_timing_views_delegate_to_the_owned_value() -> None:
     assert graph.timings.graphics_load_timings_by_program == {"Target": {"attach_graphics": 0.5}}
 
 
+def test_deprecated_nested_timing_views_delegate_to_the_owned_value() -> None:
+    graph = ProjectGraph()
+    graph.timings.load_stage_timings_by_program["Target"] = {"index": 0.25}
+    graph.timings.graphics_load_timings_by_program["Target"] = {"attach_graphics": 0.5}
+
+    assert graph.load_stage_timings_by_program == {"Target": {"index": 0.25}}
+    assert graph.graphics_load_timings_by_program == {"Target": {"attach_graphics": 0.5}}
+
+
 def test_timings_and_diagnostics_are_independently_owned() -> None:
     graph = ProjectGraph()
     graph.timings.graphics_load_timings["attach_graphics"] = 0.5
@@ -193,6 +202,42 @@ def test_a_graph_pickled_with_flat_load_state_restores_into_the_owned_values() -
     assert restored.cache_provenance.loaded_from_cache is True
     assert "load_stage_timings" not in vars(restored)
     assert "analysis_cache_key" not in vars(restored)
+
+
+def test_a_flat_state_with_wrong_value_shapes_restores_to_empty_load_state() -> None:
+    state: dict[str, object] = {
+        "ast_by_name": {},
+        "load_stage_timings": "not a map",
+        "load_stage_timings_by_program": ["not", "a", "map"],
+        "graphics_load_timings": 7,
+        "graphics_load_timings_by_program": 7,
+        "missing": "not a list",
+        "warnings": ("not", "a", "list"),
+        "failures": ["not", "a", "map"],
+        "unavailable_libraries": ["NOT", "A", "SET"],
+        "suppressed_diagnostics": "not a map",
+        "root_diagnostics": 7,
+        "analysis_cache_key": 7,
+        "analysis_manifest_files": ["not", "a", "set"],
+        "loaded_from_cache": "yes",
+    }
+
+    restored = ProjectGraph.__new__(ProjectGraph)
+    restored.__setstate__(state)
+
+    assert restored.timings.load_stage_timings == {}
+    assert restored.timings.load_stage_timings_by_program == {}
+    assert restored.timings.graphics_load_timings == {}
+    assert restored.timings.graphics_load_timings_by_program == {}
+    assert restored.diagnostics.missing == []
+    assert restored.diagnostics.warnings == []
+    assert restored.diagnostics.failures == {}
+    assert restored.diagnostics.unavailable_libraries == set()
+    assert restored.diagnostics.suppressed_diagnostics == {}
+    assert restored.diagnostics.root_diagnostics == {}
+    assert restored.cache_provenance.analysis_cache_key is None
+    assert restored.cache_provenance.analysis_manifest_files == frozenset()
+    assert restored.cache_provenance.loaded_from_cache is False
 
 
 def test_a_round_trip_pickle_keeps_the_owned_values() -> None:

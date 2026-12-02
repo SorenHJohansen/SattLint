@@ -74,6 +74,19 @@ def test_missing_table_is_a_load_error(tmp_path: Path) -> None:
         load_project(path)
 
 
+def test_a_capacity_setting_that_is_not_a_table_is_a_load_error(tmp_path: Path) -> None:
+    path = tmp_path / SLPROJ_FILENAME
+    _write(path, table='string_capacities = "standard"\n')
+
+    with pytest.raises(ValueError) as raised:
+        load_project(path)
+
+    assert str(raised.value) == (
+        f"Invalid [string_capacities] table in {tmp_path.name}/: expected "
+        "identstring, tagstring, string, linestring, maxstring as positive integers."
+    )
+
+
 def test_missing_capacity_is_a_load_error_that_names_the_key(tmp_path: Path) -> None:
     path = tmp_path / SLPROJ_FILENAME
     _write(path, table="[string_capacities]\nidentstring = 15\ntagstring = 30\nlinestring = 80\nmaxstring = 140\n")

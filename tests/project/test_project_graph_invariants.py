@@ -118,6 +118,54 @@ def test_library_dependencies_edges_use_language_identity(graph: ProjectGraph) -
     assert graph.library_dependencies["PROGRAMA"] == {"LIBB", "LIBC"}
 
 
+def test_library_dependencies_skip_an_unnamed_library(graph: ProjectGraph) -> None:
+    graph.add_library_dependencies(None, ["LibB"])
+    graph.add_library_dependencies("", ["LibB"])
+
+    assert graph.library_dependencies == {}
+
+
+def test_library_dependencies_skip_an_empty_dependency_name(graph: ProjectGraph) -> None:
+    graph.add_library_dependencies("ProgramA", ["", "LibB"])
+
+    assert graph.library_dependencies == {"PROGRAMA": {"LIBB"}}
+
+
+@pytest.mark.parametrize(
+    ("source_path", "library_name"),
+    [
+        (None, None),
+        (Path("/tmp/programs/Invocation.s"), None),
+    ],
+)
+def test_indexing_without_complete_provenance_records_only_what_it_has(
+    graph: ProjectGraph,
+    base_picture: BasePicture,
+    source_path: Path | None,
+    library_name: str | None,
+) -> None:
+    graph.index_from_basepic(base_picture, source_path=source_path, library_name=library_name)
+
+    origin = graph.root_origin_for_basepicture(base_picture)
+    assert origin is not None
+    assert origin.source_path == source_path
+    assert origin.library_name == library_name
+    assert graph.source_files == (set() if source_path is None else {source_path})
+    assert graph.source_file_libraries == {}
+
+
+def test_root_origin_views_resolve_by_name_and_by_picture(
+    graph: ProjectGraph,
+    base_picture: BasePicture,
+) -> None:
+    source_path = Path("/tmp/programs/Invocation.s")
+    graph.index_from_basepic(base_picture, source_path=source_path, library_name="programs")
+
+    assert graph.root_library_name_for_basepicture(base_picture) == "programs"
+    assert graph.root_origin_file_for_name("BasePicture") == "Invocation.s"
+    assert graph.root_origin_file_for_basepicture(base_picture) == "Invocation.s"
+
+
 def test_root_origin_is_distinct_for_programs_that_share_the_basepicture_header(graph: ProjectGraph) -> None:
     first = parser_core_parse_source_text(VALID_SINGLE_FILE)
     second = parser_core_parse_source_text(VALID_SINGLE_FILE)

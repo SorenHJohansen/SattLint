@@ -1875,6 +1875,13 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/cache/test_cache_class_edges.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 1,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/cache/test_cache_classes.py": {
     "any": 0,
     "cast": 5,
@@ -1911,6 +1918,13 @@
     "type_ignore": 0
   },
   "tests/cache/test_cache_manifest_memo.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 8,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/cache/test_cache_module_edges.py": {
     "any": 0,
     "cast": 0,
     "object": 8,
@@ -1994,11 +2008,32 @@
     "pyright": 0,
     "type_ignore": 1
   },
+  "tests/config/test_defaults.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/config/test_io.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 4,
+    "pyright": 0,
+    "type_ignore": 0
+  },
   "tests/config/test_project_check.py": {
     "any": 0,
     "cast": 0,
     "object": 2,
     "pyright": 0,
+    "type_ignore": 0
+  },
+  "tests/config/test_validation.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 3,
+    "pyright": 1,
     "type_ignore": 0
   },
   "tests/conftest.py": {
@@ -2064,6 +2099,13 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "tests/core/test_text_processing.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/corpus/finding_support.py": {
     "any": 2,
     "cast": 0,
@@ -2103,6 +2145,20 @@
     "any": 0,
     "cast": 0,
     "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/graphics/test_picture_display_paths_coverage.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/graphics/test_picture_display_runtime_coverage.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 3,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2235,7 +2291,7 @@
   "tests/project/test_project_graph_load_state.py": {
     "any": 0,
     "cast": 0,
-    "object": 1,
+    "object": 2,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -2281,6 +2337,13 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/reporting/test_target_report.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/reporting/test_variables_report_sections.py": {
     "any": 0,
     "cast": 0,
@@ -2291,7 +2354,7 @@
   "tests/runs/test_baseline.py": {
     "any": 0,
     "cast": 0,
-    "object": 6,
+    "object": 7,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -2305,6 +2368,13 @@
   "tests/runs/test_run_store.py": {
     "any": 0,
     "cast": 4,
+    "object": 10,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/runs/test_run_types.py": {
+    "any": 0,
+    "cast": 0,
     "object": 4,
     "pyright": 0,
     "type_ignore": 0

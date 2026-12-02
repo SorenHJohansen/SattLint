@@ -55,3 +55,12 @@ def test_default_directory_check_matches_the_built_in_location() -> None:
     assert review_settings.is_default_review_output_dir(_DEFAULT_REVIEW_DIR)
     assert not review_paths.is_default_review_output_dir(_CONFIG_DIR / "reviews")
     assert not review_settings.is_default_review_output_dir(_CONFIG_DIR / "reviews")
+
+
+def test_an_unresolvable_path_is_not_the_default_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unresolvable(_self: Path, *, _strict: bool = False) -> Path:
+        raise OSError("cannot resolve")
+
+    monkeypatch.setattr(Path, "resolve", unresolvable)
+
+    assert review_paths.is_default_review_output_dir(_DEFAULT_REVIEW_DIR) is False

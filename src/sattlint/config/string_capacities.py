@@ -138,7 +138,7 @@ def string_capacity_problems(table: object, *, location: str) -> tuple[StringCap
 def _capacity_value(mapping: Mapping[object, object], key: str, *, location: str) -> int:
     """The positive capacity at *key*, already checked by ``string_capacity_problems``."""
     value = mapping[key]
-    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:  # pragma: no cover - checked by callers
         raise ValueError(f"Invalid [string_capacities] value for {key!r} in {location}: expected a positive integer.")
     return value
 

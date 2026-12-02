@@ -759,7 +759,7 @@ def _missing_required_run_fields(payload: Mapping[str, object]) -> str:
             problems.append(f"{label} {key!r} must contain only objects")
         else:
             for index, item in enumerate(value):
-                if as_mapping(item):
+                if as_mapping(item):  # pragma: no branch - the preceding check guarantees mappings
                     problems.extend(_nested_bucket_problems(item, path=f"{key}[{index}]."))
     return "; ".join(problems)
 

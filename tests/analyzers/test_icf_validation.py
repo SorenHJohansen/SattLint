@@ -20,6 +20,7 @@ from sattlint.analyzers.icf import (
     validate_icf_entries_against_program,
 )
 from sattlint.reporting.icf_report import (
+    ICFDriftCountMismatch,
     ICFDriftEntry,
     ICFDriftEntryChange,
     ICFDriftOrderingMismatch,
@@ -29,6 +30,7 @@ from sattlint.reporting.icf_report import (
     ICFValidationIssue,
     ICFValidationReport,
     _format_drift_detail,
+    _format_issue_detail,
 )
 
 
@@ -1196,3 +1198,60 @@ def test_icf_report_summary_includes_operation_context_for_aggregated_issue():
         in summary
     )
     assert "detail: prefixes disagree across grouped values" in summary
+
+
+def test_icf_report_drift_detail_reports_entry_count_mismatch():
+    drift = ICFUnitDrift(
+        current_unit="Unit221B",
+        unit_type="ApplTank",
+        reference_unit="Unit221A",
+        count_mismatch=ICFDriftCountMismatch(current=2, reference=3),
+    )
+    report = ICFValidationReport(
+        icf_file=Path("Program.icf"),
+        program_name="Program",
+        total_entries=1,
+        validated_entries=1,
+        valid_entries=0,
+        skipped_entries=0,
+        issues=[ICFValidationIssue(entry=_entry("TagA", "1"), reason="unit structure drift", drift=drift)],
+    )
+
+    summary = report.summary()
+
+    assert "entry count 2 != 3" in summary
+
+
+def test_icf_report_aggregated_issues_without_detail_still_list_each_entry():
+    report = ICFValidationReport(
+        icf_file=Path("Program.icf"),
+        program_name="Program",
+        total_entries=2,
+        validated_entries=2,
+        valid_entries=0,
+        skipped_entries=0,
+        issues=[
+            ICFValidationIssue(
+                entry=_entry("Tag1", "1", line_no=1, unit="UnitA"),
+                reason="missing journal parameter fields",
+                detail="first group",
+            ),
+            ICFValidationIssue(
+                entry=_entry("Tag2", "2", line_no=2, unit="UnitA"),
+                reason="missing journal parameter fields",
+            ),
+        ],
+    )
+
+    summary = report.summary()
+
+    assert summary.count("missing journal parameter fields") == 2
+    assert "Program.icf:1 [Unit UnitA]: missing journal parameter fields" in summary
+    assert "Program.icf:2 [Unit UnitA]: missing journal parameter fields" in summary
+    assert "detail: first group" in summary
+
+
+def test_icf_issue_detail_without_text_has_no_detail_lines():
+    issue = ICFValidationIssue(entry=_entry("TagA", "1"), reason="invalid mapping", detail=None)
+
+    assert _format_issue_detail(issue) == []

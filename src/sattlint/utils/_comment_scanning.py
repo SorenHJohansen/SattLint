@@ -236,8 +236,6 @@ def scan_comments_with_code[THit](  # noqa: PLR0915
                             _KEYWORD_SEQFORK,
                         }:
                             current_context.step_name = None
-                            if current_context.pending_name_kind == "step":
-                                current_context.pending_name_kind = None
                             candidate_definition_name = None
                             i = token_end
                             col += len(token)
@@ -294,7 +292,7 @@ def scan_comments_with_code[THit](  # noqa: PLR0915
                     if next_ch == string_quote:
                         line, col, extra = advance_position(ch, next_ch, line, col)
                         i += 1 + extra
-                        if next_ch is not None:
+                        if next_ch is not None:  # pragma: no branch - equal to a non-empty quote
                             line, col, extra = advance_position(next_ch, None, line, col)
                             i += 1 + extra
                         continue

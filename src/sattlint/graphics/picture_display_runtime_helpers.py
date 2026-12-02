@@ -7,9 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sattlint.parser_api import BasePicture, ModuleTypeDef, ModuleTypeInstance
+from sattlint.parser_api import BasePicture, ModuleTypeDef
 
-from ..resolution.common import select_moduletype_def_strict
 from ..utils.casefolding import unit_equal, unit_key
 
 if TYPE_CHECKING:
@@ -133,31 +132,6 @@ def _candidate_moduletype_index(
     for moduletype in _candidate_moduletype_defs(base_picture, graph):
         index.setdefault(unit_key(moduletype.name), []).append(moduletype)
     return {name: tuple(matches) for name, matches in index.items()}
-
-
-def _resolve_runtime_moduletype(
-    base_picture: BasePicture,
-    child: ModuleTypeInstance,
-    *,
-    current_library: str | None,
-    current_file: str | None,
-    graph: ProjectGraph | None,
-    candidate_moduletype_index: dict[str, tuple[ModuleTypeDef, ...]],
-) -> ModuleTypeDef | None:
-    matches = list(candidate_moduletype_index.get(unit_key(child.moduletype_name), ()))
-    try:
-        return select_moduletype_def_strict(
-            base_picture,
-            child.moduletype_name,
-            matches,
-            current_library=current_library,
-            current_file=current_file,
-            unavailable_libraries=(graph.unavailable_libraries if graph is not None else None),
-            library_dependencies=(graph.library_dependencies if graph is not None else None),
-            source_dependencies=(graph.source_dependencies if graph is not None else None),
-        )
-    except ValueError:
-        return None
 
 
 def _path_key(path: tuple[str, ...]) -> _PathKey:

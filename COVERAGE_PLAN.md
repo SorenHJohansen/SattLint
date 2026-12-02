@@ -132,6 +132,12 @@ Exit: met. Authoritative Wave 0 gate recorded in section 8.
 
 Exit: these packages ≥99% combined; floor raised to ~91.
 
+**Outcome:** 91.30% combined, 93.48% lines, 85.08% branches, 148 files below
+100%. Every Wave 1 package reached 100% except `reporting/variables_report.py`
+(2 points, section 7). Cleanup deleted the unused duplicate
+`_resolve_runtime_moduletype` and two dead comment-scanning guards, and
+registered five invariant guards that double as type narrowing.
+
 ### Wave 2 — CLI, entrypoints, application (475 points, 5 agents)
 
 | Agent | Files | Miss |
@@ -284,10 +290,19 @@ Every entry needs file, line/block, reason, and wave.
 
 | File | Location | Reason | Wave |
 | --- | --- | --- | --- |
-| (none yet) | | | |
+| `config/io.py` | 249-250, 254-255 | Serializer invariants already enforced by `_value_validation_errors` before normalization. | 1 |
+| `config/io.py` | 157->146 | A validated section is either a table or absent; the false/false arc cannot occur. | 1 |
+| `config/string_capacities.py` | 141-142 | Value guard repeats `_mapping_capacity_problems`, which runs immediately before extraction. | 1 |
+| `runs/io.py` | 762->761 | Guard also narrows the element type for the checker after an `all(...)` test. | 1 |
+| `utils/_comment_scanning.py` | 297->300 | `next_ch` equals a non-empty quote, so the None arc cannot occur; the guard narrows the helper argument. | 1 |
 
 Pending candidates (not yet approved):
 
+- `reporting/variables_report.py` 417-418 — the unknown-parameter-target dispatcher
+  is unreachable because the kind is absent from `SUMMARY_SECTION_ORDER`. This
+  is a real report gap: the finding kind has a title and renderer but never
+  appears in the summary. Fixing it changes report output; deleting it removes
+  the property. Waiting for an explicit choice.
 - `application/cancellation.py` — Windows job-object and kernel calls that
   cannot execute on Linux. The POSIX/`prctl` branches are testable with
   monkeypatched `os.name`/`sys.platform` and fakes and should be tested first.
@@ -302,7 +317,7 @@ Pending candidates (not yet approved):
 | --- | --- | --- | --- | --- | --- | --- |
 | Baseline | 90.04 | 92.45 | 83.18 | 4,355 | — | — |
 | 0 | 90.09 | 92.49 | 83.25 | 4,333 | 0 | `879e4c78` |
-| 1 | | | | | | |
+| 1 | 91.30 | 93.48 | 85.08 | 3,801 | 5 | pending |
 | 2 | | | | | | |
 | 3 | | | | | | |
 | 4 | | | | | | |

@@ -83,8 +83,8 @@ per-file suppressions in test files), and the standard pre-commit-hooks checks.
 ### CI Gate
 
 `ci.yml` is the single required workflow. It runs Ruff lint and format, Pyright
-on production code and tests, the full pytest suite (with an aggregate
-line-and-branch coverage floor of 90% that only ratchets up), a bounded
+on production code and tests, the full pytest suite (with a ratcheting
+aggregate line-and-branch coverage floor), a bounded
 `fuzz-smoke` over SattLint-owned `.icf`/graphics readers, clean-wheel install
 smokes on Linux and Windows, and a packaging matrix on Python 3.13 and 3.14
 that installs both the wheel and the sdist. No required command masks

@@ -154,7 +154,7 @@ def _preserve_unknown_keys(incoming: ConfigObjectMap, existing: ConfigObjectMap)
         if is_object_dict(incoming_section):
             for key, value in unknown.items():
                 incoming_section.setdefault(key, value)
-        elif incoming_section is None:
+        elif incoming_section is None:  # pragma: no branch - validated config sections are tables or absent
             preserved[section_name] = unknown
 
     return preserved
@@ -246,12 +246,12 @@ def save_config(path: Path, cfg: Mapping[str, object]) -> None:
             return [normalize(item) for item in value]
         if is_object_dict(value):
             return {str(key): normalize(item) for key, item in value.items()}
-        if value is None:
+        if value is None:  # pragma: no cover - validation rejects None before serialization
             raise ValueError("Cannot serialize None to TOML. Provide a default value or omit the key.")
         return value
 
     serializable_cfg = normalize(sanitized_cfg)
-    if not is_str_keyed_dict(serializable_cfg):
+    if not is_str_keyed_dict(serializable_cfg):  # pragma: no cover - normalize always returns a table
         raise ValueError("Config serialization must produce a table/object.")
 
     path.parent.mkdir(parents=True, exist_ok=True)

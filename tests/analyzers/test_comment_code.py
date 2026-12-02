@@ -939,3 +939,22 @@ def test_comment_code_report_summary_without_module_path_shows_sequence_context(
     result = report.summary()
 
     assert "Main.s:12 [sequence=MainSequence | step=Running] [assignment] Value := 1;" in result
+
+
+def test_comment_code_report_summary_with_only_scan_issues_reports_info_status():
+    from sattlint.analyzers.framework import Issue  # noqa: PLC0415
+    from sattlint.reporting.comment_code_report import CommentCodeReport  # noqa: PLC0415
+
+    report = CommentCodeReport(
+        basepicture_name="Main",
+        hits=[],
+        issues=[Issue(kind="comment_scan", message="one source file could not be decoded")],
+        files_scanned=4,
+    )
+
+    result = report.summary()
+
+    assert "Status: info" in result
+    assert "Files scanned: 4" in result
+    assert "Comment blocks with code: 0" in result
+    assert "Findings:" not in result
