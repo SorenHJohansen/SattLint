@@ -125,7 +125,6 @@ brief carries the exact line/branch list.
 
 Exit: met. Authoritative Wave 0 gate recorded in section 8.
 
-
 ### Wave 1 — Leaves and shared utilities (556 points, 6 agents)
 
 | Agent | Files | Miss |
@@ -366,7 +365,7 @@ Every entry needs file, line/block, reason, and wave.
 | `change_review/impact.py` | 271-272, 276-277, 298-299, 330->328 | Touch-index identities and block maps come from one version; a context always names a containing object. | 6 |
 | `project/targets.py` | 227->232 | Ordered roots drop a root whose real path repeats an earlier one. | 6 |
 | `project/models.py` | 108->113 | `to_config_dict` always supplies an `analysis` mapping. | 6 |
-| `ui/_app_textual_widgets.py` | 46 | Private Textual import guard; it only runs on a Textual version outside the pinned `>=8.2.7,<9` range. | post-8 |
+| `ui/_app_textual_widgets.py` | 44 | Private Textual import guard; it only runs on a Textual version outside the pinned `>=8.2.7,<9` range. | post-8 |
 
 Resolved after Wave 8:
 
@@ -383,7 +382,6 @@ Resolved after Wave 8:
   entry branches are in the exclusion register above.
 
 No blanket file exclusions are planned.
-
 
 ## 8. Progress ledger
 

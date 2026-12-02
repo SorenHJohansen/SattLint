@@ -17,19 +17,31 @@ from .validation import (
 emit_output = console_module.print_output
 
 
+def _path_text(raw: object) -> str | None:
+    """The path text a config value carries, or None when it is not path-like."""
+    if isinstance(raw, str):
+        return raw
+    fspath_method = getattr(raw, "__fspath__", None)
+    if not callable(fspath_method):
+        return None
+    text = fspath_method()
+    return text if isinstance(text, str) else None
+
+
 def _self_check_directories(cfg: Mapping[str, object], *, errors_by_key: dict[str, tuple[str, ...]]) -> bool:
     ok = True
 
     for name in ("program_dir", "ABB_lib_dir", "icf_dir"):
         raw = cfg.get(name, "")
-        if not isinstance(raw, str | Path):
+        text = _path_text(raw)
+        if text is None:
             emit_output(f"{name} must be a path string, not {type(raw).__name__}")
             ok = False
             continue
-        if not raw:
+        if not text:
             emit_output(f"WARNING {name} not set")
             continue
-        path = Path(raw)
+        path = Path(text)
         messages = errors_by_key.get(name, ())
         if messages:
             for message in messages:
@@ -44,11 +56,12 @@ def _self_check_directories(cfg: Mapping[str, object], *, errors_by_key: dict[st
         ok = False
         raw_dirs = ()
     for index, raw_path in enumerate(raw_dirs):
-        if not isinstance(raw_path, str | Path):
+        text = _path_text(raw_path)
+        if text is None:
             emit_output(f"other_lib_dirs[{index}] must be a path string, not {type(raw_path).__name__}")
             ok = False
             continue
-        path = Path(raw_path)
+        path = Path(text)
         messages = errors_by_key.get(f"other_lib_dirs[{index}]", ())
         if messages:
             for message in messages:

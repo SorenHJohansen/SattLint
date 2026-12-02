@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypeGuard, overload
 
+from textual import constants as _textual_constants
 from textual.widgets import RichLog, Static
 
 from ..cli.interaction import MenuInteraction
@@ -42,8 +43,12 @@ APP_SHELL_BINDINGS: list[tuple[str, str, str]] = [
 
 _COLOR_SYSTEM_ENV = "TEXTUAL_COLOR_SYSTEM"
 
-# Prefer 24-bit color for the Textual shell unless the caller explicitly overrides it.
-os.environ.setdefault(_COLOR_SYSTEM_ENV, "truecolor")
+# Prefer 24-bit color for the Textual shell unless the caller explicitly
+# overrides it. Textual reads the environment once into a module constant when
+# it is first imported, which can happen before this package, so set the
+# constant the app reads as well.
+_COLOR_SYSTEM = os.environ.setdefault(_COLOR_SYSTEM_ENV, "truecolor")
+_textual_constants.COLOR_SYSTEM = _COLOR_SYSTEM
 
 
 class _CompatStatic(Static):

@@ -514,13 +514,13 @@ def target_exists(target: str, cfg: Mapping[str, object]) -> bool:
     other_lib_dirs = _object_list(cfg.get("other_lib_dirs", []))
     dirs = _ordered_target_roots(
         [
-            Path(str(raw_path)).expanduser()
+            Path(_path_text(raw_path)).expanduser()
             for raw_path in (
                 cfg.get("program_dir", ""),
                 *other_lib_dirs,
                 cfg.get("ABB_lib_dir", ""),
             )
-            if str(raw_path).strip()
+            if _path_text(raw_path).strip()
         ]
     )
 
@@ -579,11 +579,21 @@ def _optional_library_roots_needed(cfg: Mapping[str, object]) -> bool:
     return any(not target_exists(target, program_only) for target in targets)
 
 
+def _path_text(value: object) -> str:
+    """The path text a configured value carries, including custom fspath objects."""
+    fspath_method = getattr(value, "__fspath__", None)
+    if callable(fspath_method):
+        text = fspath_method()
+        if isinstance(text, str):
+            return text
+    return str(value)
+
+
 def validate_loaded_config(cfg: Mapping[str, object]) -> ConfigValidationResult:
     errors: list[ConfigValidationError] = []
 
     for name in ("program_dir",):
-        raw = str(cfg.get(name, "")).strip()
+        raw = _path_text(cfg.get(name, "")).strip()
         if not raw:
             continue
         path = Path(raw)
@@ -605,7 +615,7 @@ def validate_loaded_config(cfg: Mapping[str, object]) -> ConfigValidationResult:
 
     # The ICF directory is required only when the ICF analyzer is selected.
     if "icf" in _selected_analyzer_keys(cfg):
-        raw_icf = str(cfg.get("icf_dir", "")).strip()
+        raw_icf = _path_text(cfg.get("icf_dir", "")).strip()
         if raw_icf:
             path = Path(raw_icf)
             if not path.exists():
@@ -624,7 +634,7 @@ def validate_loaded_config(cfg: Mapping[str, object]) -> ConfigValidationResult:
                 )
 
     if _optional_library_roots_needed(cfg):
-        raw_abb = str(cfg.get("ABB_lib_dir", "")).strip()
+        raw_abb = _path_text(cfg.get("ABB_lib_dir", "")).strip()
         if raw_abb:
             path = Path(raw_abb)
             if not path.exists():
@@ -643,7 +653,7 @@ def validate_loaded_config(cfg: Mapping[str, object]) -> ConfigValidationResult:
                 )
 
         for index, raw_path in enumerate(_object_list(cfg.get("other_lib_dirs", []))):
-            path = Path(str(raw_path))
+            path = Path(_path_text(raw_path))
             if path.exists():
                 continue
             errors.append(

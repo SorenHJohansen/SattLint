@@ -225,7 +225,7 @@ def test_startup_main_reports_unreadable_config_without_traceback() -> None:
     assert messages == ["Failed to load configuration from config.toml: config is malformed"]
 
 
-def test_startup_main_reports_unavailable_ui_mode_without_traceback() -> None:
+def test_startup_main_reports_an_invalid_ui_mode_without_traceback() -> None:
     messages: list[str] = []
 
     exit_code = startup_application.main(
@@ -235,7 +235,7 @@ def test_startup_main_reports_unavailable_ui_mode_without_traceback() -> None:
         config_path=Path("config.toml"),
         apply_debug_fn=lambda _cfg: None,
         resolve_interactive_ui_mode_fn=lambda _cfg, _override: (_ for _ in ()).throw(
-            RuntimeError("Textual is unavailable")
+            ValueError("SattLint interactive mode is Textual-only")
         ),
         emit_output_fn=lambda message: messages.append(str(message)),
         pause_fn=lambda: None,
@@ -247,7 +247,7 @@ def test_startup_main_reports_unavailable_ui_mode_without_traceback() -> None:
     )
 
     assert exit_code == 1
-    assert messages == ["Interactive startup failed: Textual is unavailable"]
+    assert messages == ["Interactive startup failed: SattLint interactive mode is Textual-only"]
 
 
 def test_startup_menu_helpers_reach_owner_functions(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -300,8 +300,8 @@ Prefer the strictest sound typing the codebase supports.
   annotation outside the ctypes boundaries in `core/terminal.py`,
   `core/memory.py`, and `application/cancellation.py`, and test fixtures.
   Nested `Any`, variable annotations, and type aliases are caught by the budget
-  instead. The Textual shell is under strict analysis; only its
-  optional-dependency fallback block keeps documented `Any`.
+  instead. The Textual shell is under strict analysis, and Textual and Rich
+  are required dependencies rather than optional imports.
 - JSON and TOML payloads decode once into `JsonValue`, `JsonObject`, or a
   TypedDict, then narrow with `isinstance` or a `TypeIs` guard instead of a
   cast. A value a project document cannot represent, such as a TOML date, is

@@ -112,11 +112,10 @@ def load_version_snapshot(
     for path in graph.source_files:
         library = graph.source_file_libraries.get(path)
         source_files[source_key(path.name, library)] = path
-        if path.exists():
-            try:
-                total_size += path.stat().st_size
-            except OSError:
-                continue
+        try:
+            total_size += path.stat().st_size
+        except OSError:
+            continue
 
     return VersionSnapshot(
         label=normalized_mode.value,

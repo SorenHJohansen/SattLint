@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, TypeIs, overload
 
-from textual._context import NoActiveAppError as _NoActiveAppError
 from textual.app import App as _App
 from textual.app import ComposeResult as _ComposeResult
 from textual.binding import BindingType
@@ -39,13 +38,15 @@ from ._app_textual_shared import (
 
 _TEXTUAL_SUPPORTED_RANGE = "textual>=8.2.7,<9"
 try:
+    from textual._context import NoActiveAppError as _NoActiveAppError
     from textual.widgets._directory_tree import DirEntry as _DirEntry
     from textual.widgets._tree import TreeNode as _TreeNode
 except ImportError as exc:  # pragma: no cover - only reached on an unsupported Textual install
     raise ImportError(
         f"SattLint's terminal UI supports {_TEXTUAL_SUPPORTED_RANGE}. The installed Textual package does not "
-        "expose textual.widgets._directory_tree.DirEntry or textual.widgets._tree.TreeNode, which the file browser "
-        f"builds on. Install a supported version with: pip install '{_TEXTUAL_SUPPORTED_RANGE}'"
+        "expose textual._context.NoActiveAppError, textual.widgets._directory_tree.DirEntry, or "
+        "textual.widgets._tree.TreeNode, which the shell builds on. Install a supported version with: "
+        f"pip install '{_TEXTUAL_SUPPORTED_RANGE}'"
     ) from exc
 
 _LOGGER = logging.getLogger(__name__)

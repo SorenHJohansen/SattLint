@@ -8,6 +8,7 @@ would print a plausible path or skip the key entirely.
 from __future__ import annotations
 
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
@@ -51,3 +52,20 @@ def test_a_non_string_other_lib_dirs_entry_fails_with_a_clear_message(
     out = capsys.readouterr().out
     assert ok is False
     assert "other_lib_dirs[0] must be a path string, not int" in out
+
+
+class _FspathValue:
+    def __init__(self, value: object) -> None:
+        self._value = value
+
+    def __fspath__(self) -> str:
+        return str(self._value)
+
+
+def test_a_pathlike_directory_is_accepted(tmp_path: Path) -> None:
+    cfg = deepcopy(DEFAULT_CONFIG)
+    cfg["program_dir"] = _FspathValue(tmp_path)
+
+    ok = config_module.self_check(cfg)
+
+    assert ok is True

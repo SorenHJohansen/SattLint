@@ -29,6 +29,10 @@ from sattlint.application.cancellation import (
     terminate_process_tree,
 )
 
+# Windows has no SIGKILL; the POSIX tests that use it are skipped there. The
+# fallback keeps the module importable and the parametrization collectable.
+_SIGKILL: signal.Signals = cast("signal.Signals", getattr(signal, "SIGKILL", signal.SIGTERM))
+
 
 class _FakeKernelCall:
     """A ctypes-style entry point that records calls and its configured types."""
@@ -439,6 +443,8 @@ def test_parent_death_hook_arms_the_child_with_this_process_id(monkeypatch: pyte
 
 
 def test_parent_death_signal_is_installed_with_the_kill_signal(monkeypatch: pytest.MonkeyPatch) -> None:
+    if os.name == "nt":
+        pytest.skip("the parent-death signal is POSIX-only")
     prctl = _FakeKernelCall(lambda *_args: 0)
     monkeypatch.setattr(cancellation_module, "_prctl_fn", lambda: prctl)
     monkeypatch.setattr(os, "getppid", lambda: 4321)
@@ -447,7 +453,7 @@ def test_parent_death_signal_is_installed_with_the_kill_signal(monkeypatch: pyte
 
     cancellation_module._install_parent_death_signal(4321)
 
-    assert prctl.calls == [(cancellation_module._PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)]
+    assert prctl.calls == [(cancellation_module._PR_SET_PDEATHSIG, _SIGKILL, 0, 0, 0)]
     assert exits == []
 
 
@@ -468,6 +474,8 @@ def test_parent_death_signal_skips_the_kernel_call_when_unavailable(
     monkeypatch: pytest.MonkeyPatch,
     case: str,
 ) -> None:
+    if os.name == "nt":
+        pytest.skip("the parent-death signal is POSIX-only")
     prctl = _FakeKernelCall(_fail)
     monkeypatch.setattr(cancellation_module, "_prctl_fn", lambda: None if case == "no-prctl" else prctl)
     if case == "no-kill-signal":
@@ -624,16 +632,20 @@ def test_windows_tree_termination_delegates_with_the_force_flag(
 
 
 def test_posix_force_termination_kills_the_process_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    if os.name == "nt":
+        pytest.skip("the process-group branch is POSIX-only")
     monkeypatch.setattr(os, "name", "posix")
     signals: list[tuple[int, int]] = []
     monkeypatch.setattr(os, "killpg", lambda pid, sig: signals.append((pid, sig)))
 
     terminate_process_tree(_as_process(_FakeProcess(12)), force=True)
 
-    assert signals == [(12, signal.SIGKILL)]
+    assert signals == [(12, _SIGKILL)]
 
 
 def test_posix_graceful_termination_interrupts_the_process_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    if os.name == "nt":
+        pytest.skip("the process-group branch is POSIX-only")
     monkeypatch.setattr(os, "name", "posix")
     signals: list[tuple[int, int]] = []
     monkeypatch.setattr(os, "killpg", lambda pid, sig: signals.append((pid, sig)))
@@ -643,7 +655,7 @@ def test_posix_graceful_termination_interrupts_the_process_group(monkeypatch: py
     assert signals == [(13, signal.SIGINT)]
 
 
-@pytest.mark.parametrize(("force", "expected"), [(True, signal.SIGKILL), (False, signal.SIGINT)])
+@pytest.mark.parametrize(("force", "expected"), [(True, _SIGKILL), (False, signal.SIGINT)])
 def test_posix_termination_falls_back_to_the_child_when_the_group_is_gone(
     monkeypatch: pytest.MonkeyPatch,
     force: bool,

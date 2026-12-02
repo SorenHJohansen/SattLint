@@ -270,8 +270,8 @@ into a partial analysis result.
 ## Typing and boundaries
 
 - Production code, including the Textual shell, is Pyright strict-clean.
-- The shell keeps `Any` only in its optional-dependency fallback block; the
-  shell itself is exercised by the full test suite.
+- Textual and Rich are required dependencies. The shell imports them directly
+  and is exercised by the full test suite.
 - Typed records and dataclasses are preferred over ad-hoc dictionaries and
   tuples.
 - Dispatch uses typed callables rather than reflection.

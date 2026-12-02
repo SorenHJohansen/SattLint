@@ -931,3 +931,20 @@ def test_several_matching_origin_files_fall_through_to_the_target_name() -> None
     )
 
     assert paths == {Path("programs/TargetA.s")}
+
+
+def test_a_loaded_picture_reports_its_graph_unit_name(tmp_path: Path) -> None:
+    """A parsed picture's header says BasePicture; the graph knows the unit name."""
+    cfg = _project_config(tmp_path, ["TargetA"])
+    _write_project(tmp_path, ["TargetA"])
+
+    project_bp, graph = _load_project(cfg)
+
+    assert graph.program_name_for(project_bp) == "TargetA"
+    paths = loading_module.source_paths_for_current_target(
+        project_bp,
+        graph,
+        unit_equal_fn=lambda left, right: unit_key(left) == unit_key(right),
+        unit_key_fn=unit_key,
+    )
+    assert paths == set(graph.source_files)

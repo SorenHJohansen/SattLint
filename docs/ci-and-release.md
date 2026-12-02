@@ -27,8 +27,9 @@ desktop platforms are Linux and Windows.
 8. Run the release state check; for a tag, verify the tag matches the package
    version.
 9. Run the pre-commit hygiene hooks, skipping the hooks already run directly.
-10. Run the full pytest suite with line-and-branch coverage and a floor that
-    ratchets upward as coverage work lands.
+10. Run the full pytest suite with line-and-branch coverage and a 100 percent
+    floor. The reviewed exclusion register in `COVERAGE_PLAN.md` names any
+    branch the gate does not measure.
 11. Build a wheel, install it into a clean virtual environment, and smoke the
     package version, the UI import, and the CLI entry point. The packaging
     matrix below proves the wheel and the sdist on both supported interpreters;

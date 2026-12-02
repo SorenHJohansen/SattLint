@@ -368,7 +368,7 @@ def main(
         if resolve_interactive_ui_mode_fn is not None:
             try:
                 resolve_interactive_ui_mode_fn(cfg, None)
-            except (RuntimeError, ValueError) as exc:
+            except ValueError as exc:
                 emit_output_fn(f"Interactive startup failed: {exc}")
                 return 1
         if default_used:

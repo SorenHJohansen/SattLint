@@ -371,7 +371,7 @@ def test_unreadable_target_is_reported_as_a_read_error(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    if not hasattr(os, "geteuid"):
+    if os.name == "nt":
         pytest.skip("the platform does not expose file modes this way")
     if os.geteuid() == 0:
         pytest.skip("root can read a file with mode 000")

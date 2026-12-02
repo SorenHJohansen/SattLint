@@ -119,6 +119,16 @@ def test_an_unlistable_directory_is_not_searched(tmp_path: Path, monkeypatch: py
     assert config_module.target_exists("Demo", {"program_dir": str(program_dir)}) is False
 
 
+def test_a_non_text_fspath_value_falls_back_to_its_text() -> None:
+    class BytesPath:
+        def __fspath__(self) -> bytes:
+            return b"programs"
+
+    value = BytesPath()
+
+    assert validation_module._path_text(value) == str(value)
+
+
 def test_an_existing_but_unreadable_program_dir_is_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     program_dir = tmp_path / "programs"
     program_dir.mkdir()

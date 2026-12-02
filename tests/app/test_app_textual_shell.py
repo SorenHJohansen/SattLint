@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 from textual.css.query import NoMatches
+from textual.css.stylesheet import Stylesheet
 from textual.widgets import Button
 
 from sattlint import ui as app_textual
@@ -699,5 +700,4 @@ def test_a_missing_shell_stylesheet_falls_back_to_the_default(tmp_path: Path, ca
     assert "missing.tcss" in caplog.text
     # The fallback has to be parseable, not merely non-empty, so the app can
     # still start on Textual's CSS pipeline.
-    stylesheet_module = pytest.importorskip("textual.css.stylesheet")
-    stylesheet_module.Stylesheet().add_source(fallback)
+    Stylesheet().add_source(fallback)

@@ -527,7 +527,7 @@
   "src/sattlint/application/findings.py": {
     "any": 0,
     "cast": 0,
-    "object": 8,
+    "object": 10,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -674,7 +674,7 @@
   "src/sattlint/config/_self_check.py": {
     "any": 0,
     "cast": 0,
-    "object": 4,
+    "object": 5,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -723,7 +723,7 @@
   "src/sattlint/config/validation.py": {
     "any": 0,
     "cast": 0,
-    "object": 17,
+    "object": 18,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1779,7 +1779,7 @@
   },
   "tests/app/test_cancellation_coverage.py": {
     "any": 1,
-    "cast": 1,
+    "cast": 2,
     "object": 41,
     "pyright": 1,
     "type_ignore": 0
@@ -2029,6 +2029,13 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "tests/config/test_self_check.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 1,
+    "pyright": 0,
+    "type_ignore": 0
+  },
   "tests/config/test_validation.py": {
     "any": 0,
     "cast": 0,
@@ -2235,7 +2242,7 @@
   "tests/helpers/stubs.py": {
     "any": 0,
     "cast": 0,
-    "object": 8,
+    "object": 9,
     "pyright": 0,
     "type_ignore": 0
   },

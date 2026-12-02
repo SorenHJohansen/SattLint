@@ -118,6 +118,21 @@ class AnalysisGraphStub:
                 return picture
         return None
 
+    def program_name_for(self, bp: object) -> str:
+        """The indexed name that owns ``bp``, mirroring the real graph's fallback."""
+        for name, picture in self.ast_by_name.items():
+            if picture is bp:
+                return name
+        program_name = getattr(bp, "program_name", None)
+        if isinstance(program_name, str) and program_name:
+            return program_name
+        header = getattr(bp, "header", None)
+        header_name = getattr(header, "name", None)
+        if isinstance(header_name, str) and header_name:
+            return header_name
+        name = getattr(bp, "name", None)
+        return name if isinstance(name, str) else ""
+
     def record_root_origin(
         self,
         name: str,

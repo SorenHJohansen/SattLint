@@ -19,8 +19,9 @@ from tests.helpers import AnalysisGraphStub
 def _picture(name: str) -> BasePicture:
     """A real, empty base picture for the source-path seams.
 
-    ``name`` stays empty so the header name is the unit identity, as it is for
-    a picture parsed from a project file.
+    ``name`` stays empty so the header name is the unit identity. A picture
+    parsed from a project instead keeps ``BasePicture`` in the header and
+    carries the unit name in ``program_name`` or the graph index.
     """
     return BasePicture(header=ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0)), name="")
 

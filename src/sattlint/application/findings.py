@@ -18,7 +18,7 @@ from typing import Protocol, TypeIs, runtime_checkable
 
 from ..analyzers.framework.finding_kinds import FINDING_KINDS
 from ..analyzers.framework.issue import ReportIssue
-from ..cache.decoding import as_json_array, as_json_object
+from ..cache.decoding import as_json_object, as_object_mapping, as_sequence
 from ..models._variable_issues import (
     DECLARATION_ROLE_LOCAL_VARIABLE,
     DECLARATION_ROLE_MODULE_PARAMETER,
@@ -299,12 +299,12 @@ def _issue_metadata_value(item: ReportIssue, attr_name: str) -> str | None:
     return text or None
 
 
-def _sanitize_data_value(value: JsonValue) -> FindingDataValue:
+def _sanitize_data_value(value: object) -> FindingDataValue:
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
-    if as_json_object(value):
+    if as_object_mapping(value):
         return {str(key): _sanitize_data_value(item) for key, item in value.items()}
-    if as_json_array(value):
+    if as_sequence(value):
         return [_sanitize_data_value(item) for item in value]
     return str(value)
 
@@ -478,11 +478,11 @@ class _IssuesReport(Protocol):
     def issues(self) -> Sequence[ReportIssue]: ...
 
 
-def _module_path_value(value: JsonValue) -> tuple[str, ...]:
+def _module_path_value(value: object) -> tuple[str, ...]:
     """A stored module path; a bare string is corruption, recovered as one segment."""
     if isinstance(value, str):
         return (value,)
-    if as_json_array(value):
+    if as_sequence(value):
         return tuple(str(segment) for segment in value)
     return ()
 

@@ -30,6 +30,8 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   its summary sidecar, so a damaged record with a valid sidecar is reported as
   skipped instead of listed as healthy. The default listing remains the fast
   sidecar path.
+- `sattlint runs show` reports the report class each analyzer produced as
+  `report_kind`, matching the stored run record.
 
 ### Changed
 
@@ -79,6 +81,11 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   resolution change or a changed source rebuilds instead of reusing stale data.
 - An empty or relative XDG base directory is treated as unset and falls back to
   the home default, so cache and configuration paths stay absolute.
+- The configuration self-check accepts any `PathLike` root value and reports a
+  malformed value instead of stringifying it into a plausible path.
+- Finding source attribution uses the graph's loaded unit name, so a parsed
+  picture whose header keeps the `BasePicture` keyword is attributed to its
+  target rather than to the keyword.
 
 ### Removed
 
@@ -96,6 +103,8 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   target names. The `f`, `s`, `m`, and `r` keybindings, the filter prompts, the
   Clear filter control, and the filter help text are gone. CLI filtering is
   unchanged.
+- Textual and Rich are required dependencies. The optional-dependency probe,
+  the `has_textual` export, and the fallback import block are removed.
 
 ### Fixed
 
@@ -112,6 +121,8 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 - Guarded equation writes that provably cannot run in the same scan are no
   longer reported as a lost write, so complementary guards such as
   `Mode == 1` and `Mode == 2` produce no multi-site finding.
+- SFC duplicate transition guard detection compares reordered equivalent
+  comparisons, such as `Mode < 2` and `2 > Mode`, as the same guard.
 - Dependency parameter writes are recorded at their real site, including a
   conditional or sequence site, instead of one continuous site.
 - Dataflow finds a whole-record write in one module and a field write in a

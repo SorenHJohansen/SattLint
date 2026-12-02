@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -1802,3 +1803,12 @@ def test_textual_ast_refresh_ignores_other_button_ids() -> None:
     modal.on_button_pressed(_pressed("ast-refresh-other"))
 
     assert dismissed == []
+
+
+def test_the_supported_textual_range_matches_the_declared_dependency() -> None:
+    """The import guard's message must not drift from the declared pin."""
+    with (Path(__file__).resolve().parents[2] / "pyproject.toml").open("rb") as handle:
+        dependencies = tomllib.load(handle)["project"]["dependencies"]
+
+    declared = next(dependency for dependency in dependencies if dependency.startswith("textual"))
+    assert declared == app_textual_widgets_module._TEXTUAL_SUPPORTED_RANGE
