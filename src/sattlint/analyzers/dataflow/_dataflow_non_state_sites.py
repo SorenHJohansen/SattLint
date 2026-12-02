@@ -167,23 +167,7 @@ def _group_site_accesses(accesses: list[_SiteAccess]) -> list[_SiteGroup]:
             if access.site:
                 group.sites[site_key].add(access.site)
 
-    comparable: dict[tuple[tuple[str, ...], tuple[str, ...]], _SiteGroup] = {}
-    for group in groups.values():
-        key = (group.representative, group.decl_module_path)
-        existing = comparable.get(key)
-        if existing is None:
-            comparable[key] = group
-            continue
-        for site_key, kinds in group.actions.items():
-            existing.actions[site_key] |= kinds
-        for site_key, sites in group.sites.items():
-            existing.sites[site_key] |= sites
-        for site_key, guard_sets in group.write_guards.items():
-            existing.write_guards[site_key] |= guard_sets
-        for site_key, symbols in group.write_symbols.items():
-            existing.write_symbols[site_key] |= symbols
-
-    return sorted(comparable.values(), key=lambda group: str(group.representative))
+    return sorted(groups.values(), key=lambda group: str(group.representative))
 
 
 def _write_symbols_overlap(left: set[tuple[str, ...]], right: set[tuple[str, ...]]) -> bool:
@@ -796,7 +780,7 @@ def _record_ref(
     full_name = _ref_full_name(ref)
     if full_name is not None:
         variable, field_path, decl_path, _display = context.resolve_variable(full_name)
-        if variable is not None:
+        if variable is not None:  # pragma: no branch - the earlier resolve already succeeded
             decl_module_path = tuple(decl_path)
             parts = [*decl_path, variable.name, *(segment for segment in field_path.split(".") if segment)]
             display_path = ".".join(parts)

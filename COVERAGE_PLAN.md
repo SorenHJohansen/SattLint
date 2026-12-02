@@ -185,6 +185,12 @@ dead-code audit.
 
 Exit: variables/dataflow ≥99%; cross-unit and case-folding cases included.
 
+**Outcome:** 94.96% before cleanup, 95.05% after. `variables/` and `dataflow/`
+are both at 100% after deleting redundant alias-settle guards, a duplicate site
+merge, and three invariant checks, plus registering 24 defensive branch points
+with the validating seam named. The analyzer cache marker was bumped and all
+15 fingerprints re-pinned, as the cache-version guard requires.
+
 ### Wave 5 — Analyzers: sfc, strings, reset, shared, root rules (656 points, 5 agents)
 
 | Agent | Files | Miss |
@@ -309,6 +315,12 @@ Every entry needs file, line/block, reason, and wave.
 | `reporting/variables_report.py` | 417-418 | The unknown-parameter-target kind is retired data: preserved for stored runs, deliberately omitted from the summary. The existing contract test asserts no section is shown. | 1 |
 | `core/_semantic_snapshot.py` | 226->227 | This lookup seam always receives a source path; the guard exists to narrow the Optional return. | 3 |
 | `core/_semantic_index_reference_support.py` | 166->167 | Definition keys come from the same occurrence's padded segment list, so a miss cannot occur. | 3 |
+| `analyzers/dataflow/_dataflow_non_state_sites.py` | 799->803 | The full name only exists for a reference the same scope already resolved. | 4 |
+| `analyzers/dataflow/_dataflow_conditions.py` | 164-166, 198-199, 225-226, 314-315 | Defensive fallbacks for a compare operator, UNKNOWN literal, raw float, and a ternary-parts disagreement that no producer creates. | 4 |
+| `analyzers/dataflow/_dataflow_condition_facts.py` | 34->24, 66->56 | Produced compare facts use only `==` and `<>`. | 4 |
+| `analyzers/dataflow/_dataflow_issue_reporting.py` | 144-145 | Every grouped entry is created with one of its three lists populated. | 4 |
+| `analyzers/dataflow/_dataflow_state.py` | 247->241 | Pending writes are filtered before the pop; nothing mutates the map in between. | 4 |
+| `analyzers/dataflow/_dataflow_traversal.py` | 468->463 | The repeat lookup uses the scope that just resolved the variable. | 4 |
 
 Pending candidates (not yet approved):
 
@@ -329,7 +341,7 @@ Pending candidates (not yet approved):
 | 1 | 91.30 | 93.48 | 85.08 | 3,801 | 5 | `9bc31a79` |
 | 2 | 92.40 | 94.39 | 86.73 | 3,322 | 0 | `db778226` |
 | 3 | 93.40 | 95.16 | 88.38 | 2,883 | 2 | `ee5a5858` |
-| 4 | | | | | | |
+| 4 | 95.05 | 96.32 | 91.44 | 2,158 | 24 | pending |
 | 5 | | | | | | |
 | 6 | | | | | | |
 | 7 | | | | | | |

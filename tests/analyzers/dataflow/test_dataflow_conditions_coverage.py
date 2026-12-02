@@ -1,0 +1,398 @@
+"""Behavior coverage for the dataflow condition reader.
+
+The condition reader turns guards into boolean facts, evaluates literal
+expressions, and folds comparisons. These tests pin the observable outcome of
+each guard shape: an always-true or always-false verdict, or no verdict when
+the shape carries no proof.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from typing import cast
+
+import pytest
+from sattline_parser.ast import MappingSource
+from sattline_parser.models.ast_model import (
+    BasePicture,
+    CodeItem,
+    FrameModule,
+    IntLiteral,
+    ModuleCode,
+    ModuleHeader,
+    ParameterMapping,
+    ScalarDatatype,
+    SingleModule,
+    Variable,
+)
+from sattline_parser.models.expressions import (
+    Assignment,
+    BinOp,
+    BoolOp,
+    Compare,
+    FuncCall,
+    NotOp,
+    SLExpression,
+    TernaryOp,
+    UnaryOp,
+    VarRef,
+)
+
+from sattlint.analyzers.dataflow import DataflowAnalyzer
+from sattlint.analyzers.dataflow._dataflow_common import invert_compare_operator
+from sattlint.analyzers.dataflow._dataflow_condition_expr import (
+    bool_op_operands,
+    bool_op_operator,
+    compare_left,
+    not_op_operand,
+    ternary_parts,
+    unary_op_operand,
+    unary_op_operator,
+)
+from sattlint.resolution.scope import ScopeContext
+
+
+def _hdr(name: str) -> ModuleHeader:
+    return ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0))
+
+
+def _ref(name: str) -> VarRef:
+    return VarRef(name=name)
+
+
+def _compare(left: SLExpression, operator: str, right: SLExpression) -> Compare:
+    return Compare(left=left, op=operator, right=right)
+
+
+def _and(*operands: SLExpression) -> BoolOp:
+    return BoolOp(op="AND", operands=operands)
+
+
+def _or(*operands: SLExpression) -> BoolOp:
+    return BoolOp(op="OR", operands=operands)
+
+
+def _call() -> FuncCall:
+    return FuncCall(name="UnknownCheck", args=())
+
+
+def _prepare() -> tuple[DataflowAnalyzer, ScopeContext, list[Variable]]:
+    variables = [
+        Variable(name="A", datatype=ScalarDatatype.INTEGER),
+        Variable(name="B", datatype=ScalarDatatype.INTEGER),
+        Variable(name="C", datatype=ScalarDatatype.INTEGER),
+        Variable(name="Flag", datatype=ScalarDatatype.BOOLEAN),
+        Variable(name="Mode", datatype=ScalarDatatype.INTEGER),
+        Variable(name="Text", datatype=ScalarDatatype.STRING),
+    ]
+    analyzer = DataflowAnalyzer(
+        BasePicture(
+            header=_hdr("Root"),
+            localvariables=variables,
+            modulecode=ModuleCode(equationblocks=[], sequences=[]),
+        )
+    )
+    context = analyzer.build_scope_context(
+        variables,
+        param_mappings={},
+        module_path=["Root"],
+        current_library=None,
+        parent_context=None,
+    )
+    return analyzer, context, variables
+
+
+def _evaluate(condition: SLExpression, *, setup: Sequence[CodeItem] = ()) -> bool | None:
+    analyzer, context, variables = _prepare()
+    state = analyzer.seed_state({}, ["Root"], variables)
+    if setup:
+        state = analyzer.analyze_block(list(setup), context, ["Root"], state)
+    return analyzer.evaluate_condition(condition, context, ["Root"], state)
+
+
+# ---------------------------------------------------------------------------
+# Expression-shape helpers
+# ---------------------------------------------------------------------------
+
+_OR = BoolOp(op="OR", operands=(True, False))
+_NOT = NotOp(operand=True)
+_COMPARE = _compare(_ref("A"), "==", 1)
+_CHAIN = Compare(left=_COMPARE, op="<", right=_ref("B"))
+_UNARY = UnaryOp(op="-", operand=IntLiteral(3))
+_TERNARY = TernaryOp(branches=((True, IntLiteral(1)),), else_expr=None)
+
+
+@pytest.mark.parametrize(
+    ("helper", "node", "expected"),
+    [
+        (bool_op_operator, VarRef(name="A"), None),
+        (bool_op_operator, _OR, "OR"),
+        (bool_op_operands, VarRef(name="A"), []),
+        (bool_op_operands, _OR, [True, False]),
+        (not_op_operand, VarRef(name="A"), None),
+        (not_op_operand, _NOT, True),
+        (compare_left, VarRef(name="A"), None),
+        (compare_left, _CHAIN, _ref("A")),
+        (unary_op_operator, VarRef(name="A"), None),
+        (unary_op_operator, _UNARY, "-"),
+        (unary_op_operand, VarRef(name="A"), None),
+        (unary_op_operand, _UNARY, IntLiteral(3)),
+        (ternary_parts, VarRef(name="A"), None),
+        (ternary_parts, _TERNARY, ([(True, IntLiteral(1))], None)),
+    ],
+)
+def test_expression_shape_helpers_extract_matching_nodes_only(
+    helper: Callable[[object], object],
+    node: object,
+    expected: object,
+) -> None:
+    assert helper(node) == expected
+
+
+@pytest.mark.parametrize(
+    ("operator", "expected"),
+    [
+        ("<", ">"),
+        (">", "<"),
+        ("<=", ">="),
+        (">=", "<="),
+        ("==", "=="),
+        ("<>", "<>"),
+    ],
+)
+def test_a_comparison_operator_inverts_only_when_it_has_a_mirror(operator: str, expected: str) -> None:
+    assert invert_compare_operator(operator) == expected
+
+
+# ---------------------------------------------------------------------------
+# Guard facts
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        _and(_compare(_ref("Mode"), "==", 1), _compare(_ref("Mode"), "==", 2)),
+        _and(_compare(_ref("Mode"), "==", 1), _compare(_ref("Mode"), "<>", 1)),
+        _and(_compare(_ref("Flag"), "==", True), _compare(_ref("Flag"), "<>", True)),
+        _and(_compare(IntLiteral(1), "==", _ref("Mode")), _compare(_ref("Mode"), "==", 2)),
+    ],
+)
+def test_a_guard_that_claims_two_values_for_one_symbol_is_always_false(condition: SLExpression) -> None:
+    assert _evaluate(condition) is False
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        _or(_compare(_ref("Mode"), "==", 1), NotOp(operand=_compare(_ref("Mode"), "==", 1))),
+        _or(_compare(_ref("Mode"), "<>", 1), NotOp(operand=_compare(_ref("Mode"), "<>", 1))),
+        _or(_ref("Flag"), NotOp(operand=_ref("Flag"))),
+    ],
+)
+def test_a_guard_that_claims_a_value_and_its_opposite_is_always_true(condition: SLExpression) -> None:
+    assert _evaluate(condition) is True
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        _and(_compare(_ref("Mode"), "<", 1), _compare(_ref("Mode"), "<", 2)),
+        _or(_compare(_ref("Mode"), "<", 1), _compare(_ref("Mode"), ">", 2)),
+        _and(_ref("Ghost"), _compare(_ref("Mode"), "==", 1)),
+        _and(_call(), _compare(_ref("Mode"), "==", 1)),
+        _and(IntLiteral(1), _compare(_ref("Mode"), "==", 1)),
+        _and(
+            Compare(left=_ref("A"), op="<", right=Compare(left=_ref("B"), op="<", right=_ref("C"))),
+            IntLiteral(0),
+        ),
+        _and(Compare(left=_compare(_ref("A"), "<", _ref("B")), op="<", right=_ref("C")), IntLiteral(0)),
+        _and(NotOp(operand=_call()), NotOp(operand=_ref("Ghost"))),
+        _and(_compare(_ref("A"), "<", _ref("B")), _compare(_ref("A"), ">", _ref("B"))),
+        _and(NotOp(operand=_compare(_ref("Mode"), "<", 5)), NotOp(operand=_compare(_ref("Mode"), "<", 6))),
+        _or(_call(), _call()),
+    ],
+)
+def test_a_guard_outside_the_comparison_model_carries_no_verdict(condition: SLExpression) -> None:
+    assert _evaluate(condition) is None
+
+
+# ---------------------------------------------------------------------------
+# Comparisons
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("operator", "expected"),
+    [
+        ("==", True),
+        ("<=", True),
+        (">=", True),
+        ("<>", False),
+        ("<", False),
+        (">", False),
+        # The grammar admits no other operator; a hand-built node collapses to
+        # no verdict rather than guessing.
+        ("~=", None),
+    ],
+)
+def test_comparing_one_symbol_with_itself_collapses_to_the_operator(operator: str, expected: bool | None) -> None:
+    assert _evaluate(_compare(_ref("Mode"), operator, _ref("Mode"))) is expected
+
+
+def test_text_constants_compare_as_text() -> None:
+    condition = _compare(_ref("Text"), "==", "Auto")
+
+    assert _evaluate(condition, setup=[Assignment(target=_ref("Text"), value="Auto")]) is True
+    assert _evaluate(condition, setup=[Assignment(target=_ref("Text"), value="Manual")]) is False
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        _compare(IntLiteral(5), "<", _call()),
+        _compare(IntLiteral(1), "~=", IntLiteral(2)),
+        # Only left-nested chains are comparisons; a right-nested node is not
+        # one, so its value stays unknown.
+        Compare(left=_ref("A"), op="<", right=Compare(left=_ref("B"), op="<", right=_ref("C"))),
+    ],
+)
+def test_a_comparison_without_comparable_values_carries_no_verdict(condition: SLExpression) -> None:
+    assert _evaluate(condition) is None
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        BinOp(left=IntLiteral(1), op="/", right=IntLiteral(0)),
+        BinOp(left=_ref("Text"), op="+", right=IntLiteral(1)),
+    ],
+)
+def test_arithmetic_without_a_numeric_result_carries_no_verdict(condition: SLExpression) -> None:
+    assert _evaluate(condition) is None
+
+
+def test_unary_minus_needs_a_numeric_operand() -> None:
+    numeric = _compare(IntLiteral(0), ">", UnaryOp(op="-", operand=IntLiteral(3)))
+    text = UnaryOp(op="-", operand=_ref("Text"))
+
+    assert _evaluate(numeric) is True
+    assert _evaluate(text, setup=[Assignment(target=_ref("Text"), value="Word")]) is None
+
+
+# ---------------------------------------------------------------------------
+# Ternary values
+# ---------------------------------------------------------------------------
+
+
+def test_a_ternary_without_an_else_branch_uses_the_taken_branch_value() -> None:
+    ternary = TernaryOp(branches=((_compare(_ref("Mode"), "==", 1), IntLiteral(9)),), else_expr=None)
+
+    assert _evaluate(_compare(ternary, "==", IntLiteral(9))) is True
+
+
+def test_a_ternary_assumes_the_literal_side_of_its_guard() -> None:
+    """``5 == Mode`` proves ``Mode`` is 5 on the taken branch."""
+    ternary = TernaryOp(
+        branches=((_compare(IntLiteral(5), "==", _ref("Mode")), _ref("Mode")),),
+        else_expr=None,
+    )
+
+    assert _evaluate(_compare(ternary, "==", IntLiteral(5))) is True
+
+
+def test_a_ternary_over_an_unknown_guard_and_unknown_branches_has_no_value() -> None:
+    unknown_guard = Compare(
+        left=_ref("A"),
+        op="<",
+        right=Compare(left=_ref("B"), op="<", right=_ref("C")),
+    )
+    ternary = TernaryOp(branches=((unknown_guard, _ref("Mode")),), else_expr=None)
+
+    assert _evaluate(_compare(ternary, "==", IntLiteral(0))) is None
+
+
+# ---------------------------------------------------------------------------
+# Scope support
+# ---------------------------------------------------------------------------
+
+
+def _mapping(target: VarRef, source: VarRef | None) -> ParameterMapping:
+    return ParameterMapping(
+        target=target,
+        source_type=MappingSource.VARIABLE,
+        is_duration=False,
+        is_source_global=False,
+        source=source,
+        source_literal=None,
+    )
+
+
+def _root_scope() -> tuple[DataflowAnalyzer, ScopeContext, Variable]:
+    shared = Variable(name="Shared", datatype=ScalarDatatype.INTEGER)
+    analyzer = DataflowAnalyzer(
+        BasePicture(
+            header=_hdr("Root"),
+            localvariables=[shared],
+            modulecode=ModuleCode(equationblocks=[], sequences=[]),
+        )
+    )
+    parent = analyzer.build_scope_context(
+        [shared],
+        param_mappings={},
+        module_path=["Root"],
+        current_library=None,
+        parent_context=None,
+    )
+    return analyzer, parent, shared
+
+
+def test_a_child_mapping_projects_the_source_symbol_it_writes() -> None:
+    analyzer, parent, _shared = _root_scope()
+    writable_child = FrameModule(
+        header=_hdr("Writable"),
+        parametermappings=[_mapping(_ref("Target"), _ref("Shared"))],
+    )
+    # An empty source names nothing, and an unresolved source names a symbol
+    # outside the analyzed scope, so neither is a writable projection.
+    blank_child = FrameModule(
+        header=_hdr("Blank"),
+        parametermappings=[_mapping(_ref("Target"), _ref(""))],
+    )
+    unresolved_child = FrameModule(
+        header=_hdr("Unresolved"),
+        parametermappings=[_mapping(_ref("Target"), _ref("Missing"))],
+    )
+    module = SingleModule(
+        header=_hdr("Child"),
+        submodules=[writable_child, blank_child, unresolved_child],
+        modulecode=ModuleCode(equationblocks=[], sequences=[]),
+    )
+
+    context = analyzer.build_single_context(module, parent, ["Root", "Child"])
+
+    assert context.submodule_mapped_source_keys == {("ROOT", "SHARED")}
+
+
+def test_parameter_mappings_drop_unusable_targets_and_accept_a_text_source() -> None:
+    analyzer, parent, shared = _root_scope()
+    # A mapping source can also reach the scope builder as a plain string; the
+    # builder resolves it like a reference name.
+    legacy_source = cast(VarRef, "Shared")
+    module = SingleModule(
+        header=_hdr("Child"),
+        moduleparameters=[Variable(name="Target", datatype=ScalarDatatype.INTEGER)],
+        modulecode=ModuleCode(equationblocks=[], sequences=[]),
+        parametermappings=[
+            # No usable target name, so the mapping is dropped.
+            _mapping(_ref(""), _ref("Shared")),
+            _mapping(_ref("Legacy"), legacy_source),
+            # The source symbol is not in the parent scope.
+            _mapping(_ref("Missing"), _ref("Missing")),
+        ],
+    )
+
+    context = analyzer.build_single_context(module, parent, ["Root", "Child"])
+
+    assert set(context.param_mappings) == {"LEGACY"}
+    assert context.param_mappings["LEGACY"] == (shared, "", ["Root"], ["Root"])

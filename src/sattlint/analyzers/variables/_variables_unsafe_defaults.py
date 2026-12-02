@@ -151,11 +151,7 @@ def _identifier_tokens(name: str) -> tuple[str, ...]:
     parts = [fragment for fragment in re.split(r"[^A-Za-z0-9]+", name) if fragment]
     tokens: list[str] = []
     for fragment in parts:
-        matches = _IDENTIFIER_TOKEN_RE.findall(fragment)
-        if matches:
-            tokens.extend(casefold_key(match) for match in matches)
-        else:
-            tokens.append(casefold_key(fragment))
+        tokens.extend(casefold_key(match) for match in _IDENTIFIER_TOKEN_RE.findall(fragment))
     return tuple(tokens)
 
 

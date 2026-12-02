@@ -31,7 +31,7 @@ class _DataflowConditionFactsMixin(Protocol):
             operator, literal = cast(tuple[str, ScalarValue], fact[2])
             if operator == "==":
                 equals.setdefault(key, set()).add(literal)
-            elif operator == "<>":
+            elif operator == "<>":  # pragma: no branch - compare facts are only == or <>
                 not_equals.setdefault(key, set()).add(literal)
 
         if any(len(values) > 1 for values in bool_truths.values()):
@@ -63,7 +63,7 @@ class _DataflowConditionFactsMixin(Protocol):
             operator, literal = cast(tuple[str, ScalarValue], fact[2])
             if operator == "==":
                 equals.setdefault(key, set()).add(literal)
-            elif operator == "<>":
+            elif operator == "<>":  # pragma: no branch - compare facts are only == or <>
                 not_equals.setdefault(key, set()).add(literal)
 
         if any(len(values) > 1 for values in bool_truths.values()):

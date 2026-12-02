@@ -45,11 +45,10 @@ def ordered_alias_links(links: Sequence[AliasLink]) -> Iterator[AliasLink]:
     """
 
     indexed = list(enumerate(links))
-    by_parent: dict[int, list[tuple[int, AliasLink]]] = {}
-    for index, link in indexed:
-        by_parent.setdefault(id(link[0]), []).append((index, link))
+    by_parent: dict[int, list[AliasLink]] = {}
+    for _index, link in indexed:
+        by_parent.setdefault(id(link[0]), []).append(link)
 
-    applied: set[int] = set()
     settled: set[int] = set()
     visiting: set[int] = set()
 
@@ -59,13 +58,8 @@ def ordered_alias_links(links: Sequence[AliasLink]) -> Iterator[AliasLink]:
             return
         visiting.add(variable_id)
         try:
-            for index, link in by_parent.get(variable_id, ()):
-                if index in applied:
-                    continue
+            for link in by_parent.get(variable_id, ()):
                 yield from _settle(link[1])
-                if index in applied:
-                    continue
-                applied.add(index)
                 yield link
         finally:
             visiting.discard(variable_id)

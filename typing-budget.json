@@ -1147,6 +1147,20 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "tests/analyzers/dataflow/test_dataflow_conditions_coverage.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 4,
+    "pyright": 0,
+    "type_ignore": 0
+  },
+  "tests/analyzers/dataflow/test_dataflow_sites_coverage.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 1,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/analyzers/shared/test_guard_constraints.py": {
     "any": 0,
     "cast": 0,
@@ -1567,10 +1581,31 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/analyzers/variables/test_variable_traversal_coverage.py": {
+    "any": 10,
+    "cast": 11,
+    "object": 7,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/analyzers/variables/test_variables_access_and_contract_helpers.py": {
     "any": 45,
     "cast": 14,
     "object": 92,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/analyzers/variables/test_variables_access_coverage.py": {
+    "any": 10,
+    "cast": 0,
+    "object": 22,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/analyzers/variables/test_variables_contracts_coverage.py": {
+    "any": 1,
+    "cast": 1,
+    "object": 2,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1602,11 +1637,32 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/analyzers/variables/test_variables_flow_coverage.py": {
+    "any": 39,
+    "cast": 7,
+    "object": 32,
+    "pyright": 3,
+    "type_ignore": 0
+  },
   "tests/analyzers/variables/test_variables_helper_coverage.py": {
     "any": 31,
     "cast": 8,
     "object": 19,
     "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/analyzers/variables/test_variables_misc_coverage.py": {
+    "any": 17,
+    "cast": 4,
+    "object": 10,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/analyzers/variables/test_variables_picture_display_support_coverage.py": {
+    "any": 5,
+    "cast": 0,
+    "object": 24,
+    "pyright": 2,
     "type_ignore": 0
   },
   "tests/analyzers/variables/test_variables_submodule_helpers.py": {

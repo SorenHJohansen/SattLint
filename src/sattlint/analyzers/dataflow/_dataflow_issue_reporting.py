@@ -141,7 +141,7 @@ class DataflowIssueReportingMixin(Protocol):
 
         for group in grouped.values():
             sample = next(iter(group["old"] or group["explicit_new"] or group["implicit_current"]), None)
-            if sample is None:
+            if sample is None:  # pragma: no cover - grouping always fills one list
                 continue
             if not self._has_pending_write_for_symbol(state, sample):
                 continue

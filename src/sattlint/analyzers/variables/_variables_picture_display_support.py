@@ -303,8 +303,6 @@ def _mark_graphics_expr_fallback_reads(
     seen_candidates: set[str] = set()
     for match in _GRAPHICS_EXPR_FALLBACK_IDENTIFIER_RE.finditer(expr_text):
         candidate = match.group(1)
-        if not candidate:
-            continue
         if candidate.casefold() in _GRAPHICS_EXPR_FALLBACK_IGNORED:
             continue
         trailing = expr_text[match.end() :].lstrip()

@@ -53,64 +53,64 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-12-01-cross-unit-types",
-        "72eb8f41e2d4b76a4461ab3bbd54fb9d120596c268720c5e7fbed647050297f2",
+        "2026-12-02-coverage-cleanup",
+        "a60fe6b50ebbe31012d4c21cd3866bd6f306272a5f47665ec69b0ba6ed5197fd",
     ),
     "comment-code": (
-        "2026-12-01-cross-unit-types",
-        "32b989a48c02dc7905aafeacdff3abea807c84002456b033717a4190758c52c9",
+        "2026-12-02-coverage-cleanup",
+        "25b15bdc21eab6a482f0b0f333045280912cb1b874a725acd990c687bc7ed8e3",
     ),
     "cyclomatic-complexity": (
-        "2026-12-01-cross-unit-types",
-        "9dcb8ae81f7373754e9b309d8564a2668f1697c6b4a2360cb6fd8e45f966467e",
+        "2026-12-02-coverage-cleanup",
+        "2e984c5be3beae62678d788dbb2a85eb430103d4cc014825977a3ab6899051c4",
     ),
     "dataflow": (
-        "2026-12-01-cross-unit-types",
-        "00ac6a2dfeeaacd01a95f0c48595a339a6f21175206b655ea95bcaf1fc6acf22",
+        "2026-12-02-coverage-cleanup",
+        "fd5ba49f7a1f79aab0ddc5c4da7fe295730008327e22157a3596ad815c7d78b3",
     ),
     "datatype-fields": (
-        "2026-12-01-cross-unit-types",
-        "fc4b905c08dcbb3f43e3a441b9820f5c6826cea43d53c09280bad7a2cb464398",
+        "2026-12-02-coverage-cleanup",
+        "850bf78063b5b3b4b98dfde15f5a6a47cfb50a19bb93a3d8eabfcee96d5e3118",
     ),
     "icf": (
-        "2026-12-01-cross-unit-types",
-        "283331713deba278ffb7968aa198cb34dbe882fab2270da77853dd270c8c2316",
+        "2026-12-02-coverage-cleanup",
+        "58ef929b0d2385a8806641a941eee1be17c140e88d455ceedabcf4b35238193b",
     ),
     "library-contracts": (
-        "2026-12-01-cross-unit-types",
-        "a5a4dea3ab6bd2877b76a94e1badb274de6aa54ee9914ad568ae88580fe5d5b9",
+        "2026-12-02-coverage-cleanup",
+        "4a6ef32f2b7fc7af594160219e202dbab15cea2711f415c097adf50f3a12a26f",
     ),
     "module-layout": (
-        "2026-12-01-cross-unit-types",
-        "10bd9e92b1c55c4618c34ec9f2c5f758736ac1af76812cc42d3e29fa77e5fd62",
+        "2026-12-02-coverage-cleanup",
+        "65be46afe2d347e239830d6c52b3fdfc409c1cbd5267aa6700cc5088b7d401f8",
     ),
     "moduletype-usage": (
-        "2026-12-01-cross-unit-types",
-        "539f36148f4f301fc7b0cf98c5fe07cd1acb4e673a16fb8adf3fc274c6ffcbaa",
+        "2026-12-02-coverage-cleanup",
+        "98d1bf206265b915cced05c601d47c95b9a7ab7eb5dbb3da1d8151fe6d868fb3",
     ),
     "picture-display-paths": (
-        "2026-12-01-cross-unit-types",
-        "dca2f06832056a5292a07b09c1ec8c976204b94069c605764918b91589d1f91d",
+        "2026-12-02-coverage-cleanup",
+        "554d05b89a3768aca41f20f1edc0df64b107248c80951b3c8c98722be61b074a",
     ),
     "same-cycle": (
-        "2026-12-01-cross-unit-types",
-        "b1591ec5373770f5a0b4cf8dd93d65d31b13b950133c860a1b45795683c7b0f6",
+        "2026-12-02-coverage-cleanup",
+        "5fd5e12698cee51bc1ac7f261fb07946a2a0d534411a981855fcfe987ff25780",
     ),
     "sfc": (
-        "2026-12-01-cross-unit-types",
-        "504324216f37cd47312ea3171e056c4235da336a0821adfbeb01f832e5b15896",
+        "2026-12-02-coverage-cleanup",
+        "20c58a3bb25c8c63b181c5449117904b39db5d09cdaf0d269a296de47112bf61",
     ),
     "string-capacity": (
-        "2026-12-01-cross-unit-types",
-        "5d927b2cee2b51217b21db7a8ac60569cfe19772f37e7fa7f5c849b8891eea00",
+        "2026-12-02-coverage-cleanup",
+        "737ff39db3f0f99a47ab0b4ed61f9a95ef302e181cb7cbe0fc1d14ad8766d7f7",
     ),
     "string-style": (
-        "2026-12-01-cross-unit-types",
-        "5d927b2cee2b51217b21db7a8ac60569cfe19772f37e7fa7f5c849b8891eea00",
+        "2026-12-02-coverage-cleanup",
+        "737ff39db3f0f99a47ab0b4ed61f9a95ef302e181cb7cbe0fc1d14ad8766d7f7",
     ),
     "variables": (
-        "2026-12-01-cross-unit-types",
-        "fa3d0c54abce5e6dca2619866461b65f72ddc33ce25e250f36fbd6a0d55af940",
+        "2026-12-02-coverage-cleanup",
+        "eecbdbf9e724821543f998803447cb26ae4b9770ca0b5d492bfeb0f103bf853b",
     ),
 }
 

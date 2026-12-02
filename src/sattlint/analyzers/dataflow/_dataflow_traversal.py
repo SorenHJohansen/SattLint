@@ -465,7 +465,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin, Protocol):
                 if variable is None or variable.const:
                     continue
                 resolved = self._resolve_ref(VarRef(name=name), scope)
-                if resolved is not None:
+                if resolved is not None:  # pragma: no branch - the same scope resolved the variable
                     external_keys.add(resolved.symbol_key)
             external_keys.update(scope.submodule_mapped_source_keys)
             scope = scope.parent_context

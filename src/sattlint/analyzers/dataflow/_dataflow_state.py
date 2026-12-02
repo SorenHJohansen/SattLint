@@ -244,7 +244,7 @@ class _DataflowStateSurface(_DataflowStatePure, Protocol):
             if self._is_pending_state_key(key) and isinstance(pending, PendingWrite) and pending.root_key == root_key
         ]:
             pending = state.pop(pending_key, None)
-            if isinstance(pending, PendingWrite):
+            if isinstance(pending, PendingWrite):  # pragma: no branch - filtered before the pop
                 popped.append(pending)
         return popped
 

@@ -201,11 +201,10 @@ def _log_debug_analysis_summary(self: IssueKindSelection, issue_counts: dict[str
     filtered_total = sum(filtered_counts.values())
     suppressed_total = max(unresolved_total - filtered_total, 0)
     if filtered_total <= 0:
-        if suppressed_total > 0:
-            log.debug(
-                "Variables unresolved lookups: suppressed %d ignored UI token hit(s)",
-                suppressed_total,
-            )
+        log.debug(
+            "Variables unresolved lookups: suppressed %d ignored UI token hit(s)",
+            suppressed_total,
+        )
         return
 
     log.debug(
@@ -811,23 +810,13 @@ def run(  # noqa: PLR0915
         self._propagate_procedure_status_bindings()
 
     def _finalize_issues() -> None:
-        if _should_collect_any_issue_kinds(
-            self,
-            frozenset(
-                {
-                    IssueKind.GLOBAL_SCOPE_MINIMIZATION,
-                    IssueKind.HIDDEN_GLOBAL_COUPLING,
-                    IssueKind.HIGH_FAN_IN_OUT,
-                }
-            ),
-        ):
-            build_root_variable_access_summaries = getattr(self, "_build_root_variable_access_summaries", None)
-            if callable(build_root_variable_access_summaries):
-                _run_timed_phase(
-                    self,
-                    "root-variable-access-summary-build",
-                    build_root_variable_access_summaries,
-                )
+        build_root_variable_access_summaries = getattr(self, "_build_root_variable_access_summaries", None)
+        if callable(build_root_variable_access_summaries):
+            _run_timed_phase(
+                self,
+                "root-variable-access-summary-build",
+                build_root_variable_access_summaries,
+            )
         if _should_collect_issue_kind(self, IssueKind.GLOBAL_SCOPE_MINIMIZATION):
             self._add_global_scope_minimization_issues()
         if _should_collect_issue_kind(self, IssueKind.HIDDEN_GLOBAL_COUPLING):

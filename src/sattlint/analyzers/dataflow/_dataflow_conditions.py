@@ -163,7 +163,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
             return (kind, key, ("<>", literal))
         if operator == "<>":
             return (kind, key, ("==", literal))
-        return None
+        return None  # pragma: no cover - produced compare facts are only == and <>
 
     def _comparison_fact(
         self: DataflowAnalyzer,
@@ -195,7 +195,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
         operator: str,
         literal: ScalarValue | object,
     ) -> ConditionFact | None:
-        if literal is UNKNOWN:
+        if literal is UNKNOWN:  # pragma: no cover - callers reject UNKNOWN literals first
             return None
 
         if isinstance(literal, bool) and operator in {"==", "<>"}:
@@ -222,7 +222,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
             return expr
         if isinstance(expr, int):
             return expr
-        if isinstance(expr, float):
+        if isinstance(expr, float):  # pragma: no cover - raw float values are not passed today
             return expr
         if isinstance(expr, str):
             return expr
@@ -311,7 +311,7 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
 
         if is_ternary(expr):
             parts = ternary_parts(expr)
-            if parts is None:
+            if parts is None:  # pragma: no cover - is_ternary and ternary_parts agree
                 return UNKNOWN
             branches, else_expr = parts
             branch_values: list[ScalarValue | object] = []

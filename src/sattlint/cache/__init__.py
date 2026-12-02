@@ -816,21 +816,21 @@ CACHE_MODEL_VERSION = 2
 #: version 3 keeps every same-named module-type definition visible to resolution.
 CACHE_FOUNDATION_VERSION = 3
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
-    "comment-code": "2026-12-01-cross-unit-types",
-    "cyclomatic-complexity": "2026-12-01-cross-unit-types",
-    "sfc": "2026-12-01-cross-unit-types",
-    "variables": "2026-12-01-cross-unit-types",
-    "datatype-fields": "2026-12-01-cross-unit-types",
-    "moduletype-usage": "2026-12-01-cross-unit-types",
-    "module-layout": "2026-12-01-cross-unit-types",
-    "picture-display-paths": "2026-12-01-cross-unit-types",
-    "icf": "2026-12-01-cross-unit-types",
-    "dataflow": "2026-12-01-cross-unit-types",
-    "same-cycle": "2026-12-01-cross-unit-types",
-    "alarm-integrity": "2026-12-01-cross-unit-types",
-    "library-contracts": "2026-12-01-cross-unit-types",
-    "string-capacity": "2026-12-01-cross-unit-types",
-    "string-style": "2026-12-01-cross-unit-types",
+    "comment-code": "2026-12-02-coverage-cleanup",
+    "cyclomatic-complexity": "2026-12-02-coverage-cleanup",
+    "sfc": "2026-12-02-coverage-cleanup",
+    "variables": "2026-12-02-coverage-cleanup",
+    "datatype-fields": "2026-12-02-coverage-cleanup",
+    "moduletype-usage": "2026-12-02-coverage-cleanup",
+    "module-layout": "2026-12-02-coverage-cleanup",
+    "picture-display-paths": "2026-12-02-coverage-cleanup",
+    "icf": "2026-12-02-coverage-cleanup",
+    "dataflow": "2026-12-02-coverage-cleanup",
+    "same-cycle": "2026-12-02-coverage-cleanup",
+    "alarm-integrity": "2026-12-02-coverage-cleanup",
+    "library-contracts": "2026-12-02-coverage-cleanup",
+    "string-capacity": "2026-12-02-coverage-cleanup",
+    "string-style": "2026-12-02-coverage-cleanup",
 }
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol
