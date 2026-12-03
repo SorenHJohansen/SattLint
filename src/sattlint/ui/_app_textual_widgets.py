@@ -339,6 +339,50 @@ class _ErrorScreenImpl(_ModalScreenBase[None]):
         self.dismiss(None)
 
 
+class _NumberPromptScreenImpl(_ModalScreenBase[str | None]):
+    """A small centered popup for one whole-number setting.
+
+    Number settings are short values, so a modal dialog keeps the view behind
+    it visible instead of replacing the workspace with an inline prompt pane.
+    """
+
+    BINDINGS: ClassVar[list[BindingType]] = [("escape", "cancel", "Cancel")]
+
+    def __init__(self, *, title: str, message: str, default: str) -> None:
+        super().__init__()
+        self._prompt_title = title
+        self._prompt_message = message
+        self._default = default
+
+    def compose(self) -> _ComposeResult:
+        with _VerticalBase(id="number-prompt-dialog"):
+            yield _CompatStatic(self._prompt_title, id="number-prompt-title")
+            yield _CompatStatic(self._prompt_message, id="number-prompt-message")
+            yield _InputBase(value=self._default, type="integer", id="number-prompt-input")
+            with _HorizontalBase(id="number-prompt-actions"):
+                yield _ButtonBase("Submit", id="number-prompt-submit", classes="raised-button dialog-button")
+                yield _ButtonBase("Cancel", id="number-prompt-cancel", classes="raised-button dialog-button")
+
+    def on_mount(self) -> None:
+        self.query_one("#number-prompt-input", _InputBase).focus()
+
+    def on_button_pressed(self, event: _ButtonBase.Pressed) -> None:
+        button_id = event.button.id or ""
+        if button_id == "number-prompt-submit":
+            self._submit()
+        elif button_id == "number-prompt-cancel":
+            self.dismiss(None)
+
+    def on_input_submitted(self, _event: _InputBase.Submitted) -> None:
+        self._submit()
+
+    def _submit(self) -> None:
+        self.dismiss(self.query_one("#number-prompt-input", _InputBase).value)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
 class _FilteredDirectoryTree(_DirectoryTreeBase):
     def __init__(
         self,
@@ -856,6 +900,7 @@ class _MenubarWidgetImpl(_VerticalBase):
 _InteractionPane = _InteractionPaneImpl
 _HelpScreen = _HelpScreenImpl
 _ErrorScreen = _ErrorScreenImpl
+_NumberPromptScreen = _NumberPromptScreenImpl
 _FileBrowserScreen = _FileBrowserScreenImpl
 _ProjectPickerScreen = _ProjectPickerScreenImpl
 _AstRefreshModalScreen = _AstRefreshModalScreenImpl

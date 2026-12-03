@@ -424,7 +424,7 @@ def test_project_check_reports_a_limit_above_the_user_ceiling(
     notices = [warning for warning in payload["warnings"] if "source_byte_limit_ceiling" in warning]
     assert len(notices) == 1
     assert "2000000000" in notices[0]
-    assert "67108864" in notices[0]
+    assert "268435456" in notices[0]
 
 
 def test_project_check_requires_icf_dir_when_the_analyzer_is_selected(

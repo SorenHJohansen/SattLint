@@ -10,6 +10,13 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Added
 
+- Configuration Settings has an Input Limits card. It edits the per-file and
+  project source limits in the project file in whole MB, shows the effective
+  value, and names the requested value and user ceiling when the ceiling clamps
+  it.
+- Numeric settings open a small popup over the current view instead of an
+  inline prompt pane. String capacities, input limits, run-history retention,
+  and session-output retention all use it.
 - The analyzer corpus asserts exact finding counts for every family. A finding
   that is not named in the manifest fails the case instead of widening what the
   suite accepts.
@@ -108,6 +115,13 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Fixed
 
+- The App Settings scroll bar uses the same colors as the other views instead
+  of the default black track.
+- Saving a project from Configuration Settings no longer copies the user-level
+  limit ceilings into the `.slproj`.
+- The default `source_byte_limit` is 32 MiB and its user ceiling is 256 MiB, so
+  a real multi-megabyte library body loads without configuration while the
+  preflight still refuses a hostile or accidental giant file.
 - Cross-unit module-type resolution keeps same-named definitions from different
   units separate. A private type invoked outside its declaring unit is refused,
   and two libraries that declare one name report ambiguity instead of silently

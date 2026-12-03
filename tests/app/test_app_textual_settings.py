@@ -98,8 +98,9 @@ def test_textual_settings_prompt_buttons_open_dialog_and_apply_values() -> None:
             app_instance.query_one(f"#{button_id}").press()
             await pilot.pause()
             assert app_instance._active_request is not None
-            app_instance.query_one("#interaction-input").value = input_value
-            await pilot.click("#submit")
+            assert type(app_instance.screen).__name__ == "_NumberPromptScreenImpl"
+            app_instance.screen.query_one("#number-prompt-input").value = input_value
+            app_instance.screen.query_one("#number-prompt-submit").press()
             await pilot.pause()
             assert cfg[section][subkey] == expected  # type: ignore[index]
             assert app_instance._dirty is False

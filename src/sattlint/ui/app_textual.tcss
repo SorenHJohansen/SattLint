@@ -275,6 +275,13 @@
             overflow-y: auto;
             padding: 1 0;
             layout: vertical;
+            scrollbar-background: #b9d9df;
+            scrollbar-background-hover: #c2c2c2;
+            scrollbar-background-active: #ebebeb;
+            scrollbar-color: #58787e;
+            scrollbar-color-hover: #0077b3;
+            scrollbar-color-active: #0077b3;
+            scrollbar-corner-color: #b9d9df;
         }
 
         #settings-cards-row {
@@ -1294,5 +1301,44 @@
         #error-dialog-actions {
             height: auto;
             padding: 0 2 1 2;
+            align: right middle;
+        }
+
+        _NumberPromptScreenImpl {
+            align: center middle;
+            background: #121212 60% !important;
+        }
+
+        #number-prompt-dialog {
+            width: 56;
+            max-width: 88%;
+            height: auto;
+            padding: 1 2 2 2;
+            background: #b9d9df;
+            color: #001ba3;
+            border: heavy #0077b3;
+        }
+
+        #number-prompt-title {
+            text-style: bold;
+            color: #001ba3;
+        }
+
+        #number-prompt-message {
+            height: auto;
+            margin-top: 1;
+            color: #001ba3;
+        }
+
+        #number-prompt-input {
+            margin-top: 1;
+            background: #f4efde;
+            color: #001ba3;
+            border: tall #0077b3;
+        }
+
+        #number-prompt-actions {
+            height: auto;
+            margin-top: 1;
             align: right middle;
         }
