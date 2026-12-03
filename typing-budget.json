@@ -1717,7 +1717,7 @@
   "tests/app/test_app_textual_setup.py": {
     "any": 0,
     "cast": 0,
-    "object": 17,
+    "object": 20,
     "pyright": 1,
     "type_ignore": 0
   },

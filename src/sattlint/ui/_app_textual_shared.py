@@ -209,6 +209,7 @@ class InteractionRequest:
     default: str | None = None
     intro: str | None = None
     note: str | None = None
+    numeric: bool = False
     response: _InteractionResponse = None
     cancelled: bool = False
     result_future: Future[_InteractionResponse] = field(default_factory=Future[_InteractionResponse], repr=False)

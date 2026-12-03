@@ -146,7 +146,7 @@ configuration and in a project file. Project values win.
 | `fan_in_out_threshold` | `3` | Variable analysis: high fan-in or fan-out of a root-level variable. |
 | `module_grid` | `0.02` | Module layout: drawing grid used when a module writes no `Grid` clause. |
 | `module_grid_tolerance` | `0.00001` | Module layout: distance below which a value counts as exactly on the grid. The same distance decides when an object is fully outside a clipping rectangle. |
-| `source_byte_limit` | `8388608` | Largest single source file, in bytes, that the loader parses. |
+| `source_byte_limit` | `33554432` | Largest single source file, in bytes, that the loader parses. |
 | `icf_byte_limit` | `16777216` | Largest single ICF file, in bytes, that the ICF analyzer reads. |
 | `project_byte_limit` | `536870912` | Largest total source size, in bytes, over every configured root. |
 | `icf_project_byte_limit` | `268435456` | Largest total ICF size, in bytes, that one ICF analyzer run reads. |
@@ -158,7 +158,7 @@ for a load the user configuration does not allow:
 
 | Key | Default | Bounds |
 | --- | --- | --- |
-| `source_byte_limit_ceiling` | `67108864` | `source_byte_limit` |
+| `source_byte_limit_ceiling` | `268435456` | `source_byte_limit` |
 | `project_byte_limit_ceiling` | `4294967296` | `project_byte_limit` |
 | `icf_byte_limit_ceiling` | `134217728` | `icf_byte_limit` |
 | `icf_project_byte_limit_ceiling` | `1073741824` | `icf_project_byte_limit` |
@@ -222,8 +222,9 @@ every target. A project whose total size is over the limit fails every target
 because the size is a project-wide property; the single message names the
 total and the limit.
 
-The defaults fit a large real project: 8 MiB per source file, 16 MiB per ICF
-file, and 512 MiB of source in total. Raise a limit in `[analysis]` when a
+The defaults fit a large real project: 32 MiB per source file, 16 MiB per ICF
+file, and 512 MiB of source in total. Configuration Settings edits the source
+and project totals in whole MB. Raise any other limit in `[analysis]` when a
 legitimate file is larger.
 
 ## Load and merge order
