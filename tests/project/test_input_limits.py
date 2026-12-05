@@ -121,6 +121,20 @@ def test_source_file_over_the_limit_fails_before_parsing(tmp_path: Path) -> None
     assert "[analysis].source_byte_limit" in message
 
 
+def test_default_source_limit_accepts_a_multi_megabyte_library_body(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    body = programs / "Large.s"
+    with body.open("wb") as handle:
+        handle.truncate(9 * 1024 * 1024)
+
+    _enforce_input_limits(
+        _config(programs, mode="draft"),
+        target_name="Large",
+        target_names=["Large"],
+    )
+
+
 def test_project_total_over_the_limit_fails_with_the_total(tmp_path: Path) -> None:
     programs = tmp_path / "programs"
     programs.mkdir()
@@ -264,7 +278,7 @@ def test_input_limits_accept_one_or_more(key: str) -> None:
 
 
 def test_input_limit_accessors_use_defaults_and_reject_invalid_values() -> None:
-    assert source_byte_limit(None) == DEFAULT_SOURCE_BYTE_LIMIT == 8 * 1024 * 1024
+    assert source_byte_limit(None) == DEFAULT_SOURCE_BYTE_LIMIT == 32 * 1024 * 1024
     assert icf_byte_limit(None) == DEFAULT_ICF_BYTE_LIMIT == 16 * 1024 * 1024
     assert project_byte_limit(None) == DEFAULT_PROJECT_BYTE_LIMIT == 512 * 1024 * 1024
     assert icf_project_byte_limit(None) == DEFAULT_ICF_PROJECT_BYTE_LIMIT

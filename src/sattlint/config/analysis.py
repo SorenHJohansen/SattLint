@@ -21,8 +21,10 @@ DEFAULT_CYCLOMATIC_EQUATION_BLOCK_THRESHOLD = 10
 DEFAULT_FAN_IN_OUT_THRESHOLD = 3
 
 #: Largest source file the loader parses. A hostile or accidental giant file
-#: is refused before the parser reads any of its bytes.
-DEFAULT_SOURCE_BYTE_LIMIT = 8 * 1024 * 1024
+#: is refused before the parser reads any of its bytes. Real library bodies
+#: reach the low tens of MiB, so the default leaves room above them instead of
+#: refusing a project that is merely large.
+DEFAULT_SOURCE_BYTE_LIMIT = 32 * 1024 * 1024
 #: Largest ICF file the ICF analyzer reads.
 DEFAULT_ICF_BYTE_LIMIT = 16 * 1024 * 1024
 #: Largest total of source bytes over every configured root.

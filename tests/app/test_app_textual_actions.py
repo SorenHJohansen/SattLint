@@ -844,6 +844,35 @@ def test_textual_resolve_request_without_a_pane_still_completes() -> None:
     assert responses == [True]
 
 
+def test_textual_number_prompt_restores_shell_state_when_the_screen_fails_to_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            request = app_textual_shared_module.InteractionRequest(
+                kind="prompt", numeric=True, title="Set limit", message="Enter MB", default="32"
+            )
+
+            def _fail_push(*_args: object, **_kwargs: object) -> None:
+                raise RuntimeError("screen failed")
+
+            with monkeypatch.context() as patch:
+                patch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+                patch.setattr(app_instance, "push_screen", _fail_push)
+
+                with pytest.raises(RuntimeError, match="screen failed"):
+                    app_instance.present_request(request)
+
+            assert app_instance._active_request is None
+            assert app_instance._active_request_callback is None
+            assert app_instance._interaction_previous_focus is None
+
+    asyncio.run(_run())
+
+
 # ---------------------------------------------------------------------------
 # Summary and output helpers
 # ---------------------------------------------------------------------------

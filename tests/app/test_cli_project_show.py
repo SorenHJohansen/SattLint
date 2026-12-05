@@ -54,7 +54,7 @@ def test_project_show_reports_effective_analysis_settings(tmp_path: Path, capsys
     assert code == 0
     analysis = json.loads(capsys.readouterr().out)["project"]["analysis"]
     assert analysis["cyclomatic_module_threshold"] == 7
-    assert analysis["source_byte_limit"] == 8 * 1024 * 1024
+    assert analysis["source_byte_limit"] == 32 * 1024 * 1024
     assert analysis["module_grid"] == 0.02
     assert analysis["unsafe_default_tokens"] == ["bypass", "enable"]
 
@@ -67,7 +67,7 @@ def test_project_show_text_names_the_effective_defaults(tmp_path: Path, capsys: 
     assert code == 0
     output = capsys.readouterr().out
     assert "cyclomatic_module_threshold: 7" in output
-    assert "source_byte_limit: 8388608" in output
+    assert "source_byte_limit: 33554432" in output
 
 
 def test_project_show_deduplicates_configured_targets_and_warns(
