@@ -90,3 +90,6 @@ db.sqlite3-journal
 
 # CodeGraph analysis artifacts
 .codegraph/
+
+# pytest-textual-snapshot failure report
+snapshot_report.html

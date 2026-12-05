@@ -8,7 +8,33 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ## [Unreleased]
 
+## [2026.12.1] - 2026-12-05
+
 ### Added
+
+- The Results view adds `Run information`, `Run problems`, and `Warnings` nodes
+  above the module tree. Run information carries the status, timestamps, counts,
+  truncation or cancellation, and a timestamp-only run identifier. Run problems
+  lists failed targets and analyzers, and Warnings carries project load
+  warnings, target scan findings, and clamped-limit notices.
+- The Results view prunes corrupt run records automatically when it is first
+  loaded. Records written by a newer schema stay protected.
+- Opening a version 1 project asks to migrate it. Accepting writes a `.v1.bak`
+  backup and reloads the project; declining keeps it readable but blocks saving
+  until it is migrated.
+- Target scan warnings and errors are written to Session output when a project
+  opens, and the Analyze view names the first project setup error.
+- Configuration Settings has an Analysis Settings card for the unsafe-default
+  token list and the behavior thresholds.
+- `Show advanced` reveals the layout settings, resource limits, and user-level
+  ceilings. The toggle is session-only and default off.
+- The Analyze view can save the selected analyzers back to the project file.
+- The interactive shell checks PyPI for a newer release at most once a day and
+  prints a cached advisory. App Settings has an update-check toggle and
+  `Check now`. `sattlint --version` prints the cached advisory without a network
+  call. Headless commands never refresh the cache.
+- Change Review asks for an output folder on every run instead of using a
+  configured default.
 
 - Configuration Settings has an Input Limits card. It edits the per-file and
   project source limits in the project file in whole MB, shows the effective
@@ -41,6 +67,20 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   `report_kind`, matching the stored run record.
 
 ### Changed
+
+- The previous-runs list now shows only each run's timestamp. Counts and status
+  live in the Run information node.
+- Finding site lines use dotted module paths and omit the `INSTANCE` marker.
+- New Configuration saves relative names inside the managed configuration
+  folder. Open Configuration lists only that folder, never the working
+  directory.
+- App Settings no longer has a Change Review output folder. The review view asks
+  for a destination each time. `review.output_dir` remains the headless default.
+- The configuration schema adds an `updates` table with `enabled = true`.
+- The Analyzer Settings and advanced cards validate numbers in the UI and show
+  the effective value plus any clamp notice.
+- The shared target scan now backs the Setup view, so target kind, path, and
+  mode availability come from the project layer instead of a UI copy.
 
 - Workspace corpus cases declare the full finding count and may name an explicit
   set of unpinned findings. A case with no rule counts is no longer accepted.

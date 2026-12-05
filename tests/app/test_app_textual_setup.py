@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -12,10 +13,12 @@ from textual.css.query import NoMatches
 from textual.screen import Screen
 from textual.widgets import Button
 
+from sattlint import config as config_module
 from sattlint import ui as app_textual
 from sattlint.config.string_capacities import STRING_CAPACITY_KEYS
 from sattlint.project.io import init_project, load_project
 from sattlint.ui import _app_textual_actions as app_textual_actions_module
+from sattlint.ui import _app_textual_settings as app_textual_settings_module
 from sattlint.ui import _app_textual_shared as app_textual_shared_module
 from sattlint.ui import _app_textual_widgets as app_textual_widgets_module
 from sattlint.ui._app_textual_shared import _CompatStatic
@@ -423,7 +426,7 @@ def test_textual_new_project_creates_project_at_the_entered_path(
     projects_dir = tmp_path / "new-project-root"
     projects_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(
-        "sattlint.config.paths.get_projects_dir",
+        "sattlint.config.get_projects_dir",
         lambda: projects_dir,
     )
     monkeypatch.chdir(tmp_path)
@@ -451,16 +454,15 @@ def test_textual_new_project_creates_project_at_the_entered_path(
     request = captured["request"]
     assert isinstance(request, app_textual_shared_module.InteractionRequest)
     assert request.kind == "prompt"
-    assert request.default == str(tmp_path / "project.slproj")
-    assert "current directory" in (request.note or "")
+    assert request.default == str(projects_dir / "project.slproj")
+    assert "configuration folder" in (request.note or "")
 
     callback = captured["callback"]
     assert callable(callback)
     callback("My Demo Project")
 
-    project_file = tmp_path / "My Demo Project.slproj"
+    project_file = projects_dir / "My Demo Project.slproj"
     assert project_file.is_file()
-    assert not projects_dir.exists() or not list(projects_dir.iterdir())
     scaffolded = load_project(project_file)
     assert scaffolded.data["slproj_version"] == 2
     assert scaffolded.data["string_capacities"] == {
@@ -1082,3 +1084,261 @@ def test_textual_open_configuration_menu_pushes_project_picker(
     app_instance.on_button_pressed(Button.Pressed(Button("", id="menu-file-open-project")))
     assert len(pushed) == 1
     assert type(pushed[0]).__name__ == "_ProjectPickerScreenImpl"
+
+
+def test_textual_setup_analysis_settings_and_advanced_toggle() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.press("ctrl+3")
+            await pilot.pause()
+
+            assert app_instance.query_one("#setup-edit-analysis-cyclomatic_module_threshold") is not None
+            assert app_instance.query_one("#setup-edit-analysis-unsafe-default-tokens") is not None
+            assert app_instance.query_one("#setup-group-layout").has_class("is-hidden") is True
+            assert app_instance.query_one("#setup-group-limits").has_class("is-hidden") is True
+
+            app_instance.query_one("#setup-toggle-advanced").press()
+            await pilot.pause()
+
+            assert app_instance.query_one("#setup-group-layout").has_class("is-hidden") is False
+            assert app_instance.query_one("#setup-group-limits").has_class("is-hidden") is False
+            assert app_instance.query_one("#setup-edit-analysis-module_grid") is not None
+            assert app_instance.query_one("#setup-edit-limit-icf_file_limit") is not None
+
+    asyncio.run(_run())
+
+
+def test_textual_setup_analysis_threshold_saves_to_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+    assert app_instance._project is not None
+    spec = next(
+        spec
+        for spec in app_textual_settings_module._ANALYSIS_SETTING_SPECS
+        if spec.key == "cyclomatic_module_threshold"
+    )
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.update(request=request, callback=on_response_fn),
+    )
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "_write_output", lambda _text: None)
+
+    app_instance._prompt_analysis_setting(spec)
+    callback = captured["callback"]
+    assert callable(callback)
+    callback("30")
+
+    saved = load_project(app_instance._project.path)
+    assert saved.data["analysis"]["cyclomatic_module_threshold"] == 30
+
+
+def test_textual_setup_analysis_tokens_save_to_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+    assert app_instance._project is not None
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.update(request=request, callback=on_response_fn),
+    )
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "_write_output", lambda _text: None)
+
+    app_instance._prompt_unsafe_default_tokens()
+    callback = captured["callback"]
+    assert callable(callback)
+    callback("bypass, force")
+
+    saved = load_project(app_instance._project.path)
+    assert saved.data["analysis"]["unsafe_default_tokens"] == ["bypass", "force"]
+
+
+def test_textual_settings_ceiling_saves_to_user_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.update(request=request, callback=on_response_fn),
+    )
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "_write_output", lambda _text: None)
+
+    app_instance._prompt_ceiling(
+        "source_byte_limit_ceiling",
+        "Source ceiling",
+        64 * 1024 * 1024,
+    )
+    callback = captured["callback"]
+    assert callable(callback)
+    callback("128")
+
+    saved_cfg, _default_used = config_module.load_config(config_module.get_config_path())
+    assert saved_cfg["analysis"] == {"source_byte_limit_ceiling": 128 * 1024 * 1024}
+    assert app_instance._app_only_cfg["analysis"] == {"source_byte_limit_ceiling": 128 * 1024 * 1024}
+
+
+def test_textual_open_version_one_project_migrates_with_backup(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    project_path = tmp_path / ".slproj"
+    project_path.write_text(
+        "\n".join(
+            [
+                "slproj_version = 1",
+                "analyzed_programs_and_libraries = []",
+                "analyzers = []",
+                'mode = "official"',
+                'program_dir = ""',
+                'ABB_lib_dir = ""',
+                'icf_dir = ""',
+                "other_lib_dirs = []",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    project = load_project(project_path)
+    app_instance = make_textual_app(project=False)
+    captured: dict[str, object] = {}
+    messages: list[str] = []
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.update(request=request, callback=on_response_fn),
+    )
+    monkeypatch.setattr(app_instance, "_clear_session_output", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "_start_project_ast_refresh", lambda: None)
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(str(text)))
+
+    app_instance._load_project_object(project)
+    callback = captured["callback"]
+    assert callable(callback)
+    callback(True)
+
+    migrated = load_project(project_path)
+    assert migrated.data["slproj_version"] == 2
+    assert (tmp_path / ".slproj.v1.bak").is_file()
+    assert app_instance._migration_required is False
+    assert any("Migrated configuration" in message for message in messages)
+
+
+def test_textual_open_version_one_project_declined_is_read_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    project_path = tmp_path / ".slproj"
+    project_path.write_text(
+        "\n".join(
+            [
+                "slproj_version = 1",
+                "analyzed_programs_and_libraries = []",
+                "analyzers = []",
+                'mode = "official"',
+                'program_dir = ""',
+                'ABB_lib_dir = ""',
+                'icf_dir = ""',
+                "other_lib_dirs = []",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    project = load_project(project_path)
+    app_instance = make_textual_app(project=False)
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.update(request=request, callback=on_response_fn),
+    )
+    monkeypatch.setattr(app_instance, "_clear_session_output", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "_start_project_ast_refresh", lambda: None)
+    monkeypatch.setattr(app_instance, "_write_output", lambda _text: None)
+    monkeypatch.setattr(app_instance, "_report_error", lambda _title, _message: None)
+
+    app_instance._load_project_object(project)
+    callback = captured["callback"]
+    assert callable(callback)
+    callback(False)
+
+    assert app_instance._migration_required is True
+    assert app_instance._persist_project() is False
+    assert load_project(project_path).data["slproj_version"] == 1
+
+
+def test_textual_open_project_writes_warnings_and_scan_errors(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    project_path = tmp_path / ".slproj"
+    init_project(project_path)
+    project = load_project(project_path)
+    project = replace(project, warnings=("project warning",))
+    project.data["analyzed_programs_and_libraries"] = ["MissingTarget"]
+
+    async def _run() -> None:
+        app_instance = make_textual_app(project=False)
+        app_instance._start_project_ast_refresh = lambda: None
+
+        async with app_instance.run_test() as pilot:
+            app_instance._apply_loaded_project(project)
+            await pilot.pause()
+
+            output = app_instance.query_one("#output", app_textual_shared_module._SessionOutputLog).text
+            assert "Warning: project warning" in output
+            assert "Error:" in output
+            assert "MissingTarget" in output
+
+    asyncio.run(_run())
+
+
+def test_textual_version_one_migration_failure_is_reported(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    project_path = tmp_path / ".slproj"
+    project_path.write_text(
+        "\n".join(
+            [
+                "slproj_version = 1",
+                "analyzed_programs_and_libraries = []",
+                "analyzers = []",
+                'mode = "official"',
+                'program_dir = ""',
+                'ABB_lib_dir = ""',
+                'icf_dir = ""',
+                "other_lib_dirs = []",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    project = load_project(project_path)
+    app_instance = make_textual_app(project=False)
+    captured: dict[str, object] = {}
+    errors: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.update(request=request, callback=on_response_fn),
+    )
+    monkeypatch.setattr(app_instance, "_report_error", lambda title, message: errors.append((title, message)))
+
+    def _fail(_path: Path) -> None:
+        raise ValueError("cannot migrate")
+
+    monkeypatch.setattr(app_textual_actions_module, "_migrate_project", _fail)
+    app_instance._load_project_object(project)
+    callback = captured["callback"]
+    assert callable(callback)
+    callback(True)
+
+    assert errors == [("Migration failed", "Failed to migrate configuration: cannot migrate")]

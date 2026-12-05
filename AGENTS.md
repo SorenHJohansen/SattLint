@@ -90,6 +90,15 @@
 - Run the first focused validation immediately after the first substantive edit.
 - Widen to Ruff, Pyright, `ruff format --check`, or pre-commit only after the local check passes.
 
+### Validation cadence
+
+- During edits, use `/fast`: focused pytest with `-x --no-cov`, UI snapshots
+  when layout changed, and Ruff plus Pyright on changed files only.
+- Run full Ruff, full Pyright, the full pytest suite, coverage, and
+  `scripts/typing_budget.py --update` once, after the last substantive edit.
+- Do not rerun the full suite after every small edit.
+- Treat `tests/app/test_app_textual_snapshots.py` as the first UI check.
+
 ## Guardrails
 
 - Do not broaden changes aimlessly.
@@ -101,11 +110,12 @@
 
 ## AI Workspace Tooling
 
-- Use `/verify` for the full check ladder.
+- Use `/fast` for the focused iteration loop.
+- Use `/verify` for the full check ladder after the last substantive edit.
 - Use `/review` for a read-only review by the `sattlint-reviewer` subagent.
 - Major work gets one reviewer pass, not a review loop. Treat a multi-file change, a new public seam, or an analyzer behavior change as major. Apply the findings, re-run `/verify`, and stop. Request a second review only when the user asks for one.
 - Every parser upgrade phase ends with a review pass and a commit on the migration branch.
-- `.opencode/agents/` holds the reviewer subagent. `.opencode/commands/` holds `verify`, `review`, and `release`.
+- `.opencode/agents/` holds the reviewer subagent. `.opencode/commands/` holds `fast`, `verify`, `review`, and `release`.
 - The pull request template is the smallest checklist a change must satisfy.
 
 ## Internal Identifiers

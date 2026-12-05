@@ -660,7 +660,7 @@ class _ProjectPickerScreenImpl(_ModalScreenBase[Path | tuple[str, Path] | None])
 
     def _refresh_list(self) -> None:
         self._project_paths = sorted(
-            (p for p in self._projects_dir.glob("*.slproj") if p.is_file()),
+            (path for path in self._projects_dir.glob("*.slproj") if path.is_file()),
             key=_configuration_file_sort_key,
         )
         list_view = _require_widget(self, "#project-picker-list", _ListViewBase)

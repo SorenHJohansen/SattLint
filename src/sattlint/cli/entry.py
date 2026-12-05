@@ -67,6 +67,37 @@ class _Parser(argparse.ArgumentParser):
         raise _UsageError(message, code="usage_error", exit_code=EXIT_USAGE_ERROR)
 
 
+class _VersionAction(argparse.Action):
+    """Print the version and any cached update advisory, without a network call."""
+
+    def __init__(
+        self,
+        option_strings: list[str],
+        dest: str,
+        *,
+        version: str = __version__,
+        help: str | None = None,
+    ) -> None:
+        super().__init__(option_strings, dest, nargs=0, help=help)
+        self._version = version
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        from ..utils.update_cache import cached_update_notice, updates_enabled_in_config  # noqa: PLC0415
+
+        print(f"sattlint {self._version}")
+        if updates_enabled_in_config():
+            notice = cached_update_notice()
+            if notice is not None:
+                print(sanitize_terminal_text(notice))
+        parser.exit()
+
+
 def _add_output_args(
     parser: argparse.ArgumentParser,
     *,
@@ -358,7 +389,12 @@ def _build_runs_parser(subparsers: _SubParserAction) -> None:
 
 def build_cli_parser(*, version: str = __version__) -> argparse.ArgumentParser:
     parser = _Parser(prog="sattlint", description="Headless SattLint automation surface.")
-    parser.add_argument("--version", action="version", version=f"sattlint {version}")
+    parser.add_argument(
+        "--version",
+        action=_VersionAction,
+        version=version,
+        help="Print the package version and any cached update advisory.",
+    )
     subparsers = parser.add_subparsers(dest="command", required=True)
     _build_project_parser(subparsers)
     _build_analyzers_parser(subparsers)
@@ -593,6 +629,13 @@ def run_cli(argv: list[str]) -> int:
     if warnings and not _quiet_from_args(args) and _format_from_args(args) not in _MACHINE_OUTPUT_FORMATS:
         for warning in warnings:
             sys.stderr.write(f"{sanitize_terminal_text(warning)}\n")
+    if not _quiet_from_args(args) and _format_from_args(args) not in _MACHINE_OUTPUT_FORMATS:
+        from ..utils.update_cache import cached_update_notice, updates_enabled_in_config  # noqa: PLC0415
+
+        if updates_enabled_in_config():
+            notice = cached_update_notice()
+            if notice is not None:
+                sys.stderr.write(f"{sanitize_terminal_text(notice)}\n")
     return exit_code
 
 

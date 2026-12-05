@@ -38,6 +38,8 @@ class _SetupDisplayHost(Protocol):
     _active_job_action_id: str | None
     _active_job_started_at: float | None
     _session_output_dropped_line_count: int
+    _setup_candidate_cache: tuple[tuple[object, ...], tuple[_SetupTargetCandidate, ...]] | None
+    _project_scan_errors: tuple[str, ...]
     _cancel_requested: bool
 
     @property
@@ -97,8 +99,25 @@ def _setup_toggle_text(enabled: bool, *, enabled_detail: str, disabled_detail: s
     )
 
 
+def _setup_candidate_signature(cfg: ConfigDict) -> tuple[object, ...]:
+    """The configuration inputs a candidate scan depends on."""
+    other_dirs = cfg.get("other_lib_dirs") or ()
+    return (
+        str(cfg.get("mode", "official")),
+        str(cfg.get("program_dir", "")),
+        str(cfg.get("ABB_lib_dir", "")),
+        tuple(str(value) for value in other_dirs),
+    )
+
+
 def _setup_candidates(self: _SetupDisplayHost) -> tuple[_SetupTargetCandidate, ...]:
-    return discover_setup_target_candidates(self._cfg)
+    signature = _setup_candidate_signature(self._cfg)
+    cached = self._setup_candidate_cache
+    if cached is not None and cached[0] == signature:
+        return cached[1]
+    candidates = discover_setup_target_candidates(self._cfg)
+    self._setup_candidate_cache = (signature, candidates)
+    return candidates
 
 
 def _selected_setup_candidate(self: _SetupDisplayHost) -> _SetupTargetCandidate | None:
@@ -187,6 +206,8 @@ def _analyze_note_text(self: _SetupDisplayHost) -> str:
             "Selected analyses are running. Live output is shown in Session output below. "
             "Choose Cancel run (Esc) to stop it, or Quit to stop it and leave."
         )
+    if self._project_scan_errors:
+        return f"Project setup error: {self._project_scan_errors[0]}"
     if not self._setup_has_targets():
         return "No analysis targets are configured yet. Add one in Setup first."
     selected = self._ordered_selected_analyze_entry_ids()

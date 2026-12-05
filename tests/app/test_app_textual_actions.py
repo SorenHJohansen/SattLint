@@ -1559,7 +1559,12 @@ def test_textual_new_project_ignores_an_active_request(monkeypatch: pytest.Monke
     assert presented == []
 
 
-def test_textual_new_project_resolves_directory_and_named_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_textual_new_project_resolves_directory_and_named_paths(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    projects_dir = tmp_path / "projects"
+    projects_dir.mkdir(exist_ok=True)
+    monkeypatch.setattr("sattlint.config.get_projects_dir", lambda: projects_dir)
     app_instance = make_textual_app(project=False)
     captured: dict[str, object] = {}
     loaded: list[SattLintProjectFile] = []
@@ -1573,23 +1578,23 @@ def test_textual_new_project_resolves_directory_and_named_paths(monkeypatch: pyt
     monkeypatch.setattr(app_instance, "_load_project_object", lambda project: loaded.append(project))
     monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
     monkeypatch.setattr(app_instance, "_report_error", lambda title, message: reports.append((title, message)))
-    (Path.cwd() / "nested").mkdir()
-    (Path.cwd() / "absolute-dir").mkdir()
+    (projects_dir / "nested").mkdir()
+    (tmp_path / "absolute-dir").mkdir()
 
     app_instance._new_project()
 
     callback = captured["callback"]
     assert callable(callback)
-    callback(str(Path.cwd() / "nested") + "/")
+    callback("nested/")
     callback("./")
-    callback(str(Path.cwd() / "absolute-dir"))
-    callback(str(Path.cwd() / "named.slproj"))
+    callback(str(tmp_path / "absolute-dir"))
+    callback(str(tmp_path / "named.slproj"))
 
     expected_paths = [
-        Path.cwd() / "nested" / "project.slproj",
-        Path.cwd() / "project.slproj",
-        Path.cwd() / "absolute-dir" / "project.slproj",
-        Path.cwd() / "named.slproj",
+        projects_dir / "nested" / "project.slproj",
+        projects_dir / "project.slproj",
+        tmp_path / "absolute-dir" / "project.slproj",
+        tmp_path / "named.slproj",
     ]
     assert [project.path for project in loaded] == [path.resolve() for path in expected_paths]
     for path in expected_paths:
@@ -1940,3 +1945,10 @@ def test_textual_refresh_view_survives_a_missing_analyze_list_actions_row(
             assert list_actions.has_class("is-hidden") is True
 
     asyncio.run(_run())
+
+
+def test_analysis_setting_button_dispatch_returns_after_handling(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+    monkeypatch.setattr(app_instance, "_handle_analysis_setting_button", lambda _button_id: True)
+
+    app_instance.on_button_pressed(Button.Pressed(Button("", id="setup-edit-analysis-cyclomatic_step_threshold")))

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -22,7 +22,12 @@ from textual.widgets import ListItem as _ListItemBase
 from textual.widgets import ListView as _ListViewBase
 from textual.widgets import Tree as _TreeBase
 
-from ..application.findings import AnalysisFinding, finding_data_key, kind_human_label
+from ..application.findings import (
+    AnalysisFinding,
+    finding_data_key,
+    format_source_location,
+    kind_human_label,
+)
 from ..cli._findings import effective_finding_severity
 from ..models._variable_issues import (
     DECLARATION_ROLE_LOCAL_VARIABLE,
@@ -40,6 +45,7 @@ from ..runs import (
     list_runs,
     load_run,
     load_run_acknowledgements,
+    prune_unreadable_runs,
     save_run_acknowledgements,
 )
 from ..runs.finding_keys import finding_acknowledgement_key
@@ -193,9 +199,7 @@ def _format_run_timestamp(iso_text: str) -> str:
 
 def _run_summary_label(summary: RunSummary) -> str:
     timestamp = _format_run_timestamp(summary.finished_at)
-    if len(timestamp) < 16:
-        return timestamp
-    return f"{timestamp[5:16]} ({summary.finding_count} findings, {summary.issue_count} occurrences)"
+    return timestamp[5:16] if len(timestamp) >= 16 else timestamp
 
 
 _LEADING_MODULE_PATH_RE = re.compile(r"^\[[^\]]+\]\s*")
@@ -279,22 +283,51 @@ def _finding_label(finding: AnalysisFinding, *, occurrence_count: int = 1) -> st
     return label
 
 
+_SITE_MARKERS: frozenset[str] = frozenset({"SQ", "SUBSEQ", "STEP", "EQ", "TRANS", "TRANS-SUB", "ALT", "PAR"})
+
+
+def _readable_site_marker(tokens: list[str]) -> str | None:
+    """Format one recognized site marker, or return ``None`` for a plain path."""
+    if tokens[0] in {"SQ", "SUBSEQ"} and len(tokens) == 2:
+        return tokens[1]
+    if tokens[0] == "STEP" and len(tokens) == 3:
+        return f"{tokens[1]} \u203a {tokens[2].capitalize()}"
+    if tokens[0] in {"EQ", "TRANS", "TRANS-SUB"} and len(tokens) == 2:
+        label = "Equation" if tokens[0] == "EQ" else "Transition"
+        return f"{label} {tokens[1]}"
+    if tokens[0] in {"ALT", "PAR"} and len(tokens) == 3 and tokens[2].isdigit():
+        label = "Alternative" if tokens[0] == "ALT" else "Parallel branch"
+        return f"{label} {int(tokens[2]) + 1}"
+    return None
+
+
+def _readable_site_segment(segment: str) -> str:
+    if segment.strip().casefold() == "instance":
+        return ""
+    tokens = segment.split(":")
+    if tokens[0] in _SITE_MARKERS:
+        return _readable_site_marker(tokens) or segment
+    if ":" not in segment:
+        return segment
+    while tokens and tokens[-1].strip().casefold() == "instance":
+        tokens.pop()
+    if not tokens:
+        return ""
+    marker_index = next(
+        (index for index in range(len(tokens) - 1, 0, -1) if tokens[index] in _SITE_MARKERS),
+        None,
+    )
+    if marker_index is None:
+        return ".".join(part for part in tokens if part)
+    path = ".".join(part for part in tokens[:marker_index] if part)
+    marker = _readable_site_marker(tokens[marker_index:])
+    if not path:
+        return marker or ""
+    return f"{path} \u203a {marker}" if marker else path
+
+
 def _readable_site(site: str) -> str:
-    parts: list[str] = []
-    for segment in site.split(" > "):
-        tokens = segment.split(":")
-        if tokens[0] in {"SQ", "SUBSEQ"} and len(tokens) == 2:
-            parts.append(tokens[1])
-        elif tokens[0] == "STEP" and len(tokens) == 3:
-            parts.extend((tokens[1], tokens[2].capitalize()))
-        elif tokens[0] in {"EQ", "TRANS", "TRANS-SUB"} and len(tokens) == 2:
-            label = "Equation" if tokens[0] == "EQ" else "Transition"
-            parts.append(f"{label} {tokens[1]}")
-        elif tokens[0] in {"ALT", "PAR"} and len(tokens) == 3 and tokens[2].isdigit():
-            label = "Alternative" if tokens[0] == "ALT" else "Parallel branch"
-            parts.append(f"{label} {int(tokens[2]) + 1}")
-        else:
-            parts.append(segment)
+    parts = [part for segment in site.split(" > ") if (part := _readable_site_segment(segment))]
     return " \u203a ".join(parts)
 
 
@@ -617,15 +650,87 @@ def _fully_acknowledged_paths(
     return fully_acknowledged
 
 
+def _run_information_lines(record: RunRecord) -> tuple[str, ...]:
+    """The compact run summary shown above the target modules."""
+    started = _format_run_timestamp(record.started_at)
+    finished = _format_run_timestamp(record.finished_at)
+    lines = [
+        f"Status: {record.effective_status}",
+        f"Started: {started}",
+        f"Finished: {finished}",
+        f"Targets: {record.target_count}",
+        f"Analyzers: {record.analyzer_count}",
+        f"Findings: {record.finding_count} ({record.occurrence_count} occurrences)",
+        f"Run: {finished or started}",
+    ]
+    if record.cancelled:
+        lines.append("Cancelled: yes")
+    if record.truncated:
+        detail = record.truncation_note or "record detail was truncated"
+        lines.append(f"Record: truncated ({detail})")
+    return tuple(lines)
+
+
+def _run_problem_lines(record: RunRecord) -> tuple[str, ...]:
+    """Failed targets and analyzers, in the same order the run recorded them."""
+    lines: list[str] = []
+    for failure in record.failures:
+        subject = failure.target or "(project)"
+        if failure.analyzer:
+            subject = f"{subject}/{failure.analyzer}"
+        location = format_source_location(
+            file=failure.path,
+            line=failure.line,
+            column=failure.column,
+            end_line=None,
+        )
+        suffix = f"  {location}" if location else ""
+        lines.append(f"{subject}: {failure.message}{suffix}")
+    for target in _results_targets(record):
+        for analyzer in target.analyzers:
+            if analyzer.status != "failed":
+                continue
+            detail = f" - {analyzer.summary}" if analyzer.summary else ""
+            lines.append(f"{target.target_name}/{analyzer.key}: failed{detail}")
+    return tuple(dict.fromkeys(lines))
+
+
+def _add_information_nodes(
+    parent: _TreeNode[_ResultsNodeData],
+    record: RunRecord,
+    warnings: Sequence[str],
+) -> None:
+    """Add run information, run problems, and warnings above the module roots."""
+    information = parent.add(Text("Run information"), data=None)
+    for line in _run_information_lines(record):
+        information.add_leaf(Text(sanitize_terminal_label(line)), data=None)
+    information.expand()
+
+    problems = _run_problem_lines(record)
+    if problems:
+        problem_node = parent.add(Text("Run problems"), data=None)
+        for line in problems:
+            problem_node.add_leaf(Text(sanitize_terminal_label(line)), data=None)
+        problem_node.expand()
+
+    if warnings:
+        warning_node = parent.add(Text("Warnings"), data=None)
+        for line in warnings:
+            warning_node.add_leaf(Text(sanitize_terminal_label(line)), data=None)
+        warning_node.expand()
+
+
 def _populate_module_navigation(
     tree: _ResultsTree,
     record: RunRecord,
     *,
     acknowledged: frozenset[str] = frozenset(),
+    warnings: Sequence[str] = (),
 ) -> _ModuleNavigation:
     tree.reset("", data=None)
     tree.show_root = False
     navigation = _ModuleNavigation()
+    _add_information_nodes(tree.root, record, warnings)
     fully_acknowledged = _fully_acknowledged_paths(record, acknowledged)
     for target in _results_targets(record):
         if not any(analyzer.findings for analyzer in target.analyzers):
@@ -996,6 +1101,11 @@ class _ResultsHost(_QueryHost, Protocol):
     _results_acknowledged: frozenset[str]
     _selected_results_module: _ModuleSelection | None
     _results_show_empty_analyzers_flag: bool
+    _project_load_warnings: tuple[str, ...]
+    _project_scan_warnings: tuple[str, ...]
+    _project_scan_errors: tuple[str, ...]
+    _limit_notices: tuple[str, ...]
+    _unreadable_runs_pruned: bool
 
     def call_after_refresh(self, callback: Callable[..., object], *args: object) -> bool: ...
     def present_request(
@@ -1012,6 +1122,8 @@ class _ResultsHost(_QueryHost, Protocol):
     def _refresh_results_view(self) -> None: ...
     def _apply_pending_results_run_selection(self) -> None: ...
     def _toggle_results_acknowledgement(self, run_id: str, key: str) -> None: ...
+    def _results_warning_lines(self) -> tuple[str, ...]: ...
+    def _prune_unreadable_runs_once(self) -> None: ...
 
 
 def on_tree_node_selected(self: _ResultsHost, event: _TreeBase.NodeSelected[_ResultsNodeData]) -> None:
@@ -1078,6 +1190,29 @@ def _toggle_results_acknowledgement(self: _ResultsHost, run_id: str, key: str) -
         findings_report.set_acknowledged(updated, run_id=run_id)
     _refresh_results_module_colors(self, updated)
     self._write_output(message)
+
+
+def _results_warning_lines(self: _ResultsHost) -> tuple[str, ...]:
+    """Project and run warnings shown above the module roots."""
+    lines = [
+        *self._project_load_warnings,
+        *self._project_scan_warnings,
+        *(f"[error] {message}" for message in self._project_scan_errors),
+        *self._limit_notices,
+    ]
+    return tuple(dict.fromkeys(lines))
+
+
+def _prune_unreadable_runs_once(self: _ResultsHost) -> None:
+    """Remove corrupt run records once per session and report the count."""
+    if self._unreadable_runs_pruned:
+        return
+    self._unreadable_runs_pruned = True
+    report = prune_unreadable_runs()
+    if report.unreadable:
+        count = report.unreadable
+        label = "record" if count == 1 else "records"
+        self._write_output(f"Pruned {count} unreadable run {label}.")
 
 
 def _current_project_path(self: _ResultsHost) -> str:
@@ -1207,10 +1342,16 @@ def _render_results_tree(self: _ResultsHost, record: RunRecord) -> None:
         )
         _query_required(self, "#results-findings-host", _VerticalBase).mount(findings_report)
         self._results_findings_widget = findings_report
-    render_key = record.run_id
+    warnings = self._results_warning_lines()
+    render_key = f"{record.run_id}:{hash(warnings)}"
     if getattr(self, "_results_tree_render_key", None) != render_key:
         acknowledged = load_run_acknowledgements(record.run_id)
-        navigation = _populate_module_navigation(tree, record, acknowledged=acknowledged)
+        navigation = _populate_module_navigation(
+            tree,
+            record,
+            acknowledged=acknowledged,
+            warnings=warnings,
+        )
         self._results_navigation = navigation
         self._results_tree_render_key = render_key
         self._results_tree_run_id = record.run_id
@@ -1307,6 +1448,7 @@ def _walk_tree_nodes(
 
 
 def _refresh_results_view(self: _ResultsHost) -> None:
+    self._prune_unreadable_runs_once()
     self._refresh_results_runs_list()
     summaries = self._results_run_summaries
     if not summaries:
@@ -1388,6 +1530,8 @@ class _TextualResultsMixin:
     _toggle_results_show_empty_analyzers = _toggle_results_show_empty_analyzers
     _delete_selected_run = _delete_selected_run
     _refresh_results_view = _refresh_results_view
+    _results_warning_lines = _results_warning_lines
+    _prune_unreadable_runs_once = _prune_unreadable_runs_once
 
 
 __all__ = ["_TextualResultsMixin", "_module_findings_report"]

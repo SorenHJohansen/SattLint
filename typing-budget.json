@@ -552,6 +552,13 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "src/sattlint/application/update_check.py": {
+    "any": 0,
+    "cast": 2,
+    "object": 8,
+    "pyright": 0,
+    "type_ignore": 0
+  },
   "src/sattlint/cache/__init__.py": {
     "any": 0,
     "cast": 0,
@@ -646,7 +653,7 @@
   "src/sattlint/cli/entry.py": {
     "any": 0,
     "cast": 2,
-    "object": 0,
+    "object": 1,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -967,15 +974,15 @@
   },
   "src/sattlint/ui/_app_textual_analyze.py": {
     "any": 0,
-    "cast": 0,
-    "object": 12,
+    "cast": 1,
+    "object": 16,
     "pyright": 1,
     "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_app.py": {
     "any": 0,
     "cast": 0,
-    "object": 2,
+    "object": 3,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1017,7 +1024,7 @@
   "src/sattlint/ui/_app_textual_setup_display.py": {
     "any": 0,
     "cast": 0,
-    "object": 1,
+    "object": 3,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1053,6 +1060,13 @@
     "any": 0,
     "cast": 0,
     "object": 1,
+    "pyright": 0,
+    "type_ignore": 0
+  },
+  "src/sattlint/utils/update_cache.py": {
+    "any": 0,
+    "cast": 3,
+    "object": 6,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1647,7 +1661,7 @@
   "tests/app/test_app_textual_analyze_run.py": {
     "any": 0,
     "cast": 0,
-    "object": 27,
+    "object": 33,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1661,14 +1675,14 @@
   "tests/app/test_app_textual_app_coverage.py": {
     "any": 0,
     "cast": 0,
-    "object": 4,
+    "object": 7,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_app_textual_change_review.py": {
     "any": 0,
     "cast": 1,
-    "object": 4,
+    "object": 15,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1709,15 +1723,15 @@
   },
   "tests/app/test_app_textual_settings.py": {
     "any": 0,
-    "cast": 2,
-    "object": 31,
+    "cast": 14,
+    "object": 38,
     "pyright": 1,
     "type_ignore": 1
   },
   "tests/app/test_app_textual_setup.py": {
     "any": 0,
     "cast": 0,
-    "object": 24,
+    "object": 30,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1748,6 +1762,13 @@
     "object": 3,
     "pyright": 1,
     "type_ignore": 1
+  },
+  "tests/app/test_app_textual_snapshots.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 4,
+    "pyright": 1,
+    "type_ignore": 0
   },
   "tests/app/test_app_textual_startup.py": {
     "any": 0,
@@ -1858,6 +1879,13 @@
     "any": 0,
     "cast": 0,
     "object": 13,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/app/test_update_check.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 7,
     "pyright": 1,
     "type_ignore": 0
   },

@@ -25,7 +25,7 @@ from textual.widgets import Button, ListItem, ListView, SelectionList
 from .. import config as config_module
 from ..application.cancellation import AnalysisCancellation
 from ..config._narrow import is_object_list, is_object_mapping, is_object_sequence
-from ..config.analysis import BYTE_LIMIT_CEILINGS
+from ..config.analysis import BYTE_LIMIT_CEILINGS, limit_override_notices
 from ..config.string_capacities import (
     STRING_CAPACITY_KEYS,
     StringCapacitiesDict,
@@ -44,8 +44,12 @@ from ..project.io import (
     init_project as _init_project,
 )
 from ..project.io import (
+    migrate_project as _migrate_project,
+)
+from ..project.io import (
     save_project as _save_slproj,
 )
+from ..project.targets import scan_project_targets
 from ..project.types import ProjectDict
 from ..runs import RunRecord, RunSummary
 from ..types import JsonObject, JsonValue
@@ -213,6 +217,13 @@ class _ActionsHost(_QueryHost, Protocol):
     _selected_run_record: RunRecord | None
     _results_run_summaries: list[RunSummary]
     _results_empty_state_written: bool
+    _migration_required: bool
+    _show_advanced: bool
+    _last_review_output_dir: Path | None
+    _project_load_warnings: tuple[str, ...]
+    _project_scan_warnings: tuple[str, ...]
+    _project_scan_errors: tuple[str, ...]
+    _limit_notices: tuple[str, ...]
 
     @property
     def _results_tree_widget(self) -> _ResultsTreeHandle | None: ...
@@ -271,6 +282,7 @@ class _ActionsHost(_QueryHost, Protocol):
     def _analyze_note_text(self) -> str: ...
     def _select_all_analyzers(self) -> None: ...
     def _clear_selected_analyzers(self) -> None: ...
+    def _save_analyzer_selection(self) -> None: ...
     def _run_selected_analyzers(self) -> None: ...
     def _run_generate_change_review(self) -> None: ...
     def _refresh_setup_target_list(self) -> None: ...
@@ -279,6 +291,12 @@ class _ActionsHost(_QueryHost, Protocol):
     def _ensure_input_limits_editor(self) -> None: ...
     def _refresh_input_limit_labels(self) -> None: ...
     def _handle_input_limit_button(self, button_id: str) -> bool: ...
+    def _ensure_analysis_settings_editor(self) -> None: ...
+    def _ensure_layout_settings_editor(self) -> None: ...
+    def _ensure_ceiling_editor(self) -> None: ...
+    def _refresh_analysis_setting_labels(self) -> None: ...
+    def _refresh_ceiling_labels(self) -> None: ...
+    def _handle_analysis_setting_button(self, button_id: str) -> bool: ...
     def _setup_note_text(self) -> str: ...
     def _remove_selected_setup_target(self, target_name: str | None = None) -> None: ...
     def _open_dir_picker(self, field_key: str, *, label: str, is_list: bool = False) -> None: ...
@@ -292,7 +310,8 @@ class _ActionsHost(_QueryHost, Protocol):
     def _toggle_app_section_flag(self, key: str, subkey: str, *, label: str) -> None: ...
     def _queue_app_int_prompt(self, key: str, subkey: str, *, label: str) -> None: ...
     def _toggle_app_debug(self) -> None: ...
-    def _open_review_output_dir_picker(self) -> None: ...
+    def _toggle_update_checks(self) -> None: ...
+    def _check_for_updates_now(self) -> None: ...
     def _refresh_results_view(self) -> None: ...
     def _toggle_results_show_empty_analyzers(self) -> None: ...
     def _expand_all_results(self) -> None: ...
@@ -333,7 +352,10 @@ class _ActionsHost(_QueryHost, Protocol):
     def _interaction_screen_active(self) -> bool: ...
     def _project_loaded(self) -> bool: ...
     def _interaction_locked(self) -> bool: ...
-    def _load_project_object(self, project: SattLintProjectFile) -> None: ...
+    def _refresh_project_scan(self) -> None: ...
+    def _toggle_advanced(self) -> None: ...
+    def _load_project_object(self, project: SattLintProjectFile, *, prompt_migration: bool = True) -> None: ...
+    def _apply_loaded_project(self, project: SattLintProjectFile) -> None: ...
     def _start_project_ast_refresh(self) -> None: ...
     def _finish_project_ast_refresh(self, result: _AstRefreshModalResult | None) -> None: ...
     def _open_project_browser(self) -> None: ...
@@ -1198,6 +1220,12 @@ def _refresh_view(self: _ActionsHost) -> None:  # noqa: PLR0915
         tab.set_class(tab_view == self._active_view, "nav-tab-active")
 
     no_project = not self._project_loaded()
+    if no_project:
+        self._project_load_warnings = ()
+        self._project_scan_warnings = ()
+        self._project_scan_errors = ()
+        self._limit_notices = ()
+        self._migration_required = False
 
     if analyze_view:
         self._refresh_analyze_list()
@@ -1209,6 +1237,8 @@ def _refresh_view(self: _ActionsHost) -> None:  # noqa: PLR0915
             self._refresh_setup_target_list()
             self._refresh_setup_settings_labels()
             self._ensure_string_capacity_editor()
+            self._ensure_analysis_settings_editor()
+            self._ensure_layout_settings_editor()
             self._ensure_input_limits_editor()
         # Every control in this view belongs to a project. With no project the
         # whole settings column and the target actions are hidden together,
@@ -1218,7 +1248,22 @@ def _refresh_view(self: _ActionsHost) -> None:  # noqa: PLR0915
             self.query_one("#setup-targets-actions", Horizontal).set_class(no_project, "is-hidden")
 
     if settings_view:
+        self._ensure_ceiling_editor()
         self._refresh_settings_labels()
+
+    advanced_hidden = not self._show_advanced
+    advanced_groups = (
+        "setup-group-layout",
+        "setup-group-limits",
+        "settings-group-ceilings",
+    )
+    for group_id in advanced_groups:
+        with suppress(NoMatches, WrongType):
+            self.query_one(f"#{group_id}", Vertical).set_class(advanced_hidden, "is-hidden")
+    toggle_label = "Hide advanced" if self._show_advanced else "Show advanced"
+    for button_id in ("setup-toggle-advanced", "settings-toggle-advanced"):
+        with suppress(NoMatches, WrongType):
+            self.query_one(f"#{button_id}", Button).label = toggle_label
 
     if results_view:
         if no_project:
@@ -1235,15 +1280,80 @@ def _interaction_locked(self: _ActionsHost) -> bool:
     return not self._project_loaded() or self._ast_refresh_pending
 
 
-def _load_project_object(self: _ActionsHost, project: SattLintProjectFile) -> None:
+def _refresh_project_scan(self: _ActionsHost) -> None:
+    """Refresh the target scan and limit notices used by the warnings views."""
+    scan = scan_project_targets(self._cfg)
+    self._project_scan_warnings = tuple(scan.warnings)
+    self._project_scan_errors = tuple(scan.errors)
+    self._limit_notices = tuple(limit_override_notices(self._cfg))
+
+
+def _toggle_advanced(self: _ActionsHost) -> None:
+    """Show or hide the advanced settings rows in both settings views."""
+    self._show_advanced = not self._show_advanced
+    label = "shown" if self._show_advanced else "hidden"
+    self._refresh_view()
+    self._refresh_shell_state()
+    self._write_output(f"Advanced settings are {label}.")
+
+
+def _load_project_object(
+    self: _ActionsHost,
+    project: SattLintProjectFile,
+    *,
+    prompt_migration: bool = True,
+) -> None:
+    version = int(project.data.get("slproj_version", _SLPROJ_VERSION))
+    if version < _SLPROJ_VERSION and prompt_migration:
+
+        def _apply_migration(response: _InteractionResponse) -> None:
+            if not bool(response):
+                self._migration_required = True
+                self._apply_loaded_project(project)
+                self._write_output("Configuration uses an older project version. Migrate it before saving changes.")
+                return
+            try:
+                migration = _migrate_project(project.path)
+            except (OSError, ValueError) as exc:
+                self._report_error("Migration failed", f"Failed to migrate configuration: {exc}")
+                return
+            backup = f" Backup: {migration.backup_path}." if migration.backup_path else ""
+            self._load_project_object(_load_project_fn(project.path), prompt_migration=False)
+            self._write_output(f"Migrated configuration to project version {_SLPROJ_VERSION}.{backup}")
+
+        self.present_request(
+            InteractionRequest(
+                kind="confirm",
+                title="Migrate configuration",
+                message=f"{project.path.name} uses an older project version. Migrate it now?",
+                note="A version 1 backup is written beside the project before it is upgraded.",
+            ),
+            on_response_fn=_apply_migration,
+        )
+        return
+    self._migration_required = version < _SLPROJ_VERSION
+    self._apply_loaded_project(project)
+
+
+def _apply_loaded_project(self: _ActionsHost, project: SattLintProjectFile) -> None:
     self._project = project
     self._cfg = project.to_default_merged_config_dict(self._app_only_cfg)
     self._project_path = project.path
+    self._project_load_warnings = tuple(project.warnings)
+    self._refresh_project_scan()
     self._dirty = False
     self._startup_output = ""
-    self._seed_analyze_selection(project.analyzers)
+    if project.analyzers:
+        self._seed_analyze_selection(project.analyzers)
+    else:
+        self._seed_analyze_selection(self._analyzer_entry_ids())
     self._ast_refresh_pending = True
     self._clear_session_output()
+    if tuple(self.children):
+        for warning in (*project.warnings, *self._project_scan_warnings):
+            self._write_output(f"Warning: {warning}")
+        for error in self._project_scan_errors:
+            self._write_output(f"Error: {error}")
     self._refresh_summary()
     self._refresh_view()
     self._refresh_shell_state()
@@ -1336,19 +1446,20 @@ def _confirm_delete_configuration(self: _ActionsHost, path: Path) -> None:
 def _new_project(self: _ActionsHost) -> None:
     if self._active_request is not None:
         return
-    default_path = Path.cwd() / f"project{_SLPROJ_FILENAME}"
+    projects_dir = config_module.get_projects_dir()
+    default_path = projects_dir / f"project{_SLPROJ_FILENAME}"
     request = InteractionRequest(
         kind="prompt",
         title="New configuration",
-        message="Enter the path for the new configuration.",
+        message="Enter the name or path for the new configuration.",
         default=str(default_path),
-        note="Relative paths resolve from the current directory, not the configuration folder.",
+        note="Relative names resolve inside the SattLint configuration folder.",
     )
 
     def _resolve_project_path(raw: str) -> Path:
         target = Path(raw).expanduser()
         if not target.is_absolute():
-            target = Path.cwd() / target
+            target = projects_dir / target
         if raw.endswith(("/", "\\")) or target.is_dir():
             target = target / f"project{_SLPROJ_FILENAME}"
         elif target.suffix.lower() != _SLPROJ_FILENAME:
@@ -1451,6 +1562,12 @@ def _persist_project(self: _ActionsHost) -> bool:
     project = self._project
     if project is None:
         return False
+    if self._migration_required:
+        self._report_error(
+            "Configuration needs migration",
+            "This project uses an older project version. Migrate it before saving changes.",
+        )
+        return False
     cfg_raw: Mapping[str, object] = self._cfg
     root = project.root
     try:
@@ -1504,6 +1621,7 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
     analyze_select_all_button = _query_required(self, "#analyze-select-all", Button)
     output_generate_change_review_button = _query_required(self, "#output-generate-change-review", Button)
     analyze_clear_selection_button = _query_required(self, "#analyze-clear-selection", Button)
+    analyze_save_selection_button = _query_required(self, "#analyze-save-selection", Button)
     analyze_clear_output_button = _query_required(self, "#analyze-clear-output", Button)
 
     self._sync_output_title_spinner()
@@ -1533,6 +1651,13 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
     )
     analyze_clear_selection_button.disabled = (
         toolbar_disabled or not analyze_view or interaction_locked or not bool(self._analyze_selected_entry_ids)
+    )
+    analyze_save_selection_button.disabled = (
+        toolbar_disabled
+        or not analyze_view
+        or interaction_locked
+        or not self._project_loaded()
+        or not bool(selected_keys)
     )
     analyze_clear_output_button.disabled = toolbar_disabled or not analyze_view
     results_expand_button = _query_required(self, "#results-expand-all", Button)
@@ -1582,8 +1707,9 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
         "settings-toggle-run-history",
         "settings-edit-run-history-limit",
         "settings-toggle-debug",
+        "settings-toggle-updates",
+        "settings-check-updates",
         "settings-edit-output-retention",
-        "settings-edit-review-output-dir",
     ):
         _query_required(self, f"#{btn_id}", Button).disabled = toolbar_disabled or not settings_view
     for capacity_key in STRING_CAPACITY_KEYS:
@@ -1627,13 +1753,18 @@ def on_button_pressed(self: _ActionsHost, event: Button.Pressed) -> None:
         return
     if self._handle_string_capacity_button(button_id):
         return
+    if self._handle_analysis_setting_button(button_id):
+        return
     button_actions: dict[str, Callable[[], None]] = {
+        "setup-toggle-advanced": self._toggle_advanced,
+        "settings-toggle-advanced": self._toggle_advanced,
         "setup-target-remove": lambda: self._remove_selected_setup_target(self._selected_configured_target),
         "setup-target-browse": self._open_file_browser,
         "analyze-run-selected": self._run_selected_analyzers,
         "analyze-cancel-run": self._request_cancel_active_action,
         "analyze-select-all": self._select_all_analyzers,
         "analyze-clear-selection": self._clear_selected_analyzers,
+        "analyze-save-selection": self._save_analyzer_selection,
         "analyze-clear-output": self._clear_output_and_refocus,
         "results-expand-all": self._expand_all_results,
         "results-collapse-all": self._collapse_all_results,
@@ -1654,10 +1785,11 @@ def on_button_pressed(self: _ActionsHost, event: Button.Pressed) -> None:
             "run_history", "limit", label="keep last N runs"
         ),
         "settings-toggle-debug": self._toggle_app_debug,
+        "settings-toggle-updates": self._toggle_update_checks,
+        "settings-check-updates": self._check_for_updates_now,
         "settings-edit-output-retention": lambda: self._queue_app_int_prompt(
             "output", "retention_lines", label="session output retention"
         ),
-        "settings-edit-review-output-dir": self._open_review_output_dir_picker,
         "menu-help": self._open_help_popup,
     }
     action = button_actions.get(button_id)
@@ -1777,7 +1909,10 @@ else:
         on_click = on_click
         _project_loaded = _project_loaded
         _interaction_locked = _interaction_locked
+        _refresh_project_scan = _refresh_project_scan
+        _toggle_advanced = _toggle_advanced
         _load_project_object = _load_project_object
+        _apply_loaded_project = _apply_loaded_project
         _start_project_ast_refresh = _start_project_ast_refresh
         _finish_project_ast_refresh = _finish_project_ast_refresh
         _open_project_browser = _open_project_browser

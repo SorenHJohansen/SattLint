@@ -15,9 +15,8 @@ from textual.widgets import RichLog, Static
 
 from ..cli.interaction import MenuInteraction
 from ..config.types import ConfigDict
-from ..core.syntax import CodeMode, code_ext_candidates, normalize_code_mode
 from ..project.root_order import ordered_roots
-from ..utils.casefolding import identifier_key
+from ..project.targets import ProjectTargetCandidate, scan_project_target_candidates
 
 if TYPE_CHECKING:
     from textual.visual import VisualType
@@ -184,11 +183,8 @@ class _ShellViewState:
     note: str
 
 
-@dataclass(frozen=True)
-class _SetupTargetCandidate:
-    name: str
-    files: tuple[Path, ...]
-    available: bool
+#: The Setup view's candidate shape is the shared project target candidate.
+_SetupTargetCandidate = ProjectTargetCandidate
 
 
 @dataclass(frozen=True)
@@ -408,58 +404,9 @@ def _config_directory_paths(cfg: ConfigDict) -> tuple[Path, ...]:
     return ordered_roots(roots)
 
 
-def _setup_candidate_is_available(cfg: ConfigDict, files: tuple[Path, ...]) -> bool:
-    mode = normalize_code_mode(str(cfg.get("mode", "official")).strip().casefold()) or CodeMode.OFFICIAL
-    allowed_extensions = set(code_ext_candidates(mode))
-    return any(path.suffix.casefold() in allowed_extensions for path in files)
-
-
 def discover_setup_target_candidates(cfg: ConfigDict) -> tuple[_SetupTargetCandidate, ...]:
-    preview_extensions = {".s", ".x", ".l", ".z"}
-    candidate_program_extensions = {".s", ".x"}
-    preview_files_by_stem: dict[str, list[Path]] = {}
-    candidate_keys: set[str] = set()
-    ordered_directories = tuple(path.resolve() for path in _config_directory_paths(cfg))
-    directory_order = {path: index for index, path in enumerate(ordered_directories)}
-
-    for directory in _config_directory_paths(cfg):
-        if not directory.exists() or not directory.is_dir():
-            continue
-        try:
-            entries = sorted(directory.iterdir(), key=lambda path: identifier_key(path.name))
-        except OSError:
-            continue
-
-        for entry in entries:
-            if not entry.is_file():
-                continue
-            suffix = entry.suffix.casefold()
-            if suffix not in preview_extensions:
-                continue
-            key = identifier_key(entry.stem)
-            preview_files_by_stem.setdefault(key, []).append(entry)
-            if suffix in candidate_program_extensions:
-                candidate_keys.add(key)
-
-    candidates: list[_SetupTargetCandidate] = []
-    for key in candidate_keys:
-        discovered_files = preview_files_by_stem[key]
-
-        def _preview_sort_key(path: Path) -> tuple[int, str, str]:
-            resolved = path.resolve()
-            parent_rank = directory_order.get(resolved.parent, len(directory_order))
-            return (parent_rank, identifier_key(resolved.name), resolved.as_posix().casefold())
-
-        unique_files = tuple(sorted({path.resolve() for path in discovered_files}, key=_preview_sort_key))
-        candidates.append(
-            _SetupTargetCandidate(
-                name=unique_files[0].stem,
-                files=unique_files,
-                available=_setup_candidate_is_available(cfg, unique_files),
-            )
-        )
-
-    return tuple(sorted(candidates, key=lambda candidate: identifier_key(candidate.name)))
+    """Discover units through the one shared project target scan."""
+    return scan_project_target_candidates(cfg)
 
 
 # The sibling UI modules import these helpers and widget classes, which per-file

@@ -77,6 +77,12 @@ TOP_LEVEL_CONFIG_FIELDS: dict[str, TopLevelConfigField] = {
             "Leave empty to use the default change-review directory."
         ),
     ),
+    "updates": TopLevelConfigField(
+        {
+            "enabled": True,
+        },
+        "Release update checks: whether the interactive shell checks PyPI and advises an upgrade.",
+    ),
     "analysis": TopLevelConfigField(
         {},
         "Analyzer-specific configuration.",

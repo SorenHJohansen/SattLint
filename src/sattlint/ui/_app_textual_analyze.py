@@ -11,7 +11,7 @@ from collections.abc import Callable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, Self
+from typing import TYPE_CHECKING, Protocol, Self, cast
 from weakref import WeakKeyDictionary
 
 from textual.containers import Vertical
@@ -32,6 +32,7 @@ from ._app_textual_shared import (
     _QueryHost,
     _stringify_value,
 )
+from ._app_textual_widgets import _FileBrowserScreen
 
 if TYPE_CHECKING:
     from textual.widget import Widget
@@ -106,6 +107,8 @@ class _AnalyzeHost(_QueryHost, Protocol):
 
     _cfg: ConfigDict
     _project_path: Path | None
+    _project: object | None
+    _last_review_output_dir: Path | None
     _analysis_handlers: dict[str, Callable[..., object]]
     _analyze_focused_entry_id: str | None
     _analyze_selected_entry_ids: set[str]
@@ -122,6 +125,11 @@ class _AnalyzeHost(_QueryHost, Protocol):
     def _write_output(self, text: str) -> None: ...
     def _emit_output_from_thread(self, text: str) -> None: ...
     def _call_on_ui[ReturnT](self, callback: Callable[..., ReturnT], *args: object, **kwargs: object) -> None: ...
+    def push_screen[ScreenResultT](
+        self,
+        screen: object,
+        callback: Callable[[ScreenResultT | None], None] | None = None,
+    ) -> object: ...
     def _clear_session_output(self) -> None: ...
     def _refresh_view(self) -> None: ...
     def _refresh_shell_state(self) -> None: ...
@@ -171,9 +179,15 @@ class _AnalyzeHost(_QueryHost, Protocol):
         project_path: str | None = None,
         cancellation: AnalysisCancellation | None = None,
     ) -> None: ...
+    def _save_analyzer_selection(self) -> None: ...
+    def _persist_project(self) -> bool: ...
     def _finish_analysis_run(self, result: object) -> None: ...
     def _execute_generate_change_review(
-        self, cfg: ConfigDict | None = None, targets: Sequence[str] | None = None
+        self,
+        cfg: ConfigDict | None = None,
+        targets: Sequence[str] | None = None,
+        *,
+        output_dir: Path | None = None,
     ) -> None: ...
 
 
@@ -622,6 +636,35 @@ def _clear_selected_analyzers(self: _AnalyzeHost) -> None:
     self._write_output("Cleared the analyzer selection and session output.")
 
 
+def _save_analyzer_selection(self: _AnalyzeHost) -> None:
+    project = self._project
+    if project is None:
+        self._write_output("No configuration is open, so the selection cannot be saved.")
+        return
+    selected_keys = self._selected_analyzer_keys()
+    if not selected_keys:
+        self._write_output("Select at least one analyzer before saving the selection.")
+        return
+    try:
+        data = getattr(project, "data", None)
+        if not isinstance(data, dict):
+            self._write_output("The open configuration cannot be updated.")
+            return
+        data = cast(dict[str, object], data)
+        previous = data.get("analyzers")
+        data["analyzers"] = list(selected_keys)
+    except (AttributeError, TypeError):
+        self._write_output("The open configuration cannot be updated.")
+        return
+    if not self._persist_project():
+        data["analyzers"] = previous
+        return
+    count = len(selected_keys)
+    label = "analyzer" if count == 1 else "analyzers"
+    self._write_output(f"Saved {count} selected {label} to the project.")
+    self._refresh_shell_state()
+
+
 def _select_all_analyzers(self: _AnalyzeHost) -> None:
     entry_ids = self._analyzer_entry_ids()
     if not entry_ids:
@@ -641,21 +684,40 @@ def _run_generate_change_review(self: _AnalyzeHost) -> None:
     if not self._setup_has_targets():
         self._write_output("No configured analysis targets are available for Change Review.")
         return
-    cfg = deepcopy(self._cfg)
-    targets = list(self._configured_target_names())
+    start_dir = self._last_review_output_dir
+    if start_dir is None:
+        start_dir = self._project_path.parent if self._project_path is not None else Path.cwd()
 
-    def _run_review(snapshot_cfg: ConfigDict = cfg, snapshot_targets: list[str] = targets) -> None:
-        self._execute_generate_change_review(snapshot_cfg, snapshot_targets)
+    def _on_output_dir(result: Path | str | None) -> None:
+        if not isinstance(result, Path):
+            self._write_output("Change Review canceled. No artifacts were written.")
+            return
+        self._last_review_output_dir = result
+        cfg = deepcopy(self._cfg)
+        targets = list(self._configured_target_names())
 
-    self._start_action(
-        "Generate Change Review",
-        _run_review,
-        action_id="action-change-review",
-    )
+        def _run_review(
+            snapshot_cfg: ConfigDict = cfg,
+            snapshot_targets: list[str] = targets,
+            output_dir: Path = result,
+        ) -> None:
+            self._execute_generate_change_review(snapshot_cfg, snapshot_targets, output_dir=output_dir)
+
+        self._start_action(
+            "Generate Change Review",
+            _run_review,
+            action_id="action-change-review",
+        )
+
+    self.push_screen(_FileBrowserScreen(start_paths=[start_dir], directory_only=True), _on_output_dir)
 
 
 def _execute_generate_change_review(
-    self: _AnalyzeHost, cfg: ConfigDict | None = None, targets: Sequence[str] | None = None
+    self: _AnalyzeHost,
+    cfg: ConfigDict | None = None,
+    targets: Sequence[str] | None = None,
+    *,
+    output_dir: Path | None = None,
 ) -> None:
     if cfg is None:
         cfg = self._cfg
@@ -667,7 +729,7 @@ def _execute_generate_change_review(
         self._emit_output_from_thread("The Change Review generator is unavailable in the current Textual session.")
         return
     try:
-        summary = handler(cfg, targets)
+        summary = handler(cfg, targets, output_dir=output_dir)
     except Exception as exc:  # noqa: BLE001
         self._emit_output_from_thread(f"Change Review failed: {exc}")
         return
@@ -702,6 +764,7 @@ class _TextualAnalyzeMixin:
     _execute_analyzers = _execute_analyzers
     _finish_analysis_run = _finish_analysis_run
     _clear_selected_analyzers = _clear_selected_analyzers
+    _save_analyzer_selection = _save_analyzer_selection
     _select_all_analyzers = _select_all_analyzers
     _run_generate_change_review = _run_generate_change_review
     _execute_generate_change_review = _execute_generate_change_review

@@ -83,3 +83,26 @@ def test_a_failed_replace_removes_the_temporary_file(tmp_path: Path, monkeypatch
 
     assert list(tmp_path.glob("*.tmp")) == []
     assert not path.exists()
+
+
+def test_save_app_analysis_ceilings_creates_a_missing_file(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+
+    config_io.save_app_analysis_ceilings(path, {"source_byte_limit_ceiling": 128})
+
+    assert _read_toml(path)["analysis"] == {"source_byte_limit_ceiling": 128}
+
+
+def test_save_app_analysis_ceilings_skips_non_ceiling_keys(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text("[analysis]\ncyclomatic_step_threshold = 5\n", encoding="utf-8")
+
+    config_io.save_app_analysis_ceilings(
+        path,
+        {"source_byte_limit_ceiling": 128, "cyclomatic_step_threshold": 9},
+    )
+
+    assert _read_toml(path)["analysis"] == {
+        "cyclomatic_step_threshold": 5,
+        "source_byte_limit_ceiling": 128,
+    }

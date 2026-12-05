@@ -39,6 +39,14 @@ class ReviewConfigOverride(TypedDict, total=False):
     output_dir: ConfigPathValue
 
 
+class UpdatesConfig(TypedDict):
+    enabled: bool
+
+
+class UpdatesConfigOverride(TypedDict, total=False):
+    enabled: bool
+
+
 class AnalysisConfig(TypedDict):
     unsafe_default_tokens: list[str]
     cyclomatic_module_threshold: int
@@ -91,6 +99,7 @@ class ConfigDict(TypedDict):
     run_history: RunHistoryConfig
     output: OutputConfig
     review: ReviewConfig
+    updates: UpdatesConfig
     analysis: AnalysisConfig
 
 
@@ -106,6 +115,7 @@ class ConfigOverrideDict(TypedDict, total=False):
     run_history: RunHistoryConfigOverride
     output: OutputConfigOverride
     review: ReviewConfigOverride
+    updates: UpdatesConfigOverride
     analysis: AnalysisConfigOverride
 
 
@@ -124,4 +134,6 @@ __all__ = [
     "RunHistoryConfig",
     "RunHistoryConfigOverride",
     "StringCapacitiesDict",
+    "UpdatesConfig",
+    "UpdatesConfigOverride",
 ]

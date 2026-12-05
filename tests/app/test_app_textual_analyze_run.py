@@ -12,7 +12,7 @@ from textual.widgets import Button
 
 from sattlint import ui as app_textual
 from sattlint.core.progress import AnalysisProgressEvent, ProgressPhase
-from sattlint.project.io import init_project
+from sattlint.project.io import init_project, load_project
 from sattlint.ui import _app_textual_setup as app_textual_setup_module
 from tests.helpers.app_textual_support import (
     isolate_app_config_path,
@@ -756,7 +756,7 @@ def test_textual_execute_generate_change_review_uses_the_open_project_settings(
 ) -> None:
     captured: dict[str, object] = {}
 
-    def handler(cfg: object, targets: object) -> str:
+    def handler(cfg: object, targets: object, *, output_dir: object = None) -> str:
         captured["cfg"] = cfg
         captured["targets"] = targets
         return "Review written to /tmp/review.md"
@@ -783,7 +783,7 @@ def test_textual_execute_generate_change_review_accepts_explicit_settings(
 ) -> None:
     captured: dict[str, object] = {}
 
-    def handler(cfg: object, targets: object) -> str:
+    def handler(cfg: object, targets: object, *, output_dir: object = None) -> str:
         captured["cfg"] = cfg
         captured["targets"] = targets
         return "Review written to /tmp/explicit.md"
@@ -823,7 +823,7 @@ def test_textual_execute_generate_change_review_reports_an_unavailable_generator
 def test_textual_execute_generate_change_review_reports_a_generation_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def handler(_cfg: object, _targets: object) -> str:
+    def handler(_cfg: object, _targets: object, *, output_dir: object = None) -> str:
         raise ValueError("output directory is unavailable")
 
     app_instance = make_textual_app(
@@ -839,3 +839,71 @@ def test_textual_execute_generate_change_review_reports_a_generation_failure(
         "Generating Change Review for the configured project...",
         "Change Review failed: output directory is unavailable",
     ]
+
+
+def _analyzer_specs() -> list[object]:
+    return [SimpleNamespace(key="alpha", name="Alpha", description="Alpha checks", category="correctness")]
+
+
+def test_save_analyzer_selection_writes_the_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app(get_enabled_analyzers_fn=_analyzer_specs)
+    assert app_instance._project is not None
+    app_instance._analyze_selected_entry_ids = {"alpha"}
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    messages: list[str] = []
+    monkeypatch.setattr(app_instance, "_write_output", messages.append)
+
+    app_instance._save_analyzer_selection()
+
+    assert load_project(app_instance._project.path).data["analyzers"] == ["alpha"]
+    assert messages == ["Saved 1 selected analyzer to the project."]
+
+
+def test_save_analyzer_selection_restores_the_old_list_on_save_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app(get_enabled_analyzers_fn=_analyzer_specs)
+    assert app_instance._project is not None
+    app_instance._analyze_selected_entry_ids = {"alpha"}
+    app_instance._project.data["analyzers"] = ["old"]
+    monkeypatch.setattr(app_instance, "_persist_project", lambda: False)
+
+    app_instance._save_analyzer_selection()
+
+    assert app_instance._project.data["analyzers"] == ["old"]
+
+
+def test_save_analyzer_selection_reports_missing_project_and_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    no_project = make_textual_app(project=False)
+    messages: list[str] = []
+    monkeypatch.setattr(no_project, "_write_output", messages.append)
+    no_project._save_analyzer_selection()
+    assert messages == ["No configuration is open, so the selection cannot be saved."]
+
+    app_instance = make_textual_app(get_enabled_analyzers_fn=_analyzer_specs)
+    messages.clear()
+    monkeypatch.setattr(app_instance, "_write_output", messages.append)
+    app_instance._save_analyzer_selection()
+    assert messages == ["Select at least one analyzer before saving the selection."]
+
+
+def test_save_analyzer_selection_reports_an_unreadable_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app(get_enabled_analyzers_fn=_analyzer_specs)
+    app_instance._analyze_selected_entry_ids = {"alpha"}
+    messages: list[str] = []
+    monkeypatch.setattr(app_instance, "_write_output", messages.append)
+
+    app_instance._project = SimpleNamespace(data=None)
+    app_instance._save_analyzer_selection()
+    assert messages == ["The open configuration cannot be updated."]
+
+    class _BadDict(dict[str, object]):
+        def __setitem__(self, _key: str, _value: object) -> None:
+            raise TypeError("read only")
+
+    messages.clear()
+    app_instance._project = SimpleNamespace(data=_BadDict())
+    app_instance._save_analyzer_selection()
+    assert messages == ["The open configuration cannot be updated."]
