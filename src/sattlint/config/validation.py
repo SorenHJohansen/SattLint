@@ -50,6 +50,7 @@ VALID_ANALYSIS_KEYS: frozenset[str] = frozenset(
 VALID_RUN_HISTORY_KEYS = frozenset({"enabled", "limit"})
 VALID_OUTPUT_KEYS = frozenset({"retention_lines"})
 VALID_REVIEW_KEYS = frozenset({"output_dir"})
+VALID_UPDATES_KEYS = frozenset({"enabled"})
 VALID_STRING_CAPACITY_KEYS = frozenset(STRING_CAPACITY_KEYS)
 
 
@@ -140,6 +141,10 @@ def _strip_unknown_keys(cfg: ConfigObjectMap) -> None:
     if review is not None:
         _strip_section_keys(review, VALID_REVIEW_KEYS)
 
+    updates = _config_dict(cfg.get("updates"))
+    if updates is not None:
+        _strip_section_keys(updates, VALID_UPDATES_KEYS)
+
 
 def _load_time_config_warnings(cfg: Mapping[str, object]) -> tuple[ConfigValidationError, ...]:
     """Report keys that are about to be stripped, so a typo is not silently ignored."""
@@ -164,6 +169,7 @@ def _load_time_config_warnings(cfg: Mapping[str, object]) -> tuple[ConfigValidat
         ("run_history", VALID_RUN_HISTORY_KEYS),
         ("output", VALID_OUTPUT_KEYS),
         ("review", VALID_REVIEW_KEYS),
+        ("updates", VALID_UPDATES_KEYS),
     ):
         section = _config_dict(cfg.get(section_name))
         if section is not None:
@@ -283,7 +289,7 @@ def _string_capacity_validation_errors(cfg: Mapping[str, object]) -> list[Config
     return errors
 
 
-def validate_config(cfg: Mapping[str, object]) -> ConfigValidationResult:
+def validate_config(cfg: Mapping[str, object]) -> ConfigValidationResult:  # noqa: PLR0915
     errors: list[ConfigValidationError] = []
 
     for key, value in cfg.items():
@@ -401,6 +407,33 @@ def validate_config(cfg: Mapping[str, object]) -> ConfigValidationResult:
                 ConfigValidationError(
                     key_path="review.output_dir",
                     message="review.output_dir must be a directory path string.",
+                )
+            )
+
+    updates_value = cfg.get("updates")
+    updates = _config_dict(updates_value)
+    if updates_value is not None and updates is None:
+        errors.append(
+            ConfigValidationError(
+                key_path="updates",
+                message="updates must be a table/object.",
+            )
+        )
+    elif updates is not None:
+        for key in updates:
+            if key not in VALID_UPDATES_KEYS:
+                errors.append(
+                    ConfigValidationError(
+                        key_path=f"updates.{key}",
+                        message=f"Unknown updates key '{key}'. Expected one of: {', '.join(sorted(VALID_UPDATES_KEYS))}",
+                    )
+                )
+        enabled = updates.get("enabled", True)
+        if not isinstance(enabled, bool):
+            errors.append(
+                ConfigValidationError(
+                    key_path="updates.enabled",
+                    message="updates.enabled must be a boolean",
                 )
             )
 

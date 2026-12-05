@@ -30,7 +30,7 @@ code.
 | Accept known findings | `sattlint baseline update` | [Baseline](docs/cli.md#sattlint-baseline) |
 | Compare a run with the baseline | `sattlint baseline diff` | [Baseline diff](docs/cli.md#sattlint-baseline-diff) |
 | Generate Change Review artifacts | `sattlint review` | [Review](docs/cli.md#sattlint-review) |
-| Print the version | `sattlint --version` | [CLI reference](docs/cli.md) |
+| Print the version and any cached update advisory | `sattlint --version` | [CLI reference](docs/cli.md) |
 
 ## Typical pipelines
 

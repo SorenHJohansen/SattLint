@@ -15,7 +15,11 @@ the same application layer, so they produce the same findings and run records.
 The shell always starts with no project loaded.
 
 - **Open Configuration** opens an existing `.slproj` from the list or through **Browse**.
-- **New Configuration** scaffolds a new project file at the path you enter, defaulting to the current directory.
+- **New Configuration** scaffolds a new project file in the managed configuration folder. A relative name is resolved there; an absolute path is honored.
+- Opening a version 1 project asks to migrate it and writes a `.v1.bak` backup.
+  Declining keeps it readable but blocks saving until it is migrated.
+- The shell checks PyPI for a newer release at most once a day and prints one
+  advisory line in Session output. App Settings has the toggle and `Check now`.
 - **Help** shows first-run guidance and keyboard shortcuts.
 - **Quit** exits.
 
@@ -89,7 +93,20 @@ partially finished.
 
 ## Results view
 
-The Results view lists stored runs for the open project, newest first.
+The Results view lists stored runs for the open project, newest first. A run
+label carries only its timestamp. Selecting a run adds three synthetic
+top-level nodes above the target modules:
+
+- **Run information**: status, start and finish timestamps, target and analyzer
+  counts, finding and occurrence counts, truncation or cancellation, and the run
+  timestamp.
+- **Run problems**: failed targets and analyzers, with the failure message and
+  source location when the record carries one. The node is absent on a clean run.
+- **Warnings**: project load warnings, target scan warnings and errors, and
+  clamped-limit notices. The node is absent when there is nothing to report.
+
+Corrupt run records are pruned automatically when the Results view is first
+loaded. Records written by a newer schema stay protected for a newer build.
 
 - Select a run to load its target and module tree.
 - The left pane lists runs; the right pane shows the module tree above the
@@ -144,13 +161,19 @@ This view edits the open project file.
 - **ICF Folder**: the ICF configuration directory.
 - **Mode & Config**: switch between official and draft source resolution.
 - **String Capacities**: the required size of each SattLine string datatype.
-- **Input Limits**: the largest single source file and the largest combined
-  source size the loader accepts, entered and displayed in whole MB. Each label
-  shows the effective value; when the user configuration ceiling lowers a
-  project value, the label also names the requested value and the ceiling.
+- **Analysis Settings**: the unsafe-default token list and the behavior
+  thresholds for cyclomatic complexity and fan-in/fan-out.
+- **Layout Settings** and **Input Limits**, behind `Show advanced`: the module
+  grid and tolerance, and the resource limits for source files and ICF input.
+  Each limit label shows the effective value; when the user configuration
+  ceiling lowers a project value, the label also names the requested value and
+  the ceiling.
+- **Show advanced** is session-only and default off. It reveals the layout and
+  resource cards here and the ceiling card in App Settings.
 
 Numeric settings open a small popup over the current view. The popup accepts a
-whole number and closes on Cancel without changing the stored value.
+whole number and closes on Cancel without changing the stored value. The token
+list is entered as comma-separated text and must not be empty.
 
 Directory and target changes are saved back to the project file. A change that
 requires the parsed project to be refreshed marks the AST cache for refresh.
@@ -166,7 +189,14 @@ the user configuration:
 - **Run history**: enable or disable storage and set the retention limit.
 - **Debug logging**: enable verbose diagnostics.
 - **Session output retention**: how many lines the output pane keeps.
-- **Change Review output folder**: where review artifacts are written.
+- **Updates**: enable or disable the release check, and run `Check now` to
+  refresh it. The card shows the current version, the latest known version, and
+  the last check time.
+- **User Analysis Ceilings**, behind `Show advanced`: the five user-level bounds
+  a project cannot exceed.
+
+The Change Review output folder is not an app setting. The Change Review view
+asks for a destination on every run.
 
 Saving app settings preserves project keys in the same file and keeps unknown
 or stale keys on disk, so an out-of-date file does not block the save and a
@@ -177,7 +207,10 @@ downgrade does not lose a newer setting.
 The Change Review view generates Change Review artifacts for the configured
 project.
 
-- **Generate Change Review** runs the review for every configured target.
+- **Generate Change Review** asks for an output folder, then runs the review for
+  every configured target.
+- Cancel writes nothing. The picker starts at the project root or the last folder
+  used in the session.
 - Each successful target writes one JSON and one Markdown artifact.
 - A failed target is reported, and the remaining targets still run.
 - The generated file names are shown in the result message.

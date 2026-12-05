@@ -8,6 +8,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from rich.text import Text
+from textual.widgets import Tree
+from textual.widgets._tree import TreeNode
 
 from sattlint.application.findings import AnalysisFinding
 from sattlint.runs import RunAnalyzerRecord, RunModuleRecord, RunRecord, RunSummary, RunTargetRecord
@@ -25,7 +28,18 @@ __all__ = [
 ]
 
 
-def test_run_summary_label_shows_findings_and_occurrences() -> None:
+def _module_roots(
+    tree: Tree[app_textual_results_module._ModuleSelection | None],
+) -> list[TreeNode[app_textual_results_module._ModuleSelection | None]]:
+    return [node for node in tree.root.children if node.data is not None]
+
+
+def _plain_label(node: TreeNode[app_textual_results_module._ModuleSelection | None]) -> str:
+    label = node.label
+    return label.plain if isinstance(label, Text) else str(label)
+
+
+def test_run_summary_label_shows_only_the_timestamp() -> None:
     summary = RunSummary(
         run_id="run1",
         started_at="2026-09-06T10:00:00Z",
@@ -40,7 +54,9 @@ def test_run_summary_label_shows_findings_and_occurrences() -> None:
 
     label = app_textual_results_module._run_summary_label(summary)
 
-    assert "10 findings, 15 occurrences" in label
+    assert label == "09-06 10:05"
+    assert "findings" not in label
+    assert "occurrences" not in label
 
 
 def test_textual_results_view_lists_runs_and_renders_tree(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -98,8 +114,8 @@ def test_textual_results_view_lists_runs_and_renders_tree(monkeypatch: pytest.Mo
             tree = app_instance._results_tree_widget
             assert tree is not None
             assert tree.root.is_expanded is True
-            target_node = tree.root.children[0]
-            assert target_node.label.plain == "TargetA"
+            target_node = _module_roots(tree)[0]
+            assert _plain_label(target_node) == "TargetA"
             assert not list(target_node.children)
             findings_report = app_instance._results_findings_widget
             assert findings_report.id == "results-findings-report"
@@ -187,8 +203,8 @@ def test_textual_results_module_selection_updates_findings_pane(
             assert tree is not None
             findings_report = app_instance._results_findings_widget
             assert findings_report.id == "results-findings-report"
-            root = tree.root.children[0]
-            assert [node.label.plain for node in root.children] == ["Charging"]
+            root = _module_roots(tree)[0]
+            assert [_plain_label(node) for node in root.children] == ["Charging"]
             assert findings_report.renderable.plain == "No findings for this module"
 
             await pilot.resize_terminal(140, 50)

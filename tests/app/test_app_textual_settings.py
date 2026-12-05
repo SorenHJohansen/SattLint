@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
@@ -13,6 +12,7 @@ from textual.css.query import NoMatches
 
 from sattlint import config as config_module
 from sattlint import ui as app_textual
+from sattlint.application.update_check import UpdateStatus
 from sattlint.ui import _app_textual_settings as app_textual_settings_module
 from sattlint.ui import _app_textual_shared as app_textual_shared_module
 from tests.helpers.app_textual_support import (
@@ -38,13 +38,12 @@ def test_textual_settings_layout_uses_vertical_cards() -> None:
             await pilot.pause()
 
             assert app_instance._active_view == "settings"
-            assert len(list(app_instance.query("#settings-browser .settings-group-box"))) == 3
-            assert len(list(app_instance.query("#settings-browser .settings-card-title"))) == 3
-            assert len(list(app_instance.query("#settings-browser .settings-row"))) == 5
+            assert len(list(app_instance.query("#settings-browser .settings-group-box"))) >= 3
             assert app_instance.query_one("#settings-toggle-run-history") is not None
             assert app_instance.query_one("#settings-edit-run-history-limit") is not None
             assert app_instance.query_one("#settings-edit-output-retention") is not None
-            assert app_instance.query_one("#settings-edit-review-output-dir") is not None
+            assert app_instance.query_one("#settings-toggle-updates") is not None
+            assert app_instance.query_one("#settings-check-updates") is not None
             assert app_instance.query_one("#settings-label-run-history") is not None
 
     asyncio.run(_run())
@@ -111,19 +110,6 @@ def test_textual_settings_prompt_buttons_open_dialog_and_apply_values() -> None:
 
             await _edit("settings-edit-run-history-limit", "80", "run_history", "limit", 80)
             await _edit("settings-edit-output-retention", "2500", "output", "retention_lines", 2500)
-
-    asyncio.run(_run())
-
-
-def test_textual_review_output_dir_button_opens_folder_picker() -> None:
-    async def _run() -> None:
-        app_instance = make_textual_app()
-        async with app_instance.run_test() as pilot:
-            await pilot.press("ctrl+4")
-            await pilot.pause()
-            app_instance.query_one("#settings-edit-review-output-dir").press()
-            await pilot.pause()
-            assert type(app_instance.screen).__name__ == "_FileBrowserScreenImpl"
 
     asyncio.run(_run())
 
@@ -319,54 +305,6 @@ def test_textual_apply_output_retention_ignores_a_missing_output_widget() -> Non
     app_textual_settings_module._apply_output_retention(cast(app_textual_settings_module._SettingsHost, host))
 
     assert trimmed == []
-
-
-def test_textual_review_output_picker_cancel_keeps_the_configured_folder(tmp_path: Path) -> None:
-    async def _run() -> None:
-        app_instance = make_textual_app()
-
-        async with app_instance.run_test() as pilot:
-            await pilot.press("ctrl+4")
-            await pilot.pause()
-            app_instance.query_one("#settings-edit-review-output-dir").press()
-            await pilot.pause()
-
-            picker = app_instance.screen
-            assert type(picker).__name__ == "_FileBrowserScreenImpl"
-            picker.dismiss(None)
-            await pilot.pause()
-
-            assert "review" not in app_instance._cfg
-            saved_cfg, _default_used = config_module.load_config(config_module.get_config_path())
-            assert saved_cfg.get("review", {}).get("output_dir", "") == ""
-
-    asyncio.run(_run())
-
-
-def test_textual_review_output_picker_stores_the_chosen_folder(tmp_path: Path) -> None:
-    target = tmp_path / "review output"
-
-    async def _run() -> None:
-        target.mkdir()
-        app_instance = make_textual_app()
-
-        async with app_instance.run_test() as pilot:
-            await pilot.press("ctrl+4")
-            await pilot.pause()
-            app_instance.query_one("#settings-edit-review-output-dir").press()
-            await pilot.pause()
-
-            picker = app_instance.screen
-            assert type(picker).__name__ == "_FileBrowserScreenImpl"
-            picker.dismiss(target)
-            await pilot.pause()
-
-            assert app_instance._cfg["review"]["output_dir"] == str(target)
-            saved_cfg, _default_used = config_module.load_config(config_module.get_config_path())
-            assert saved_cfg["review"]["output_dir"] == str(target)
-            assert str(target) in str(app_instance.query_one("#settings-label-review-output-dir").renderable)
-
-    asyncio.run(_run())
 
 
 def test_textual_prompt_app_int_ignores_a_press_while_a_request_is_open(
@@ -573,3 +511,297 @@ def test_textual_prompt_app_text_async_ignores_a_press_while_a_request_is_open(
 
     assert requested == []
     assert "review" not in app_instance._cfg
+
+
+def test_textual_settings_advanced_toggle_reveals_ceilings() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.press("ctrl+4")
+            await pilot.pause()
+
+            ceilings = app_instance.query_one("#settings-group-ceilings")
+            assert ceilings.has_class("is-hidden") is True
+            assert app_instance.query_one("#settings-toggle-updates") is not None
+
+            app_instance.query_one("#settings-toggle-advanced").press()
+            await pilot.pause()
+
+            assert ceilings.has_class("is-hidden") is False
+            assert app_instance.query_one("#settings-edit-ceiling-source_byte_limit_ceiling") is not None
+
+    asyncio.run(_run())
+
+
+def test_textual_update_checks_toggle_and_check_now(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+    started: list[bool] = []
+    monkeypatch.setattr(app_instance, "_start_update_check", lambda: started.append(True))
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "_write_output", lambda _text: None)
+
+    app_instance._toggle_update_checks()
+    assert app_instance._cfg["updates"]["enabled"] is False
+    saved_cfg, _default_used = config_module.load_config(config_module.get_config_path())
+    assert saved_cfg["updates"]["enabled"] is False
+
+    app_instance._check_for_updates_now()
+    assert started == [True]
+
+
+def _settings_prompt_host(cfg: dict[str, object] | None = None) -> SimpleNamespace:
+    captured: dict[str, object] = {}
+    marked: list[str] = []
+    errors: list[tuple[str, str]] = []
+    app_only: dict[str, object] = {"analysis": {}}
+
+    host = SimpleNamespace(
+        _cfg=cfg if cfg is not None else {"analysis": {}},
+        _active_request=None,
+        _app_settings_unsaved=False,
+        _show_advanced=False,
+        _update_status=None,
+        _app_only_cfg=app_only,
+        present_request=lambda request, on_response_fn=None: captured.update(request=request, callback=on_response_fn),
+        _mark_setup_changed=lambda message, **kwargs: marked.append(message),
+        _mark_settings_changed=lambda message: marked.append(message),
+        _report_error=lambda title, message: errors.append((title, message)),
+        _project_loaded=lambda: True,
+        _interaction_locked=lambda: False,
+        _refresh_project_scan=lambda: None,
+        _prompt_analysis_setting=lambda spec: captured.update(analysis_spec=spec),
+        _prompt_unsafe_default_tokens=lambda: captured.update(tokens=True),
+        _prompt_ceiling=lambda key, label, default: captured.update(ceiling=(key, label, default)),
+        query_one=lambda *_args, **_kwargs: (_ for _ in ()).throw(NoMatches("missing")),
+    )
+    host._captured = captured
+    host._marked = marked
+    host._errors = errors
+    return host
+
+
+def test_icf_file_limit_prompt_uses_files_and_validates() -> None:
+    host = _settings_prompt_host()
+    typed = cast(app_textual_settings_module._SettingsHost, host)
+
+    app_textual_settings_module._prompt_input_limit(typed, "icf_file_limit", label="ICF file count")
+    request = host._captured["request"]
+    assert request.numeric is True
+    assert request.default == "64"
+    assert "whole number of files" in request.message
+
+    callback = host._captured["callback"]
+    callback("0")
+    callback("not a number")
+    callback("10")
+    assert host._cfg["analysis"]["icf_file_limit"] == 10
+    assert host._marked
+
+
+def test_float_analysis_setting_uses_a_text_prompt_and_validates() -> None:
+    host = _settings_prompt_host()
+    typed = cast(app_textual_settings_module._SettingsHost, host)
+    spec = next(spec for spec in app_textual_settings_module._ANALYSIS_SETTING_SPECS if spec.key == "module_grid")
+
+    app_textual_settings_module._prompt_analysis_setting(typed, spec)
+    request = host._captured["request"]
+    assert request.numeric is False
+    callback = host._captured["callback"]
+    callback("nan")
+    callback("0.5")
+    assert host._cfg["analysis"]["module_grid"] == 0.5
+
+
+def test_int_analysis_setting_rejects_bad_values() -> None:
+    host = _settings_prompt_host()
+    typed = cast(app_textual_settings_module._SettingsHost, host)
+    spec = next(
+        spec for spec in app_textual_settings_module._ANALYSIS_SETTING_SPECS if spec.key == "cyclomatic_step_threshold"
+    )
+
+    app_textual_settings_module._prompt_analysis_setting(typed, spec)
+    callback = host._captured["callback"]
+    callback("bad")
+    callback("-1")
+    callback("12")
+    assert host._cfg["analysis"]["cyclomatic_step_threshold"] == 12
+
+
+def test_unsafe_tokens_reject_an_empty_list() -> None:
+    host = _settings_prompt_host()
+    typed = cast(app_textual_settings_module._SettingsHost, host)
+
+    app_textual_settings_module._prompt_unsafe_default_tokens(typed)
+    callback = host._captured["callback"]
+    callback("")
+    callback("alpha, beta")
+    assert host._cfg["analysis"]["unsafe_default_tokens"] == ["alpha", "beta"]
+
+
+def test_ceiling_prompt_validates_and_updates_app_settings() -> None:
+    host = _settings_prompt_host()
+    typed = cast(app_textual_settings_module._SettingsHost, host)
+
+    app_textual_settings_module._prompt_ceiling(typed, "source_byte_limit_ceiling", "Source ceiling", 64)
+    callback = host._captured["callback"]
+    callback("bad")
+    callback("-1")
+    callback("128")
+    assert host._cfg["analysis"]["source_byte_limit_ceiling"] == 128 * 1024 * 1024
+    assert host._app_only_cfg["analysis"]["source_byte_limit_ceiling"] == 128 * 1024 * 1024
+
+
+def test_analysis_setting_button_routing_without_a_project() -> None:
+    host = _settings_prompt_host()
+    host._project_loaded = lambda: False
+    typed = cast(app_textual_settings_module._SettingsHost, host)
+
+    assert (
+        app_textual_settings_module._handle_analysis_setting_button(typed, "setup-edit-analysis-unsafe-default-tokens")
+        is True
+    )
+    assert (
+        app_textual_settings_module._handle_analysis_setting_button(
+            typed, "setup-edit-analysis-cyclomatic_step_threshold"
+        )
+        is True
+    )
+    assert (
+        app_textual_settings_module._handle_analysis_setting_button(
+            typed, "settings-edit-ceiling-source_byte_limit_ceiling"
+        )
+        is True
+    )
+    assert app_textual_settings_module._handle_analysis_setting_button(typed, "unknown") is False
+    assert app_textual_settings_module._handle_analysis_setting_button(typed, "setup-edit-analysis-unknown") is False
+    assert app_textual_settings_module._handle_analysis_setting_button(typed, "settings-edit-ceiling-unknown") is False
+
+
+def test_ensure_analysis_editors_tolerate_missing_containers() -> None:
+    host = _settings_prompt_host()
+    typed = cast(app_textual_settings_module._SettingsHost, host)
+
+    app_textual_settings_module._ensure_analysis_settings_editor(typed)
+    app_textual_settings_module._ensure_layout_settings_editor(typed)
+    app_textual_settings_module._ensure_ceiling_editor(typed)
+    app_textual_settings_module._refresh_analysis_setting_labels(typed)
+    app_textual_settings_module._refresh_ceiling_labels(typed)
+
+
+def test_analysis_setting_value_defaults_for_wrong_types() -> None:
+    host = _settings_prompt_host({"analysis": {"module_grid": True, "fan_in_out_threshold": "3"}})
+    typed = cast(app_textual_settings_module._SettingsHost, host)
+    grid = next(spec for spec in app_textual_settings_module._ANALYSIS_SETTING_SPECS if spec.key == "module_grid")
+    fan = next(
+        spec for spec in app_textual_settings_module._ANALYSIS_SETTING_SPECS if spec.key == "fan_in_out_threshold"
+    )
+
+    assert app_textual_settings_module._analysis_setting_value(typed, grid) == grid.default
+    assert app_textual_settings_module._analysis_setting_value(typed, fan) == fan.default
+
+
+def test_prompt_helpers_do_nothing_while_a_request_is_open() -> None:
+    host = _settings_prompt_host()
+    host._active_request = object()
+    typed = cast(app_textual_settings_module._SettingsHost, host)
+    spec = next(spec for spec in app_textual_settings_module._ANALYSIS_SETTING_SPECS if spec.key == "module_grid")
+
+    app_textual_settings_module._prompt_analysis_setting(typed, spec)
+    app_textual_settings_module._prompt_unsafe_default_tokens(typed)
+    app_textual_settings_module._prompt_ceiling(typed, "source_byte_limit_ceiling", "Source ceiling", 64)
+    assert host._captured == {}
+
+
+def test_analysis_setting_buttons_open_the_editors_for_a_loaded_project() -> None:
+    host = _settings_prompt_host()
+    typed = cast(app_textual_settings_module._SettingsHost, host)
+
+    assert (
+        app_textual_settings_module._handle_analysis_setting_button(typed, "setup-edit-analysis-unsafe-default-tokens")
+        is True
+    )
+    assert host._captured["tokens"] is True
+
+    host._captured.clear()
+    assert (
+        app_textual_settings_module._handle_analysis_setting_button(
+            typed, "setup-edit-analysis-cyclomatic_step_threshold"
+        )
+        is True
+    )
+    assert host._captured["analysis_spec"].key == "cyclomatic_step_threshold"
+
+    host._captured.clear()
+    host._active_request = object()
+    assert (
+        app_textual_settings_module._handle_analysis_setting_button(
+            typed, "settings-edit-ceiling-source_byte_limit_ceiling"
+        )
+        is True
+    )
+    assert host._captured == {}
+
+
+def test_refresh_settings_labels_covers_update_status_states(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Label:
+        def __init__(self) -> None:
+            self.value: object = ""
+
+        def update(self, value: object) -> None:
+            self.value = value
+
+    labels: dict[str, _Label] = {}
+
+    def _query(selector: str, _type: object) -> _Label:
+        widget_id = selector.removeprefix("#")
+        return labels.setdefault(widget_id, _Label())
+
+    host = SimpleNamespace(
+        _cfg={
+            "run_history": {"enabled": True, "limit": 50},
+            "output": {"retention_lines": 4000},
+            "updates": {"enabled": True},
+            "debug": False,
+        },
+        _update_status=None,
+        query_one=_query,
+    )
+    typed = cast(app_textual_settings_module._SettingsHost, host)
+
+    app_textual_settings_module._refresh_settings_labels(typed)
+    assert "Not checked yet" in str(labels["settings-label-update-status"].value)
+
+    host._update_status = UpdateStatus("2026.12.1", None, 1.0, False, "offline")
+    app_textual_settings_module._refresh_settings_labels(typed)
+    assert "Last check failed" in str(labels["settings-label-update-status"].value)
+
+    host._update_status = UpdateStatus("2026.12.1", None, 1.0, False)
+    app_textual_settings_module._refresh_settings_labels(typed)
+    assert "2026.12.1" in str(labels["settings-label-update-status"].value)
+
+    host._update_status = UpdateStatus("2026.12.1", "2026.12.2", 1.0, True)
+    app_textual_settings_module._refresh_settings_labels(typed)
+    assert "2026.12.2 available" in str(labels["settings-label-update-status"].value)
+
+    host._update_status = UpdateStatus("2026.12.1", "2026.12.1", 1.0, False)
+    app_textual_settings_module._refresh_settings_labels(typed)
+    assert "Up to date" in str(labels["settings-label-update-status"].value)
+
+
+def test_apply_output_retention_rebuilds_when_lines_were_trimmed() -> None:
+    rebuilt: list[object] = []
+    widget = object()
+    host = SimpleNamespace(
+        children=[object()],
+        query_one=lambda *_args, **_kwargs: widget,
+        _trim_session_output_lines=lambda: 3,
+        _rebuild_output_widget=lambda value: rebuilt.append(value),
+    )
+
+    app_textual_settings_module._apply_output_retention(cast(app_textual_settings_module._SettingsHost, host))
+
+    assert rebuilt == [widget]

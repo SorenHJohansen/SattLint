@@ -28,7 +28,18 @@ is the full reference, including selection rules and output contracts.
 | `sattlint runs prune` | Remove run records this build cannot read. |
 | `sattlint baseline update` | Accept the current findings as the checked-in baseline. |
 | `sattlint baseline diff` | Compare a stored run with the baseline without writing it. |
-| `sattlint --version` | Print the package version. |
+| `sattlint --version` | Print the package version and any cached update advisory. |
+
+## Update advisory
+
+The interactive shell checks PyPI at most once every 24 hours. Headless commands
+never refresh that cache. Text commands print a cached advisory to stderr after
+their normal output, and `sattlint --version` prints it after the version line.
+Machine formats (`json`, `ndjson`, `sarif`) and `--quiet` suppress the advisory.
+
+The advisory only suggests an upgrade. SattLint never installs one. Set
+`[updates] enabled = false`, or set `SATTLINT_NO_UPDATE_CHECK`, `NO_UPDATE_CHECK`,
+or `CI`, to disable it.
 
 ## Project selection
 

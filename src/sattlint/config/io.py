@@ -24,6 +24,7 @@ from .validation import (
     VALID_REVIEW_KEYS,
     VALID_RUN_HISTORY_KEYS,
     VALID_STRING_CAPACITY_KEYS,
+    VALID_UPDATES_KEYS,
     ConfigValidationError,
     deep_merge_dict,
     load_time_config_warnings,
@@ -45,6 +46,7 @@ _SECTION_VALID_KEYS: dict[str, frozenset[str]] = {
     "run_history": VALID_RUN_HISTORY_KEYS,
     "output": VALID_OUTPUT_KEYS,
     "review": VALID_REVIEW_KEYS,
+    "updates": VALID_UPDATES_KEYS,
     "string_capacities": VALID_STRING_CAPACITY_KEYS,
 }
 
@@ -268,15 +270,39 @@ def save_config(path: Path, cfg: Mapping[str, object]) -> None:
         raise
 
 
-APP_LEVEL_CONFIG_KEYS: tuple[str, ...] = ("debug", "run_history", "output", "review")
+APP_LEVEL_CONFIG_KEYS: tuple[str, ...] = ("debug", "run_history", "output", "review", "updates")
+
+
+def save_app_analysis_ceilings(path: Path, ceilings: Mapping[str, int]) -> None:
+    """Persist only the user-level analysis ceilings, leaving project keys alone.
+
+    A merged runtime configuration carries project analysis values beside the
+    user ceilings. Writing the whole table would copy one project's thresholds
+    into the user configuration, so only the ceiling keys are merged into the
+    table already on disk.
+    """
+    from .analysis import BYTE_LIMIT_CEILINGS  # noqa: PLC0415
+
+    existing = _read_existing_config(path)
+    if existing is None:
+        existing = {}
+    strip_unknown_keys(existing)
+    analysis = existing.get("analysis")
+    table = dict(analysis) if is_str_keyed_dict(analysis) else {}
+    for key, value in ceilings.items():
+        if key in BYTE_LIMIT_CEILINGS:
+            table[key] = value
+    existing["analysis"] = table
+    save_config(path, existing)
 
 
 def save_app_settings(path: Path, cfg: Mapping[str, object]) -> None:
     """Persist only app-level settings, preserving everything else in the file.
 
     Loads the existing config file (or defaults when missing) and overwrites
-    only the user-scoped app keys (``debug``, ``run_history``, ``output``), so
-    writing app settings never pollutes a project file with project keys.
+    only the user-scoped app keys (``debug``, ``run_history``, ``output``,
+    ``review``, ``updates``), so writing app settings never pollutes a project
+    file with project keys.
     Unknown/stale keys are dropped from this in-memory copy so validation sees
     only the current contract; :func:`save_config` re-reads the file and writes
     those keys back unchanged, so they are preserved on disk.

@@ -35,6 +35,22 @@ class ProjectTarget:
 
 
 @dataclass(frozen=True, slots=True)
+class ProjectTargetCandidate:
+    """One discoverable unit, configured or not.
+
+    ``files`` keeps every version of the unit in root order, including the
+    dependency companions that are not units themselves. ``available`` says
+    whether the active mode can read at least one of the unit files.
+    """
+
+    name: str
+    kind: str
+    path: Path
+    files: tuple[Path, ...]
+    available: bool
+
+
+@dataclass(frozen=True, slots=True)
 class ModeInference:
     """The mode ``project init`` chooses for a directory, and why."""
 
@@ -255,6 +271,73 @@ def scan_project_targets(cfg: ConfigDict) -> TargetScan:
     return scan
 
 
+#: Dependency companions that travel with a unit but do not define one.
+_PREVIEW_COMPANION_SUFFIXES: frozenset[str] = frozenset({".l", ".z"})
+
+
+def scan_project_target_candidates(cfg: ConfigDict) -> tuple[ProjectTargetCandidate, ...]:
+    """List every discoverable unit under the configured roots.
+
+    Unlike :func:`scan_project_targets`, this includes units that are not in
+    ``analyzed_programs_and_libraries``, so the Setup view can offer them. The
+    active mode still decides availability, and a unit whose only files the
+    mode ignores is returned with ``available=False`` instead of disappearing.
+    """
+    active_suffixes = frozenset(extension.lower() for extension in code_ext_candidates(_load_mode(cfg)))
+    candidate_suffixes = frozenset(CANDIDATE_CODE_SUFFIXES)
+    preview_suffixes = candidate_suffixes | _PREVIEW_COMPANION_SUFFIXES
+    grouped: dict[str, tuple[str, str, list[Path], bool, str | None, str | None]] = {}
+    order: list[str] = []
+    for root, kind in _configured_roots(cfg):
+        if not root.is_dir():
+            continue
+        try:
+            entries = sorted(root.iterdir(), key=lambda entry: entry.name)
+        except OSError:
+            continue
+        for path in entries:
+            if not path.is_file():
+                continue
+            suffix = path.suffix.lower()
+            if suffix not in preview_suffixes:
+                continue
+            key = unit_key(path.stem)
+            if key not in grouped:
+                grouped[key] = (path.stem, kind, [], False, None, None)
+                order.append(key)
+            name, first_kind, files, has_candidate, active_kind, fallback_kind = grouped[key]
+            resolved = path.resolve()
+            if resolved not in files:  # pragma: no branch - same file reached through two roots
+                files.append(resolved)
+            if suffix in candidate_suffixes:
+                has_candidate = True
+                if suffix in active_suffixes:
+                    if active_kind is None:
+                        active_kind = kind
+                elif fallback_kind is None:
+                    fallback_kind = kind
+            grouped[key] = (name, first_kind, files, has_candidate, active_kind, fallback_kind)
+
+    candidates: list[ProjectTargetCandidate] = []
+    for key in order:
+        name, first_kind, files, has_candidate, active_kind, fallback_kind = grouped[key]
+        if not has_candidate or not files:
+            continue
+        file_tuple = tuple(files)
+        active_files = tuple(path for path in file_tuple if path.suffix.lower() in active_suffixes)
+        candidates.append(
+            ProjectTargetCandidate(
+                name=name,
+                kind=active_kind or fallback_kind or first_kind,
+                path=active_files[0] if active_files else file_tuple[0],
+                files=file_tuple,
+                available=bool(active_files),
+            )
+        )
+    candidates.sort(key=lambda candidate: (unit_key(candidate.name), str(candidate.path)))
+    return tuple(candidates)
+
+
 def infer_project_mode(directory: Path) -> ModeInference:
     """Choose the mode that does not hide the directory's source files.
 
@@ -316,9 +399,11 @@ __all__ = [
     "CANDIDATE_CODE_SUFFIXES",
     "ModeInference",
     "ProjectTarget",
+    "ProjectTargetCandidate",
     "TargetScan",
     "duplicate_target_warnings",
     "ignored_candidates_message",
     "infer_project_mode",
+    "scan_project_target_candidates",
     "scan_project_targets",
 ]

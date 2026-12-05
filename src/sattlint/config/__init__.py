@@ -30,6 +30,7 @@ get_projects_dir = _config_io_module.get_projects_dir
 load_config = _config_io_module.load_config
 save_config = _config_io_module.save_config
 save_app_settings = _config_io_module.save_app_settings
+save_app_analysis_ceilings = _config_io_module.save_app_analysis_ceilings
 configured_targets = _config_validation_module.configured_targets
 validation_errors_by_key = _config_validation_module.validation_errors_by_key
 
@@ -54,6 +55,7 @@ __all__ = [
     "get_config_path",
     "get_projects_dir",
     "load_config",
+    "save_app_analysis_ceilings",
     "save_app_settings",
     "save_config",
     "self_check",

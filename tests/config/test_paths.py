@@ -104,3 +104,11 @@ def test_an_absolute_xdg_value_is_honored(
     monkeypatch.setenv(variable, str(base))
 
     assert resolver() == base / suffix
+
+
+def test_get_change_review_dir_creates_the_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "review"
+    monkeypatch.setattr(config_paths, "get_change_review_dir_location", lambda: target)
+
+    assert config_paths.get_change_review_dir() == target
+    assert target.is_dir()

@@ -217,3 +217,27 @@ def test_the_analyzers_selection_is_not_a_persisted_config_key() -> None:
 
     assert result.passed is False
     assert [error.key_path for error in result.errors] == ["analyzers"]
+
+
+def test_updates_must_be_a_table() -> None:
+    result = config_module.validate_config({"updates": "no"})
+
+    assert [(error.key_path, error.message) for error in result.errors] == [
+        ("updates", "updates must be a table/object.")
+    ]
+
+
+def test_updates_rejects_unknown_keys() -> None:
+    result = config_module.validate_config({"updates": {"channel": "nightly"}})
+
+    assert [(error.key_path, error.message) for error in result.errors] == [
+        ("updates.channel", "Unknown updates key 'channel'. Expected one of: enabled")
+    ]
+
+
+def test_updates_enabled_must_be_boolean() -> None:
+    result = config_module.validate_config({"updates": {"enabled": "yes"}})
+
+    assert [(error.key_path, error.message) for error in result.errors] == [
+        ("updates.enabled", "updates.enabled must be a boolean")
+    ]

@@ -17,6 +17,7 @@ from textual.widgets._tree import TreeNode
 from sattlint.application.findings import AnalysisFinding
 from sattlint.runs import (
     RunAnalyzerRecord,
+    RunFailure,
     RunModuleRecord,
     RunRecord,
     RunSummary,
@@ -40,6 +41,12 @@ __all__ = [
 ]
 
 
+def _module_roots(
+    tree: Tree[results_module._ModuleSelection | None],
+) -> list[TreeNode[results_module._ModuleSelection | None]]:
+    return [node for node in tree.root.children if node.data is not None]
+
+
 def _label_text[NodeData](node: TreeNode[NodeData]) -> Text:
     """The node label as Rich text, which is how the Results view sets it."""
     label = node.label
@@ -56,6 +63,10 @@ def _selection[NodeData](node: TreeNode[NodeData]) -> results_module._ModuleSele
 
 def _results_host(app_instance: SimpleNamespace) -> results_module._ResultsHost:
     """The duck-typed Results double, as the host protocol the helpers take."""
+    if not hasattr(app_instance, "_results_warning_lines"):
+        app_instance._results_warning_lines = lambda: ()
+    if not hasattr(app_instance, "_prune_unreadable_runs_once"):
+        app_instance._prune_unreadable_runs_once = lambda: None
     return cast(results_module._ResultsHost, app_instance)
 
 
@@ -121,7 +132,7 @@ def test_module_navigation_includes_project_level_analyzers() -> None:
 
     assert selection is not None
     assert selection.target.target_name == "Project"
-    assert _label_text(tree.root.children[0]).plain == "Project"
+    assert _label_text(_module_roots(tree)[0]).plain == "Project"
 
 
 def test_module_navigation_merges_single_child_chains_but_keeps_findings_selectable() -> None:
@@ -130,7 +141,7 @@ def test_module_navigation_merges_single_child_chains_but_keeps_findings_selecta
     selection = results_module._populate_module_navigation(tree, record).first_selection
 
     assert selection is not None
-    root = tree.root.children[0]
+    root = _module_roots(tree)[0]
     assert _label_text(root).plain == "Root"
     assert len(root.children) == 1
     intermediate = root.children[0]
@@ -144,7 +155,7 @@ def test_module_navigation_merges_single_child_chains_but_keeps_findings_selecta
     )
     empty_record = replace(record, targets=(replace(record.targets[0], analyzers=()),))
     assert results_module._populate_module_navigation(tree, empty_record).first_selection is None
-    assert list(tree.root.children) == []
+    assert _module_roots(tree) == []
 
 
 def test_module_findings_keep_sites_duplicates_and_details() -> None:
@@ -162,7 +173,7 @@ def test_module_findings_keep_sites_duplicates_and_details() -> None:
     record = replace(record, targets=(replace(record.targets[0], analyzers=(analyzer,)),))
     tree = results_module._new_results_tree()
     results_module._populate_module_navigation(tree, record)
-    selected_module = tree.root.children[0].children[0]
+    selected_module = _module_roots(tree)[0].children[0]
     report = results_module._module_findings_report(_selection(selected_module), show_empty_analyzers=False)
     assert report.spans
     assert any(span.style == "bold #001ba3" for span in report.spans)
@@ -239,7 +250,7 @@ def test_module_labels_strip_analyzer_kind_suffixes() -> None:
 
     results_module._populate_module_navigation(tree, record)
 
-    root = tree.root.children[0]
+    root = _module_roots(tree)[0]
     assert _label_text(root).plain == "Lib"
     assert [_label_text(child).plain for child in root.children] == ["L1.Step"]
 
@@ -288,7 +299,7 @@ def test_module_navigation_prunes_empty_subtrees_before_merging_paths() -> None:
         tree, RunRecord(run_id="r1", started_at="s", finished_at="f", project_tag="Root", targets=(target,))
     )
 
-    branches = list(tree.root.children[0].children)
+    branches = list(_module_roots(tree)[0].children)
     assert len(branches) == 1
     assert _label_text(branches[0]).plain == "Parent.Active.Leaf"
     assert list(branches[0].children) == []
@@ -317,7 +328,7 @@ def test_datatype_field_findings_show_each_field_and_omit_completed_status() -> 
         tree, RunRecord(run_id="r1", started_at="s", finished_at="f", project_tag="", targets=(target,))
     )
     report = results_module._module_findings_report(
-        _selection(tree.root.children[0].children[0]), show_empty_analyzers=False
+        _selection(_module_roots(tree)[0].children[0]), show_empty_analyzers=False
     )
     report = report.plain
     assert report.startswith("Variable issues\nUnused datatype field (3)")
@@ -378,9 +389,9 @@ def test_module_navigation_shows_only_invoked_type_and_keeps_its_findings() -> N
     tree = results_module._new_results_tree()
     results_module._populate_module_navigation(tree, record)
 
-    start_master = tree.root.children[0].children[0]
+    start_master = _module_roots(tree)[0].children[0]
     assert _label_text(start_master).plain == "StartMaster.InlineLager.L1.L2"
-    assert len(tree.root.children[0].children) == 1
+    assert len(_module_roots(tree)[0].children) == 1
     inline = start_master
     report = results_module._module_findings_report(_selection(inline), show_empty_analyzers=False)
     assert "  a" in report.plain.splitlines()
@@ -388,8 +399,8 @@ def test_module_navigation_shows_only_invoked_type_and_keeps_its_findings() -> N
 
     legacy = replace(record, targets=(replace(target, module=None),))
     results_module._populate_module_navigation(tree, legacy)
-    assert [_label_text(child).plain for child in tree.root.children[0].children] == ["StartMaster.InlineLager.L1.L2"]
-    assert _selection(tree.root.children[0].children[0]).path == _selection(inline).path
+    assert [_label_text(child).plain for child in _module_roots(tree)[0].children] == ["StartMaster.InlineLager.L1.L2"]
+    assert _selection(_module_roots(tree)[0].children[0]).path == _selection(inline).path
 
 
 def test_legacy_run_builds_navigation_from_finding_paths() -> None:
@@ -411,7 +422,7 @@ def test_legacy_run_builds_navigation_from_finding_paths() -> None:
     )
     tree = results_module._new_results_tree()
     results_module._populate_module_navigation(tree, record)
-    root = tree.root.children[0]
+    root = _module_roots(tree)[0]
     assert _label_text(root).plain == "Root"
     assert _selection(root.children[0]).path == ("Root", "A", "B")
 
@@ -844,7 +855,7 @@ def test_results_tree_accents_nodes_that_own_findings() -> None:
     tree = results_module._new_results_tree()
     results_module._populate_module_navigation(tree, _record())
 
-    root = tree.root.children[0]
+    root = _module_roots(tree)[0]
     intermediate = root.children[0]
 
     assert _label_text(root).style == ""
@@ -855,7 +866,7 @@ def test_results_tree_disallows_expanding_childless_nodes() -> None:
     tree = results_module._new_results_tree()
     results_module._populate_module_navigation(tree, _record())
 
-    root = tree.root.children[0]
+    root = _module_roots(tree)[0]
     leaf = root.children[0]
 
     assert list(leaf.children) == []
@@ -1142,7 +1153,7 @@ def test_module_navigation_adds_paths_missing_from_the_module_tree() -> None:
 
     results_module._populate_module_navigation(tree, record)
 
-    root = tree.root.children[0]
+    root = _module_roots(tree)[0]
     assert [_label_text(node).plain for node in root.children] == ["A"]
     assert [_label_text(node).plain for node in root.children[0].children] == ["B"]
     assert [_label_text(node).plain for node in root.children[0].children[0].children] == ["C"]
@@ -1454,7 +1465,7 @@ def test_textual_results_rerender_and_acknowledgement_controls(monkeypatch: pyte
             assert tree is not None
             assert findings_report is not None
 
-            tree.select_node(tree.root.children[0].children[0])
+            tree.select_node(_module_roots(tree)[0].children[0])
             await pilot.pause()
             renderable = findings_report.renderable
             assert isinstance(renderable, Text)
@@ -1485,3 +1496,104 @@ def test_textual_results_rerender_and_acknowledgement_controls(monkeypatch: pyte
             assert findings_report.build_count == build_count + 3
 
     asyncio.run(_run())
+
+
+def test_results_tree_adds_run_information_problems_and_warnings() -> None:
+    record = replace(
+        _record(),
+        status="failed",
+        truncated=True,
+        truncation_note="too many findings",
+        failures=(RunFailure(kind="target", message="could not load", target="Root"),),
+    )
+    tree = results_module._new_results_tree()
+
+    navigation = results_module._populate_module_navigation(
+        tree,
+        record,
+        warnings=("project warning", "[error] target scan error"),
+    )
+
+    assert navigation.first_selection is not None
+    labels = [_label_text(node).plain for node in tree.root.children]
+    assert labels[0] == "Run information"
+    assert "Run problems" in labels
+    assert "Warnings" in labels
+
+    information = tree.root.children[0]
+    info_lines = [_label_text(node).plain for node in information.children]
+    assert "Status: failed" in info_lines
+    assert any(line.startswith("Record: truncated") for line in info_lines)
+
+    problem_lines = [_label_text(node).plain for node in tree.root.children[1].children]
+    assert any("Root: could not load" in line for line in problem_lines)
+
+    warning_lines = [_label_text(node).plain for node in tree.root.children[2].children]
+    assert "project warning" in warning_lines
+    assert "[error] target scan error" in warning_lines
+
+
+def test_results_prune_unreadable_runs_runs_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    messages: list[str] = []
+    calls: list[bool] = []
+
+    def _prune() -> SimpleNamespace:
+        calls.append(True)
+        return SimpleNamespace(unreadable=2)
+
+    monkeypatch.setattr(results_module, "prune_unreadable_runs", _prune)
+    host = SimpleNamespace(_unreadable_runs_pruned=False, _write_output=messages.append)
+
+    results_module._prune_unreadable_runs_once(_results_host(host))
+    results_module._prune_unreadable_runs_once(_results_host(host))
+
+    assert len(calls) == 1
+    assert messages == ["Pruned 2 unreadable run records."]
+
+
+def test_readable_site_uses_dots_and_drops_instance_marker() -> None:
+    assert (
+        results_module._readable_site("BasePicture:StartMaster:ACS_Read1:INSTANCE")
+        == "BasePicture.StartMaster.ACS_Read1"
+    )
+    assert (
+        results_module._readable_site("BasePicture:StartMaster:KaGC239B:L1:L2:EQ:Interlock_Empty")
+        == "BasePicture.StartMaster.KaGC239B.L1.L2 \u203a Equation Interlock_Empty"
+    )
+    assert results_module._readable_site("INSTANCE") == ""
+
+
+def test_readable_site_marker_handles_empty_path_and_unknown_marker() -> None:
+    assert results_module._readable_site_marker(["UNKNOWN"]) is None
+    assert results_module._readable_site(":EQ:Interlock") == "Equation Interlock"
+    assert results_module._readable_site("INSTANCE:INSTANCE") == ""
+
+
+def test_run_information_and_problems_include_cancelled_and_analyzer_detail() -> None:
+    record = replace(
+        _record(),
+        cancelled=True,
+        failures=(
+            RunFailure(
+                kind="analyzer",
+                message="analyzer exploded",
+                target="Root",
+                analyzer="variables",
+                path="programs/Root.x",
+                line=12,
+            ),
+        ),
+        targets=(
+            replace(
+                _record().targets[0],
+                analyzers=(replace(_record().targets[0].analyzers[0], status="failed", summary="bad input"),),
+            ),
+        ),
+    )
+
+    info = results_module._run_information_lines(record)
+    problems = results_module._run_problem_lines(record)
+
+    assert "Cancelled: yes" in info
+    assert any("Root/variables: analyzer exploded" in line for line in problems)
+    assert any("Root/variables: failed - bad input" in line for line in problems)

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections import deque
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -13,12 +14,16 @@ from typing import TYPE_CHECKING, ClassVar
 
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches, WrongType
+from textual.events import Resize
 from textual.widgets import Button, Footer, ListView
 
 from ..analyzers.framework import AnalyzerSpec
+from ..application.update_check import UpdateStatus, check_for_update, update_checks_disabled
 from ..cli.interaction import MenuInteraction
 from ..config.types import ConfigDict
 from ..project import SattLintProjectFile
+from ..project.targets import ProjectTargetCandidate
 from ..runs import RunRecord, RunSummary
 from ._app_textual_actions import (
     _FocusTarget,
@@ -81,7 +86,7 @@ _DEFAULT_VIEW_REGISTRY: dict[str, _ShellViewState] = {
         action_id="action-output",
         title="Change Review",
         description="Generate Change Review artifacts for the configured project.",
-        note="Open the JSON and Markdown artifacts from the review output directory.",
+        note="Choose the output folder for each review before it is written.",
     ),
 }
 
@@ -161,6 +166,9 @@ class SattLintTextualAppImpl(
         self._active_job_label: str | None = None
         self._active_job_started_at: float | None = None
         self._project: SattLintProjectFile | None = None
+        self._migration_required = False
+        self._show_advanced = False
+        self._last_review_output_dir: Path | None = None
         self._ast_refresh_pending = False
         self._analyze_focused_entry_id: str | None = None
         self._analyze_selected_entry_ids: set[str] = set()
@@ -178,7 +186,14 @@ class SattLintTextualAppImpl(
         self._results_navigation: _ModuleNavigation | None = None
         self._results_tree_render_key: str | None = None
         self._results_tree_run_id: str | None = None
+        self._project_load_warnings: tuple[str, ...] = ()
+        self._project_scan_warnings: tuple[str, ...] = ()
+        self._project_scan_errors: tuple[str, ...] = ()
+        self._limit_notices: tuple[str, ...] = ()
+        self._unreadable_runs_pruned = False
+        self._update_status: UpdateStatus | None = None
         self._setup_candidate_index = 0
+        self._setup_candidate_cache: tuple[tuple[object, ...], tuple[ProjectTargetCandidate, ...]] | None = None
         self._setup_target_names_list: list[str] = []
         self._selected_configured_target: str | None = None
         self._active_request: InteractionRequest | None = None
@@ -253,6 +268,11 @@ class SattLintTextualAppImpl(
                                             id="analyze-clear-selection",
                                             classes="raised-button",
                                         )
+                                        yield Button(
+                                            "Save selection",
+                                            id="analyze-save-selection",
+                                            classes="raised-button",
+                                        )
                                     with Vertical(id="analyze-list-host"):
                                         pass
                             with Vertical(id="output-pane"):
@@ -267,7 +287,13 @@ class SattLintTextualAppImpl(
                                 yield _CompatStatic("Analysis Targets", id="setup-targets-title")
                                 with Vertical(id="setup-target-inner"):
                                     yield ListView(id="setup-target-listview")
-                        with Vertical(id="setup-settings-section"):  # noqa: SIM117
+                        with Vertical(id="setup-settings-section"):
+                            with Horizontal(id="setup-settings-actions"):
+                                yield Button(
+                                    "Show advanced",
+                                    id="setup-toggle-advanced",
+                                    classes="raised-button setup-row-button",
+                                )
                             with Vertical(id="setup-settings-col"):
                                 with Vertical(id="setup-group-program", classes="settings-group-box"):
                                     yield _CompatStatic("Program Folder", classes="settings-card-title")
@@ -321,7 +347,13 @@ class SattLintTextualAppImpl(
                                         yield _CompatStatic("", id="setup-label-mode", classes="setup-row-label")
                     with Horizontal(id="settings-browser", classes="is-hidden"):  # noqa: SIM117
                         with Vertical(id="settings-settings-section"):
-                            with Vertical(id="settings-settings-col"):
+                            with Horizontal(id="settings-actions-row"):
+                                yield Button(
+                                    "Show advanced",
+                                    id="settings-toggle-advanced",
+                                    classes="raised-button settings-row-button",
+                                )
+                            with Vertical(id="settings-settings-col"):  # noqa: SIM117
                                 with Horizontal(id="settings-cards-row"):
                                     with Vertical(id="settings-group-run-history", classes="settings-group-box"):
                                         yield _CompatStatic("Run History", classes="settings-card-title")
@@ -367,17 +399,26 @@ class SattLintTextualAppImpl(
                                                 id="settings-label-output-retention",
                                                 classes="setup-row-label",
                                             )
-                                with Vertical(id="settings-group-review", classes="settings-group-box"):
-                                    yield _CompatStatic("Change Review", classes="settings-card-title")
-                                    with Vertical(classes="settings-row"):
-                                        yield Button(
-                                            "Review output folder",
-                                            id="settings-edit-review-output-dir",
-                                            classes="raised-button settings-row-button",
-                                        )
-                                        yield _CompatStatic(
-                                            "", id="settings-label-review-output-dir", classes="setup-row-label"
-                                        )
+                                    with Vertical(id="settings-group-updates", classes="settings-group-box"):
+                                        yield _CompatStatic("Updates", classes="settings-card-title")
+                                        with Vertical(classes="settings-row"):
+                                            yield Button(
+                                                "Update checks",
+                                                id="settings-toggle-updates",
+                                                classes="raised-button settings-row-button",
+                                            )
+                                            yield _CompatStatic(
+                                                "", id="settings-label-updates", classes="setup-row-label"
+                                            )
+                                        with Vertical(classes="settings-row"):
+                                            yield Button(
+                                                "Check now",
+                                                id="settings-check-updates",
+                                                classes="raised-button settings-row-button",
+                                            )
+                                            yield _CompatStatic(
+                                                "", id="settings-label-update-status", classes="setup-row-label"
+                                            )
                     with Horizontal(id="results-browser", classes="is-hidden"):
                         with Vertical(id="results-runs-section"):
                             with Horizontal(id="results-runs-actions"):
@@ -412,9 +453,9 @@ class SattLintTextualAppImpl(
                             with Vertical(id="output-group", classes="settings-group-box"):
                                 yield _CompatStatic("Change Review", classes="settings-card-title")
                                 yield _CompatStatic(
-                                    "Generate a Change Review for the configured project. The review "
-                                    "summarizes what changed across the analyzed targets and is written "
-                                    "as JSON and Markdown into the configured review output folder.",
+                                    "Generate a Change Review for the configured project. You choose "
+                                    "the output folder, then the review writes one JSON and one Markdown "
+                                    "artifact per analyzed target.",
                                     id="output-description",
                                 )
                                 with Vertical(classes="settings-row"):
@@ -442,7 +483,37 @@ class SattLintTextualAppImpl(
             "to load or create a configuration, then configure its setup and run analyses."
         )
         self._analyze_help_shown = True
+        self._refresh_settings_width_class(self.size.width)
         self._focus_startup_control()
+        if not update_checks_disabled():
+            self._start_update_check()
+
+    def on_resize(self, event: Resize) -> None:
+        self._refresh_settings_width_class(event.size.width)
+
+    def _refresh_settings_width_class(self, width: int) -> None:
+        try:
+            browser = self.query_one("#settings-browser")
+        except (NoMatches, WrongType):
+            return
+        browser.set_class(width < 100, "narrow")
+
+    def _start_update_check(self) -> None:
+        """Check for a newer release in the background and report it."""
+        updates = self._cfg.get("updates")
+        enabled = bool(updates.get("enabled", True)) if updates else True
+
+        def _run() -> None:
+            status = check_for_update(refresh=True, enabled=enabled)
+            self._call_on_ui(self._apply_update_status, status)
+
+        threading.Thread(target=_run, name="sattlint-update-check", daemon=True).start()
+
+    def _apply_update_status(self, status: UpdateStatus | None) -> None:
+        self._update_status = status
+        if status is not None and status.advisory is not None:
+            self._write_output(status.advisory)
+        self._refresh_view()
 
     def _view_state(self, view_name: str) -> _ShellViewState:
         return self._VIEW_REGISTRY.get(view_name, self._VIEW_REGISTRY["analyze"])

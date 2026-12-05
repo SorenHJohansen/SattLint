@@ -78,6 +78,9 @@ retention_lines = 4000
 [review]
 output_dir = ""
 
+[updates]
+enabled = true
+
 [analysis]
 ```
 
@@ -99,18 +102,20 @@ See [Analyzer settings](#analyzer-settings).
 | `string_capacities` | table | Capacity of each string datatype. |
 | `run_history` | table | Whether runs are stored and how many are retained. |
 | `output` | table | Session output retention for the interactive shell. |
-| `review` | table | Change Review output location. |
+| `review` | table | Change Review output location for headless runs. The interactive shell asks for a folder on each review. |
+| `updates` | table | Whether the interactive shell checks PyPI for a newer release. |
 | `analysis` | table | Analyzer-specific settings. |
 
 ## Application settings
 
-Four sections are application-level and are written back by the interactive
+Five sections are application-level and are written back by the interactive
 **App Settings** view without touching project keys:
 
 - `debug`
 - `run_history`
 - `output`
 - `review`
+- `updates`
 
 `run_history` controls whether completed runs are saved and how many recent
 runs are kept:
@@ -127,10 +132,19 @@ another project's history.
 `output.retention_lines` controls how many lines the interactive session output
 pane keeps.
 
-`review.output_dir` selects the Change Review output directory. An empty value
-uses `<config dir>/change-review`. A relative value resolves against the
-configuration directory, not against the current working directory, so the
-location is independent of where the shell was started.
+`review.output_dir` selects the default Change Review output directory for
+headless runs. An empty value uses `<config dir>/change-review`. A relative
+value resolves against the configuration directory, not against the current
+working directory, so the location is independent of where the shell was
+started. The interactive shell does not read this value; it asks for a folder on
+every review.
+
+`updates.enabled` controls the interactive release check. It defaults to
+`true`. The shell checks PyPI at most once every 24 hours, caches the result,
+and prints a one-line advisory when a newer release exists. Headless commands
+only read that cache and never make the network call. Set the value to `false`,
+or set `SATTLINT_NO_UPDATE_CHECK`, `NO_UPDATE_CHECK`, or `CI`, to disable the
+check.
 
 ## Analyzer settings
 
@@ -167,6 +181,11 @@ for a load the user configuration does not allow:
 The ceilings live in the user configuration. A project value above its ceiling
 is clamped for the run, and `project check` reports the requested and effective
 values so the clamp is visible instead of silent.
+
+The interactive shell shows the five behavior thresholds by default. The
+layout settings and resource limits are behind the `Show advanced` toggle in
+Configuration Settings. The ceilings are behind the same toggle in App
+Settings.
 
 Rules:
 

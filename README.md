@@ -198,11 +198,11 @@ top bar to load or create a project.
 
 Views (switch with `Ctrl+1`…`Ctrl+5` or the tabs at the top):
 
-- **Analyze**: select analyzers to run and start checks
-- **Results**: browse and inspect previous analysis runs
-- **Configuration Settings**: set directories, targets, and mode
-- **App Settings**: run history, logging, and Change Review output
-- **Change Review**: generate Change Review artifacts
+- **Analyze**: select analyzers to run and start checks, and save the selection to the project
+- **Results**: browse runs, run information, run problems, warnings, modules, and findings
+- **Configuration Settings**: set directories, targets, mode, string capacities, and analysis settings, with advanced limits behind a toggle
+- **App Settings**: run history, logging, release update checks, and advanced user ceilings
+- **Change Review**: choose an output folder and generate Change Review artifacts
 
 The top bar also offers **Help** (first-run guidance and keyboard shortcuts) and
 **Quit**.
@@ -217,10 +217,11 @@ and analyzer-specific settings. Paths inside a `.slproj` are relative to the
 file itself, so projects are portable across machines. Output and cache
 locations belong to the user configuration, not the project file.
 
-- Use **New Configuration** in the UI to scaffold a new `.slproj` at the path
-  you enter, which defaults to the current directory.
-- Use **Open Configuration** to load an existing `.slproj`, by selecting it
-  from the list, typing its path, or choosing **Browse**.
+- Use **New Configuration** in the UI to scaffold a new `.slproj` in the
+  managed configuration folder. A relative name is resolved there; an absolute
+  path is honored.
+- Use **Open Configuration** to load an existing `.slproj` from that folder,
+  by selecting it from the list, typing its path, or choosing **Browse**.
 - Project settings merge over `~/.config/sattlint/config.toml` defaults.
 
 Prefer a `.slproj` project file over editing `~/.config/sattlint/config.toml`
