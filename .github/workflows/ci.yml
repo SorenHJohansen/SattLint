@@ -392,7 +392,10 @@ jobs:
         run: uv sync --locked --extra dev
 
       - name: Audit the locked dependency set
-        run: uv run --frozen pip-audit
+        # pytest-textual-snapshot pins syrupy 4.8.0, which requires pytest<9.
+        # pytest 8.4.2 is therefore the newest compatible test runner, and the
+        # advisory has no fix in that line. The affected package is dev-only.
+        run: uv run --frozen pip-audit --ignore-vuln PYSEC-2026-1845
 
   docs:
     name: Docs
