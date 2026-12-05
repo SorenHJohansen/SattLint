@@ -1640,7 +1640,7 @@
   "tests/app/test_app_textual_actions.py": {
     "any": 0,
     "cast": 3,
-    "object": 85,
+    "object": 87,
     "pyright": 1,
     "type_ignore": 4
   },
@@ -1717,7 +1717,7 @@
   "tests/app/test_app_textual_setup.py": {
     "any": 0,
     "cast": 0,
-    "object": 20,
+    "object": 24,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1759,7 +1759,7 @@
   "tests/app/test_app_textual_widgets.py": {
     "any": 0,
     "cast": 10,
-    "object": 46,
+    "object": 48,
     "pyright": 1,
     "type_ignore": 3
   },

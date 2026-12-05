@@ -8,6 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from textual.css.query import NoMatches
 from textual.screen import Screen
 from textual.widgets import Button
 
@@ -771,6 +772,85 @@ def test_textual_setup_input_limit_edit_rejects_non_positive_values(
         callback(raw_value)
 
     assert errors == [("Invalid value", "The source file limit must be a positive whole number of MB.")] * 4
+
+
+def test_textual_setup_skips_the_input_limits_card_without_a_settings_column(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            def _no_match(_selector: str, _expect_type: object = None) -> None:
+                raise NoMatches("#setup-settings-col")
+
+            monkeypatch.setattr(app_instance, "query_one", _no_match)
+
+            app_instance._ensure_input_limits_editor()
+
+    asyncio.run(_run())
+
+
+def test_textual_setup_input_limit_prompt_ignores_unknown_keys_and_a_busy_shell(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    captured: list[object] = []
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.append(request),
+    )
+
+    app_instance._prompt_input_limit("not_a_limit", label="unknown limit")
+    assert captured == []
+
+    app_instance._active_request = app_textual_shared_module.InteractionRequest(
+        kind="prompt", numeric=True, title="Busy"
+    )
+    app_instance._prompt_input_limit("source_byte_limit", label="source file limit")
+
+    assert captured == []
+
+
+def test_textual_setup_input_limit_edit_ignores_the_unchanged_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    assert app_instance._project is not None
+    project_path = app_instance._project.path
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.update(request=request, callback=on_response_fn),
+    )
+
+    app_instance._prompt_input_limit("source_byte_limit", label="source file limit")
+    callback = captured["callback"]
+    assert callable(callback)
+    callback("32")
+
+    saved = load_project(project_path)
+    assert saved.data["analysis"] == {}
+
+
+def test_textual_setup_input_limit_button_ignores_unknown_keys_and_unloaded_projects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app(project=False)
+    captured: list[object] = []
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.append(request),
+    )
+
+    assert app_instance._handle_input_limit_button("setup-edit-limit-not_a_limit") is False
+    assert app_instance._handle_input_limit_button("setup-edit-limit-source_byte_limit") is True
+    assert captured == []
 
 
 def test_textual_persist_project_keeps_capacities_and_analyzers() -> None:
