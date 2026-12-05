@@ -25,6 +25,7 @@ from textual.widgets import Button, ListItem, ListView, SelectionList
 from .. import config as config_module
 from ..application.cancellation import AnalysisCancellation
 from ..config._narrow import is_object_list, is_object_mapping, is_object_sequence
+from ..config.analysis import BYTE_LIMIT_CEILINGS
 from ..config.string_capacities import (
     STRING_CAPACITY_KEYS,
     StringCapacitiesDict,
@@ -50,6 +51,7 @@ from ..runs import RunRecord, RunSummary
 from ..types import JsonObject, JsonValue
 from ..utils.casefolding import casefold_key
 from ..utils.terminal_text import sanitize_terminal_text
+from ._app_textual_settings import _INPUT_LIMIT_KEYS
 from ._app_textual_shared import (
     _ANALYZER_LIST_ID_PREFIX,
     NO_PROJECT_NOTICE,
@@ -68,6 +70,7 @@ from ._app_textual_widgets import (
     _AstRefreshModalScreen,
     _ErrorScreen,
     _InteractionPane,
+    _NumberPromptScreen,
     _ProjectPickerScreen,
 )
 
@@ -273,6 +276,9 @@ class _ActionsHost(_QueryHost, Protocol):
     def _refresh_setup_target_list(self) -> None: ...
     def _refresh_setup_settings_labels(self) -> None: ...
     def _ensure_string_capacity_editor(self) -> None: ...
+    def _ensure_input_limits_editor(self) -> None: ...
+    def _refresh_input_limit_labels(self) -> None: ...
+    def _handle_input_limit_button(self, button_id: str) -> bool: ...
     def _setup_note_text(self) -> str: ...
     def _remove_selected_setup_target(self, target_name: str | None = None) -> None: ...
     def _open_dir_picker(self, field_key: str, *, label: str, is_list: bool = False) -> None: ...
@@ -469,11 +475,53 @@ def _pending_interaction_queue(
     return pending
 
 
+def _present_number_request(
+    self: _ActionsHost,
+    request: InteractionRequest,
+    on_response_fn: _ResponseCallback | None,
+) -> None:
+    """Open a numeric prompt as a centered popup over the current view."""
+    previous_focus = self.focused
+    self._active_request = request
+    self._active_request_callback = on_response_fn
+    self._interaction_pane = None
+    self._interaction_previous_focus = previous_focus
+    self._refresh_shell_state()
+
+    def _on_result(result: _InteractionResponse) -> None:
+        if result is None:
+            # The pane returns the default on cancel so an async caller still
+            # receives a usable value. Do the same while suppressing the
+            # synchronous callback, which is how a cancelled request is handled.
+            request.cancelled = True
+            result = request.default
+        self._resolve_request(request, result)
+
+    try:
+        self.push_screen(
+            _NumberPromptScreen(
+                title=sanitize_terminal_text(request.title or "Enter a number"),
+                message=sanitize_terminal_text(request.message or "", keep_newlines=True),
+                default=request.default or "",
+            ),
+            _on_result,
+        )
+    except BaseException:
+        self._active_request = None
+        self._active_request_callback = None
+        self._interaction_previous_focus = None
+        self._refresh_shell_state()
+        raise
+
+
 def present_request(
     self: _ActionsHost, request: InteractionRequest, on_response_fn: _ResponseCallback | None = None
 ) -> None:
     if self._active_request is not None:
         _pending_interaction_queue(self).append((request, on_response_fn))
+        return
+    if request.kind == "prompt" and request.numeric:
+        _present_number_request(self, request, on_response_fn)
         return
 
     interaction_host = _query_required(self, "#interaction-host", Vertical)
@@ -1161,6 +1209,7 @@ def _refresh_view(self: _ActionsHost) -> None:  # noqa: PLR0915
             self._refresh_setup_target_list()
             self._refresh_setup_settings_labels()
             self._ensure_string_capacity_editor()
+            self._ensure_input_limits_editor()
         # Every control in this view belongs to a project. With no project the
         # whole settings column and the target actions are hidden together,
         # instead of leaving blank project fields and a missing capacity card.
@@ -1415,6 +1464,14 @@ def _persist_project(self: _ActionsHost) -> bool:
     other_lib_dirs = [
         _make_project_relative(path_text, root) for path_text in _string_list_config_value(cfg_raw, "other_lib_dirs")
     ]
+    # Ceilings belong to the user configuration. The merged runtime table carries
+    # them so the loader can clamp, but writing them here would bake one user's
+    # bound into a portable project file.
+    analysis_settings = {
+        key: value
+        for key, value in _json_object_copy(cfg_raw.get("analysis")).items()
+        if key not in BYTE_LIMIT_CEILINGS
+    }
     try:
         project_data: ProjectDict = {
             "slproj_version": _SLPROJ_VERSION,
@@ -1426,7 +1483,7 @@ def _persist_project(self: _ActionsHost) -> bool:
             "ABB_lib_dir": abb_lib_dir,
             "icf_dir": icf_dir,
             "other_lib_dirs": other_lib_dirs,
-            "analysis": _json_object_copy(cfg_raw.get("analysis")),
+            "analysis": analysis_settings,
         }
         _save_slproj(project.path, project_data)
     except (ValueError, OSError) as exc:
@@ -1453,7 +1510,7 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
     output_title_widget.update(self._output_title_text())
     interaction_active = self._active_request is not None
     output_widget.set_class(interaction_active, "interaction-active")
-    interaction_host.set_class(interaction_active, "active")
+    interaction_host.set_class(self._interaction_pane is not None, "active")
     toolbar_disabled = self._busy or interaction_active
     analyze_view = self._active_view == "analyze"
     setup_view = self._active_view == "setup"
@@ -1534,8 +1591,14 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
             self.query_one(f"#setup-edit-capacity-{capacity_key}", Button).disabled = (
                 toolbar_disabled or not setup_view or interaction_locked
             )
+    for limit_key in _INPUT_LIMIT_KEYS:
+        with suppress(NoMatches, WrongType):
+            self.query_one(f"#setup-edit-limit-{limit_key}", Button).disabled = (
+                toolbar_disabled or not setup_view or interaction_locked
+            )
     if setup_view and self._project_loaded():
         self._refresh_setup_settings_labels()
+        self._refresh_input_limit_labels()
     if settings_view:
         self._refresh_settings_labels()
 
@@ -1560,6 +1623,8 @@ def _on_nav_tab_click(self: _ActionsHost, event: Click) -> None:
 
 def on_button_pressed(self: _ActionsHost, event: Button.Pressed) -> None:
     button_id = event.button.id or ""
+    if self._handle_input_limit_button(button_id):
+        return
     if self._handle_string_capacity_button(button_id):
         return
     button_actions: dict[str, Callable[[], None]] = {

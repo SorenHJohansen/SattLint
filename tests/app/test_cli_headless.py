@@ -608,7 +608,7 @@ def test_project_show_text_and_discovery(
     ):
         assert line in out
     assert "Analysis:" in out
-    assert "source_byte_limit: 8388608" in out
+    assert "source_byte_limit: 33554432" in out
     assert "Config:  " in out
 
 

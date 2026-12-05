@@ -1,12 +1,13 @@
 # pyright: reportPrivateUsage=false
 # The UI modules share private setup helpers and widget aliases by design.
 
-"""App-level Settings view editing behavior."""
+"""Settings editors for the App Settings and Configuration Settings views."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Coroutine, Sequence
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -18,6 +19,14 @@ from textual.widgets import Button
 from .. import config as config_module
 from ..change_review.settings import resolve_review_output_dir
 from ..config._narrow import is_str_keyed_dict
+from ..config.analysis import (
+    project_byte_limit,
+    project_byte_limit_ceiling,
+    project_byte_limit_requested,
+    source_byte_limit,
+    source_byte_limit_ceiling,
+    source_byte_limit_requested,
+)
 from ..config.string_capacities import (
     STRING_CAPACITY_KEYS,
     standard_string_capacities_dict,
@@ -47,6 +56,44 @@ _DEFAULT_OUTPUT_RETENTION_LINES = 4000
 _CAPACITY_GROUP_ID = "setup-group-capacities"
 _CAPACITY_BUTTON_PREFIX = "setup-edit-capacity-"
 _CAPACITY_LABEL_PREFIX = "setup-label-capacity-"
+
+_LIMIT_GROUP_ID = "setup-group-limits"
+_LIMIT_BUTTON_PREFIX = "setup-edit-limit-"
+_LIMIT_LABEL_PREFIX = "setup-label-limit-"
+_MIB = 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class _InputLimitSpec:
+    """One project-level source limit the Input Limits card edits."""
+
+    key: str
+    button_label: str
+    label: str
+    requested: Callable[[ConfigDict | None], int]
+    effective: Callable[[ConfigDict | None], int]
+    ceiling: Callable[[ConfigDict | None], int]
+
+
+_INPUT_LIMIT_SPECS: tuple[_InputLimitSpec, ...] = (
+    _InputLimitSpec(
+        "source_byte_limit",
+        "Source limit",
+        "source file limit",
+        source_byte_limit_requested,
+        source_byte_limit,
+        source_byte_limit_ceiling,
+    ),
+    _InputLimitSpec(
+        "project_byte_limit",
+        "Project limit",
+        "project source total",
+        project_byte_limit_requested,
+        project_byte_limit,
+        project_byte_limit_ceiling,
+    ),
+)
+_INPUT_LIMIT_KEYS = tuple(spec.key for spec in _INPUT_LIMIT_SPECS)
 
 
 class _SettingsHost(Protocol):
@@ -96,6 +143,10 @@ class _SettingsHost(Protocol):
     def _mark_settings_changed(self, message: str) -> None: ...
     def _refresh_string_capacity_labels(self) -> None: ...
     def _prompt_string_capacity(self, key: str, *, label: str) -> None: ...
+    def _refresh_input_limit_labels(self) -> None: ...
+    def _ensure_input_limits_editor(self) -> None: ...
+    def _prompt_input_limit(self, key: str, *, label: str) -> None: ...
+    def _handle_input_limit_button(self, button_id: str) -> bool: ...
     def _queue_app_text_prompt(self, key: str, subkey: str, *, label: str, message: str) -> None: ...
     def _prompt_app_int(self, key: str, subkey: str, *, label: str) -> None: ...
     async def _prompt_app_int_async(self, key: str, subkey: str, *, label: str) -> None: ...
@@ -188,6 +239,7 @@ def _prompt_string_capacity(self: _SettingsHost, key: str, *, label: str) -> Non
     current = _string_capacity_table(self).get(key, "")
     request = InteractionRequest(
         kind="prompt",
+        numeric=True,
         title=f"Set {label}",
         message=f"Enter a positive integer for {label}.",
         default="" if current is None else str(current),
@@ -221,6 +273,119 @@ def _handle_string_capacity_button(self: _SettingsHost, button_id: str) -> bool:
     if not self._project_loaded() or self._interaction_locked():
         return True
     self._prompt_string_capacity(key, label=f"{key} capacity")
+    return True
+
+
+def _format_limit_mb(value: int) -> str:
+    """A byte limit as a whole-MB upper bound, with no byte value shown."""
+    return f"{(value + _MIB - 1) // _MIB} MB"
+
+
+def _input_limit_label_text(config: ConfigDict | None, spec: _InputLimitSpec) -> Text | str:
+    """The effective limit, with the request and user ceiling when they differ."""
+    requested = spec.requested(config)
+    effective = spec.effective(config)
+    ceiling = spec.ceiling(config)
+    if requested > ceiling:
+        detail = f"Requested {_format_limit_mb(requested)}, user ceiling {_format_limit_mb(ceiling)}"
+    else:
+        detail = None
+    return _setup_value_text(_format_limit_mb(effective), detail)
+
+
+def _refresh_input_limit_labels(self: _SettingsHost) -> None:
+    def _safe_update(widget_id: str, text: str | Text) -> None:
+        with suppress(NoMatches, WrongType):
+            self.query_one(f"#{widget_id}", _CompatStatic).update(text)
+
+    for spec in _INPUT_LIMIT_SPECS:
+        _safe_update(f"{_LIMIT_LABEL_PREFIX}{spec.key}", _input_limit_label_text(self._cfg, spec))
+
+
+def _ensure_input_limits_editor(self: _SettingsHost) -> None:
+    """Mount the Input Limits card into Configuration Settings once."""
+    try:
+        self.query_one(f"#{_LIMIT_GROUP_ID}", Vertical)
+    except (NoMatches, WrongType):
+        pass
+    else:
+        self._refresh_input_limit_labels()
+        return
+    try:
+        settings_col = self.query_one("#setup-settings-col", Vertical)
+    except (NoMatches, WrongType):
+        return
+
+    rows = [
+        Horizontal(
+            Button(
+                spec.button_label,
+                id=f"{_LIMIT_BUTTON_PREFIX}{spec.key}",
+                classes="raised-button setup-row-button",
+            ),
+            _CompatStatic("", id=f"{_LIMIT_LABEL_PREFIX}{spec.key}", classes="setup-row-label"),
+            classes="setup-row",
+        )
+        for spec in _INPUT_LIMIT_SPECS
+    ]
+    settings_col.mount(
+        Vertical(
+            _CompatStatic("Input Limits", classes="settings-card-title"),
+            *rows,
+            id=_LIMIT_GROUP_ID,
+            classes="settings-group-box",
+        )
+    )
+    self.call_after_refresh(self._refresh_input_limit_labels)
+
+
+def _prompt_input_limit(self: _SettingsHost, key: str, *, label: str) -> None:
+    """Ask for one project source limit in MB and save it only when it is positive."""
+    spec = next((candidate for candidate in _INPUT_LIMIT_SPECS if candidate.key == key), None)
+    if spec is None or self._active_request is not None:
+        return
+    requested = spec.requested(self._cfg)
+    ceiling = spec.ceiling(self._cfg)
+    requested_mb = (requested + _MIB - 1) // _MIB
+    request = InteractionRequest(
+        kind="prompt",
+        numeric=True,
+        title=f"Set {label}",
+        message=(
+            f"Enter a positive whole number of MB for the {label}. The user ceiling is {_format_limit_mb(ceiling)}."
+        ),
+        default=str(requested_mb),
+    )
+
+    def _apply_response(response: _InteractionResponse) -> None:
+        raw_value = str(response or "").strip()
+        try:
+            value_mb = int(raw_value)
+        except ValueError:
+            self._report_error("Invalid value", f"The {label} must be a positive whole number of MB.")
+            return
+        if value_mb <= 0:
+            self._report_error("Invalid value", f"The {label} must be a positive whole number of MB.")
+            return
+        if value_mb == requested_mb:
+            return
+        _section_table(self._cfg, "analysis")[key] = value_mb * _MIB
+        self._mark_setup_changed(f"Updated the {label} to {value_mb} MB.")
+
+    self.present_request(request, on_response_fn=_apply_response)
+
+
+def _handle_input_limit_button(self: _SettingsHost, button_id: str) -> bool:
+    """Route an Input Limits button press; report whether the id belonged to one."""
+    if not button_id.startswith(_LIMIT_BUTTON_PREFIX):
+        return False
+    key = button_id[len(_LIMIT_BUTTON_PREFIX) :]
+    spec = next((candidate for candidate in _INPUT_LIMIT_SPECS if candidate.key == key), None)
+    if spec is None:
+        return False
+    if not self._project_loaded() or self._interaction_locked():
+        return True
+    self._prompt_input_limit(spec.key, label=spec.label)
     return True
 
 
@@ -333,6 +498,7 @@ def _prompt_app_int(self: _SettingsHost, key: str, subkey: str, *, label: str) -
     current = _section_value(self, key, subkey, "")
     request = InteractionRequest(
         kind="prompt",
+        numeric=True,
         title=f"Set {label}",
         message=f"Enter a positive integer for {label}.",
         default="" if current is None else str(current),
@@ -361,6 +527,7 @@ async def _prompt_app_int_async(self: _SettingsHost, key: str, subkey: str, *, l
     response = await self.present_request_async(
         InteractionRequest(
             kind="prompt",
+            numeric=True,
             title=f"Set {label}",
             message=f"Enter a positive integer for {label}.",
             default="" if current is None else str(current),
@@ -438,6 +605,10 @@ class _TextualSettingsMixin:
     _ensure_string_capacity_editor = _ensure_string_capacity_editor
     _prompt_string_capacity = _prompt_string_capacity
     _handle_string_capacity_button = _handle_string_capacity_button
+    _refresh_input_limit_labels = _refresh_input_limit_labels
+    _ensure_input_limits_editor = _ensure_input_limits_editor
+    _prompt_input_limit = _prompt_input_limit
+    _handle_input_limit_button = _handle_input_limit_button
     _mark_settings_changed = _mark_settings_changed
     _apply_output_retention = _apply_output_retention
     _open_review_output_dir_picker = _open_review_output_dir_picker

@@ -1045,6 +1045,47 @@ def test_textual_error_screen_close_button_dismisses_it() -> None:
     asyncio.run(_run())
 
 
+def test_textual_number_prompt_cancel_button_and_enter_dismiss_it() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            cancel_results: list[object] = []
+            cancel_screen = app_textual_widgets_module._NumberPromptScreen(
+                title="Set limit", message="Enter MB", default="32"
+            )
+            app_instance.push_screen(cancel_screen, callback=cancel_results.append)
+            await pilot.pause()
+
+            cancel_screen.on_button_pressed(
+                app_textual_widgets_module._ButtonBase.Pressed(
+                    app_textual_widgets_module._ButtonBase("", id="number-prompt-other")
+                )
+            )
+            await pilot.pause()
+            assert cancel_results == []
+
+            await pilot.click("#number-prompt-cancel")
+            await pilot.pause()
+
+            assert cancel_results == [None]
+
+            submit_results: list[object] = []
+            submit_screen = app_textual_widgets_module._NumberPromptScreen(
+                title="Set limit", message="Enter MB", default="32"
+            )
+            app_instance.push_screen(submit_screen, callback=submit_results.append)
+            await pilot.pause()
+
+            submit_screen.query_one("#number-prompt-input", app_textual_widgets_module._InputBase).value = "64"
+            await pilot.press("enter")
+            await pilot.pause()
+
+            assert submit_results == ["64"]
+
+    asyncio.run(_run())
+
+
 def test_textual_filtered_directory_tree_applies_suffix_filters(tmp_path: Path) -> None:
     folder = tmp_path / "folder"
     folder.mkdir()

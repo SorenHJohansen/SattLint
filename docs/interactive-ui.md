@@ -143,6 +143,14 @@ This view edits the open project file.
 - **Other Libraries**: additional library roots.
 - **ICF Folder**: the ICF configuration directory.
 - **Mode & Config**: switch between official and draft source resolution.
+- **String Capacities**: the required size of each SattLine string datatype.
+- **Input Limits**: the largest single source file and the largest combined
+  source size the loader accepts, entered and displayed in whole MB. Each label
+  shows the effective value; when the user configuration ceiling lowers a
+  project value, the label also names the requested value and the ceiling.
+
+Numeric settings open a small popup over the current view. The popup accepts a
+whole number and closes on Cancel without changing the stored value.
 
 Directory and target changes are saved back to the project file. A change that
 requires the parsed project to be refreshed marks the AST cache for refresh.

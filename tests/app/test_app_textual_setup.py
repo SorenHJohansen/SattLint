@@ -8,6 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from textual.css.query import NoMatches
 from textual.screen import Screen
 from textual.widgets import Button
 
@@ -245,6 +246,7 @@ def test_textual_setup_shows_project_settings_when_a_project_is_loaded() -> None
             assert app_instance.query_one("#setup-settings-section").has_class("is-hidden") is False
             assert app_instance.query_one("#setup-targets-actions").has_class("is-hidden") is False
             assert app_instance.query_one("#setup-group-capacities") is not None
+            assert app_instance.query_one("#setup-group-limits") is not None
 
     asyncio.run(_run())
 
@@ -551,6 +553,7 @@ def test_textual_setup_string_capacity_button_opens_a_prompt(monkeypatch: pytest
     request = captured["request"]
     assert isinstance(request, app_textual_shared_module.InteractionRequest)
     assert request.kind == "prompt"
+    assert request.numeric is True
     assert request.default == "80"
     assert request.message is not None
     assert "positive integer" in request.message
@@ -614,6 +617,240 @@ def test_textual_setup_string_capacity_edit_rejects_non_positive_values(
     assert errors == [("Invalid value", "string capacity must be a positive integer.")] * 4
     saved = load_project(project_path)
     assert saved.data["string_capacities"]["string"] == 40
+
+
+def test_textual_setup_shows_the_input_limits() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.press("ctrl+3")
+            await pilot.pause()
+
+            assert app_instance.query_one("#setup-group-limits") is not None
+            labels = {
+                key: str(app_instance.query_one(f"#setup-label-limit-{key}").renderable)
+                for key in ("source_byte_limit", "project_byte_limit")
+            }
+            assert labels == {
+                "source_byte_limit": "32 MB",
+                "project_byte_limit": "512 MB",
+            }
+            assert app_instance.query_one("#setup-edit-limit-source_byte_limit").disabled is False
+
+    asyncio.run(_run())
+
+
+def test_textual_setup_input_limit_label_shows_the_user_ceiling_when_clamped() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            cfg={
+                "analyzed_programs_and_libraries": ["TargetA"],
+                "analysis": {
+                    "source_byte_limit": 128 * 1024 * 1024,
+                    "source_byte_limit_ceiling": 32 * 1024 * 1024,
+                },
+            }
+        )
+
+        async with app_instance.run_test() as pilot:
+            await pilot.press("ctrl+3")
+            await pilot.pause()
+
+            label = str(app_instance.query_one("#setup-label-limit-source_byte_limit").renderable)
+            assert label == "32 MB\nRequested 128 MB, user ceiling 32 MB"
+
+    asyncio.run(_run())
+
+
+def test_textual_setup_input_limit_button_opens_a_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.update(request=request, callback=on_response_fn),
+    )
+
+    app_instance.on_button_pressed(Button.Pressed(Button("", id="setup-edit-limit-source_byte_limit")))
+
+    request = captured["request"]
+    assert isinstance(request, app_textual_shared_module.InteractionRequest)
+    assert request.kind == "prompt"
+    assert request.numeric is True
+    assert request.default == "32"
+    assert request.message is not None
+    assert "positive whole number" in request.message
+    assert "The user ceiling is 256 MB." in request.message
+
+
+def test_textual_setup_number_prompt_opens_a_popup_over_the_view() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.press("ctrl+3")
+            await pilot.pause()
+
+            app_instance.query_one("#setup-edit-limit-source_byte_limit").press()
+            await pilot.pause()
+
+            assert isinstance(app_instance.screen, app_textual_widgets_module._NumberPromptScreen)
+            assert app_instance._interaction_pane is None
+            assert app_instance.query_one("#interaction-host").has_class("active") is False
+            dialog = app_instance.screen.query_one("#number-prompt-dialog")
+            assert 0 < dialog.region.width < app_instance.screen.size.width
+            assert (
+                app_instance.screen.query_one("#number-prompt-input", app_textual_widgets_module._InputBase).value
+                == "32"
+            )
+
+            await pilot.press("escape")
+            await pilot.pause()
+
+            assert app_instance._active_request is None
+            assert app_instance._cfg.get("analysis") is None
+
+    asyncio.run(_run())
+
+
+def test_textual_setup_input_limit_edit_saves_the_project_and_omits_the_ceiling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app(
+        cfg={
+            "analyzed_programs_and_libraries": ["TargetA"],
+            "analysis": {
+                "source_byte_limit": 32 * 1024 * 1024,
+                "source_byte_limit_ceiling": 256 * 1024 * 1024,
+            },
+        }
+    )
+    assert app_instance._project is not None
+    project_path = app_instance._project.path
+    captured: dict[str, object] = {}
+    errors: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.update(request=request, callback=on_response_fn),
+    )
+    monkeypatch.setattr(app_instance, "_report_error", lambda title, message: errors.append((title, message)))
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "_write_output", lambda _text: None)
+
+    app_instance._prompt_input_limit("source_byte_limit", label="source file limit")
+    callback = captured["callback"]
+    assert callable(callback)
+    callback("64")
+
+    assert errors == []
+    saved = load_project(project_path)
+    assert saved.data["analysis"] == {"source_byte_limit": 67108864}
+
+
+def test_textual_setup_input_limit_edit_rejects_non_positive_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    captured: dict[str, object] = {}
+    errors: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.update(request=request, callback=on_response_fn),
+    )
+    monkeypatch.setattr(app_instance, "_report_error", lambda title, message: errors.append((title, message)))
+
+    app_instance._prompt_input_limit("source_byte_limit", label="source file limit")
+    callback = captured["callback"]
+    assert callable(callback)
+    for raw_value in ("0", "-4", "not a number", ""):
+        callback(raw_value)
+
+    assert errors == [("Invalid value", "The source file limit must be a positive whole number of MB.")] * 4
+
+
+def test_textual_setup_skips_the_input_limits_card_without_a_settings_column(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            def _no_match(_selector: str, _expect_type: object = None) -> None:
+                raise NoMatches("#setup-settings-col")
+
+            monkeypatch.setattr(app_instance, "query_one", _no_match)
+
+            app_instance._ensure_input_limits_editor()
+
+    asyncio.run(_run())
+
+
+def test_textual_setup_input_limit_prompt_ignores_unknown_keys_and_a_busy_shell(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    captured: list[object] = []
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.append(request),
+    )
+
+    app_instance._prompt_input_limit("not_a_limit", label="unknown limit")
+    assert captured == []
+
+    app_instance._active_request = app_textual_shared_module.InteractionRequest(
+        kind="prompt", numeric=True, title="Busy"
+    )
+    app_instance._prompt_input_limit("source_byte_limit", label="source file limit")
+
+    assert captured == []
+
+
+def test_textual_setup_input_limit_edit_ignores_the_unchanged_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    assert app_instance._project is not None
+    project_path = app_instance._project.path
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.update(request=request, callback=on_response_fn),
+    )
+
+    app_instance._prompt_input_limit("source_byte_limit", label="source file limit")
+    callback = captured["callback"]
+    assert callable(callback)
+    callback("32")
+
+    saved = load_project(project_path)
+    assert saved.data["analysis"] == {}
+
+
+def test_textual_setup_input_limit_button_ignores_unknown_keys_and_unloaded_projects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app(project=False)
+    captured: list[object] = []
+    monkeypatch.setattr(
+        app_instance,
+        "present_request",
+        lambda request, on_response_fn=None: captured.append(request),
+    )
+
+    assert app_instance._handle_input_limit_button("setup-edit-limit-not_a_limit") is False
+    assert app_instance._handle_input_limit_button("setup-edit-limit-source_byte_limit") is True
+    assert captured == []
 
 
 def test_textual_persist_project_keeps_capacities_and_analyzers() -> None:
