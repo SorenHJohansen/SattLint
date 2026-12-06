@@ -778,7 +778,7 @@ class _AstRefreshModalScreenImpl(_ModalScreenBase[_AstRefreshModalResult | None]
         with _VerticalBase(id="ast-refresh-dialog"):
             yield _CompatStatic("Refreshing cached ASTs", id="ast-refresh-title")
             yield _CompatStatic(
-                "Checking the cached project graphs for the opened configuration before you can select analyses.",
+                "Checking the cached configuration graphs before you can select analyses.",
                 id="ast-refresh-body",
             )
             with _VerticalScrollBase(id="ast-refresh-log"):

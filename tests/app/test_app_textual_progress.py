@@ -311,7 +311,7 @@ def test_eta_for_project_wide_analyzers_ignores_target_padding() -> None:
                 "project_wide_total": 3,
                 "analyzer_index": 1,
             },
-            "Project-wide 1/3",
+            "Configuration-wide 1/3",
         ),
         (
             {
@@ -321,7 +321,7 @@ def test_eta_for_project_wide_analyzers_ignores_target_padding() -> None:
                 "analyzer_index": 1,
                 "analyzer_name": "Unused variables",
             },
-            "Project-wide 1/3 Unused variables",
+            "Configuration-wide 1/3 Unused variables",
         ),
         (
             {

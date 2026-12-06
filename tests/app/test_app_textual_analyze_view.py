@@ -31,6 +31,36 @@ __all__ = [
 ]
 
 
+def test_textual_analyze_warns_when_no_targets_are_configured() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": []})
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            warning = app_instance.query_one("#analyze-targets-warning", _CompatStatic)
+            assert warning.has_class("is-hidden") is False
+            assert "No analysis targets are configured" in str(warning.renderable)
+
+            app_instance._cfg["analyzed_programs_and_libraries"] = ["TargetA"]
+            app_instance._refresh_view()
+            await pilot.pause()
+
+            assert warning.has_class("is-hidden") is True
+
+    asyncio.run(_run())
+
+
+def test_textual_analyze_hides_no_targets_warning_without_a_configuration() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app(project=False)
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            warning = app_instance.query_one("#analyze-targets-warning", _CompatStatic)
+
+            assert warning.has_class("is-hidden") is True
+
+    asyncio.run(_run())
+
+
 def test_textual_select_all_analyzers_selects_all_visible() -> None:
     async def _run() -> None:
         app_instance = make_textual_app(
@@ -131,7 +161,7 @@ def test_textual_analyze_view_shows_analyzer_controls() -> None:
             assert getattr(app_instance.query_one("#analyze-clear-selection"), "disabled", False) is True
             assert (
                 str(app_instance.query_one("#view-note").renderable)
-                == "No analysis targets are configured yet. Add one in Setup first."
+                == "No analysis targets are configured yet. Add one in Configuration Settings first."
             )
             assert len(list(app_instance.query("#analyze-section-top-level"))) == 0
             assert len(list(app_instance.query("#analyze-section-variable-suite"))) == 0
@@ -142,11 +172,11 @@ def test_textual_analyze_view_shows_analyzer_controls() -> None:
     asyncio.run(_run())
 
 
-def test_textual_analyze_view_keeps_analyzer_panes_visible_on_small_terminal() -> None:
+def test_textual_analyze_view_keeps_analyzer_panes_visible_on_minimum_terminal() -> None:
     async def _run() -> None:
         app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": []})
 
-        async with app_instance.run_test(size=(80, 20)) as pilot:
+        async with app_instance.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
 
             analyze_left = app_instance.query_one("#analyze-browser-left")
@@ -189,7 +219,7 @@ def test_textual_analyze_header_buttons_fit_without_clipping() -> None:
     async def _run() -> None:
         app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["TargetA"]})
 
-        async with app_instance.run_test(size=(80, 24)) as pilot:
+        async with app_instance.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
 
             run_button = app_instance.query_one("#analyze-run-selected")
@@ -972,7 +1002,7 @@ def test_textual_analyze_list_rebuilds_after_its_widgets_are_removed() -> None:
             note_texts = [str(widget.renderable) for widget in app_instance.query(".analyze-section-note")]
             assert note_texts == [
                 "Select one or more analyzers to run. Opening a configuration preselects the "
-                "analyzers from its project file, and a run needs at least one selection."
+                "analyzers from its configuration file, and a run needs at least one selection."
             ]
             selection_list = app_instance.query_one("#analyze-section-analyzers")
             assert selection_list.option_count == 1

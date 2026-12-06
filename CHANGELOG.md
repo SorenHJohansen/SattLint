@@ -8,6 +8,23 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ## [Unreleased]
 
+### Added
+
+- `F1` opens the Help dialog from anywhere in the interactive shell.
+- The Analyze view states when the open configuration has no analysis
+  targets, so the disabled run action has a visible reason.
+
+### Changed
+
+- The first-run notice asks the user to create or open a configuration.
+- Creating a configuration accepts only a name, writes the `.slproj` file in
+  the managed configuration folder, and opens Configuration Settings.
+- Open Configuration stays disabled until the managed folder has a saved
+  configuration.
+- Interactive shell copy uses configuration terminology, and the top action
+  rows on Analyze, Results, Configuration Settings, and App Settings line up
+  with the panels below.
+
 ## [2026.12.1] - 2026-12-05
 
 ### Added

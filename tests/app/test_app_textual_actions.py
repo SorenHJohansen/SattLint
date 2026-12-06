@@ -1559,9 +1559,7 @@ def test_textual_new_project_ignores_an_active_request(monkeypatch: pytest.Monke
     assert presented == []
 
 
-def test_textual_new_project_resolves_directory_and_named_paths(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_textual_new_project_accepts_only_a_configuration_name(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     projects_dir = tmp_path / "projects"
     projects_dir.mkdir(exist_ok=True)
     monkeypatch.setattr("sattlint.config.get_projects_dir", lambda: projects_dir)
@@ -1585,21 +1583,24 @@ def test_textual_new_project_resolves_directory_and_named_paths(
 
     callback = captured["callback"]
     assert callable(callback)
-    callback("nested/")
-    callback("./")
-    callback(str(tmp_path / "absolute-dir"))
-    callback(str(tmp_path / "named.slproj"))
+    callback("Demo.slproj")
+    callback("Another Name")
+    callback("nested/Demo")
+    callback("../escape")
+    callback(".hidden")
+    callback("con")
+    callback("")
 
-    expected_paths = [
-        projects_dir / "nested" / "project.slproj",
-        projects_dir / "project.slproj",
-        tmp_path / "absolute-dir" / "project.slproj",
-        tmp_path / "named.slproj",
-    ]
+    expected_paths = [projects_dir / "Demo.slproj", projects_dir / "Another Name.slproj"]
     assert [project.path for project in loaded] == [path.resolve() for path in expected_paths]
     for path in expected_paths:
         assert path.is_file()
-    assert len(written) == len(expected_paths)
+    assert not (projects_dir / "nested" / "Demo.slproj").exists()
+    assert not (projects_dir / ".hidden.slproj").exists()
+    assert not (tmp_path / "escape.slproj").exists()
+    assert sum(message.startswith("Created configuration") for message in written) == len(expected_paths)
+    assert sum("invalid" in message for message in written) == 5
+    assert len(written) == len(expected_paths) + 5
     assert reports == []
 
 

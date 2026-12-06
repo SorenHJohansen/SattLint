@@ -131,8 +131,8 @@ def test_module_navigation_includes_project_level_analyzers() -> None:
     selection = results_module._populate_module_navigation(tree, record).first_selection
 
     assert selection is not None
-    assert selection.target.target_name == "Project"
-    assert _label_text(_module_roots(tree)[0]).plain == "Project"
+    assert selection.target.target_name == "Configuration"
+    assert _label_text(_module_roots(tree)[0]).plain == "Configuration"
 
 
 def test_module_navigation_merges_single_child_chains_but_keeps_findings_selectable() -> None:

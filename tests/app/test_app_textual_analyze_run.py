@@ -773,7 +773,7 @@ def test_textual_execute_generate_change_review_uses_the_open_project_settings(
     assert captured["cfg"] is app_instance._cfg
     assert captured["targets"] == ["TargetA", "TargetB"]
     assert emitted == [
-        "Generating Change Review for the configured project...",
+        "Generating Change Review for the open configuration...",
         "Review written to /tmp/review.md",
     ]
 
@@ -815,7 +815,7 @@ def test_textual_execute_generate_change_review_reports_an_unavailable_generator
     app_instance._execute_generate_change_review()
 
     assert emitted == [
-        "Generating Change Review for the configured project...",
+        "Generating Change Review for the open configuration...",
         "The Change Review generator is unavailable in the current Textual session.",
     ]
 
@@ -836,7 +836,7 @@ def test_textual_execute_generate_change_review_reports_a_generation_failure(
     app_instance._execute_generate_change_review()
 
     assert emitted == [
-        "Generating Change Review for the configured project...",
+        "Generating Change Review for the open configuration...",
         "Change Review failed: output directory is unavailable",
     ]
 
@@ -856,7 +856,7 @@ def test_save_analyzer_selection_writes_the_project(monkeypatch: pytest.MonkeyPa
     app_instance._save_analyzer_selection()
 
     assert load_project(app_instance._project.path).data["analyzers"] == ["alpha"]
-    assert messages == ["Saved 1 selected analyzer to the project."]
+    assert messages == ["Saved 1 selected analyzer to the configuration."]
 
 
 def test_save_analyzer_selection_restores_the_old_list_on_save_failure(

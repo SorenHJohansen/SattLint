@@ -207,9 +207,9 @@ def _analyze_note_text(self: _SetupDisplayHost) -> str:
             "Choose Cancel run (Esc) to stop it, or Quit to stop it and leave."
         )
     if self._project_scan_errors:
-        return f"Project setup error: {self._project_scan_errors[0]}"
+        return f"Configuration setup error: {self._project_scan_errors[0]}"
     if not self._setup_has_targets():
-        return "No analysis targets are configured yet. Add one in Setup first."
+        return "No analysis targets are configured yet. Add one in Configuration Settings first."
     selected = self._ordered_selected_analyze_entry_ids()
     if not selected:
         return "Select one or more analyzers below to run."

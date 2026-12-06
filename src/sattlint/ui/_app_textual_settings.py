@@ -98,8 +98,8 @@ _INPUT_LIMIT_SPECS: tuple[_InputLimitSpec, ...] = (
     ),
     _InputLimitSpec(
         "project_byte_limit",
-        "Project limit",
-        "project source total",
+        "Configuration limit",
+        "configuration source total",
         "bytes",
         project_byte_limit_requested,
         project_byte_limit,
@@ -116,8 +116,8 @@ _INPUT_LIMIT_SPECS: tuple[_InputLimitSpec, ...] = (
     ),
     _InputLimitSpec(
         "icf_project_byte_limit",
-        "ICF project limit",
-        "ICF project total",
+        "ICF configuration limit",
+        "ICF configuration total",
         "bytes",
         icf_project_byte_limit_requested,
         icf_project_byte_limit,
@@ -202,9 +202,9 @@ _CEILING_BUTTON_PREFIX = "settings-edit-ceiling-"
 _CEILING_LABEL_PREFIX = "settings-label-ceiling-"
 _CEILING_SPECS: tuple[tuple[str, str, int], ...] = (
     ("source_byte_limit_ceiling", "Source ceiling", 64 * _MIB),
-    ("project_byte_limit_ceiling", "Project ceiling", 4096 * _MIB),
+    ("project_byte_limit_ceiling", "Configuration ceiling", 4096 * _MIB),
     ("icf_byte_limit_ceiling", "ICF file ceiling", 128 * _MIB),
-    ("icf_project_byte_limit_ceiling", "ICF project ceiling", 1024 * _MIB),
+    ("icf_project_byte_limit_ceiling", "ICF configuration ceiling", 1024 * _MIB),
     ("icf_file_limit_ceiling", "ICF file count ceiling", 512),
 )
 _CEILING_KEYS = tuple(key for key, _label, _default in _CEILING_SPECS)
@@ -741,7 +741,7 @@ def _ensure_ceiling_editor(self: _SettingsHost) -> None:
         Vertical(
             _CompatStatic("User Analysis Ceilings", classes="settings-card-title"),
             _CompatStatic(
-                "User-level upper bounds for the per-project resource limits.",
+                "User-level upper bounds for the per-configuration resource limits.",
                 classes="settings-help-text",
             ),
             *rows,

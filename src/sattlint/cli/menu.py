@@ -23,7 +23,7 @@ bar to open an existing configuration, or New Configuration to create one,
 before analyzing.
 
 Recommended first run:
-1. Use New Configuration (or Open Configuration) to load a project.
+1. Use New Configuration (or Open Configuration) to create or open a configuration.
 2. Open Configuration Settings and configure program_dir, ABB_lib_dir,
    icf_dir, and any extra library folders.
 3. Add one or more analysis targets without file extensions (saved automatically).
@@ -34,7 +34,7 @@ Main areas:
 - Configuration Settings: edit directories, targets, and mode (saved automatically to the configuration).
 - Results: browse and inspect previous analysis runs.
 - App Settings: run history, debug logging, and session output retention (saved to your user config).
-- Change Review: generate Change Review artifacts for the configured project.
+- Change Review: generate Change Review artifacts for the open configuration.
 """
 
 

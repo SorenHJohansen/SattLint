@@ -584,7 +584,7 @@ def _results_targets(record: RunRecord) -> list[RunTargetRecord]:
     if any(analyzer.findings for analyzer in record.project_analyzers):
         targets.append(
             RunTargetRecord(
-                target_name="Project",
+                target_name="Configuration",
                 analyzers=record.project_analyzers,
             )
         )
@@ -675,7 +675,7 @@ def _run_problem_lines(record: RunRecord) -> tuple[str, ...]:
     """Failed targets and analyzers, in the same order the run recorded them."""
     lines: list[str] = []
     for failure in record.failures:
-        subject = failure.target or "(project)"
+        subject = failure.target or "(configuration)"
         if failure.analyzer:
             subject = f"{subject}/{failure.analyzer}"
         location = format_source_location(
