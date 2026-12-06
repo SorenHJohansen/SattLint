@@ -108,8 +108,9 @@ program_dir = "../shared/programs"
 other_lib_dirs = ["../shared/libs"]
 ```
 
-The project remains valid when the whole directory is moved or checked out on
-another machine, as long as the relative layout is preserved.
+Portability is not a goal. Relative resolution keeps a configuration readable
+from its own directory, but a moved tree is not guaranteed to resolve the same
+way on another machine or checkout.
 
 ## Discovery
 
