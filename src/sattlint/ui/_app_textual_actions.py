@@ -38,6 +38,9 @@ from ..project.io import (
     SLPROJ_FILENAME as _SLPROJ_FILENAME,
 )
 from ..project.io import (
+    SLPROJ_SUFFIX as _SLPROJ_SUFFIX,
+)
+from ..project.io import (
     SLPROJ_VERSION as _SLPROJ_VERSION,
 )
 from ..project.io import (
@@ -278,6 +281,7 @@ class _ActionsHost(_QueryHost, Protocol):
     def _selected_analyzer_keys(self) -> tuple[str, ...]: ...
     def _analyzer_entry_ids(self) -> tuple[str, ...]: ...
     def _seed_analyze_selection(self, analyzers: Sequence[str]) -> None: ...
+    def _refresh_analyze_target_warning(self) -> None: ...
     def _refresh_analyze_list(self) -> None: ...
     def _analyze_note_text(self) -> str: ...
     def _select_all_analyzers(self) -> None: ...
@@ -351,6 +355,7 @@ class _ActionsHost(_QueryHost, Protocol):
     def _handle_toolbar_action(self, button_id: str) -> None: ...
     def _interaction_screen_active(self) -> bool: ...
     def _project_loaded(self) -> bool: ...
+    def _focus_setup_start_control(self) -> None: ...
     def _interaction_locked(self) -> bool: ...
     def _refresh_project_scan(self) -> None: ...
     def _toggle_advanced(self) -> None: ...
@@ -988,16 +993,6 @@ def action_clear_output(self: _ActionsHost) -> None:
     self._clear_session_output()
 
 
-def _make_project_relative(path: str, anchor: Path) -> str:
-    if not path or not path.strip():
-        return ""
-    p = Path(path)
-    try:
-        return p.relative_to(anchor).as_posix()
-    except ValueError:
-        return p.as_posix()
-
-
 def action_save_config(self: _ActionsHost) -> None:
     if self._active_view == "settings":
         try:
@@ -1228,6 +1223,7 @@ def _refresh_view(self: _ActionsHost) -> None:  # noqa: PLR0915
         self._migration_required = False
 
     if analyze_view:
+        self._refresh_analyze_target_warning()
         self._refresh_analyze_list()
 
     if setup_view:
@@ -1276,6 +1272,22 @@ def _project_loaded(self: _ActionsHost) -> bool:
     return self._project is not None
 
 
+def _focus_setup_start_control(self: _ActionsHost) -> None:
+    """Put focus on the first setup action after a new configuration."""
+    with suppress(NoMatches, WrongType):
+        self.query_one("#setup-target-browse", Button).focus()
+
+
+def _has_saved_configurations() -> bool:
+    """Whether the configuration folder holds at least one saved configuration."""
+    try:
+        projects_dir = config_module.get_projects_dir()
+        return any(path.is_file() for path in projects_dir.glob(f"*{_SLPROJ_SUFFIX}"))
+    except OSError as exc:
+        _LOGGER.warning("Could not read the configuration folder: %s", exc)
+        return False
+
+
 def _interaction_locked(self: _ActionsHost) -> bool:
     return not self._project_loaded() or self._ast_refresh_pending
 
@@ -1310,7 +1322,7 @@ def _load_project_object(
             if not bool(response):
                 self._migration_required = True
                 self._apply_loaded_project(project)
-                self._write_output("Configuration uses an older project version. Migrate it before saving changes.")
+                self._write_output("Configuration uses an older file version. Migrate it before saving changes.")
                 return
             try:
                 migration = _migrate_project(project.path)
@@ -1319,14 +1331,14 @@ def _load_project_object(
                 return
             backup = f" Backup: {migration.backup_path}." if migration.backup_path else ""
             self._load_project_object(_load_project_fn(project.path), prompt_migration=False)
-            self._write_output(f"Migrated configuration to project version {_SLPROJ_VERSION}.{backup}")
+            self._write_output(f"Migrated configuration to file version {_SLPROJ_VERSION}.{backup}")
 
         self.present_request(
             InteractionRequest(
                 kind="confirm",
                 title="Migrate configuration",
-                message=f"{project.path.name} uses an older project version. Migrate it now?",
-                note="A version 1 backup is written beside the project before it is upgraded.",
+                message=f"{project.path.name} uses an older file version. Migrate it now?",
+                note="A version 1 backup is written beside the configuration before it is upgraded.",
             ),
             on_response_fn=_apply_migration,
         )
@@ -1443,37 +1455,54 @@ def _confirm_delete_configuration(self: _ActionsHost, path: Path) -> None:
     )
 
 
+_INVALID_CONFIGURATION_NAME_CHARS = frozenset('<>:"/\\|?*')
+_WINDOWS_RESERVED_CONFIGURATION_NAMES = frozenset(
+    {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        *(f"com{index}" for index in range(1, 10)),
+        *(f"lpt{index}" for index in range(1, 10)),
+    }
+)
+
+
+def _new_configuration_name(raw: str) -> str | None:
+    """Return a usable configuration name, or ``None`` for an invalid entry."""
+    candidate = raw.strip()
+    if candidate.casefold().endswith(_SLPROJ_SUFFIX):
+        candidate = candidate[: -len(_SLPROJ_SUFFIX)].rstrip()
+    if not candidate or candidate.startswith(".") or candidate.endswith("."):
+        return None
+    if any(char in _INVALID_CONFIGURATION_NAME_CHARS or ord(char) < 32 for char in candidate):
+        return None
+    if candidate.split(".", 1)[0].casefold() in _WINDOWS_RESERVED_CONFIGURATION_NAMES:
+        return None
+    return candidate
+
+
 def _new_project(self: _ActionsHost) -> None:
     if self._active_request is not None:
         return
     projects_dir = config_module.get_projects_dir()
-    default_path = projects_dir / f"project{_SLPROJ_FILENAME}"
     request = InteractionRequest(
         kind="prompt",
-        title="New configuration",
-        message="Enter the name or path for the new configuration.",
-        default=str(default_path),
-        note="Relative names resolve inside the SattLint configuration folder.",
+        title="New Configuration",
+        message="Enter a name for the new configuration.",
+        note=f"Saved in {projects_dir}",
     )
 
-    def _resolve_project_path(raw: str) -> Path:
-        target = Path(raw).expanduser()
-        if not target.is_absolute():
-            target = projects_dir / target
-        if raw.endswith(("/", "\\")) or target.is_dir():
-            target = target / f"project{_SLPROJ_FILENAME}"
-        elif target.suffix.lower() != _SLPROJ_FILENAME:
-            target = target.with_suffix(_SLPROJ_FILENAME)
-        return target.resolve()
-
     def _apply_response(response: _InteractionResponse) -> None:
-        raw = str(response or "").strip()
-        if not raw:
-            self._write_output("Configuration path cannot be empty.")
+        name = _new_configuration_name(str(response or ""))
+        if name is None:
+            self._write_output(
+                "Configuration name is invalid. Use a name without a path, extension, or reserved characters."
+            )
             return
-        project_path = _resolve_project_path(raw)
+        project_path = (projects_dir / f"{name}{_SLPROJ_SUFFIX}").resolve()
         if project_path.exists():
-            self._write_output(f"A configuration already exists at {project_path}.")
+            self._write_output(f"A configuration named {name} already exists.")
             return
         try:
             project = _init_project(project_path)
@@ -1481,6 +1510,8 @@ def _new_project(self: _ActionsHost) -> None:
             self._report_error("Failed to create configuration", f"Failed to create configuration: {exc}")
             return
         self._load_project_object(project)
+        self._activate_view("setup")
+        self.call_after_refresh(self._focus_setup_start_control)
         self._write_output(f"Created configuration: {project_path}")
 
     self.present_request(request, on_response_fn=_apply_response)
@@ -1565,25 +1596,22 @@ def _persist_project(self: _ActionsHost) -> bool:
     if self._migration_required:
         self._report_error(
             "Configuration needs migration",
-            "This project uses an older project version. Migrate it before saving changes.",
+            "This configuration uses an older file version. Migrate it before saving changes.",
         )
         return False
     cfg_raw: Mapping[str, object] = self._cfg
-    root = project.root
     try:
         capacities = _project_string_capacities(cfg_raw, project)
     except ValueError as exc:
         self._report_error("Failed to save configuration", f"Failed to save configuration: {exc}")
         return False
-    program_dir = _make_project_relative(str(cfg_raw.get("program_dir", "")), root)
-    abb_lib_dir = _make_project_relative(str(cfg_raw.get("ABB_lib_dir", "")), root)
-    icf_dir = _make_project_relative(str(cfg_raw.get("icf_dir", "")), root)
-    other_lib_dirs = [
-        _make_project_relative(path_text, root) for path_text in _string_list_config_value(cfg_raw, "other_lib_dirs")
-    ]
+    program_dir = str(cfg_raw.get("program_dir", ""))
+    abb_lib_dir = str(cfg_raw.get("ABB_lib_dir", ""))
+    icf_dir = str(cfg_raw.get("icf_dir", ""))
+    other_lib_dirs = _string_list_config_value(cfg_raw, "other_lib_dirs")
     # Ceilings belong to the user configuration. The merged runtime table carries
     # them so the loader can clamp, but writing them here would bake one user's
-    # bound into a portable project file.
+    # bound into the configuration file.
     analysis_settings = {
         key: value
         for key, value in _json_object_copy(cfg_raw.get("analysis")).items()
@@ -1630,6 +1658,8 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
     output_widget.set_class(interaction_active, "interaction-active")
     interaction_host.set_class(self._interaction_pane is not None, "active")
     toolbar_disabled = self._busy or interaction_active
+    with suppress(NoMatches, WrongType):
+        self.query_one("#menu-file-open-project", Button).disabled = toolbar_disabled or not _has_saved_configurations()
     analyze_view = self._active_view == "analyze"
     setup_view = self._active_view == "setup"
     settings_view = self._active_view == "settings"
@@ -1836,6 +1866,7 @@ if TYPE_CHECKING:
         def _handle_toolbar_action(self, button_id: str) -> None: ...
         def on_click(self, event: Click) -> None: ...
         def _project_loaded(self) -> bool: ...
+        def _focus_setup_start_control(self) -> None: ...
         def _interaction_locked(self) -> bool: ...
         def _load_project_object(self, project: SattLintProjectFile) -> None: ...
         def _start_project_ast_refresh(self) -> None: ...
@@ -1908,6 +1939,7 @@ else:
         _handle_toolbar_action = _handle_toolbar_action
         on_click = on_click
         _project_loaded = _project_loaded
+        _focus_setup_start_control = _focus_setup_start_control
         _interaction_locked = _interaction_locked
         _refresh_project_scan = _refresh_project_scan
         _toggle_advanced = _toggle_advanced

@@ -117,6 +117,10 @@ def test_migrate_upgrades_a_version_one_project_and_keeps_a_backup(tmp_path: Pat
     with path.open("rb") as fh:
         written = tomllib.load(fh)
     assert written["custom_notes"] == "keep me"
+    assert written["program_dir"] == (tmp_path / "programs").resolve().as_posix()
+    assert written["ABB_lib_dir"] == (tmp_path / "libs").resolve().as_posix()
+    assert written["icf_dir"] == (tmp_path / "icf").resolve().as_posix()
+    assert written["other_lib_dirs"] == []
     assert not list(tmp_path.glob("*.tmp"))
 
 

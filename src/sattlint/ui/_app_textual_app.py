@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
 from textual.app import App, ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches, WrongType
 from textual.events import Resize
@@ -85,7 +86,7 @@ _DEFAULT_VIEW_REGISTRY: dict[str, _ShellViewState] = {
     "output": _ShellViewState(
         action_id="action-output",
         title="Change Review",
-        description="Generate Change Review artifacts for the configured project.",
+        description="Generate Change Review artifacts for the open configuration.",
         note="Choose the output folder for each review before it is written.",
     ),
 }
@@ -104,7 +105,10 @@ class SattLintTextualAppImpl(
 
     TITLE = DEFAULT_SHELL_TITLE
 
-    BINDINGS: ClassVar[list[BindingType]] = [*APP_SHELL_BINDINGS]
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("f1", "show_help", "Help", show=False),
+        *APP_SHELL_BINDINGS,
+    ]
 
     _VIEW_REGISTRY: ClassVar[dict[str, _ShellViewState]] = _DEFAULT_VIEW_REGISTRY
     _VIEW_ACTIONS: ClassVar[dict[str, str]] = {
@@ -257,6 +261,12 @@ class SattLintTextualAppImpl(
                         with Horizontal(id="analyze-split-body"):
                             with Vertical(id="analyze-browser", classes="is-hidden"):  # noqa: SIM117
                                 with Vertical(id="analyze-browser-left"):
+                                    yield _CompatStatic(
+                                        "No analysis targets are configured. Add a target in "
+                                        "Configuration Settings to run analyzers.",
+                                        id="analyze-targets-warning",
+                                        classes="analyze-targets-warning is-hidden",
+                                    )
                                     with Horizontal(id="analyze-list-actions", classes="is-hidden"):
                                         yield Button(
                                             "Select all",
@@ -453,7 +463,7 @@ class SattLintTextualAppImpl(
                             with Vertical(id="output-group", classes="settings-group-box"):
                                 yield _CompatStatic("Change Review", classes="settings-card-title")
                                 yield _CompatStatic(
-                                    "Generate a Change Review for the configured project. You choose "
+                                    "Generate a Change Review for the open configuration. You choose "
                                     "the output folder, then the review writes one JSON and one Markdown "
                                     "artifact per analyzed target.",
                                     id="output-description",

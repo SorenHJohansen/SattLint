@@ -31,7 +31,7 @@
 
 ## Project system
 
-`.slproj` is the central concept. A project file captures all analysis settings — targets, directories, mode, documentation, output/cache paths — in a single checked-in file. Paths in `.slproj` are relative to the file itself, making projects portable.
+`.slproj` is the central concept. A project file captures the analysis settings for one local configuration: targets, directories, mode, and analyzer settings. Path values are stored as absolute paths, and the file is not portable between machines.
 
 - `sattlint project show` inspects a `.slproj`
 - `sattlint project init` scaffolds one, `project targets` lists units, and `project check` validates roots and targets

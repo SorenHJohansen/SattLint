@@ -142,7 +142,12 @@ def test_project_manifest_run(manifest_path: Path, manifest: ProjectManifest) ->
     run = run_project(resolve_project_path(manifest_path, manifest))
     expectation = manifest["expectation"]
 
-    assert run.project.warnings == (), f"project load produced warnings: {run.project.warnings}"
+    # Checked-in corpus projects keep relative paths so they run from any
+    # checkout. The loader resolves them and warns that a save would rewrite
+    # them as absolute paths; that migration notice is the only accepted one.
+    assert all("will be written as an absolute path on the next save" in warning for warning in run.project.warnings), (
+        f"project load produced unexpected warnings: {run.project.warnings}"
+    )
     assert list(run.result.selected_analyzers) == expectation["selected_analyzers"]
     assert list(run.project.analyzers) == expectation["selected_analyzers"]
 

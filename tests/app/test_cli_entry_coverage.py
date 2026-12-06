@@ -52,30 +52,32 @@ from sattlint.types import JsonObject
 
 pytestmark = pytest.mark.unit
 
-_PROJECT_TEXT = "\n".join(
-    [
-        "slproj_version = 2",
-        'analyzed_programs_and_libraries = ["Demo"]',
-        'analyzers = ["variables"]',
-        'mode = "official"',
-        'program_dir = "."',
-        'ABB_lib_dir = ""',
-        'icf_dir = ""',
-        "other_lib_dirs = []",
-        "",
-        "[string_capacities]",
-        "identstring = 15",
-        "tagstring = 30",
-        "string = 40",
-        "linestring = 80",
-        "maxstring = 140",
-        "",
-    ]
-)
+
+def _project_text(root: Path) -> str:
+    return "\n".join(
+        [
+            "slproj_version = 2",
+            'analyzed_programs_and_libraries = ["Demo"]',
+            'analyzers = ["variables"]',
+            'mode = "official"',
+            f"program_dir = {json.dumps(root.as_posix())}",
+            'ABB_lib_dir = ""',
+            'icf_dir = ""',
+            "other_lib_dirs = []",
+            "",
+            "[string_capacities]",
+            "identstring = 15",
+            "tagstring = 30",
+            "string = 40",
+            "linestring = 80",
+            "maxstring = 140",
+            "",
+        ]
+    )
 
 
 def _write_project(path: Path) -> Path:
-    path.write_text(_PROJECT_TEXT, encoding="utf-8")
+    path.write_text(_project_text(path.parent), encoding="utf-8")
     return path
 
 

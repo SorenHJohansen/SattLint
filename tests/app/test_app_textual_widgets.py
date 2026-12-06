@@ -1520,56 +1520,6 @@ def test_textual_project_picker_highlight_ignores_other_lists(tmp_path: Path) ->
     asyncio.run(_run())
 
 
-def test_textual_project_picker_browses_from_the_projects_directory(tmp_path: Path) -> None:
-    async def _run() -> None:
-        app_instance = make_textual_app(project=False)
-        screen = app_textual_widgets_module._ProjectPickerScreen(projects_dir=tmp_path)
-        results: list[object] = []
-
-        async with app_instance.run_test() as pilot:
-            app_instance.push_screen(screen, callback=results.append)
-            await pilot.pause()
-
-            await pilot.click("#project-picker-browse")
-            await pilot.pause()
-
-            browser = app_instance.screen
-            assert isinstance(browser, app_textual_widgets_module._FileBrowserScreen)
-            assert browser._start_paths == [tmp_path]
-            assert browser._file_suffix == ".slproj"
-
-            screen._on_browse_result("not a path")
-            assert results == []
-
-            chosen = tmp_path / "Chosen.slproj"
-            screen._on_browse_result(chosen)
-            await pilot.pause()
-            assert results == [chosen]
-
-    asyncio.run(_run())
-
-
-def test_textual_project_picker_browse_falls_back_to_the_working_directory(tmp_path: Path) -> None:
-    missing = tmp_path / "missing"
-
-    async def _run() -> None:
-        app_instance = make_textual_app(project=False)
-        screen = app_textual_widgets_module._ProjectPickerScreen(projects_dir=missing)
-
-        async with app_instance.run_test() as pilot:
-            app_instance.push_screen(screen)
-            await pilot.pause()
-
-            await pilot.click("#project-picker-browse")
-            await pilot.pause()
-
-            browser = app_instance.screen
-            assert isinstance(browser, app_textual_widgets_module._FileBrowserScreen)
-            assert browser._start_paths == [Path.cwd()]
-
-    asyncio.run(_run())
-
-
 def test_textual_ast_refresh_close_button_can_be_used_twice() -> None:
     release_refresh = threading.Event()
 

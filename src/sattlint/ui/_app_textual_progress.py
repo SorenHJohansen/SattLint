@@ -135,7 +135,7 @@ def _analysis_phase_text(state: _AnalysisProgressState) -> str:
         return f"Loading target {state.target_index}/{state.target_total} {state.target_name}".strip()
     if state.phase is ProgressPhase.ANALYZING:
         if state.project_wide:
-            position = f"Project-wide {state.analyzer_index}/{state.project_wide_total}".strip()
+            position = f"Configuration-wide {state.analyzer_index}/{state.project_wide_total}".strip()
             return f"{position} {state.analyzer_name}".strip()
         observation = f"Target {state.target_index}/{state.target_total} {state.target_name}".strip()
         analyzer = f"analyzer {state.analyzer_index}/{state.analyzer_total}".strip()

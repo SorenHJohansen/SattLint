@@ -55,7 +55,7 @@ class SattLintProjectFile:
         return tuple(self.data.get("analyzers", ()))
 
     def _resolve(self, raw: str) -> Path:
-        candidate = Path(raw)
+        candidate = Path(raw.strip())
         return candidate.resolve() if candidate.is_absolute() else (self.root / candidate).resolve()
 
     def _maybe_resolve(self, raw: str) -> str | Path:

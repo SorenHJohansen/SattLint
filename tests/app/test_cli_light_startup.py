@@ -139,7 +139,7 @@ def test_project_show_does_not_load_change_review_or_the_ui(tmp_path: Path) -> N
                 'analyzed_programs_and_libraries = ["Demo"]',
                 'analyzers = ["variables"]',
                 'mode = "official"',
-                'program_dir = "."',
+                f"program_dir = {json.dumps(tmp_path.as_posix())}",
                 'ABB_lib_dir = ""',
                 'icf_dir = ""',
                 "other_lib_dirs = []",

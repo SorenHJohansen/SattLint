@@ -79,7 +79,7 @@ def _write_project(root: Path, *, targets: list[str]) -> Path:
                 f"analyzed_programs_and_libraries = {json.dumps(targets)}",
                 'analyzers = ["variables"]',
                 'mode = "draft"',
-                'program_dir = "programs"',
+                f"program_dir = {json.dumps((root / 'programs').as_posix())}",
                 'ABB_lib_dir = ""',
                 'icf_dir = ""',
                 "other_lib_dirs = []",

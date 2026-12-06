@@ -186,7 +186,7 @@ def test_textual_project_picker_selects_the_first_project_after_mount(tmp_path: 
     asyncio.run(_run())
 
 
-def test_textual_project_picker_has_no_typed_path_field() -> None:
+def test_textual_project_picker_has_no_typed_path_or_browse_control() -> None:
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
 
@@ -196,7 +196,7 @@ def test_textual_project_picker_has_no_typed_path_field() -> None:
 
             screen = app_instance.screen
             assert len(screen.query("#project-picker-path")) == 0
-            assert screen.query_one("#project-picker-browse").disabled is False
+            assert len(screen.query("#project-picker-browse")) == 0
 
     asyncio.run(_run())
 
@@ -420,7 +420,7 @@ def test_textual_setup_remove_selected_target_marks_dirty(tmp_path: Path, monkey
     assert messages == ["Removed analysis target 'TargetA' from the Setup view."]
 
 
-def test_textual_new_project_creates_project_at_the_entered_path(
+def test_textual_new_project_creates_configuration_from_the_entered_name(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     projects_dir = tmp_path / "new-project-root"
@@ -454,8 +454,9 @@ def test_textual_new_project_creates_project_at_the_entered_path(
     request = captured["request"]
     assert isinstance(request, app_textual_shared_module.InteractionRequest)
     assert request.kind == "prompt"
-    assert request.default == str(projects_dir / "project.slproj")
-    assert "configuration folder" in (request.note or "")
+    assert request.default is None
+    assert request.message == "Enter a name for the new configuration."
+    assert str(projects_dir) in (request.note or "")
 
     callback = captured["callback"]
     assert callable(callback)
@@ -475,13 +476,32 @@ def test_textual_new_project_creates_project_at_the_entered_path(
     assert app_instance._project is not None
     assert app_instance._project_loaded() is True
     assert app_instance._project_path == project_file
+    assert app_instance._active_view == "setup"
     assert "Created configuration" in messages[0]
     assert str(project_file) in messages[0]
 
-    # Reject an existing project path.
+    # The entered name is the only input, so paths and extensions are rejected.
+    callback("nested/My Demo")
+    assert any("invalid" in message for message in messages)
+    assert not (projects_dir / "nested" / "My Demo.slproj").exists()
+
+    # Reject an existing configuration name.
     callback(None)
     callback("My Demo Project")
     assert any("already exists" in message for message in messages)
+
+
+def test_textual_new_configuration_focuses_the_setup_add_button() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+        async with app_instance.run_test() as pilot:
+            app_instance._activate_view("setup")
+            app_instance.call_after_refresh(app_instance._focus_setup_start_control)
+            await pilot.pause()
+
+            assert app_instance.focused is app_instance.query_one("#setup-target-browse", Button)
+
+    asyncio.run(_run())
 
 
 def test_textual_setup_change_autosaves_to_slproj(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -984,16 +1004,6 @@ def test_textual_open_project_without_targets_skips_ast_refresh(
     assert pushed == []
     assert app_instance._ast_refresh_pending is False
     assert app_instance._interaction_locked() is False
-
-
-def test_textual_make_project_relative_keeps_empty_paths_empty(tmp_path: Path) -> None:
-    project_dir = tmp_path / "proj"
-    elsewhere = tmp_path / "elsewhere"
-    assert app_textual_actions_module._make_project_relative("", project_dir) == ""
-    assert app_textual_actions_module._make_project_relative("   ", project_dir) == ""
-    assert app_textual_actions_module._make_project_relative("relative/dir", project_dir) == "relative/dir"
-    assert app_textual_actions_module._make_project_relative(str(project_dir / "icf"), project_dir) == "icf"
-    assert app_textual_actions_module._make_project_relative(str(elsewhere), project_dir) == elsewhere.as_posix()
 
 
 def test_textual_setup_target_identity_merges_ascii_case_and_keeps_folding_apart() -> None:

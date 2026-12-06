@@ -453,7 +453,7 @@ def _open_help_popup(self: _SetupTargetsHost) -> None:
         help_text = str(get_help_text_fn(self._cfg)).strip() or "No help content available."
 
     shortcut_lines = ["Keyboard Shortcuts", "=" * 18, ""]
-    for key, _action_name, description in APP_SHELL_BINDINGS:
+    for key, _action_name, description in (("f1", "show_help", "Help"), *APP_SHELL_BINDINGS):
         shortcut_lines.append(f"  {key:20s}  {description}")
 
     about_lines = [

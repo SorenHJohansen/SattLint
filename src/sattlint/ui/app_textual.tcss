@@ -104,7 +104,7 @@
         #workspace-host.analyze-split #view-side-actions {
             width: 1fr;
             min-width: 0;
-            margin-left: 0;
+            margin-left: 1;
             margin-top: 0;
             align: left top;
         }
@@ -257,6 +257,7 @@
 
         #setup-settings-actions {
             height: auto;
+            margin-left: 1;
             margin-bottom: 1;
         }
 
@@ -282,6 +283,7 @@
 
         #settings-actions-row {
             height: auto;
+            margin-left: 1;
             margin-bottom: 1;
         }
 
@@ -413,6 +415,7 @@
 
         #results-runs-actions {
             height: auto;
+            margin-left: 1;
             margin-bottom: 1;
         }
 
@@ -475,6 +478,7 @@
         #results-tabs {
             height: auto;
             align: left middle;
+            margin-left: 1;
             margin-bottom: 1;
         }
 
@@ -625,6 +629,7 @@
 
         #setup-targets-actions {
             height: auto;
+            margin-left: 1;
             margin-bottom: 1;
         }
 
@@ -694,6 +699,13 @@
         .analyze-section-note {
             margin: 0 0 1 0;
             color: #58787e;
+        }
+
+        #analyze-targets-warning {
+            margin: 0 1 1 1;
+            padding: 0 1;
+            color: #9d2c2c;
+            text-style: bold;
         }
 
         #analyze-browser-left SelectionList {

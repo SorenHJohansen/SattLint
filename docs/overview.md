@@ -58,9 +58,14 @@ dependency recursion, parsing, syntax validation, and graphics scanning live in
 `sattline-parser`. SattLint owns workspace policy, the analysis index, the
 analyzers, and presentation.
 
-**Projects are portable.** A `.slproj` file captures targets, directories,
-mode, string capacities, analyzer selection, and analyzer settings. Paths in
-the file resolve relative to the file, not to the current working directory.
+**Portability is not a goal.** SattLint is a local tool. A `.slproj` file, its
+caches, run history, and review artifacts are tied to the machine and
+environment where they were created. Do not rely on moving them to another
+machine and expecting the same result. The interactive shell manages
+configurations in one local folder and does not browse for project files
+elsewhere. Paths in a `.slproj` are stored as absolute paths. A relative value
+in an older file is resolved from the file's directory on load and written as
+an absolute path on the next save.
 
 **Analyzer selection is explicit.** There is no hidden default analyzer set. A
 run names its analyzers with `--analyzer` or with the project's `analyzers`

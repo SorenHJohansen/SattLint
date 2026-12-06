@@ -79,7 +79,7 @@ def _write_project(
                 f"analyzed_programs_and_libraries = {json.dumps(resolved_targets)}",
                 f"analyzers = {json.dumps(resolved_analyzers)}",
                 'mode = "official"',
-                'program_dir = "programs"',
+                f"program_dir = {json.dumps((tmp_path / 'programs').as_posix())}",
                 'ABB_lib_dir = ""',
                 'icf_dir = ""',
                 "other_lib_dirs = []",
@@ -1025,7 +1025,7 @@ def test_analyze_preflight_failure_without_saving(
     assert code == 2
     payload = json.loads(capsys.readouterr().err)
     assert payload["error"]["code"] == "analysis_preflight_failed"
-    assert payload["error"]["details"] == {"output": []}
+    assert payload["error"]["details"]["output"] == []
     assert list_runs() == ()
 
 

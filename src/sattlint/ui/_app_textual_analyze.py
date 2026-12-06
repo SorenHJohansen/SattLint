@@ -169,6 +169,7 @@ class _AnalyzeHost(_QueryHost, Protocol):
     def _update_analyze_selection_list(
         self, selection_list: _AnalyzerSelectionList, items: tuple[_AnalyzerItem, ...]
     ) -> None: ...
+    def _refresh_analyze_target_warning(self) -> None: ...
     def _refresh_analyze_list(self) -> None: ...
     def _analyzer_entry_description(self, item: _AnalyzerItem | None) -> str: ...
     def _execute_analyzers(
@@ -284,7 +285,7 @@ def _analyzers_section_spec() -> _AnalyzerSectionSpec:
         label="Analyzers",
         description=(
             "Select one or more analyzers to run. Opening a configuration preselects the "
-            "analyzers from its project file, and a run needs at least one selection."
+            "analyzers from its configuration file, and a run needs at least one selection."
         ),
     )
 
@@ -392,6 +393,15 @@ def _update_analyze_selection_list(
                     highlighted_index = index
                     break
         selection_list.highlighted = highlighted_index
+
+
+def _refresh_analyze_target_warning(self: _AnalyzeHost) -> None:
+    """Show why analyses cannot run while no target is configured."""
+    try:
+        warning = _query_required(self, "#analyze-targets-warning", _CompatStatic)
+    except (NoMatches, WrongType):
+        return
+    warning.set_class(not self._project_loaded() or self._setup_has_targets(), "is-hidden")
 
 
 def _refresh_analyze_list(self: _AnalyzeHost) -> None:
@@ -661,7 +671,7 @@ def _save_analyzer_selection(self: _AnalyzeHost) -> None:
         return
     count = len(selected_keys)
     label = "analyzer" if count == 1 else "analyzers"
-    self._write_output(f"Saved {count} selected {label} to the project.")
+    self._write_output(f"Saved {count} selected {label} to the configuration.")
     self._refresh_shell_state()
 
 
@@ -723,7 +733,7 @@ def _execute_generate_change_review(
         cfg = self._cfg
     if targets is None:
         targets = list(self._configured_target_names())
-    self._emit_output_from_thread("Generating Change Review for the configured project...")
+    self._emit_output_from_thread("Generating Change Review for the open configuration...")
     handler = self._analysis_handlers.get("generate_change_review")
     if not callable(handler):
         self._emit_output_from_thread("The Change Review generator is unavailable in the current Textual session.")
@@ -757,6 +767,7 @@ class _TextualAnalyzeMixin:
     _selection_list_highlighted_entry_id = _selection_list_highlighted_entry_id
     _sync_analyze_selection_from_selection_list = _sync_analyze_selection_from_selection_list
     _update_analyze_selection_list = _update_analyze_selection_list
+    _refresh_analyze_target_warning = _refresh_analyze_target_warning
     _refresh_analyze_list = _refresh_analyze_list
     _analyzer_entry_description = _analyzer_entry_description
     _write_focused_entry_to_output = _write_focused_entry_to_output

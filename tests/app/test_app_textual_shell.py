@@ -328,6 +328,55 @@ def test_textual_toolbar_help_action_opens_help_popup(monkeypatch: pytest.Monkey
     assert launched == []
 
 
+def test_textual_f1_opens_help_popup(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app(project=False)
+        opened: list[str] = []
+        monkeypatch.setattr(app_instance, "_open_help_popup", lambda: opened.append("help"))
+
+        async with app_instance.run_test() as pilot:
+            await pilot.press("f1")
+            await pilot.pause()
+
+        assert opened == ["help"]
+
+    asyncio.run(_run())
+
+
+def test_textual_help_lists_the_f1_shortcut(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app(project=False)
+    shown: list[str] = []
+    monkeypatch.setattr(app_instance, "_show_help_modal", lambda text: shown.append(text))
+
+    app_instance._open_help_popup()
+
+    assert shown
+    assert "f1" in shown[0].casefold()
+
+
+def test_textual_open_configuration_disabled_without_saved_configurations(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    projects_dir = tmp_path / "projects"
+    projects_dir.mkdir(exist_ok=True)
+    monkeypatch.setattr("sattlint.config.get_projects_dir", lambda: projects_dir)
+
+    async def _run() -> None:
+        app_instance = make_textual_app(project=False)
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            open_button = app_instance.query_one("#menu-file-open-project", Button)
+            assert open_button.disabled is True
+
+            (projects_dir / "Demo.slproj").write_text("", encoding="utf-8")
+            app_instance._refresh_shell_state()
+            await pilot.pause()
+
+            assert open_button.disabled is False
+
+    asyncio.run(_run())
+
+
 def test_textual_shell_defaults_to_truecolor_console() -> None:
     app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": []})
 

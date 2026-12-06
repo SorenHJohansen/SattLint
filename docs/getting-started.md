@@ -116,7 +116,7 @@ mode = "official"
 analyzed_programs_and_libraries = ["MyProgram"]
 analyzers = ["variables", "sfc"]
 
-program_dir = "."
+program_dir = "/workspace/plant"
 ABB_lib_dir = ""
 icf_dir = ""
 other_lib_dirs = []
@@ -132,8 +132,10 @@ maxstring = 140
 The `[string_capacities]` table is required, not optional. The standard values
 above are what a new project is scaffolded with.
 
-Paths are relative to the project file. `program_dir = "."` therefore means the
-directory that holds `.slproj`, regardless of where you run `sattlint`.
+Path values are stored as absolute paths. `program_dir = "/workspace/plant"`
+therefore names that directory directly, regardless of where you run
+`sattlint`. A relative value in an older file is resolved from the project file
+on load and rewritten on the next save.
 
 Unit names are bare names. Use `MyProgram`, not `MyProgram.s` or
 `MyProgram.x`.
@@ -208,8 +210,8 @@ Finding IDs are stable for the same finding across runs.
 sattlint
 ```
 
-The shell starts with no project loaded. Use **Open Configuration** to open a
-`.slproj`, then:
+The shell starts with no configuration loaded. Use **New Configuration** to
+create one, or **Open Configuration** to open a saved `.slproj`, then:
 
 1. Open **Configuration Settings** (`Ctrl+3`) to review targets, directories,
    and mode.

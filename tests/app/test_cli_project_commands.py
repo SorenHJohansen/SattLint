@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -48,7 +49,7 @@ def _write_project(
                 f"analyzed_programs_and_libraries = {json.dumps(targets)}",
                 f"analyzers = {json.dumps(analyzers or ['variables'])}",
                 'mode = "official"',
-                'program_dir = "programs"',
+                f"program_dir = {json.dumps(programs.as_posix())}",
                 f"ABB_lib_dir = {json.dumps(str(abb or ''))}",
                 f"icf_dir = {json.dumps(str(icf_dir))}",
                 "other_lib_dirs = []",
@@ -80,7 +81,8 @@ def test_project_init_creates_a_minimal_project(
     assert code == 0
     project = tmp_path / ".slproj"
     assert project.is_file()
-    assert 'program_dir = "."' in project.read_text(encoding="utf-8")
+    raw = tomllib.loads(project.read_text(encoding="utf-8"))
+    assert raw["program_dir"] == tmp_path.resolve().as_posix()
     assert "Created project" in capsys.readouterr().out
     assert run_cli(["project", "check"]) == 0
     capsys.readouterr()

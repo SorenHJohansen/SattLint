@@ -112,3 +112,13 @@ def test_get_change_review_dir_creates_the_directory(tmp_path: Path, monkeypatch
 
     assert config_paths.get_change_review_dir() == target
     assert target.is_dir()
+
+
+def test_get_projects_dir_creates_the_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config_dir = tmp_path / "config"
+    monkeypatch.setattr(config_paths, "get_config_dir", lambda: config_dir)
+
+    projects = config_paths.get_projects_dir()
+
+    assert projects == config_dir / "projects"
+    assert projects.is_dir()

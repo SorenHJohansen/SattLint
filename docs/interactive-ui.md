@@ -12,18 +12,18 @@ the same application layer, so they produce the same findings and run records.
 
 ## Startup
 
-The shell always starts with no project loaded.
+The shell always starts with no configuration loaded.
 
-- **Open Configuration** opens an existing `.slproj` from the list or through **Browse**.
-- **New Configuration** scaffolds a new project file in the managed configuration folder. A relative name is resolved there; an absolute path is honored.
-- Opening a version 1 project asks to migrate it and writes a `.v1.bak` backup.
+- **Open Configuration** opens an existing `.slproj` from the managed folder. It is disabled while the managed folder has no saved configuration.
+- **New Configuration** creates a `.slproj` in the managed configuration folder. Enter only the name; the folder and `.slproj` suffix are fixed.
+- Opening a version 1 configuration asks to migrate it and writes a `.v1.bak` backup.
   Declining keeps it readable but blocks saving until it is migrated.
 - The shell checks PyPI for a newer release at most once a day and prints one
   advisory line in Session output. App Settings has the toggle and `Check now`.
-- **Help** shows first-run guidance and keyboard shortcuts.
+- **Help** shows first-run guidance and keyboard shortcuts. Press `F1` anywhere in the shell to open it.
 - **Quit** exits.
 
-If no project is open, analysis, results, settings, and review actions explain
+If no configuration is open, analysis, results, settings, and review actions explain
 that a configuration is required instead of silently doing nothing.
 
 The shell requires Textual, which ships as a required dependency. It is imported
@@ -38,7 +38,7 @@ Switch views with `Ctrl+1` through `Ctrl+5`, the navigation tabs, or the top bar
 | --- | --- | --- |
 | Analyze | `Ctrl+1` | Select analyzers, run them, and watch session output. |
 | Results | `Ctrl+2` | Browse stored runs, modules, and findings. |
-| Configuration Settings | `Ctrl+3` | Edit targets, directories, and load mode for the open project. |
+| Configuration Settings | `Ctrl+3` | Edit targets, directories, and load mode for the open configuration. |
 | App Settings | `Ctrl+4` | Edit user-level settings such as run history and output retention. |
 | Change Review | `Ctrl+5` | Generate Change Review artifacts. |
 
@@ -66,13 +66,15 @@ it has something to measure, and it can move when analyzers differ in cost.
 
 The Analyze view lists the selectable analyzers from the registry.
 
-- The project's `analyzers` list is preselected when a project is opened.
+- The configuration's `analyzers` list is preselected when a configuration is opened.
 - Every analyzer shows its name, key, and description.
 - **Select all** and **Clear selection** operate on the analyzer list.
 - **Run selected analyses** starts the run.
 - **Cancel run** or `Esc` stops a run in progress.
 - Session output streams into the output pane.
 - **Clear output** clears the session pane, not run history.
+- With an open configuration but no analysis targets, the analyzer panel says
+  that no targets are configured and **Run selected analyses** stays disabled.
 
 If nothing is selected, the view reports the same guidance as the CLI: name at
 least one analyzer in the project file or in the selection list.

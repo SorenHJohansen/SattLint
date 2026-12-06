@@ -169,7 +169,9 @@ def test_startup_main_warns_and_pauses_for_default_config() -> None:
 
     assert exit_code == 0
     assert seen["debug_cfg"] is cfg
-    assert seen["message"] == "Warning: Default config created. Open Configuration Settings before running analysis."
+    assert seen["message"] == (
+        "Warning: Default config created. Create or open a configuration before running analysis."
+    )
     assert seen["paused"] == 1
     assert seen["main_loop_cfg"] is cfg
     menu_kwargs = seen["main_loop_kwargs"]

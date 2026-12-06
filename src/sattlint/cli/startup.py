@@ -372,7 +372,7 @@ def main(
                 emit_output_fn(f"Interactive startup failed: {exc}")
                 return 1
         if default_used:
-            emit_output_fn("Warning: Default config created. Open Configuration Settings before running analysis.")
+            emit_output_fn("Warning: Default config created. Create or open a configuration before running analysis.")
             pause_fn()
         try:
             run_main_loop_kwargs: _MainLoopOptions = {

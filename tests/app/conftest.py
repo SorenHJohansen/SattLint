@@ -26,3 +26,18 @@ def _isolate_working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     """
     monkeypatch.chdir(tmp_path)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _isolate_managed_projects(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Keep the managed configuration folder inside the test temp directory.
+
+    The Open Configuration menu state is derived from this folder. Leaving it at
+    the real user configuration path would make the shell tests and snapshots
+    depend on the developer's saved configurations.
+    """
+    managed = tmp_path / "managed-projects"
+    managed.mkdir()
+    (managed / "example.slproj").write_text("", encoding="utf-8")
+    monkeypatch.setattr("sattlint.config.paths.get_projects_dir", lambda: managed)
+    yield
