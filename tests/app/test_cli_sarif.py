@@ -25,7 +25,7 @@ def _write_project(path: Path) -> Path:
                 'analyzed_programs_and_libraries = ["Demo"]',
                 'analyzers = ["variables"]',
                 'mode = "official"',
-                'program_dir = "."',
+                f"program_dir = {json.dumps(path.parent.as_posix())}",
                 'ABB_lib_dir = ""',
                 'icf_dir = ""',
                 "other_lib_dirs = []",

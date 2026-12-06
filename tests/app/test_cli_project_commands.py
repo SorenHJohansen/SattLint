@@ -49,7 +49,7 @@ def _write_project(
                 f"analyzed_programs_and_libraries = {json.dumps(targets)}",
                 f"analyzers = {json.dumps(analyzers or ['variables'])}",
                 'mode = "official"',
-                'program_dir = "programs"',
+                f"program_dir = {json.dumps(programs.as_posix())}",
                 f"ABB_lib_dir = {json.dumps(str(abb or ''))}",
                 f"icf_dir = {json.dumps(str(icf_dir))}",
                 "other_lib_dirs = []",

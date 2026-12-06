@@ -79,7 +79,7 @@ def _write_project(
                 f"analyzed_programs_and_libraries = {json.dumps(resolved_targets)}",
                 f"analyzers = {json.dumps(resolved_analyzers)}",
                 'mode = "official"',
-                'program_dir = "programs"',
+                f"program_dir = {json.dumps((tmp_path / 'programs').as_posix())}",
                 'ABB_lib_dir = ""',
                 'icf_dir = ""',
                 "other_lib_dirs = []",

@@ -1543,6 +1543,17 @@ def test_textual_delete_configuration_reports_a_failed_unlink(monkeypatch: pytes
     assert opened == []
 
 
+def test_textual_has_saved_configurations_returns_false_on_os_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _unreadable() -> Path:
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(app_textual_actions_module.config_module, "get_projects_dir", _unreadable)
+
+    assert app_textual_actions_module._has_saved_configurations() is False
+
+
 # ---------------------------------------------------------------------------
 # New configuration path resolution
 # ---------------------------------------------------------------------------

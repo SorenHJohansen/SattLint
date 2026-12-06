@@ -49,6 +49,18 @@ def test_textual_analyze_warns_when_no_targets_are_configured() -> None:
     asyncio.run(_run())
 
 
+def test_textual_analyze_target_warning_missing_widget_is_ignored() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            await app_instance.query_one("#analyze-targets-warning").remove()
+
+            app_instance._refresh_analyze_target_warning()
+
+    asyncio.run(_run())
+
+
 def test_textual_analyze_hides_no_targets_warning_without_a_configuration() -> None:
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
