@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ntpath
 import os
 import tomllib
 import uuid
@@ -290,6 +291,25 @@ def _project_capacities(
     return STANDARD_STRING_CAPACITIES
 
 
+def _relative_path_warnings(data: ProjectDict, path: Path) -> list[str]:
+    """Warn when an older file still stores a path relative to the file."""
+    hint = _project_path_hint(path)
+    warnings: list[str] = []
+    for key in ("program_dir", "ABB_lib_dir", "icf_dir"):
+        value = data[key].strip()
+        if value and not Path(value).expanduser().is_absolute():
+            warnings.append(
+                f"{key} is relative in {hint}; it is resolved from the file directory and will be written "
+                "as an absolute path on the next save."
+            )
+    if any(value.strip() and not Path(value).expanduser().is_absolute() for value in data["other_lib_dirs"]):
+        warnings.append(
+            f"other_lib_dirs contains a relative path in {hint}; each value is resolved from the file directory "
+            "and will be written as an absolute path on the next save."
+        )
+    return warnings
+
+
 def _validate_project_data(raw: Mapping[str, object], path: Path) -> tuple[ProjectDict, tuple[str, ...]]:
     """Validate a parsed .slproj table against the project defaults.
 
@@ -310,23 +330,22 @@ def _validate_project_data(raw: Mapping[str, object], path: Path) -> tuple[Proje
     version = _version_value(data["slproj_version"], path)
     capacities = _project_capacities(raw, version=version, path=path, warnings=warnings)
 
-    return (
-        ProjectDict(
-            slproj_version=version,
-            analyzed_programs_and_libraries=_string_list(
-                "analyzed_programs_and_libraries", data["analyzed_programs_and_libraries"], path
-            ),
-            analyzers=_string_list("analyzers", data["analyzers"], path),
-            string_capacities=capacities.as_dict(),
-            mode=_mode_value(data["mode"], path),
-            program_dir=_string_value("program_dir", data["program_dir"], path),
-            ABB_lib_dir=_string_value("ABB_lib_dir", data["ABB_lib_dir"], path),
-            icf_dir=_string_value("icf_dir", data["icf_dir"], path),
-            other_lib_dirs=_string_list("other_lib_dirs", data["other_lib_dirs"], path),
-            analysis=_json_object(data["analysis"], path),
+    project = ProjectDict(
+        slproj_version=version,
+        analyzed_programs_and_libraries=_string_list(
+            "analyzed_programs_and_libraries", data["analyzed_programs_and_libraries"], path
         ),
-        tuple(warnings),
+        analyzers=_string_list("analyzers", data["analyzers"], path),
+        string_capacities=capacities.as_dict(),
+        mode=_mode_value(data["mode"], path),
+        program_dir=_string_value("program_dir", data["program_dir"], path),
+        ABB_lib_dir=_string_value("ABB_lib_dir", data["ABB_lib_dir"], path),
+        icf_dir=_string_value("icf_dir", data["icf_dir"], path),
+        other_lib_dirs=_string_list("other_lib_dirs", data["other_lib_dirs"], path),
+        analysis=_json_object(data["analysis"], path),
     )
+    warnings.extend(_relative_path_warnings(project, path))
+    return project, tuple(warnings)
 
 
 def _write_atomic(path: Path, payload: bytes) -> None:
@@ -344,9 +363,35 @@ def _write_atomic(path: Path, payload: bytes) -> None:
         raise
 
 
+def _absolute_project_path(value: str, root: Path) -> str:
+    """Return *value* as an absolute path, resolving relative input from *root*."""
+    text = value.strip()
+    if not text:
+        return ""
+    if ntpath.isabs(text):
+        return text
+    candidate = Path(text).expanduser()
+    if candidate.is_absolute():
+        return candidate.as_posix()
+    return (root / candidate).resolve().as_posix()
+
+
+def _absolutize_project_paths(data: ProjectDict, root: Path) -> ProjectDict:
+    """Rewrite every project path field in absolute form before it is stored."""
+    result = deepcopy(data)
+    result["program_dir"] = _absolute_project_path(result["program_dir"], root)
+    result["ABB_lib_dir"] = _absolute_project_path(result["ABB_lib_dir"], root)
+    result["icf_dir"] = _absolute_project_path(result["icf_dir"], root)
+    result["other_lib_dirs"] = [
+        absolute for value in result["other_lib_dirs"] if (absolute := _absolute_project_path(value, root))
+    ]
+    return result
+
+
 def save_project(path: Path, data: ProjectDict) -> None:
-    """Write a ProjectDict to a .slproj TOML file."""
+    """Write a ProjectDict to a .slproj TOML file with absolute path values."""
     path = path.resolve()
+    data = _absolutize_project_paths(data, path.parent)
 
     serializable: dict[str, object] = {}
     for key, value in dict(data).items():

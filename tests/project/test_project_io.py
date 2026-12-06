@@ -329,6 +329,50 @@ def test_save_project_round_trips_a_windows_path(tmp_path: Path) -> None:
     assert load_project(path).data["program_dir"] == windows_root
 
 
+def test_save_project_stores_path_values_as_absolute(tmp_path: Path) -> None:
+    path = tmp_path / "proj.slproj"
+    data = cast(
+        ProjectDict,
+        {
+            **DEFAULT_PROJECT_DICT,
+            "program_dir": "programs",
+            "ABB_lib_dir": "abb",
+            "icf_dir": "icf",
+            "other_lib_dirs": ["libs", ""],
+        },
+    )
+
+    save_project(path, data)
+
+    with path.open("rb") as fh:
+        raw = tomllib.load(fh)
+    assert raw["program_dir"] == (tmp_path / "programs").resolve().as_posix()
+    assert raw["ABB_lib_dir"] == (tmp_path / "abb").resolve().as_posix()
+    assert raw["icf_dir"] == (tmp_path / "icf").resolve().as_posix()
+    assert raw["other_lib_dirs"] == [(tmp_path / "libs").resolve().as_posix()]
+
+
+def test_load_project_resolves_and_warns_about_relative_paths(tmp_path: Path) -> None:
+    path = tmp_path / "proj.slproj"
+    _write_project(path, 'program_dir = "programs"\nother_lib_dirs = ["libs"]\n')
+
+    project = load_project(path)
+
+    assert any("program_dir is relative" in warning for warning in project.warnings)
+    assert any("other_lib_dirs contains a relative path" in warning for warning in project.warnings)
+    cfg = project.to_config_dict()
+    assert cfg["program_dir"] == (tmp_path / "programs").resolve()
+    assert cfg["other_lib_dirs"] == [(tmp_path / "libs").resolve()]
+
+    save_project(path, project.data)
+
+    with path.open("rb") as fh:
+        raw = tomllib.load(fh)
+    assert raw["program_dir"] == (tmp_path / "programs").resolve().as_posix()
+    assert raw["other_lib_dirs"] == [(tmp_path / "libs").resolve().as_posix()]
+    assert load_project(path).warnings == ()
+
+
 def test_project_analysis_survives_effective_config_merge(tmp_path: Path) -> None:
     path = tmp_path / "proj.slproj"
     data: ProjectDict = {

@@ -26,7 +26,9 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   with the panels below.
 - Portability is no longer a goal. Configurations, caches, runs, and review
   artifacts are local to the machine where they were created, and Open
-  Configuration lists only the managed configuration folder.
+  Configuration lists only the managed configuration folder. `.slproj` path
+  values are written as absolute paths; a relative value in an older file is
+  resolved on load and rewritten on the next save.
 
 ## [2026.12.1] - 2026-12-05
 

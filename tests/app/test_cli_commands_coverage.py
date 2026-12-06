@@ -1025,7 +1025,7 @@ def test_analyze_preflight_failure_without_saving(
     assert code == 2
     payload = json.loads(capsys.readouterr().err)
     assert payload["error"]["code"] == "analysis_preflight_failed"
-    assert payload["error"]["details"] == {"output": []}
+    assert payload["error"]["details"]["output"] == []
     assert list_runs() == ()
 
 

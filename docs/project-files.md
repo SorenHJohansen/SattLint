@@ -18,10 +18,10 @@ mode = "official"
 analyzed_programs_and_libraries = ["LineController", "CommonLib"]
 analyzers = ["variables", "sfc", "dataflow"]
 
-program_dir = "src/programs"
-ABB_lib_dir = "src/abb"
-icf_dir = "src/icf"
-other_lib_dirs = ["src/vendor", "src/shared"]
+program_dir = "/workspace/plant/src/programs"
+ABB_lib_dir = "/workspace/plant/src/abb"
+icf_dir = "/workspace/plant/src/icf"
+other_lib_dirs = ["/workspace/plant/src/vendor", "/workspace/shared/libs"]
 
 [string_capacities]
 identstring = 15
@@ -91,26 +91,27 @@ validation, and reports the same mode and ignored-file information.
 
 ## Path rules
 
-Every path value resolves relative to the directory that contains the
-`.slproj` file:
+Every path value is stored as an absolute path:
 
 - empty `program_dir` means an empty path, not the current directory;
-- `program_dir = "."` means the project directory;
-- absolute paths are resolved as written;
-- `other_lib_dirs` entries are resolved individually, and blank entries are
+- absolute values are kept as written;
+- `other_lib_dirs` entries are stored individually, and blank entries are
   dropped.
+
+An older file may still contain a relative value. It is resolved against the
+directory that contains the `.slproj` on load, and written as an absolute path
+the next time the file is saved.
 
 A root may point anywhere, including a sibling or shared tree outside the
 directory that holds the `.slproj` file:
 
 ```toml
-program_dir = "../shared/programs"
-other_lib_dirs = ["../shared/libs"]
+program_dir = "/workspace/shared/programs"
+other_lib_dirs = ["/workspace/shared/libs"]
 ```
 
-Portability is not a goal. Relative resolution keeps a configuration readable
-from its own directory, but a moved tree is not guaranteed to resolve the same
-way on another machine or checkout.
+Portability is not a goal. A moved tree is not guaranteed to resolve the same
+way on another machine or checkout, even when the path values are absolute.
 
 ## Discovery
 

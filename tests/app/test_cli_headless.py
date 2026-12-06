@@ -969,7 +969,7 @@ def test_analyze_target_load_failure_is_not_reported_as_success(
     assert code == 2
     payload = json.loads(capsys.readouterr().err)
     assert payload["error"]["code"] == "target_load_failed"
-    assert payload["error"]["details"] == {"Broken": "root failed"}
+    assert payload["error"]["details"]["Broken"] == "root failed"
 
 
 def test_analyze_json_failure_stderr_stays_machine_readable(
@@ -1184,10 +1184,9 @@ def test_analyze_reports_analyzer_failures_with_exit_two(
     assert code == 2
     payload = json.loads(capsys.readouterr().err)
     assert payload["error"]["code"] == "analyzer_failed"
-    assert payload["error"]["details"] == {
-        "Variable issues": "Variable issues failed: boom",
-        "ICF configuration": "ICF configuration failed: boom",
-    }
+    details = payload["error"]["details"]
+    assert details["Variable issues"] == "Variable issues failed: boom"
+    assert details["ICF configuration"] == "ICF configuration failed: boom"
 
 
 def test_analyze_analyzer_failure_text_mode_writes_diagnostics(

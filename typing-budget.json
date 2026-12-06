@@ -2374,7 +2374,7 @@
   },
   "tests/project/test_project_io.py": {
     "any": 0,
-    "cast": 1,
+    "cast": 2,
     "object": 2,
     "pyright": 1,
     "type_ignore": 0

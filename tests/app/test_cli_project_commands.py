@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -80,7 +81,8 @@ def test_project_init_creates_a_minimal_project(
     assert code == 0
     project = tmp_path / ".slproj"
     assert project.is_file()
-    assert 'program_dir = "."' in project.read_text(encoding="utf-8")
+    raw = tomllib.loads(project.read_text(encoding="utf-8"))
+    assert raw["program_dir"] == tmp_path.resolve().as_posix()
     assert "Created project" in capsys.readouterr().out
     assert run_cli(["project", "check"]) == 0
     capsys.readouterr()

@@ -451,7 +451,8 @@ def test_all_failed_error_caps_the_reported_targets(
     assert "... and 8 more. Fix the reported problems, then rerun." in payload["error"]["message"]
     details = payload["error"]["details"]
     assert _mapping(details)
-    assert len(details) == TARGET_FAILURE_DETAIL_LIMIT + 1
+    target_details = {key: value for key, value in details.items() if key not in {"omitted", "warnings"}}
+    assert len(target_details) == TARGET_FAILURE_DETAIL_LIMIT
     assert details["omitted"] == "8 more target(s)"
 
 

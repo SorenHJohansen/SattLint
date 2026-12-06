@@ -213,8 +213,9 @@ The top bar also offers **Help** (first-run guidance and keyboard shortcuts) and
 
 A `.slproj` project file captures the analysis settings in a single checked-in
 file: targets, source roots, load mode, string capacities, analyzer selection,
-and analyzer-specific settings. Paths inside a `.slproj` are relative to the
-file itself. That is a storage detail, not a portability guarantee. SattLint is
+and analyzer-specific settings. Paths inside a `.slproj` are stored as absolute
+paths. A relative value in an older file is resolved against the file's
+directory on load and written as an absolute path on the next save. SattLint is
 a local tool: configurations, caches, runs, and review artifacts belong to the
 machine where they were created. Output and cache locations belong to the user
 configuration, not the project file.

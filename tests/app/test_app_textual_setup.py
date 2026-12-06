@@ -1006,16 +1006,6 @@ def test_textual_open_project_without_targets_skips_ast_refresh(
     assert app_instance._interaction_locked() is False
 
 
-def test_textual_make_project_relative_keeps_empty_paths_empty(tmp_path: Path) -> None:
-    project_dir = tmp_path / "proj"
-    elsewhere = tmp_path / "elsewhere"
-    assert app_textual_actions_module._make_project_relative("", project_dir) == ""
-    assert app_textual_actions_module._make_project_relative("   ", project_dir) == ""
-    assert app_textual_actions_module._make_project_relative("relative/dir", project_dir) == "relative/dir"
-    assert app_textual_actions_module._make_project_relative(str(project_dir / "icf"), project_dir) == "icf"
-    assert app_textual_actions_module._make_project_relative(str(elsewhere), project_dir) == elsewhere.as_posix()
-
-
 def test_textual_setup_target_identity_merges_ascii_case_and_keeps_folding_apart() -> None:
     library_app = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Library"]})
     assert library_app._is_target_configured("library") is True

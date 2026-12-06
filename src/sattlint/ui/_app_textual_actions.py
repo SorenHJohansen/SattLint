@@ -993,16 +993,6 @@ def action_clear_output(self: _ActionsHost) -> None:
     self._clear_session_output()
 
 
-def _make_project_relative(path: str, anchor: Path) -> str:
-    if not path or not path.strip():
-        return ""
-    p = Path(path)
-    try:
-        return p.relative_to(anchor).as_posix()
-    except ValueError:
-        return p.as_posix()
-
-
 def action_save_config(self: _ActionsHost) -> None:
     if self._active_view == "settings":
         try:
@@ -1610,21 +1600,18 @@ def _persist_project(self: _ActionsHost) -> bool:
         )
         return False
     cfg_raw: Mapping[str, object] = self._cfg
-    root = project.root
     try:
         capacities = _project_string_capacities(cfg_raw, project)
     except ValueError as exc:
         self._report_error("Failed to save configuration", f"Failed to save configuration: {exc}")
         return False
-    program_dir = _make_project_relative(str(cfg_raw.get("program_dir", "")), root)
-    abb_lib_dir = _make_project_relative(str(cfg_raw.get("ABB_lib_dir", "")), root)
-    icf_dir = _make_project_relative(str(cfg_raw.get("icf_dir", "")), root)
-    other_lib_dirs = [
-        _make_project_relative(path_text, root) for path_text in _string_list_config_value(cfg_raw, "other_lib_dirs")
-    ]
+    program_dir = str(cfg_raw.get("program_dir", ""))
+    abb_lib_dir = str(cfg_raw.get("ABB_lib_dir", ""))
+    icf_dir = str(cfg_raw.get("icf_dir", ""))
+    other_lib_dirs = _string_list_config_value(cfg_raw, "other_lib_dirs")
     # Ceilings belong to the user configuration. The merged runtime table carries
     # them so the loader can clamp, but writing them here would bake one user's
-    # bound into a portable project file.
+    # bound into the configuration file.
     analysis_settings = {
         key: value
         for key, value in _json_object_copy(cfg_raw.get("analysis")).items()
