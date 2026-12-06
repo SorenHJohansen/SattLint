@@ -1780,7 +1780,7 @@
   "tests/app/test_app_textual_widgets.py": {
     "any": 0,
     "cast": 10,
-    "object": 48,
+    "object": 47,
     "pyright": 1,
     "type_ignore": 3
   },

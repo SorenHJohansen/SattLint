@@ -4,7 +4,7 @@ SattLint has two configuration layers:
 
 - a machine-local user configuration that supplies defaults and application
   settings;
-- a portable `.slproj` project file that describes one analysis project.
+- a local `.slproj` configuration file that describes one analysis project.
 
 The project file is documented in [Project files](project-files.md). This page
 documents the user configuration, the shared settings, and the merge and
@@ -347,6 +347,6 @@ analysis results.
 
 ## Related pages
 
-- [Project files](project-files.md) for the portable project schema.
+- [Project files](project-files.md) for the `.slproj` configuration schema.
 - [Caching and runs](caching-and-runs.md) for cache and run-history locations.
 - [Troubleshooting](troubleshooting.md) for configuration errors.

@@ -1,6 +1,6 @@
 # Project Files
 
-A `.slproj` file is the portable, checked-in description of one SattLint
+A `.slproj` file is the checked-in description of one SattLint
 project. It captures everything needed to reproduce an analysis: targets,
 source roots, load mode, string capacities, analyzer selection, and
 analyzer-specific settings.

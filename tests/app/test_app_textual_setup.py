@@ -196,7 +196,7 @@ def test_textual_project_picker_has_no_typed_path_field() -> None:
 
             screen = app_instance.screen
             assert len(screen.query("#project-picker-path")) == 0
-            assert screen.query_one("#project-picker-browse").disabled is False
+            assert len(screen.query("#project-picker-browse")) == 0
 
     asyncio.run(_run())
 

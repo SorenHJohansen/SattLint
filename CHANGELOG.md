@@ -24,6 +24,9 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 - Interactive shell copy uses configuration terminology, and the top action
   rows on Analyze, Results, Configuration Settings, and App Settings line up
   with the panels below.
+- Portability is no longer a goal. Configurations, caches, runs, and review
+  artifacts are local to the machine where they were created, and Open
+  Configuration lists only the managed configuration folder.
 
 ## [2026.12.1] - 2026-12-05
 

@@ -214,15 +214,17 @@ The top bar also offers **Help** (first-run guidance and keyboard shortcuts) and
 A `.slproj` project file captures the analysis settings in a single checked-in
 file: targets, source roots, load mode, string capacities, analyzer selection,
 and analyzer-specific settings. Paths inside a `.slproj` are relative to the
-file itself, so projects are portable across machines. Output and cache
-locations belong to the user configuration, not the project file.
+file itself. That is a storage detail, not a portability guarantee. SattLint is
+a local tool: configurations, caches, runs, and review artifacts belong to the
+machine where they were created. Output and cache locations belong to the user
+configuration, not the project file.
 
 - Use **New Configuration** in the UI to create a `.slproj` in the managed
   configuration folder. Enter only the name; the folder and `.slproj` suffix are
   fixed.
 - Use **Open Configuration** to load an existing `.slproj` from that folder by
-  selecting it from the list or choosing **Browse**. The action is disabled
-  while the folder has no saved configuration.
+  selecting it from the list. The action is disabled while the folder has no
+  saved configuration.
 - Project settings merge over `~/.config/sattlint/config.toml` defaults.
 
 Prefer a `.slproj` project file over editing `~/.config/sattlint/config.toml`
@@ -301,7 +303,7 @@ The first time SattLint runs, it creates a config file automatically:
 - **Windows:** `%APPDATA%\sattlint\config.toml`
 - **Linux:** `~/.config/sattlint/config.toml`
 
-For a portable, checked-in setup, create a `.slproj` project file from the
+For a checked-in setup, create a `.slproj` project file from the
 UI's **New Configuration** action instead; project settings merge over
 these config defaults (see [Project Files](#project-files-slproj)).
 

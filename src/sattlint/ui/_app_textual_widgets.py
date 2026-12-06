@@ -23,7 +23,6 @@ from textual.widgets import ListItem as _ListItemBase
 from textual.widgets import ListView as _ListViewBase
 from textual.widgets import Tree as _TreeBase
 
-from ..project.io import SLPROJ_FILENAME as _SLPROJ_FILENAME
 from ..utils.casefolding import casefold_key, identifier_key
 from ._app_textual_shared import (
     InteractionRequest,
@@ -645,13 +644,12 @@ class _ProjectPickerScreenImpl(_ModalScreenBase[Path | tuple[str, Path] | None])
         with _VerticalBase(id="project-picker-dialog"):
             yield _CompatStatic("Open Configuration", id="project-picker-title")
             yield _CompatStatic(
-                "Select a configuration or choose Browse.",
+                "Select a configuration.",
                 id="project-picker-intro",
             )
             yield _ListViewBase(id="project-picker-list")
             with _HorizontalBase(id="project-picker-actions"):
                 yield _ButtonBase("Open", id="project-picker-open", classes="raised-button", disabled=True)
-                yield _ButtonBase("Browse", id="project-picker-browse", classes="raised-button")
                 yield _ButtonBase("Delete", id="project-picker-delete", classes="raised-button", disabled=True)
                 yield _ButtonBase("Cancel", id="project-picker-cancel", classes="raised-button")
 
@@ -698,17 +696,6 @@ class _ProjectPickerScreenImpl(_ModalScreenBase[Path | tuple[str, Path] | None])
     def _refresh_open_state(self) -> None:
         _require_widget(self, "#project-picker-open", _ButtonBase).disabled = self._open_target() is None
 
-    def _browse_for_project(self) -> None:
-        start = self._projects_dir if self._projects_dir.is_dir() else Path.cwd()
-        self.app.push_screen(
-            _FileBrowserScreenImpl(start_paths=[start], file_suffix=_SLPROJ_FILENAME),
-            self._on_browse_result,
-        )
-
-    def _on_browse_result(self, result: Path | str | None) -> None:
-        if isinstance(result, Path):
-            self.dismiss(result)
-
     def on_list_view_highlighted(self, event: _ListViewBase.Highlighted) -> None:
         list_view = event.list_view
         if list_view.id != "project-picker-list":
@@ -730,8 +717,6 @@ class _ProjectPickerScreenImpl(_ModalScreenBase[Path | tuple[str, Path] | None])
             target = self._open_target()
             if target is not None:
                 self.dismiss(target)
-        elif button_id == "project-picker-browse":
-            self._browse_for_project()
         elif button_id == "project-picker-delete":
             if self._selected_path is not None:
                 self.dismiss(("delete", self._selected_path))
