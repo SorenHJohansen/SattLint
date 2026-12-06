@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ntpath
 import os
 import tomllib
 import uuid
@@ -10,7 +9,7 @@ from collections.abc import Mapping
 from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TypeIs
 
 import tomli_w
@@ -297,12 +296,12 @@ def _relative_path_warnings(data: ProjectDict, path: Path) -> list[str]:
     warnings: list[str] = []
     for key in ("program_dir", "ABB_lib_dir", "icf_dir"):
         value = data[key].strip()
-        if value and not Path(value).expanduser().is_absolute():
+        if value and not _is_absolute_path_text(value):
             warnings.append(
                 f"{key} is relative in {hint}; it is resolved from the file directory and will be written "
                 "as an absolute path on the next save."
             )
-    if any(value.strip() and not Path(value).expanduser().is_absolute() for value in data["other_lib_dirs"]):
+    if any(value.strip() and not _is_absolute_path_text(value) for value in data["other_lib_dirs"]):
         warnings.append(
             f"other_lib_dirs contains a relative path in {hint}; each value is resolved from the file directory "
             "and will be written as an absolute path on the next save."
@@ -363,17 +362,20 @@ def _write_atomic(path: Path, payload: bytes) -> None:
         raise
 
 
+def _is_absolute_path_text(value: str) -> bool:
+    """Whether *value* is absolute under either platform's path rules."""
+    text = value.strip()
+    return bool(text) and (PurePosixPath(text).is_absolute() or PureWindowsPath(text).is_absolute())
+
+
 def _absolute_project_path(value: str, root: Path) -> str:
     """Return *value* as an absolute path, resolving relative input from *root*."""
     text = value.strip()
     if not text:
         return ""
-    if ntpath.isabs(text):
+    if _is_absolute_path_text(text):
         return text
-    candidate = Path(text).expanduser()
-    if candidate.is_absolute():
-        return candidate.as_posix()
-    return (root / candidate).resolve().as_posix()
+    return (root / Path(text)).resolve().as_posix()
 
 
 def _absolutize_project_paths(data: ProjectDict, root: Path) -> ProjectDict:
@@ -438,6 +440,12 @@ def migrate_project(path: Path, *, backup: bool = True) -> ProjectMigration:
     document: dict[str, object] = dict(raw)
     document["slproj_version"] = SLPROJ_VERSION
     document["string_capacities"] = dict(data["string_capacities"])
+    document["program_dir"] = _absolute_project_path(data["program_dir"], path.parent)
+    document["ABB_lib_dir"] = _absolute_project_path(data["ABB_lib_dir"], path.parent)
+    document["icf_dir"] = _absolute_project_path(data["icf_dir"], path.parent)
+    document["other_lib_dirs"] = [
+        absolute for value in data["other_lib_dirs"] if (absolute := _absolute_project_path(value, path.parent))
+    ]
     backup_path: Path | None = None
     if backup:
         backup_path = path.with_name(f"{path.name}.v1.bak")
@@ -497,7 +505,7 @@ def init_project(
     data["analysis"] = deepcopy(DEFAULT_PROJECT_DICT["analysis"])
 
     save_project(path, data)
-    return SattLintProjectFile(path=path, data=data)
+    return load_project(path)
 
 
 __all__ = [

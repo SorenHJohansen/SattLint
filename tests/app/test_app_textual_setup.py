@@ -186,7 +186,7 @@ def test_textual_project_picker_selects_the_first_project_after_mount(tmp_path: 
     asyncio.run(_run())
 
 
-def test_textual_project_picker_has_no_typed_path_field() -> None:
+def test_textual_project_picker_has_no_typed_path_or_browse_control() -> None:
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
 

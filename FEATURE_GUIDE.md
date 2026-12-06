@@ -72,8 +72,9 @@ See [Adopting SattLint in CI](docs/consumer-ci.md) for the full workflow.
 
 Every analysis command needs a `.slproj` project file. `--project PATH` accepts
 a file or a directory with exactly one `.slproj`. Without it, SattLint walks up
-from the current directory. Project paths resolve relative to the project file,
-and project settings merge over the user configuration.
+from the current directory. Project path values are stored as absolute paths; a
+relative value in an older file is resolved from the project file on load and
+rewritten on the next save. Project settings merge over the user configuration.
 
 The full rules, including the `.slproj` schema and the user configuration, are
 in [Project files](docs/project-files.md) and

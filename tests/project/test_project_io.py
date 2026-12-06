@@ -326,7 +326,9 @@ def test_save_project_round_trips_a_windows_path(tmp_path: Path) -> None:
     with path.open("rb") as fh:
         raw = tomllib.load(fh)
     assert raw["program_dir"] == windows_root
-    assert load_project(path).data["program_dir"] == windows_root
+    loaded = load_project(path)
+    assert loaded.data["program_dir"] == windows_root
+    assert loaded.warnings == ()
 
 
 def test_save_project_stores_path_values_as_absolute(tmp_path: Path) -> None:
@@ -371,6 +373,31 @@ def test_load_project_resolves_and_warns_about_relative_paths(tmp_path: Path) ->
     assert raw["program_dir"] == (tmp_path / "programs").resolve().as_posix()
     assert raw["other_lib_dirs"] == [(tmp_path / "libs").resolve().as_posix()]
     assert load_project(path).warnings == ()
+
+
+def test_project_tilde_path_is_relative_and_never_expanded(tmp_path: Path) -> None:
+    path = tmp_path / "proj.slproj"
+    _write_project(path, 'program_dir = "~/programs"\n')
+
+    project = load_project(path)
+
+    assert any("program_dir is relative" in warning for warning in project.warnings)
+    expected = (tmp_path / "~" / "programs").resolve()
+    assert project.to_config_dict()["program_dir"] == expected
+
+    save_project(path, project.data)
+
+    with path.open("rb") as fh:
+        raw = tomllib.load(fh)
+    assert raw["program_dir"] == expected.as_posix()
+
+
+def test_init_project_returns_the_written_absolute_data(tmp_path: Path) -> None:
+    path = tmp_path / "proj.slproj"
+
+    project = init_project(path, program_dir="programs")
+
+    assert project.data["program_dir"] == (tmp_path / "programs").resolve().as_posix()
 
 
 def test_project_analysis_survives_effective_config_merge(tmp_path: Path) -> None:

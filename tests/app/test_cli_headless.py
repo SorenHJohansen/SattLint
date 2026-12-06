@@ -970,6 +970,7 @@ def test_analyze_target_load_failure_is_not_reported_as_success(
     payload = json.loads(capsys.readouterr().err)
     assert payload["error"]["code"] == "target_load_failed"
     assert payload["error"]["details"]["Broken"] == "root failed"
+    assert any("program_dir is relative" in warning for warning in payload["error"]["details"].get("warnings", ()))
 
 
 def test_analyze_json_failure_stderr_stays_machine_readable(
