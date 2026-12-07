@@ -321,7 +321,9 @@ jobs:
         run: uv run --frozen pyright src/sattlint tests
 
       - name: Full pytest
-        run: uv run --frozen python -m pytest -q --tb=short
+        run: >-
+          uv run --frozen python -m pytest -q --tb=short -n auto
+          --dist worksteal
 
       - name: Package smoke (clean wheel install)
         shell: bash
