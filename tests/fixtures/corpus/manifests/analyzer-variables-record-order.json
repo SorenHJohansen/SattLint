@@ -4,7 +4,6 @@
     "mode": "analyzer-variables",
     "expectation": {
         "expected_finding_ids": [
-            "magic_number",
             "never_read",
             "procedure_status",
             "record_component_order_dependence"
@@ -17,9 +16,8 @@
             },
             "summary.json": {
                 "analyzer_key": "variables",
-                "finding_count": 4,
+                "finding_count": 3,
                 "rule_counts": {
-                    "magic_number": 1,
                     "never_read": 1,
                     "procedure_status": 1,
                     "record_component_order_dependence": 1

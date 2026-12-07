@@ -154,6 +154,8 @@ configuration and in a project file. Project values win.
 | Key | Default | Used by |
 | --- | --- | --- |
 | `unsafe_default_tokens` | `["bypass", "enable"]` | Variable analysis: flags initialized to true whose names contain one of these tokens. |
+| `magic_number_ignore_below` | `21` | Variable analysis: integer literals with a smaller magnitude are not reported as magic numbers. |
+| `magic_number_allowed_values` | `[]` | Variable analysis: exact integer literals that are never reported as magic numbers, for project conventions such as percentage or time constants. |
 | `cyclomatic_module_threshold` | `20` | Cyclomatic complexity: worst scope in a program or module. |
 | `cyclomatic_step_threshold` | `10` | Cyclomatic complexity: an SFC step. |
 | `cyclomatic_equation_block_threshold` | `10` | Cyclomatic complexity: an equation block. |
@@ -185,13 +187,21 @@ values so the clamp is visible instead of silent.
 The interactive shell shows the five behavior thresholds by default. The
 layout settings and resource limits are behind the `Show advanced` toggle in
 Configuration Settings. The ceilings are behind the same toggle in App
-Settings.
+Settings. The magic-number settings are not shown in the interactive shell.
 
 Rules:
 
 - An empty list for `unsafe_default_tokens` is treated as the default list.
-- A threshold must be a positive integer; an invalid value falls back to the
+- A magic-number threshold must be a non-negative integer; `0` disables the
+  small-integer exemption. The exemption applies to integer literals only, so a
+  float such as `2.5` is still reported. An invalid value falls back to the
   default when read, and configuration validation reports it as an error.
+- Every magic-number allowed value must be an integer; an invalid entry falls
+  back to the configured valid entries when read, and configuration validation
+  reports it as an error.
+- The other thresholds must be a positive integer; an invalid value falls back
+  to the default when read, and configuration validation reports it as an
+  error.
 - A byte limit must be a positive integer; an invalid value falls back to the
   default when read, and configuration validation reports it as an error.
 - A module-layout distance must be a finite positive number; an invalid value

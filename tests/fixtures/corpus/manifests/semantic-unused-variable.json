@@ -12,10 +12,9 @@
             },
             "summary.json": {
                 "rule_counts": {
-                    "semantic.unused-variable": 1,
-                    "magic_number": 1
+                    "semantic.unused-variable": 1
                 },
-                "finding_count": 2
+                "finding_count": 1
             }
         },
         "forbidden_finding_ids": [

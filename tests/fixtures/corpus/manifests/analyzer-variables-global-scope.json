@@ -5,7 +5,6 @@
     "expectation": {
         "expected_finding_ids": [
             "global_scope_minimization",
-            "magic_number",
             "never_read"
         ],
         "artifact_fragments": {
@@ -16,10 +15,9 @@
             },
             "summary.json": {
                 "analyzer_key": "variables",
-                "finding_count": 3,
+                "finding_count": 2,
                 "rule_counts": {
                     "global_scope_minimization": 1,
-                    "magic_number": 1,
                     "never_read": 1
                 }
             }

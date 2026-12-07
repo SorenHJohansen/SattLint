@@ -124,7 +124,7 @@ def project(cache_env: Path) -> tuple[ConfigDict, Path]:
     for name in ("programs", "icf"):
         (root / name).mkdir()
     for target_name in _TARGET_NAMES:
-        _write_target(libs, target_name, value=1)
+        _write_target(libs, target_name, value=42)
 
     cfg = deepcopy(DEFAULT_CONFIG)
     cfg.update(
@@ -300,7 +300,7 @@ def test_changed_target_falls_back_while_unchanged_target_stays_cached(
     assert execute_spy == []
     assert _snapshot(unchanged) == _snapshot(cold)
 
-    _write_target(libs, "TargetB", value=7)
+    _write_target(libs, "TargetB", value=43)
     load_spy.clear()
     execute_spy.clear()
     warm = _run(cfg)
@@ -466,7 +466,7 @@ def test_a_changed_source_rebuilds_the_cached_tree_for_a_stored_run(
     cold = _persisted_run(cfg)
     cold_trees = {target.target_name: target.module for target in cold.targets if not target.is_pseudo}
 
-    _write_target(libs, "TargetB", value=7)
+    _write_target(libs, "TargetB", value=43)
     load_spy.clear()
     execute_spy.clear()
     graph_restore_spy.clear()
@@ -661,7 +661,7 @@ def test_an_ambiguous_stem_keeps_the_same_library_flag(
     cfg, _libs = project
     programs = Path(cfg["program_dir"])
     (programs / "TargetA.s").write_text(
-        _SOURCE.format(name="TargetA", value=9),
+        _SOURCE.format(name="TargetA", value=44),
         encoding="utf-8",
         newline="\n",
     )

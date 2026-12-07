@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from typing import TYPE_CHECKING, Protocol, cast
@@ -18,7 +18,11 @@ from sattlint.parser_api import (
     Variable,
 )
 
-from ...config.analysis import fan_in_out_threshold
+from ...config.analysis import (
+    fan_in_out_threshold,
+    magic_number_allowed_values,
+    magic_number_ignore_below,
+)
 from ...models._variable_issues import DECLARATION_ROLE_LOCAL_VARIABLE
 from ...models.usage import VariableUsage
 from ...reporting.variables_report import (
@@ -53,6 +57,7 @@ __all__ = [
     "_add_unused_datatype_field_issues",
     "_build_root_variable_access_summaries",
     "_collect_issues_from_module",
+    "_is_exempt_magic_number",
     "iter_variables_for_datatype_field_analysis",
 ]
 
@@ -812,13 +817,27 @@ def _add_global_scope_minimization_issues(self: VariablesAnalyzer) -> None:
     )
 
 
+def _is_exempt_magic_number(value: int | float, config: Mapping[str, object] | None) -> bool:
+    """Whether a literal is structural rather than a magic number.
+
+    Only integers are exempted: zero always, a magnitude below the configured
+    threshold, and any exact value a project lists as a known constant. A float
+    literal is meaningful on its own, so it is still reported.
+    """
+    if value == 0:
+        return True
+    if not isinstance(value, int) or isinstance(value, bool):
+        return False
+    return abs(value) < magic_number_ignore_below(config) or value in magic_number_allowed_values(config)
+
+
 def _add_magic_number_issue(
     self: VariablesAnalyzer,
     path: list[str],
     value: int | float,
     span: SourceSpan | None,
 ) -> None:
-    if value == 0:
+    if _is_exempt_magic_number(value, getattr(self, "_config", None)):
         return
     if not _should_collect_issue_kind(self, IssueKind.MAGIC_NUMBER):
         return

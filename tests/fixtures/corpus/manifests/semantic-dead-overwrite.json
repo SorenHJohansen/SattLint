@@ -13,11 +13,10 @@
             "summary.json": {
                 "rule_counts": {
                     "semantic.dead-overwrite": 1,
-                    "magic_number": 1,
                     "semantic.never-read-write": 1,
                     "semantic.read-only-non-const": 1
                 },
-                "finding_count": 4
+                "finding_count": 3
             }
         },
         "forbidden_finding_ids": [

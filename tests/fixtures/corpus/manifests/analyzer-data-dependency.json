@@ -3,9 +3,7 @@
     "target_file": "../semantic/analyzer/DataDependency.s",
     "mode": "analyzer-variables",
     "expectation": {
-        "expected_finding_ids": [
-            "magic_number"
-        ],
+        "expected_finding_ids": [],
         "artifact_fragments": {
             "status.json": {
                 "execution_status": "ok",
@@ -14,10 +12,8 @@
             },
             "summary.json": {
                 "analyzer_key": "variables",
-                "finding_count": 3,
-                "rule_counts": {
-                    "magic_number": 3
-                }
+                "finding_count": 0,
+                "rule_counts": {}
             }
         },
         "forbidden_finding_ids": [

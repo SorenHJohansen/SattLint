@@ -18,6 +18,7 @@ from sattline_parser.models.ast_model import (
     ModuleCode,
     ModuleDef,
     ModuleHeader,
+    ModuleTypeDef,
     ModuleTypeInstance,
     ScalarDatatype,
     Sequence,
@@ -30,6 +31,7 @@ from sattline_parser.models.ast_model import (
 from sattline_parser.models.expressions import (
     Assignment,
     BinOp,
+    BoolOp,
     CodeComment,
     Compare,
     FuncCall,
@@ -48,16 +50,6 @@ from sattlint.analyzers.dataflow._dataflow_common import (
     PendingWrite,
     ResolvedRef,
     StateMap,
-)
-from sattlint.analyzers.dataflow._dataflow_non_state_sites import (
-    _format_site_summary,
-    _group_site_accesses,
-    _record_ref,
-    _ref_full_name,
-    _SiteAccess,
-    _SiteKey,
-    _sites_can_share_a_scan,
-    _step_has_direct_self_loop,
 )
 from sattlint.analyzers.framework import Issue
 from sattlint.resolution.scope import ScopeContext
@@ -130,80 +122,6 @@ def _root_context(analyzer: DataflowAnalyzer) -> ScopeContext:
 
 def _issues_of_kind(picture: BasePicture, kind: str) -> list[Issue]:
     return [issue for issue in analyze_dataflow(picture).issues if issue.kind == kind]
-
-
-def _state_access(
-    *,
-    module_path: tuple[str, ...] = ("Root",),
-    symbol_key: tuple[str, ...] = ("ROOT", "SHARED"),
-    site: str = "EQ:Main",
-) -> _SiteAccess:
-    return _SiteAccess(
-        module_path=module_path,
-        symbol_key=symbol_key,
-        symbol_display="Root.Shared",
-        decl_module_path=("ROOT",),
-        is_state_variable=False,
-        continuous_site="EQ:Main",
-        kind="write",
-        site=site,
-    )
-
-
-# --- Non-STATE site collection -------------------------------------------------
-
-
-def test_a_write_without_evidence_is_still_grouped() -> None:
-    """An access with no evidence site joins its group but contributes no site."""
-    groups = _group_site_accesses([_state_access(site="")])
-
-    assert len(groups) == 1
-    assert groups[0].sites == {}
-    assert groups[0].actions
-
-
-def test_a_site_cannot_share_a_scan_with_itself() -> None:
-    key: _SiteKey = (("Root",), None, "EQ:Main")
-
-    assert _sites_can_share_a_scan(key, key, {}) is False
-
-
-def test_a_site_summary_without_a_module_path_has_no_location() -> None:
-    summary = _format_site_summary(((), None, "STEP:Work"), {"write"})
-
-    assert summary == " [STEP:Work] (write)"
-
-
-def test_a_non_step_node_has_no_self_loop() -> None:
-    assert _step_has_direct_self_loop([object()], 0) is False
-
-
-def test_a_plain_string_reference_has_no_full_name() -> None:
-    assert _ref_full_name("X") is None
-    assert _ref_full_name(_varref("X")) == "X"
-
-
-def test_a_plain_string_reference_is_recorded_as_a_read() -> None:
-    """The ref writer accepts a bare name and resolves it like a VarRef."""
-    analyzer = _analyzer(_picture([], variables=[_variable("Plain")]))
-    accesses: list[_SiteAccess] = []
-
-    _record_ref(
-        analyzer,
-        "Plain",
-        "read",
-        _root_context(analyzer),
-        ["Root"],
-        "EQ:Main",
-        None,
-        accesses,
-        frozenset(),
-    )
-
-    assert len(accesses) == 1
-    assert accesses[0].symbol_key == ("ROOT", "PLAIN")
-    assert accesses[0].symbol_display == "Plain"
-    assert accesses[0].site == "EQ:Main"
 
 
 def test_an_unknown_module_type_instance_is_skipped() -> None:
@@ -614,3 +532,66 @@ def test_adding_an_issue_uses_the_current_site_when_none_is_given() -> None:
     assert analyzer.issues[0].data == {"site": "EQ:Main"}
     assert analyzer.issues[1].data == {"site": ""}
     assert analyzer.issues[2].data is None
+
+
+def test_merging_states_skips_a_key_the_first_state_lacks() -> None:
+    """The first state is the baseline, so a key only it lacks stays unknown."""
+    analyzer = _analyzer(_picture([]))
+
+    merged = analyzer._merge_states([{}, {("ROOT", "SHARED"): 7}])
+
+    assert merged == {}
+
+
+def test_assume_false_or_marks_every_operand_false() -> None:
+    analyzer = _analyzer(_picture([], variables=[_variable("Ready"), _variable("Armed")]))
+    context = _root_context(analyzer)
+
+    assumed = analyzer._assume(
+        BoolOp("OR", (_varref("Ready"), _varref("Armed"))),
+        False,
+        {},
+        context,
+        ["Root"],
+    )
+
+    assert assumed == {("ROOT", "READY"): False, ("ROOT", "ARMED"): False}
+
+
+def test_assume_ignores_a_reference_that_does_not_resolve() -> None:
+    analyzer = _analyzer(_picture([], variables=[_variable("Known")]))
+    context = _root_context(analyzer)
+
+    assert analyzer._assume(_varref("Missing"), True, {}, context, ["Root"]) == {}
+
+
+def test_identical_or_equalities_are_not_a_tautology() -> None:
+    """Two equalities over one value cannot prove the OR is always true."""
+    analyzer = _analyzer(_picture([], variables=[_variable("Mode")]))
+    context = _root_context(analyzer)
+    condition = BoolOp("OR", (_compare("Mode", "==", 1), _compare("Mode", "==", 1)))
+
+    assert analyzer._logical_shortcut_truth(condition, context) is None
+
+
+def test_walking_a_dependency_moduletype_instance_keeps_the_state() -> None:
+    dependency = ModuleTypeDef(
+        name="Dependency",
+        moduledef=ModuleDef(),
+        origin_file="Other.s",
+        origin_lib="OtherLib",
+    )
+    instance = ModuleTypeInstance(header=_hdr("DepInst"), moduletype_name="Dependency", parametermappings=[])
+    bp = BasePicture(
+        header=_hdr("Root"),
+        moduletype_defs=[dependency],
+        submodules=[instance],
+        modulecode=ModuleCode(equationblocks=[], sequences=[]),
+        moduledef=None,
+    )
+    analyzer = _analyzer(bp)
+    state: StateMap = {("ROOT", "SHARED"): 7}
+
+    walked = analyzer._walk_moduletype_instance(instance, _root_context(analyzer), ["Root", "DepInst"], state)
+
+    assert walked is state

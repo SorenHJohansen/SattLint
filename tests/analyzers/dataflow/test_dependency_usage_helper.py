@@ -16,16 +16,14 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import Assignment, VarRef
 
-from sattlint.analyzers.dataflow import analyze_dataflow
 from sattlint.analyzers.framework import AnalysisSharedArtifacts, build_analysis_context
 from sattlint.analyzers.shared.dependency_moduletype_usage import (
     DependencyParameterUsage,
+    DependencyUsageKey,
     dependency_mapping_accesses,
     dependency_parameter_usage,
-    dependency_write_site_accesses,
 )
 from sattlint.analyzers.variables import analyze_variables
-from sattlint.resolution.scope import ScopeContext
 from sattlint.utils.casefolding import identifier_key
 
 
@@ -149,7 +147,7 @@ def test_literal_and_repeated_mappings_do_not_produce_accesses() -> None:
     assert [(access.source_ref, access.is_write) for access in accesses] == [("GlobalTarget", True)]
 
 
-def test_published_variable_usage_is_reused_by_the_dataflow_mapping_walk() -> None:
+def test_published_variable_usage_is_reused_by_the_mapping_walk() -> None:
     bp = _base_picture()
     context = build_analysis_context(bp, create_shared_artifacts=True)
     analyze_variables(bp, analysis_context=context)
@@ -164,8 +162,6 @@ def test_published_variable_usage_is_reused_by_the_dataflow_mapping_walk() -> No
     )
 
     assert usage.writes == frozenset({identifier_key("Out")})
-    report = analyze_dataflow(bp, shared_artifacts=shared)
-    assert [issue.kind for issue in report.issues] == ["dataflow.non_state_multi_site"]
 
 
 def test_published_analyzer_without_the_typedef_falls_back_to_analysis() -> None:
@@ -178,97 +174,11 @@ def test_published_analyzer_without_the_typedef_falls_back_to_analysis() -> None
     assert usage.writes == frozenset({identifier_key("Out")})
 
 
-def test_write_site_accesses_dedupe_repeated_mappings() -> None:
+def test_dependency_parameter_usage_reads_a_second_lookup_from_the_cache() -> None:
     bp = _base_picture()
-    dependency = bp.moduletype_defs[0]
-    instance = ModuleTypeInstance(
-        header=_hdr("DepInst"),
-        moduletype_name="DepWriter",
-        parametermappings=[
-            ParameterMapping(
-                target=_varref("Out"),
-                source_type=MappingSource.VARIABLE,
-                is_duration=False,
-                is_source_global=False,
-                source=_varref("GlobalTarget"),
-            ),
-            ParameterMapping(
-                target=_varref("Out"),
-                source_type=MappingSource.VARIABLE,
-                is_duration=False,
-                is_source_global=False,
-                source=_varref("GlobalTarget"),
-            ),
-        ],
-    )
-    parent_context = ScopeContext(
-        env={"globaltarget": Variable(name="GlobalTarget", datatype=ScalarDatatype.INTEGER)},
-        param_mappings={},
-        module_path=["Root"],
-        display_module_path=["Root"],
-    )
+    cache: dict[DependencyUsageKey, DependencyParameterUsage] = {}
 
-    accesses = list(
-        dependency_write_site_accesses(
-            instance,
-            dependency_parameter_usage(bp, dependency),
-            parent_context,
-            ["Root", "DepInst"],
-        )
-    )
+    first = dependency_parameter_usage(bp, bp.moduletype_defs[0], cache=cache)
+    second = dependency_parameter_usage(bp, bp.moduletype_defs[0], cache=cache)
 
-    assert [(access.source_ref, access.continuous_site) for access in accesses] == [("GlobalTarget", "INSTANCE")]
-
-
-def test_write_site_accesses_skip_a_mapping_without_a_target() -> None:
-    bp = _base_picture()
-    dependency = bp.moduletype_defs[0]
-    instance = ModuleTypeInstance(
-        header=_hdr("DepInst"),
-        moduletype_name="DepWriter",
-        parametermappings=[
-            ParameterMapping(
-                target=_varref(""),
-                source_type=MappingSource.VARIABLE,
-                is_duration=False,
-                is_source_global=False,
-                source=_varref("GlobalTarget"),
-            ),
-            ParameterMapping(
-                target=_varref("Out"),
-                source_type=MappingSource.VARIABLE,
-                is_duration=False,
-                is_source_global=False,
-                source=_varref("GlobalTarget"),
-            ),
-        ],
-    )
-    parent_context = ScopeContext(
-        env={identifier_key("GlobalTarget"): Variable(name="GlobalTarget", datatype=ScalarDatatype.INTEGER)},
-        param_mappings={},
-        module_path=["Root"],
-        display_module_path=["Root"],
-    )
-
-    accesses = list(
-        dependency_write_site_accesses(
-            instance,
-            dependency_parameter_usage(bp, dependency),
-            parent_context,
-            ["Root", "DepInst"],
-        )
-    )
-
-    assert [(access.source_ref, access.continuous_site) for access in accesses] == [("GlobalTarget", "INSTANCE")]
-
-
-def test_write_site_detail_matches_with_and_without_a_published_analyzer() -> None:
-    bp = _base_picture()
-    context = build_analysis_context(bp, create_shared_artifacts=True)
-    analyze_variables(bp, analysis_context=context)
-
-    published = dependency_parameter_usage(bp, bp.moduletype_defs[0], shared_artifacts=context.shared_artifacts)
-    isolated = dependency_parameter_usage(bp, bp.moduletype_defs[0])
-
-    assert published.write_sites
-    assert published.write_sites == isolated.write_sites
+    assert second is first

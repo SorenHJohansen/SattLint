@@ -10,12 +10,12 @@
             },
             "summary.json": {
                 "missing_dependencies": [],
-                "finding_count": 23,
+                "finding_count": 15,
                 "rule_counts": {
                     "semantic.condition-always-false": 4,
                     "semantic.unreachable-branch": 3,
                     "equation.cyclomatic_complexity": 1,
-                    "magic_number": 9,
+                    "magic_number": 1,
                     "semantic.never-read-write": 2,
                     "semantic.read-only-non-const": 4
                 }

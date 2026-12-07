@@ -14,6 +14,12 @@ from ._narrow import is_object_list, is_str_keyed_dict
 
 DEFAULT_UNSAFE_DEFAULT_TOKENS = ("bypass", "enable")
 
+#: Integer literals whose magnitude is below this value are structural rather
+#: than magic: loop indices, counts, and small offsets. A project can raise it.
+DEFAULT_MAGIC_NUMBER_IGNORE_BELOW = 21
+#: Exact integer literals a project treats as named constants worth keeping.
+DEFAULT_MAGIC_NUMBER_ALLOWED_VALUES: frozenset[int] = frozenset()
+
 DEFAULT_CYCLOMATIC_MODULE_THRESHOLD = 20
 DEFAULT_CYCLOMATIC_STEP_THRESHOLD = 10
 DEFAULT_CYCLOMATIC_EQUATION_BLOCK_THRESHOLD = 10
@@ -73,6 +79,28 @@ def _positive_int(value: object, default: int) -> int:
     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
         return value
     return default
+
+
+def _non_negative_int(value: object, default: int) -> int:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return default
+
+
+def magic_number_ignore_below(config: Mapping[str, object] | None) -> int:
+    """Return the magnitude below which an integer literal is not a magic number."""
+    return _non_negative_int(
+        _analysis_section(config).get("magic_number_ignore_below"),
+        DEFAULT_MAGIC_NUMBER_IGNORE_BELOW,
+    )
+
+
+def magic_number_allowed_values(config: Mapping[str, object] | None) -> frozenset[int]:
+    """Return the exact integer literals a project exempts from the check."""
+    raw_values = _analysis_section(config).get("magic_number_allowed_values")
+    if not is_object_list(raw_values):
+        return DEFAULT_MAGIC_NUMBER_ALLOWED_VALUES
+    return frozenset(value for value in raw_values if isinstance(value, int) and not isinstance(value, bool))
 
 
 def unsafe_default_tokens(config: Mapping[str, object] | None) -> tuple[str, ...]:
@@ -310,6 +338,8 @@ def effective_analysis_settings(config: Mapping[str, object] | None) -> dict[str
     """
     return {
         "unsafe_default_tokens": list(unsafe_default_tokens(config)),
+        "magic_number_ignore_below": magic_number_ignore_below(config),
+        "magic_number_allowed_values": sorted(magic_number_allowed_values(config)),
         "cyclomatic_module_threshold": cyclomatic_module_threshold(config),
         "cyclomatic_step_threshold": cyclomatic_step_threshold(config),
         "cyclomatic_equation_block_threshold": cyclomatic_equation_block_threshold(config),
@@ -337,6 +367,8 @@ __all__ = [
     "DEFAULT_ICF_FILE_LIMIT_CEILING",
     "DEFAULT_ICF_PROJECT_BYTE_LIMIT",
     "DEFAULT_ICF_PROJECT_BYTE_LIMIT_CEILING",
+    "DEFAULT_MAGIC_NUMBER_ALLOWED_VALUES",
+    "DEFAULT_MAGIC_NUMBER_IGNORE_BELOW",
     "DEFAULT_MODULE_GRID",
     "DEFAULT_MODULE_GRID_TOLERANCE",
     "DEFAULT_PROJECT_BYTE_LIMIT",
@@ -360,6 +392,8 @@ __all__ = [
     "icf_project_byte_limit_ceiling",
     "icf_project_byte_limit_requested",
     "limit_override_notices",
+    "magic_number_allowed_values",
+    "magic_number_ignore_below",
     "module_grid",
     "module_grid_tolerance",
     "project_byte_limit",

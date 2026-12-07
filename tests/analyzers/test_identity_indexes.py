@@ -13,7 +13,6 @@ from __future__ import annotations
 from sattline_parser import parse_source_text
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader, ModuleTypeDef, ModuleTypeInstance
 
-from sattlint.analyzers.dataflow import analyze_dataflow
 from sattlint.analyzers.string_inference import _candidate_moduletype_index
 from sattlint.analyzers.variables import analyze_variables
 from sattlint.reporting.variables_report import IssueKind
@@ -65,11 +64,6 @@ def test_casefold_colliding_locals_stay_distinct_entities() -> None:
     # Each spelling is its own declaration, so each is written and never read.
     assert _never_read_names(base_picture) == {"Straße", "STRASSE"}
 
-    # The two writes belong to different symbols, so neither is a multi-site
-    # conflict for the other.
-    dataflow = analyze_dataflow(base_picture)
-    assert [issue for issue in dataflow.issues if issue.kind == "dataflow.non_state_multi_site"] == []
-
 
 def test_distinct_ascii_locals_keep_the_same_behavior() -> None:
     base_picture = _program("Alpha", "Beta")
@@ -77,8 +71,6 @@ def test_distinct_ascii_locals_keep_the_same_behavior() -> None:
     shadowing = analyze_variables(base_picture, selected_issue_kinds=frozenset({IssueKind.SHADOWING}))
     assert shadowing.issues == []
     assert _never_read_names(base_picture) == {"Alpha", "Beta"}
-    dataflow = analyze_dataflow(base_picture)
-    assert [issue for issue in dataflow.issues if issue.kind == "dataflow.non_state_multi_site"] == []
 
 
 def test_ascii_case_variants_are_one_identity() -> None:

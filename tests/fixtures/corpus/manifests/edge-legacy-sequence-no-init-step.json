@@ -12,11 +12,10 @@
                 "missing_dependency_count": 0
             },
             "summary.json": {
-                "finding_count": 5,
+                "finding_count": 3,
                 "rule_counts": {
                     "semantic.condition-always-false": 1,
                     "semantic.read-only-non-const": 1,
-                    "magic_number": 2,
                     "sfc_missing_initial_step": 1
                 }
             }

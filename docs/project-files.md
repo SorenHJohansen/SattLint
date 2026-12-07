@@ -38,6 +38,8 @@ fan_in_out_threshold = 3
 module_grid = 0.02
 module_grid_tolerance = 0.00001
 unsafe_default_tokens = ["bypass", "enable"]
+magic_number_ignore_below = 21
+magic_number_allowed_values = [100]
 ```
 
 All keys except `[string_capacities]` have defaults, so a sparse project file is

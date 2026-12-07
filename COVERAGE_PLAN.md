@@ -344,7 +344,6 @@ Every entry needs file, line/block, reason, and wave.
 | `__main__.py` | 5-6 | `python -m sattlint` entry guard; a subprocess test proves the exit path but the parent coverage run cannot record it. | 7 |
 | `core/_semantic_snapshot.py` | 226->227 | This lookup seam always receives a source path; the guard exists to narrow the Optional return. | 3 |
 | `core/_semantic_index_reference_support.py` | 166->167 | Definition keys come from the same occurrence's padded segment list, so a miss cannot occur. | 3 |
-| `analyzers/dataflow/_dataflow_non_state_sites.py` | 799->803 | The full name only exists for a reference the same scope already resolved. | 4 |
 | `analyzers/dataflow/_dataflow_conditions.py` | 164-166, 198-199, 225-226, 314-315 | Defensive fallbacks for a compare operator, UNKNOWN literal, raw float, and a ternary-parts disagreement that no producer creates. | 4 |
 | `analyzers/dataflow/_dataflow_condition_facts.py` | 34->24, 66->56 | Produced compare facts use only `==` and `<>`. | 4 |
 | `analyzers/dataflow/_dataflow_issue_reporting.py` | 144-145 | Every grouped entry is created with one of its three lists populated. | 4 |

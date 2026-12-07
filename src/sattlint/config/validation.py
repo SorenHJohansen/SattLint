@@ -29,6 +29,8 @@ VALID_TOP_LEVEL_KEYS = VALID_TOP_LEVEL_CONFIG_KEYS
 VALID_ANALYSIS_KEYS: frozenset[str] = frozenset(
     {
         "unsafe_default_tokens",
+        "magic_number_ignore_below",
+        "magic_number_allowed_values",
         "cyclomatic_module_threshold",
         "cyclomatic_step_threshold",
         "cyclomatic_equation_block_threshold",
@@ -479,6 +481,38 @@ def _analysis_validation_errors(analysis: ConfigObjectMap) -> list[ConfigValidat
                         ConfigValidationError(
                             key_path=f"analysis.unsafe_default_tokens[{index}]",
                             message="analysis.unsafe_default_tokens entries must be non-empty strings",
+                        )
+                    )
+
+    magic_number_ignore_below = analysis.get("magic_number_ignore_below")
+    if magic_number_ignore_below is not None and (
+        not isinstance(magic_number_ignore_below, int)
+        or isinstance(magic_number_ignore_below, bool)
+        or magic_number_ignore_below < 0
+    ):
+        errors.append(
+            ConfigValidationError(
+                key_path="analysis.magic_number_ignore_below",
+                message="analysis.magic_number_ignore_below must be a non-negative integer",
+            )
+        )
+
+    magic_number_allowed_values = analysis.get("magic_number_allowed_values")
+    if magic_number_allowed_values is not None:
+        if not is_object_list(magic_number_allowed_values):
+            errors.append(
+                ConfigValidationError(
+                    key_path="analysis.magic_number_allowed_values",
+                    message="analysis.magic_number_allowed_values must be a list of integers",
+                )
+            )
+        else:
+            for index, value in enumerate(magic_number_allowed_values):
+                if not isinstance(value, int) or isinstance(value, bool):
+                    errors.append(
+                        ConfigValidationError(
+                            key_path=f"analysis.magic_number_allowed_values[{index}]",
+                            message="analysis.magic_number_allowed_values entries must be integers",
                         )
                     )
 

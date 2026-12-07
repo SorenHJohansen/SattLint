@@ -26,8 +26,10 @@ from sattlint.analyzers._registry_spec_templates import default_spec_templates
 
 _ANALYZERS_ROOT = Path(__file__).resolve().parents[2] / "src" / "sattlint" / "analyzers"
 
-#: Modules that only wire analyzers together. Rewriting a description or adding
-#: a template entry does not change what an analyzer reports.
+#: Modules that only wire analyzers together or describe their findings.
+#: Rewriting a description, adding a template entry, or relabelling a finding
+#: kind does not change what an analyzer reports, so none of them invalidates a
+#: cached report.
 _WIRING_FILES = frozenset(
     {
         "_registry_dispatch.py",
@@ -37,6 +39,7 @@ _WIRING_FILES = frozenset(
         "catalog.py",
         "dispatch.py",
         "plugin.py",
+        "framework/finding_kinds.py",
     }
 )
 
@@ -54,63 +57,63 @@ def _is_wiring(path: Path) -> bool:
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
         "2026-12-02-object-narrowing",
-        "354a31200b41683755d0aecf72b6765747ce414bc7cb8e6f98a581c8c807c3f9",
+        "4df7a9df3f76a6da57ba15d3c9140477c2d2aa309c978b817d8d65978799e987",
     ),
     "comment-code": (
         "2026-12-02-object-narrowing",
-        "7a1b09ec6a6c90fa72adbfbeb9eda5722f9b72ce0ec2dd613417ca3c0aa0b1b7",
+        "af4187813cbdff67b4014f7e8172a7684e683c5ae53cc0a7ce7a10e520e51336",
     ),
     "cyclomatic-complexity": (
         "2026-12-02-object-narrowing",
-        "a3b1242b4f6ed6753c93e530af2b9d0f4547c75716e54c481effb7d206433e8d",
+        "2fde5f5393f342b8e0ba9df07906b891b84526c1c74d0eac822666999d243a66",
     ),
     "dataflow": (
-        "2026-12-02-object-narrowing",
-        "3bde6f3009f79531f71f54913642f4e8dafc892d10ec9d03d948ad9df104738d",
+        "2026-12-07-multisite-removed",
+        "b5ff9da4a8115eef73d95dc3c5bfadbf362aea716ff8878e986cafb8b5b346ba",
     ),
     "datatype-fields": (
         "2026-12-02-object-narrowing",
-        "aca4cc46ea2bd5ad355ac5b9d5e2ae50117986720dbd15096abda0c9a2aecd1e",
+        "db900f3710226e4183fdc024e2696ae735390f5c210886ef04322122473d1b54",
     ),
     "icf": (
         "2026-12-02-object-narrowing",
-        "45a0980c61adef535390e0f42c5e70ab144c8e3c24f69850af4fb4210dad433c",
+        "dabac78d28972dc1d2241720d5cca039b44791fce14658c969bb750d7fba92a9",
     ),
     "library-contracts": (
         "2026-12-02-object-narrowing",
-        "4aebf7f8143901e42cede369d4c301e2a5b7d2271035635757fefbc0a14b6883",
+        "4f423f119ce19335d19e3925fb4ec9055d83082892a59da8aa17a904513e25d0",
     ),
     "module-layout": (
         "2026-12-02-object-narrowing",
-        "b0171ee1050ee911c5e6d8cd6d96d0cf4eb854c6bbaa68be68642d4efc8a9523",
+        "3973be3bad5a06d191f878497887e20edf82e1c27693a2d2f6326855967c92a5",
     ),
     "moduletype-usage": (
         "2026-12-02-object-narrowing",
-        "6a1d47319d894cb6f5afd3b505e3306b14259df6265b1fb52285521118582871",
+        "3a59ac536e16d009596ef0ebedab9a9316c95a9c270226b559bacb7c5539f87a",
     ),
     "picture-display-paths": (
         "2026-12-07-private-runtime-tree",
-        "98bee06441c883cb0583f033adef9e28e3374152fa07b8a72b5203dd0f650b49",
+        "a459adc6e4375037a9381542ba7826caab6dde341267f3231f450c66fdd15e03",
     ),
     "same-cycle": (
-        "2026-12-02-sfc-compare-guards",
-        "d5dc1778abd343a9a86e17389c1df748f6b2cd7fc1c519fcf7cefce6cf785859",
+        "2026-12-07-multisite-removed",
+        "b8e1bc7fa66460cc79030131082209e3167af9bef26288c0f163a15d1637feb9",
     ),
     "sfc": (
         "2026-12-02-sfc-compare-guards",
-        "b634666c567ca65948c78811f7ebebe658d85f97264dce17023eadec170ae312",
+        "8ca546bf5c228a6cb159a3005a27882fcb5d13241b636419a20dded3675e513b",
     ),
     "string-capacity": (
         "2026-12-02-object-narrowing",
-        "7a2a16e54aea45d81f3c6770625cf73eadc575c48c9fd2d75173cb3ebd5d7e4a",
+        "4e4a4d225b0b9288a2ea92fdcbc460c694e8896043e86d738418281b80f9cfc6",
     ),
     "string-style": (
         "2026-12-02-object-narrowing",
-        "7a2a16e54aea45d81f3c6770625cf73eadc575c48c9fd2d75173cb3ebd5d7e4a",
+        "4e4a4d225b0b9288a2ea92fdcbc460c694e8896043e86d738418281b80f9cfc6",
     ),
     "variables": (
-        "2026-12-02-object-narrowing",
-        "b0b0df3a44106af8c373775b038609a0f1df6ff27b872541da4a3a027281eae8",
+        "2026-12-07-magic-number-exemptions",
+        "fb54b014e90f627d81291db8ac526fc2af635a5ebc80361712f862e4df7fe7d6",
     ),
 }
 

@@ -94,6 +94,53 @@ def test_unsafe_default_tokens_must_be_a_list_of_strings(value: object) -> None:
     ]
 
 
+@pytest.mark.parametrize("value", [-1, True, 1.5, "21"])
+def test_magic_number_ignore_below_must_be_a_non_negative_integer(value: object) -> None:
+    result = config_module.validate_config({"analysis": {"magic_number_ignore_below": value}})
+
+    assert result.passed is False
+    assert [(error.key_path, error.message) for error in result.errors] == [
+        (
+            "analysis.magic_number_ignore_below",
+            "analysis.magic_number_ignore_below must be a non-negative integer",
+        )
+    ]
+
+
+@pytest.mark.parametrize("value", ["100", {"value": 100}, 100])
+def test_magic_number_allowed_values_must_be_a_list_of_integers(value: object) -> None:
+    result = config_module.validate_config({"analysis": {"magic_number_allowed_values": value}})
+
+    assert result.passed is False
+    assert [(error.key_path, error.message) for error in result.errors] == [
+        (
+            "analysis.magic_number_allowed_values",
+            "analysis.magic_number_allowed_values must be a list of integers",
+        )
+    ]
+
+
+@pytest.mark.parametrize("value", [[True], [1.5], ["100"]])
+def test_magic_number_allowed_values_entries_must_be_integers(value: object) -> None:
+    result = config_module.validate_config({"analysis": {"magic_number_allowed_values": value}})
+
+    assert result.passed is False
+    assert [(error.key_path, error.message) for error in result.errors] == [
+        (
+            "analysis.magic_number_allowed_values[0]",
+            "analysis.magic_number_allowed_values entries must be integers",
+        )
+    ]
+
+
+def test_magic_number_settings_accept_valid_values() -> None:
+    result = config_module.validate_config(
+        {"analysis": {"magic_number_ignore_below": 0, "magic_number_allowed_values": [100, 60]}}
+    )
+
+    assert result.passed is True
+
+
 def _deny_read_access(monkeypatch: pytest.MonkeyPatch, *denied: Path) -> None:
     """Make ``os.access`` refuse read access only for the named paths."""
     real_access = os.access

@@ -8,6 +8,19 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ## [Unreleased]
 
+### Changed
+
+- Magic-number findings ignore integer literals below
+  `[analysis].magic_number_ignore_below` (default `21`) and any exact integer
+  listed in `[analysis].magic_number_allowed_values`. Small counts, indices, and
+  offsets no longer need a name; float literals are still reported.
+
+### Removed
+
+- The dataflow analyzer no longer reports a non-State variable written from
+  several continuous scan sites. The same-cycle analyzer's parallel read/write
+  and parallel write checks are unchanged.
+
 ## [2026.12.1] - 2026-12-07
 
 ### Added
