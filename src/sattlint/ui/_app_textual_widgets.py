@@ -392,46 +392,6 @@ class _ConfirmScreenImpl(_ModalScreenBase[bool]):
 
     BINDINGS: ClassVar[list[BindingType]] = [("escape", "cancel", "Cancel")]
 
-    DEFAULT_CSS = """
-    _ConfirmScreenImpl {
-        align: center middle;
-        background: #121212 60% !important;
-    }
-
-    #confirm-dialog {
-        width: 64;
-        max-width: 88%;
-        height: auto;
-        padding: 1 2 2 2;
-        background: #b9d9df;
-        color: #001ba3;
-        border: heavy #0077b3;
-    }
-
-    #confirm-title {
-        text-style: bold;
-        color: #001ba3;
-    }
-
-    #confirm-message {
-        height: auto;
-        margin-top: 1;
-        color: #001ba3;
-    }
-
-    #confirm-note {
-        height: auto;
-        margin-top: 1;
-        color: #58787e;
-    }
-
-    #confirm-actions {
-        height: auto;
-        margin-top: 1;
-        align: right middle;
-    }
-    """
-
     def __init__(
         self,
         *,

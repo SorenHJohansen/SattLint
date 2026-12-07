@@ -78,8 +78,8 @@ The Analyze view lists the selectable analyzers from the registry.
   opened. An empty list selects nothing, and a newly created configuration opens
   with no analyzer selected.
 - Each list entry shows the analyzer's name. Selecting or highlighting one
-  shows its name, category, and description in the read-only detail area below
-  the list.
+  shows its name, key, category, description, and what it finds in the read-only
+  detail area above the Run log.
 - Changing the selection saves it to the open configuration immediately.
   **Select all** selects every analyzer. **Clear all** clears only the
   selection. Neither action clears the Run log.
@@ -89,15 +89,14 @@ The Analyze view lists the selectable analyzers from the registry.
   per-analyzer progress, one finding count per analyzer, warnings, errors, and
   the completion summary. It does not repeat every finding; full detail is in
   Results.
-- **Hide log** collapses the Run log and gives the analyzer browser the full
-  width; **Show log** restores it. **Clear log** clears the log, not run history.
-  **Copy log** (`Ctrl+C`) copies it.
+- **Hide log** collapses the Run log and gives the analyzer detail area the full
+  right side; **Show log** restores the half-and-half split. **Clear log** clears
+  the log, not run history. **Copy log** (`Ctrl+C`) copies it.
 - With an open configuration but no analysis targets, the analyzer panel says
   that no targets are configured and **Run selected analyses** stays disabled.
 
-If nothing is selected, the view reports the same guidance as the CLI in the
-status bar: name at least one analyzer in the project file or in the selection
-list.
+If nothing is selected, the Run log carries the full guidance and the status bar
+shows a short hint to select at least one analyzer.
 
 During a run the status bar shows progress. The Run log's start line names how
 many selected analyzers run per target and how many run for the whole

@@ -600,7 +600,7 @@ def _ensure_analysis_settings_editor(self: _SettingsHost) -> None:
     rows.insert(
         0,
         Horizontal(
-            Button("Unsafe default tokens", id=_TOKENS_BUTTON_ID, classes="raised-button setup-row-button"),
+            Button("Unsafe tokens", id=_TOKENS_BUTTON_ID, classes="raised-button setup-row-button"),
             _CompatStatic("", id=_TOKENS_LABEL_ID, classes="setup-row-label"),
             classes="setup-row",
         ),

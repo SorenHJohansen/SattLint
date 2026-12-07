@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches, WrongType
 from textual.events import Resize
 from textual.widgets import Button, Footer, ListView
@@ -289,13 +289,15 @@ class SattLintTextualAppImpl(
                                         )
                                     with Vertical(id="analyze-list-host"):
                                         pass
+                            with Vertical(id="analyze-right"):
+                                with VerticalScroll(id="analyze-detail-scroll"):
                                     yield _CompatStatic(
                                         "Select an analyzer to see what it reports.",
                                         id="analyze-detail",
                                     )
-                            with Vertical(id="output-pane"):
-                                yield _CompatStatic("Run log", id="output-title")
-                                yield _SessionOutputLog(id="output")
+                                with Vertical(id="output-pane"):
+                                    yield _CompatStatic("Run log", id="output-title")
+                                    yield _SessionOutputLog(id="output")
                     with Horizontal(id="setup-browser", classes="is-hidden"):
                         with Vertical(id="setup-targets-section"):
                             with Horizontal(id="setup-targets-actions"):

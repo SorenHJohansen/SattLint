@@ -1465,16 +1465,13 @@ def _start_project_ast_refresh(self: _ActionsHost) -> None:
 
 def _finish_project_ast_refresh(self: _ActionsHost, result: _AstRefreshModalResult | None) -> None:
     self._ast_refresh_pending = False
-    if isinstance(result, _AstRefreshModalResult):
+    if isinstance(result, _AstRefreshModalResult) and not result.ok:
         output = result.output.strip("\n")
         if output:
             with suppress(NoMatches, WrongType):
                 self._write_output(output)
-        if not result.ok:
-            with suppress(NoMatches, WrongType):
-                self._write_output(
-                    "AST cache refresh reported issues. You can continue; the cache will rebuild on demand."
-                )
+        with suppress(NoMatches, WrongType):
+            self._write_output("AST cache refresh reported issues. You can continue; the cache will rebuild on demand.")
     self._refresh_summary()
     self._refresh_view()
     self._refresh_shell_state()
