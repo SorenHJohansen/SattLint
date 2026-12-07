@@ -224,19 +224,19 @@ class SattLintTextualAppImpl(
         with Vertical(id="top-bar"):
             yield _MenubarWidget(menus=MENU_DEFINITIONS)
             with Horizontal(id="nav-tabs"):
-                yield _CompatStatic("Analyze", id="nav-tab-analyze", classes="nav-tab")
+                yield _CompatStatic("Analyze", id="nav-tab-analyze", classes="nav-tab nav-tab-active")
                 yield _CompatStatic("Results", id="nav-tab-results", classes="nav-tab")
                 yield _CompatStatic("Configuration Settings", id="nav-tab-setup", classes="nav-tab")
                 yield _CompatStatic("App Settings", id="nav-tab-settings", classes="nav-tab")
                 yield _CompatStatic("Change Review", id="nav-tab-output", classes="nav-tab")
         with Vertical(id="content-host"):
-            with Vertical(id="workspace-host"):  # noqa: SIM117
+            with Vertical(id="workspace-host", classes="analyze-split"):  # noqa: SIM117
                 with Vertical(id="view-pane"):
                     yield _CompatStatic("", id="view-title")
                     with Vertical(id="view-host"):
                         with Horizontal(id="view-header"):
                             with Vertical(id="view-side-actions"):  # noqa: SIM117
-                                with Horizontal(id="analyze-actions-primary", classes="is-hidden"):
+                                with Horizontal(id="analyze-actions-primary"):
                                     with Horizontal(id="analyze-run-zone"):
                                         yield Button(
                                             "Run selected analyses",
@@ -259,7 +259,7 @@ class SattLintTextualAppImpl(
                                 yield _CompatStatic("", id="view-description")
                                 yield _CompatStatic("", id="view-note")
                         with Horizontal(id="analyze-split-body"):
-                            with Vertical(id="analyze-browser", classes="is-hidden"):  # noqa: SIM117
+                            with Vertical(id="analyze-browser"):  # noqa: SIM117
                                 with Vertical(id="analyze-browser-left"):
                                     yield _CompatStatic(
                                         "No analysis targets are configured. Add a target in "
