@@ -1140,3 +1140,72 @@ def test_analyzer_reuses_precomputed_picture_display_diagnostics(monkeypatch: py
 
     assert report.issues == []
     assert recomputed == []
+
+
+def test_analyzer_resolves_a_path_into_a_nested_private_dependency_type() -> None:
+    private_panel = ModuleTypeDef(
+        name="Panel",
+        moduledef=ModuleDef(),
+        submodules=[
+            SingleModule(
+                header=ModuleHeader(name="L1", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
+                moduledef=ModuleDef(),
+            )
+        ],
+        origin_lib="DepLib",
+        origin_file="Dep.s",
+        is_private=True,
+    )
+    container = ModuleTypeDef(
+        name="Container",
+        moduledef=ModuleDef(),
+        submodules=[
+            ModuleTypeInstance(
+                header=ModuleHeader(name="Panel", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
+                moduletype_name="Panel",
+            )
+        ],
+        origin_lib="RootLib",
+        origin_file="Root.s",
+    )
+    base_picture = BasePicture(
+        header=ModuleHeader(name="BasePicture", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
+        name="BasePicture",
+        moduledef=ModuleDef(),
+        submodules=[
+            ModuleTypeInstance(
+                header=ModuleHeader(name="Instance", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
+                moduletype_name="Container",
+            )
+        ],
+        moduletype_defs=[container, private_panel],
+        origin_lib="RootLib",
+        origin_file="Root.s",
+    )
+    occurrence = PictureDisplayOccurrence(
+        program_name="BasePicture",
+        declaring_module_path=("BasePicture", "Instance"),
+        record=PictureDisplayRecord(
+            record_index=1,
+            record_start_line=1,
+            record_end_line=2,
+            path_rows=(
+                PictureDisplayPathRow(
+                    record_index=1,
+                    index_token="0",
+                    index_value=0,
+                    kind="literal",
+                    raw_text="+Panel+L1",
+                    span=SourceSpan(start=0, end=0, line=1, column=1),
+                ),
+            ),
+        ),
+    )
+    graph = graph_with_attachments(
+        base_picture,
+        graphics_attachments(picture_display_occurrences=(occurrence,)),
+    )
+
+    report = analyze_picture_display_paths(base_picture, string_capacities=STANDARD_STRING_CAPACITIES, graph=graph)
+
+    assert report.issues == []

@@ -813,8 +813,9 @@ CACHE_MODEL_VERSION = 2
 #: ``sattlint/resolution`` change behavior; ``tests/cache/test_resolution_cache_versions.py``
 #: pins their digest and fails until this is bumped. Version 1 introduced it;
 #: version 2 added the diagnostic-free probe for callers that test prefixes;
-#: version 3 keeps every same-named module-type definition visible to resolution.
-CACHE_FOUNDATION_VERSION = 3
+#: version 3 keeps every same-named module-type definition visible to resolution;
+#: version 4 lets a compiled runtime picture expand a private dependency type.
+CACHE_FOUNDATION_VERSION = 4
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "comment-code": "2026-12-02-object-narrowing",
     "cyclomatic-complexity": "2026-12-02-object-narrowing",
@@ -823,7 +824,7 @@ _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
     "datatype-fields": "2026-12-02-object-narrowing",
     "moduletype-usage": "2026-12-02-object-narrowing",
     "module-layout": "2026-12-02-object-narrowing",
-    "picture-display-paths": "2026-12-02-object-narrowing",
+    "picture-display-paths": "2026-12-07-private-runtime-tree",
     "icf": "2026-12-02-object-narrowing",
     "dataflow": "2026-12-02-object-narrowing",
     "same-cycle": "2026-12-02-sfc-compare-guards",

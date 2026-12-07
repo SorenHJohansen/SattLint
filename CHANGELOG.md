@@ -184,6 +184,10 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   units separate. A private type invoked outside its declaring unit is refused,
   and two libraries that declare one name report ambiguity instead of silently
   selecting one. Analysis report and resolution cache generations are bumped.
+- PictureDisplay path resolution expands a private dependency module type that
+  is instantiated inside another module type, so a valid runtime path that
+  descends into it is no longer reported as unresolved. Source-level lookups
+  still refuse a private type invoked outside its declaring unit.
 - Tab and Shift+Tab move focus at the app level and inside an open interaction
   pane. The pane actions previously called focus methods that do not exist on a
   widget, so pressing them raised `AttributeError`.

@@ -90,7 +90,17 @@ def select_moduletype_def_strict(  # noqa: PLR0915
     library_dependencies: Mapping[str, Iterable[str]] | None = None,
     source_dependencies: Mapping[str, Iterable[str]] | None = None,
     available_names: Callable[[], Sequence[str]] | None = None,
+    respect_privacy: bool = True,
 ) -> ModuleTypeDef:
+    """Select the definition a lookup should bind.
+
+    ``respect_privacy`` keeps the language's ``PRIVATE_`` visibility rule for
+    source-level lookups. A caller reconstructing a compiled runtime picture
+    passes ``False``: a private type instantiated inside a module type remains
+    part of that picture when the module type is used elsewhere. At the
+    privacy-filter step, a public definition still wins when both candidates
+    are present.
+    """
     if not matches:
         candidates = (
             available_names() if available_names is not None else [mt.name for mt in (bp.moduletype_defs or [])]
@@ -113,16 +123,24 @@ def select_moduletype_def_strict(  # noqa: PLR0915
             return same_file[0]
 
         # ``PRIVATE_`` types are visible only inside their declaring unit.
-        visible = [mt for mt in matches if not mt.is_private or unit_key(mt.origin_file or "") == current_file_key]
-        if not visible:
-            # Every candidate is private to another unit, so this lookup has no
-            # definition the current unit may use. Reporting one would expose a
-            # type the language keeps private to its declaring file.
-            labels = sorted(format_moduletype_label(mt) for mt in matches)
-            raise ValueError(
-                f"Moduletype {moduletype_name!r} is private to another unit (no public definition): {labels}"
-            )
-        matches = visible
+        if respect_privacy:
+            visible = [mt for mt in matches if not mt.is_private or unit_key(mt.origin_file or "") == current_file_key]
+            if not visible:
+                # Every candidate is private to another unit, so this lookup has no
+                # definition the current unit may use. Reporting one would expose a
+                # type the language keeps private to its declaring file.
+                labels = sorted(format_moduletype_label(mt) for mt in matches)
+                raise ValueError(
+                    f"Moduletype {moduletype_name!r} is private to another unit (no public definition): {labels}"
+                )
+            matches = visible
+        else:
+            # A compiled picture can contain a private dependency type through a
+            # module type that was instantiated elsewhere. Keep the public rule
+            # when both candidates exist, but do not discard a private one.
+            public_matches = [mt for mt in matches if not mt.is_private]
+            if public_matches:
+                matches = public_matches
 
         # The dependency sidecar names the units this file may use, which is
         # more precise than the library folder several units can share.

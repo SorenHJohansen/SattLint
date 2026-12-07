@@ -56,6 +56,7 @@ def _resolve_runtime_moduletype(
     current_file: str | None,
     graph: ProjectGraph | None,
     candidate_moduletype_index: dict[str, tuple[ModuleTypeDef, ...]],
+    inside_moduletype: bool,
 ) -> ModuleTypeDef | None:
     matches = list(candidate_moduletype_index.get(unit_key(child.moduletype_name), ()))
     try:
@@ -68,6 +69,11 @@ def _resolve_runtime_moduletype(
             unavailable_libraries=(graph.unavailable_libraries if graph is not None else None),
             library_dependencies=(graph.library_dependencies if graph is not None else None),
             source_dependencies=(graph.source_dependencies if graph is not None else None),
+            # A private dependency type is legal when it is instantiated inside
+            # a module type: the compiled runtime picture contains that instance
+            # wherever the enclosing module type is used. A direct instantiation
+            # in a program or library still enforces the language rule.
+            respect_privacy=not inside_moduletype,
         )
     except ValueError:
         return None
@@ -211,6 +217,7 @@ def collect_concrete_composite_placeholders(  # noqa: PLR0915
         current_file: str | None,
         active_moduletype_keys: set[tuple[str, str, str]],
         parent_step_adjustment: int,
+        inside_moduletype: bool,
     ) -> None:
         if isinstance(child, SingleModule | FrameModule):
             for nested in child.submodules or []:
@@ -221,6 +228,7 @@ def collect_concrete_composite_placeholders(  # noqa: PLR0915
                     current_file=current_file,
                     active_moduletype_keys=active_moduletype_keys.copy(),
                     parent_step_adjustment=parent_step_adjustment,
+                    inside_moduletype=inside_moduletype,
                 )
             visit_moduledef(child.moduledef, path, parent_step_adjustment=parent_step_adjustment)
             return
@@ -232,6 +240,7 @@ def collect_concrete_composite_placeholders(  # noqa: PLR0915
             current_file=current_file,
             graph=graph,
             candidate_moduletype_index=candidate_moduletype_index,
+            inside_moduletype=inside_moduletype,
         )
 
         if resolved_moduletype is None:
@@ -262,6 +271,7 @@ def collect_concrete_composite_placeholders(  # noqa: PLR0915
                 current_file=resolved_moduletype.origin_file or current_file,
                 active_moduletype_keys=nested_keys.copy(),
                 parent_step_adjustment=child_parent_step_adjustment,
+                inside_moduletype=True,
             )
         visit_moduledef(
             resolved_moduletype.moduledef,
@@ -324,6 +334,7 @@ def collect_concrete_composite_placeholders(  # noqa: PLR0915
             current_file=getattr(base_picture, "origin_file", None),
             active_moduletype_keys=set(),
             parent_step_adjustment=0,
+            inside_moduletype=False,
         )
     for moduletype in _local_moduletype_defs(base_picture):
         visit_local_moduletype_def(moduletype)
@@ -358,6 +369,7 @@ def build_runtime_tree(base_picture: BasePicture, *, graph: ProjectGraph | None)
                 current_file=current_file,
                 active_moduletype_keys=set(),
                 candidate_moduletype_index=candidate_moduletype_index,
+                inside_moduletype=False,
             )
             for child in base_picture.submodules or []
         ],
@@ -393,6 +405,7 @@ def _build_moduletype_node(
             current_file=moduletype.origin_file or base_picture.origin_file,
             active_moduletype_keys=active_moduletype_keys.copy(),
             candidate_moduletype_index=candidate_moduletype_index,
+            inside_moduletype=True,
         )
         for child in moduletype.submodules or []
     )
@@ -416,6 +429,7 @@ def _build_runtime_child(
     current_file: str | None,
     active_moduletype_keys: set[tuple[str, str, str]],
     candidate_moduletype_index: dict[str, tuple[ModuleTypeDef, ...]],
+    inside_moduletype: bool,
 ) -> RuntimeModuleNode:
     if isinstance(child, SingleModule | FrameModule):
         children = tuple(
@@ -428,6 +442,7 @@ def _build_runtime_child(
                 current_file=current_file,
                 active_moduletype_keys=active_moduletype_keys.copy(),
                 candidate_moduletype_index=candidate_moduletype_index,
+                inside_moduletype=inside_moduletype,
             )
             for nested in child.submodules or []
         )
@@ -447,6 +462,7 @@ def _build_runtime_child(
         current_file=current_file,
         graph=graph,
         candidate_moduletype_index=candidate_moduletype_index,
+        inside_moduletype=inside_moduletype,
     )
 
     if resolved_moduletype is None:
@@ -486,6 +502,7 @@ def _build_runtime_child(
             current_file=resolved_moduletype.origin_file or current_file,
             active_moduletype_keys=nested_keys.copy(),
             candidate_moduletype_index=candidate_moduletype_index,
+            inside_moduletype=True,
         )
         for nested in resolved_moduletype.submodules or []
     )
