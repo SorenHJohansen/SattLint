@@ -87,10 +87,14 @@ jobs:
           SKIP: ruff,ruff-format,pyright,docs-check
         run: uv run --frozen pre-commit run --all-files --show-diff-on-failure
 
+      # One worker per core keeps the wall clock short. `worksteal` hands
+      # individual tests to idle workers, so a large module cannot leave cores
+      # idle; pytest-cov combines the worker data before the 100 percent gate.
       - name: Full pytest with coverage
         run: >-
-          uv run --frozen python -m pytest -q --tb=short --cov=sattlint
-          --cov-branch --cov-report=term-missing --cov-fail-under=100
+          uv run --frozen python -m pytest -q --tb=short -n auto
+          --dist worksteal --cov=sattlint --cov-branch
+          --cov-report=term-missing --cov-fail-under=100
 
       - name: Package smoke (clean wheel install)
         run: |

@@ -1,6 +1,7 @@
 """Shared pytest fixtures and test policies."""
 
 # pyright: reportPrivateUsage=false
+import gc
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -49,6 +50,53 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         present = {marker.name for marker in item.own_markers}
         for name in policy - present:
             item.add_marker(_MARKER_OBJECTS[name])
+
+
+def freeze_collected_graph() -> None:
+    """Move the imported test graph out of the generations the GC scans."""
+    gc.collect()
+    gc.freeze()
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """Keep collection imports and fixtures out of every later GC scan.
+
+    Collection imports every test module and the packages they use. That graph
+    stays reachable for the whole run, so leaving it in the traced generations
+    makes each later collection walk it again. Freezing it once after
+    collection removes that repeated work without keeping any test from
+    running.
+    """
+    del session
+    freeze_collected_graph()
+
+
+def ui_module_ends(current_is_ui: bool, next_is_ui: bool, same_module: bool) -> bool:
+    """Whether the current Textual test is the last one in its module."""
+    return current_is_ui and (not next_is_ui or not same_module)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None) -> None:
+    """Keep the Textual shell's retained render graph out of later GC scans.
+
+    A Textual app keeps a large Rich render graph reachable after its test
+    finishes. While that graph stays in the traced generations, every later
+    test pays to scan it, which slows parse-heavy modules several times over.
+    Freeze the surviving objects when a Textual test module finishes, so the
+    next module keeps its original GC cost.
+
+    The check uses the collected ``ui`` marker and node ids instead of building
+    paths here: some cancellation tests patch ``os.name`` while their fixtures
+    tear down, and a fresh ``Path`` would dispatch to ``WindowsPath`` on a
+    POSIX host.
+    """
+    current_module = item.nodeid.split("::", 1)[0]
+    next_is_ui = nextitem is not None and nextitem.get_closest_marker("ui") is not None
+    same_module = nextitem is not None and nextitem.nodeid.split("::", 1)[0] == current_module
+    if not ui_module_ends(item.get_closest_marker("ui") is not None, next_is_ui, same_module):
+        return
+    freeze_collected_graph()
 
 
 @pytest.fixture(autouse=True)

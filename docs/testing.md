@@ -34,6 +34,23 @@ python -m pytest -q -k "variable_usage"
 python -m pytest -q -m "not slow"
 ```
 
+The full suite is CPU-bound, so parallel workers cut the wall clock
+substantially. `worksteal` hands individual tests to idle workers and
+re-balances as they drain, which keeps every core busy even when one test
+module is large:
+
+```bash
+python -m pytest -q -n auto --dist worksteal
+```
+
+Each worker runs its own fixtures, so tests from one module may land on
+different workers. The suite's tests are isolated and do not depend on
+execution order. Coverage works with the same flags; pytest-cov combines the
+worker data before the gate runs. The `ui` marker selects the Textual shell and
+the `unit` marker selects the rest, so `-m "not ui"` and `-m ui` can also run
+as two separate processes when a runner has spare cores but a short wall-clock
+budget.
+
 The suite enforces a 60-second per-test timeout. A stalled test fails rather
 than hanging a CI job.
 
@@ -44,6 +61,7 @@ than hanging a CI job.
 | `slow` | Long-running tests, deselectable with `-m "not slow"`. |
 | `integration` | Tests that combine multiple layers. |
 | `unit` | Focused unit tests. |
+| `ui` | Textual shell tests, deselectable with `-m "not ui"`. |
 | `parser` | Parser-surface behavior. |
 | `analyzer` | Analyzer behavior. |
 
@@ -72,6 +90,7 @@ Cross-cutting guard suites:
 
 - `tests/test_dependency_guard.py` checks layering and parser import boundaries.
 - `tests/test_casefolding_guard.py` checks case-insensitive comparison rules.
+- `tests/test_suite_runtime.py` checks the UI block boundary used by the shared test session.
 - `tests/test_corpus_analyzers.py` exercises one analyzer over one corpus target.
 - `tests/corpus/test_workspace_corpus.py` runs every selectable analyzer over a
   single-file workspace fixture and asserts exact counts.

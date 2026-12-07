@@ -48,6 +48,7 @@ test = [
     "pytest>=7.0.0",
     "pytest-cov>=4.0.0",       # Coverage reporting
     "pytest-timeout>=2.3.1",   # Fail fast on stalled tests
+    "pytest-xdist>=3.6.0",     # Parallel workers for the full suite
     "pytest-textual-snapshot>=1.1.0",  # Textual layout snapshots
 ]
 
