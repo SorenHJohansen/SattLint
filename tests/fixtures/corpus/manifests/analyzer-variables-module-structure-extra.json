@@ -5,7 +5,6 @@
     "expectation": {
         "expected_finding_ids": [
             "write_without_effect",
-            "magic_number",
             "never_read"
         ],
         "artifact_fragments": {
@@ -16,9 +15,8 @@
             },
             "summary.json": {
                 "analyzer_key": "variables",
-                "finding_count": 8,
+                "finding_count": 3,
                 "rule_counts": {
-                    "magic_number": 5,
                     "never_read": 2,
                     "write_without_effect": 1
                 }

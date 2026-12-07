@@ -1220,8 +1220,9 @@ def test_variable_issue_collection_global_scope_and_magic_number_gates(
 
     variable_issue_collection_module._add_magic_number_issue(state.helper, ["Root", "Worker"], 0, None)
     variable_issue_collection_module._add_magic_number_issue(state.helper, ["Root", "Worker"], 7, None)
+    variable_issue_collection_module._add_magic_number_issue(state.helper, ["Root", "Worker"], 42, None)
 
     assert len(state.issues) == 1
     assert state.issues[0].kind is IssueKind.MAGIC_NUMBER
-    assert state.issues[0].literal_value == 7
+    assert state.issues[0].literal_value == 42
     assert state.issues[0].site == "Root > Worker"

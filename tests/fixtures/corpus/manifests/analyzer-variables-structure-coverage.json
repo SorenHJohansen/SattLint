@@ -7,7 +7,6 @@
             "datatype_duplication",
             "hidden_global_coupling",
             "high_fan_in_out",
-            "magic_number",
             "unused",
             "never_read"
         ],
@@ -19,9 +18,8 @@
             },
             "summary.json": {
                 "analyzer_key": "variables",
-                "finding_count": 12,
+                "finding_count": 10,
                 "rule_counts": {
-                    "magic_number": 2,
                     "datatype_duplication": 1,
                     "unused": 4,
                     "never_read": 3,

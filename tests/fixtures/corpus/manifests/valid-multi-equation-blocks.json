@@ -10,11 +10,11 @@
             },
             "summary.json": {
                 "missing_dependencies": [],
-                "finding_count": 8,
+                "finding_count": 7,
                 "rule_counts": {
                     "semantic.condition-always-false": 2,
                     "semantic.unreachable-branch": 2,
-                    "magic_number": 2,
+                    "magic_number": 1,
                     "semantic.read-only-non-const": 2
                 }
             }

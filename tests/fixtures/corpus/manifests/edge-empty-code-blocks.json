@@ -14,12 +14,11 @@
                 "missing_dependency_count": 0
             },
             "summary.json": {
-                "finding_count": 5,
+                "finding_count": 3,
                 "rule_counts": {
                     "semantic.condition-always-false": 1,
                     "semantic.condition-always-true": 1,
-                    "semantic.never-read-write": 1,
-                    "magic_number": 2
+                    "semantic.never-read-write": 1
                 }
             }
         },

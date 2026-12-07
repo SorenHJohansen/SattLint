@@ -4,7 +4,6 @@
     "mode": "analyzer-variables",
     "expectation": {
         "expected_finding_ids": [
-            "magic_number",
             "never_read",
             "read_only_non_const"
         ],
@@ -16,9 +15,8 @@
             },
             "summary.json": {
                 "analyzer_key": "variables",
-                "finding_count": 4,
+                "finding_count": 3,
                 "rule_counts": {
-                    "magic_number": 1,
                     "never_read": 2,
                     "read_only_non_const": 1
                 }

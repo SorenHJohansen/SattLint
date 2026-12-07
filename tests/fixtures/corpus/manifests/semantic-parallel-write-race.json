@@ -15,11 +15,9 @@
                     "semantic.parallel-write-race": 1,
                     "semantic.condition-always-false": 1,
                     "semantic.condition-always-true": 1,
-                    "dataflow.non_state_multi_site": 1,
-                    "magic_number": 2,
                     "semantic.never-read-write": 1
                 },
-                "finding_count": 7
+                "finding_count": 4
             }
         },
         "forbidden_finding_ids": [

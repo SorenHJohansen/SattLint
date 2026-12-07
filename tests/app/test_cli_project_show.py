@@ -57,6 +57,8 @@ def test_project_show_reports_effective_analysis_settings(tmp_path: Path, capsys
     assert analysis["source_byte_limit"] == 32 * 1024 * 1024
     assert analysis["module_grid"] == 0.02
     assert analysis["unsafe_default_tokens"] == ["bypass", "enable"]
+    assert analysis["magic_number_ignore_below"] == 21
+    assert analysis["magic_number_allowed_values"] == []
 
 
 def test_project_show_text_names_the_effective_defaults(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

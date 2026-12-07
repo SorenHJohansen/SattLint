@@ -132,13 +132,6 @@
     "pyright": 1,
     "type_ignore": 0
   },
-  "src/sattlint/analyzers/dataflow/_dataflow_non_state_sites.py": {
-    "any": 0,
-    "cast": 0,
-    "object": 4,
-    "pyright": 1,
-    "type_ignore": 0
-  },
   "src/sattlint/analyzers/dataflow/_dataflow_scope_support.py": {
     "any": 0,
     "cast": 3,
@@ -321,13 +314,6 @@
     "pyright": 0,
     "type_ignore": 0
   },
-  "src/sattlint/analyzers/shared/dependency_write_sites.py": {
-    "any": 0,
-    "cast": 0,
-    "object": 1,
-    "pyright": 0,
-    "type_ignore": 0
-  },
   "src/sattlint/analyzers/shared/instance_paths.py": {
     "any": 0,
     "cast": 0,
@@ -359,7 +345,7 @@
   "src/sattlint/analyzers/variables/_variable_issue_collection.py": {
     "any": 0,
     "cast": 4,
-    "object": 0,
+    "object": 1,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -688,7 +674,7 @@
   "src/sattlint/config/analysis.py": {
     "any": 0,
     "cast": 0,
-    "object": 32,
+    "object": 35,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1346,7 +1332,7 @@
   "tests/analyzers/test_same_cycle.py": {
     "any": 0,
     "cast": 2,
-    "object": 8,
+    "object": 2,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1451,7 +1437,7 @@
   "tests/analyzers/variables/test_magic_shadowing_and_layout.py": {
     "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 1,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1479,7 +1465,7 @@
   "tests/analyzers/variables/test_variable_traversal_coverage.py": {
     "any": 0,
     "cast": 4,
-    "object": 2,
+    "object": 3,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2067,7 +2053,7 @@
   "tests/config/test_validation.py": {
     "any": 0,
     "cast": 0,
-    "object": 3,
+    "object": 6,
     "pyright": 1,
     "type_ignore": 0
   },

@@ -3,6 +3,7 @@ from sattline_parser import parse_source_text as parser_core_parse_source_text
 from sattline_parser.models.ast_model import (
     Assignment,
     BasePicture,
+    CodeItem,
     Equation,
     FloatLiteral,
     IntLiteral,
@@ -20,6 +21,7 @@ from sattlint.analyzers.variables import (
     VariablesAnalyzer,
     analyze_variables,
 )
+from sattlint.analyzers.variables._variable_issue_collection import _is_exempt_magic_number
 from sattlint.reporting.variables_report import MagicNumberIssue
 from tests.helpers.variable_test_support import (
     hdr as _hdr,
@@ -303,3 +305,49 @@ ENDDEF (*BasePicture*);
     assert len(shadowing) == 1
     assert shadowing[0].variable is not None
     assert shadowing[0].variable.name == "Setting"
+
+
+def _magic_report(values: list[int | float], *, config: dict[str, object] | None = None) -> list[int | float]:
+    assignments: list[CodeItem] = []
+    for value in values:
+        literal: int | float = (
+            IntLiteral(value, SourceSpan(start=0, end=0, line=2, column=5))
+            if isinstance(value, int)
+            else FloatLiteral(value, SourceSpan(start=0, end=0, line=2, column=5))
+        )
+        assignments.append(Assignment(target=_varref("Output"), value=literal))
+    eq = Equation(name="Main", position=(0.0, 0.0), size=(1.0, 1.0), code=assignments)
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[Variable(name="Output", datatype=ScalarDatatype.INTEGER)],
+        modulecode=ModuleCode(equationblocks=[eq]),
+        moduledef=None,
+    )
+    analyzer = VariablesAnalyzer(bp, config=config)
+    analyzer.run()
+    return sorted(issue.literal_value for issue in analyzer.issues if isinstance(issue, MagicNumberIssue))
+
+
+def test_magic_number_defaults_exempt_structural_integers_but_not_floats():
+    assert _magic_report([0, 20, 21, 100, 250, 2.5]) == [2.5, 21, 100, 250]
+
+
+def test_magic_number_configuration_exempts_listed_values():
+    assert _magic_report(
+        [0, 20, 21, 100, 250],
+        config={"analysis": {"magic_number_allowed_values": [100]}},
+    ) == [21, 250]
+
+
+def test_magic_number_threshold_is_configurable_down_to_zero():
+    assert _magic_report(
+        [0, 1, 20, 21],
+        config={"analysis": {"magic_number_ignore_below": 0}},
+    ) == [1, 20, 21]
+
+
+def test_magic_number_predicate_uses_the_literal_magnitude():
+    assert _is_exempt_magic_number(-7, None)
+    assert not _is_exempt_magic_number(-21, None)
+    assert _is_exempt_magic_number(0.0, None)
+    assert not _is_exempt_magic_number(2.5, None)

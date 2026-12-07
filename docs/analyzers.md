@@ -125,7 +125,8 @@ It reports, among other things:
 - Min/Max mapping mismatches;
 - contract mismatches;
 - string mapping mismatches;
-- magic numbers;
+- magic numbers, excluding integer literals below the configured magnitude and
+  any integer a project lists as a known constant;
 - record component order dependence.
 
 Reads in cyclic equation blocks are not reported as read-before-write because
@@ -411,9 +412,7 @@ Follows variable values through the code step by step. It reports:
 - a self-compare condition;
 - a stale previous-scan read after a write in the current scan;
 - an implicit current-value read that is missing its explicit current-value
-  marker;
-- a non-State variable written from several sites that can run in the same
-  scan.
+  marker.
 
 A fork that targets the step it belongs to is a legitimate loop for this
 analyzer. It marks that step's ACTIVE code as continuous, so a value written in

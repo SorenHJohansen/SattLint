@@ -49,6 +49,8 @@ class UpdatesConfigOverride(TypedDict, total=False):
 
 class AnalysisConfig(TypedDict):
     unsafe_default_tokens: list[str]
+    magic_number_ignore_below: int
+    magic_number_allowed_values: list[int]
     cyclomatic_module_threshold: int
     cyclomatic_step_threshold: int
     cyclomatic_equation_block_threshold: int
@@ -69,6 +71,8 @@ class AnalysisConfig(TypedDict):
 
 class AnalysisConfigOverride(TypedDict, total=False):
     unsafe_default_tokens: list[str]
+    magic_number_ignore_below: int
+    magic_number_allowed_values: list[int]
     cyclomatic_module_threshold: int
     cyclomatic_step_threshold: int
     cyclomatic_equation_block_threshold: int

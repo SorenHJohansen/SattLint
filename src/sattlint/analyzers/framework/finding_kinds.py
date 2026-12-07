@@ -88,7 +88,6 @@ FINDING_KINDS: MappingProxyType[str, FindingKindMetadata] = MappingProxyType(
         "dataflow.self_compare_condition": FindingKindMetadata("warning", "Self-compare condition"),
         "dataflow.scan_cycle_stale_read": FindingKindMetadata("warning", "Stale :OLD read"),
         "dataflow.scan_cycle_implicit_new": FindingKindMetadata("warning", "Implicit :NEW read"),
-        "dataflow.non_state_multi_site": FindingKindMetadata("warning", "Non-State multi-site write"),
         "sfc_unreachable_sequence_node": FindingKindMetadata("warning", "Unreachable sequence node"),
         "icf.program_mismatch": FindingKindMetadata("warning", "ICF program mismatch"),
         "icf.reference_case_mismatch": FindingKindMetadata("warning", "ICF reference case mismatch"),

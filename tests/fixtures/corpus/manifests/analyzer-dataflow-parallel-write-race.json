@@ -5,8 +5,7 @@
     "expectation": {
         "expected_finding_ids": [
             "dataflow.condition_always_false",
-            "dataflow.condition_always_true",
-            "dataflow.non_state_multi_site"
+            "dataflow.condition_always_true"
         ],
         "artifact_fragments": {
             "status.json": {
@@ -16,11 +15,10 @@
             },
             "summary.json": {
                 "analyzer_key": "dataflow",
-                "finding_count": 3,
+                "finding_count": 2,
                 "rule_counts": {
                     "dataflow.condition_always_false": 1,
-                    "dataflow.condition_always_true": 1,
-                    "dataflow.non_state_multi_site": 1
+                    "dataflow.condition_always_true": 1
                 }
             }
         },

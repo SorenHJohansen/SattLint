@@ -100,6 +100,7 @@ def _analyzer(
     fail_loudly: bool = False,
     debug: bool = False,
     selected_issue_kinds: frozenset[IssueKind] | None = None,
+    config: dict[str, object] | None = None,
 ) -> VariablesAnalyzer:
     picture = BasePicture(
         header=_hdr("Root"),
@@ -111,6 +112,7 @@ def _analyzer(
         fail_loudly=fail_loudly,
         debug=debug,
         selected_issue_kinds=selected_issue_kinds,
+        config=config,
     )
 
 
@@ -280,7 +282,7 @@ def test_initvariable_writes_the_record_and_reads_or_walks_the_initial_value() -
     record, initial, unresolved, status, extra = _variables(
         ("InitRec", "InitialRec", "MissingInitial", "InitStatus", "InitExtra")
     )
-    analyzer = _analyzer()
+    analyzer = _analyzer(config={"analysis": {"magic_number_ignore_below": 0}})
     context = _context(_env(record, initial, status, extra))
 
     analyzer._handle_function_call("InitVariable", (VarRef("InitRec"),), context, ["Root"])
@@ -335,7 +337,7 @@ def test_dynamic_array_builtin_credits_array_element_status_and_remaining_argume
 
 def test_dynamic_array_builtin_walks_literal_positions_and_tolerates_missing_positions() -> None:
     literal_array, literal_element = _variables(("LiteralArray", "LiteralElement"))
-    analyzer = _analyzer()
+    analyzer = _analyzer(config={"analysis": {"magic_number_ignore_below": 0}})
     context = _context(_env(literal_array, literal_element))
 
     analyzer._handle_function_call(

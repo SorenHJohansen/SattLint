@@ -124,7 +124,8 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "\n"
                 "- Magic number - a number is used without a name.\n"
                 "  Example: 'Scaled = RawInput * 0.95 + 100.0;' - 0.95 and 100.0 "
-                "have no meaning.\n"
+                "have no meaning. Small integers and configured constants are "
+                "exempt.\n"
                 "\n"
                 "- Record order dependence - the meaning of a record read depends "
                 "on the declared field order.\n"
@@ -645,12 +646,6 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 ":NEW is missing.\n"
                 "  Example: a transition waits for 'Level == 5' after an "
                 "ENTERCODE wrote 'Level = 5;'.\n"
-                "\n"
-                "- Non-State multi-site write - a non-State variable is written "
-                "from two or more sites that can run in the same scan, so one "
-                "write is lost.\n"
-                "  Example: 'Temp' is written in an equation block and in an "
-                "active step; reads alone are not reported."
             ),
             module="sattlint.analyzers.dataflow",
             entrypoint="run",
@@ -663,7 +658,6 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "dataflow.self_compare_condition",
                 "dataflow.scan_cycle_stale_read",
                 "dataflow.scan_cycle_implicit_new",
-                "dataflow.non_state_multi_site",
             ),
         ),
     )

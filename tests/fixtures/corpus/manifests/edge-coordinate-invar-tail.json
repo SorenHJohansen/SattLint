@@ -11,10 +11,9 @@
                 "missing_dependency_count": 0
             },
             "summary.json": {
-                "finding_count": 2,
+                "finding_count": 1,
                 "rule_counts": {
-                    "semantic.read-only-non-const": 1,
-                    "magic_number": 1
+                    "semantic.read-only-non-const": 1
                 }
             }
         },

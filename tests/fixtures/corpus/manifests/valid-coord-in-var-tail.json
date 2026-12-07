@@ -10,10 +10,10 @@
             },
             "summary.json": {
                 "missing_dependencies": [],
-                "finding_count": 10,
+                "finding_count": 8,
                 "rule_counts": {
                     "semantic.global-scope-minimization": 2,
-                    "magic_number": 4,
+                    "magic_number": 2,
                     "module.unused_type": 1,
                     "semantic.read-only-non-const": 2,
                     "write_without_effect": 1

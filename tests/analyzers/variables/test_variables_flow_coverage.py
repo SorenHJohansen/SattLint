@@ -1196,6 +1196,7 @@ def test_issue_collection_mixin_delegates_helpers() -> None:
         for entry in VariablesIssueCollectionMixin.iter_variables_for_datatype_field_analysis(helper)
     ] == ["Shared"]
     VariablesIssueCollectionMixin._add_magic_number_issue(helper, ["Root"], 7, None)
+    VariablesIssueCollectionMixin._add_magic_number_issue(helper, ["Root"], 42, None)
     assert [issue.kind for issue in issues] == [IssueKind.MAGIC_NUMBER]
     assert VariablesIssueCollectionMixin._add_field_usage_asymmetry_issues(helper) is None
     assert VariablesIssueCollectionMixin._add_unused_datatype_field_issues(helper) is None

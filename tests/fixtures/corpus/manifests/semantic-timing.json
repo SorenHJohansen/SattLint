@@ -18,10 +18,9 @@
                     "semantic.never-read-write": 1,
                     "semantic.read-only-non-const": 1,
                     "semantic.scan-cycle-stale-read": 1,
-                    "semantic.scan-cycle-implicit-new": 1,
-                    "magic_number": 1
+                    "semantic.scan-cycle-implicit-new": 1
                 },
-                "finding_count": 5
+                "finding_count": 4
             }
         },
         "forbidden_finding_ids": [
