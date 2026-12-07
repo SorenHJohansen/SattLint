@@ -859,19 +859,22 @@ def test_textual_run_log_rename_and_collapse_toggle() -> None:
 
             output_pane = app_instance.query_one("#output-pane")
             browser = app_instance.query_one("#analyze-browser")
+            detail = app_instance.query_one("#analyze-detail-scroll")
             assert output_pane.has_class("is-hidden") is False
-            expanded_width = browser.region.width
+            shown_detail_height = detail.region.height
+            browser_width = browser.region.width
 
             app_instance.on_button_pressed(Button.Pressed(Button("", id="analyze-toggle-output")))
             await pilot.pause()
             assert output_pane.has_class("is-hidden") is True
-            assert browser.region.width > expanded_width
+            assert detail.region.height > shown_detail_height
+            assert browser.region.width == browser_width
             assert str(app_instance.query_one("#analyze-toggle-output").label) == "Show log"
 
             app_instance.on_button_pressed(Button.Pressed(Button("", id="analyze-toggle-output")))
             await pilot.pause()
             assert output_pane.has_class("is-hidden") is False
-            assert browser.region.width == expanded_width
+            assert detail.region.height == shown_detail_height
             assert str(app_instance.query_one("#analyze-toggle-output").label) == "Hide log"
 
     asyncio.run(_run())

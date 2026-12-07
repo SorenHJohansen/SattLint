@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from textual.containers import VerticalScroll
 from textual.widgets import Button, SelectionList
 from textual.widgets.option_list import OptionDoesNotExist
 
@@ -1317,8 +1318,31 @@ def test_textual_focused_analyzer_help_writes_multiline_fields_to_the_detail_are
 
     assert app_instance._session_output_lines == []
     assert [str(content) for content in detail.updates] == [
-        "Analyzer: Timing\nCategory: Group\nSub\n\nDescription: First line\nSecond line"
+        "Analyzer: Timing\nKey: timing\nCategory: Group\nSub\n\nDescription: First line\nSecond line"
     ]
+
+
+def test_textual_analyzer_detail_scrolls_when_content_overflows() -> None:
+    description = "\n".join(f"Line {index}" for index in range(40))
+
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            get_enabled_analyzers_fn=lambda: [
+                _analyzer_spec("timing", name="Timing", description=description),
+            ]
+        )
+
+        async with app_instance.run_test(size=MINIMUM_TERMINAL_SIZE) as pilot:
+            await pilot.pause()
+
+            app_instance._analyze_focused_entry_id = "timing"
+            app_instance._refresh_analyzer_detail()
+            await pilot.pause()
+
+            scroll = app_instance.query_one("#analyze-detail-scroll", VerticalScroll)
+            assert scroll.max_scroll_y > 0
+
+    asyncio.run(_run())
 
 
 def test_textual_focused_analyzer_help_omits_empty_category_and_description(
@@ -1337,7 +1361,7 @@ def test_textual_focused_analyzer_help_omits_empty_category_and_description(
     app_instance._refresh_analyzer_detail()
 
     assert app_instance._session_output_lines == []
-    assert [str(content) for content in detail.updates] == ["Analyzer: Timing"]
+    assert [str(content) for content in detail.updates] == ["Analyzer: Timing\nKey: timing"]
 
 
 def test_textual_focused_analyzer_help_reports_when_no_analyzer_is_available() -> None:

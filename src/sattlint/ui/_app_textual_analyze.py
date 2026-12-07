@@ -480,6 +480,8 @@ def _analyzer_detail_renderable(self: _AnalyzeHost, item: _AnalyzerItem | None) 
     if item is None:
         return Text(description)
     text = _label_value_renderable("Analyzer", item.label)
+    text.append("\n")
+    text.append_text(_label_value_renderable("Key", item.entry_id))
     if item.category:
         text.append("\n")
         text.append_text(_label_value_renderable("Category", item.category))

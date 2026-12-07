@@ -10,11 +10,11 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Added
 
-- The Analyze view shows the focused analyzer's name, category, and description
-  in a read-only detail area.
+- The Analyze view shows the focused analyzer's name, key, category, description,
+  and what it finds in a read-only detail area above the Run log.
 - The Analyze view's output panel is a collapsible **Run log**. **Hide log** and
-  **Show log** toggle it, and the analyzer browser takes the full width while it
-  is hidden.
+  **Show log** toggle it, and the analyzer detail area takes the full right side
+  while it is hidden.
 - The Results view shows an in-view empty state for no open configuration, no
   stored runs, no selected run, and a run with no findings. Opening a large run
   shows a loading line until its tree is ready.
@@ -65,6 +65,8 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   stays proportional to the analyzer count while Results keeps every finding.
 - Opening Results or deleting a run no longer parses every project's run records
   to build the run list.
+- A successful AST cache refresh no longer pushes the project warning out of the
+  Run log; only a failed refresh writes its report.
 
 ### Removed
 
