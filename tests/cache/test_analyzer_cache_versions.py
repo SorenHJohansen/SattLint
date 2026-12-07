@@ -89,7 +89,7 @@ PINS: dict[str, tuple[str, str]] = {
         "6a1d47319d894cb6f5afd3b505e3306b14259df6265b1fb52285521118582871",
     ),
     "picture-display-paths": (
-        "2026-12-02-object-narrowing",
+        "2026-12-07-private-runtime-tree",
         "98bee06441c883cb0583f033adef9e28e3374152fa07b8a72b5203dd0f650b49",
     ),
     "same-cycle": (

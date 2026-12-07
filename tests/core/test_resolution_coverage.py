@@ -486,6 +486,49 @@ def test_lookup_fails_when_every_definition_is_private_to_another_unit() -> None
     assert "ProjectLib:Stop_Drain (AlphaUnitH.x)" in message
 
 
+def test_runtime_lookup_can_select_a_private_definition_from_another_unit() -> None:
+    private = ModuleTypeDef(name="Stop_Drain", origin_lib="ProjectLib", origin_file="AlphaUnitF.x", is_private=True)
+    bp = BasePicture(
+        header=_header("Root"),
+        origin_lib="ProjectLib",
+        origin_file="AlphaUnitE.s",
+        moduletype_defs=[private],
+    )
+
+    resolved = select_moduletype_def_strict(
+        bp,
+        "Stop_Drain",
+        [private],
+        current_library="ProjectLib",
+        current_file="AlphaUnitE.s",
+        respect_privacy=False,
+    )
+
+    assert resolved is private
+
+
+def test_runtime_lookup_still_prefers_a_public_definition() -> None:
+    private = ModuleTypeDef(name="Stop_Drain", origin_lib="ProjectLib", origin_file="AlphaUnitF.x", is_private=True)
+    public = ModuleTypeDef(name="Stop_Drain", origin_lib="ProjectLib", origin_file="AlphaUnitG.x")
+    bp = BasePicture(
+        header=_header("Root"),
+        origin_lib="ProjectLib",
+        origin_file="AlphaUnitE.s",
+        moduletype_defs=[private, public],
+    )
+
+    resolved = select_moduletype_def_strict(
+        bp,
+        "Stop_Drain",
+        [private, public],
+        current_library="ProjectLib",
+        current_file="AlphaUnitE.s",
+        respect_privacy=False,
+    )
+
+    assert resolved is public
+
+
 def test_two_dependencies_each_declaring_the_type_are_ambiguous() -> None:
     dependency_b = ModuleTypeDef(name="CIP", origin_lib="Lib2", origin_file="Second.s")
     dependency_c = ModuleTypeDef(name="CIP", origin_lib="Lib3", origin_file="Third.s")
