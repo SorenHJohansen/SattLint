@@ -35,7 +35,12 @@ from ..utils.casefolding import unit_key
 from . import checks_execution, checks_records
 from . import output as output_module
 from . import project as project_application
-from .checks_execution import TargetExecution, partition_analyzers, run_per_run_analyzer
+from .checks_execution import (
+    TargetExecution,
+    emit_analyzer_detail,
+    partition_analyzers,
+    run_per_run_analyzer,
+)
 from .checks_records import build_run_record
 from .checks_results import (
     AnalyzerFailure,
@@ -43,6 +48,7 @@ from .checks_results import (
     ChecksRunResult,
     ChecksTargetResult,
     LoadFailureLog,
+    ReportDetail,
     TargetCompleteness,
     TargetLoadFailure,
     build_run_result,
@@ -53,6 +59,7 @@ __all__ = [
     "ChecksAnalyzerResult",
     "ChecksRunResult",
     "ChecksTargetResult",
+    "ReportDetail",
     "TargetCompleteness",
     "TargetLoadFailure",
     "_iter_loaded_projects",
@@ -153,6 +160,7 @@ def _iter_per_run_analyzer_results(
     *,
     profiler: profiling_module.ProfileRecorder | None = None,
     progress: ProgressCallback | None = None,
+    report_detail: ReportDetail = "full",
 ) -> Iterator[ChecksTargetResult]:
     """Yield each per-run result as soon as it finishes.
 
@@ -172,7 +180,7 @@ def _iter_per_run_analyzer_results(
                     project_wide=True,
                 )
             )
-        per_run_result = run_per_run_analyzer(per_run_spec, cfg)
+        per_run_result = run_per_run_analyzer(per_run_spec, cfg, report_detail=report_detail)
         if profiler is not None:
             profiler.emit(
                 operation="checks",
@@ -182,8 +190,7 @@ def _iter_per_run_analyzer_results(
                 payload={"analyzer_timings_ms": {per_run_result.key: per_run_result.duration_ms or 0.0}},
             )
         emit_line(f"\n=== {per_run_result.name} ({per_run_result.key}) ===")
-        if per_run_result.summary:
-            emit_line(per_run_result.summary)
+        emit_analyzer_detail(per_run_result, report_detail, emit_line)
         yield ChecksTargetResult(
             target_name=str(getattr(per_run_spec, "name", per_run_spec.key)),
             is_library=False,
@@ -332,6 +339,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
     self_check_fn: Callable[[Mapping[str, object]], bool] | None = None,
     emit_output: Callable[[str], None] | None = None,
     progress: ProgressCallback | None = None,
+    report_detail: ReportDetail = "full",
 ) -> ChecksRunResult:
     resolved_iter_loaded_projects = (
         _iter_loaded_projects if iter_loaded_projects_fn is None else iter_loaded_projects_fn
@@ -460,6 +468,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
         emit_line=emit_line,
         build_module_tree=persist_run,
         progress=progress,
+        report_detail=report_detail,
     )
     try:
         with project_loading_module.parser_discovery_session(cfg, targets=target_names):
@@ -526,6 +535,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
             emit_line,
             profiler=profiler,
             progress=progress,
+            report_detail=report_detail,
         ):
             target_results.append(per_run_result)
     except KeyboardInterrupt:
@@ -572,6 +582,7 @@ def run_checks_result(
     target_is_library_fn: Callable[[ConfigDict, BasePicture, ProjectGraph], bool] | None = None,
     self_check_fn: Callable[[Mapping[str, object]], bool] | None = None,
     emit_output: Callable[[str], None] | None = None,
+    report_detail: ReportDetail = "full",
 ) -> ChecksRunResult:
     emit = output_module.emit_output if emit_output is None else emit_output
     return collect_run_checks_result(
@@ -586,6 +597,7 @@ def run_checks_result(
         target_is_library_fn=target_is_library_fn,
         self_check_fn=self_check_fn,
         emit_output=emit,
+        report_detail=report_detail,
     )
 
 
@@ -602,6 +614,7 @@ def run_checks(
     pause_fn: Callable[[], None] | None = None,
     self_check_fn: Callable[[Mapping[str, object]], bool] | None = None,
     emit_output: Callable[[str], None] | None = None,
+    report_detail: ReportDetail = "full",
 ) -> None:
     result = run_checks_result(
         cfg,
@@ -615,6 +628,7 @@ def run_checks(
         target_is_library_fn=target_is_library_fn,
         self_check_fn=self_check_fn,
         emit_output=emit_output,
+        report_detail=report_detail,
     )
     if result.cancelled:
         output_module.handle_analysis_cancellation(pause_fn=pause_fn)

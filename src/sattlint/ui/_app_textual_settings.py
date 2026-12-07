@@ -257,6 +257,7 @@ class _SettingsHost(Protocol):
     def _set_active_action(self, action_id: str | None) -> None: ...
     def _refresh_shell_state(self) -> None: ...
     def _write_output(self, text: str) -> None: ...
+    def set_status(self, message: str, level: str = "info") -> None: ...
     def _mark_settings_changed(self, message: str) -> None: ...
     def _refresh_string_capacity_labels(self) -> None: ...
     def _prompt_string_capacity(self, key: str, *, label: str) -> None: ...
@@ -875,7 +876,7 @@ def _refresh_settings_labels(self: _SettingsHost) -> None:
     )
     _safe_update(
         "settings-label-output-retention",
-        _setup_value_text(f"{retention} lines", "Live output cap"),
+        _setup_value_text(f"{retention} lines", "Run log cap"),
     )
 
 
@@ -915,7 +916,7 @@ def _mark_settings_changed(self: _SettingsHost, message: str) -> None:
     self._refresh_view()
     self._set_active_action(None)
     self._refresh_shell_state()
-    self._write_output(message)
+    self.set_status(message, "success")
 
 
 def _apply_output_retention(self: _SettingsHost) -> None:
@@ -948,7 +949,7 @@ def _toggle_update_checks(self: _SettingsHost) -> None:
 
 
 def _check_for_updates_now(self: _SettingsHost) -> None:
-    self._write_output("Checking PyPI for a newer SattLint release.")
+    self.set_status("Checking PyPI for a newer SattLint release.", "info")
     self._start_update_check()
 
 

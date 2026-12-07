@@ -11,9 +11,10 @@ from collections.abc import Callable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, Self, cast
+from typing import TYPE_CHECKING, Protocol, cast
 from weakref import WeakKeyDictionary
 
+from rich.text import Text
 from textual.containers import Vertical
 from textual.css.query import NoMatches, WrongType
 from textual.widgets import SelectionList
@@ -21,6 +22,7 @@ from textual.widgets.option_list import OptionDoesNotExist
 
 from ..application.analyze import no_analyzer_selection_message
 from ..application.cancellation import AnalysisCancellation
+from ..config.review_paths import review_output_dir_location
 from ..config.types import ConfigDict
 from ..core.progress import AnalysisProgressEvent
 from ._app_textual_actions import _label_value_renderable
@@ -36,6 +38,8 @@ from ._app_textual_widgets import _FileBrowserScreen
 
 if TYPE_CHECKING:
     from textual.widget import Widget
+
+    from ..application.change_review import ChangeReviewOutcome
 
 _AnalyzerSelectionList = SelectionList[str]
 _SELECTION_LIST_TYPE: type[SelectionList[str]] = SelectionList
@@ -58,13 +62,6 @@ class _AnalyzerSpecLike(Protocol):
     def description(self) -> str: ...
     @property
     def category(self) -> str: ...
-
-
-class _SessionOutputWidget(Protocol):
-    """The session log surface the focused-analyzer help text is written to."""
-
-    def write(self, content: object, *, scroll_end: bool | None = None) -> Self: ...
-    def append_plain_text(self, text: str) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -108,29 +105,29 @@ class _AnalyzeHost(_QueryHost, Protocol):
     _cfg: ConfigDict
     _project_path: Path | None
     _project: object | None
+    _migration_required: bool
+    _dirty: bool
+    _analyzer_save_failed: bool
     _last_review_output_dir: Path | None
+    _last_review_outcome: ChangeReviewOutcome | None
     _analysis_handlers: dict[str, Callable[..., object]]
     _analyze_focused_entry_id: str | None
     _analyze_selected_entry_ids: set[str]
-    _analyze_help_shown: bool
     _analyze_help_entry_id: str | None
     _suppress_analyze_events: bool
-    _session_output_lines: list[str]
 
     @property
     def _get_enabled_analyzers_fn(self) -> Callable[[], Sequence[_AnalyzerSpecLike]] | None: ...
 
-    def query_one(self, selector: str) -> _SessionOutputWidget: ...
-
     def _write_output(self, text: str) -> None: ...
     def _emit_output_from_thread(self, text: str) -> None: ...
+    def set_status(self, message: str, level: str = "info") -> None: ...
     def _call_on_ui[ReturnT](self, callback: Callable[..., ReturnT], *args: object, **kwargs: object) -> None: ...
     def push_screen[ScreenResultT](
         self,
         screen: object,
         callback: Callable[[ScreenResultT | None], None] | None = None,
     ) -> object: ...
-    def _clear_session_output(self) -> None: ...
     def _refresh_view(self) -> None: ...
     def _refresh_shell_state(self) -> None: ...
     def _activate_view(self, view_name: str) -> None: ...
@@ -154,7 +151,7 @@ class _AnalyzeHost(_QueryHost, Protocol):
     # because the other helpers call them through ``self``.
     def _sync_analyze_selection_from_selection_list(self, selection_list: _AnalyzerSelectionList) -> bool: ...
     def _selection_list_highlighted_entry_id(self, selection_list: _AnalyzerSelectionList) -> str | None: ...
-    def _write_focused_entry_to_output(self) -> None: ...
+    def _refresh_analyzer_detail(self) -> None: ...
     def _available_analyzer_items(self) -> tuple[_AnalyzerItem, ...]: ...
     def _analyzer_items(self) -> tuple[_AnalyzerItem, ...]: ...
     def _analyzer_section_groups(self) -> tuple[tuple[_AnalyzerSectionSpec, tuple[_AnalyzerItem, ...]], ...]: ...
@@ -172,6 +169,7 @@ class _AnalyzeHost(_QueryHost, Protocol):
     def _refresh_analyze_target_warning(self) -> None: ...
     def _refresh_analyze_list(self) -> None: ...
     def _analyzer_entry_description(self, item: _AnalyzerItem | None) -> str: ...
+    def _analyzer_detail_renderable(self, item: _AnalyzerItem | None) -> Text: ...
     def _execute_analyzers(
         self,
         selected_keys: tuple[str, ...],
@@ -180,9 +178,11 @@ class _AnalyzeHost(_QueryHost, Protocol):
         project_path: str | None = None,
         cancellation: AnalysisCancellation | None = None,
     ) -> None: ...
-    def _save_analyzer_selection(self) -> None: ...
-    def _persist_project(self) -> bool: ...
+    def _persist_analyzer_selection(self) -> None: ...
+    def _persist_project(self, *, report_errors: bool = True) -> bool: ...
     def _finish_analysis_run(self, result: object) -> None: ...
+    def _apply_change_review_outcome(self, outcome: ChangeReviewOutcome) -> None: ...
+    def _refresh_change_review_label(self) -> None: ...
     def _execute_generate_change_review(
         self,
         cfg: ConfigDict | None = None,
@@ -201,7 +201,8 @@ def on_selection_list_selection_toggled(self: _AnalyzeHost, event: SelectionList
     highlighted_entry_id = self._selection_list_highlighted_entry_id(selection_list)
     if highlighted_entry_id is not None:
         self._analyze_focused_entry_id = highlighted_entry_id
-    self._write_focused_entry_to_output()
+    self._refresh_analyzer_detail()
+    self._persist_analyzer_selection()
     self._refresh_shell_state()
 
 
@@ -215,7 +216,7 @@ def on_selection_list_selection_highlighted(self: _AnalyzeHost, event: Selection
     if highlighted_entry_id is None or highlighted_entry_id == self._analyze_focused_entry_id:
         return
     self._analyze_focused_entry_id = highlighted_entry_id
-    self._write_focused_entry_to_output()
+    self._refresh_analyzer_detail()
     self._refresh_shell_state()
 
 
@@ -283,10 +284,7 @@ def _analyzers_section_spec() -> _AnalyzerSectionSpec:
     return _AnalyzerSectionSpec(
         section_id="analyzers",
         label="Analyzers",
-        description=(
-            "Select one or more analyzers to run. Opening a configuration preselects the "
-            "analyzers from its configuration file, and a run needs at least one selection."
-        ),
+        description="Select analyzers to run. Changes save automatically.",
     )
 
 
@@ -476,63 +474,34 @@ def _analyzer_entry_description(self: _AnalyzeHost, item: _AnalyzerItem | None) 
     return item.description or "No description available."
 
 
-def _write_focused_entry_to_output(self: _AnalyzeHost) -> None:
+def _analyzer_detail_renderable(self: _AnalyzeHost, item: _AnalyzerItem | None) -> Text:
+    """The read-only text the Analyze detail area shows for one analyzer."""
+    description = self._analyzer_entry_description(item)
+    if item is None:
+        return Text(description)
+    text = _label_value_renderable("Analyzer", item.label)
+    if item.category:
+        text.append("\n")
+        text.append_text(_label_value_renderable("Category", item.category))
+    if description:
+        text.append("\n\n")
+        text.append_text(_label_value_renderable("Description", description))
+    return text
+
+
+def _refresh_analyzer_detail(self: _AnalyzeHost) -> None:
+    """Show the focused analyzer in the read-only detail area."""
     self._normalize_analyze_state()
+    try:
+        detail = _query_required(self, "#analyze-detail", _CompatStatic)
+    except (NoMatches, WrongType):
+        return
     focused_entry = self._analyzer_entry(self._analyze_focused_entry_id)
-    self._analyze_help_shown = True
     focused_entry_id = None if focused_entry is None else focused_entry.entry_id
     if focused_entry_id is not None and focused_entry_id == self._analyze_help_entry_id:
         return
-    if focused_entry is None:
-        self._write_output("Select an analyzer on the left to see what it reports.")
-        return
     self._analyze_help_entry_id = focused_entry_id
-    description = self._analyzer_entry_description(focused_entry)
-    segments: list[tuple[str, str]] = [
-        ("Analyzer", focused_entry.label),
-    ]
-    if focused_entry.category:
-        segments.append(("Category", focused_entry.category))
-    if description:
-        segments.append(("", ""))
-        segments.append(("Description", description))
-    plain_lines: list[str] = []
-    for label, value in segments:
-        if not label:
-            plain_lines.append("")
-        elif "\n" not in value:
-            plain_lines.append(f"{label}: {value}")
-        else:
-            lines = value.split("\n")
-            plain_lines.append(f"{label}: {lines[0]}")
-            plain_lines.extend(f"  {line}" for line in lines[1:])
-    self._session_output_lines.extend(plain_lines)
-    output_widget = self.query_one("#output")
-    for label, value in segments:
-        if not label:
-            if hasattr(output_widget, "append_plain_text"):
-                output_widget.append_plain_text("\n")
-            output_widget.write("", scroll_end=False)
-            continue
-        if "\n" not in value:
-            if hasattr(output_widget, "append_plain_text"):
-                output_widget.append_plain_text(f"{label}: {value}\n")
-            output_widget.write(
-                _label_value_renderable(label, value),
-                scroll_end=False,
-            )
-        else:
-            lines = value.split("\n")
-            if hasattr(output_widget, "append_plain_text"):
-                output_widget.append_plain_text(f"{label}: {lines[0]}\n")
-            output_widget.write(
-                _label_value_renderable(label, lines[0]),
-                scroll_end=False,
-            )
-            for line in lines[1:]:
-                if hasattr(output_widget, "append_plain_text"):
-                    output_widget.append_plain_text(f"  {line}\n")
-                output_widget.write(f"  {line}", scroll_end=False)
+    detail.update(self._analyzer_detail_renderable(focused_entry))
 
 
 def _run_selected_analyzers(self: _AnalyzeHost) -> None:
@@ -542,6 +511,7 @@ def _run_selected_analyzers(self: _AnalyzeHost) -> None:
     if not selected_keys:
         available = tuple(item.entry_id for item in self._available_analyzer_items())
         self._write_output(no_analyzer_selection_message(available))
+        self.set_status("Select at least one analyzer to run.", "warning")
         return
     # Snapshot the inputs so a project swap during the run cannot attribute
     # the result to a different project than the one that was analyzed.
@@ -576,7 +546,6 @@ def _execute_analyzers(
         cfg = self._cfg
     if project_path is None:
         project_path = "" if self._project_path is None else str(self._project_path)
-    self._emit_output_from_thread(f"Running {len(selected_keys)} selected analyzer(s).")
     handlers = self._analysis_handlers
     runner: Callable[..., object] | None = handlers.get("run_checks_result")
     if runner is None or not callable(runner):
@@ -602,6 +571,10 @@ def _execute_analyzers(
         # Progress arrives on the worker thread; marshal it to the UI thread
         # before it touches the status bar state.
         handler_kwargs["progress"] = self._receive_analysis_progress
+    if "report_detail" in handler_parameters:
+        # The in-process fallback should keep the same concise run log as the
+        # subprocess path.
+        handler_kwargs["report_detail"] = "summary"
     if cancellation is not None and "cancellation" in handler_parameters:
         handler_kwargs["cancellation"] = cancellation
     result = analyze_runner(cfg, list(selected_keys), **handler_kwargs)
@@ -632,75 +605,94 @@ def _finish_analysis_run(self: _AnalyzeHost, result: object) -> None:
     run_id = _stringify_value(getattr(result, "run_id", "")).strip()
     if not run_id:
         self._write_output("This run was not saved to run history, so the Results view still shows earlier runs.")
+        self.set_status(
+            "This run was not saved to run history. The Results view still shows earlier runs.",
+            "warning",
+        )
         return
+    self._write_output("View findings in Results.")
+    self.set_status("Analysis finished. View findings in Results.", "success")
     self._activate_view("results")
 
 
 def _clear_selected_analyzers(self: _AnalyzeHost) -> None:
-    self._clear_session_output()
     if not self._analyze_selected_entry_ids:
         return
     self._analyze_selected_entry_ids.clear()
     self._refresh_view()
+    self._persist_analyzer_selection()
     self._refresh_shell_state()
-    self._write_output("Cleared the analyzer selection and session output.")
+    self.set_status("Cleared the analyzer selection.", "info")
 
 
-def _save_analyzer_selection(self: _AnalyzeHost) -> None:
+def _persist_analyzer_selection(self: _AnalyzeHost) -> None:
+    """Write the current analyzer selection to the open configuration.
+
+    A routine auto-save stays quiet: it never opens a modal, and on success it
+    preserves the previous unsaved flag so an analyzer change cannot clear an
+    unrelated failed setup save.
+    """
     project = self._project
     if project is None:
-        self._write_output("No configuration is open, so the selection cannot be saved.")
         return
-    selected_keys = self._selected_analyzer_keys()
-    if not selected_keys:
-        self._write_output("Select at least one analyzer before saving the selection.")
+    if self._migration_required:
+        self._dirty = True
+        self.set_status(
+            "Configuration uses an older file version. Migrate it before saving the analyzer selection.",
+            "warning",
+        )
         return
-    try:
-        data = getattr(project, "data", None)
-        if not isinstance(data, dict):
-            self._write_output("The open configuration cannot be updated.")
-            return
-        data = cast(dict[str, object], data)
-        previous = data.get("analyzers")
-        data["analyzers"] = list(selected_keys)
-    except (AttributeError, TypeError):
-        self._write_output("The open configuration cannot be updated.")
+    data = getattr(project, "data", None)
+    if not isinstance(data, dict):
         return
-    if not self._persist_project():
-        data["analyzers"] = previous
+    ordered_keys = self._selected_analyzer_keys()
+    typed_data = cast(dict[str, object], data)
+    typed_data["analyzers"] = list(ordered_keys)
+    previous_dirty = self._dirty
+    was_failed = self._analyzer_save_failed
+    if self._persist_project(report_errors=False):
+        self._analyzer_save_failed = False
+        # A retry that succeeds clears only the analyzer-save contribution to
+        # the dirty flag; an unrelated failed setup save stays marked.
+        self._dirty = previous_dirty and not was_failed
+        self.set_status("Analyzer selection saved.", "success")
         return
-    count = len(selected_keys)
-    label = "analyzer" if count == 1 else "analyzers"
-    self._write_output(f"Saved {count} selected {label} to the configuration.")
-    self._refresh_shell_state()
+    self._analyzer_save_failed = True
+    self._dirty = True
+    self.set_status(
+        "Could not save the analyzer selection. The change stays in memory; "
+        "correct the configuration and change the selection again to retry.",
+        "warning",
+    )
 
 
 def _select_all_analyzers(self: _AnalyzeHost) -> None:
     entry_ids = self._analyzer_entry_ids()
     if not entry_ids:
-        self._write_output("No analyzers are available to select.")
+        self.set_status("No analyzers are available to select.", "warning")
         return
     self._analyze_selected_entry_ids.update(entry_ids)
     self._refresh_view()
+    self._persist_analyzer_selection()
     self._refresh_shell_state()
     count = len(entry_ids)
     label = "analyzer" if count == 1 else "analyzers"
-    self._write_output(f"Selected all {count} {label}.")
+    self.set_status(f"Selected all {count} {label}.", "info")
 
 
 def _run_generate_change_review(self: _AnalyzeHost) -> None:
     if not self._targets_action_allowed("analysis"):
         return
     if not self._setup_has_targets():
-        self._write_output("No configured analysis targets are available for Change Review.")
+        self.set_status("No configured analysis targets are available for Change Review.", "warning")
         return
     start_dir = self._last_review_output_dir
     if start_dir is None:
-        start_dir = self._project_path.parent if self._project_path is not None else Path.cwd()
+        start_dir = review_output_dir_location(self._cfg)
 
     def _on_output_dir(result: Path | str | None) -> None:
         if not isinstance(result, Path):
-            self._write_output("Change Review canceled. No artifacts were written.")
+            self.set_status("Change Review canceled. No artifacts were written.", "info")
             return
         self._last_review_output_dir = result
         cfg = deepcopy(self._cfg)
@@ -734,16 +726,73 @@ def _execute_generate_change_review(
     if targets is None:
         targets = list(self._configured_target_names())
     self._emit_output_from_thread("Generating Change Review for the open configuration...")
-    handler = self._analysis_handlers.get("generate_change_review")
+    # Prefer the structured handler so the view can show the folder and every
+    # generated artifact. The string wrapper stays as a compatibility fallback.
+    handler = self._analysis_handlers.get("run_change_review")
+    structured = callable(handler)
+    if not structured:
+        handler = self._analysis_handlers.get("generate_change_review")
     if not callable(handler):
-        self._emit_output_from_thread("The Change Review generator is unavailable in the current Textual session.")
+        message = "The Change Review generator is unavailable in the current Textual session."
+        self._emit_output_from_thread(message)
+        self._call_on_ui(self.set_status, message, "error")
         return
     try:
-        summary = handler(cfg, targets, output_dir=output_dir)
+        result = handler(cfg, targets, output_dir=output_dir)
     except Exception as exc:  # noqa: BLE001
-        self._emit_output_from_thread(f"Change Review failed: {exc}")
+        message = f"Change Review failed: {exc}"
+        self._emit_output_from_thread(message)
+        self._call_on_ui(self.set_status, message, "error")
         return
-    self._emit_output_from_thread(str(summary))
+    if structured:
+        from ..application.change_review import (  # noqa: PLC0415 - keep the review engine off the UI import path
+            ChangeReviewOutcome,
+            format_change_review_summary,
+        )
+
+        if isinstance(result, ChangeReviewOutcome):
+            self._emit_output_from_thread(format_change_review_summary(result))
+            self._call_on_ui(self._apply_change_review_outcome, result)
+            return
+    self._emit_output_from_thread(str(result))
+
+
+def _apply_change_review_outcome(self: _AnalyzeHost, outcome: ChangeReviewOutcome) -> None:
+    """Store the structured review result and refresh the view on the UI thread."""
+    self._last_review_outcome = outcome
+    self._last_review_output_dir = outcome.output_dir
+    self._refresh_view()
+    self._refresh_shell_state()
+    if outcome.failures:
+        level = "error" if not outcome.generated else "warning"
+        label = "target" if outcome.failed_targets == 1 else "targets"
+        self.set_status(f"Change Review finished with {outcome.failed_targets} failed {label}.", level)
+        return
+    label = "target" if outcome.generated_targets == 1 else "targets"
+    self.set_status(f"Change Review generated {outcome.generated_targets} {label}.", "success")
+
+
+def _refresh_change_review_label(self: _AnalyzeHost) -> None:
+    """Render the last review outcome, or the default folder before any run."""
+    try:
+        label_widget = _query_required(self, "#output-last-review", _CompatStatic)
+    except (NoMatches, WrongType):
+        return
+    outcome = self._last_review_outcome
+    if outcome is None:
+        default_dir = review_output_dir_location(self._cfg)
+        label_widget.update(f"No Change Review generated in this session. Default output folder: {default_dir}")
+        return
+    lines = [f"Last output folder: {outcome.output_dir}"]
+    for generated in outcome.generated:
+        try:
+            html_path = generated.html_path.expanduser().resolve()
+        except OSError:
+            html_path = generated.html_path
+        lines.append(f"  {generated.target}: {html_path}")
+    for failure in outcome.failures:
+        lines.append(f"  {failure.target}: {failure.message}")
+    label_widget.update("\n".join(lines))
 
 
 class _TextualAnalyzeMixin:
@@ -770,15 +819,18 @@ class _TextualAnalyzeMixin:
     _refresh_analyze_target_warning = _refresh_analyze_target_warning
     _refresh_analyze_list = _refresh_analyze_list
     _analyzer_entry_description = _analyzer_entry_description
-    _write_focused_entry_to_output = _write_focused_entry_to_output
+    _analyzer_detail_renderable = _analyzer_detail_renderable
+    _refresh_analyzer_detail = _refresh_analyzer_detail
     _run_selected_analyzers = _run_selected_analyzers
     _execute_analyzers = _execute_analyzers
     _finish_analysis_run = _finish_analysis_run
     _clear_selected_analyzers = _clear_selected_analyzers
-    _save_analyzer_selection = _save_analyzer_selection
+    _persist_analyzer_selection = _persist_analyzer_selection
     _select_all_analyzers = _select_all_analyzers
     _run_generate_change_review = _run_generate_change_review
     _execute_generate_change_review = _execute_generate_change_review
+    _apply_change_review_outcome = _apply_change_review_outcome
+    _refresh_change_review_label = _refresh_change_review_label
 
 
 __all__ = ["_TextualAnalyzeMixin"]

@@ -44,6 +44,7 @@ class _SetupActionHost(Protocol):
     def _set_active_action(self, action_id: str | None) -> None: ...
     def _refresh_shell_state(self) -> None: ...
     def _write_output(self, text: str) -> None: ...
+    def set_status(self, message: str, level: str = "info") -> None: ...
     def _report_error(self, title: str, message: str) -> None: ...
     def _replace_setup_list_value(
         self,
@@ -94,7 +95,7 @@ def _prompt_setup_value(self: _SetupActionHost, field_key: str, *, label: str, i
         self._refresh_view()
         self._set_active_action(None)
         self._refresh_shell_state()
-        self._write_output(f"Updated {label} from the Setup view.")
+        self.set_status(f"Updated {label} from the Setup view.", "success")
 
     self.present_request(request, on_response_fn=_apply_response)
 
@@ -104,7 +105,7 @@ def _remove_other_lib_dir(self: _SetupActionHost) -> None:
         return
     entries = _stringify_list_values(self._cfg.get("other_lib_dirs"))
     if not entries:
-        self._write_output("No extra library folders are configured to remove.")
+        self.set_status("No extra library folders are configured to remove.", "warning")
         return
     options = tuple(
         _MenuOption(key=str(index), label=value, description="") for index, value in enumerate(entries, start=1)

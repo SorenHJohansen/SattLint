@@ -167,6 +167,8 @@
 
         #workspace-host.analyze-split #analyze-actions-primary Button.raised-button {
             width: auto;
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
         }
 
         #view-title {
@@ -228,6 +230,8 @@
             width: 1fr;
             margin: 0 0 1 0;
             content-align: left middle;
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
         }
 
         #analyze-list-actions {
@@ -238,8 +242,36 @@
 
         #analyze-list-actions Button.raised-button {
             width: auto;
+            min-width: 0;
             margin: 0 1 0 0;
             content-align: center middle;
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
+        }
+
+        #analyze-list-host {
+            height: 1fr;
+            min-height: 4;
+            overflow-y: auto;
+        }
+
+        #analyze-detail {
+            height: auto;
+            max-height: 6;
+            min-height: 3;
+            margin: 1 0 0 0;
+            padding: 0 1;
+            color: #001ba3;
+            background: #f5edd5;
+            border: tall #0077b3;
+            overflow-y: auto;
+            scrollbar-background: #b9d9df;
+            scrollbar-background-hover: #c2c2c2;
+            scrollbar-background-active: #ebebeb;
+            scrollbar-color: #58787e;
+            scrollbar-color-hover: #0077b3;
+            scrollbar-color-active: #0077b3;
+            scrollbar-corner-color: #b9d9df;
         }
 
         #setup-targets-section {
@@ -259,6 +291,11 @@
             height: auto;
             margin-left: 1;
             margin-bottom: 1;
+        }
+
+        #setup-settings-actions Button.raised-button {
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
         }
 
         .settings-help-text {
@@ -285,6 +322,11 @@
             height: auto;
             margin-left: 1;
             margin-bottom: 1;
+        }
+
+        #settings-actions-row Button.raised-button {
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
         }
 
         #settings-settings-col {
@@ -365,6 +407,8 @@
             max-width: 100%;
             height: 3;
             content-align: center middle;
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
         }
 
         #settings-browser .setup-row-label {
@@ -407,6 +451,11 @@
             color: #58787e;
         }
 
+        #output-last-review {
+            padding: 0 2 1 2;
+            color: #24505f;
+        }
+
         #results-runs-section {
             width: 22;
             min-width: 22;
@@ -417,6 +466,12 @@
             height: auto;
             margin-left: 1;
             margin-bottom: 1;
+        }
+
+        #results-runs-actions Button.raised-button,
+        #results-tabs Button.raised-button {
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
         }
 
         #results-runs-title {
@@ -483,11 +538,13 @@
         }
 
         .results-header-button {
-            width: 15;
-            min-width: 15;
-            max-width: 15;
+            width: 17;
+            min-width: 17;
+            max-width: 17;
             margin-right: 1;
             content-align: center middle;
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
         }
 
         #results-generate-change-review {
@@ -636,6 +693,8 @@
         #setup-targets-actions Button.raised-button {
             width: auto;
             margin-right: 1;
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
         }
 
         .setup-section-title {
@@ -673,6 +732,8 @@
             min-width: 15;
             max-width: 15;
             content-align: center middle;
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
         }
 
         #setup-edit-other-lib-dirs {
@@ -684,6 +745,8 @@
             min-width: 16;
             max-width: 16;
             content-align: center middle;
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
         }
 
         .browser-section-title {
@@ -709,8 +772,8 @@
         }
 
         #analyze-browser-left SelectionList {
-            height: auto;
-            max-height: 999;
+            height: 1fr;
+            max-height: 100%;
             min-height: 4;
             margin: 0 0 1 0;
             background: #f5edd5;
@@ -780,6 +843,27 @@
             padding: 0 2;
             color: #16323b;
             content-align: left middle;
+        }
+
+        #status-message {
+            width: 1fr;
+            padding: 0 2;
+            color: #24505f;
+            content-align: left middle;
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
+        }
+
+        #status-message.status-success {
+            color: #236d36;
+        }
+
+        #status-message.status-warning {
+            color: #8a5a00;
+        }
+
+        #status-message.status-error {
+            color: #a30000;
         }
 
         #status-summary {
@@ -909,6 +993,8 @@
         #analyze-actions-primary Button.raised-button {
             min-width: 0;
             padding: 0 0;
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
         }
 
         #analyze-clear-output {

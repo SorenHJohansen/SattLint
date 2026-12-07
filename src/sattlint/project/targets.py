@@ -190,6 +190,29 @@ def _same_suffix_warnings(stem: str, paths: Sequence[Path], root: Path) -> list[
     return warnings
 
 
+def _root_description(root: Path, kind: str) -> str:
+    """The root's kind, directory name, and path, for an explicit warning."""
+    return f"{kind} root {root.name!r} ({root})"
+
+
+def _duplicate_root_warning(
+    name: str,
+    winner_root: Path,
+    winner_kind: str,
+    winner_path: Path,
+    shadowed_root: Path,
+    shadowed_kind: str,
+) -> str:
+    """Name the root the loader uses and the root it ignores for one unit."""
+    return (
+        f"Target {name!r} is provided by both the {_root_description(winner_root, winner_kind)} "
+        f"and the {_root_description(shadowed_root, shadowed_kind)}. "
+        f"The loader uses {winner_root.name!r} ({winner_path}); roots are searched program_dir, "
+        "then other_lib_dirs, then ABB_lib_dir. Remove one file or correct program_dir, "
+        "ABB_lib_dir, or other_lib_dirs."
+    )
+
+
 def duplicate_target_warnings(names: Sequence[str]) -> list[str]:
     """Warn about each configured target that repeats an earlier name.
 
@@ -229,6 +252,7 @@ def scan_project_targets(cfg: ConfigDict) -> TargetScan:
     candidate_suffixes = frozenset(CANDIDATE_CODE_SUFFIXES)
     scan = TargetScan(mode=mode)
     seen: dict[str, ProjectTarget] = {}
+    seen_roots: dict[str, tuple[Path, str]] = {}
     configured_targets = _configured_targets(cfg)
     scan.warnings.extend(duplicate_target_warnings(configured_targets))
 
@@ -241,12 +265,20 @@ def scan_project_targets(cfg: ConfigDict) -> TargetScan:
             existing = seen.get(stem_key)
             if existing is not None:
                 if existing.path != path:  # pragma: no branch - ordered roots drop duplicate real paths
-                    scan.errors.append(
-                        f"Target {path.stem!r} is provided by both {existing.path} and {path}. "
-                        "Remove one file or correct program_dir, ABB_lib_dir, or other_lib_dirs."
+                    winner_root, winner_kind = seen_roots[stem_key]
+                    scan.warnings.append(
+                        _duplicate_root_warning(
+                            path.stem,
+                            winner_root,
+                            winner_kind,
+                            existing.path,
+                            root,
+                            kind,
+                        )
                     )
                 continue
             seen[stem_key] = ProjectTarget(name=path.stem, kind=kind, path=path)
+            seen_roots[stem_key] = (root, kind)
 
     if scan.ignored_files:
         scan.warnings.append(ignored_candidates_message(scan.ignored_files, mode))

@@ -372,6 +372,7 @@ def test_textual_setup_add_selected_target_marks_dirty(tmp_path: Path, monkeypat
     monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
     monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
     app_instance._active_view = "setup"
     original_targets = cfg["analyzed_programs_and_libraries"]
 
@@ -409,6 +410,7 @@ def test_textual_setup_remove_selected_target_marks_dirty(tmp_path: Path, monkey
     monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
     monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
     app_instance._active_view = "setup"
     original_targets = cfg["analyzed_programs_and_libraries"]
 
@@ -440,6 +442,7 @@ def test_textual_new_project_creates_configuration_from_the_entered_name(
     monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
     monkeypatch.setattr(app_instance, "_clear_session_output", lambda: None)
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
 
     def _capture_request(
         request: app_textual_shared_module.InteractionRequest, on_response_fn: object | None = None
@@ -1039,6 +1042,7 @@ def test_textual_setup_remove_target_keeps_unicode_folding_apart(monkeypatch: py
     monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
     monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
 
     app_instance._remove_selected_setup_target("STRASSE")
 
@@ -1056,6 +1060,7 @@ def test_textual_add_target_from_path_does_not_reannounce_an_unchanged_folder(
     messages: list[str] = []
     monkeypatch.setattr(app_instance, "_mark_setup_changed", lambda message, **kwargs: marked.append(message))
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(str(text)))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(str(message)))
 
     app_instance._add_target_from_path(library_dir)
 
@@ -1233,6 +1238,7 @@ def test_textual_open_version_one_project_migrates_with_backup(monkeypatch: pyte
     monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
     monkeypatch.setattr(app_instance, "_start_project_ast_refresh", lambda: None)
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(str(text)))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(str(message)))
 
     app_instance._load_project_object(project)
     callback = captured["callback"]

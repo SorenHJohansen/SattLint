@@ -115,15 +115,18 @@ Options: `--project`, `--format {json,text}`, `--output`, `--quiet`.
 - A configured target that repeats an earlier name, including a case-only
   repeat, produces a warning that names both entries and the spelling that is
   kept.
-- The same name in two roots is an error that names both files.
+- The same unit name in two roots produces a warning that names the winning
+  root and path and the other root that provides it. The loader uses the first
+  match, searching `program_dir`, then `other_lib_dirs`, then `ABB_lib_dir`.
 - A configured target that keeps a file suffix, or that is not found in any
   configured root, is an error that suggests the correction.
 - Source files the active mode does not read are reported as a warning with
   their extension counts and the mode that would read them. The JSON payload
   also carries the full `ignored_files` list, so an empty target list is not
   mistaken for an empty directory.
-- The command exits `1` when it reports an error and `0` otherwise. A missing
-  project is exit `2`.
+- The command exits `1` when it reports an error and `0` otherwise. Warnings,
+  including a duplicate unit provided by two roots, do not change the exit
+  code. A missing project is exit `2`.
 
 ```bash
 sattlint project targets --project app.slproj
@@ -139,11 +142,12 @@ Options: `--project`, `--format {json,text}`, `--output`, `--quiet`.
 
 The check combines the conditional filesystem validation with the target scan,
 so an unused optional directory does not fail it while a missing required root
-or an ambiguous target does. It reports the active mode and the ignored source
+does. It reports the active mode and the ignored source
 files the same way `project targets` does. A configured target that appears
-more than once, including a case-only repeat, is a warning rather than an
-error, because the loader analyzes the unit once; the text result then reads
-`ok (warnings)` and the exit code stays `0`. The JSON payload carries `ok`,
+more than once, including a case-only repeat, and a unit name that two roots
+both provide are warnings rather than errors, because the loader analyzes the
+unit once from the winning root; the text result then reads `ok (warnings)` and
+the exit code stays `0`. The JSON payload carries `ok`,
 `errors`, `warnings`, `target_count`, `mode`, and `ignored_files`. The command
 exits `0` when the project is valid, `1` when it reports an error, and `2` for a
 missing or unreadable project.
@@ -239,6 +243,8 @@ Runs the selected analyzers against the project targets.
 | `--no-save` | Do not store the run in run history. |
 | `--refresh-ast` | Rebuild each target's parsed project graph instead of reusing the cached one. |
 | `--progress` | Emit machine-readable progress records on stderr while the run is in progress. |
+| `--diagnostics {full,summary,none}` | Detail of the human-readable report on stderr; default `full`. |
+| `--run-id-file PATH` | Write the saved run ID to `PATH` after the run is stored. |
 | `--format {json,ndjson,sarif,text}` | Output format; default `text`. |
 | `--output PATH` | Write output to a file instead of stdout. |
 | `--quiet` | Suppress progress and diagnostics on stderr. |
@@ -306,6 +312,24 @@ per line. Each record names the phase (`start`, `loading`, `analyzing`, or
 process can show live progress without parsing human diagnostics. `--quiet`
 suppresses them together with the rest of the stderr output.
 
+`--diagnostics` controls how much of each analyzer's human-readable report
+reaches stderr. It never changes the findings on stdout.
+
+| Value | Effect |
+| --- | --- |
+| `full` | Write each analyzer's report body. This is the default. |
+| `summary` | Write one line per analyzer with its finding count, streamed as the run proceeds. |
+| `none` | Write no analyzer report body. |
+
+Target and analyzer headers, warnings, failures, the self-check output, and the
+final summary are always written. A failed analyzer keeps its failure summary in
+every mode, because that summary is stored and shown in Results. The interactive
+shell runs with `summary`.
+
+`--run-id-file PATH` writes the saved run ID to `PATH` after the run is stored,
+so a supervising process does not need to read the output artifact to find the
+run. A blank value is a usage error.
+
 ```bash
 sattlint analyze --project app.slproj
 sattlint analyze --project app.slproj --analyzer variables --format ndjson
@@ -313,6 +337,7 @@ sattlint analyze --project app.slproj --module Demo.Pump --fail-on none --format
 sattlint analyze --project app.slproj --fail-on warning
 sattlint analyze --project app.slproj --no-cache --no-save
 sattlint analyze --project app.slproj --baseline .sattlint-baseline.json --fail-on warning
+sattlint analyze --project app.slproj --diagnostics summary --run-id-file run.id
 ```
 
 The analyze summary carries `findings` (distinct findings after repeats
@@ -604,7 +629,10 @@ target, key, name, status, finding count, issue count, duration, summary, and
 skip reason. `issue_count` is the count the analyzer reported before findings
 were truncated; `finding_count` is what the stored record contains. A failure
 entry carries `kind`, the `target` and `analyzer` it belongs to, a message, and
-the file, line, and column when known.
+the file, line, and column when known. `output_line_count` is the number of
+report blocks the run emitted, not physical lines. A current record does not
+store the run-log text or completed analyzer summaries; see
+[Caching and runs](caching-and-runs.md).
 
 ```bash
 sattlint runs show latest --project app.slproj

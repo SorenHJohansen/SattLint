@@ -631,7 +631,7 @@
   },
   "src/sattlint/cli/commands.py": {
     "any": 0,
-    "cast": 3,
+    "cast": 4,
     "object": 11,
     "pyright": 0,
     "type_ignore": 0
@@ -961,7 +961,7 @@
   "src/sattlint/ui/_app_textual_analyze.py": {
     "any": 0,
     "cast": 1,
-    "object": 16,
+    "object": 15,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -982,7 +982,7 @@
   "src/sattlint/ui/_app_textual_results.py": {
     "any": 0,
     "cast": 0,
-    "object": 2,
+    "object": 4,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1556,7 +1556,7 @@
   "tests/app/test_analysis_checks.py": {
     "any": 0,
     "cast": 1,
-    "object": 41,
+    "object": 44,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1656,7 +1656,7 @@
     "cast": 0,
     "object": 4,
     "pyright": 1,
-    "type_ignore": 1
+    "type_ignore": 0
   },
   "tests/app/test_app_textual_app_coverage.py": {
     "any": 0,
@@ -1668,7 +1668,7 @@
   "tests/app/test_app_textual_change_review.py": {
     "any": 0,
     "cast": 1,
-    "object": 15,
+    "object": 19,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1696,7 +1696,7 @@
   "tests/app/test_app_textual_results.py": {
     "any": 0,
     "cast": 6,
-    "object": 23,
+    "object": 27,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1752,7 +1752,7 @@
   "tests/app/test_app_textual_snapshots.py": {
     "any": 0,
     "cast": 0,
-    "object": 4,
+    "object": 5,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1829,7 +1829,7 @@
   "tests/app/test_cli_headless.py": {
     "any": 0,
     "cast": 0,
-    "object": 33,
+    "object": 41,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1864,7 +1864,7 @@
   "tests/app/test_subprocess_analysis.py": {
     "any": 0,
     "cast": 0,
-    "object": 13,
+    "object": 16,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1969,7 +1969,7 @@
   "tests/change_review/test_application.py": {
     "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 2,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2424,7 +2424,7 @@
   "tests/runs/test_run_store.py": {
     "any": 0,
     "cast": 0,
-    "object": 6,
+    "object": 11,
     "pyright": 1,
     "type_ignore": 0
   },

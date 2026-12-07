@@ -9,6 +9,7 @@ import time
 import pytest
 from textual.css.query import NoMatches
 
+from sattlint.application.progress_text import analysis_start_message
 from sattlint.core.progress import AnalysisProgressEvent, ProgressPhase
 from sattlint.ui import _app_textual_progress as progress_module
 from tests.helpers.app_textual_support import (
@@ -461,5 +462,111 @@ def test_status_bar_refresh_stops_when_the_progress_widget_is_absent(
             app_instance._refresh_status_progress()
 
             assert app_instance._status_progress_rendered == "previous"
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize(
+    ("target_total", "analyzer_total", "project_wide_total", "expected"),
+    [
+        (
+            2,
+            2,
+            0,
+            "Running 2 selected analyzers across 2 targets: 2 per target.",
+        ),
+        (
+            1,
+            1,
+            0,
+            "Running 1 selected analyzer across 1 target: 1 per target.",
+        ),
+        (
+            0,
+            0,
+            1,
+            "Running 1 selected analyzer: 1 configuration-wide.",
+        ),
+        (
+            2,
+            2,
+            1,
+            "Running 3 selected analyzers across 2 targets: 2 per target, 1 configuration-wide.",
+        ),
+        (
+            0,
+            0,
+            0,
+            "Running 0 selected analyzers.",
+        ),
+    ],
+)
+def test_analysis_start_message_describes_each_scope(
+    target_total: int,
+    analyzer_total: int,
+    project_wide_total: int,
+    expected: str,
+) -> None:
+    assert analysis_start_message(target_total, analyzer_total, project_wide_total) == expected
+
+
+def test_start_event_writes_the_scope_aware_line_and_keeps_the_live_phases() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            cfg={"analyzed_programs_and_libraries": ["TargetA", "TargetB"]},
+        )
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            app_instance._busy = True
+            app_instance._reset_analysis_progress()
+            app_instance._apply_analysis_progress(
+                AnalysisProgressEvent(
+                    phase=ProgressPhase.START,
+                    target_total=2,
+                    analyzer_total=2,
+                    project_wide_total=1,
+                )
+            )
+            app_instance._apply_analysis_progress(
+                AnalysisProgressEvent(
+                    phase=ProgressPhase.LOADING,
+                    target_total=2,
+                    target_index=1,
+                    target_name="TargetA",
+                )
+            )
+            app_instance._apply_analysis_progress(
+                AnalysisProgressEvent(
+                    phase=ProgressPhase.ANALYZING,
+                    target_total=2,
+                    target_index=1,
+                    target_name="TargetA",
+                    analyzer_total=2,
+                    analyzer_index=1,
+                )
+            )
+            await pilot.pause()
+
+            target_text = str(app_instance.query_one("#status-progress").renderable)
+            assert "Target 1/2 TargetA · analyzer 1/2" in target_text
+
+            app_instance._apply_analysis_progress(
+                AnalysisProgressEvent(
+                    phase=ProgressPhase.ANALYZING,
+                    project_wide=True,
+                    project_wide_total=1,
+                    analyzer_index=1,
+                )
+            )
+            await pilot.pause()
+
+            wide_text = str(app_instance.query_one("#status-progress").renderable)
+            assert "Configuration-wide 1/1" in wide_text
+            assert (
+                "Running 3 selected analyzers across 2 targets: 2 per target, 1 configuration-wide."
+                in app_instance._session_output_lines
+            )
 
     asyncio.run(_run())

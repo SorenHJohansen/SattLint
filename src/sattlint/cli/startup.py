@@ -162,6 +162,7 @@ def analysis_handler_fns() -> dict[str, Callable[..., object]]:
         "_run_checks": analyze_application.run_checks,
         "run_checks_result": _run_checks_result_in_subprocess,
         "generate_change_review": change_review_application.generate_change_review,
+        "run_change_review": change_review_application.run_change_review,
     }
 
 

@@ -33,7 +33,7 @@ Main areas:
 - Analyze: select one or more analyzers to run and review the results.
 - Configuration Settings: edit directories, targets, and mode (saved automatically to the configuration).
 - Results: browse and inspect previous analysis runs.
-- App Settings: run history, debug logging, and session output retention (saved to your user config).
+- App Settings: run history, debug logging, and run log retention (saved to your user config).
 - Change Review: generate Change Review artifacts for the open configuration.
 """
 

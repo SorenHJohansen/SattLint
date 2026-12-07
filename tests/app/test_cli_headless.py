@@ -180,9 +180,19 @@ def test_build_cli_parser_exposes_headless_commands() -> None:
     args = parser.parse_args(["analyze", "--format", "json"])
     assert args.command == "analyze"
     assert args.format == "json"
+    assert args.diagnostics == "full"
+    assert args.run_id_file is None
     project_args = parser.parse_args(["project", "show", "--format", "json"])
     assert project_args.command == "project"
     assert project_args.project_command == "show"
+
+
+def test_analyze_parser_accepts_diagnostics_and_run_id_file(tmp_path: Path) -> None:
+    run_id_file = tmp_path / "run.id"
+    args = build_cli_parser().parse_args(["analyze", "--diagnostics", "summary", "--run-id-file", str(run_id_file)])
+
+    assert args.diagnostics == "summary"
+    assert args.run_id_file == str(run_id_file)
 
 
 def test_cli_version_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
@@ -828,6 +838,131 @@ def test_analyze_text_ndjson_and_cancelled(
     monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fake_collect(cancelled))
     code = run_cli(["analyze", "--project", str(project)])
     assert code == 130
+
+
+def test_analyze_summary_diagnostics_stream_live_without_repeating_the_transcript(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "programs").mkdir()
+    project = _write_project(tmp_path)
+    base = _checks_result(_finding(module_path=("Demo", "A")))
+    seen: dict[str, object] = {}
+
+    def _collect(_cfg: object, _keys: object, **kwargs: object) -> ChecksRunResult:
+        seen.update(kwargs)
+        emit = kwargs.get("emit_output")
+        assert callable(emit)
+        emit("Target: Demo")
+        return ChecksRunResult(
+            output_lines=("Target: Demo",),
+            targets=base.targets,
+            selected_analyzers=base.selected_analyzers,
+            run_id=base.run_id,
+        )
+
+    monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _collect)
+
+    code = run_cli(
+        ["analyze", "--project", str(project), "--diagnostics", "summary", "--fail-on", "none"],
+    )
+
+    assert code == 0
+    assert seen["report_detail"] == "summary"
+    assert callable(seen["emit_output"])
+    # The live sink wrote the line once; the buffered transcript is not replayed.
+    assert capsys.readouterr().err.count("Target: Demo") == 1
+
+
+def test_analyze_full_diagnostics_keeps_the_buffered_transcript(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "programs").mkdir()
+    project = _write_project(tmp_path)
+    base = _checks_result(_finding(module_path=("Demo", "A")))
+    seen: dict[str, object] = {}
+    result = ChecksRunResult(
+        output_lines=("Target: Demo",),
+        targets=base.targets,
+        selected_analyzers=base.selected_analyzers,
+        run_id=base.run_id,
+    )
+
+    def _collect(_cfg: object, _keys: object, **kwargs: object) -> ChecksRunResult:
+        seen.update(kwargs)
+        return result
+
+    monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _collect)
+
+    code = run_cli(["analyze", "--project", str(project), "--fail-on", "none"])
+
+    assert code == 0
+    assert seen["emit_output"] is None
+    assert capsys.readouterr().err.count("Target: Demo") == 1
+
+
+def test_analyze_summary_diagnostics_keeps_every_finding_in_text_output(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "programs").mkdir()
+    project = _write_project(tmp_path)
+    result = _checks_result(
+        _finding(module_path=("Demo", "A")),
+        _finding(module_path=("Demo", "B"), message="a different finding"),
+    )
+    monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fake_collect(result))
+
+    code = run_cli(
+        [
+            "analyze",
+            "--project",
+            str(project),
+            "--diagnostics",
+            "summary",
+            "--format",
+            "text",
+            "--fail-on",
+            "none",
+        ],
+    )
+
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "Findings: 2" in out
+    assert "Demo.A:" in out
+    assert "Demo.B:" in out
+
+
+def test_analyze_writes_the_run_id_file_after_persistence(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "programs").mkdir()
+    project = _write_project(tmp_path)
+    result = _checks_result(_finding(module_path=("Demo", "A")))
+    monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fake_collect(result))
+    run_id_file = tmp_path / "run.id"
+
+    code = run_cli(
+        ["analyze", "--project", str(project), "--run-id-file", str(run_id_file), "--fail-on", "none"],
+    )
+
+    assert code == 0
+    assert run_id_file.read_text(encoding="utf-8").strip() == "run-analyze"
+    capsys.readouterr()
+
+
+def test_blank_run_id_file_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
+    code = run_cli(["analyze", "--run-id-file", ""])
+
+    assert code == 2
+    assert "--run-id-file must not be empty." in capsys.readouterr().err
 
 
 def test_analyze_preflight_and_no_analyzers_errors(

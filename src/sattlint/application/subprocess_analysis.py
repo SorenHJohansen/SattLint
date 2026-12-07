@@ -112,6 +112,7 @@ def _analyze_command(
     project_path: Path,
     output_path: Path,
     selected_keys: Sequence[str],
+    run_id_path: Path | None = None,
 ) -> list[str]:
     command = [
         sys.executable,
@@ -132,7 +133,11 @@ def _analyze_command(
         "--fail-on",
         "none",
         "--progress",
+        "--diagnostics",
+        "summary",
     ]
+    if run_id_path is not None:
+        command.extend(("--run-id-file", str(run_id_path)))
     for key in selected_keys:
         command.extend(("--analyzer", str(key)))
     return command
@@ -163,6 +168,17 @@ def _read_run_id(output_path: Path) -> str | None:
     except OSError:
         return None
     return None
+
+
+def _read_run_id_file(path: Path | None) -> str | None:
+    """Read the run id the child published after it stored the run."""
+    if path is None:
+        return None
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return text or None
 
 
 _FAILURE_KINDS: tuple[LoadFailureKind, ...] = ("load", "read", "parse")
@@ -312,6 +328,37 @@ def _temporary_project(cfg: ConfigDict, selected_keys: Sequence[str]) -> tuple[t
     return directory, project_path
 
 
+def _stream_child_output(
+    process: subprocess.Popen[str],
+    *,
+    emit: Callable[[str], None],
+    progress: ProgressCallback | None,
+    cancellation: AnalysisCancellation | None,
+) -> list[str]:
+    """Forward the child's diagnostics line by line and parse progress records.
+
+    One line per emission keeps the UI's error detector, which consumes the
+    line after a target-load marker, aligned with the child's output.
+    """
+    lines: list[str] = []
+    stderr = process.stderr
+    if stderr is None:
+        return lines
+    for raw_line in stderr:
+        text = raw_line.rstrip("\r\n")
+        if not text:
+            continue
+        event = parse_progress_line(text)
+        if event is not None:
+            if progress is not None and (cancellation is None or not cancellation.cancelled):
+                progress(event)
+            continue
+        lines.append(text)
+        if cancellation is None or not cancellation.cancelled:
+            emit(text)
+    return lines
+
+
 def run_checks_result_in_subprocess(
     cfg: ConfigDict,
     selected_keys: Sequence[str],
@@ -344,6 +391,9 @@ def run_checks_result_in_subprocess(
     output_fd, output_name = tempfile.mkstemp(prefix="sattlint-analyze-", suffix=".ndjson")
     os.close(output_fd)
     output_path = Path(output_name)
+    run_id_fd, run_id_name = tempfile.mkstemp(prefix="sattlint-run-id-", suffix=".txt")
+    os.close(run_id_fd)
+    run_id_path = Path(run_id_name)
     process: subprocess.Popen[str] | None = None
     try:
         resolved_project = Path(project_path).expanduser().resolve() if project_path.strip() else None
@@ -364,6 +414,7 @@ def run_checks_result_in_subprocess(
                 project_path=resolved_project,
                 output_path=output_path,
                 selected_keys=selected_keys,
+                run_id_path=run_id_path,
             ),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
@@ -376,25 +427,18 @@ def run_checks_result_in_subprocess(
         )
         if cancellation is not None:
             cancellation.attach(process)
-        lines: list[str] = []
-        if process.stderr is not None:
-            for raw_line in process.stderr:
-                text = raw_line.rstrip("\r\n")
-                if not text:
-                    continue
-                event = parse_progress_line(text)
-                if event is not None:
-                    if progress is not None and (cancellation is None or not cancellation.cancelled):
-                        progress(event)
-                    continue
-                lines.append(text)
-                if cancellation is None or not cancellation.cancelled:
-                    emit(text)
+        lines = _stream_child_output(
+            process,
+            emit=emit,
+            progress=progress,
+            cancellation=cancellation,
+        )
         return_code = process.wait()
         if return_code == 0:
             # A cancel that arrives after the child saved the run loses the race:
             # the run is complete, so report it instead of discarding it.
-            return ChecksRunResult(output_lines=tuple(lines), run_id=_read_run_id(output_path))
+            run_id = _read_run_id_file(run_id_path) or _read_run_id(output_path)
+            return ChecksRunResult(output_lines=tuple(lines), run_id=run_id)
         if (cancellation is not None and cancellation.cancelled) or return_code == 130:
             return ChecksRunResult(output_lines=tuple(lines), cancelled=True)
         partial_failures = _read_partial_failures(output_path) if return_code == 2 else None
@@ -428,6 +472,8 @@ def run_checks_result_in_subprocess(
                     process.wait(timeout=2)
         with suppress(OSError):
             output_path.unlink()
+        with suppress(OSError):
+            run_id_path.unlink()
         if temporary is not None:
             temporary.cleanup()
 

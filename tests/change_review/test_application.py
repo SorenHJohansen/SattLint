@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import stat
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NoReturn
 
 import pytest
@@ -14,6 +15,7 @@ from sattlint.application import change_review as change_review_application
 from sattlint.application.change_review import (
     ChangeReviewNoTargetsError,
     ChangeReviewOutputError,
+    format_change_review_summary,
     run_change_review,
 )
 from sattlint.config.types import ConfigDict
@@ -38,6 +40,43 @@ def test_run_change_review_returns_structured_per_target_detail(tmp_path: Path) 
     assert generated.html_path.parent == output_dir
     if os.name == "posix":
         assert stat.S_IMODE(output_dir.stat().st_mode) == 0o700
+
+
+def test_the_extracted_formatter_matches_the_string_wrapper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = build_cfg(tmp_path)
+    output_dir = tmp_path / "out"
+    html_path = output_dir / "Demo - Change Review.html"
+
+    def fake_run_review(_cfg: ConfigDict, _target: str, *, output_dir: Path) -> object:
+        return SimpleNamespace(html_path=html_path)
+
+    monkeypatch.setattr(change_review_application, "run_review", fake_run_review)
+
+    outcome = change_review_application.run_change_review(cfg, ["Demo"], output_dir=output_dir)
+    summary = change_review_application.generate_change_review(cfg, ["Demo"], output_dir=output_dir)
+
+    assert format_change_review_summary(outcome) == summary
+    assert "Demo: Demo - Change Review.html" in summary
+
+
+def test_the_extracted_formatter_matches_the_string_wrapper_for_a_failed_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = build_cfg(tmp_path)
+
+    def fake_run_review(_cfg: ConfigDict, target: str, *, output_dir: Path) -> object:
+        if target == "Bad":
+            raise ValueError("target is stale")
+        return SimpleNamespace(html_path=output_dir / "Good - Change Review.html")
+
+    monkeypatch.setattr(change_review_application, "run_review", fake_run_review)
+
+    outcome = change_review_application.run_change_review(cfg, ["Bad", "Good"], output_dir=tmp_path)
+    summary = change_review_application.generate_change_review(cfg, ["Bad", "Good"], output_dir=tmp_path)
+
+    assert format_change_review_summary(outcome) == summary
+    assert "Bad: target is stale" in summary
+    assert "Good: Good - Change Review.html" in summary
 
 
 def test_run_change_review_collects_every_target_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

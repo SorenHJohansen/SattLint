@@ -33,7 +33,7 @@ from ..core.timings import PhaseTiming
 from ..models.project_graph import ProjectGraph
 from ..project import cache as report_cache_module
 from ..reporting.target_report import normalize_report_target_name
-from .checks_results import ChecksAnalyzerResult
+from .checks_results import ChecksAnalyzerResult, ReportDetail
 from .findings import extract_report_findings
 
 __all__ = [
@@ -88,6 +88,7 @@ class AnalyzerRun:
     report_cache: AnalysisReportCache | None
     report_cache_key: Callable[[str, str], str]
     specs: Mapping[str, AnalyzerSpec]
+    report_detail: ReportDetail = "full"
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,7 +140,7 @@ def analyze_job(run: AnalyzerRun, key: str) -> AnalyzerJobResult:
     _rewrite_typedef_issue_paths(report, run.context.base_picture)
     phase_timings_ms = profiling_module.normalize_phase_timings_ms(getattr(report, "phase_timings", None))
     report = normalize_report_target_name(report, run.target_name)
-    summary_text = report.summary()
+    summary_text = report.summary() if run.report_detail == "full" else None
     findings = extract_report_findings(report, default_name=run.target_name)
     return AnalyzerJobResult(
         key=key,

@@ -292,6 +292,24 @@ def test_scan_runs_verify_parses_a_record_with_a_valid_sidecar(tmp_path: Path) -
     assert verified.skipped[0].reason == "unreadable"
 
 
+def test_prune_trusts_a_valid_sidecar_and_a_forced_prune_removes_a_damaged_record(
+    tmp_path: Path,
+) -> None:
+    record = save_run(_sample_record(), runs_dir=tmp_path)
+    record_path = tmp_path / f"{record.run_id}.json"
+    record_path.write_text("not json", encoding="utf-8")
+
+    fast = prune_unreadable_runs(runs_dir=tmp_path)
+
+    assert fast.unreadable == 0
+    assert record_path.exists()
+
+    forced = prune_unreadable_runs(runs_dir=tmp_path, force=True)
+
+    assert forced.unreadable == 1
+    assert not record_path.exists()
+
+
 def test_list_runs_reads_a_versionless_legacy_sidecar_without_parsing_the_record(tmp_path: Path) -> None:
     record = save_run(_sample_record(), runs_dir=tmp_path)
     (tmp_path / f"{record.run_id}.json").write_text("not json", encoding="utf-8")
@@ -1080,6 +1098,141 @@ def test_prune_unreadable_runs_still_removes_unreadable_records_inside_a_scope(t
     assert report.over_limit == 0
     assert report.removed_run_ids == ("0000broken",)
     assert {summary.run_id for summary in list_runs(runs_dir=tmp_path)} == {kept_a.run_id, kept_b.run_id}
+
+
+def test_prune_unreadable_runs_trusts_a_valid_sidecar_without_parsing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = _save_project_run(tmp_path, "20260101T000000000000Z-a1", "/work/a.slproj")
+    second = _save_project_run(tmp_path, "20260102T000000000000Z-a2", "/work/a.slproj")
+    parsed: list[str] = []
+
+    def _parse(path: Path, run_id: str) -> object:
+        parsed.append(run_id)
+        raise AssertionError("a valid sidecar must not be parsed")
+
+    monkeypatch.setattr(runs_io, "_read_run_file", _parse)
+
+    report = prune_unreadable_runs(runs_dir=tmp_path, keep=1, project_path="/work/a.slproj")
+
+    assert parsed == []
+    assert report.kept == 1
+    assert report.over_limit == 1
+    assert report.removed_run_ids == (first.run_id,)
+    assert [summary.run_id for summary in list_runs(runs_dir=tmp_path)] == [second.run_id]
+
+
+def test_prune_unreadable_runs_still_cleans_records_without_a_sidecar(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    kept = _save_project_run(tmp_path, "20260101T000000000000Z-a1", "/work/a.slproj")
+    (tmp_path / "0000broken.json").write_text("not json", encoding="utf-8")
+    parsed: list[str] = []
+    original_read = runs_io._read_run_file
+
+    def _parse(path: Path, run_id: str) -> object:
+        parsed.append(run_id)
+        return original_read(path, run_id)
+
+    monkeypatch.setattr(runs_io, "_read_run_file", _parse)
+
+    report = prune_unreadable_runs(runs_dir=tmp_path)
+
+    assert parsed == ["0000broken"]
+    assert report.unreadable == 1
+    assert report.removed_run_ids == ("0000broken",)
+    assert [summary.run_id for summary in list_runs(runs_dir=tmp_path)] == [kept.run_id]
+
+
+def test_forced_prune_still_parses_a_record_listed_by_a_sidecar(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    unknown = "20990101T000000000000Z-new"
+    (tmp_path / f"{unknown}.json").write_text(
+        json.dumps({"schema_version": 999, "run_id": unknown, "project_path": "/work/a.slproj"}),
+        encoding="utf-8",
+    )
+    summary = RunSummary(
+        run_id=unknown,
+        started_at="2099-01-01T00:00:00Z",
+        finished_at="2099-01-01T00:00:00Z",
+        project_tag="RootProgram",
+        target_count=1,
+        analyzer_count=1,
+        issue_count=0,
+        cancelled=False,
+        project_path="/work/a.slproj",
+    )
+    (tmp_path / f"{unknown}.summary").write_text(json.dumps(summary.to_dict()), encoding="utf-8")
+    parsed: list[str] = []
+    original_read = runs_io._read_run_file
+
+    def _parse(path: Path, run_id: str) -> object:
+        parsed.append(run_id)
+        return original_read(path, run_id)
+
+    monkeypatch.setattr(runs_io, "_read_run_file", _parse)
+
+    report = prune_unreadable_runs(runs_dir=tmp_path, force=True)
+
+    assert parsed == [unknown]
+    assert report.removed_run_ids == (unknown,)
+    assert not (tmp_path / f"{unknown}.json").exists()
+
+
+def test_list_runs_project_scope_ignores_other_projects_without_parsing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = _save_project_run(tmp_path, "20260101T000000000000Z-a1", "/work/a.slproj")
+    _save_project_run(tmp_path, "20260102T000000000000Z-b1", "/work/b.slproj")
+    parsed: list[str] = []
+
+    def _parse(path: Path, run_id: str) -> object:
+        parsed.append(run_id)
+        raise AssertionError("a scoped sidecar must not be parsed")
+
+    monkeypatch.setattr(runs_io, "_read_run_file", _parse)
+
+    summaries = list_runs(runs_dir=tmp_path, project_path="/work/a.slproj")
+
+    assert [summary.run_id for summary in summaries] == [first.run_id]
+    assert parsed == []
+
+
+def test_list_runs_project_scope_parses_only_sidecarless_records(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    saved_a = _save_project_run(tmp_path, "20260101T000000000000Z-a1", "/work/a.slproj")
+    _save_project_run(tmp_path, "20260102T000000000000Z-b1", "/work/b.slproj")
+    legacy_a_id = "20260103T000000000000Z-a2"
+    legacy_b_id = "20260104T000000000000Z-b2"
+    for run_id, project_path in ((legacy_a_id, "/work/a.slproj"), (legacy_b_id, "/work/b.slproj")):
+        record = RunRecord(
+            run_id=run_id,
+            started_at="2026-01-01T00:00:00Z",
+            finished_at="2026-01-01T00:00:01Z",
+            project_tag="RootProgram",
+            project_path=project_path,
+        )
+        (tmp_path / f"{run_id}.json").write_text(json.dumps(record.to_dict()), encoding="utf-8")
+    parsed: list[str] = []
+    original_read = runs_io._read_run_file
+
+    def _parse(path: Path, run_id: str) -> object:
+        parsed.append(run_id)
+        return original_read(path, run_id)
+
+    monkeypatch.setattr(runs_io, "_read_run_file", _parse)
+
+    summaries = list_runs(runs_dir=tmp_path, project_path="/work/a.slproj")
+
+    assert [summary.run_id for summary in summaries] == [legacy_a_id, saved_a.run_id]
+    assert sorted(parsed) == [legacy_a_id, legacy_b_id]
 
 
 def test_run_history_policy_reads_the_merged_config() -> None:

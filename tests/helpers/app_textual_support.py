@@ -12,10 +12,15 @@ import pytest
 from rich.color import Color
 from textual.css.query import NoMatches, WrongType
 from textual.widget import Widget
+from textual.widgets import Button
 
 from sattlint import ui as app_textual
 from sattlint.config.types import ConfigDict
 from sattlint.project.io import init_project
+
+#: The smallest supported terminal: a quarter of a 2560x1440 logical screen at
+#: the project's cell size. Smaller sizes are unsupported.
+MINIMUM_TERMINAL_SIZE = (120, 40)
 
 
 def typed_cfg(value: Mapping[str, object]) -> ConfigDict:
@@ -92,6 +97,58 @@ def assert_no_content_clipped_outside_visible_area(app_instance: app_textual.Sat
         except AssertionError as exc:
             offenders.append(str(exc))
     assert not offenders, "Content is clipped outside the visible area:\n" + "\n".join(offenders)
+
+
+def assert_no_content_clipped_horizontally(app_instance: app_textual.SattLintTextualApp) -> None:
+    """Assert no visible widget is clipped by an ancestor that cannot scroll to it."""
+    offenders: list[str] = []
+    for widget in app_instance.screen.query("*"):
+        region = widget.region
+        if region.width <= 0 or region.height <= 0:
+            continue
+        for ancestor in widget.ancestors:
+            if not isinstance(ancestor, Widget):
+                continue
+            content_region = ancestor.content_region
+            if content_region.width <= 0:
+                continue
+            overflow_x = getattr(ancestor.styles, "overflow_x", "visible")
+            if overflow_x in ("auto", "scroll"):
+                # A horizontally scrolling ancestor can hide the widget; its
+                # scroll range must reach the part that sticks out to the right.
+                overflow = region.right - content_region.right
+                if overflow <= 0 or ancestor.max_scroll_x >= overflow:
+                    continue
+                offenders.append(
+                    f"{widget!r} region={region} overflows scrolling ancestor "
+                    f"{ancestor!r} content_region={content_region} "
+                    f"(need max_scroll_x>={overflow}, have {ancestor.max_scroll_x})"
+                )
+            else:
+                if region.x >= content_region.x and region.right <= content_region.right:
+                    continue
+                offenders.append(
+                    f"{widget!r} region={region} is clipped by non-scrolling ancestor "
+                    f"{ancestor!r} content_region={content_region}"
+                )
+    assert not offenders, "Widgets are clipped horizontally:\n" + "\n".join(offenders)
+
+
+def assert_button_labels_not_wrapped(app_instance: app_textual.SattLintTextualApp) -> None:
+    """Assert every visible button renders its label on one line."""
+    offenders: list[str] = []
+    for button in app_instance.screen.query(Button):
+        if not button.visible or button.region.width <= 0 or button.region.height <= 0:
+            continue
+        content_width = button.content_region.width
+        if content_width <= 0:
+            continue
+        content_height = button.get_content_height(button.container_size, button.size, content_width)
+        if content_height > 1:
+            offenders.append(
+                f"{button!r} label={str(button.label)!r} wraps to {content_height} rows at content width {content_width}"
+            )
+    assert not offenders, "Button labels wrap onto more than one line:\n" + "\n".join(offenders)
 
 
 _test_project_root: Path | None = None

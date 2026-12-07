@@ -50,6 +50,7 @@ def test_textual_setup_remove_other_lib_dir_presents_menu(monkeypatch: pytest.Mo
     monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
     monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
 
     def _capture_request(
         request: app_textual_shared_module.InteractionRequest, on_response_fn: object | None = None
@@ -99,6 +100,7 @@ def test_textual_setup_remove_other_lib_dir_ignores_invalid_choice(
     monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
     monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
 
     def _capture_request(
         request: app_textual_shared_module.InteractionRequest, on_response_fn: object | None = None
@@ -138,6 +140,7 @@ def test_textual_setup_remove_other_lib_dir_empty_writes_message(monkeypatch: py
     captured: dict[str, object] = {}
 
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
     monkeypatch.setattr(app_instance, "present_request", lambda *args, **kwargs: captured.setdefault("called", True))
 
     app_instance._remove_other_lib_dir()
@@ -209,6 +212,7 @@ def test_textual_setup_prompt_updates_program_dir(tmp_path: Path, monkeypatch: p
     monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
     monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
 
     def _capture_request(
         request: app_textual_shared_module.InteractionRequest, on_response_fn: object | None = None
@@ -264,6 +268,7 @@ def test_textual_setup_prompt_replaces_whole_other_lib_dirs_list(
     monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
     monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
 
     def _capture_request(
         request: app_textual_shared_module.InteractionRequest, on_response_fn: object | None = None
@@ -318,6 +323,7 @@ def test_textual_setup_dir_picker_pushes_browser_and_applies_program_dir(
     monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
     monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
     monkeypatch.setattr(app_instance, "push_screen", lambda screen, callback=None: pushed.append((screen, callback)))
 
     app_instance._open_dir_picker("program_dir", label="program_dir")
@@ -383,6 +389,7 @@ def test_textual_setup_dir_picker_appends_to_other_lib_dirs(tmp_path: Path, monk
     monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
     monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
     monkeypatch.setattr(app_instance, "push_screen", lambda screen, callback=None: pushed.append((screen, callback)))
 
     app_instance._open_dir_picker("other_lib_dirs", label="other_lib_dirs", is_list=True)

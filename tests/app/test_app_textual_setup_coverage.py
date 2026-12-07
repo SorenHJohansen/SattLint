@@ -414,6 +414,7 @@ def test_add_selected_target_without_candidates_reports_the_gap(monkeypatch: pyt
     app_instance = _target_app(Path.cwd(), targets=[])
     messages: list[str] = []
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
 
     app_instance._add_selected_setup_target()
 
@@ -427,6 +428,7 @@ def test_add_selected_target_reports_a_name_outside_the_discovered_list(
     app_instance = _target_app(tmp_path, targets=[], program_dir=program_dir)
     messages: list[str] = []
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
 
     app_instance._add_selected_setup_target("Other")
 
@@ -440,6 +442,7 @@ def test_add_selected_target_reports_an_already_configured_target(
     app_instance = _target_app(tmp_path, targets=["TargetA"], program_dir=program_dir)
     messages: list[str] = []
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
 
     app_instance._add_selected_setup_target("TargetA")
 
@@ -453,6 +456,7 @@ def test_add_selected_target_reports_a_target_unavailable_in_the_current_mode(
     app_instance = _target_app(tmp_path, targets=[], mode="official", program_dir=program_dir)
     messages: list[str] = []
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
 
     app_instance._add_selected_setup_target("TargetA")
 
@@ -465,6 +469,7 @@ def test_remove_selected_target_without_a_selection_reports_the_gap(
     app_instance = _target_app(Path.cwd(), targets=[])
     messages: list[str] = []
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
 
     app_instance._remove_selected_setup_target()
 
@@ -654,6 +659,7 @@ def test_apply_setup_dir_choice_skips_an_unchanged_single_value(
     messages: list[str] = []
     monkeypatch.setattr(app_instance, "_persist_project", lambda: persisted.append(True) or False)
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
 
     app_instance._apply_setup_dir_choice(
         "program_dir",
@@ -722,6 +728,7 @@ def test_targets_action_allowed_reports_when_no_targets_are_configured(
     app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": []}, project=False)
     messages: list[str] = []
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
 
     assert app_instance._targets_action_allowed("Run selected analyzers") is False
     assert messages == ["No configured analysis targets are available for Run selected analyzers."]

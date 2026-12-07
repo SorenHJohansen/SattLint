@@ -58,15 +58,58 @@ def test_scan_reports_programs_and_libraries_with_their_paths(tmp_path: Path) ->
     ]
 
 
-def test_scan_errors_when_two_roots_provide_the_same_target(tmp_path: Path) -> None:
+def test_scan_warns_when_two_roots_provide_the_same_target(tmp_path: Path) -> None:
     programs = tmp_path / "programs"
     libraries = tmp_path / "libraries"
-    _write(programs, "Demo")
+    program_path = _write(programs, "Demo")
     _write(libraries, "Demo")
 
     scan = scan_project_targets(_config(programs, ABB_lib_dir=str(libraries)))
 
-    assert any("provided by both" in error for error in scan.errors)
+    assert not scan.errors
+    duplicate_warnings = [warning for warning in scan.warnings if "provided by both" in warning]
+    assert len(duplicate_warnings) == 1
+    warning = duplicate_warnings[0]
+    assert "program root 'programs'" in warning
+    assert f"({programs})" in warning
+    assert "library root 'libraries'" in warning
+    assert f"({libraries})" in warning
+    assert "The loader uses 'programs'" in warning
+    assert f"({program_path})" in warning
+    assert [target.path for target in scan.targets] == [program_path]
+
+
+def test_program_dir_wins_over_the_abb_library(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    abb = tmp_path / "ABB"
+    program_path = _write(programs, "Demo")
+    _write(abb, "Demo")
+
+    scan = scan_project_targets(_config(programs, ABB_lib_dir=str(abb), analyzed_programs_and_libraries=["Demo"]))
+
+    assert not scan.errors
+    assert [target.path for target in scan.targets] == [program_path]
+    warning = next(warning for warning in scan.warnings if "provided by both" in warning)
+    assert "The loader uses 'programs'" in warning
+
+
+def test_first_other_library_wins_over_later_roots(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    first = tmp_path / "one" / "LibOne"
+    second = tmp_path / "two" / "LibTwo"
+    abb = tmp_path / "three" / "LibAbb"
+    programs.mkdir()
+    first_path = _write(first, "Demo")
+    _write(second, "Demo")
+    _write(abb, "Demo")
+
+    scan = scan_project_targets(_config(programs, other_lib_dirs=[str(first), str(second)], ABB_lib_dir=str(abb)))
+
+    assert not scan.errors
+    assert [target.path for target in scan.targets] == [first_path]
+    duplicate_warnings = [warning for warning in scan.warnings if "provided by both" in warning]
+    assert len(duplicate_warnings) == 2
+    assert all("The loader uses 'LibOne'" in warning for warning in duplicate_warnings)
 
 
 def test_scan_ignores_a_root_shadowed_by_directory_name(tmp_path: Path) -> None:

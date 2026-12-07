@@ -19,7 +19,7 @@ The shell always starts with no configuration loaded.
 - Opening a version 1 configuration asks to migrate it and writes a `.v1.bak` backup.
   Declining keeps it readable but blocks saving until it is migrated.
 - The shell checks PyPI for a newer release at most once a day and prints one
-  advisory line in Session output. App Settings has the toggle and `Check now`.
+  advisory line in the Run log. App Settings has the toggle and `Check now`.
 - **Help** shows first-run guidance and keyboard shortcuts. Press `F1` anywhere in the shell to open it.
 - **Quit** exits.
 
@@ -36,25 +36,33 @@ Switch views with `Ctrl+1` through `Ctrl+5`, the navigation tabs, or the top bar
 
 | View | Key | Purpose |
 | --- | --- | --- |
-| Analyze | `Ctrl+1` | Select analyzers, run them, and watch session output. |
+| Analyze | `Ctrl+1` | Select analyzers, run them, and watch the Run log. |
 | Results | `Ctrl+2` | Browse stored runs, modules, and findings. |
 | Configuration Settings | `Ctrl+3` | Edit targets, directories, and load mode for the open configuration. |
-| App Settings | `Ctrl+4` | Edit user-level settings such as run history and output retention. |
+| App Settings | `Ctrl+4` | Edit user-level settings such as run history and run-log retention. |
 | Change Review | `Ctrl+5` | Generate Change Review artifacts. |
 
-The footer shows the active bindings. `Ctrl+C` copies the current output, and
-`Tab` / `Shift+Tab` move focus between controls.
+The footer shows the active bindings. **Copy log** (`Ctrl+C`) copies the Run
+log, and `Tab` / `Shift+Tab` move focus between controls.
 
 ## Status bar
 
-The status bar sits above the footer and has three segments:
+The status bar sits above the footer and has four segments:
 
 - the open project's name, or `No configuration`;
 - live work: during an analysis it shows percentage complete, an estimated
   time left, the current target and analyzer, and elapsed time; other jobs show
   their label and elapsed time;
+- a transient message: confirmations, hints, and recoverable warnings, with an
+  info, success, warning, or error marker;
 - project state: the configured target count and whether there are unsaved
   changes.
+
+The transient message is the same on every view. It stays until it is replaced
+and is never auto-hidden. While a job runs, live work takes the segment and the
+last message returns when the job finishes. Long messages are truncated with an
+ellipsis instead of wrapping into a second row. A failure that needs a decision
+still opens a modal.
 
 The analysis percentage advances per analyzer step, so it holds at `0%` while
 the first target is loading. The time-left estimate averages the targets that
@@ -66,21 +74,37 @@ it has something to measure, and it can move when analyzers differ in cost.
 
 The Analyze view lists the selectable analyzers from the registry.
 
-- The configuration's `analyzers` list is preselected when a configuration is opened.
-- Every analyzer shows its name, key, and description.
-- **Select all** and **Clear selection** operate on the analyzer list.
+- The configuration's `analyzers` list is preselected when a configuration is
+  opened. An empty list selects nothing, and a newly created configuration opens
+  with no analyzer selected.
+- Each list entry shows the analyzer's name. Selecting or highlighting one
+  shows its name, category, and description in the read-only detail area below
+  the list.
+- Changing the selection saves it to the open configuration immediately.
+  **Select all** selects every analyzer. **Clear all** clears only the
+  selection. Neither action clears the Run log.
 - **Run selected analyses** starts the run.
 - **Cancel run** or `Esc` stops a run in progress.
-- Session output streams into the output pane.
-- **Clear output** clears the session pane, not run history.
+- The Run log shows a concise activity log: the start line, per-target and
+  per-analyzer progress, one finding count per analyzer, warnings, errors, and
+  the completion summary. It does not repeat every finding; full detail is in
+  Results.
+- **Hide log** collapses the Run log and gives the analyzer browser the full
+  width; **Show log** restores it. **Clear log** clears the log, not run history.
+  **Copy log** (`Ctrl+C`) copies it.
 - With an open configuration but no analysis targets, the analyzer panel says
   that no targets are configured and **Run selected analyses** stays disabled.
 
-If nothing is selected, the view reports the same guidance as the CLI: name at
-least one analyzer in the project file or in the selection list.
+If nothing is selected, the view reports the same guidance as the CLI in the
+status bar: name at least one analyzer in the project file or in the selection
+list.
 
-During a run the active view shows progress. A failed target or analyzer is
-reported in the session output and does not silently disappear. The UI runs the
+During a run the status bar shows progress. The Run log's start line names how
+many selected analyzers run per target and how many run for the whole
+configuration, for example `Running 5 selected analyzers across 2 targets: 3 per
+target, 2 configuration-wide.` The line comes from the same progress event as
+the live counters, so the two counts agree. A failed target or analyzer is
+reported in the Run log and does not silently disappear. The UI runs the
 analysis in a short-lived child process, then loads the stored run record, so
 repeated runs do not accumulate parsed project graphs in the shell process.
 
@@ -113,6 +137,12 @@ loaded. Records written by a newer schema stay protected for a newer build.
 - Select a run to load its target and module tree.
 - The left pane lists runs; the right pane shows the module tree above the
   selected module's findings.
+- The panes carry their own empty states: with no configuration open they ask
+  for one, with no stored runs they point at the Analyze view, and with no
+  selected run they ask for one. A selected run with no findings says so, and a
+  selected module with nothing to report says so.
+- Opening a large run shows a loading line in the detail panes until its tree is
+  ready.
 - Modules that own findings are marked in the tree, and single-child chains are
   expanded so a deep path does not need one click per segment.
 - Selecting a module shows its findings without collapsing the tree.
@@ -120,10 +150,9 @@ loaded. Records written by a newer schema stay protected for a newer build.
   control; acknowledged findings are dimmed and marked. A module whose findings
   are all acknowledged is marked in the tree.
 - **Expand all** and **Collapse all** control the tree.
-- **Delete run** removes the selected run and its sidecars after confirmation.
+- **Delete run** opens a confirmation popup over the view. Confirming removes
+  the selected run and its sidecars and selects another remaining run.
 - A run that cannot be read is reported instead of breaking the list.
-- With no saved runs for the configuration, the view says so and points at the
-  Analyze view instead of leaving an empty pane.
 
 ### Finding detail
 
@@ -190,7 +219,7 @@ the user configuration:
 
 - **Run history**: enable or disable storage and set the retention limit.
 - **Debug logging**: enable verbose diagnostics.
-- **Session output retention**: how many lines the output pane keeps.
+- **Run log retention**: how many lines the Run log keeps.
 - **Updates**: enable or disable the release check, and run `Check now` to
   refresh it. The card shows the current version, the latest known version, and
   the last check time.
@@ -211,11 +240,15 @@ project.
 
 - **Generate Change Review** asks for an output folder, then runs the review for
   every configured target.
-- Cancel writes nothing. The picker starts at the project root or the last folder
-  used in the session.
+- Cancel writes nothing. The picker starts at the configured default folder or
+  the last folder used in the session.
 - Each successful target writes one HTML report.
 - A failed target is reported, and the remaining targets still run.
-- The generated file names are shown in the result message.
+- After a run, the view shows the last output folder and the absolute path of
+  every generated artifact, followed by any per-target failure. Before the first
+  run it shows the default output folder.
+- The last result is kept for the session across view switches and is cleared
+  when a different configuration is loaded.
 
 Change Review is independent of analyzers. See [Change Review](change-review.md).
 

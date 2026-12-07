@@ -135,23 +135,13 @@ def run_change_review(
     )
 
 
-def generate_change_review(
-    cfg: ConfigDict,
-    target_names: list[str],
-    *,
-    output_dir: Path | None = None,
-) -> str:
-    """Generate Change Review artifacts and return a human-readable summary.
+def format_change_review_summary(outcome: ChangeReviewOutcome) -> str:
+    """Format a Change Review outcome as a human-readable summary.
 
-    This is the TUI contract: the interactive Change Review view prints the
-    returned string. Headless callers use :func:`run_change_review` for
-    structured data.
+    The generated targets appear first, followed by any failures. A run where
+    every target failed still formats to text; :func:`generate_change_review`
+    is the caller that turns that state into an error.
     """
-    outcome = run_change_review(cfg, target_names, output_dir=output_dir)
-    if not outcome.generated:
-        details = "\n".join(f"- {failure.target}: {failure.message}" for failure in outcome.failures)
-        raise ChangeReviewError(f"Change Review failed for every target:\n{details}")
-
     lines = [
         f"Change Review generated for {outcome.generated_targets} target(s) in {outcome.output_dir}:",
     ]
@@ -162,3 +152,24 @@ def generate_change_review(
         for failure in outcome.failures:
             lines.append(f"- {failure.target}: {failure.message}")
     return "\n".join(lines)
+
+
+def generate_change_review(
+    cfg: ConfigDict,
+    target_names: list[str],
+    *,
+    output_dir: Path | None = None,
+) -> str:
+    """Generate Change Review artifacts and return a human-readable summary.
+
+    This is the TUI contract: the interactive Change Review view prints the
+    returned string. Headless callers use :func:`run_change_review` for
+    structured data. The text comes from :func:`format_change_review_summary`
+    so the two cannot drift.
+    """
+    outcome = run_change_review(cfg, target_names, output_dir=output_dir)
+    if not outcome.generated:
+        details = "\n".join(f"- {failure.target}: {failure.message}" for failure in outcome.failures)
+        raise ChangeReviewError(f"Change Review failed for every target:\n{details}")
+
+    return format_change_review_summary(outcome)

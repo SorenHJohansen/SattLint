@@ -212,6 +212,21 @@ def _build_analyze_parser(subparsers: _SubParserAction) -> None:
         action="store_true",
         help="Emit machine-readable progress records on stderr while the run is in progress.",
     )
+    parser.add_argument(
+        "--diagnostics",
+        choices=("full", "summary", "none"),
+        default="full",
+        help=(
+            "Detail of the human-readable report on stderr. full writes each report body, summary writes one "
+            "line per analyzer with its finding count, and none writes no report body. Findings on stdout are "
+            "unaffected."
+        ),
+    )
+    parser.add_argument(
+        "--run-id-file",
+        metavar="PATH",
+        help="Write the saved run id to PATH after the run is stored, so a caller need not read the output file.",
+    )
     _add_output_args(parser, formats=("json", "ndjson", "sarif", "text"))
 
 
@@ -524,6 +539,7 @@ def _validate_args(args: argparse.Namespace) -> None:
         ("path", "--path"),
         ("output_dir", "--output-dir"),
         ("output", "--output"),
+        ("run_id_file", "--run-id-file"),
     ):
         value = getattr(args, attribute, None)
         if value is not None and not str(value).strip():

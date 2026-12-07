@@ -94,7 +94,7 @@ def test_textual_results_view_lists_runs_and_renders_tree(monkeypatch: pytest.Mo
     async def _run() -> None:
         app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["TargetA"]})
         app_instance._project_path = tmp_path / "sattlint-test.slproj"
-        monkeypatch.setattr(app_textual_results_module, "list_runs", lambda: (summary,))
+        monkeypatch.setattr(app_textual_results_module, "list_runs", lambda **_kwargs: (summary,))
         monkeypatch.setattr(app_textual_results_module, "load_run", lambda run_id: record if run_id == "run1" else None)
 
         async with app_instance.run_test() as pilot:
@@ -192,7 +192,7 @@ def test_textual_results_module_selection_updates_findings_pane(
     async def _run() -> None:
         app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["TargetA"]})
         app_instance._project_path = tmp_path / "sattlint-test.slproj"
-        monkeypatch.setattr(app_textual_results_module, "list_runs", lambda: (summary,))
+        monkeypatch.setattr(app_textual_results_module, "list_runs", lambda **_kwargs: (summary,))
         monkeypatch.setattr(app_textual_results_module, "load_run", lambda run_id: record if run_id == "run1" else None)
 
         async with app_instance.run_test() as pilot:
@@ -245,7 +245,7 @@ def test_textual_analysis_completion_switches_to_results_view(monkeypatch: pytes
     async def _run() -> None:
         app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["TargetA"]})
         app_instance._project_path = tmp_path / "sattlint-test.slproj"
-        monkeypatch.setattr(app_textual_results_module, "list_runs", lambda: (summary,))
+        monkeypatch.setattr(app_textual_results_module, "list_runs", lambda **_kwargs: (summary,))
         monkeypatch.setattr(app_textual_results_module, "load_run", lambda _run_id: record)
 
         async with app_instance.run_test() as pilot:

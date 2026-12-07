@@ -307,6 +307,7 @@ def test_textual_file_browser_duplicate_target_leaves_other_lib_dirs_unchanged(
     target_file.write_text("", encoding="utf-8")
 
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(text))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
     monkeypatch.setattr(
         app_instance,
         "_replace_setup_list_value",

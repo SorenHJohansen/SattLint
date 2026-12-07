@@ -70,6 +70,7 @@ class _SetupTargetsHost(Protocol):
     def _set_active_action(self, action_id: str | None) -> None: ...
     def _refresh_shell_state(self) -> None: ...
     def _write_output(self, text: str) -> None: ...
+    def set_status(self, message: str, level: str = "info") -> None: ...
     def _set_setup_candidate_by_name(self, target_name: str) -> None: ...
     def _mark_setup_changed(self, message: str, *, reset_candidate_selection: bool = False) -> None: ...
     def _replace_setup_list_value(
@@ -121,7 +122,7 @@ def _mark_setup_changed(self: _SetupTargetsHost, message: str, *, reset_candidat
     self._refresh_view()
     self._set_active_action(None)
     self._refresh_shell_state()
-    self._write_output(message)
+    self.set_status(message, "success")
 
 
 def _replace_setup_list_value(
@@ -272,19 +273,20 @@ def _add_selected_setup_target(self: _SetupTargetsHost, target_name: str | None 
         self._set_setup_candidate_by_name(target_name)
     candidate = self._selected_setup_candidate()
     if candidate is None:
-        self._write_output("No discovered target is available to add from the Setup view.")
+        self.set_status("No discovered target is available to add from the Setup view.", "warning")
         return
     if target_name is not None and identifier_key(candidate.name) != identifier_key(target_name):
-        self._write_output(f"Target '{target_name}' is not currently discovered in the Setup view.")
+        self.set_status(f"Target '{target_name}' is not currently discovered in the Setup view.", "warning")
         return
 
     target_values = list(_stringify_list_values(self._cfg.get("analyzed_programs_and_libraries")))
     if any(identifier_key(existing) == identifier_key(candidate.name) for existing in target_values):
-        self._write_output(f"Target '{candidate.name}' is already configured.")
+        self.set_status(f"Target '{candidate.name}' is already configured.", "warning")
         return
     if not candidate.available:
-        self._write_output(
-            f"Target '{candidate.name}' is not available for the current mode '{self._cfg.get('mode', 'official')}'."
+        self.set_status(
+            f"Target '{candidate.name}' is not available for the current mode '{self._cfg.get('mode', 'official')}'.",
+            "warning",
         )
         return
 
@@ -299,7 +301,7 @@ def _remove_selected_setup_target(self: _SetupTargetsHost, target_name: str | No
     candidate = self._selected_setup_candidate()
     selected_name = target_name or (candidate.name if candidate is not None else None)
     if selected_name is None:
-        self._write_output("No discovered target is selected in the Setup view.")
+        self.set_status("No discovered target is selected in the Setup view.", "warning")
         return
 
     if target_name is not None:
@@ -316,7 +318,7 @@ def _remove_selected_setup_target(self: _SetupTargetsHost, target_name: str | No
         None,
     )
     if remove_index is None:
-        self._write_output(f"Target '{selected_name}' is not currently configured.")
+        self.set_status(f"Target '{selected_name}' is not currently configured.", "warning")
         return
 
     updated_targets = list(target_values)
@@ -339,7 +341,7 @@ def _add_target_from_path(self: _SetupTargetsHost, selected_path: Path) -> None:
 
     target_values = list(_stringify_list_values(self._cfg.get("analyzed_programs_and_libraries")))
     if stem is not None and any(identifier_key(existing) == identifier_key(stem) for existing in target_values):
-        self._write_output(f"Target '{stem}' is already configured.")
+        self.set_status(f"Target '{stem}' is already configured.", "warning")
         return
 
     configured_dirs = {d.resolve() for d in _config_directory_paths(self._cfg)}
@@ -358,7 +360,7 @@ def _add_target_from_path(self: _SetupTargetsHost, selected_path: Path) -> None:
     if directory_changed:
         self._mark_setup_changed("Updated directory configuration from file browser.", reset_candidate_selection=True)
         return
-    self._write_output(f"'{target_dir}' is already one of the configured folders.")
+    self.set_status(f"'{target_dir}' is already one of the configured folders.", "info")
 
 
 def _open_file_browser(self: _SetupTargetsHost) -> None:
@@ -442,7 +444,7 @@ def _apply_setup_dir_choice(
     self._refresh_view()
     self._set_active_action(None)
     self._refresh_shell_state()
-    self._write_output(f"Updated {label} from the Setup view.")
+    self.set_status(f"Updated {label} from the Setup view.", "success")
 
 
 def _open_help_popup(self: _SetupTargetsHost) -> None:
@@ -496,7 +498,7 @@ def _setup_has_targets(self: _SetupTargetsHost) -> bool:
 def _targets_action_allowed(self: _SetupTargetsHost, action_text: str) -> bool:
     if self._setup_has_targets():
         return True
-    self._write_output(f"No configured analysis targets are available for {action_text}.")
+    self.set_status(f"No configured analysis targets are available for {action_text}.", "warning")
     return False
 
 

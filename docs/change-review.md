@@ -26,8 +26,9 @@ flowchart LR
 The interactive **Change Review** view and the headless `sattlint review`
 command are the two callers. Both use the same application entry point. It loops
 over the configured or selected targets, generates a review for each target, and
-reports per-target success or failure. The interactive view prints a human
-summary; the headless command writes the same HTML report and returns a
+reports per-target success or failure. The interactive view shows the last output
+folder and the absolute path of every generated artifact, plus any per-target
+failure; the headless command writes the same HTML report and returns a
 documented exit code.
 
 ## Loading both versions
@@ -266,7 +267,14 @@ default output directory:
 The directory is created on demand. For a single headless run,
 `--output-dir PATH` overrides the configured location without changing the
 configuration. The interactive **Change Review** view asks for a destination
-each time; canceling writes nothing.
+each time, starting at the configured default folder or the last folder used in
+the session; canceling writes nothing.
+
+After an interactive run, the view shows the last output folder and one absolute
+HTML path per generated target, followed by any per-target failure. Before the
+first run it shows the default output folder. The last result survives view
+switches for the session and is cleared when a different project is loaded, so
+artifacts from one configuration are never presented as another's.
 
 ## Failure handling
 
@@ -274,8 +282,9 @@ Each target is reviewed independently. If one target fails, the application
 reports the failure and continues with the remaining targets. The operation
 fails only when every target fails.
 
-- The interactive view raises an error only when every target fails and
-  otherwise prints the per-target summary.
+- The interactive view shows the output folder, the artifact paths, and the
+  per-target failures in the view. When every target fails, it shows the
+  failures and an error status instead of raising.
 - `sattlint review` exits `1` when some targets succeeded and some failed, and
   `2` when no artifact was generated.
 

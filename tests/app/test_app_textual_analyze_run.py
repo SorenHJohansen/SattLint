@@ -13,6 +13,7 @@ from textual.widgets import Button
 from sattlint import ui as app_textual
 from sattlint.core.progress import AnalysisProgressEvent, ProgressPhase
 from sattlint.project.io import init_project, load_project
+from sattlint.ui import _app_textual_actions as app_textual_actions_module
 from sattlint.ui import _app_textual_setup as app_textual_setup_module
 from tests.helpers.app_textual_support import (
     isolate_app_config_path,
@@ -107,7 +108,7 @@ def test_textual_analyze_run_selected_surfaces_variable_issue_output_from_real_a
 
     def _fake_checks(app_instance: app_textual.SattLintTextualApp, selected_keys: list[str] | None) -> None:
         app_instance._write_output("=== Target: ProgramA ===")
-        app_instance._write_output("Report: Variable issues")
+        app_instance._write_output("Variable issues: 12 findings")
         seen_keys.append(None if selected_keys is None else list(selected_keys))
 
     async def _run() -> None:
@@ -143,7 +144,7 @@ def test_textual_analyze_run_selected_surfaces_variable_issue_output_from_real_a
             analyzers_list = app_instance.query_one("#analyze-section-analyzers")
             analyzers_list.select("state-inference")
             app_instance._sync_analyze_selection_from_selection_list(analyzers_list)
-            app_instance._write_focused_entry_to_output()
+            app_instance._refresh_analyzer_detail()
             app_instance._refresh_shell_state()
             await pilot.pause()
 
@@ -152,9 +153,9 @@ def test_textual_analyze_run_selected_surfaces_variable_issue_output_from_real_a
             await pilot.pause()
 
             output_text = str(getattr(app_instance.query_one("#output"), "text", ""))
-            assert "Running 1 selected analyzer(s)." in output_text
             assert "=== Target: ProgramA ===" in output_text
-            assert "Report: Variable issues" in output_text
+            assert "Variable issues: 12 findings" in output_text
+            assert "Report: Variable issues" not in output_text
             assert "Selected analyzers completed." in output_text
             assert app_instance.query_one("#interaction-host").has_class("active") is False
             assert app_instance._busy is False
@@ -188,26 +189,26 @@ def test_textual_analyze_running_state_calls_out_output_location() -> None:
             app_instance._active_job_action_id = "action-analyze"
             app_instance._active_job_label = "Run selected analyzers"
             app_instance._refresh_summary()
-            app_instance._write_focused_entry_to_output()
+            app_instance._refresh_analyzer_detail()
             app_instance._refresh_view()
             app_instance._refresh_shell_state()
 
             assert str(app_instance.query_one("#view-note").renderable) == (
-                "Selected analyses are running. Live output is shown in Session output below. "
+                "Selected analyses are running. Live output is shown in the Run log below. "
                 "Choose Cancel run (Esc) to stop it, or Quit to stop it and leave."
             )
             assert str(app_instance.query_one("#output-title").renderable) == (
-                "Session output ⠋ - Run selected analyzers in progress"
+                "Run log ⠋ - Run selected analyzers in progress"
             )
 
             app_instance._advance_output_title_spinner()
             assert str(app_instance.query_one("#output-title").renderable) == (
-                "Session output ⠙ - Run selected analyzers in progress"
+                "Run log ⠙ - Run selected analyzers in progress"
             )
 
-            output_text = getattr(app_instance.query_one("#output"), "text", "")
-            assert "Analyzer:" in output_text
-            assert "Description:" in output_text
+            detail_text = str(app_instance.query_one("#analyze-detail").renderable)
+            assert "Analyzer:" in detail_text
+            assert "Description:" in detail_text
 
     asyncio.run(_run())
 
@@ -266,22 +267,22 @@ def test_textual_analyze_output_title_spinner_advances_one_frame_per_tick() -> N
             )
             app_instance._refresh_shell_state()
 
-            assert str(app_instance.query_one("#output-title").renderable).startswith(f"Session output {frames[0]}")
+            assert str(app_instance.query_one("#output-title").renderable).startswith(f"Run log {frames[0]}")
             for expected in (*frames[1:], frames[0]):
                 app_instance._advance_output_title_spinner()
-                assert str(app_instance.query_one("#output-title").renderable).startswith(f"Session output {expected}")
+                assert str(app_instance.query_one("#output-title").renderable).startswith(f"Run log {expected}")
 
             app_instance._advance_output_title_spinner()
-            assert str(app_instance.query_one("#output-title").renderable).startswith(f"Session output {frames[1]}")
+            assert str(app_instance.query_one("#output-title").renderable).startswith(f"Run log {frames[1]}")
 
             app_instance._refresh_shell_state()
-            assert str(app_instance.query_one("#output-title").renderable).startswith(f"Session output {frames[1]}")
+            assert str(app_instance.query_one("#output-title").renderable).startswith(f"Run log {frames[1]}")
 
             app_instance._busy = False
             app_instance._refresh_shell_state()
             app_instance._busy = True
             app_instance._refresh_shell_state()
-            assert str(app_instance.query_one("#output-title").renderable).startswith(f"Session output {frames[0]}")
+            assert str(app_instance.query_one("#output-title").renderable).startswith(f"Run log {frames[0]}")
 
     asyncio.run(_run())
 
@@ -307,7 +308,7 @@ def test_textual_analyze_buttons_unlock_after_finish_action() -> None:
             analyzers_list = app_instance.query_one("#analyze-section-analyzers")
             analyzers_list.select("comment-code")
             app_instance._sync_analyze_selection_from_selection_list(analyzers_list)
-            app_instance._write_focused_entry_to_output()
+            app_instance._refresh_analyzer_detail()
             app_instance._refresh_shell_state()
             await pilot.pause()
 
@@ -318,7 +319,7 @@ def test_textual_analyze_buttons_unlock_after_finish_action() -> None:
             app_instance._active_job_action_id = "action-analyze"
             app_instance._active_job_label = "Run selected analyzers"
             app_instance._refresh_summary()
-            app_instance._write_focused_entry_to_output()
+            app_instance._refresh_analyzer_detail()
             app_instance._refresh_shell_state()
             await pilot.pause()
 
@@ -330,7 +331,7 @@ def test_textual_analyze_buttons_unlock_after_finish_action() -> None:
 
             assert getattr(app_instance.query_one("#analyze-run-selected"), "disabled", True) is False
             assert getattr(app_instance.query_one("#analyze-clear-selection"), "disabled", True) is False
-            assert str(app_instance.query_one("#output-title").renderable) == "Session output"
+            assert str(app_instance.query_one("#output-title").renderable) == "Run log"
             assert "Selected analyses are running." not in str(app_instance.query_one("#view-note").renderable)
 
     asyncio.run(_run())
@@ -490,7 +491,6 @@ def test_textual_execute_analyzers_dispatches_to_run_checks(monkeypatch: pytest.
     app_instance._execute_analyzers(selected_keys)
 
     assert emitted == [
-        "Running 2 selected analyzer(s).",
         "Selected analyzers completed.",
     ]
     assert called == [["alpha-analyzer", "beta-analyzer"]]
@@ -602,7 +602,6 @@ def test_textual_execute_analyzers_reports_target_load_failures(monkeypatch: pyt
     app_instance._execute_analyzers(("alpha-analyzer",))
 
     assert emitted == [
-        "Running 1 selected analyzer(s).",
         "Analysis finished with problems: 1 target(s) could not be loaded (Broken). Review the output above.",
     ]
 
@@ -636,7 +635,6 @@ def test_textual_execute_analyzers_reports_missing_targets(monkeypatch: pytest.M
 
     assert calls == []
     assert emitted == [
-        "Running 1 selected analyzer(s).",
         "No configured analysis targets are available.",
     ]
 
@@ -688,7 +686,7 @@ def test_textual_execute_analyzers_reports_every_run_problem(
     assert emitted[-1] == f"Analysis finished with problems: {expected_problem}. Review the output above."
 
 
-def test_textual_clear_selected_analyzers_without_a_selection_only_clears_the_output() -> None:
+def test_textual_clear_selected_analyzers_without_a_selection_keeps_the_output() -> None:
     async def _run() -> None:
         app_instance = make_textual_app()
 
@@ -703,7 +701,7 @@ def test_textual_clear_selected_analyzers_without_a_selection_only_clears_the_ou
             await pilot.pause()
 
             assert app_instance._analyze_selected_entry_ids == set()
-            assert getattr(app_instance.query_one("#output"), "text", "") == ""
+            assert "extra output" in getattr(app_instance.query_one("#output"), "text", "")
 
     asyncio.run(_run())
 
@@ -726,7 +724,9 @@ def test_textual_generate_change_review_stops_without_configured_targets(
     app_instance._run_generate_change_review()
 
     assert starts == []
-    assert messages == ["No configured analysis targets are available for analysis."]
+    assert messages == []
+    assert app_instance._status_message == "No configured analysis targets are available for analysis."
+    assert app_instance._status_message_level == "warning"
 
 
 def test_textual_generate_change_review_stops_when_setup_has_no_targets(
@@ -748,7 +748,9 @@ def test_textual_generate_change_review_stops_when_setup_has_no_targets(
     app_instance._run_generate_change_review()
 
     assert starts == []
-    assert messages == ["No configured analysis targets are available for Change Review."]
+    assert messages == []
+    assert app_instance._status_message == "No configured analysis targets are available for Change Review."
+    assert app_instance._status_message_level == "warning"
 
 
 def test_textual_execute_generate_change_review_uses_the_open_project_settings(
@@ -845,65 +847,90 @@ def _analyzer_specs() -> list[object]:
     return [SimpleNamespace(key="alpha", name="Alpha", description="Alpha checks", category="correctness")]
 
 
-def test_save_analyzer_selection_writes_the_project(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_persist_analyzer_selection_writes_the_project(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = make_textual_app(get_enabled_analyzers_fn=_analyzer_specs)
     assert app_instance._project is not None
     app_instance._analyze_selected_entry_ids = {"alpha"}
-    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
     messages: list[str] = []
     monkeypatch.setattr(app_instance, "_write_output", messages.append)
 
-    app_instance._save_analyzer_selection()
+    app_instance._persist_analyzer_selection()
 
     assert load_project(app_instance._project.path).data["analyzers"] == ["alpha"]
-    assert messages == ["Saved 1 selected analyzer to the configuration."]
+    assert messages == []
+    assert app_instance._dirty is False
 
 
-def test_save_analyzer_selection_restores_the_old_list_on_save_failure(
+def test_persist_analyzer_selection_preserves_the_previous_dirty_state() -> None:
+    app_instance = make_textual_app(get_enabled_analyzers_fn=_analyzer_specs)
+    app_instance._analyze_selected_entry_ids = {"alpha"}
+    app_instance._dirty = True
+
+    app_instance._persist_analyzer_selection()
+
+    assert load_project(app_instance._project.path).data["analyzers"] == ["alpha"]
+    assert app_instance._dirty is True
+
+
+def test_persist_analyzer_selection_keeps_the_selection_and_reports_once_on_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app_instance = make_textual_app(get_enabled_analyzers_fn=_analyzer_specs)
-    assert app_instance._project is not None
     app_instance._analyze_selected_entry_ids = {"alpha"}
-    app_instance._project.data["analyzers"] = ["old"]
-    monkeypatch.setattr(app_instance, "_persist_project", lambda: False)
+    app_instance._project.data["analyzers"] = []
+    messages: list[str] = []
+    errors: list[tuple[str, str]] = []
+    monkeypatch.setattr(app_instance, "_write_output", messages.append)
+    monkeypatch.setattr(app_instance, "_report_error", lambda title, message: errors.append((title, message)))
 
-    app_instance._save_analyzer_selection()
+    def _fail(*_args: object, **_kwargs: object) -> None:
+        raise OSError("read-only file system")
 
-    assert app_instance._project.data["analyzers"] == ["old"]
+    monkeypatch.setattr(app_textual_actions_module, "_save_slproj", _fail)
+
+    app_instance._persist_analyzer_selection()
+    app_instance._persist_analyzer_selection()
+
+    assert app_instance._analyze_selected_entry_ids == {"alpha"}
+    assert app_instance._dirty is True
+    assert errors == []
+    assert messages == []
+    assert "Could not save the analyzer selection" in app_instance._status_message
+    assert app_instance._status_message_level == "warning"
+    # The selection stays in memory, but the file on disk is unchanged.
+    assert load_project(app_instance._project.path).data["analyzers"] == []
 
 
-def test_save_analyzer_selection_reports_missing_project_and_selection(
+def test_persist_analyzer_selection_clears_its_own_dirty_flag_on_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    app_instance = make_textual_app(get_enabled_analyzers_fn=_analyzer_specs)
+    app_instance._analyze_selected_entry_ids = {"alpha"}
+    monkeypatch.setattr(app_instance, "_persist_project", lambda **_kwargs: False)
+
+    app_instance._persist_analyzer_selection()
+
+    assert app_instance._dirty is True
+    assert app_instance._analyzer_save_failed is True
+
+    monkeypatch.setattr(app_instance, "_persist_project", lambda **_kwargs: True)
+    app_instance._persist_analyzer_selection()
+
+    assert app_instance._dirty is False
+    assert app_instance._analyzer_save_failed is False
+
+
+def test_persist_analyzer_selection_skips_a_missing_project_and_a_migration() -> None:
     no_project = make_textual_app(project=False)
-    messages: list[str] = []
-    monkeypatch.setattr(no_project, "_write_output", messages.append)
-    no_project._save_analyzer_selection()
-    assert messages == ["No configuration is open, so the selection cannot be saved."]
+    no_project._persist_analyzer_selection()
 
-    app_instance = make_textual_app(get_enabled_analyzers_fn=_analyzer_specs)
-    messages.clear()
-    monkeypatch.setattr(app_instance, "_write_output", messages.append)
-    app_instance._save_analyzer_selection()
-    assert messages == ["Select at least one analyzer before saving the selection."]
-
-
-def test_save_analyzer_selection_reports_an_unreadable_project(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = make_textual_app(get_enabled_analyzers_fn=_analyzer_specs)
     app_instance._analyze_selected_entry_ids = {"alpha"}
-    messages: list[str] = []
-    monkeypatch.setattr(app_instance, "_write_output", messages.append)
+    app_instance._migration_required = True
 
-    app_instance._project = SimpleNamespace(data=None)
-    app_instance._save_analyzer_selection()
-    assert messages == ["The open configuration cannot be updated."]
+    app_instance._persist_analyzer_selection()
 
-    class _BadDict(dict[str, object]):
-        def __setitem__(self, _key: str, _value: object) -> None:
-            raise TypeError("read only")
-
-    messages.clear()
-    app_instance._project = SimpleNamespace(data=_BadDict())
-    app_instance._save_analyzer_selection()
-    assert messages == ["The open configuration cannot be updated."]
+    assert app_instance._dirty is True
+    assert "Migrate" in app_instance._status_message
+    assert app_instance._status_message_level == "warning"
+    assert load_project(app_instance._project.path).data["analyzers"] == []

@@ -27,8 +27,10 @@ from sattlint.runs.finding_keys import finding_acknowledgement_key
 from sattlint.ui import _app_textual_results as results_module
 from sattlint.ui import _app_textual_settings as settings_module
 from sattlint.ui import _app_textual_setup_targets as app_textual_setup_targets_module
+from sattlint.ui import _app_textual_widgets as widgets_module
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.app_textual_support import (
+    MINIMUM_TERMINAL_SIZE,
     isolate_app_config_path,
     isolate_textual_projects,
     make_textual_app,
@@ -609,7 +611,23 @@ def _run_record(run_id: str) -> RunRecord:
     )
 
 
-def test_results_tree_announces_shown_results_only_when_the_run_changes(
+def test_large_run_paints_a_loading_line_before_rendering(monkeypatch: pytest.MonkeyPatch) -> None:
+    states: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        results_module, "_set_results_pane_empty_states", lambda *_args, **kwargs: states.append(kwargs)
+    )
+    monkeypatch.setattr(results_module, "_RESULTS_LOADING_FINDING_THRESHOLD", 0)
+    app_instance = _tree_render_app([])
+    app_instance.call_after_refresh = lambda *_args, **_kwargs: None
+    app_instance._render_selected_run = lambda: None
+
+    results_module._render_loaded_results_record(_results_host(app_instance), _run_record("r1"))
+
+    assert states
+    assert states[0]["tree_text"] == results_module._RESULTS_LOADING
+
+
+def test_results_tree_does_not_write_a_transient_hint_to_the_run_log(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     messages: list[str] = []
@@ -621,22 +639,21 @@ def test_results_tree_announces_shown_results_only_when_the_run_changes(
         return results_module._ModuleNavigation()
 
     monkeypatch.setattr(results_module, "_populate_module_navigation", record_populated)
-    announcement = "Select a module to inspect its findings."
 
     results_module._render_results_tree(_results_host(app_instance), _run_record("r1"))
 
     assert populated == ["r1"]
-    assert messages == [announcement]
+    assert messages == []
 
     results_module._render_results_tree(_results_host(app_instance), _run_record("r1"))
 
     assert populated == ["r1"]
-    assert messages == [announcement]
+    assert messages == []
 
     results_module._render_results_tree(_results_host(app_instance), _run_record("r2"))
 
     assert populated == ["r1", "r2"]
-    assert messages == [announcement, announcement]
+    assert messages == []
 
 
 def test_results_highlight_defers_and_coalesces_run_loads(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -660,7 +677,7 @@ def test_results_highlight_defers_and_coalesces_run_loads(monkeypatch: pytest.Mo
     monkeypatch.setattr(
         results_module,
         "load_run",
-        lambda run_id: loaded.append(run_id) or SimpleNamespace(run_id=run_id),
+        lambda run_id: loaded.append(run_id) or SimpleNamespace(run_id=run_id, occurrence_count=0),
     )
 
     setup_host = cast(app_textual_setup_targets_module._SetupTargetsHost, app_instance)
@@ -683,16 +700,30 @@ def test_results_highlight_defers_and_coalesces_run_loads(monkeypatch: pytest.Mo
 def test_delete_selected_run_asks_before_removing_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
     messages: list[str] = []
     deleted: list[str] = []
-    presented: list[tuple[object, Callable[[object], object] | None]] = []
-    app_instance = SimpleNamespace(_selected_run_record=_run_record("r1"), _active_request=None)
+    refreshed: list[list[object]] = []
+    pushed: list[tuple[object, Callable[[object], object] | None]] = []
+    app_instance = SimpleNamespace(
+        _selected_run_record=_run_record("r1"),
+        _active_request=None,
+        _results_run_summaries=[],
+        _selected_results_module=None,
+        _results_tree_run_id=None,
+        _results_tree_render_key=None,
+        _results_tree_widget=None,
+        _results_findings_widget=None,
+        _results_acknowledged=frozenset(),
+        _results_navigation=None,
+    )
     app_instance._write_output = lambda text: messages.append(str(text))
-    app_instance._refresh_results_view = lambda: None
+    app_instance.set_status = lambda message, level="info": messages.append(str(message))
     app_instance._refresh_shell_state = lambda: None
+    app_instance._render_selected_run = lambda: None
+    app_instance._refresh_results_runs_list = lambda summaries=None: refreshed.append(list(summaries or []))
 
-    def _present(request: object, on_response_fn: Callable[[object], object] | None = None) -> None:
-        presented.append((request, on_response_fn))
+    def _push_screen(screen: object, callback: Callable[[object], object] | None = None) -> None:
+        pushed.append((screen, callback))
 
-    app_instance.present_request = _present
+    app_instance.push_screen = _push_screen
     monkeypatch.setattr(
         results_module,
         "delete_run",
@@ -702,11 +733,12 @@ def test_delete_selected_run_asks_before_removing_the_run(monkeypatch: pytest.Mo
     results_module._delete_selected_run(_results_host(app_instance))
 
     assert deleted == []
-    assert len(presented) == 1
-    request, callback = presented[0]
+    assert len(pushed) == 1
+    screen, callback = pushed[0]
+    assert isinstance(screen, widgets_module._ConfirmScreenImpl)
+    assert screen._confirm_title == "Delete run"
+    assert "cannot be undone" in screen._confirm_message
     assert callback is not None
-    assert getattr(request, "kind", None) == "confirm"
-    assert "cannot be undone" in getattr(request, "message", "")
 
     callback(False)
 
@@ -719,6 +751,221 @@ def test_delete_selected_run_asks_before_removing_the_run(monkeypatch: pytest.Mo
     assert deleted == ["r1"]
     assert app_instance._selected_run_record is None
     assert messages[-1] == "Deleted run 2026-09-06 10:05:00."
+    assert refreshed == [[]]
+
+
+def test_delete_run_modal_keeps_results_behind_it_and_escape_cancels(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_path = Path("/p/a.slproj")
+    first = _project_record("modal-run-1", str(project_path), finished_at="2026-09-06T10:05:00Z")
+    summaries = (RunSummary.from_record(first),)
+    deleted: list[str] = []
+
+    async def _run() -> None:
+        app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Root"]})
+        app_instance._project_path = project_path
+        monkeypatch.setattr(results_module, "list_runs", lambda **_kwargs: summaries)
+        monkeypatch.setattr(results_module, "load_run", lambda run_id: first if run_id == first.run_id else None)
+        monkeypatch.setattr(results_module, "delete_run", lambda run_id: deleted.append(run_id) or True)
+
+        async with app_instance.run_test(size=(140, 40)) as pilot:
+            await pilot.press("ctrl+2")
+            await pilot.pause()
+            assert app_instance._active_view == "results"
+            assert app_instance.query_one("#results-browser").has_class("is-hidden") is False
+
+            app_instance._delete_selected_run()
+            await pilot.pause()
+
+            assert isinstance(app_instance.screen, widgets_module._ConfirmScreenImpl)
+            # The modal floats over the Results view; the view is not replaced.
+            assert app_instance.query_one("#results-browser").has_class("is-hidden") is False
+            assert app_instance._selected_run_record is not None
+            assert app_instance._selected_run_record.run_id == first.run_id
+
+            await pilot.press("escape")
+            await pilot.pause()
+
+            assert len(app_instance.screen_stack) == 1
+            assert deleted == []
+            assert app_instance._active_view == "results"
+            assert app_instance._selected_run_record is not None
+            assert app_instance._selected_run_record.run_id == first.run_id
+
+    asyncio.run(_run())
+
+
+def test_delete_run_modal_yes_removes_the_run_and_selects_the_next(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_path = Path("/p/a.slproj")
+    first = _project_record("modal-run-1", str(project_path), finished_at="2026-09-06T10:05:00Z")
+    second = _project_record("modal-run-2", str(project_path), finished_at="2026-09-06T11:05:00Z")
+    summaries = (RunSummary.from_record(first), RunSummary.from_record(second))
+    records = {first.run_id: first, second.run_id: second}
+    deleted: list[str] = []
+
+    async def _run() -> None:
+        app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Root"]})
+        app_instance._project_path = project_path
+        monkeypatch.setattr(results_module, "list_runs", lambda **_kwargs: summaries)
+        monkeypatch.setattr(results_module, "load_run", lambda run_id: records.get(run_id))
+        monkeypatch.setattr(results_module, "delete_run", lambda run_id: deleted.append(run_id) or True)
+
+        async with app_instance.run_test(size=(140, 40)) as pilot:
+            await pilot.press("ctrl+2")
+            await pilot.pause()
+            assert app_instance._selected_run_record is not None
+            assert app_instance._selected_run_record.run_id == first.run_id
+
+            app_instance._delete_selected_run()
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+
+            assert deleted == [first.run_id]
+            assert len(app_instance.screen_stack) == 1
+            assert app_instance._active_view == "results"
+            assert app_instance._selected_run_record is not None
+            assert app_instance._selected_run_record.run_id == second.run_id
+            runs_list = app_instance.query_one("#results-runs-list", ListView)
+            assert len(runs_list.children) == 1
+            assert [summary.run_id for summary in app_instance._results_run_summaries] == [second.run_id]
+
+    asyncio.run(_run())
+
+
+def test_results_no_project_shows_empty_state_in_the_detail_panes() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app(project=False)
+
+        async with app_instance.run_test(size=(120, 40)) as pilot:
+            await pilot.press("ctrl+2")
+            await pilot.pause()
+
+            tree_empty = app_instance.query_one("#results-tree-host .results-empty-state")
+            findings_empty = app_instance.query_one("#results-findings-host .results-empty-state")
+            assert str(getattr(tree_empty, "renderable", "")) == results_module._RESULTS_NO_PROJECT
+            assert str(getattr(findings_empty, "renderable", "")) == results_module._RESULTS_NO_PROJECT
+            results_item = next(iter(app_instance.query_one("#results-runs-list").children))
+            results_notice = str(next(iter(results_item.children)).renderable)
+            assert "No configuration is open" in results_notice
+
+    asyncio.run(_run())
+
+
+def test_results_no_runs_empty_state_is_visible_at_the_minimum_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Root"]})
+        app_instance._project_path = Path("/p/a.slproj")
+        monkeypatch.setattr(results_module, "list_runs", lambda **_kwargs: ())
+
+        async with app_instance.run_test(size=(120, 40)) as pilot:
+            await pilot.press("ctrl+2")
+            await pilot.pause()
+
+            for selector, text in (
+                ("#results-runs-col .results-empty-state", results_module._RESULTS_NO_RUNS),
+                ("#results-tree-host .results-empty-state", results_module._RESULTS_SELECT_RUN),
+                ("#results-findings-host .results-empty-state", results_module._RESULTS_SELECT_MODULE),
+            ):
+                widget = app_instance.query_one(selector)
+                assert str(getattr(widget, "renderable", "")) == text
+
+    asyncio.run(_run())
+
+
+def test_deleting_a_middle_run_highlights_the_next_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_path = Path("/p/a.slproj")
+    records = {
+        run_id: replace(
+            _record(),
+            run_id=run_id,
+            finished_at=f"2026-09-06T10:0{index}:00Z",
+            project_path=str(project_path),
+        )
+        for index, run_id in enumerate(("r1", "r2", "r3"), start=1)
+    }
+    summaries = tuple(RunSummary.from_record(records[run_id]) for run_id in ("r1", "r2", "r3"))
+
+    async def _run() -> None:
+        app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Root"]})
+        app_instance._project_path = project_path
+        monkeypatch.setattr(results_module, "list_runs", lambda **_kwargs: summaries)
+        monkeypatch.setattr(results_module, "load_run", lambda run_id: records.get(run_id))
+
+        async with app_instance.run_test(size=MINIMUM_TERMINAL_SIZE) as pilot:
+            await pilot.press("ctrl+2")
+            await pilot.pause()
+
+            app_instance._results_run_summaries = list(summaries)
+            app_instance._selected_run_record = records["r2"]
+            results_module._apply_deleted_run(_results_host(app_instance), "r2")
+            await pilot.pause()
+            await pilot.pause()
+
+            assert app_instance._selected_run_record is not None
+            assert app_instance._selected_run_record.run_id == "r3"
+            assert app_instance.query_one("#results-runs-list", ListView).index == 1
+
+    asyncio.run(_run())
+
+
+def test_deleting_the_open_project_replaces_results_empty_states(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Root"]})
+        app_instance._project_path = Path("/p/a.slproj")
+        monkeypatch.setattr(results_module, "list_runs", lambda **_kwargs: ())
+
+        async with app_instance.run_test(size=MINIMUM_TERMINAL_SIZE) as pilot:
+            await pilot.press("ctrl+2")
+            await pilot.pause()
+            assert list(app_instance.query(".results-empty-state"))
+
+            app_instance._show_results_no_project()
+            await pilot.pause()
+
+            tree_empty = app_instance.query_one("#results-tree-host .results-empty-state")
+            findings_empty = app_instance.query_one("#results-findings-host .results-empty-state")
+            assert str(getattr(tree_empty, "renderable", "")) == results_module._RESULTS_NO_PROJECT
+            assert str(getattr(findings_empty, "renderable", "")) == results_module._RESULTS_NO_PROJECT
+
+    asyncio.run(_run())
+
+
+def test_results_selected_run_without_findings_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    project_path = Path("/p/a.slproj")
+    target = _record().targets[0]
+    record = replace(
+        _record(),
+        run_id="empty-run",
+        project_path=str(project_path),
+        targets=(replace(target, analyzers=()),),
+    )
+    summary = RunSummary.from_record(record)
+
+    async def _run() -> None:
+        app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Root"]})
+        app_instance._project_path = project_path
+        monkeypatch.setattr(results_module, "list_runs", lambda **_kwargs: (summary,))
+        monkeypatch.setattr(results_module, "load_run", lambda _run_id: record)
+
+        async with app_instance.run_test(size=(120, 40)) as pilot:
+            await pilot.press("ctrl+2")
+            await pilot.pause()
+
+            findings_report = app_instance._results_findings_widget
+            assert findings_report is not None
+            assert str(findings_report.renderable) == results_module._NO_FINDINGS_IN_RUN
+
+    asyncio.run(_run())
 
 
 def test_results_run_summaries_match_the_project_path_and_drop_legacy_runs(
@@ -730,7 +977,7 @@ def test_results_run_summaries_match_the_project_path_and_drop_legacy_runs(
         SimpleNamespace(run_id="legacy", project_path="", project_tag="RootProgram"),
         SimpleNamespace(run_id="legacy-other", project_path="", project_tag="AnotherProgram"),
     ]
-    monkeypatch.setattr(results_module, "list_runs", lambda: list(summaries))
+    monkeypatch.setattr(results_module, "list_runs", lambda **_kwargs: list(summaries))
     app_instance = SimpleNamespace(
         _cfg={"analyzed_programs_and_libraries": ["RootProgram"]},
         _project_path=Path("/p/a.slproj"),
@@ -752,7 +999,7 @@ def test_results_run_summaries_keep_case_different_project_paths_apart(
     summaries = [
         SimpleNamespace(run_id="different-case", project_path="/P/A.SLPROJ", project_tag="RootProgram"),
     ]
-    monkeypatch.setattr(results_module, "list_runs", lambda: list(summaries))
+    monkeypatch.setattr(results_module, "list_runs", lambda **_kwargs: list(summaries))
     app_instance = SimpleNamespace(
         _cfg={"analyzed_programs_and_libraries": ["RootProgram"]},
         _project_path=Path("/p/a.slproj"),
@@ -787,25 +1034,44 @@ def test_project_path_key_follows_the_platform_path_rule() -> None:
     assert results_module._project_path_key(raw_path) == os.path.normcase(str(Path(raw_path).resolve()))
 
 
-def test_results_empty_state_is_reported_once_per_open_project(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_results_empty_state_is_rendered_in_view() -> None:
     messages: list[str] = []
+
+    class _Pane:
+        def __init__(self) -> None:
+            self.children: list[object] = []
+
+        def mount(self, widget: object) -> None:
+            self.children.append(widget)
+
+    panes = {selector: _Pane() for selector in ("#results-runs-col", "#results-tree-host", "#results-findings-host")}
     app_instance = SimpleNamespace(
         _results_run_summaries=[],
-        _results_empty_state_written=False,
         _selected_run_record=None,
         _selected_results_module=None,
         _results_tree_run_id=None,
         _results_tree_render_key=None,
         _results_tree_widget=None,
         _results_findings_widget=None,
+        _project_path=None,
+        _results_acknowledged=frozenset(),
+        _results_navigation=None,
     )
-    app_instance._refresh_results_runs_list = lambda: None
+    app_instance.query_exactly_one = lambda selector, _expected=None: panes[selector]
+    app_instance._refresh_results_runs_list = lambda summaries=None: None
     app_instance._write_output = lambda text: messages.append(str(text))
 
     results_module._refresh_results_view(_results_host(app_instance))
-    results_module._refresh_results_view(_results_host(app_instance))
 
-    assert messages == ["No saved runs for this configuration. Run analyses from the Analyze view."]
+    assert messages == []
+    expected = {
+        "#results-runs-col": results_module._RESULTS_NO_RUNS,
+        "#results-tree-host": results_module._RESULTS_SELECT_RUN,
+        "#results-findings-host": results_module._RESULTS_SELECT_MODULE,
+    }
+    for selector, text in expected.items():
+        [empty_state] = panes[selector].children
+        assert str(getattr(empty_state, "renderable", "")) == text
 
 
 def test_results_tree_expand_and_collapse_use_public_node_state() -> None:
@@ -813,7 +1079,7 @@ def test_results_tree_expand_and_collapse_use_public_node_state() -> None:
     child = tree.root.add("child")
     grandchild = child.add("grandchild")
 
-    app_instance = SimpleNamespace(_results_tree_widget=tree, _write_output=lambda _text: None)
+    app_instance = SimpleNamespace(_results_tree_widget=tree, set_status=lambda message, level="info": None)
 
     results_module._expand_all_results(_results_host(app_instance))
     assert child.is_expanded is True
@@ -1094,6 +1360,7 @@ def test_toggle_results_acknowledgement_persists_the_new_set(monkeypatch: pytest
         _selected_run_record=None,
     )
     app_instance._write_output = lambda text: messages.append(str(text))
+    app_instance.set_status = lambda message, level="info": messages.append(str(message))
 
     results_module._toggle_results_acknowledgement(_results_host(app_instance), "r1", "key-a")
 
@@ -1221,7 +1488,7 @@ def test_acknowledgement_reports_a_cache_write_failure(monkeypatch: pytest.Monke
         _results_findings_widget=None,
         _results_navigation=None,
         _selected_run_record=None,
-        _write_output=messages.append,
+        set_status=lambda message, level="info": messages.append(message),
     )
 
     results_module._toggle_results_acknowledgement(_results_host(host), "r1", "key")
@@ -1245,7 +1512,7 @@ def test_toggle_show_empty_analyzers_flips_the_flag_and_rerenders() -> None:
     messages: list[str] = []
     renders: list[bool] = []
     host = SimpleNamespace(_results_show_empty_analyzers_flag=False)
-    host._write_output = messages.append
+    host.set_status = lambda message, level="info": messages.append(message)
     host._render_selected_run = lambda: renders.append(True)
     host._results_show_empty_analyzers = lambda: host._results_show_empty_analyzers_flag
 
@@ -1263,7 +1530,7 @@ def test_toggle_show_empty_analyzers_flips_the_flag_and_rerenders() -> None:
 
 def test_expand_and_collapse_all_report_when_no_tree_is_loaded() -> None:
     messages: list[str] = []
-    host = SimpleNamespace(_results_tree_widget=None, _write_output=messages.append)
+    host = SimpleNamespace(_results_tree_widget=None, set_status=lambda message, level="info": messages.append(message))
 
     results_module._expand_all_results(_results_host(host))
     results_module._collapse_all_results(_results_host(host))
@@ -1287,7 +1554,7 @@ def test_refresh_results_view_reports_an_unloadable_run(monkeypatch: pytest.Monk
 
 def test_delete_selected_run_reports_no_selection() -> None:
     messages: list[str] = []
-    host = SimpleNamespace(_selected_run_record=None, _write_output=messages.append)
+    host = SimpleNamespace(_selected_run_record=None, set_status=lambda message, level="info": messages.append(message))
 
     results_module._delete_selected_run(_results_host(host))
 
@@ -1313,8 +1580,8 @@ def test_delete_selected_run_reports_a_failed_delete(monkeypatch: pytest.MonkeyP
     host = SimpleNamespace(
         _selected_run_record=_record(),
         _active_request=None,
-        _write_output=messages.append,
-        present_request=lambda _request, on_response_fn=None: callbacks.append(on_response_fn),
+        set_status=lambda message, level="info": messages.append(message),
+        push_screen=lambda _screen, callback=None: callbacks.append(callback),
     )
     monkeypatch.setattr(results_module, "delete_run", lambda _run_id: False)
 
@@ -1359,7 +1626,15 @@ def test_apply_pending_results_run_selection_reports_a_missing_run(monkeypatch: 
 
 
 def test_render_selected_run_does_nothing_without_a_record() -> None:
-    results_module._render_selected_run(_results_host(SimpleNamespace(_selected_run_record=None)))
+    results_module._render_selected_run(
+        _results_host(
+            SimpleNamespace(
+                _selected_run_record=None,
+                _results_tree_widget=None,
+                _results_findings_widget=None,
+            )
+        )
+    )
 
 
 def test_tree_selection_handler_ignores_nodes_without_a_module() -> None:
@@ -1394,7 +1669,7 @@ def test_textual_results_run_list_tracks_the_selected_run(monkeypatch: pytest.Mo
     async def _run() -> None:
         app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Root"]})
         app_instance._project_path = project_path
-        monkeypatch.setattr(results_module, "list_runs", lambda: summaries)
+        monkeypatch.setattr(results_module, "list_runs", lambda **_kwargs: summaries)
         monkeypatch.setattr(results_module, "load_run", lambda run_id: records.get(run_id))
 
         async with app_instance.run_test(size=(140, 40)) as pilot:
@@ -1420,19 +1695,25 @@ def test_textual_results_run_list_tracks_the_selected_run(monkeypatch: pytest.Mo
             await pilot.pause()
             assert app_instance._selected_run_record.run_id == "w7d-run-2"
 
-            monkeypatch.setattr(results_module, "list_runs", lambda: ())
+            monkeypatch.setattr(results_module, "list_runs", lambda **_kwargs: ())
             app_instance._refresh_results_view()
             await pilot.pause()
 
             assert len(runs_list.children) == 0
             tree = app_instance._results_tree_widget
             assert tree is not None
-            assert "No matching runs" in str(tree.root.label)
+            assert tree.display is False
             findings_report = app_instance._results_findings_widget
             assert findings_report is not None
-            assert "No findings" in str(findings_report.renderable)
-            assert app_instance._session_output_lines[-1] == (
-                "No saved runs for this configuration. Run analyses from the Analyze view."
+            assert findings_report.display is False
+            empty_runs = app_instance.query_one("#results-runs-col .results-empty-state")
+            empty_tree = app_instance.query_one("#results-tree-host .results-empty-state")
+            empty_findings = app_instance.query_one("#results-findings-host .results-empty-state")
+            assert str(getattr(empty_runs, "renderable", "")) == results_module._RESULTS_NO_RUNS
+            assert str(getattr(empty_tree, "renderable", "")) == results_module._RESULTS_SELECT_RUN
+            assert str(getattr(empty_findings, "renderable", "")) == results_module._RESULTS_SELECT_MODULE
+            assert not any(
+                "No saved runs for this configuration" in line for line in app_instance._session_output_lines
             )
 
     asyncio.run(_run())
@@ -1447,7 +1728,7 @@ def test_textual_results_rerender_and_acknowledgement_controls(monkeypatch: pyte
         saved: list[tuple[str, set[str]]] = []
         app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Root"]})
         app_instance._project_path = project_path
-        monkeypatch.setattr(results_module, "list_runs", lambda: (summary,))
+        monkeypatch.setattr(results_module, "list_runs", lambda **_kwargs: (summary,))
         monkeypatch.setattr(results_module, "load_run", lambda run_id: record if run_id == record.run_id else None)
         monkeypatch.setattr(results_module, "load_run_acknowledgements", lambda _run_id: frozenset())
         monkeypatch.setattr(
@@ -1482,7 +1763,7 @@ def test_textual_results_rerender_and_acknowledgement_controls(monkeypatch: pyte
             assert len(saved) == 1
             assert saved[0][0] == record.run_id
             assert len(saved[0][1]) == 1
-            assert "Acknowledged finding." in app_instance._session_output_lines
+            assert app_instance._status_message == "Acknowledged finding."
             acknowledged = findings_report.renderable
             assert isinstance(acknowledged, Text)
             assert "\u2713" in acknowledged.plain
@@ -1542,7 +1823,9 @@ def test_results_prune_unreadable_runs_runs_once(monkeypatch: pytest.MonkeyPatch
         return SimpleNamespace(unreadable=2)
 
     monkeypatch.setattr(results_module, "prune_unreadable_runs", _prune)
-    host = SimpleNamespace(_unreadable_runs_pruned=False, _write_output=messages.append)
+    host = SimpleNamespace(
+        _unreadable_runs_pruned=False, set_status=lambda message, level="info": messages.append(message)
+    )
 
     results_module._prune_unreadable_runs_once(_results_host(host))
     results_module._prune_unreadable_runs_once(_results_host(host))
