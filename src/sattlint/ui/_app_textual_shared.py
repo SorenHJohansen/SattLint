@@ -10,8 +10,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypeGuard, overload
 
+from rich.console import Console
+from rich.rule import Rule
+from rich.text import Text
 from textual import constants as _textual_constants
-from textual.widgets import RichLog, Static
+from textual.containers import VerticalScroll
+from textual.css.query import NoMatches, WrongType
+from textual.widgets import Static
 
 from ..cli.interaction import MenuInteraction
 from ..config.types import ConfigDict
@@ -19,6 +24,7 @@ from ..project.root_order import ordered_roots
 from ..project.targets import ProjectTargetCandidate, scan_project_target_candidates
 
 if TYPE_CHECKING:
+    from textual.app import ComposeResult
     from textual.visual import VisualType
     from textual.widget import Widget
 
@@ -84,12 +90,28 @@ class _CompatStatic(Static):
         return self.content
 
 
-class _SessionOutputLog(RichLog):
+class _SessionOutputLog(VerticalScroll):
+    """The Run log: selectable text in a scroll container, like the other panes.
+
+    The log keeps the text it was asked to display in a single ``Static`` so
+    text selection goes through the same path as the analyzer detail and the
+    other read-only boxes. Output is appended to a ``Text`` and flushed once per
+    event-loop turn so a burst of lines does not re-render the pane per line.
+    """
+
     def __init__(self, *, id: str | None = None, classes: str | None = None) -> None:
-        super().__init__(id=id, classes=classes, wrap=True, highlight=False, markup=False, auto_scroll=False)
+        super().__init__(id=id, classes=classes)
         self._plain_text_parts: list[str] = []
+        self._content = Text()
+        self._flush_scheduled = False
+        self._follow = True
         self.read_only = True
-        self.show_line_numbers = False
+
+    def compose(self) -> ComposeResult:
+        yield _CompatStatic("", id="output-text")
+
+    def on_mount(self) -> None:
+        self._flush()
 
     @property
     def text(self) -> str:
@@ -97,11 +119,70 @@ class _SessionOutputLog(RichLog):
 
     @property
     def selected_text(self) -> str:
-        return ""
+        try:
+            text_widget = self.query_one("#output-text", _CompatStatic)
+        except (NoMatches, WrongType):
+            return ""
+        selection = text_widget.text_selection
+        if selection is None:
+            return ""
+        extracted = text_widget.get_selection(selection)
+        return "" if extracted is None else extracted[0]
 
     def append_plain_text(self, text: str) -> None:
         if text:
             self._plain_text_parts.append(text)
+
+    def write(self, content: object, *, scroll_end: bool | None = None) -> None:
+        self._follow = self.is_vertical_scroll_end
+        self._append_renderable(content)
+        self._schedule_flush()
+
+    def clear(self) -> None:
+        self._content = Text()
+        self._plain_text_parts.clear()
+        self._flush_scheduled = False
+        self._flush()
+
+    def _append_renderable(self, content: object) -> None:
+        text = self._content
+        if text.plain and not text.plain.endswith("\n"):
+            text.append("\n")
+        if isinstance(content, Rule):
+            text.append_text(self._rule_text(content))
+        elif isinstance(content, Text):
+            text.append_text(content)
+        elif isinstance(content, str):
+            text.append(content)
+
+    def _rule_text(self, rule: Rule) -> Text:
+        width = max(self.content_size.width or self.size.width or 80, 20)
+        console = Console(width=width, legacy_windows=False)
+        rendered = Text()
+        for segment in console.render(rule, console.options.update(width=width)):
+            rendered.append(segment.text, segment.style)
+        rendered.rstrip()
+        return rendered
+
+    def _schedule_flush(self) -> None:
+        if not self.is_mounted or self._flush_scheduled:
+            return
+        self._flush_scheduled = True
+        self.call_later(self._flush)
+
+    def _flush(self) -> None:
+        self._flush_scheduled = False
+        try:
+            text_widget = self.query_one("#output-text", _CompatStatic)
+        except (NoMatches, WrongType):
+            return
+        text_widget.update(self._content)
+        if self._follow:
+            self.call_after_refresh(self._scroll_to_end_if_following)
+
+    def _scroll_to_end_if_following(self) -> None:
+        if self._follow:
+            self.scroll_end(animate=False)
 
 
 class _QueryHost(Protocol):

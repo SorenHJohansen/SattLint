@@ -202,6 +202,8 @@ def resolve_moduletype_def_strict(
     moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
     library_dependencies: Mapping[str, Iterable[str]] | None = None,
     source_dependencies: Mapping[str, Iterable[str]] | None = None,
+    *,
+    respect_privacy: bool = True,
 ) -> ModuleTypeDef:
     key = identifier_key(moduletype_name)
     available_names: Callable[[], list[str]] | None
@@ -228,6 +230,7 @@ def resolve_moduletype_def_strict(
         library_dependencies=library_dependencies,
         source_dependencies=source_dependencies,
         available_names=available_names,
+        respect_privacy=respect_privacy,
     )
 
 

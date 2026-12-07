@@ -17,6 +17,8 @@ from types import SimpleNamespace
 import pytest
 from textual.css.query import NoMatches
 from textual.css.stylesheet import Stylesheet
+from textual.geometry import Offset
+from textual.selection import Selection
 from textual.widgets import Button, Footer
 
 from sattlint import ui as app_textual
@@ -134,6 +136,32 @@ def test_textual_ctrl_c_copy_binding_copies_run_log() -> None:
             assert copied[-1] in getattr(app_instance.query_one("#output"), "text", "")
             assert "Copied all Run log because no text was selected." in status_text
             assert "Copied all Run log because no text was selected." not in output_text
+
+    asyncio.run(_run())
+
+
+def test_textual_ctrl_c_copies_the_run_log_selection() -> None:
+    async def _run() -> None:
+        copied: list[str] = []
+        app_instance = make_textual_app()
+        app_instance.copy_to_clipboard = lambda text: copied.append(text)
+
+        async with app_instance.run_test(size=MINIMUM_TERMINAL_SIZE) as pilot:
+            await pilot.pause()
+            output = app_instance.query_one("#output", app_textual_shared_module._SessionOutputLog)
+            app_instance._write_output("first line\nsecond line")
+            await pilot.pause()
+
+            text_widget = app_instance.query_one("#output-text", _CompatStatic)
+            lines = str(text_widget.renderable).splitlines()
+            row = next(index for index, line in enumerate(lines) if line.startswith("second line"))
+            app_instance.screen.selections = {text_widget: Selection(Offset(0, row), Offset(6, row))}
+            await pilot.pause()
+            await pilot.press("ctrl+c")
+            await pilot.pause()
+
+            assert output.selected_text == "second"
+            assert copied[-1] == "second"
 
     asyncio.run(_run())
 

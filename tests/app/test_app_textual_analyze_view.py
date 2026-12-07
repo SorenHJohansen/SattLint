@@ -170,7 +170,6 @@ def test_textual_analyze_view_shows_analyzer_controls() -> None:
             assert output_pane.region.x > app_instance.query_one("#analyze-browser").region.x
             assert output_pane.region.width > 0
             assert getattr(output_widget, "read_only", False) is True
-            assert getattr(output_widget, "show_line_numbers", True) is False
             assert "Welcome to SattLint." in getattr(output_widget, "text", "")
             assert app_instance.query_one("#analyze-actions-primary").has_class("is-hidden") is False
             assert app_instance.query_one("#analyze-browser").has_class("is-hidden") is False
@@ -315,6 +314,35 @@ def test_textual_analyze_selection_styles_hide_unselected_marker_and_highlight_c
     asyncio.run(_run())
 
 
+def test_textual_analyze_marks_only_selected_analyzers() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            cfg={"analyzed_programs_and_libraries": ["TargetA"]},
+            get_enabled_analyzers_fn=lambda: [
+                SimpleNamespace(key="comment-code", name="Commented-out code", description="", category="code-quality"),
+                SimpleNamespace(key="timing", name="Timing", description="", category="correctness"),
+            ],
+        )
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            app_instance._apply_loaded_project(app_instance._project)
+            await pilot.pause()
+
+            selection_list = app_instance.query_one("#analyze-section-analyzers")
+            selection_list.select("timing")
+            await pilot.pause()
+
+            def button_glyph(value: str) -> str:
+                index = next(i for i, option in enumerate(selection_list.options) if option.value == value)
+                return list(selection_list.render_line(index))[1].text
+
+            assert button_glyph("timing") == "✓"
+            assert button_glyph("comment-code") == " "
+
+    asyncio.run(_run())
+
+
 def test_textual_analyze_renders_single_section_and_detail() -> None:
     async def _run() -> None:
         app_instance = make_textual_app(
@@ -427,6 +455,45 @@ def test_textual_analyze_clear_selection_resets_analyze_state() -> None:
     asyncio.run(_run())
 
 
+def test_textual_analyze_clear_selection_after_manual_toggle_resets_list_and_detail() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            cfg={"analyzed_programs_and_libraries": ["TargetA"]},
+            get_enabled_analyzers_fn=lambda: [
+                SimpleNamespace(key="timing", name="Timing", description="Scan-cycle hazards.", category="correctness"),
+            ],
+        )
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            app_instance._project.data["analyzers"] = ["timing"]
+            app_instance._apply_loaded_project(app_instance._project)
+            await pilot.pause()
+
+            analyzers_list = app_instance.query_one("#analyze-section-analyzers")
+            assert list(analyzers_list.selected) == ["timing"]
+
+            app_instance.on_button_pressed(Button.Pressed(Button("", id="analyze-clear-selection")))
+            await pilot.pause()
+            assert list(analyzers_list.selected) == []
+
+            analyzers_list.select("timing")
+            app_instance._sync_analyze_selection_from_selection_list(analyzers_list)
+            await pilot.pause()
+            assert app_instance._analyze_selected_entry_ids == {"timing"}
+
+            app_instance.on_button_pressed(Button.Pressed(Button("", id="analyze-clear-selection")))
+            await pilot.pause()
+
+            assert app_instance._analyze_selected_entry_ids == set()
+            assert list(analyzers_list.selected) == []
+            detail_text = str(app_instance.query_one("#analyze-detail", _CompatStatic).renderable)
+            assert "Select an analyzer to see what it reports." in detail_text
+            assert "Analyzer:" not in detail_text
+
+    asyncio.run(_run())
+
+
 def test_textual_analyze_clear_output_clears_session_log_only() -> None:
     async def _run() -> None:
         app_instance = make_textual_app(
@@ -535,6 +602,7 @@ def test_textual_unchanged_analyzer_options_keep_the_list_scroll() -> None:
 
         def __init__(self) -> None:
             self.clear_count = 0
+            self.selected: set[str] = set()
 
         def clear_options(self) -> None:
             self.clear_count += 1
@@ -1076,7 +1144,7 @@ def test_textual_sync_selection_ignores_foreign_selection_lists() -> None:
 def test_textual_analyzer_entry_description_explains_a_missing_selection() -> None:
     app_instance = make_textual_app()
 
-    assert app_instance._analyzer_entry_description(None) == ("Select an analyzer on the left to see what it reports.")
+    assert app_instance._analyzer_entry_description(None) == ("Select an analyzer to see what it reports.")
 
 
 def test_textual_list_rebuild_highlights_the_focused_entry_without_scrolling_away() -> None:
@@ -1378,7 +1446,7 @@ def test_textual_focused_analyzer_help_reports_when_no_analyzer_is_available() -
             await pilot.pause()
 
             detail_text = str(app_instance.query_one("#analyze-detail", _CompatStatic).renderable)
-            assert "Select an analyzer on the left to see what it reports." in detail_text
+            assert "Select an analyzer to see what it reports." in detail_text
             assert app_instance._session_output_lines == lines_before
 
     asyncio.run(_run())

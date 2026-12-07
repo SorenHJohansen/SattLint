@@ -158,6 +158,7 @@ def _check_param_mappings_for_type_instance(
             moduletype_index=getattr(self, "typedef_index", None),
             library_dependencies=getattr(self, "library_dependencies", None),
             source_dependencies=getattr(self, "source_dependencies", None),
+            respect_privacy=False,
         )
     except ValueError:
         return

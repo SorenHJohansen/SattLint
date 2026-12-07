@@ -56,64 +56,64 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-12-02-object-narrowing",
-        "4df7a9df3f76a6da57ba15d3c9140477c2d2aa309c978b817d8d65978799e987",
+        "2026-12-07-private-moduletype-runtime",
+        "dcb02f5ef5b4bace3f4ba49a94942c06dbe0f457b4a1a156e76744d87fc6da86",
     ),
     "comment-code": (
-        "2026-12-02-object-narrowing",
-        "af4187813cbdff67b4014f7e8172a7684e683c5ae53cc0a7ce7a10e520e51336",
+        "2026-12-07-private-moduletype-runtime",
+        "1ad5c79bf8a4a560f7b02d2243aa18a2a2020b56d39ff9f3bce27b117ab75595",
     ),
     "cyclomatic-complexity": (
-        "2026-12-02-object-narrowing",
-        "2fde5f5393f342b8e0ba9df07906b891b84526c1c74d0eac822666999d243a66",
+        "2026-12-07-private-moduletype-runtime",
+        "135d03bd515d55e19166dcc802e3a843e97a1fe94c9079dcb743a4610dea8d88",
     ),
     "dataflow": (
-        "2026-12-07-multisite-removed",
-        "b5ff9da4a8115eef73d95dc3c5bfadbf362aea716ff8878e986cafb8b5b346ba",
+        "2026-12-07-private-moduletype-runtime",
+        "02c7bc5fca8272ad879ffccbb18c9777ad41c0bf551db78dad5ccf45ee2eebf4",
     ),
     "datatype-fields": (
-        "2026-12-02-object-narrowing",
-        "db900f3710226e4183fdc024e2696ae735390f5c210886ef04322122473d1b54",
+        "2026-12-07-private-moduletype-runtime",
+        "5185fccecb2771867a331f73f3aa6df9323871e298fb57d8f6db376af00d40ab",
     ),
     "icf": (
-        "2026-12-02-object-narrowing",
-        "dabac78d28972dc1d2241720d5cca039b44791fce14658c969bb750d7fba92a9",
+        "2026-12-07-private-moduletype-runtime",
+        "4323849decfa1f93347729a5d108697d75f356408ad8832c9bc44c003dfa8b15",
     ),
     "library-contracts": (
-        "2026-12-02-object-narrowing",
-        "4f423f119ce19335d19e3925fb4ec9055d83082892a59da8aa17a904513e25d0",
+        "2026-12-07-private-moduletype-runtime",
+        "026c514385d9ebdd651b9c1016b92c911dca4420bb3e391d988a811087a4b564",
     ),
     "module-layout": (
-        "2026-12-02-object-narrowing",
-        "3973be3bad5a06d191f878497887e20edf82e1c27693a2d2f6326855967c92a5",
+        "2026-12-07-private-moduletype-runtime",
+        "8b02e6f14e890ed87de4c62da830f603858a7010be43461050458dee786d1d8c",
     ),
     "moduletype-usage": (
-        "2026-12-02-object-narrowing",
-        "3a59ac536e16d009596ef0ebedab9a9316c95a9c270226b559bacb7c5539f87a",
+        "2026-12-07-private-moduletype-runtime",
+        "0c0907b725b776e10f03074b5ae61c7ffb85ff21ccd6114358f5599d8de305ab",
     ),
     "picture-display-paths": (
-        "2026-12-07-private-runtime-tree",
-        "a459adc6e4375037a9381542ba7826caab6dde341267f3231f450c66fdd15e03",
+        "2026-12-07-private-moduletype-runtime",
+        "f3ebb9586da0c0e33095a25761bbf36738a2fe3d3c69d041a79c5ad5dc297c27",
     ),
     "same-cycle": (
-        "2026-12-07-multisite-removed",
-        "b8e1bc7fa66460cc79030131082209e3167af9bef26288c0f163a15d1637feb9",
+        "2026-12-07-private-moduletype-runtime",
+        "6a66034d22cb2eeb1483e629ec68c99fa244aca1b40dfc159013d27aa634399d",
     ),
     "sfc": (
-        "2026-12-02-sfc-compare-guards",
-        "8ca546bf5c228a6cb159a3005a27882fcb5d13241b636419a20dded3675e513b",
+        "2026-12-07-private-moduletype-runtime",
+        "beb30d07f22e852abe952af40e2cc15a288aa0fade45f8c89c848a1eb7450040",
     ),
     "string-capacity": (
-        "2026-12-02-object-narrowing",
-        "4e4a4d225b0b9288a2ea92fdcbc460c694e8896043e86d738418281b80f9cfc6",
+        "2026-12-07-private-moduletype-runtime",
+        "3d4ce5103747190e304f8a7f530569e0a951842b0e9fed6e00ba9d14a48f44a1",
     ),
     "string-style": (
-        "2026-12-02-object-narrowing",
-        "4e4a4d225b0b9288a2ea92fdcbc460c694e8896043e86d738418281b80f9cfc6",
+        "2026-12-07-private-moduletype-runtime",
+        "3d4ce5103747190e304f8a7f530569e0a951842b0e9fed6e00ba9d14a48f44a1",
     ),
     "variables": (
-        "2026-12-07-magic-number-exemptions",
-        "fb54b014e90f627d81291db8ac526fc2af635a5ebc80361712f862e4df7fe7d6",
+        "2026-12-07-private-moduletype-runtime",
+        "d8ec2d1e1d313ea75d610799d8aabaaa56a6451c6ea813de8649bc7c2820dec9",
     ),
 }
 

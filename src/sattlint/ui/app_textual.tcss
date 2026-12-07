@@ -266,7 +266,7 @@
             min-height: 4;
             margin: 0 0 1 0;
             padding: 0 1;
-            background: #f5edd5;
+            background: #b9d9df;
             border: tall #0077b3;
             overflow-y: auto;
             scrollbar-background: #b9d9df;
@@ -585,7 +585,7 @@
             height: 1fr;
             background: #b9d9df;
             color: #001ba3;
-            overflow-x: hidden;
+            overflow-x: auto;
             scrollbar-background: #b9d9df;
             scrollbar-background-hover: #c2c2c2;
             scrollbar-background-active: #ebebeb;
@@ -1008,7 +1008,6 @@
             height: auto;
         }
 
-        #analyze-browser-left SelectionList > .selection-list--button,
         #analyze-browser-left SelectionList > .selection-list--button {
             color: #f4efde;
             background: #f4efde;
@@ -1019,7 +1018,6 @@
             background: #d8d4c8;
         }
 
-        #analyze-browser-left SelectionList > .selection-list--button-selected,
         #analyze-browser-left SelectionList > .selection-list--button-selected {
             color: #001ba3;
             background: #f4efde;
@@ -1063,6 +1061,13 @@
             scrollbar-color-hover: #0077b3;
             scrollbar-color-active: #0077b3;
             scrollbar-corner-color: #b9d9df;
+        }
+
+        #output-text {
+            width: 100%;
+            height: auto;
+            background: transparent;
+            color: #001ba3;
         }
 
         #output-title {

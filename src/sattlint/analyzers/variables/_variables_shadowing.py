@@ -162,6 +162,7 @@ def _resolve_moduletype(
             unavailable_libraries=getattr(self, "_unavailable_libraries", None) or set(),
             library_dependencies=getattr(self, "library_dependencies", None),
             source_dependencies=getattr(self, "source_dependencies", None),
+            respect_privacy=False,
         )
     except ValueError:
         return None

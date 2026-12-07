@@ -525,6 +525,8 @@ def test_variables_submodule_resolution_passes_file_and_source_dependencies(
         moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
         library_dependencies: Mapping[str, Iterable[str]] | None = None,
         source_dependencies: Mapping[str, Iterable[str]] | None = None,
+        *,
+        respect_privacy: bool = True,
     ) -> ModuleTypeDef:
         calls.append((current_file, source_dependencies))
         return real_resolve(
@@ -536,6 +538,7 @@ def test_variables_submodule_resolution_passes_file_and_source_dependencies(
             moduletype_index,
             library_dependencies,
             source_dependencies,
+            respect_privacy=respect_privacy,
         )
 
     monkeypatch.setattr(submodules_module, "resolve_moduletype_def_strict", record_call)

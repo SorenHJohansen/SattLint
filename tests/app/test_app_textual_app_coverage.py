@@ -115,7 +115,7 @@ def test_on_mount_starts_the_update_check_when_enabled(monkeypatch: pytest.Monke
         app_instance = make_textual_app(project=False)
         started: list[bool] = []
         monkeypatch.setattr(app_textual_app_module, "update_checks_disabled", lambda: False)
-        monkeypatch.setattr(app_instance, "_start_update_check", lambda: started.append(True))
+        monkeypatch.setattr(app_instance, "_start_update_check", lambda **_kwargs: started.append(True))
 
         async with app_instance.run_test() as pilot:
             await pilot.pause()

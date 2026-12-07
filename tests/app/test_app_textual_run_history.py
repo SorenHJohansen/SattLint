@@ -39,6 +39,47 @@ def _plain_label(node: TreeNode[app_textual_results_module._ModuleSelection | No
     return label.plain if isinstance(label, Text) else str(label)
 
 
+def test_textual_analysis_completion_selects_the_newest_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    old_record = RunRecord(
+        run_id="old",
+        started_at="s",
+        finished_at="f",
+        project_tag="TargetA",
+        project_path=str(tmp_path / "sattlint-test.slproj"),
+    )
+    new_record = RunRecord(
+        run_id="new",
+        started_at="s",
+        finished_at="f",
+        project_tag="TargetA",
+        project_path=str(tmp_path / "sattlint-test.slproj"),
+    )
+    summaries = (RunSummary.from_record(new_record), RunSummary.from_record(old_record))
+    records = {"old": old_record, "new": new_record}
+
+    async def _run() -> None:
+        app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["TargetA"]})
+        app_instance._project_path = tmp_path / "sattlint-test.slproj"
+        monkeypatch.setattr(app_textual_results_module, "list_runs", lambda **_kwargs: summaries)
+        monkeypatch.setattr(app_textual_results_module, "load_run", lambda run_id: records.get(run_id))
+
+        async with app_instance.run_test() as pilot:
+            app_instance._request_results_run_selection("old")
+            await pilot.pause()
+            assert app_instance._selected_run_record is not None
+            assert app_instance._selected_run_record.run_id == "old"
+
+            app_instance._finish_analysis_run(SimpleNamespace(run_id="new"))
+            await pilot.pause()
+
+            assert app_instance._active_view == "results"
+            assert app_instance._selected_run_record is not None
+            assert app_instance._selected_run_record.run_id == "new"
+            assert app_instance.query_one("#results-runs-list").index == 0
+
+    asyncio.run(_run())
+
+
 def test_run_summary_label_shows_only_the_timestamp() -> None:
     summary = RunSummary(
         run_id="run1",

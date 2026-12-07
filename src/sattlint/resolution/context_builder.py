@@ -230,6 +230,7 @@ class ContextBuilder:
                 instance.moduletype_name,
                 current_library=current_library,
                 current_file=current_file,
+                respect_privacy=False,
             )
         except ValueError:
             return None

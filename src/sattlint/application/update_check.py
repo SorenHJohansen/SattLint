@@ -100,6 +100,7 @@ def _fetch_latest_version(url: str, *, timeout: float) -> tuple[str | None, str 
 def check_for_update(
     *,
     refresh: bool,
+    force: bool = False,
     enabled: bool = True,
     cache_path: Path | None = None,
     now: float | None = None,
@@ -107,8 +108,10 @@ def check_for_update(
 ) -> UpdateStatus | None:
     """Return the current update status, optionally refreshing the cache.
 
-    ``refresh=False`` never touches the network. A disabled environment or
-    configuration returns ``None`` so callers can stay silent.
+    ``refresh=False`` never touches the network. ``force=True`` bypasses the
+    daily freshness window, which is what the App Settings ``Check now`` action
+    needs. A disabled environment or configuration returns ``None`` so callers
+    can stay silent.
     """
     if not enabled or update_checks_disabled():
         return None
@@ -121,7 +124,7 @@ def check_for_update(
         and status.checked_at is not None
         and now_value - status.checked_at < UPDATE_CHECK_INTERVAL_SECONDS
     )
-    if fresh or not refresh:
+    if not force and (fresh or not refresh):
         return status
 
     fetch = _fetch_latest_version if fetcher is None else fetcher

@@ -63,6 +63,25 @@ def test_fresh_cache_does_not_use_the_fetcher(tmp_path: Path, monkeypatch: pytes
     assert status.latest_version == "2026.12.2"
 
 
+def test_force_refreshes_a_fresh_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    cache = tmp_path / "update.json"
+
+    update_check.check_for_update(refresh=True, cache_path=cache, now=1000.0, fetcher=_fetcher("2026.12.2"))
+    status = update_check.check_for_update(
+        refresh=True,
+        force=True,
+        cache_path=cache,
+        now=1001.0,
+        fetcher=_fetcher("2026.12.3"),
+    )
+
+    assert status is not None
+    assert status.latest_version == "2026.12.3"
+    assert status.checked_at == 1001.0
+
+
 def test_stale_cache_refreshes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)

@@ -42,8 +42,9 @@ Switch views with `Ctrl+1` through `Ctrl+5`, the navigation tabs, or the top bar
 | App Settings | `Ctrl+4` | Edit user-level settings such as run history and run-log retention. |
 | Change Review | `Ctrl+5` | Generate Change Review artifacts. |
 
-The footer shows the active bindings. **Copy log** (`Ctrl+C`) copies the Run
-log, and `Tab` / `Shift+Tab` move focus between controls.
+The footer shows the active bindings. **Copy log** (`Ctrl+C`) copies the selected
+Run log text, or the whole log when nothing is selected. `Tab` / `Shift+Tab`
+move focus between controls.
 
 ## Status bar
 
@@ -79,10 +80,12 @@ The Analyze view lists the selectable analyzers from the registry.
   with no analyzer selected.
 - Each list entry shows the analyzer's name. Selecting or highlighting one
   shows its name, key, category, description, and what it finds in the read-only
-  detail area above the Run log.
+  detail area above the Run log. The detail area scrolls when the text is longer
+  than the pane.
 - Changing the selection saves it to the open configuration immediately.
   **Select all** selects every analyzer. **Clear all** clears only the
-  selection. Neither action clears the Run log.
+  selection and returns the detail area to its placeholder. Neither action
+  clears the Run log.
 - **Run selected analyses** starts the run.
 - **Cancel run** or `Esc` stops a run in progress.
 - The Run log shows a concise activity log: the start line, per-target and
@@ -91,7 +94,8 @@ The Analyze view lists the selectable analyzers from the registry.
   Results.
 - **Hide log** collapses the Run log and gives the analyzer detail area the full
   right side; **Show log** restores the half-and-half split. **Clear log** clears
-  the log, not run history. **Copy log** (`Ctrl+C`) copies it.
+  the log, not run history. Drag over the Run log to select text; **Copy log**
+  (`Ctrl+C`) copies the selection, or the whole log when nothing is selected.
 - With an open configuration but no analysis targets, the analyzer panel says
   that no targets are configured and **Run selected analyses** stays disabled.
 
@@ -133,7 +137,8 @@ top-level nodes above the target modules:
 Corrupt run records are pruned automatically when the Results view is first
 loaded. Records written by a newer schema stay protected for a newer build.
 
-- Select a run to load its target and module tree.
+- Select a run to load its target and module tree. When an analysis finishes, the
+  view opens on the run that just finished, even if another run was selected.
 - The left pane lists runs; the right pane shows the module tree above the
   selected module's findings.
 - The panes carry their own empty states: with no configuration open they ask

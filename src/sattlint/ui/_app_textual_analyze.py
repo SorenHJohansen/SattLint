@@ -14,9 +14,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 from weakref import WeakKeyDictionary
 
+from rich.segment import Segment
 from rich.text import Text
 from textual.containers import Vertical
 from textual.css.query import NoMatches, WrongType
+from textual.strip import Strip
 from textual.widgets import SelectionList
 from textual.widgets.option_list import OptionDoesNotExist
 
@@ -41,14 +43,39 @@ if TYPE_CHECKING:
 
     from ..application.change_review import ChangeReviewOutcome
 
-_AnalyzerSelectionList = SelectionList[str]
-_SELECTION_LIST_TYPE: type[SelectionList[str]] = SelectionList
+
+class _AnalyzerSelectionList(SelectionList[str]):
+    """A selection list that marks only selected analyzers.
+
+    Textual's selection list always draws an ``X`` inside its toggle button,
+    selected or not. That reads as "selected" when it is not, so the analyzer
+    list replaces the inner glyph with a checkmark for selected rows and a
+    blank for the rest.
+    """
+
+    def render_line(self, y: int) -> Strip:
+        strip = super().render_line(y)
+        _, scroll_y = self.scroll_offset
+        index = scroll_y + y
+        try:
+            option = self.get_option_at_index(index)
+        except OptionDoesNotExist:
+            return strip
+        selected = option.value in self._selected
+        segments = list(strip)
+        if len(segments) >= 4:
+            inner = segments[1]
+            segments[1] = Segment("✓" if selected else " ", style=inner.style)
+        return Strip(segments, strip.cell_length)
+
+
+_SELECTION_LIST_TYPE: type[_AnalyzerSelectionList] = _AnalyzerSelectionList
 
 #: The options each analyzer selection list was last built from. Keyed by the
 #: widget, so an entry disappears together with its list, and comparing the
 #: stored options is what keeps an unchanged refresh from resetting the list's
 #: scroll position.
-_ANALYZE_OPTIONS_CACHE: WeakKeyDictionary[_AnalyzerSelectionList, list[tuple[str, str, bool]]] = WeakKeyDictionary()
+_ANALYZE_OPTIONS_CACHE: WeakKeyDictionary[SelectionList[str], list[tuple[str, str, bool]]] = WeakKeyDictionary()
 
 
 class _AnalyzerSpecLike(Protocol):
@@ -152,6 +179,7 @@ class _AnalyzeHost(_QueryHost, Protocol):
     def _sync_analyze_selection_from_selection_list(self, selection_list: _AnalyzerSelectionList) -> bool: ...
     def _selection_list_highlighted_entry_id(self, selection_list: _AnalyzerSelectionList) -> str | None: ...
     def _refresh_analyzer_detail(self) -> None: ...
+    def _show_analyzer_detail_placeholder(self) -> None: ...
     def _available_analyzer_items(self) -> tuple[_AnalyzerItem, ...]: ...
     def _analyzer_items(self) -> tuple[_AnalyzerItem, ...]: ...
     def _analyzer_section_groups(self) -> tuple[tuple[_AnalyzerSectionSpec, tuple[_AnalyzerItem, ...]], ...]: ...
@@ -181,6 +209,7 @@ class _AnalyzeHost(_QueryHost, Protocol):
     def _persist_analyzer_selection(self) -> None: ...
     def _persist_project(self, *, report_errors: bool = True) -> bool: ...
     def _finish_analysis_run(self, result: object) -> None: ...
+    def _request_results_run_selection(self, run_id: str) -> None: ...
     def _apply_change_review_outcome(self, outcome: ChangeReviewOutcome) -> None: ...
     def _refresh_change_review_label(self) -> None: ...
     def _execute_generate_change_review(
@@ -195,7 +224,7 @@ class _AnalyzeHost(_QueryHost, Protocol):
 def on_selection_list_selection_toggled(self: _AnalyzeHost, event: SelectionList.SelectionToggled[str]) -> None:
     if self._suppress_analyze_events:
         return
-    selection_list = event.selection_list
+    selection_list = cast(_AnalyzerSelectionList, event.selection_list)
     if not self._sync_analyze_selection_from_selection_list(selection_list):
         return
     highlighted_entry_id = self._selection_list_highlighted_entry_id(selection_list)
@@ -209,7 +238,7 @@ def on_selection_list_selection_toggled(self: _AnalyzeHost, event: SelectionList
 def on_selection_list_selection_highlighted(self: _AnalyzeHost, event: SelectionList.SelectionHighlighted[str]) -> None:
     if self._suppress_analyze_events:
         return
-    selection_list = event.selection_list
+    selection_list = cast(_AnalyzerSelectionList, event.selection_list)
     if not bool(getattr(selection_list, "has_focus", False)):
         return
     highlighted_entry_id = self._selection_list_highlighted_entry_id(selection_list)
@@ -222,7 +251,7 @@ def on_selection_list_selection_highlighted(self: _AnalyzeHost, event: Selection
 
 def _focus_startup_control(self: _StartupFocusHost) -> None:
     try:
-        selection_list: SelectionList[str] = self.query_one(
+        selection_list: _AnalyzerSelectionList = self.query_one(
             f"#{_ANALYZER_LIST_ID_PREFIX}analyzers", _SELECTION_LIST_TYPE
         )
     except (NoMatches, WrongType):
@@ -377,7 +406,8 @@ def _update_analyze_selection_list(
     items: tuple[_AnalyzerItem, ...],
 ) -> None:
     options = [(item.label, item.entry_id, item.entry_id in self._analyze_selected_entry_ids) for item in items]
-    if _ANALYZE_OPTIONS_CACHE.get(selection_list) == options:
+    desired_selected = {item.entry_id for item in items if item.entry_id in self._analyze_selected_entry_ids}
+    if _ANALYZE_OPTIONS_CACHE.get(selection_list) == options and set(selection_list.selected) == desired_selected:
         # The visible list did not change, so leave its scroll position alone.
         return
     selection_list.clear_options()
@@ -430,7 +460,7 @@ def _refresh_analyze_list(self: _AnalyzeHost) -> None:
         expected_list_id = self._analyze_section_list_id(section.section_id)
         existing_matching = [child for child in container.children if _stringify_value(child.id) == expected_list_id]
         if existing_matching:
-            selection_list: SelectionList[str] = _query_required(self, f"#{expected_list_id}", _SELECTION_LIST_TYPE)
+            selection_list: _AnalyzerSelectionList = _query_required(self, f"#{expected_list_id}", _SELECTION_LIST_TYPE)
             title_text = section.label
             try:
                 title_widget = _query_required(self, "#analyze-section-title", _CompatStatic)
@@ -450,7 +480,7 @@ def _refresh_analyze_list(self: _AnalyzeHost) -> None:
             container.mount(_CompatStatic(section.label, id="analyze-section-title", classes="browser-section-title"))
             if section.description:
                 container.mount(_CompatStatic(section.description, classes="analyze-section-note"))
-            selection_list: SelectionList[str] = SelectionList(
+            selection_list = _AnalyzerSelectionList(
                 *[(item.label, item.entry_id, item.entry_id in self._analyze_selected_entry_ids) for item in items],
                 id=expected_list_id,
                 classes="analyze-list",
@@ -470,7 +500,7 @@ def _refresh_analyze_list(self: _AnalyzeHost) -> None:
 
 def _analyzer_entry_description(self: _AnalyzeHost, item: _AnalyzerItem | None) -> str:
     if item is None:
-        return "Select an analyzer on the left to see what it reports."
+        return "Select an analyzer to see what it reports."
     return item.description or "No description available."
 
 
@@ -504,6 +534,20 @@ def _refresh_analyzer_detail(self: _AnalyzeHost) -> None:
         return
     self._analyze_help_entry_id = focused_entry_id
     detail.update(self._analyzer_detail_renderable(focused_entry))
+
+
+def _show_analyzer_detail_placeholder(self: _AnalyzeHost) -> None:
+    """Reset the detail area to its no-analyzer guidance.
+
+    Clearing the selection leaves the list's highlight where it was, so the
+    detail area would otherwise keep describing the last focused analyzer.
+    """
+    try:
+        detail = _query_required(self, "#analyze-detail", _CompatStatic)
+    except (NoMatches, WrongType):
+        return
+    self._analyze_help_entry_id = None
+    detail.update(self._analyzer_detail_renderable(None))
 
 
 def _run_selected_analyzers(self: _AnalyzeHost) -> None:
@@ -615,6 +659,7 @@ def _finish_analysis_run(self: _AnalyzeHost, result: object) -> None:
     self._write_output("View findings in Results.")
     self.set_status("Analysis finished. View findings in Results.", "success")
     self._activate_view("results")
+    self._request_results_run_selection(run_id)
 
 
 def _clear_selected_analyzers(self: _AnalyzeHost) -> None:
@@ -624,6 +669,7 @@ def _clear_selected_analyzers(self: _AnalyzeHost) -> None:
     self._refresh_view()
     self._persist_analyzer_selection()
     self._refresh_shell_state()
+    self._show_analyzer_detail_placeholder()
     self.set_status("Cleared the analyzer selection.", "info")
 
 
@@ -823,6 +869,7 @@ class _TextualAnalyzeMixin:
     _analyzer_entry_description = _analyzer_entry_description
     _analyzer_detail_renderable = _analyzer_detail_renderable
     _refresh_analyzer_detail = _refresh_analyzer_detail
+    _show_analyzer_detail_placeholder = _show_analyzer_detail_placeholder
     _run_selected_analyzers = _run_selected_analyzers
     _execute_analyzers = _execute_analyzers
     _finish_analysis_run = _finish_analysis_run
