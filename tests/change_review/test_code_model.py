@@ -8,17 +8,50 @@ from pathlib import Path
 from sattline_parser.ast import (
     Assignment,
     BasePicture,
+    DataType,
     IfStmt,
     MappingSource,
     ModuleHeader,
     ModuleTypeDef,
     ModuleTypeInstance,
     ParameterMapping,
+    SourceSpan,
+    Variable,
     VarRef,
 )
 
 from sattlint.change_review._code_model import _iter_assignment_targets, build_code_model
 from sattlint.core.semantic import build_source_snapshot_from_basepicture
+
+
+def test_record_fields_keep_only_target_declarations_but_index_dependency_provenance(tmp_path: Path) -> None:
+    span = SourceSpan(start=10, end=16, line=2, column=1)
+    picture = BasePicture(
+        header=ModuleHeader(name="Demo", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
+        datatype_defs=[
+            DataType(
+                name="LocalRecord",
+                description=None,
+                datecode=1,
+                origin_file="Demo.s",
+                var_list=[Variable(name="LocalField", datatype="boolean")],
+            ),
+            DataType(
+                name="SharedRecord",
+                description=None,
+                datecode=1,
+                origin_file="Shared.s",
+                origin_lib="Shared",
+                var_list=[Variable(name="RemoteField", datatype="boolean", declaration_span=span)],
+            ),
+        ],
+    )
+    snapshot = build_source_snapshot_from_basepicture(picture, tmp_path / "Demo.s", workspace_root=tmp_path)
+
+    model = build_code_model(snapshot, include_dependency_modules=False)
+
+    assert [field.owner.field for field in model.declared_record_fields] == ["LocalField"]
+    assert [owner.field for owner in model.record_fields.values()] == ["RemoteField"]
 
 
 def test_assignment_targets_walk_nested_if_branches() -> None:

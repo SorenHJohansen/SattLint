@@ -8,32 +8,13 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ## [Unreleased]
 
+## [2026.12.1] - 2026-12-07
+
 ### Added
 
 - `F1` opens the Help dialog from anywhere in the interactive shell.
 - The Analyze view states when the open configuration has no analysis
   targets, so the disabled run action has a visible reason.
-
-### Changed
-
-- The first-run notice asks the user to create or open a configuration.
-- Creating a configuration accepts only a name, writes the `.slproj` file in
-  the managed configuration folder, and opens Configuration Settings.
-- Open Configuration stays disabled until the managed folder has a saved
-  configuration.
-- Interactive shell copy uses configuration terminology, and the top action
-  rows on Analyze, Results, Configuration Settings, and App Settings line up
-  with the panels below.
-- Portability is no longer a goal. Configurations, caches, runs, and review
-  artifacts are local to the machine where they were created, and Open
-  Configuration lists only the managed configuration folder. `.slproj` path
-  values are written as absolute paths; a relative value in an older file is
-  resolved on load and rewritten on the next save.
-
-## [2026.12.1] - 2026-12-05
-
-### Added
-
 - The Results view adds `Run information`, `Run problems`, and `Warnings` nodes
   above the module tree. Run information carries the status, timestamps, counts,
   truncation or cancellation, and a timestamp-only run identifier. Run problems
@@ -90,6 +71,19 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Changed
 
+- The first-run notice asks the user to create or open a configuration.
+- Creating a configuration accepts only a name, writes the `.slproj` file in
+  the managed configuration folder, and opens Configuration Settings.
+- Open Configuration stays disabled until the managed folder has a saved
+  configuration.
+- Interactive shell copy uses configuration terminology, and the top action
+  rows on Analyze, Results, Configuration Settings, and App Settings line up
+  with the panels below.
+- Configurations, caches, runs, and review artifacts are local to the machine
+  where they were created. Open Configuration lists only the managed
+  configuration folder. `.slproj` path values are written as absolute paths;
+  a relative value in an older file is resolved on load and rewritten on the
+  next save.
 - The previous-runs list now shows only each run's timestamp. Counts and status
   live in the Run information node.
 - Finding site lines use dotted module paths and omit the `INSTANCE` marker.

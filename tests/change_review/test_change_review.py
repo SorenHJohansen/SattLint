@@ -227,6 +227,26 @@ def test_retargeting_one_instance_does_not_hide_graphics_edits_to_its_old_type(t
     assert "Colour0 = 6" in str(change.draft)
 
 
+def test_graphics_diff_omits_unchanged_objects(tmp_path: Path) -> None:
+    official = OFFICIAL_PROGRAM.replace(
+        "ModuleCode",
+        "GraphObjects :\n"
+        "   RectangleObject ( -1.0 , 1.0 ) ( 1.0 , -1.0 )\n"
+        "      OutlineColour : Colour0 = 5\n"
+        "   RectangleObject ( -0.5 , 0.5 ) ( 0.5 , -0.5 )\n"
+        "ModuleCode",
+    )
+    draft = official.replace("Colour0 = 5", "Colour0 = 6")
+    cfg = build_cfg(tmp_path)
+    write_project(Path(str(cfg["program_dir"])), name="Demo", official_text=official, draft_text=draft)
+
+    result = generate_change_review(cfg, "Demo", output_dir=tmp_path / "out")
+
+    html = result.html_path.read_text(encoding="utf-8")
+    assert "Colour0 = 6" in html
+    assert "-0.5 , 0.5" not in html
+
+
 def test_html_metadata_size_excludes_only_source_rendered_in_the_report(tmp_path: Path) -> None:
     cfg = build_cfg(tmp_path)
     result = generate_change_review(cfg, "Demo", output_dir=tmp_path / "out")

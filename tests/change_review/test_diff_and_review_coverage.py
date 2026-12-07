@@ -20,7 +20,7 @@ does not emit, because the fallback arms exist for a parser that adds one.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -38,6 +38,7 @@ from sattlint.change_review._code_model import (
     CodeModel,
     ConnectionModel,
     ModuleModel,
+    RecordFieldOwner,
     StatementModel,
 )
 from sattlint.change_review.facts import (
@@ -66,6 +67,7 @@ from sattlint.change_review.semantic_diff import (
     _to_location,
 )
 from sattlint.change_review.source import SourceTextProvider, source_key
+from sattlint.change_review.structure import group_changes
 from sattlint.core._semantic_snapshot import SemanticSnapshot, SymbolDefinition
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.parser_api import BasePicture, ModuleHeader, SourceSpan
@@ -129,6 +131,55 @@ def _version(
         source_files={},
         total_source_size=total_source_size,
     )
+
+
+def test_records_with_the_same_name_are_grouped_by_declaring_library() -> None:
+    before = _version(label="official")
+    draft = _version()
+    records = {
+        (source_key(f"{library}.s", library), 0): RecordFieldOwner("Reading", "Value", library)
+        for library in ("First", "Second")
+    }
+    draft = replace(draft, code_model=replace(draft.code_model, record_fields=records))
+    changes = tuple(
+        ChangeChange(
+            symbol="Reading.Value",
+            module_path=(),
+            kind=ChangeKind.ADDED,
+            detail="Record field added",
+            record_field=field,
+        )
+        for field in records.values()
+    )
+
+    groups = group_changes(before, draft, changes)
+
+    assert [group.path for group in groups] == [
+        ("Records", "Record Reading (First)"),
+        ("Records", "Record Reading (Second)"),
+    ]
+
+
+def test_change_without_a_module_has_a_visible_group() -> None:
+    change = ChangeChange(
+        symbol="Global", module_path=(), kind=ChangeKind.DECLARATION_CHANGED, detail="Declaration changed"
+    )
+
+    (group,) = group_changes(_version(label="official"), _version(), (change,))
+
+    assert group.path == ("Other changes",)
+    assert not group.projected_only
+
+
+def test_change_without_a_code_block_keeps_its_module_group() -> None:
+    change = ChangeChange(
+        symbol="Demo.Inner", module_path=("Demo", "Inner"), kind=ChangeKind.IMPLEMENTATION_CHANGED, detail="Changed"
+    )
+
+    (group,) = group_changes(_version(label="official"), _version(), (change,))
+
+    assert group.path == ("Base picture", "Submodules", "Inner")
+    assert group.symbol == "Inner"
 
 
 def _definition(

@@ -122,10 +122,12 @@ def test_many_symbol_changes_are_listed_compactly_with_review_numbers():
         for index in range(20)
     )
 
-    markdown = review_to_markdown(_review(changes=changes))
+    added = replace(_change(symbol="Demo.New", kind=ChangeKind.ADDED, draft="boolean"), detail="Symbol added")
+    markdown = review_to_markdown(_review(changes=(*changes, added)))
 
     assert "### Added and removed symbols" in markdown
     assert "- Change 20: **Symbol removed** — `Demo.Value19` — integer (Demo.x:20)" in markdown
+    assert "- Change 21: **Symbol added** — `Demo.New` — boolean\n" in markdown
     assert "### Change 20" not in markdown
 
 
@@ -307,6 +309,25 @@ def test_html_with_no_direct_changes_has_no_empty_groups() -> None:
     assert "No direct changes." in html
     assert "<details" not in html
     assert "<form" not in html
+
+
+def test_html_shows_a_step_added_to_a_shared_sequence_only_once() -> None:
+    change = replace(
+        _change(symbol="Demo.First", kind=ChangeKind.S88_CHANGED, draft="Idle"),
+        detail="Step 'Idle' added to sequence 'Main'",
+    )
+    group = ReviewChangeGroup(("Module types", "Module type Control", "ModuleCode", "Sequence Main"))
+    review = replace(
+        _review(changes=(change, replace(change, symbol="Demo.Second"))),
+        change_groups=(group, group),
+    )
+
+    html = review_to_html(review)
+
+    assert "<h2>Changes (1)</h2>" in html
+    assert "Sequence structure changed" in html
+    assert "Demo.First" in html
+    assert "Demo.Second" not in html
 
 
 def test_html_collapses_large_symbol_lists_without_losing_entries() -> None:
@@ -528,6 +549,41 @@ def test_variable_definition_source_falls_back_to_the_draft_only() -> None:
     assert "**Draft:**" in markdown
     assert "**Official:**" not in markdown
     assert "Flow = 5;" in markdown
+
+
+@pytest.mark.parametrize("draft", ("Flow = 1;", "Flow = 2;"))
+def test_markdown_assignment_sources_omit_an_unchanged_draft(draft: str) -> None:
+    fact = _fact(official_definition_source="Flow = 1;", draft_definition_source=draft)
+
+    markdown = review_to_markdown(_review(variables=(fact,)))
+
+    assert "**Official:**" in markdown and "Flow = 1;" in markdown
+    assert ("**Draft:**" in markdown) == (draft != "Flow = 1;")
+
+
+def test_markdown_shows_direct_reads_writes_and_containing_block_without_a_sequence() -> None:
+    block = BlockContext(
+        module_path=("Demo",),
+        kind="equation",
+        name="Main",
+        role="changed",
+        reasons=(),
+        reads=(),
+        writes=(),
+    )
+    change = _change(
+        semantic_context=ChangeSemanticContext(
+            reads=(_fact(symbol="Demo.Flow", datatype="integer"),),
+            produces=(_fact(symbol="Demo.Result"),),
+            containing_block=block,
+        )
+    )
+
+    markdown = review_to_markdown(_review(changes=(change,)))
+
+    assert "**Direct reads:**\n\n- `Demo.Flow` (Type: integer)" in markdown
+    assert "**Direct writes:**\n\n- `Demo.Result`" in markdown
+    assert "#### Containing block/sequence\n\n`Demo` — equation `Main`" in markdown
 
 
 def test_variable_semantic_information_lists_type_kind_and_declarer() -> None:
