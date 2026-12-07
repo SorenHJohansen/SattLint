@@ -12,10 +12,13 @@ exists, otherwise use the project Python.
 2. Run `python -m ruff check .`
 3. Run `python -m ruff format --check .`
 4. Run `python -m pyright src/sattlint tests`
-5. Run `python -m pytest -q --tb=short`
+5. Run `python -m pytest -q --tb=short -n auto --dist worksteal`
 6. If packaging, version, or dependencies changed, run `python -m build` and
    `python -m twine check dist/*`.
 7. If Markdown changed, run `python -m pre_commit run --all-files`.
+
+Focused runs in step 1 stay serial. Add `-n0` to the full-suite command to
+force serial execution when debugging a worker-sensitive failure.
 
 Report each command and its result. If a check fails, stop and report the failure
 with the exact command and output. Do not fix unrelated failures.
