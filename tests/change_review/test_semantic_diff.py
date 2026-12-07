@@ -394,8 +394,14 @@ def test_changed_dependency(tmp_path: Path):
 def test_s88_step_added(tmp_path: Path):
     official, draft, _cfg = load_pair(tmp_path, SEQUENCE_OFFICIAL, SEQUENCE_DRAFT_ADDED_STEP)
     changes = _diff(official, draft)
-    s88 = [change for change in changes if change.kind is ChangeKind.S88_CHANGED]
-    assert any("Drain" in change.detail for change in s88)
+    review = _review(official, draft, changes)
+    [(step, group)] = [
+        (change, group)
+        for change, group in zip(review.changes, review.change_groups, strict=True)
+        if change.kind is ChangeKind.S88_CHANGED
+    ]
+    assert "Drain" in step.detail
+    assert group.path == ("Base picture", "ModuleCode", "Sequence MainSeq")
 
 
 def test_step_added_with_no_code_is_still_reported(tmp_path: Path):
