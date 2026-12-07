@@ -20,7 +20,7 @@ is the full reference, including selection rules and output contracts.
 | `sattlint project migrate` | Upgrade a version 1 project file to version 2. |
 | `sattlint analyzers list` | List selectable analyzers with keys, categories, and metadata. |
 | `sattlint analyze` | Run analyzers and report findings. |
-| `sattlint review` | Generate Change Review JSON and Markdown artifacts. |
+| `sattlint review` | Generate HTML Change Review reports. |
 | `sattlint findings` | Query findings from a stored run. |
 | `sattlint show` | Show one finding by its stable ID. |
 | `sattlint runs list` | List stored runs with status and counts. |
@@ -381,7 +381,7 @@ suppressed.
 ## `sattlint review`
 
 Generates Change Review artifacts without the interactive UI. It reuses the
-same review engine as the TUI, so the JSON and Markdown content is identical for
+same review engine as the TUI, so the HTML content is identical for
 the same project and target.
 
 | Option | Effect |
@@ -389,32 +389,30 @@ the same project and target.
 | `--project PATH` | Project file or directory. |
 | `--target NAME` | Review only this target; repeatable. Defaults to every configured target. Names are matched case-insensitively. |
 | `--output-dir PATH` | Directory for the artifacts. Defaults to the configured review directory. A missing directory is created. |
-| `--format {json,text}` | Report format; default `text`. |
+| `--format {json,text}` | Command summary format; default `text`. |
 | `--output PATH` | Write the report to a file instead of stdout. The artifacts still go to the review output directory. |
 | `--quiet` | Suppress progress and diagnostics on stderr. |
 
-For each reviewed target the command writes two artifacts into the review
-output directory:
+For each reviewed target the command writes one HTML report into the review
+output directory. For example:
 
-- `<project>-change-review-<timestamp>.json`
-- `<project>-change-review-<timestamp>.md`
+- `Demo - Change Review - 2026-11-19 10-20-30.123456 UTC.html`
 
 The timestamp is UTC and comes from the review metadata. A relative
-`--output-dir` resolves against the current working directory. The JSON report
+`--output-dir` resolves against the current working directory. The JSON summary
 names the resolved project, the resolved output directory, every generated
 artifact, and every failed target:
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 4,
   "command": "review",
   "project": "/workspace/app.slproj",
   "output_dir": "/workspace/change-review",
   "targets": [
     {
       "target": "Demo",
-      "json": "/workspace/change-review/Demo-change-review-20261119T102030.123456Z.json",
-      "markdown": "/workspace/change-review/Demo-change-review-20261119T102030.123456Z.md"
+      "html": "/workspace/change-review/Demo - Change Review - 2026-11-19 10-20-30.123456 UTC.html"
     }
   ],
   "failures": [],
@@ -427,7 +425,7 @@ Exit codes:
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Every selected target generated both artifacts. |
+| `0` | Every selected target generated an HTML report. |
 | `1` | At least one target generated artifacts and at least one failed (partial). |
 | `2` | Missing project, no configured or selected target, unusable output directory, or a usage error. Nothing was generated. |
 
@@ -743,7 +741,8 @@ one.
 ### JSON
 
 - Every JSON document is a single object.
-- Every document carries `schema_version: 2`.
+- Every document carries `schema_version: 2`, except the review report,
+  which uses `schema_version: 4` for HTML-only artifacts.
 - Every document carries a `command` field.
 - Errors use a separate error envelope on stderr with an `error` object
   containing a stable code, a message, and details.
@@ -766,7 +765,7 @@ one.
   `removed_run_ids`, `protected`, and `protected_run_ids`.
 - A `review` document carries `project`, `output_dir`, `targets`, `failures`,
   `generated_targets`, and `failed_targets`. Each target entry carries its
-  target, JSON artifact path, and Markdown artifact path. Each failure entry
+  target and HTML artifact path. Each failure entry
   carries the target and a message. A partial review keeps this shape and adds
   failure entries.
 - Every finding carries `severity` (`error`, `warning`, or `info`) and optional

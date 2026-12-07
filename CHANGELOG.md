@@ -103,6 +103,8 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   the effective value plus any clamp notice.
 - The shared target scan now backs the Setup view, so target kind, path, and
   mode availability come from the project layer instead of a UI copy.
+- Change Review writes one standalone HTML report per target. It groups direct
+  edits by source structure, with red and green diffs, filtering, and sorting.
 
 - Workspace corpus cases declare the full finding count and may name an explicit
   set of unpinned findings. A case with no rule counts is no longer accepted.

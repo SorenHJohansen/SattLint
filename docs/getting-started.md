@@ -225,14 +225,11 @@ For view details and keyboard shortcuts, see [Interactive UI](interactive-ui.md)
 
 A Change Review compares the official version of a project with its draft
 version. Configure both versions in the project directories, open the
-**Change Review** view, and choose **Generate Change Review**. SattLint writes
-one JSON and one Markdown artifact per target into the configured review output
-directory.
+**Change Review** view, and choose **Generate Change Review**. Pick an output
+folder, and SattLint writes one HTML report per successful target.
 
-The review contains the semantic changes, the complete containing equation
-blocks and sequences, related blocks that read or write the changed variables,
-and the definitions of the variables involved. No analyzers run during review
-generation.
+The HTML report shows direct edits as grouped diffs that you can filter and
+sort. No analyzers run during review generation.
 
 See [Change Review](change-review.md) for the artifact contract.
 

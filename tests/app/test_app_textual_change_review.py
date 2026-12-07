@@ -11,7 +11,7 @@ from typing import cast
 
 import pytest
 from textual.css.query import NoMatches
-from textual.widgets import Button
+from textual.widgets import Button, Static
 
 from sattlint.application import change_review as change_review_application
 from sattlint.change_review import ChangeReviewResult
@@ -76,7 +76,7 @@ def test_generate_change_review_continues_past_a_failed_target(tmp_path: Path, m
             raise ValueError("target is stale")
         return cast(
             ChangeReviewResult,
-            SimpleNamespace(json_path=output_dir / "Good.json", markdown_path=output_dir / "Good.md"),
+            SimpleNamespace(html_path=output_dir / "Good - Change Review.html"),
         )
 
     monkeypatch.setattr(change_review_application, "run_review", fake_run_review)
@@ -84,7 +84,7 @@ def test_generate_change_review_continues_past_a_failed_target(tmp_path: Path, m
     summary = change_review_application.generate_change_review(cfg, ["Bad", "Good"], output_dir=tmp_path)
 
     assert "generated for 1 target(s)" in summary
-    assert "Good: Good.md" in summary
+    assert "Good: Good - Change Review.html" in summary
     assert "failed for 1 target(s)" in summary
     assert "Bad: target is stale" in summary
 
@@ -193,6 +193,8 @@ def test_change_review_ui_controls_present() -> None:
             assert app_instance.query_one("#output-generate-change-review") is not None
             with pytest.raises(NoMatches):
                 app_instance.query_one("#settings-edit-review-output-dir")
+            description = str(app_instance.query_one("#output-description", Static).content)
+            assert "one HTML report per target" in description
 
     asyncio.run(_run())
 

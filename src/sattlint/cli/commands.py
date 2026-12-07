@@ -221,8 +221,7 @@ class RunsPrunePayload(TypedDict):
 
 class _ReviewTargetPayload(TypedDict):
     target: str
-    json: str
-    markdown: str
+    html: str
 
 
 class _ReviewFailurePayload(TypedDict):
@@ -239,6 +238,9 @@ class ReviewPayload(TypedDict):
     failures: list[_ReviewFailurePayload]
     generated_targets: int
     failed_targets: int
+
+
+_REVIEW_SCHEMA_VERSION = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -1405,15 +1407,14 @@ def _review_output_dir(raw: object) -> Path | None:
 
 def _review_payload(project_path: Path, outcome: ChangeReviewOutcome) -> ReviewPayload:
     return {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": _REVIEW_SCHEMA_VERSION,
         "command": "review",
         "project": str(project_path),
         "output_dir": str(Path(outcome.output_dir).resolve()),
         "targets": [
             {
                 "target": generated.target,
-                "json": str(Path(generated.json_path).resolve()),
-                "markdown": str(Path(generated.markdown_path).resolve()),
+                "html": str(Path(generated.html_path).resolve()),
             }
             for generated in outcome.generated
         ],
@@ -1437,8 +1438,7 @@ def _review_text(payload: ReviewPayload) -> list[str]:
     ]
     for entry in payload["targets"]:
         lines.append(f"- {_label(entry['target'])}")
-        lines.append(f"  JSON: {_label(entry['json'])}")
-        lines.append(f"  Markdown: {_label(entry['markdown'])}")
+        lines.append(f"  HTML: {_label(entry['html'])}")
     if payload["failures"]:
         lines.append(f"Failed: {payload['failed_targets']} target(s)")
         for failure in payload["failures"]:

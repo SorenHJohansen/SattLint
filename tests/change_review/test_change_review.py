@@ -40,7 +40,7 @@ from sattlint.change_review import (
     review_to_markdown,
 )
 from sattlint.change_review._code_model import BlockModel, _iter_code_statements, build_code_model
-from sattlint.change_review.artifacts import write_review_artifacts
+from sattlint.change_review.artifacts import write_review_artifact
 from sattlint.change_review.review import (
     ChangeReview,
     ReviewMetadata,
@@ -59,6 +59,7 @@ from tests.helpers.change_review_support import (
     FUNCTION_BLOCK_DRAFT,
     FUNCTION_BLOCK_OFFICIAL,
     OFFICIAL_PROGRAM,
+    RECORD_FIELD_PROGRAM,
     build_cfg,
     load_pair,
     write_project,
@@ -72,23 +73,22 @@ _posix_only = pytest.mark.skipif(
 )
 
 
-def test_generate_change_review_writes_json_and_markdown(tmp_path: Path):
+def test_generate_change_review_writes_only_html(tmp_path: Path):
     cfg = build_cfg(tmp_path)
     output_dir = tmp_path / "change-review"
 
     result: ChangeReviewResult = generate_change_review(cfg, "Demo", output_dir=output_dir)
 
-    assert result.json_path.exists()
-    assert result.markdown_path.exists()
-    assert result.json_path.suffix == ".json"
-    assert result.markdown_path.suffix == ".md"
+    assert result.html_path.is_file()
+    assert result.html_path.suffix == ".html"
+    assert list(output_dir.iterdir()) == [result.html_path]
 
     review = result.review
     assert review.metadata.project == "Demo"
     assert review.size_stats.semantic_change_count >= 1
     assert review.size_stats.total_project_source_size > 0
     assert review.size_stats.selected_source_size > 0
-    assert review.size_stats.artifact_size > review.size_stats.selected_source_size
+    assert review.size_stats.artifact_size == result.html_path.stat().st_size
     assert review.size_stats.source_reduction_percent < 100.0
 
 
@@ -98,35 +98,224 @@ def test_configured_output_location_is_respected(tmp_path: Path):
 
     result = generate_change_review(cfg, "Demo", output_dir=output_dir)
 
-    assert result.json_path.parent == output_dir
-    assert result.markdown_path.parent == output_dir
+    assert result.html_path.parent == output_dir
     assert output_dir.is_dir()
 
 
-def test_json_and_markdown_correspond_to_same_review(tmp_path: Path):
+def test_html_shows_unified_diff_under_its_equation_block(tmp_path: Path):
+    cfg = build_cfg(tmp_path)
+    result = generate_change_review(cfg, "Demo", output_dir=tmp_path / "out")
+    html = result.html_path.read_text(encoding="utf-8")
+    assert "<strong>Context:</strong> equation Main" in html
+    assert "<summary>Equation block Main (1)</summary>" in html
+    assert '<span class="remove">-ValveOpen = Flow &gt; 0</span>' in html
+    assert '<span class="add">+ValveOpen = Flow &gt; 5</span>' in html
+
+
+def test_html_groups_record_and_module_type_changes_by_sattline_section(tmp_path: Path):
+    official = RECORD_FIELD_PROGRAM.replace(
+        '      Flag "state flag": boolean OpSave := True;',
+        '      Flag "state flag": boolean OpSave := True;\n      Count: integer := 0;',
+    ).replace(
+        "   ModuleCode\n",
+        "   GraphObjects :\n"
+        "      RectangleObject ( -1.0 , 1.0 ) ( 1.0 , -1.0 )\n"
+        "         OutlineColour : Colour0 = 5\n"
+        "   ModuleCode\n",
+    )
+    draft = (
+        official.replace("boolean OpSave := True;", "boolean;")
+        .replace("Count: integer := 0;", "Count: integer := 1;\n      EnableCheck: boolean;")
+        .replace("   LOCALVARIABLES", "   MODULEPARAMETERS\n      AllowEmpty: boolean;\n   LOCALVARIABLES")
+        .replace("Rec: RecType;", "Rec: RecType;\n      Ready: boolean;")
+        .replace("Colour0 = 5", "Colour0 = 6")
+        .replace("Rec.Flag = True;", "Rec.Flag = False;")
+    )
+    cfg = build_cfg(tmp_path)
+    write_project(Path(str(cfg["program_dir"])), name="Demo", official_text=official, draft_text=draft)
+
+    result = generate_change_review(cfg, "Demo", output_dir=tmp_path / "out")
+
+    groups = {
+        change.symbol: group.path
+        for change, group in zip(result.review.changes, result.review.change_groups, strict=True)
+    }
+    for owner in ("HolderType.Rec", "Demo.Holder.Rec"):
+        for field in ("Flag", "Count", "EnableCheck"):
+            assert groups[f"{owner}.{field}"] == ("Records", "Record RecType")
+    holder_entries = {
+        change.detail: group.path
+        for change, group in zip(result.review.changes, result.review.change_groups, strict=True)
+        if change.symbol == "Demo.Holder"
+    }
+    assert holder_entries["Graph objects changed"] == ("Module types", "Module type HolderType", "GraphObjects")
+    assert holder_entries["Expression changed"] == (
+        "Module types",
+        "Module type HolderType",
+        "ModuleCode",
+        "Equation block Eq",
+    )
+    assert groups["Demo.Holder.Ready"] == ("Module types", "Module type HolderType", "Local variables")
+    html = result.html_path.read_text(encoding="utf-8")
+    assert html.count("<summary>Record RecType (3)</summary>") == 1
+    assert html.count("· Added · EnableCheck ") == 1
+    assert "Holder.Rec.EnableCheck" not in html
+    assert "HolderType.Rec.EnableCheck" not in html
+    assert html.count('<span class="add">+Count: integer := 1;</span>') == 1
+    assert html.count("· Added · AllowEmpty ") == 1
+    assert html.count("· Added · Ready ") == 1
+    assert "<summary>Module parameters (1)</summary>" in html
+    assert "<summary>Local variables (1)</summary>" in html
+    assert sum(change.symbol.endswith(".AllowEmpty") for change in result.review.changes) == 2
+    assert html.count("<summary>Module type HolderType (") == 1
+    assert "<input type='checkbox' value='graph_object_changed' checked> Graph object changed" in html
+    assert "data-kind='graph_object_changed' data-symbol='HolderType'" in html
+    assert '<span class="remove">-         OutlineColour : Colour0 = 5</span>' in html
+    assert '<span class="add">+         OutlineColour : Colour0 = 6</span>' in html
+
+
+@pytest.mark.parametrize("adding", [True, False])
+def test_html_shows_changes_to_record_valued_fields(tmp_path: Path, adding: bool) -> None:
+    source = RECORD_FIELD_PROGRAM.replace(
+        "   RecType = RECORD",
+        "   InnerType = RECORD DateCode_ 1\n      Active: boolean;\n   ENDDEF\n   RecType = RECORD",
+    )
+    with_field = source.replace("boolean OpSave := True;", "boolean OpSave := True;\n      Extra: InnerType;")
+    official, draft = (source, with_field) if adding else (with_field, source)
+    cfg = build_cfg(tmp_path)
+    write_project(Path(str(cfg["program_dir"])), name="Demo", official_text=official, draft_text=draft)
+
+    result = generate_change_review(cfg, "Demo", output_dir=tmp_path / "out")
+
+    html = result.html_path.read_text(encoding="utf-8")
+    style, sign = ("add", "+") if adding else ("remove", "-")
+    assert "<summary>Record RecType (1)</summary>" in html
+    assert f'<span class="{style}">{sign}Extra: InnerType;</span>' in html
+    assert "Extra.Active" not in html
+
+
+def test_retargeting_one_instance_does_not_hide_graphics_edits_to_its_old_type(tmp_path: Path) -> None:
+    source = FUNCTION_BLOCK_OFFICIAL.replace(
+        "   ModuleCode",
+        "   GraphObjects :\n"
+        "      RectangleObject ( -1.0 , 1.0 ) ( 1.0 , -1.0 )\n"
+        "         OutlineColour : Colour0 = 5\n"
+        "   ModuleCode",
+    )
+    module_type = source[source.index("   PumpType =") : source.index("\n\nLOCALVARIABLES")]
+    official = source.replace(module_type, f"{module_type}\n{module_type.replace('PumpType', 'SpareType')}").replace(
+        "Speed => SpeedRef);",
+        "Speed => SpeedRef);\n"
+        "   Second Invocation\n"
+        "      ( 0.0 , 0.0 , 0.0 , 0.5 , 0.5\n"
+        "       ) : PumpType (Speed => SpeedRef);",
+    )
+    draft = official.replace("Colour0 = 5", "Colour0 = 6", 1).replace(") : PumpType (", ") : SpareType (", 1)
+    cfg = build_cfg(tmp_path)
+    write_project(Path(str(cfg["program_dir"])), name="Demo", official_text=official, draft_text=draft)
+
+    result = generate_change_review(cfg, "Demo", output_dir=tmp_path / "out")
+
+    graphics = [
+        (change, group)
+        for change, group in zip(result.review.changes, result.review.change_groups, strict=True)
+        if change.kind is ChangeKind.GRAPH_OBJECT_CHANGED
+    ]
+    [(change, group)] = graphics
+    assert group.path == ("Module types", "Module type PumpType", "GraphObjects")
+    assert "Colour0 = 5" in str(change.official)
+    assert "Colour0 = 6" in str(change.draft)
+
+
+def test_html_metadata_size_excludes_only_source_rendered_in_the_report(tmp_path: Path) -> None:
     cfg = build_cfg(tmp_path)
     result = generate_change_review(cfg, "Demo", output_dir=tmp_path / "out")
 
-    parsed = json.loads(result.json_path.read_text(encoding="utf-8"))
-    assert parsed["metadata"]["project"] == "Demo"
-    assert parsed["size_stats"]["semantic_change_count"] == result.review.size_stats.semantic_change_count
-    assert len(parsed["changes"]) == len(result.review.changes)
-    assert len(parsed["context"]) == len(result.review.context)
-    assert len(parsed["variable_definitions"]) == len(result.review.variable_definitions)
-
-    markdown = result.markdown_path.read_text(encoding="utf-8")
-    assert "# SattLint Change Review" in markdown
-    assert str(result.review.size_stats.semantic_change_count) in markdown
+    assert result.review.size_stats.artifact_size - result.review.size_stats.metadata_size == len(
+        b"ValveOpen = Flow &gt; 0ValveOpen = Flow &gt; 5"
+    )
 
 
-def test_markdown_shows_block_source(tmp_path: Path):
+def test_adding_a_module_instance_does_not_repeat_its_type_declarations(tmp_path: Path):
+    draft = FUNCTION_BLOCK_OFFICIAL.replace(
+        "Speed => SpeedRef);",
+        "Speed => SpeedRef);\n"
+        "   Backup Invocation\n"
+        "      ( 0.0 , 0.0 , 0.0 , 0.5 , 0.5\n"
+        "       ) : PumpType (\n"
+        "      Speed => SpeedRef);",
+    )
     cfg = build_cfg(tmp_path)
+    write_project(Path(str(cfg["program_dir"])), name="Demo", official_text=FUNCTION_BLOCK_OFFICIAL, draft_text=draft)
+
     result = generate_change_review(cfg, "Demo", output_dir=tmp_path / "out")
-    markdown = result.markdown_path.read_text(encoding="utf-8")
-    assert "*Context: equation Main*" in markdown
-    assert "## Relevant Blocks / Sequences" in markdown
-    assert "ValveOpen = Flow > 5" in markdown
-    assert "#### Official" in markdown and "#### Draft" in markdown
+
+    html = result.html_path.read_text(encoding="utf-8")
+    assert "<h2>Changes (1)</h2>" in html
+    assert "<summary>Backup (1)</summary>" in html
+    assert "Module added" in html
+    assert "Module parameters" not in html
+    assert "Local variables" not in html
+
+
+def test_nested_module_type_parameter_is_shown_only_at_its_declaration(tmp_path: Path):
+    wrapper = (
+        "   WrapperType = MODULEDEFINITION DateCode_ 2\n"
+        "   LOCALVARIABLES\n"
+        "      NestedSpeed: real;\n"
+        "   SUBMODULES\n"
+        "      NestedPump Invocation\n"
+        "         ( 0.0 , 0.0 , 0.0 , 0.5 , 0.5\n"
+        "          ) : PumpType (Speed => NestedSpeed);\n"
+        "   ModuleDef\n"
+        "   ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )\n"
+        "   ENDDEF (*WrapperType*);"
+    )
+    official = FUNCTION_BLOCK_OFFICIAL.replace("ENDDEF (*PumpType*);", f"ENDDEF (*PumpType*);\n{wrapper}").replace(
+        "Speed => SpeedRef);",
+        "Speed => SpeedRef);\n   Wrapper Invocation\n      ( 0.0 , 0.0 , 0.0 , 0.5 , 0.5\n       ) : WrapperType;",
+    )
+    draft = official.replace("      Speed: real;", "      Speed: real;\n      EnableCheck: boolean;")
+    cfg = build_cfg(tmp_path)
+    write_project(Path(str(cfg["program_dir"])), name="Demo", official_text=official, draft_text=draft)
+
+    result = generate_change_review(cfg, "Demo", output_dir=tmp_path / "out")
+
+    assert any(change.symbol == "WrapperType.NestedPump.EnableCheck" for change in result.review.changes)
+    html = result.html_path.read_text(encoding="utf-8")
+    assert "<h2>Changes (1)</h2>" in html
+    assert "<summary>Module type PumpType (1)</summary>" in html
+    assert html.count("· Added · EnableCheck ") == 1
+    assert "WrapperType" not in html
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "expected"),
+    [
+        ("", "      RectangleObject ( -1.0 , 1.0 ) ( 1.0 , -1.0 )\n", "Graph objects added"),
+        ("      RectangleObject ( -1.0 , 1.0 ) ( 1.0 , -1.0 )\n", "", "Graph objects removed"),
+        (
+            "      RectangleObject ( -1.0 , 1.0 ) ( 1.0 , -1.0 )\n",
+            "\n      RectangleObject  ( -1.0 , 1.0 ) ( 1.0 , -1.0 )\n",
+            None,
+        ),
+    ],
+)
+def test_graph_object_membership_changes_but_formatting_does_not(
+    tmp_path: Path, before: str, after: str, expected: str | None
+) -> None:
+    def with_objects(objects: str) -> str:
+        return (
+            OFFICIAL_PROGRAM.replace("ModuleCode\n", f"GraphObjects :\n{objects}ModuleCode\n")
+            if objects
+            else OFFICIAL_PROGRAM
+        )
+
+    official, draft, _cfg = load_pair(tmp_path, with_objects(before), with_objects(after))
+
+    changes = compute_semantic_diff(official, draft)
+
+    assert [change.detail for change in changes] == ([expected] if expected else [])
 
 
 def test_markdown_source_fence_cannot_inject_a_heading():
@@ -170,15 +359,17 @@ def test_markdown_source_fence_cannot_inject_a_heading():
     assert fences[0] < heading < fences[1]
 
 
-def test_markdown_contains_semantic_context_and_scope(tmp_path: Path):
+def test_context_and_size_statistics_remain_in_the_review_model(tmp_path: Path):
     cfg = build_cfg(tmp_path)
     result = generate_change_review(cfg, "Demo", output_dir=tmp_path / "out")
-    markdown = result.markdown_path.read_text(encoding="utf-8")
-    assert "#### Direct semantic context" in markdown
-    assert "## Review Scope" in markdown
-    assert "**Direct reads:**" in markdown
-    payload = json.loads(result.json_path.read_text(encoding="utf-8"))
-    assert all("semantic_context" in change for change in payload["changes"])
+    html = result.html_path.read_text(encoding="utf-8")
+    for label in ("Review scope", "Relevant blocks and sequences", "Relevant variables", "Direct reads:"):
+        assert label not in html
+    assert result.review.context
+    assert result.review.variable_definitions
+    context = result.review.changes[0].semantic_context
+    assert context is not None and context.reads
+    assert result.review.size_stats.artifact_size > 0
 
 
 def test_review_json_schema_separates_changes_blocks_and_definitions(tmp_path: Path):
@@ -201,7 +392,7 @@ def test_no_static_analyzer_is_invoked(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr("sattlint.analyzers.registry.get_default_analyzer_catalog", _fail)
     cfg = build_cfg(tmp_path)
     result = generate_change_review(cfg, "Demo", output_dir=tmp_path / "out")
-    assert result.json_path.exists()
+    assert result.html_path.exists()
 
 
 def test_function_block_change_produces_compact_review(tmp_path: Path):
@@ -251,7 +442,7 @@ def test_context_is_far_smaller_than_project_for_large_program(tmp_path: Path):
 def test_metadata_overhead_is_compact(tmp_path: Path):
     cfg = build_cfg(tmp_path)
     result = generate_change_review(cfg, "Demo", output_dir=tmp_path / "out")
-    payload = json.loads(result.json_path.read_text(encoding="utf-8"))
+    payload = json.loads(review_to_json(result.review))
     for change in payload["changes"]:
         context = change.get("semantic_context")
         if not context:
@@ -261,7 +452,6 @@ def test_metadata_overhead_is_compact(tmp_path: Path):
     facts = payload["variable_definitions"]
     symbols = [fact["symbol"] for fact in facts]
     assert len(symbols) == len(set(symbols))
-    assert result.review.size_stats.artifact_size >= result.review.size_stats.selected_source_size
 
 
 def test_draft_and_official_programs_unused_when_unrelated(tmp_path: Path):
@@ -355,16 +545,15 @@ def test_artifacts_include_module_connection_changes(tmp_path: Path):
     cfg = build_cfg(tmp_path, program_dir=program_dir)
     result = generate_change_review(cfg, "Demo", output_dir=tmp_path / "out")
 
-    payload = json.loads(result.json_path.read_text(encoding="utf-8"))
-    connection_changes = [change for change in payload["changes"] if change["kind"] == "connection_changed"]
+    connection_changes = [change for change in result.review.changes if change.kind is ChangeKind.CONNECTION_CHANGED]
     assert len(connection_changes) == 1
-    assert connection_changes[0]["official"] == "Open => StartCmd"
-    assert connection_changes[0]["draft"] == "Open => AltCmd"
+    assert connection_changes[0].official == "Open => StartCmd"
+    assert connection_changes[0].draft == "Open => AltCmd"
 
-    markdown = result.markdown_path.read_text(encoding="utf-8")
-    assert "Connection 'Open' changed" in markdown
-    assert "Open => StartCmd" in markdown
-    assert "Open => AltCmd" in markdown
+    html = result.html_path.read_text(encoding="utf-8")
+    assert "Connection &#x27;Open&#x27; changed" in html
+    assert "Open =&gt; StartCmd" in html
+    assert "Open =&gt; AltCmd" in html
 
 
 WATCH_PROGRAM = """\
@@ -553,15 +742,13 @@ def _review_with_timestamp(generated_at: str):
 
 def test_artifact_names_use_the_review_utc_timestamp(tmp_path: Path):
     review = _review_with_timestamp("2026-11-19T10:20:30.123456+02:00")
-    json_path, markdown_path = write_review_artifacts(review, tmp_path)
-
-    assert "20261119T082030.123456Z" in json_path.name
-    assert json_path.stem == markdown_path.stem
+    html_path, _ = write_review_artifact(review, tmp_path)
+    assert html_path.name == "Demo - Change Review - 2026-11-19 08-20-30.123456 UTC.html"
 
     same_second = _review_with_timestamp("2026-11-19T08:20:30.654321+00:00")
-    later_json, _markdown = write_review_artifacts(same_second, tmp_path)
-
-    assert later_json.name != json_path.name
+    later_html, _ = write_review_artifact(same_second, tmp_path)
+    assert later_html.name != html_path.name
+    assert html_path.exists()
 
 
 @_posix_only
@@ -569,11 +756,10 @@ def test_review_artifacts_are_owner_only(tmp_path: Path):
     review = _review_with_timestamp("2026-11-19T10:20:30Z")
     output_dir = tmp_path / "change-review"
 
-    json_path, markdown_path = write_review_artifacts(review, output_dir)
+    html_path, _ = write_review_artifact(review, output_dir)
 
     assert stat.S_IMODE(output_dir.stat().st_mode) == 0o700
-    assert stat.S_IMODE(json_path.stat().st_mode) == 0o600
-    assert stat.S_IMODE(markdown_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(html_path.stat().st_mode) == 0o600
 
 
 @_posix_only
@@ -583,11 +769,10 @@ def test_configured_review_directory_keeps_its_existing_mode(tmp_path: Path):
     output_dir.mkdir(parents=True)
     output_dir.chmod(0o755)
 
-    json_path, markdown_path = write_review_artifacts(review, output_dir)
+    html_path, _ = write_review_artifact(review, output_dir)
 
     assert stat.S_IMODE(output_dir.stat().st_mode) == 0o755
-    assert stat.S_IMODE(json_path.stat().st_mode) == 0o600
-    assert stat.S_IMODE(markdown_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(html_path.stat().st_mode) == 0o600
 
 
 @_posix_only
@@ -595,7 +780,7 @@ def test_missing_configured_review_directory_is_created_owner_only(tmp_path: Pat
     review = _review_with_timestamp("2026-11-19T10:20:30Z")
     output_dir = tmp_path / "configured" / "reviews"
 
-    _json_path, _markdown_path = write_review_artifacts(review, output_dir)
+    write_review_artifact(review, output_dir)
 
     assert stat.S_IMODE(output_dir.stat().st_mode) == 0o700
 
@@ -611,11 +796,10 @@ def test_default_review_directory_is_narrowed_when_it_exists_broader(tmp_path: P
         lambda: output_dir,
     )
 
-    json_path, markdown_path = write_review_artifacts(review, output_dir)
+    html_path, _ = write_review_artifact(review, output_dir)
 
     assert stat.S_IMODE(output_dir.stat().st_mode) == 0o700
-    assert stat.S_IMODE(json_path.stat().st_mode) == 0o600
-    assert stat.S_IMODE(markdown_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(html_path.stat().st_mode) == 0o600
 
 
 @_posix_only
@@ -627,7 +811,7 @@ def test_default_review_directory_is_created_owner_only(tmp_path: Path, monkeypa
         lambda: output_dir,
     )
 
-    _json_path, _markdown_path = write_review_artifacts(review, output_dir)
+    write_review_artifact(review, output_dir)
 
     assert stat.S_IMODE(output_dir.stat().st_mode) == 0o700
 
@@ -648,12 +832,10 @@ def test_refused_directory_narrowing_does_not_abort_generation(tmp_path: Path, m
 
     monkeypatch.setattr(Path, "chmod", _refuse_chmod)
 
-    json_path, markdown_path = write_review_artifacts(review, output_dir)
+    html_path, _ = write_review_artifact(review, output_dir)
 
-    assert json_path.is_file()
-    assert markdown_path.is_file()
-    assert stat.S_IMODE(json_path.stat().st_mode) == 0o600
-    assert stat.S_IMODE(markdown_path.stat().st_mode) == 0o600
+    assert html_path.is_file()
+    assert stat.S_IMODE(html_path.stat().st_mode) == 0o600
 
 
 def test_block_header_search_is_case_insensitive_and_prefers_the_nearest_match():

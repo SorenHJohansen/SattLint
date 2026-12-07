@@ -90,6 +90,7 @@ def test_headless_review_matches_the_tui_application_artifacts(
 
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
+    assert payload["schema_version"] == 4
     assert payload["command"] == "review"
     assert payload["project"] == str(project)
     assert payload["output_dir"] == str(cli_dir.resolve())
@@ -99,17 +100,16 @@ def test_headless_review_matches_the_tui_application_artifacts(
     assert len(payload["targets"]) == 1
     entry = payload["targets"][0]
     assert entry["target"] == "Demo"
-    cli_json = Path(entry["json"]).read_bytes()
-    cli_markdown = Path(entry["markdown"]).read_bytes()
+    assert set(entry) == {"target", "html"}
+    cli_html = Path(entry["html"])
 
     cfg = build_cfg(tmp_path, program_dir=program_dir)
     tui_dir = tmp_path / "tui-review"
     change_review_application.generate_change_review(cfg, ["Demo"], output_dir=tui_dir)
 
-    tui_json = next(tui_dir.glob("*.json"))
-    tui_markdown = next(tui_dir.glob("*.md"))
-    assert cli_json == tui_json.read_bytes()
-    assert cli_markdown == tui_markdown.read_bytes()
+    (tui_html,) = tui_dir.iterdir()
+    assert cli_html.name == tui_html.name == "Demo - Change Review - 2026-11-19 10-20-30.123456 UTC.html"
+    assert cli_html.read_bytes() == tui_html.read_bytes()
 
 
 def test_project_show_and_review_resolve_the_same_output_directory(
@@ -146,8 +146,8 @@ def test_review_creates_a_missing_output_directory(
     assert code == 0
     assert output_dir.is_dir()
     generated = sorted(output_dir.iterdir())
-    assert len(generated) == 2
-    assert {path.suffix for path in generated} == {".json", ".md"}
+    assert len(generated) == 1
+    assert generated[0].suffix == ".html"
     assert str(output_dir.resolve()) in captured.out
     for path in generated:
         assert str(path.resolve()) in captured.out

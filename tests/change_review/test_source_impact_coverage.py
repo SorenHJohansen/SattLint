@@ -26,7 +26,7 @@ from sattlint.change_review._ast_normalize import (
     statement_shape,
 )
 from sattlint.change_review._code_model import BlockModel
-from sattlint.change_review.artifacts import artifact_base_name, write_review_artifacts
+from sattlint.change_review.artifacts import artifact_base_name, write_review_artifact
 from sattlint.change_review.facts import SymbolFact
 from sattlint.change_review.impact import (
     _combined_touch_reason,
@@ -366,18 +366,18 @@ def test_artifact_name_uses_now_when_the_timestamp_cannot_be_parsed(
 ) -> None:
     monkeypatch.setattr("sattlint.change_review.artifacts.datetime", _FixedDateTime)
 
-    assert artifact_base_name("Demo", "not-a-timestamp") == "Demo-change-review-20261119T102030.123456Z"
+    assert artifact_base_name("Demo", "not-a-timestamp") == "Demo - Change Review - 2026-11-19 10-20-30.123456 UTC"
 
 
 @pytest.mark.parametrize(
     ("generated_at", "expected"),
     [
-        ("2026-11-19T10:20:30", "20261119T102030.000000Z"),
-        ("2026-11-19T12:20:30+02:00", "20261119T102030.000000Z"),
+        ("2026-11-19T10:20:30", "2026-11-19 10-20-30.000000 UTC"),
+        ("2026-11-19T12:20:30+02:00", "2026-11-19 10-20-30.000000 UTC"),
     ],
 )
 def test_artifact_name_is_normalized_to_utc(generated_at: str, expected: str) -> None:
-    assert artifact_base_name("Demo", generated_at) == f"Demo-change-review-{expected}"
+    assert artifact_base_name("Demo", generated_at) == f"Demo - Change Review - {expected}"
 
 
 def test_a_failed_atomic_replace_removes_the_temp_file(
@@ -393,7 +393,7 @@ def test_a_failed_atomic_replace_removes_the_temp_file(
     monkeypatch.setattr("sattlint.change_review.artifacts.os.replace", _refuse_replace)
 
     with pytest.raises(OSError, match="replace refused"):
-        write_review_artifacts(review, output_dir)
+        write_review_artifact(review, output_dir)
 
     assert list(output_dir.iterdir()) == []
 

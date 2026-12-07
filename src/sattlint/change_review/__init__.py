@@ -24,12 +24,13 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..config.types import ConfigDict
-from .artifacts import write_review_artifacts
+from .artifacts import write_review_artifact
 from .facts import BlockContext, ChangeSemanticContext, RelevanceResult, SymbolFact
 from .impact import compute_relevance
 from .loader import VersionSnapshot, load_version_snapshot
 from .review import ChangeReview, ReviewContextBlock, build_change_review
 from .semantic_diff import ChangeChange, ChangeKind, SourceLocation, compute_semantic_diff
+from .serialization.html_serializer import review_to_html
 from .serialization.json_serializer import review_to_json
 from .serialization.markdown_serializer import review_to_markdown
 from .source import SourceTextProvider
@@ -50,15 +51,17 @@ __all__ = [
     "compute_semantic_diff",
     "generate_change_review",
     "load_version_snapshot",
-    "write_review_artifacts",
+    "review_to_html",
+    "review_to_json",
+    "review_to_markdown",
+    "write_review_artifact",
 ]
 
 
 @dataclass(frozen=True)
 class ChangeReviewResult:
     review: ChangeReview
-    json_path: Path
-    markdown_path: Path
+    html_path: Path
 
 
 def _build_snippet_provider(official: VersionSnapshot, draft: VersionSnapshot) -> SourceTextProvider:
@@ -78,28 +81,13 @@ def _snippet_fn(provider: SourceTextProvider) -> Callable[[str | None, str | Non
     return snippet
 
 
-def _with_artifact_sizes(review: ChangeReview) -> ChangeReview:
-    json_text = review_to_json(review)
-    markdown_text = review_to_markdown(review)
-    artifact_size = len(json_text.encode("utf-8")) + len(markdown_text.encode("utf-8"))
-    metadata_size = max(0, artifact_size - review.size_stats.selected_source_size)
-    return replace(
-        review,
-        size_stats=replace(
-            review.size_stats,
-            artifact_size=artifact_size,
-            metadata_size=metadata_size,
-        ),
-    )
-
-
 def generate_change_review(
     cfg: ConfigDict,
     program_name: str,
     *,
     output_dir: Path,
 ) -> ChangeReviewResult:
-    """Load both versions, diff them semantically, and write the artifacts.
+    """Load both versions, diff them semantically, and write the HTML report.
 
     Official and draft snapshots are each parsed once and reused for the
     semantic diff, relevance analysis, and context extraction. No static
@@ -119,6 +107,11 @@ def generate_change_review(
         relevance,
         snippet_provider=provider,
     )
-    review = _with_artifact_sizes(review)
-    json_path, markdown_path = write_review_artifacts(review, output_dir)
-    return ChangeReviewResult(review=review, json_path=json_path, markdown_path=markdown_path)
+    html_path, metadata_size = write_review_artifact(review, output_dir)
+    artifact_size = html_path.stat().st_size
+    stats = replace(
+        review.size_stats,
+        artifact_size=artifact_size,
+        metadata_size=metadata_size,
+    )
+    return ChangeReviewResult(review=replace(review, size_stats=stats), html_path=html_path)

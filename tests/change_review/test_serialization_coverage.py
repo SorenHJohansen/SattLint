@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import cast
@@ -66,8 +66,10 @@ from sattlint.change_review.review import (
     ReviewSizeStats,
 )
 from sattlint.change_review.semantic_diff import ChangeChange, ChangeKind, SourceLocation
+from sattlint.change_review.serialization.html_serializer import review_to_html
 from sattlint.change_review.serialization.json_serializer import review_to_json
 from sattlint.change_review.serialization.markdown_serializer import _code_block, review_to_markdown
+from sattlint.change_review.structure import ReviewChangeGroup
 from sattlint.core.semantic import build_source_snapshot_from_basepicture
 
 pytestmark = pytest.mark.unit
@@ -105,6 +107,26 @@ def _review(
         variable_definitions=variables,
         size_stats=_stats(),
     )
+
+
+def test_many_symbol_changes_are_listed_compactly_with_review_numbers():
+    changes = tuple(
+        ChangeChange(
+            symbol=f"Demo.Value{index}",
+            module_path=("Demo",),
+            kind=ChangeKind.REMOVED,
+            detail="Symbol removed",
+            official="integer",
+            location=SourceLocation(file="Demo.x", line=index + 1, column=1),
+        )
+        for index in range(20)
+    )
+
+    markdown = review_to_markdown(_review(changes=changes))
+
+    assert "### Added and removed symbols" in markdown
+    assert "- Change 20: **Symbol removed** — `Demo.Value19` — integer (Demo.x:20)" in markdown
+    assert "### Change 20" not in markdown
 
 
 def _change(
@@ -215,6 +237,93 @@ def test_code_block_without_source_renders_an_explicit_placeholder() -> None:
 
 def test_code_block_wraps_source_in_a_fence_and_trims_trailing_newlines() -> None:
     assert _code_block("Value = 1;\n") == "\n```\nValue = 1;\n```\n"
+
+
+def test_html_diff_escapes_untrusted_source_and_shows_unified_lines() -> None:
+    html = review_to_html(
+        _review(
+            changes=(
+                _change(
+                    symbol="<script>alert(1)</script>'\"",
+                    official="A = 1;\nX = <img src=x onerror=alert(1)>;",
+                    draft="A = 1;\nX = 2;",
+                ),
+            )
+        )
+    )
+
+    assert "<script>" not in html
+    assert "<img" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "data-symbol='&lt;script&gt;alert(1)&lt;/script&gt;&#x27;&quot;'" in html
+    assert '<span class="remove">-X = &lt;img src=x onerror=alert(1)&gt;;</span>' in html
+    assert '<span class="add">+X = 2;</span>' in html
+    assert '<span class=""> A = 1;</span>' in html
+    assert "<details open data-change" in html
+
+
+def test_html_omits_derived_changes_without_renumbering_direct_changes() -> None:
+    review = replace(
+        _review(
+            changes=(
+                _change(kind=ChangeKind.CALL_CHANGED, draft="NewCall"),
+                _change(kind=ChangeKind.ADDED, draft="New = 1;"),
+                _change(kind=ChangeKind.DEPENDENCY_CHANGED, official="OldDependency"),
+            ),
+            context=(_context_block(source="Unchanged = 1;"),),
+        ),
+        change_groups=tuple(ReviewChangeGroup((label,)) for label in ("Calls", "Local variables", "Dependencies")),
+    )
+
+    html = review_to_html(review)
+
+    assert "<h2>Changes (1)</h2>" in html
+    assert "<summary>Local variables (1)</summary>" in html
+    assert "<summary>Change 2 · Added" in html
+    assert '<span class="add">+New = 1;</span>' in html
+    assert "<legend>Change types to show</legend>" in html
+    assert "<input type='checkbox' value='added' checked>" in html
+    for omitted in (
+        "NewCall",
+        "OldDependency",
+        "Unchanged = 1;",
+        "<summary>Calls",
+        "<summary>Dependencies",
+        "value='call_changed'",
+        "value='dependency_changed'",
+    ):
+        assert omitted not in html
+
+
+def test_html_with_no_direct_changes_has_no_empty_groups() -> None:
+    review = replace(
+        _review(changes=(_change(kind=ChangeKind.DEPENDENCY_CHANGED),)),
+        change_groups=(ReviewChangeGroup(("Calls and dependencies",)),),
+    )
+
+    html = review_to_html(review)
+
+    assert "<h2>Changes (0)</h2>" in html
+    assert "No direct changes." in html
+    assert "<details" not in html
+    assert "<form" not in html
+
+
+def test_html_collapses_large_symbol_lists_without_losing_entries() -> None:
+    changes = tuple(
+        replace(
+            _change(symbol=f"Demo.Value{index}", kind=ChangeKind.REMOVED, official="integer"), detail="Symbol removed"
+        )
+        for index in range(20)
+    )
+
+    html = review_to_html(_review(changes=changes))
+
+    assert "Added and removed symbols (20)" in html
+    assert "<details data-group><summary>Added and removed symbols" in html
+    assert "<li class='remove' data-change data-kind='removed' data-symbol='Demo.Value19'>" in html
+    assert "- Change 20 · Demo.Value19" in html
+    assert "<summary>Change 20 · Removed" not in html
 
 
 @pytest.mark.parametrize(
