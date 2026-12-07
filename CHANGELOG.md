@@ -11,10 +11,13 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 ### Added
 
 - The Analyze view shows the focused analyzer's name, key, category, description,
-  and what it finds in a read-only detail area above the Run log.
+  and what it finds in a read-only detail area above the Run log. The area
+  scrolls when the text is longer than the pane.
 - The Analyze view's output panel is a collapsible **Run log**. **Hide log** and
   **Show log** toggle it, and the analyzer detail area takes the full right side
-  while it is hidden.
+  while it is hidden. The log's text can be selected and copied.
+- When an analysis finishes, the Results view opens on the run that just
+  finished, even if another run was selected.
 - The Results view shows an in-view empty state for no open configuration, no
   stored runs, no selected run, and a run with no findings. Opening a large run
   shows a loading line until its tree is ready.
@@ -33,7 +36,12 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 - An empty `analyzers` list selects no analyzers, and a newly created
   configuration opens with nothing selected. This matches the CLI and the
   project file.
-- **Clear all** clears only the selection; it no longer clears the output.
+- **Clear all** clears only the selection, returns the detail area to its
+  placeholder, and no longer clears the output.
+- Selected analyzers show a checkmark, and unselected rows are blank instead of
+  showing an `X`.
+- The Run log renders as selectable text like the other read-only panes; drag to
+  select and use **Copy log** (`Ctrl+C`) to copy the selection.
 - Analyzer descriptions moved from the output panel to the Analyze detail area.
 - The output panel is now the **Run log**; **Copy log** and **Clear log** replace
   **Copy output** and **Clear output**. It shows a concise activity log with one
@@ -67,6 +75,11 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   to build the run list.
 - A successful AST cache refresh no longer pushes the project warning out of the
   Run log; only a failed refresh writes its report.
+- App Settings **Check now** bypasses the daily freshness window, so the last
+  checked time updates immediately.
+- Long warning labels in Results scroll horizontally instead of being clipped.
+- A private module type reached through a public module type's internals no
+  longer aborts the datatype-field analyzer.
 
 ### Removed
 

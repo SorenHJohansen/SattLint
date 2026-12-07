@@ -814,24 +814,26 @@ CACHE_MODEL_VERSION = 2
 #: pins their digest and fails until this is bumped. Version 1 introduced it;
 #: version 2 added the diagnostic-free probe for callers that test prefixes;
 #: version 3 keeps every same-named module-type definition visible to resolution;
-#: version 4 lets a compiled runtime picture expand a private dependency type.
-CACHE_FOUNDATION_VERSION = 4
+#: version 4 lets a compiled runtime picture expand a private dependency type;
+#: version 5 lets runtime picture reconstruction opt out of source-level privacy
+#: when a private type is nested inside a public one.
+CACHE_FOUNDATION_VERSION = 5
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
-    "comment-code": "2026-12-02-object-narrowing",
-    "cyclomatic-complexity": "2026-12-02-object-narrowing",
-    "sfc": "2026-12-02-sfc-compare-guards",
-    "variables": "2026-12-07-magic-number-exemptions",
-    "datatype-fields": "2026-12-02-object-narrowing",
-    "moduletype-usage": "2026-12-02-object-narrowing",
-    "module-layout": "2026-12-02-object-narrowing",
-    "picture-display-paths": "2026-12-07-private-runtime-tree",
-    "icf": "2026-12-02-object-narrowing",
-    "dataflow": "2026-12-07-multisite-removed",
-    "same-cycle": "2026-12-07-multisite-removed",
-    "alarm-integrity": "2026-12-02-object-narrowing",
-    "library-contracts": "2026-12-02-object-narrowing",
-    "string-capacity": "2026-12-02-object-narrowing",
-    "string-style": "2026-12-02-object-narrowing",
+    "comment-code": "2026-12-07-private-moduletype-runtime",
+    "cyclomatic-complexity": "2026-12-07-private-moduletype-runtime",
+    "sfc": "2026-12-07-private-moduletype-runtime",
+    "variables": "2026-12-07-private-moduletype-runtime",
+    "datatype-fields": "2026-12-07-private-moduletype-runtime",
+    "moduletype-usage": "2026-12-07-private-moduletype-runtime",
+    "module-layout": "2026-12-07-private-moduletype-runtime",
+    "picture-display-paths": "2026-12-07-private-moduletype-runtime",
+    "icf": "2026-12-07-private-moduletype-runtime",
+    "dataflow": "2026-12-07-private-moduletype-runtime",
+    "same-cycle": "2026-12-07-private-moduletype-runtime",
+    "alarm-integrity": "2026-12-07-private-moduletype-runtime",
+    "library-contracts": "2026-12-07-private-moduletype-runtime",
+    "string-capacity": "2026-12-07-private-moduletype-runtime",
+    "string-style": "2026-12-07-private-moduletype-runtime",
 }
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol

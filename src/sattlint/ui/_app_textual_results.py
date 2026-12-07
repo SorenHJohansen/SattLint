@@ -1545,6 +1545,7 @@ def _apply_pending_results_run_selection(self: _ResultsHost) -> None:
         self._report_error("Could not load run", "That run could not be loaded.")
         return
     _render_loaded_results_record(self, record)
+    self._refresh_results_runs_list()
 
 
 def _results_show_empty_analyzers(self: _ResultsHost) -> bool:

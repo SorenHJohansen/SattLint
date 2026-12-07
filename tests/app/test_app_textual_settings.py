@@ -537,7 +537,7 @@ def test_textual_settings_advanced_toggle_reveals_ceilings() -> None:
 def test_textual_update_checks_toggle_and_check_now(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = make_textual_app()
     started: list[bool] = []
-    monkeypatch.setattr(app_instance, "_start_update_check", lambda: started.append(True))
+    monkeypatch.setattr(app_instance, "_start_update_check", lambda **_kwargs: started.append(True))
     monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
     monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)

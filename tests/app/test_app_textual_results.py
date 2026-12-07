@@ -668,6 +668,7 @@ def test_results_highlight_defers_and_coalesces_run_loads(monkeypatch: pytest.Mo
     )
     app_instance.call_after_refresh = lambda callback: deferred.append(callback)
     app_instance._render_selected_run = lambda: rendered.append(app_instance._selected_run_record.run_id)
+    app_instance._refresh_results_runs_list = lambda: None
     app_instance._apply_pending_results_run_selection = lambda: results_module._apply_pending_results_run_selection(
         _results_host(app_instance)
     )
@@ -1775,6 +1776,33 @@ def test_textual_results_rerender_and_acknowledgement_controls(monkeypatch: pyte
             assert isinstance(cleared, Text)
             assert "\u2713" not in cleared.plain
             assert findings_report.build_count == build_count + 3
+
+    asyncio.run(_run())
+
+
+def test_results_warning_label_scrolls_horizontally(monkeypatch: pytest.MonkeyPatch) -> None:
+    project_path = Path("/p/a.slproj")
+    record = replace(_record(), run_id="warn-run", project_path=str(project_path))
+    summary = RunSummary.from_record(record)
+    warning = "Target 'ConfigLib' is provided by both the library root 'nnelib' " + "x" * 200
+
+    async def _run() -> None:
+        app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Root"]})
+        app_instance._project_path = project_path
+        app_instance._project_scan_warnings = (warning,)
+        monkeypatch.setattr(results_module, "list_runs", lambda **_kwargs: (summary,))
+        monkeypatch.setattr(results_module, "load_run", lambda _run_id: record)
+
+        async with app_instance.run_test(size=MINIMUM_TERMINAL_SIZE) as pilot:
+            await pilot.press("ctrl+2")
+            await pilot.pause()
+
+            tree = app_instance.query_one("#results-tree")
+            warnings_node = next(node for node in tree.root.children if "Warnings" in _label_text(node).plain)
+            warnings_node.expand()
+            await pilot.pause()
+
+            assert tree.max_scroll_x > 0
 
     asyncio.run(_run())
 

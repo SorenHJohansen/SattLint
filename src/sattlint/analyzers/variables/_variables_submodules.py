@@ -218,6 +218,7 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
                 moduletype_index=getattr(self, "typedef_index", None),
                 library_dependencies=getattr(self, "library_dependencies", None),
                 source_dependencies=getattr(self, "source_dependencies", None),
+                respect_privacy=False,
             )
         except ValueError:
             moduletype = None

@@ -68,13 +68,13 @@ def test_variable_issue_layout_change_invalidates_cached_variable_reports() -> N
     expected fingerprint and tags in this test.
     """
     assert _variable_issue_layout_fingerprint() == "5a9a47422408ce18"
-    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["variables"] == "2026-12-07-magic-number-exemptions"
-    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["datatype-fields"] == "2026-12-02-object-narrowing"
-    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["same-cycle"] == "2026-12-07-multisite-removed"
+    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["variables"] == "2026-12-07-private-moduletype-runtime"
+    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["datatype-fields"] == "2026-12-07-private-moduletype-runtime"
+    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["same-cycle"] == "2026-12-07-private-moduletype-runtime"
     # The string checks model InsertString's third argument through one shared
     # helper, so a stale report could replay the cursor-position reading.
-    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["string-capacity"] == "2026-12-02-object-narrowing"
-    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["string-style"] == "2026-12-02-object-narrowing"
+    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["string-capacity"] == "2026-12-07-private-moduletype-runtime"
+    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["string-style"] == "2026-12-07-private-moduletype-runtime"
 
 
 def test_the_cached_model_version_changes_both_cache_keys(monkeypatch: pytest.MonkeyPatch) -> None:

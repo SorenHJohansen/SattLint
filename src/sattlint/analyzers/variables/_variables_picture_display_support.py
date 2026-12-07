@@ -113,6 +113,7 @@ def _build_child_picture_display_context(
             unavailable_libraries=self.unavailable_libraries,
             library_dependencies=getattr(self, "library_dependencies", None),
             source_dependencies=getattr(self, "source_dependencies", None),
+            respect_privacy=False,
         )
         child_context = self.context_builder.build_for_typedef(
             resolved_moduletype,
@@ -161,24 +162,31 @@ def seed_picture_display_context(self: VariablesAnalyzer, module_path: list[str]
         child_path = [*current_path, child.header.name]
         child_context = self.contexts_by_module_path.get(tuple(child_path))
         if child_context is None:
-            child_context, current_node = _build_child_picture_display_context(
-                self,
-                current_context,
-                child,
-                child_path,
-            )
+            try:
+                child_context, current_node = _build_child_picture_display_context(
+                    self,
+                    current_context,
+                    child,
+                    child_path,
+                )
+            except ValueError:
+                return None
             self._contexts_by_module_path[tuple(child_path)] = child_context
         else:
             if isinstance(child, ModuleTypeInstance):
-                current_node = resolve_moduletype_def_strict(
-                    self.bp,
-                    child.moduletype_name,
-                    current_library=current_context.current_library,
-                    current_file=getattr(current_context, "current_file", None),
-                    unavailable_libraries=self.unavailable_libraries,
-                    library_dependencies=getattr(self, "library_dependencies", None),
-                    source_dependencies=getattr(self, "source_dependencies", None),
-                )
+                try:
+                    current_node = resolve_moduletype_def_strict(
+                        self.bp,
+                        child.moduletype_name,
+                        current_library=current_context.current_library,
+                        current_file=getattr(current_context, "current_file", None),
+                        unavailable_libraries=self.unavailable_libraries,
+                        library_dependencies=getattr(self, "library_dependencies", None),
+                        source_dependencies=getattr(self, "source_dependencies", None),
+                        respect_privacy=False,
+                    )
+                except ValueError:
+                    return None
             else:
                 current_node = child
 
@@ -229,6 +237,7 @@ def _seed_runtime_picture_display_context(self: VariablesAnalyzer, module_path: 
                     unavailable_libraries=self.unavailable_libraries,
                     library_dependencies=getattr(self, "library_dependencies", None),
                     source_dependencies=getattr(self, "source_dependencies", None),
+                    respect_privacy=False,
                 )
             else:
                 next_node = child

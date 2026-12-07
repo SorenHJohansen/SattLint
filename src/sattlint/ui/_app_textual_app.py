@@ -518,13 +518,13 @@ class SattLintTextualAppImpl(
             return
         browser.set_class(width < 100, "narrow")
 
-    def _start_update_check(self) -> None:
+    def _start_update_check(self, *, force: bool = False) -> None:
         """Check for a newer release in the background and report it."""
         updates = self._cfg.get("updates")
         enabled = bool(updates.get("enabled", True)) if updates else True
 
         def _run() -> None:
-            status = check_for_update(refresh=True, enabled=enabled)
+            status = check_for_update(refresh=True, force=force, enabled=enabled)
             self._call_on_ui(self._apply_update_status, status)
 
         threading.Thread(target=_run, name="sattlint-update-check", daemon=True).start()

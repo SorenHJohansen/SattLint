@@ -871,6 +871,7 @@ def _collect_issues_from_module(
             resolve_moduletype_def_strict,
             library_dependencies=getattr(self, "library_dependencies", None),
             source_dependencies=getattr(self, "source_dependencies", None),
+            respect_privacy=False,
         ),
     )
 

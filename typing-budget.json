@@ -960,7 +960,7 @@
   },
   "src/sattlint/ui/_app_textual_analyze.py": {
     "any": 0,
-    "cast": 1,
+    "cast": 3,
     "object": 15,
     "pyright": 1,
     "type_ignore": 0
@@ -1024,7 +1024,7 @@
   "src/sattlint/ui/_app_textual_shared.py": {
     "any": 0,
     "cast": 0,
-    "object": 5,
+    "object": 7,
     "pyright": 0,
     "type_ignore": 0
   },
