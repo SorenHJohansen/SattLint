@@ -86,7 +86,7 @@ _DEFAULT_VIEW_REGISTRY: dict[str, _ShellViewState] = {
     "output": _ShellViewState(
         action_id="action-output",
         title="Change Review",
-        description="Generate Change Review artifacts for the open configuration.",
+        description="Generate HTML Change Review reports for the open configuration.",
         note="Choose the output folder for each review before it is written.",
     ),
 }
@@ -464,8 +464,7 @@ class SattLintTextualAppImpl(
                                 yield _CompatStatic("Change Review", classes="settings-card-title")
                                 yield _CompatStatic(
                                     "Generate a Change Review for the open configuration. You choose "
-                                    "the output folder, then the review writes one JSON and one Markdown "
-                                    "artifact per analyzed target.",
+                                    "the output folder, then the review writes one HTML report per target.",
                                     id="output-description",
                                 )
                                 with Vertical(classes="settings-row"):

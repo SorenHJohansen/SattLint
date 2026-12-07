@@ -34,9 +34,8 @@ def test_run_change_review_returns_structured_per_target_detail(tmp_path: Path) 
     assert outcome.failed_targets == 0
     generated = outcome.generated[0]
     assert generated.target == "Demo"
-    assert generated.json_path.exists()
-    assert generated.markdown_path.exists()
-    assert generated.json_path.parent == output_dir
+    assert generated.html_path.exists()
+    assert generated.html_path.parent == output_dir
     if os.name == "posix":
         assert stat.S_IMODE(output_dir.stat().st_mode) == 0o700
 

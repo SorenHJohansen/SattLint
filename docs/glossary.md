@@ -88,8 +88,7 @@ of the files that contributed to the load.
 
 **Change Review**
 A semantic comparison of an official and a draft project version that produces
-JSON and Markdown artifacts with changes, context blocks, and variable
-definitions.
+an HTML report of direct changes grouped by source structure.
 
 **Finding**
 One normalized issue from an analyzer. It has a kind, message, module path,

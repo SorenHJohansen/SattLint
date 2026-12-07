@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from ..facts import BlockContext, SymbolFact
 from ..review import ChangeReview
-from ..semantic_diff import ChangeChange
+from ..semantic_diff import ChangeChange, ChangeKind
 
 _RELEVANT_DEFINITION_ROLES = {"read", "produced", "dependency"}
 
@@ -157,6 +157,28 @@ def _render_change_entry(review: ChangeReview, change: ChangeChange, number: int
     return lines
 
 
+def _is_symbol_change(change: ChangeChange) -> bool:
+    value = change.draft if change.kind is ChangeKind.ADDED else change.official
+    return (
+        change.kind in {ChangeKind.ADDED, ChangeKind.REMOVED}
+        and change.detail.startswith("Symbol ")
+        and (value is None or ("\n" not in str(value) and "\r" not in str(value)))
+    )
+
+
+def _render_symbol_changes(changes: list[tuple[int, ChangeChange]]) -> list[str]:
+    lines = ["### Added and removed symbols", ""]
+    for number, change in changes:
+        value = change.draft if change.kind is ChangeKind.ADDED else change.official
+        location = change.draft_location if change.kind is ChangeKind.ADDED else change.location
+        suffix = f" — {value}" if value is not None else ""
+        if location is not None and location.file is not None and location.line is not None:
+            suffix += f" ({location.file}:{location.line})"
+        lines.append(f"- Change {number}: **{change.detail}** — `{change.symbol}`{suffix}")
+    lines.append("")
+    return lines
+
+
 def _render_relevant_blocks(review: ChangeReview) -> list[str]:
     lines: list[str] = []
     if not review.context:
@@ -262,8 +284,15 @@ def review_to_markdown(review: ChangeReview) -> str:
     lines: list[str] = ["# SattLint Change Review", ""]
     lines.extend(_render_summary(review))
     lines.extend(["## Changes", ""])
+    symbol_changes = [
+        (number, change) for number, change in enumerate(review.changes, start=1) if _is_symbol_change(change)
+    ]
     for number, change in enumerate(review.changes, start=1):
+        if len(symbol_changes) >= 20 and _is_symbol_change(change):
+            continue
         lines.extend(_render_change_entry(review, change, number))
+    if len(symbol_changes) >= 20:
+        lines.extend(_render_symbol_changes(symbol_changes))
     lines.extend(_render_relevant_blocks(review))
     lines.extend(_render_relevant_variables(review))
     lines.extend(_render_scope(review))

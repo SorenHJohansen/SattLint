@@ -123,6 +123,25 @@ class _RelevanceBuilder:
                     self._read_sites.setdefault(key, set()).add(_block_symbol(block))
                 for key in block.writes_keys:
                     self._write_sites.setdefault(key, set()).add(_block_symbol(block))
+        self._callees_by_version: dict[int, dict[tuple[str, ...], tuple[SymbolFact, ...]]] = {}
+        for version in (official, draft):
+            names_by_module: dict[tuple[str, ...], set[str]] = {}
+            for occurrence in version.snapshot.call_signatures:
+                names_by_module.setdefault(tuple(occurrence.module_path), set()).add(occurrence.name)
+            self._callees_by_version[id(version)] = {
+                path: tuple(
+                    SymbolFact(
+                        symbol=name,
+                        name=name,
+                        role="callee",
+                        reason=f"Called by {_module_symbol(path)}",
+                        priority=PRIORITY_CALLEE,
+                        kind="call",
+                    )
+                    for name in sorted(names)
+                )
+                for path, names in names_by_module.items()
+            }
         self._block_registry: dict[tuple[int, str, str], BlockContext] = {}
         self._variable_registry: dict[str, SymbolFact] = {}
 
@@ -199,22 +218,7 @@ class _RelevanceBuilder:
         return self._block_registry[(code_source, block.kind, block.name)]
 
     def _callees_for(self, module_path: tuple[str, ...], snapshot: VersionSnapshot) -> tuple[SymbolFact, ...]:
-        names: set[str] = set()
-        for occurrence in snapshot.snapshot.call_signatures:
-            if tuple(occurrence.module_path) == module_path:
-                names.add(occurrence.name)
-        module_symbol = _module_symbol(module_path)
-        return tuple(
-            SymbolFact(
-                symbol=name,
-                name=name,
-                role="callee",
-                reason=f"Called by {module_symbol}",
-                priority=PRIORITY_CALLEE,
-                kind="call",
-            )
-            for name in sorted(names)
-        )
+        return self._callees_by_version[id(snapshot)].get(module_path, ())
 
     def _context_for_change(self, change: ChangeChange, change_number: int) -> ChangeSemanticContext:
         module_symbol = _module_symbol(change.module_path)
@@ -326,6 +330,10 @@ class _RelevanceBuilder:
     def build(self, changes: list[ChangeChange]) -> RelevanceResult:
         change_contexts: list[tuple[int, ChangeSemanticContext]] = []
         for index, change in enumerate(changes, start=1):
+            if change.kind is ChangeKind.GRAPH_OBJECT_CHANGED or change.record_field is not None:
+                continue
+            if change.kind in {ChangeKind.ADDED, ChangeKind.REMOVED} and change.detail.startswith("Symbol "):
+                continue
             context = self._context_for_change(change, index)
             if context != ChangeSemanticContext():  # pragma: no branch - contexts always name a containing object
                 change_contexts.append((index - 1, context))

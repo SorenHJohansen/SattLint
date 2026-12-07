@@ -195,7 +195,7 @@ count.
   checked-in baseline. It imports the finding model for serialization but does
   not import the analysis pipeline.
 - `change_review/` owns the semantic diff, impact selection, review model, and
-  JSON/Markdown artifacts. It reuses `SemanticSnapshot` and the code model, runs
+  HTML reports. It reuses `SemanticSnapshot` and the code model, runs
   no analyzers, and never depends on analyzer results.
 
 ## Parser boundary

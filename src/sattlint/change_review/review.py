@@ -21,6 +21,7 @@ from .facts import BlockContext, RelevanceResult, SymbolFact
 from .loader import VersionSnapshot
 from .semantic_diff import ChangeChange
 from .source import SourceTextProvider
+from .structure import ReviewChangeGroup, group_changes
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,7 @@ class ChangeReview:
     context: tuple[ReviewContextBlock, ...]
     variable_definitions: tuple[SymbolFact, ...]
     size_stats: ReviewSizeStats
+    change_groups: tuple[ReviewChangeGroup, ...] = ()
 
 
 def _end_line_for_span(
@@ -439,4 +441,5 @@ def build_change_review(
         context=tuple(context),
         variable_definitions=variable_definitions,
         size_stats=size_stats,
+        change_groups=group_changes(official, draft, enriched_changes),
     )

@@ -86,7 +86,7 @@ prunes entries that no longer occur.
 
 ## Change Review artifacts
 
-The review command writes the official JSON and Markdown artifacts and creates
+The review command writes one HTML report per successful target and creates
 its output directory when it is missing:
 
 ```yaml
@@ -101,7 +101,7 @@ its output directory when it is missing:
           path: change-review/
 ```
 
-- `0`: every selected target generated both artifacts.
+- `0`: every selected target generated an HTML report.
 - `1`: a partial review; the artifacts that were generated are still uploaded.
 - `2`: a missing project, no selected target, or an unusable output directory.
 

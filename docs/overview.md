@@ -11,8 +11,8 @@ two user surfaces:
   running `sattlint <command>`.
 
 The repository also contains a Change Review capability that compares an
-official project version with a draft version and produces a compact JSON and
-Markdown review. Change Review is independent of static analysis: it shares the
+official project version with a draft version and produces a compact HTML
+review. Change Review is independent of static analysis: it shares the
 semantic loading layer but runs no analyzers.
 
 ## What SattLint does

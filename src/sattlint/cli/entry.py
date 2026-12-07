@@ -218,7 +218,7 @@ def _build_analyze_parser(subparsers: _SubParserAction) -> None:
 def _build_review_parser(subparsers: _SubParserAction) -> None:
     parser = subparsers.add_parser(
         "review",
-        help="Generate Change Review JSON and Markdown artifacts without the interactive UI.",
+        help="Generate HTML Change Review reports without the interactive UI.",
     )
     _add_project_arg(parser)
     parser.add_argument(

@@ -213,7 +213,7 @@ project.
   every configured target.
 - Cancel writes nothing. The picker starts at the project root or the last folder
   used in the session.
-- Each successful target writes one JSON and one Markdown artifact.
+- Each successful target writes one HTML report.
 - A failed target is reported, and the remaining targets still run.
 - The generated file names are shown in the result message.
 

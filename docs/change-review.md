@@ -20,15 +20,14 @@ flowchart LR
     SnapshotB --> Diff
     Diff --> Impact["Relevance and context selection"]
     Impact --> Review["Canonical ChangeReview"]
-    Review --> JSON["JSON artifact"]
-    Review --> Markdown["Markdown artifact"]
+    Review --> HTML["HTML artifact"]
 ```
 
 The interactive **Change Review** view and the headless `sattlint review`
 command are the two callers. Both use the same application entry point. It loops
 over the configured or selected targets, generates a review for each target, and
 reports per-target success or failure. The interactive view prints a human
-summary; the headless command writes the same two artifacts and returns a
+summary; the headless command writes the same HTML report and returns a
 documented exit code.
 
 ## Loading both versions
@@ -53,12 +52,26 @@ The diff is driven by the semantic model, not by text:
 - call signatures;
 - statement structure and expressions;
 - module parameter connections;
+- graph objects in existing modules, including geometry and property changes;
 - dependencies;
 - sequence structure and transitions.
 
-Comparison uses span-normalized fingerprints, so formatting, layout, and
-source offsets that do not change meaning never become changes. Raw text is used
-only as a presentation detail when a snippet is attached.
+Comparison uses span-normalized fingerprints. Formatting and source offsets
+do not become changes, and code block coordinates are ignored. Graph-object
+geometry is compared because it affects the picture. Raw text is used only
+when a snippet is attached.
+
+When an entire symbol hierarchy is added or removed, the review reports its
+top-level symbol once, with a count of nested symbols. Independently changed
+symbols remain separate entries. This keeps large record or module removals
+readable without repeating every descendant.
+Symbol-only changes do not acquire unrelated module call context. When there
+are many symbol additions or removals, HTML lists them in a collapsible section with
+their review numbers, values, and source locations instead of expanding a
+separate section for each. JSON keeps the individual top-level change records
+in an indented, multi-line format that can be inspected in an editor. The
+semantic change count reflects the reported top-level entries; nested additions
+and removals are counted within their parent's description.
 
 A change records, where applicable:
 
@@ -110,16 +123,15 @@ A context block is one complete equation block or sequence. Its role is either
 the changed block or a related block, and it carries an explicit reason for
 inclusion.
 
-The model is presentation-independent. JSON, Markdown, the terminal UI, and an
-external reviewer all consume the same review.
+The model is presentation-independent. The HTML report shows direct edits;
+the full model is available to Python callers.
 
 ## Artifacts
 
-For each target, two artifacts are written into the selected review output
-directory:
+For each target, one HTML file is written into the selected review output
+directory. For example:
 
-- `<project>-change-review-<timestamp>.json`
-- `<project>-change-review-<timestamp>.md`
+- `Demo - Change Review - 2026-11-19 10-20-30.123456 UTC.html`
 
 The timestamp is UTC and comes from the review metadata, so the file name and
 the content agree. The artifact base name sanitizes characters that are not safe
@@ -130,16 +142,30 @@ directory is owned by the tool: it is created owner-only with mode `0700`, and
 an existing broader mode is narrowed to `0700`. A directory chosen through
 `review.output_dir` or `--output-dir` belongs to its owner: a missing one is
 created `0700`, and an existing one keeps the mode it was given, so a publishing
-workflow that shares the directory is not broken. Both artifacts are written
-atomically with mode `0600`, so a source excerpt is not readable by other local
-users.
+workflow that shares the directory is not broken. The HTML is written
+atomically with mode `0600`, so source excerpts are not readable by other local
+users. Existing review files are not removed.
 
-The JSON artifact is the structured contract. The Markdown artifact is the
-human-readable review. Both are generated from the same review object.
+The standalone HTML artifact is a changes-only view with collapsible groups and
+unified, color-coded `-`/`+` diffs. HTML shows shared source edits once, at their declaration,
+without repeating record uses or module type instances. Instance-specific
+edits remain separate. Change numbers follow the full review order, so omitted
+summaries and repeated uses can leave gaps.
+Changes are grouped by their SattLine structure: record-field edits under the
+declaring record, and module edits under the base picture or declaring module
+type. Within a module, its parameters, local variables, submodules,
+`GraphObjects`, and `ModuleCode` have their own sections when changed.
+`ModuleCode` groups changes by equation block or sequence where available.
+Use **Change types to show** at the top to hide categories, such as **Graph
+object changed**. Empty groups are hidden and counts update as you filter.
+Sort changes within each group by name or change type, or reset to the original
+report order. The controls run locally in the browser without network access;
+when JavaScript is disabled, the full, unfiltered report is still readable.
+Source and metadata are HTML-escaped before rendering.
 
 ## Headless command
 
-`sattlint review` generates the same artifacts without the interactive UI.
+`sattlint review` generates the same HTML reports without the interactive UI.
 
 | Option | Effect |
 | --- | --- |
@@ -159,26 +185,27 @@ themselves; their contents stay exactly what the review engine writes.
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Every selected target generated both artifacts. |
+| `0` | Every selected target generated an HTML report. |
 | `1` | At least one target generated artifacts and at least one failed (partial). |
 | `2` | Missing project, no configured or selected target, unusable output directory, or a usage error. Nothing was generated. |
 
 The command never returns `0` when it generated no artifact. A full failure uses
 the normal CLI error envelope and names each failed target.
 
-### JSON report
+### JSON command summary
+
+`--format json` changes the command summary, not the review file format.
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 4,
   "command": "review",
   "project": "/workspace/app.slproj",
   "output_dir": "/workspace/change-review",
   "targets": [
     {
       "target": "Demo",
-      "json": "/workspace/change-review/Demo-change-review-20261119T102030.123456Z.json",
-      "markdown": "/workspace/change-review/Demo-change-review-20261119T102030.123456Z.md"
+      "html": "/workspace/change-review/Demo - Change Review - 2026-11-19 10-20-30.123456 UTC.html"
     }
   ],
   "failures": [],
@@ -212,11 +239,11 @@ available for inspection.
 
 ## Size statistics
 
-The review reports:
+The in-memory review exposes:
 
 - the total source size of both versions;
 - the selected source size;
-- the metadata size;
+- the HTML metadata size (file size excluding rendered diff text and values);
 - the artifact size;
 - the source reduction percentage;
 - the number of semantic changes;
@@ -229,15 +256,17 @@ score.
 
 ## Output location
 
-`review.output_dir` in the user configuration selects the output directory:
+For headless runs, `review.output_dir` in the user configuration selects the
+default output directory:
 
 - empty: `<config dir>/change-review`;
 - absolute: used as written;
 - relative: resolved against the configuration directory.
 
-The directory is created on demand. The **App Settings** view can change the
-location. For a single headless run, `--output-dir PATH` overrides the
-configured location without changing the configuration.
+The directory is created on demand. For a single headless run,
+`--output-dir PATH` overrides the configured location without changing the
+configuration. The interactive **Change Review** view asks for a destination
+each time; canceling writes nothing.
 
 ## Failure handling
 

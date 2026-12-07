@@ -31,11 +31,10 @@ class ChangeReviewOutputError(ChangeReviewError):
 
 @dataclass(frozen=True, slots=True)
 class GeneratedChangeReview:
-    """The two artifacts generated for one target."""
+    """The HTML report generated for one target."""
 
     target: str
-    json_path: Path
-    markdown_path: Path
+    html_path: Path
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,8 +124,7 @@ def run_change_review(
         generated.append(
             GeneratedChangeReview(
                 target=target,
-                json_path=result.json_path,
-                markdown_path=result.markdown_path,
+                html_path=result.html_path,
             )
         )
 
@@ -158,7 +156,7 @@ def generate_change_review(
         f"Change Review generated for {outcome.generated_targets} target(s) in {outcome.output_dir}:",
     ]
     for generated in outcome.generated:
-        lines.append(f"- {generated.target}: {generated.markdown_path.name}")
+        lines.append(f"- {generated.target}: {generated.html_path.name}")
     if outcome.failures:
         lines.append(f"Change Review failed for {outcome.failed_targets} target(s):")
         for failure in outcome.failures:

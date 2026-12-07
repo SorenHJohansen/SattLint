@@ -268,5 +268,5 @@ def review_to_dict(review: ChangeReview) -> ReviewDocument:
 
 
 def review_to_json(review: ChangeReview) -> str:
-    """Serialize the review as indented JSON text."""
+    """Serialize the review with line breaks for editors and other readers."""
     return json.dumps(review_to_dict(review), indent=2, ensure_ascii=False)

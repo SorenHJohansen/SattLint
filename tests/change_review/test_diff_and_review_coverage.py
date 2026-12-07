@@ -29,6 +29,7 @@ from sattlint.change_review import (
     ChangeKind,
     VersionSnapshot,
     build_change_review,
+    compute_relevance,
     compute_semantic_diff,
 )
 from sattlint.change_review._ast_normalize import AstFragment
@@ -654,8 +655,48 @@ def test_call_changes_are_reported_once_for_instances_sharing_one_type(tmp_path:
 def test_dependency_display_name_falls_back_to_the_canonical_key():
     known = _definition("Demo.Known")
 
-    assert _dependency_display_name(("DEMO", "KNOWN"), _version(definitions=(known,))) == "Demo.Known"
-    assert _dependency_display_name(("DEMO", "MISSING"), _version(definitions=(known,))) == "DEMO.MISSING"
+    names = {("DEMO", "KNOWN"): known.canonical_path}
+    assert _dependency_display_name(("DEMO", "KNOWN"), names) == "Demo.Known"
+    assert _dependency_display_name(("DEMO", "MISSING"), names) == "DEMO.MISSING"
+
+
+def test_nested_symbol_additions_and_removals_are_summarized_without_hiding_independent_changes():
+    official = _version(
+        definitions=(
+            _definition("Demo.Old", kind="record"),
+            _definition("Demo.Old.Field"),
+            _definition("Demo.Old.Field.Child"),
+            _definition("Demo.Unchanged"),
+        ),
+        label="official",
+    )
+    draft = _version(
+        definitions=(
+            _definition("Demo.New", kind="record"),
+            _definition("Demo.New.Field"),
+            _definition("Demo.Other"),
+            _definition("Demo.Unchanged"),
+        ),
+    )
+
+    changes = _DefinitionDiff(official, draft).changes()
+
+    assert [(change.symbol, change.detail) for change in changes] == [
+        ("Demo.New", "Symbol added (1 nested symbols)"),
+        ("Demo.Other", "Symbol added"),
+        ("Demo.Old", "Symbol removed (2 nested symbols)"),
+    ]
+
+
+def test_symbol_only_changes_do_not_expand_unrelated_call_context():
+    official = _version(definitions=(_definition("Demo.Old"),), label="official")
+    draft = _version(definitions=(_definition("Demo.New"),))
+    changes = _DefinitionDiff(official, draft).changes()
+
+    relevance = compute_relevance(official, draft, changes)
+
+    assert relevance.change_contexts == ()
+    assert relevance.relevant_blocks == ()
 
 
 def test_empty_versions_produce_no_changes():

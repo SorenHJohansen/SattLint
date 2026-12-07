@@ -18,7 +18,7 @@ from enum import StrEnum
 from ..core._semantic_snapshot import SymbolDefinition
 from ..utils.casefolding import identifier_key
 from ._ast_normalize import AstFragment, normalize_ast_value, statement_shape
-from ._code_model import ConnectionModel, ModuleModel, StatementModel
+from ._code_model import ConnectionModel, GraphObjectModel, ModuleModel, RecordFieldOwner, StatementModel
 from .facts import ChangeSemanticContext
 from .loader import VersionSnapshot
 
@@ -35,6 +35,7 @@ class ChangeKind(StrEnum):
     TRANSITION_CHANGED = "transition_changed"
     CALL_CHANGED = "call_changed"
     CONNECTION_CHANGED = "connection_changed"
+    GRAPH_OBJECT_CHANGED = "graph_object_changed"
     DEPENDENCY_CHANGED = "dependency_changed"
     S88_CHANGED = "s88_changed"
 
@@ -71,6 +72,7 @@ class ChangeChange:
     block_kind: str | None = None
     block_name: str | None = None
     semantic_context: ChangeSemanticContext | None = None
+    record_field: RecordFieldOwner | None = None
 
 
 def _canonical_key(path: str) -> tuple[str, ...]:
@@ -210,35 +212,43 @@ class _DefinitionDiff:
         draft_by_key = self._index(self._draft)
         changes: list[ChangeChange] = []
 
-        for key in sorted(draft_by_key, key=lambda item: ".".join(item)):
-            if key not in official_by_key:
-                definition = draft_by_key[key]
-                changes.append(
-                    ChangeChange(
-                        symbol=definition.canonical_path,
-                        module_path=tuple(definition.declaration_module_path),
-                        kind=ChangeKind.ADDED,
-                        detail="Symbol added",
-                        draft=_declaration_repr(definition),
-                        location=self._definition_location(definition),
-                        containing_symbol=self._containing_symbol(definition),
-                    )
+        def roots_and_descendants(keys: set[tuple[str, ...]]) -> list[tuple[tuple[str, ...], int]]:
+            descendants: dict[tuple[str, ...], int] = {}
+            for key in keys:
+                root = next(
+                    (key[:depth] for depth in range(1, len(key)) if key[:depth] in keys),
+                    key,
                 )
+                descendants[root] = descendants.get(root, 0) + (root != key)
+            return sorted(descendants.items(), key=lambda item: ".".join(item[0]))
 
-        for key in sorted(official_by_key, key=lambda item: ".".join(item)):
-            if key not in draft_by_key:
-                definition = official_by_key[key]
-                changes.append(
-                    ChangeChange(
-                        symbol=definition.canonical_path,
-                        module_path=tuple(definition.declaration_module_path),
-                        kind=ChangeKind.REMOVED,
-                        detail="Symbol removed",
-                        official=_declaration_repr(definition),
-                        location=self._definition_location(definition),
-                        containing_symbol=self._containing_symbol(definition),
-                    )
+        for key, nested_count in roots_and_descendants(draft_by_key.keys() - official_by_key.keys()):
+            definition = draft_by_key[key]
+            changes.append(
+                ChangeChange(
+                    symbol=definition.canonical_path,
+                    module_path=tuple(definition.declaration_module_path),
+                    kind=ChangeKind.ADDED,
+                    detail=f"Symbol added ({nested_count} nested symbols)" if nested_count else "Symbol added",
+                    draft=_declaration_repr(definition),
+                    location=self._definition_location(definition),
+                    containing_symbol=self._containing_symbol(definition),
                 )
+            )
+
+        for key, nested_count in roots_and_descendants(official_by_key.keys() - draft_by_key.keys()):
+            definition = official_by_key[key]
+            changes.append(
+                ChangeChange(
+                    symbol=definition.canonical_path,
+                    module_path=tuple(definition.declaration_module_path),
+                    kind=ChangeKind.REMOVED,
+                    detail=f"Symbol removed ({nested_count} nested symbols)" if nested_count else "Symbol removed",
+                    official=_declaration_repr(definition),
+                    location=self._definition_location(definition),
+                    containing_symbol=self._containing_symbol(definition),
+                )
+            )
 
         for key in sorted(official_by_key, key=lambda item: ".".join(item)):
             official_def = official_by_key[key]
@@ -562,6 +572,7 @@ def _diff_step_membership(
                 kind=ChangeKind.S88_CHANGED,
                 detail=f"Step {step_name!r} added to sequence {sequence_name!r}",
                 draft=step_name,
+                sequence_name=sequence_name,
             )
         )
     for key in sorted(set(official_steps) - set(draft_steps)):
@@ -573,6 +584,7 @@ def _diff_step_membership(
                 kind=ChangeKind.S88_CHANGED,
                 detail=f"Step {step_name!r} removed from sequence {sequence_name!r}",
                 official=step_name,
+                sequence_name=sequence_name,
             )
         )
     return changes
@@ -609,6 +621,87 @@ def _code_source_by_path(
         for module in version.code_model.modules:
             mapping[_canonical_module_path(module.module_path)] = module.code_source_id
     return mapping
+
+
+def _diff_record_fields(official: VersionSnapshot, draft: VersionSnapshot) -> list[ChangeChange]:
+    before = {field.owner.key: field for field in official.code_model.declared_record_fields}
+    after = {field.owner.key: field for field in draft.code_model.declared_record_fields}
+    changes: list[ChangeChange] = []
+    for key in sorted(before.keys() | after.keys()):
+        old, new = before.get(key), after.get(key)
+        if old is not None and new is not None and old.fingerprint == new.fingerprint:
+            continue
+        if old is None:
+            kind, detail = ChangeKind.ADDED, "Record field added"
+            field = after[key]
+        elif new is None:
+            kind, detail = ChangeKind.REMOVED, "Record field removed"
+            field = old
+        else:
+            kind, detail = ChangeKind.DECLARATION_CHANGED, "Record field changed"
+            field = new
+        changes.append(
+            ChangeChange(
+                symbol=f"{field.owner.record}.{field.owner.field}",
+                module_path=(),
+                kind=kind,
+                detail=detail,
+                official=old.declaration if old is not None else None,
+                draft=new.declaration if new is not None else None,
+                location=_to_location(old.source_file, old.span) if old is not None else None,
+                draft_location=_to_location(new.source_file, new.span) if new is not None else None,
+                record_field=field.owner,
+            )
+        )
+    return changes
+
+
+def _diff_graph_objects(
+    official: ModuleModel,
+    draft: ModuleModel,
+    snippet_fn: SnippetProvider | None,
+) -> list[ChangeChange]:
+    def fingerprints(objects: tuple[GraphObjectModel, ...]) -> list[tuple[str, AstFragment]]:
+        return [(identifier_key(obj.name), obj.fingerprint) for obj in objects]
+
+    def excerpt(module: ModuleModel, objects: tuple[GraphObjectModel, ...]) -> str | None:
+        if not objects:
+            return None
+        return "\n".join(
+            (snippet_fn(module.origin_file, module.origin_library, obj.span) if snippet_fn is not None else None)
+            or obj.name
+            for obj in objects
+        )
+
+    official_fingerprints = fingerprints(official.graph_objects)
+    draft_fingerprints = fingerprints(draft.graph_objects)
+    if official_fingerprints == draft_fingerprints:
+        return []
+    matcher = SequenceMatcher(None, official_fingerprints, draft_fingerprints, autojunk=False)
+    changes: list[ChangeChange] = []
+    for operation, old_start, old_end, new_start, new_end in matcher.get_opcodes():
+        if operation == "equal":
+            continue
+        before = official.graph_objects[old_start:old_end]
+        after = draft.graph_objects[new_start:new_end]
+        detail = {
+            "delete": "Graph objects removed",
+            "insert": "Graph objects added",
+            "replace": "Graph objects changed",
+        }[operation]
+        changes.append(
+            ChangeChange(
+                symbol=_module_symbol(draft.module_path),
+                module_path=draft.module_path,
+                kind=ChangeKind.GRAPH_OBJECT_CHANGED,
+                detail=detail,
+                official=excerpt(official, before),
+                draft=excerpt(draft, after),
+                location=_to_location(official.origin_file, before[0].span) if before else None,
+                draft_location=_to_location(draft.origin_file, after[0].span) if after else None,
+            )
+        )
+    return changes
 
 
 def _module_display_paths(version: VersionSnapshot) -> dict[tuple[str, ...], tuple[str, ...]]:
@@ -773,13 +866,12 @@ def _diff_calls(
 
 def _dependency_display_name(
     dependency_key: tuple[str, ...],
-    *versions: VersionSnapshot,
+    *name_indexes: dict[tuple[str, ...], str],
 ) -> str:
     """The declaration's own spelling for a dependency, keyed by language identity."""
-    for version in versions:
-        for definition in version.snapshot.definitions:
-            if _canonical_key(definition.canonical_path) == dependency_key:
-                return definition.canonical_path
+    for names in name_indexes:
+        if dependency_key in names:
+            return names[dependency_key]
     return ".".join(dependency_key)
 
 
@@ -794,6 +886,14 @@ def _diff_dependencies(
         _canonical_module_path(module.module_path): module.dependency_keys for module in draft.code_model.modules
     }
     display_paths = _module_display_paths(official) | _module_display_paths(draft)
+    official_names = {
+        _canonical_key(definition.canonical_path): definition.canonical_path
+        for definition in official.snapshot.definitions
+    }
+    draft_names = {
+        _canonical_key(definition.canonical_path): definition.canonical_path
+        for definition in draft.snapshot.definitions
+    }
 
     code_source = _code_source_by_path(official, draft)
     seen_sources: set[int] = set()
@@ -809,7 +909,7 @@ def _diff_dependencies(
         module_path = display_paths.get(module_key, module_key)
         symbol = _module_symbol(module_path)
         for dep_key in sorted(draft_deps - official_deps, key=".".join):
-            display_name = _dependency_display_name(dep_key, draft, official)
+            display_name = _dependency_display_name(dep_key, draft_names, official_names)
             changes.append(
                 ChangeChange(
                     symbol=symbol,
@@ -820,7 +920,7 @@ def _diff_dependencies(
                 )
             )
         for dep_key in sorted(official_deps - draft_deps, key=".".join):
-            display_name = _dependency_display_name(dep_key, official, draft)
+            display_name = _dependency_display_name(dep_key, official_names, draft_names)
             changes.append(
                 ChangeChange(
                     symbol=symbol,
@@ -841,14 +941,28 @@ def compute_semantic_diff(
 ) -> list[ChangeChange]:
     """Compute all semantic changes between the official and draft versions."""
     changes: list[ChangeChange] = _DefinitionDiff(official, draft).changes()
+    changes.extend(_diff_record_fields(official, draft))
 
     official_modules = {_canonical_module_path(module.module_path): module for module in official.code_model.modules}
     draft_modules = {_canonical_module_path(module.module_path): module for module in draft.code_model.modules}
     seen_code_sources: set[int] = set()
+    seen_graph_types: set[tuple[str, str]] = set()
+    official_types = {
+        (identifier_key(module.origin_library or ""), identifier_key(module.type_definition)): module
+        for module in official_modules.values()
+        if module.type_definition is not None
+    }
 
     for module_key in sorted(set(official_modules) | set(draft_modules)):
         official_module = official_modules.get(module_key)
         draft_module = draft_modules.get(module_key)
+        if draft_module is not None and draft_module.type_definition is not None:
+            type_key = (identifier_key(draft_module.origin_library or ""), identifier_key(draft_module.type_definition))
+            if type_key not in seen_graph_types:
+                seen_graph_types.add(type_key)
+                old_type = official_types.get(type_key)
+                if old_type is not None and (old_type.graph_objects or draft_module.graph_objects):
+                    changes.extend(_diff_graph_objects(old_type, draft_module, snippet_fn))
         if official_module is None or draft_module is None:
             if official_module is None and draft_module is not None:
                 changes.append(
@@ -873,6 +987,12 @@ def compute_semantic_diff(
         if code_source in seen_code_sources:
             continue
         seen_code_sources.add(code_source)
+        if (
+            official_module.type_definition is None
+            and draft_module.type_definition is None
+            and (official_module.graph_objects or draft_module.graph_objects)
+        ):
+            changes.extend(_diff_graph_objects(official_module, draft_module, snippet_fn))
         if normalize_ast_value(official_module) == normalize_ast_value(draft_module):
             continue
         changes.extend(
