@@ -170,7 +170,7 @@ def test_textual_start_action_reports_type_errors_from_action(monkeypatch: pytes
 
     assert app_instance._busy is False
     assert emitted == [
-        "Starting Run selected analyses... Live output is shown in this panel.",
+        "Starting Run selected analyses... Live output is shown in the Run log.",
         "Run selected analyses failed: bad action wiring",
     ]
     assert popups == [("Run selected analyses failed", "Run selected analyses failed: bad action wiring")]
@@ -478,7 +478,7 @@ def test_textual_write_output_caps_retained_lines(monkeypatch: pytest.MonkeyPatc
     assert len(app_instance._session_output_lines) == 4000
     assert app_instance._session_output_lines[0] == "line 2005"
     assert app_instance._session_output_dropped_line_count == 2005
-    assert app_instance._output_title_text() == "Session output - retaining last 4000 lines"
+    assert app_instance._output_title_text() == "Run log - retaining last 4000 lines"
     assert fake_widget.text.startswith("line 2005\n")
     assert "line 2004\n" not in fake_widget.text
 
@@ -1082,6 +1082,7 @@ def test_textual_copy_output_reports_empty_output_and_copies_selection(
     written: list[str] = []
     copied: list[str] = []
     monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": written.append(str(message)))
     monkeypatch.setattr(app_instance, "copy_to_clipboard", lambda text: copied.append(text))
 
     empty = SimpleNamespace(selected_text="", text="")
@@ -1089,7 +1090,7 @@ def test_textual_copy_output_reports_empty_output_and_copies_selection(
 
     app_instance.action_copy_output()
 
-    assert written == ["Nothing is available in Session output yet."]
+    assert written == ["Nothing is available in the Run log yet."]
     assert copied == []
 
     selected = SimpleNamespace(selected_text="abc", text="abcdef")
@@ -1098,7 +1099,7 @@ def test_textual_copy_output_reports_empty_output_and_copies_selection(
     app_instance.action_copy_output()
 
     assert copied == ["abc"]
-    assert written[-1] == "Copied 3 character(s) from Session output."
+    assert written[-1] == "Copied 3 character(s) from the Run log."
 
 
 @pytest.mark.parametrize(
@@ -1211,7 +1212,7 @@ def test_textual_start_action_handles_quit_errors_and_interrupts(
 
     app_instance._start_action("Run selected analyses", _action, action_id="action-analyze")
 
-    assert written[0] == "Starting Run selected analyses... Live output is shown in this panel."
+    assert written[0] == "Starting Run selected analyses... Live output is shown in the Run log."
     assert written[1:] == expected_outputs
     assert exits == (["exit"] if expect_exit else [])
     assert len(finished) == 1
@@ -1372,6 +1373,7 @@ def test_textual_project_picker_open_loads_the_selected_project(
     reports: list[tuple[str, str]] = []
     monkeypatch.setattr(app_instance, "_load_project_object", lambda value: loaded.append(value))
     monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": written.append(str(message)))
     monkeypatch.setattr(app_instance, "_report_error", lambda title, message: reports.append((title, message)))
 
     callback = _captured_project_picker_callback(monkeypatch, app_instance, tmp_path)
@@ -1432,6 +1434,7 @@ def test_textual_delete_configuration_cancel_keeps_the_file(
     written: list[str] = []
     opened: list[str] = []
     monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": written.append(str(message)))
     monkeypatch.setattr(app_instance, "_open_project_browser", lambda: opened.append("open"))
     captured: dict[str, object] = {}
     monkeypatch.setattr(
@@ -1464,6 +1467,7 @@ def test_textual_delete_open_configuration_clears_the_project(
     for name in ("_clear_session_output", "_refresh_summary", "_refresh_view", "_refresh_shell_state"):
         monkeypatch.setattr(app_instance, name, lambda: None)
     monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": written.append(str(message)))
     monkeypatch.setattr(app_instance, "_open_project_browser", lambda: opened.append("open"))
     captured: dict[str, object] = {}
     monkeypatch.setattr(
@@ -1497,6 +1501,7 @@ def test_textual_delete_other_configuration_keeps_the_open_project(
     written: list[str] = []
     opened: list[str] = []
     monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": written.append(str(message)))
     monkeypatch.setattr(app_instance, "_open_project_browser", lambda: opened.append("open"))
     captured: dict[str, object] = {}
     monkeypatch.setattr(
@@ -1586,6 +1591,7 @@ def test_textual_new_project_accepts_only_a_configuration_name(monkeypatch: pyte
     )
     monkeypatch.setattr(app_instance, "_load_project_object", lambda project: loaded.append(project))
     monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": written.append(str(message)))
     monkeypatch.setattr(app_instance, "_report_error", lambda title, message: reports.append((title, message)))
     (projects_dir / "nested").mkdir()
     (tmp_path / "absolute-dir").mkdir()
@@ -1753,6 +1759,7 @@ def test_textual_save_configuration_uses_app_settings_in_the_settings_view(
     app_instance._app_settings_unsaved = True
     written: list[str] = []
     monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": written.append(str(message)))
 
     app_instance.action_save_config()
 
@@ -1766,6 +1773,7 @@ def test_textual_save_configuration_persists_the_open_project(monkeypatch: pytes
     app_instance._active_view = "analyze"
     written: list[str] = []
     monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": written.append(str(message)))
 
     monkeypatch.setattr(app_instance, "_persist_project", lambda: True)
 
@@ -1806,6 +1814,7 @@ def test_textual_save_configuration_writes_the_user_config(monkeypatch: pytest.M
     app_instance._dirty = True
     written: list[str] = []
     monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": written.append(str(message)))
 
     app_instance.action_save_config()
 

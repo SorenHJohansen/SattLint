@@ -17,6 +17,7 @@ from ..config.types import ConfigDict
 from ..core.progress import ProgressCallback
 from . import checks as checks_module
 from . import project as project_application
+from .checks_results import ReportDetail
 
 
 def _get_selectable_analyzers() -> list[AnalyzerSpec]:
@@ -50,6 +51,7 @@ def run_checks(
     refresh_ast: bool = False,
     project_path: str = "",
     emit_output: Callable[[str], None] | None = None,
+    report_detail: ReportDetail = "full",
 ) -> None:
     checks_module.run_checks(
         cfg,
@@ -61,6 +63,7 @@ def run_checks(
         refresh_ast=refresh_ast,
         project_path=project_path,
         emit_output=emit_output,
+        report_detail=report_detail,
     )
 
 
@@ -72,6 +75,7 @@ def run_checks_result(
     refresh_ast: bool = False,
     project_path: str = "",
     emit_output: Callable[[str], None] | None = None,
+    report_detail: ReportDetail = "full",
 ) -> checks_module.ChecksRunResult:
     return checks_module.run_checks_result(
         cfg,
@@ -83,6 +87,7 @@ def run_checks_result(
         refresh_ast=refresh_ast,
         project_path=project_path,
         emit_output=emit_output,
+        report_detail=report_detail,
     )
 
 
@@ -96,6 +101,7 @@ def collect_checks_result(
     project_path: str = "",
     emit_output: Callable[[str], None] | None = None,
     progress: ProgressCallback | None = None,
+    report_detail: ReportDetail = "full",
 ) -> checks_module.ChecksRunResult:
     """Run checks without emitting the human-readable report to stdout."""
     return checks_module.collect_run_checks_result(
@@ -110,4 +116,5 @@ def collect_checks_result(
         project_path=project_path,
         emit_output=emit_output,
         progress=progress,
+        report_detail=report_detail,
     )

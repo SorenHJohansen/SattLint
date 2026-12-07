@@ -203,7 +203,7 @@ def _analyze_note_text(self: _SetupDisplayHost) -> str:
                 "Quit is also available."
             )
         return (
-            "Selected analyses are running. Live output is shown in Session output below. "
+            "Selected analyses are running. Live output is shown in the Run log below. "
             "Choose Cancel run (Esc) to stop it, or Quit to stop it and leave."
         )
     if self._project_scan_errors:

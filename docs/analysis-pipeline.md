@@ -143,7 +143,7 @@ the application layer.
 
 Each per-target analyzer runs in selection order:
 
-1. The analyzer's name and key are written to the session output.
+1. The analyzer's name and key are written to the Run log.
 2. The framework tries the analysis report cache.
 3. On a miss, the analyzer's `run(context)` is called.
 4. The report is post-processed:
@@ -157,6 +157,21 @@ Each per-target analyzer runs in selection order:
 A report-cache hit reuses the stored report without re-running the analyzer.
 The cache key covers the project cache key, the analyzer key, the analyzer's
 version marker, and the effective analyzer settings.
+
+### Diagnostics detail
+
+The run emits a human-readable report body according to one detail mode:
+
+- `full` writes each analyzer's report body. This is the headless default.
+- `summary` writes one line per analyzer with its finding count, streamed as the
+  run proceeds. The interactive shell uses this mode.
+- `none` writes no analyzer report body.
+
+Target and analyzer headers, warnings, failures, the self-check output, and the
+final summary are always written, so a concise run never hides a problem. A
+failed analyzer keeps its failure summary in every mode, because that summary is
+stored and shown in Results. The structured findings are unaffected: they are
+normalized and stored whether or not their report body is printed.
 
 ### Sequential analyzer execution
 
@@ -214,7 +229,7 @@ target.
 
 The run result contains:
 
-- output lines for the session log;
+- the run-log lines produced by the selected diagnostics mode;
 - target results, each with analyzer results;
 - project-level per-run results;
 - the selected analyzer keys;
@@ -268,8 +283,13 @@ captures:
 - target records with analyzer records and findings;
 - project-level analyzer records and findings;
 - per-analyzer issue counts and durations;
-- the session output line count;
+- the number of emitted run-log report blocks, not their text;
 - cancellation state.
+
+The record keeps findings, not the human report text. A current record does not
+store `output_lines` or completed analyzer summaries; a failed analyzer's
+summary is kept because it explains the failure. Legacy records that carry
+`output_lines` are still read.
 
 Run IDs are sortable and unique. A stored run can later be queried with
 `findings` and `show`.
@@ -277,12 +297,14 @@ Run IDs are sortable and unique. A stored run can later be queried with
 ## 12. Interactive execution
 
 The Textual shell can run the analysis in a short-lived child process. The child
-process loads targets, runs analyzers, and stores the run. The shell then loads
-the run record instead of retaining the parsed graphs and analyzer indexes in
-the UI process.
+process loads targets, runs analyzers, and stores the run, then publishes the
+saved run ID to a small file. The shell reads that ID and loads the run record
+instead of retaining the parsed graphs and analyzer indexes in the UI process.
 
-This keeps the interactive application responsive and keeps analysis memory
-from accumulating across repeated runs.
+The child runs with the concise diagnostics mode, so the shell receives one
+line per analyzer instead of every finding, and forwards those lines in small
+batches. This keeps the interactive application responsive and keeps analysis
+memory from accumulating across repeated runs.
 
 ## Profiling
 

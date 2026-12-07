@@ -66,7 +66,7 @@ TOP_LEVEL_CONFIG_FIELDS: dict[str, TopLevelConfigField] = {
         {
             "retention_lines": 4000,
         },
-        "Session output retention: how many lines the live output pane keeps.",
+        "Run log retention: how many lines the live run log keeps.",
     ),
     "review": TopLevelConfigField(
         {

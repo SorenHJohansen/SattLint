@@ -87,6 +87,7 @@ if TYPE_CHECKING:
     from textual.visual import VisualType
     from textual.widget import Widget
 
+    from ..application.change_review import ChangeReviewOutcome
     from ._app_textual_results import _ModuleNavigation, _ModuleSelection
 
 _SELECTION_LIST_TYPE: type[SelectionList[str]] = SelectionList
@@ -107,6 +108,23 @@ _OUTPUT_RULE = "#0077b3"
 _OUTPUT_WARNING = "#8a5a00"
 _OUTPUT_SUCCESS = "#236d36"
 _OUTPUT_DANGER = "#8a3b12"
+
+#: The status-line severity levels. The level only changes the color and the
+#: short prefix; the message itself stays plain text so a project name or path
+#: cannot inject Rich markup or move the cursor.
+_STATUS_LEVELS: tuple[str, ...] = ("info", "success", "warning", "error")
+_STATUS_LEVEL_PREFIXES: dict[str, str] = {
+    "info": "\u00b7 ",
+    "success": "\u2713 ",
+    "warning": "! ",
+    "error": "\u2717 ",
+}
+_STATUS_LEVEL_STYLES: dict[str, str] = {
+    "info": _OUTPUT_MUTED,
+    "success": _OUTPUT_SUCCESS,
+    "warning": _OUTPUT_WARNING,
+    "error": "#a30000",
+}
 
 type _ResponseCallback = Callable[[_InteractionResponse], None]
 type _PendingInteraction = tuple[InteractionRequest, _ResponseCallback | None]
@@ -219,10 +237,13 @@ class _ActionsHost(_QueryHost, Protocol):
 
     _selected_run_record: RunRecord | None
     _results_run_summaries: list[RunSummary]
-    _results_empty_state_written: bool
     _migration_required: bool
     _show_advanced: bool
+    _show_run_log: bool
+    _status_message: str
+    _status_message_level: str
     _last_review_output_dir: Path | None
+    _last_review_outcome: ChangeReviewOutcome | None
     _project_load_warnings: tuple[str, ...]
     _project_scan_warnings: tuple[str, ...]
     _project_scan_errors: tuple[str, ...]
@@ -270,6 +291,9 @@ class _ActionsHost(_QueryHost, Protocol):
     def _activate_view(self, view_name: str) -> None: ...
     def _view_state(self, view_name: str) -> _ShellViewState: ...
     def _status_text(self) -> str: ...
+    def set_status(self, message: str, level: str = "info") -> None: ...
+    def _render_status_message(self) -> None: ...
+    def _toggle_run_log(self) -> None: ...
     def _refresh_status_progress(self) -> None: ...
     def _reset_analysis_progress(self) -> None: ...
     def _focus_startup_control(self) -> None: ...
@@ -284,9 +308,10 @@ class _ActionsHost(_QueryHost, Protocol):
     def _refresh_analyze_target_warning(self) -> None: ...
     def _refresh_analyze_list(self) -> None: ...
     def _analyze_note_text(self) -> str: ...
+    def _refresh_change_review_label(self) -> None: ...
     def _select_all_analyzers(self) -> None: ...
     def _clear_selected_analyzers(self) -> None: ...
-    def _save_analyzer_selection(self) -> None: ...
+    def _persist_analyzer_selection(self) -> None: ...
     def _run_selected_analyzers(self) -> None: ...
     def _run_generate_change_review(self) -> None: ...
     def _refresh_setup_target_list(self) -> None: ...
@@ -366,9 +391,10 @@ class _ActionsHost(_QueryHost, Protocol):
     def _open_project_browser(self) -> None: ...
     def _confirm_delete_configuration(self, path: Path) -> None: ...
     def _new_project(self) -> None: ...
-    def _persist_project(self) -> bool: ...
+    def _persist_project(self, *, report_errors: bool = True) -> bool: ...
     def _show_setup_no_project(self) -> None: ...
     def _show_results_no_project(self) -> None: ...
+    def _show_results_no_project_state(self) -> None: ...
     def _request_quit_shell(self) -> None: ...
     def _request_cancel_active_action(self) -> None: ...
     def _start_action_thread(self, work: Callable[[], None], *, label: str, action_id: str) -> threading.Thread: ...
@@ -677,6 +703,46 @@ def _set_active_action(self: _ActionsHost, action_id: str | None) -> None:
     self._active_job_action_id = action_id
 
 
+def set_status(self: _ActionsHost, message: str, level: str = "info") -> None:
+    """Record the transient status message and repaint the status bar.
+
+    The message stays until it is replaced; warnings and errors are never
+    auto-hidden. Live progress takes the segment while a job runs, and the
+    stored message returns when the job finishes.
+    """
+    self._status_message = message.strip()
+    self._status_message_level = level if level in _STATUS_LEVELS else "info"
+    self._refresh_shell_state()
+
+
+def _render_status_message(self: _ActionsHost) -> None:
+    if not tuple(self.children):
+        return
+    try:
+        message_widget = self.query_one("#status-message", _CompatStatic)
+        progress_widget = self.query_one("#status-progress", _CompatStatic)
+    except (NoMatches, WrongType):
+        return
+    level = self._status_message_level
+    for candidate in _STATUS_LEVELS:
+        message_widget.set_class(candidate == level, f"status-{candidate}")
+    message = self._status_message
+    show_message = bool(message) and not self._busy
+    message_widget.display = show_message
+    # Live progress owns the segment while a job runs. It stays mounted but
+    # empty when idle, so the project summary keeps its right-aligned slot.
+    progress_widget.display = True
+    if not show_message:
+        message_widget.update("")
+        return
+    style = _STATUS_LEVEL_STYLES[level]
+    prefix = _STATUS_LEVEL_PREFIXES[level]
+    text = Text()
+    text.append(prefix, style=f"bold {style}")
+    text.append(message, style=style)
+    message_widget.update(text)
+
+
 def _clear_output_widget(self: _ActionsHost, output_widget: _WidgetHandle) -> None:
     output_widget.clear()
     plain_text_parts = getattr(output_widget, "_plain_text_parts", None)
@@ -740,7 +806,7 @@ def _capture_error_modal_output(self: _ActionsHost, text: str) -> str | None:
     The shared analysis pipeline prints ``? Failed to load target:`` immediately
     before the exception text on the next emitted chunk. Detect that marker and
     capture the following chunk so the UI can surface the failure in a popup
-    instead of burying it in the Session output.
+    instead of burying it in the Run log.
 
     Returns the message to show, or ``None`` when the chunk is not the body of a
     pending target-load failure report.
@@ -852,7 +918,6 @@ def _clear_session_output(self: _ActionsHost) -> None:
     self._pending_error_target_name = None
     self._last_output_target_name = None
     self._analyze_help_entry_id = None
-    self._results_empty_state_written = False
     _query_required(self, "#output-title", _CompatStatic).update(self._output_title_text())
 
 
@@ -865,6 +930,15 @@ def _clear_output_and_refocus(self: _ActionsHost) -> None:
         selection_list.focus()
     except (NoMatches, WrongType):
         self.set_focus(None)
+
+
+def _toggle_run_log(self: _ActionsHost) -> None:
+    """Collapse or restore the run-log pane and give the Analyze browser the width."""
+    self._show_run_log = not self._show_run_log
+    self._refresh_view()
+    self._refresh_shell_state()
+    label = "Run log shown." if self._show_run_log else "Run log hidden."
+    self.set_status(label, "info")
 
 
 def _finish_action(self: _ActionsHost, dirty: bool = False, *, clear_dirty_on_success: bool = False) -> None:
@@ -948,14 +1022,14 @@ def action_copy_output(self: _ActionsHost) -> None:
     selected_text = output_widget.selected_text
     text_to_copy = selected_text or output_widget.text
     if not text_to_copy:
-        self._write_output("Nothing is available in Session output yet.")
+        self.set_status("Nothing is available in the Run log yet.", "info")
         return
 
     self.copy_to_clipboard(text_to_copy)
     if selected_text:
-        self._write_output(f"Copied {len(selected_text)} character(s) from Session output.")
+        self.set_status(f"Copied {len(selected_text)} character(s) from the Run log.", "success")
     else:
-        self._write_output("Copied all Session output because no text was selected.")
+        self.set_status("Copied all Run log because no text was selected.", "success")
 
 
 def action_quit_shell(self: _ActionsHost) -> None:
@@ -1002,11 +1076,11 @@ def action_save_config(self: _ActionsHost) -> None:
             self._report_error("Save failed", f"Save failed: {exc}")
             return
         self._app_settings_unsaved = False
-        self._write_output("App settings saved to your user config.")
+        self.set_status("App settings saved to your user config.", "success")
         return
     if self._project_path is not None:
         if self._persist_project():
-            self._write_output("Configuration saved.")
+            self.set_status("Configuration saved.", "success")
         return
     raw_path = self._config_path
     if raw_path is None:
@@ -1017,7 +1091,7 @@ def action_save_config(self: _ActionsHost) -> None:
         self._report_error("Save failed", f"Save failed: {exc}")
         return
     self._dirty = False
-    self._write_output("Configuration saved.")
+    self.set_status("Configuration saved.", "success")
 
 
 def action_back(self: _ActionsHost) -> None:
@@ -1092,7 +1166,7 @@ def _start_action(
     self._refresh_view()
     if action_id in ("action-analyze",):
         self._clear_session_output()
-    self._write_output(f"Starting {label}... Live output is shown in this panel.")
+    self._write_output(f"Starting {label}... Live output is shown in the Run log.")
 
     def _run() -> None:
         output_stream = _TextualOutput(emit_text_fn=self._emit_output_from_thread)
@@ -1137,6 +1211,7 @@ def _show_setup_no_project(self: _ActionsHost) -> None:
 
 def _show_results_no_project(self: _ActionsHost) -> None:
     lv = _query_required(self, "#results-runs-list", ListView)
+    self._show_results_no_project_state()
     self._results_run_summaries = []
     self._selected_run_record = None
     self._selected_results_module = None
@@ -1195,7 +1270,9 @@ def _refresh_view(self: _ActionsHost) -> None:  # noqa: PLR0915
     workspace_host.set_class(setup_view or settings_view or results_view or output_view, "no-output")
     setup_browser.set_class(self._dirty, "config-mode")
     view_host.set_class(setup_view, "is-hidden")
-    output_pane.set_class(setup_view or settings_view or results_view or output_view, "is-hidden")
+    output_pane.set_class(
+        setup_view or settings_view or results_view or output_view or not self._show_run_log, "is-hidden"
+    )
     analyze_actions_primary.set_class(not analyze_view, "is-hidden")
     analyze_browser.set_class(not analyze_view, "is-hidden")
     analyze_split_body.set_class(not analyze_view, "is-hidden")
@@ -1267,6 +1344,9 @@ def _refresh_view(self: _ActionsHost) -> None:  # noqa: PLR0915
         else:
             self._refresh_results_view()
 
+    if output_view:
+        self._refresh_change_review_label()
+
 
 def _project_loaded(self: _ActionsHost) -> bool:
     return self._project is not None
@@ -1306,7 +1386,7 @@ def _toggle_advanced(self: _ActionsHost) -> None:
     label = "shown" if self._show_advanced else "hidden"
     self._refresh_view()
     self._refresh_shell_state()
-    self._write_output(f"Advanced settings are {label}.")
+    self.set_status(f"Advanced settings are {label}.", "info")
 
 
 def _load_project_object(
@@ -1331,7 +1411,7 @@ def _load_project_object(
                 return
             backup = f" Backup: {migration.backup_path}." if migration.backup_path else ""
             self._load_project_object(_load_project_fn(project.path), prompt_migration=False)
-            self._write_output(f"Migrated configuration to file version {_SLPROJ_VERSION}.{backup}")
+            self.set_status(f"Migrated configuration to file version {_SLPROJ_VERSION}.{backup}", "success")
 
         self.present_request(
             InteractionRequest(
@@ -1348,17 +1428,19 @@ def _load_project_object(
 
 
 def _apply_loaded_project(self: _ActionsHost, project: SattLintProjectFile) -> None:
+    previous_project_path = self._project_path
     self._project = project
     self._cfg = project.to_default_merged_config_dict(self._app_only_cfg)
     self._project_path = project.path
+    # Artifacts from one configuration must not be presented as belonging to
+    # another, so the session's last review result is dropped on a project swap.
+    if previous_project_path != project.path:
+        self._last_review_outcome = None
     self._project_load_warnings = tuple(project.warnings)
     self._refresh_project_scan()
     self._dirty = False
     self._startup_output = ""
-    if project.analyzers:
-        self._seed_analyze_selection(project.analyzers)
-    else:
-        self._seed_analyze_selection(self._analyzer_entry_ids())
+    self._seed_analyze_selection(project.analyzers)
     self._ast_refresh_pending = True
     self._clear_session_output()
     if tuple(self.children):
@@ -1412,7 +1494,7 @@ def _open_project_browser(self: _ActionsHost) -> None:
                 self._report_error("Failed to load configuration", f"Failed to load configuration: {exc}")
                 return
             self._load_project_object(project)
-            self._write_output(f"Opened configuration: {result.name}")
+            self.set_status(f"Opened configuration: {result.name}", "success")
             return
         if _is_delete_request(result):
             self._confirm_delete_configuration(result[1])
@@ -1423,7 +1505,7 @@ def _open_project_browser(self: _ActionsHost) -> None:
 def _confirm_delete_configuration(self: _ActionsHost, path: Path) -> None:
     def _do_delete(response: _InteractionResponse) -> None:
         if not bool(response):
-            self._write_output("Delete canceled.")
+            self.set_status("Delete canceled.", "info")
             return
         try:
             path.unlink()
@@ -1436,12 +1518,13 @@ def _confirm_delete_configuration(self: _ActionsHost, path: Path) -> None:
             self._project_path = None
             self._cfg = self._app_only_cfg.copy()
             self._dirty = False
+            self._last_review_outcome = None
             self._analyze_selected_entry_ids.clear()
             self._clear_session_output()
             self._refresh_summary()
             self._refresh_view()
             self._refresh_shell_state()
-        self._write_output(f"Deleted configuration: {path.name}")
+        self.set_status(f"Deleted configuration: {path.name}", "success")
         self._open_project_browser()
 
     self.present_request(
@@ -1496,13 +1579,14 @@ def _new_project(self: _ActionsHost) -> None:
     def _apply_response(response: _InteractionResponse) -> None:
         name = _new_configuration_name(str(response or ""))
         if name is None:
-            self._write_output(
-                "Configuration name is invalid. Use a name without a path, extension, or reserved characters."
+            self.set_status(
+                "Configuration name is invalid. Use a name without a path, extension, or reserved characters.",
+                "warning",
             )
             return
         project_path = (projects_dir / f"{name}{_SLPROJ_SUFFIX}").resolve()
         if project_path.exists():
-            self._write_output(f"A configuration named {name} already exists.")
+            self.set_status(f"A configuration named {name} already exists.", "warning")
             return
         try:
             project = _init_project(project_path)
@@ -1512,7 +1596,7 @@ def _new_project(self: _ActionsHost) -> None:
         self._load_project_object(project)
         self._activate_view("setup")
         self.call_after_refresh(self._focus_setup_start_control)
-        self._write_output(f"Created configuration: {project_path}")
+        self.set_status(f"Created configuration: {project_path}", "success")
 
     self.present_request(request, on_response_fn=_apply_response)
 
@@ -1583,28 +1667,32 @@ def _project_string_capacities(cfg_raw: Mapping[str, object], project: SattLintP
     return validate_string_capacities(table, location="the configuration").as_dict()
 
 
-def _persist_project(self: _ActionsHost) -> bool:
+def _persist_project(self: _ActionsHost, *, report_errors: bool = True) -> bool:
     """Save the in-memory configuration to its project file.
 
     Returns whether the configuration is now on disk. A missing project has
     nothing to save, so it reports failure and the caller keeps the shell in the
-    unsaved state.
+    unsaved state. ``report_errors=False`` keeps a routine auto-save quiet
+    instead of opening an error dialog on every change.
     """
     project = self._project
     if project is None:
         return False
     if self._migration_required:
-        self._report_error(
-            "Configuration needs migration",
-            "This configuration uses an older file version. Migrate it before saving changes.",
-        )
+        if report_errors:
+            self._report_error(
+                "Configuration needs migration",
+                "This configuration uses an older file version. Migrate it before saving changes.",
+            )
         return False
     cfg_raw: Mapping[str, object] = self._cfg
     try:
         capacities = _project_string_capacities(cfg_raw, project)
     except ValueError as exc:
-        self._report_error("Failed to save configuration", f"Failed to save configuration: {exc}")
+        if report_errors:
+            self._report_error("Failed to save configuration", f"Failed to save configuration: {exc}")
         return False
+
     program_dir = str(cfg_raw.get("program_dir", ""))
     abb_lib_dir = str(cfg_raw.get("ABB_lib_dir", ""))
     icf_dir = str(cfg_raw.get("icf_dir", ""))
@@ -1632,7 +1720,8 @@ def _persist_project(self: _ActionsHost) -> bool:
         }
         _save_slproj(project.path, project_data)
     except (ValueError, OSError) as exc:
-        self._report_error("Failed to save configuration", f"Failed to save configuration: {exc}")
+        if report_errors:
+            self._report_error("Failed to save configuration", f"Failed to save configuration: {exc}")
         return False
     self._dirty = False
     return True
@@ -1649,8 +1738,8 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
     analyze_select_all_button = _query_required(self, "#analyze-select-all", Button)
     output_generate_change_review_button = _query_required(self, "#output-generate-change-review", Button)
     analyze_clear_selection_button = _query_required(self, "#analyze-clear-selection", Button)
-    analyze_save_selection_button = _query_required(self, "#analyze-save-selection", Button)
     analyze_clear_output_button = _query_required(self, "#analyze-clear-output", Button)
+    analyze_toggle_output_button = _query_required(self, "#analyze-toggle-output", Button)
 
     self._sync_output_title_spinner()
     output_title_widget.update(self._output_title_text())
@@ -1682,14 +1771,9 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
     analyze_clear_selection_button.disabled = (
         toolbar_disabled or not analyze_view or interaction_locked or not bool(self._analyze_selected_entry_ids)
     )
-    analyze_save_selection_button.disabled = (
-        toolbar_disabled
-        or not analyze_view
-        or interaction_locked
-        or not self._project_loaded()
-        or not bool(selected_keys)
-    )
-    analyze_clear_output_button.disabled = toolbar_disabled or not analyze_view
+    analyze_toggle_output_button.disabled = toolbar_disabled or not analyze_view
+    analyze_toggle_output_button.label = "Hide log" if self._show_run_log else "Show log"
+    analyze_clear_output_button.disabled = toolbar_disabled or not analyze_view or not self._show_run_log
     results_expand_button = _query_required(self, "#results-expand-all", Button)
     results_collapse_button = _query_required(self, "#results-collapse-all", Button)
     results_expand_button.disabled = toolbar_disabled or not results_view or interaction_locked
@@ -1757,6 +1841,7 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
         self._refresh_input_limit_labels()
     if settings_view:
         self._refresh_settings_labels()
+    self._render_status_message()
 
 
 def on_click(self: _ActionsHost, event: Click) -> None:
@@ -1794,7 +1879,7 @@ def on_button_pressed(self: _ActionsHost, event: Button.Pressed) -> None:
         "analyze-cancel-run": self._request_cancel_active_action,
         "analyze-select-all": self._select_all_analyzers,
         "analyze-clear-selection": self._clear_selected_analyzers,
-        "analyze-save-selection": self._save_analyzer_selection,
+        "analyze-toggle-output": self._toggle_run_log,
         "analyze-clear-output": self._clear_output_and_refocus,
         "results-expand-all": self._expand_all_results,
         "results-collapse-all": self._collapse_all_results,
@@ -1818,7 +1903,7 @@ def on_button_pressed(self: _ActionsHost, event: Button.Pressed) -> None:
         "settings-toggle-updates": self._toggle_update_checks,
         "settings-check-updates": self._check_for_updates_now,
         "settings-edit-output-retention": lambda: self._queue_app_int_prompt(
-            "output", "retention_lines", label="session output retention"
+            "output", "retention_lines", label="run log retention"
         ),
         "menu-help": self._open_help_popup,
     }
@@ -1846,6 +1931,8 @@ if TYPE_CHECKING:
         def _resolve_request(self, request: InteractionRequest, response: _InteractionResponse) -> None: ...
         def _refresh_summary(self) -> None: ...
         def _set_active_action(self, action_id: str | None) -> None: ...
+        def set_status(self, message: str, level: str = "info") -> None: ...
+        def _render_status_message(self) -> None: ...
         def _clear_output_widget(self, output_widget: _WidgetHandle) -> None: ...
         def _append_output_line_to_widget(
             self, output_widget: _WidgetHandle, line_text: str, *, previous_line: str | None
@@ -1861,6 +1948,7 @@ if TYPE_CHECKING:
         def _emit_output_from_thread(self, text: str) -> None: ...
         def _clear_session_output(self) -> None: ...
         def _clear_output_and_refocus(self) -> None: ...
+        def _toggle_run_log(self) -> None: ...
         def _finish_action(self, dirty: bool = False, *, clear_dirty_on_success: bool = False) -> None: ...
         def _interaction_screen_active(self) -> bool: ...
         def _handle_toolbar_action(self, button_id: str) -> None: ...
@@ -1874,7 +1962,7 @@ if TYPE_CHECKING:
         def _open_project_browser(self) -> None: ...
         def _confirm_delete_configuration(self, path: Path) -> None: ...
         def _new_project(self) -> None: ...
-        def _persist_project(self) -> bool: ...
+        def _persist_project(self, *, report_errors: bool = True) -> bool: ...
         def _show_setup_no_project(self) -> None: ...
         def _show_results_no_project(self) -> None: ...
         def action_show_analyze(self) -> None: ...
@@ -1921,6 +2009,8 @@ else:
         _resolve_request = _resolve_request
         _refresh_summary = _refresh_summary
         _set_active_action = _set_active_action
+        set_status = set_status
+        _render_status_message = _render_status_message
         _clear_output_widget = _clear_output_widget
         _append_output_line_to_widget = _append_output_line_to_widget
         _trim_session_output_lines = _trim_session_output_lines
@@ -1934,6 +2024,7 @@ else:
         _emit_output_from_thread = _emit_output_from_thread
         _clear_session_output = _clear_session_output
         _clear_output_and_refocus = _clear_output_and_refocus
+        _toggle_run_log = _toggle_run_log
         _finish_action = _finish_action
         _interaction_screen_active = _interaction_screen_active
         _handle_toolbar_action = _handle_toolbar_action

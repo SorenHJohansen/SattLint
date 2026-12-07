@@ -46,10 +46,12 @@ class ProgressPhase(StrEnum):
 class AnalysisProgressEvent:
     """One observable step of an analysis run.
 
-    ``target_total`` and ``analyzer_total`` describe the run as a whole, while
-    ``target_index`` and ``analyzer_index`` are the 1-based positions of the
-    step that is starting. A project-wide analyzer has no target; its position
-    uses ``analyzer_index`` against ``project_wide_total``.
+    ``target_total`` is the number of targets the run iterates. ``analyzer_total``
+    counts the analyzers that run once per target, so the run total is
+    ``analyzer_total + project_wide_total``. ``target_index`` and
+    ``analyzer_index`` are the 1-based positions of the step that is starting. A
+    project-wide analyzer has no target; its position uses ``analyzer_index``
+    against ``project_wide_total``.
     """
 
     phase: ProgressPhase

@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from textual.css.query import NoMatches, WrongType
 
+from ..application.progress_text import analysis_start_message
 from ..core.progress import AnalysisProgressEvent, ProgressPhase
 from ._app_textual_shared import _CompatStatic
 
@@ -66,6 +67,7 @@ class _ProgressHost(Protocol):
     def _analysis_progress_text(self) -> str: ...
     def _apply_analysis_progress(self, event: AnalysisProgressEvent) -> None: ...
     def _refresh_summary(self) -> None: ...
+    def _write_output(self, text: str) -> None: ...
     def _call_on_ui(
         self,
         callback: Callable[[AnalysisProgressEvent], None],
@@ -179,7 +181,8 @@ def _apply_analysis_progress(self: _ProgressHost, event: AnalysisProgressEvent) 
     """Merge one worker-thread event into the UI state on the UI thread."""
     now = time.monotonic()
     current: _AnalysisProgressState | None = getattr(self, "_analysis_progress", None)
-    if current is None or event.phase is ProgressPhase.START:
+    starting = event.phase is ProgressPhase.START
+    if current is None or starting:
         self._analysis_progress = _AnalysisProgressState(
             phase=event.phase,
             target_total=event.target_total,
@@ -191,6 +194,10 @@ def _apply_analysis_progress(self: _ProgressHost, event: AnalysisProgressEvent) 
             analyzer_name=event.analyzer_name,
             project_wide=event.project_wide,
         )
+        if starting:
+            self._write_output(
+                analysis_start_message(event.target_total, event.analyzer_total, event.project_wide_total)
+            )
     elif event.phase is ProgressPhase.LOADING:
         self._analysis_progress = replace(
             current,

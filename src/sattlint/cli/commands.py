@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, cast
 
 from ..__version__ import __version__
+from ..application.checks_results import ReportDetail
 from ..application.findings import format_source_location, kind_human_label, optional_text
 from ..cache.decoding import as_mapping, as_object_mapping, as_sequence
 from ..config.analysis import limit_override_notices
@@ -123,6 +124,7 @@ def collect_checks_result(
     project_path: str = "",
     emit_output: Callable[[str], None] | None = None,
     progress: ProgressCallback | None = None,
+    report_detail: ReportDetail = "full",
 ) -> ChecksRunResult:
     """Kept as a module seam so tests and callers can replace the analysis run.
 
@@ -140,6 +142,7 @@ def collect_checks_result(
         project_path=project_path,
         emit_output=emit_output,
         progress=progress,
+        report_detail=report_detail,
     )
 
 
@@ -263,6 +266,8 @@ class _AnalyzeOptions:
     fail_on: FailOn
     progress: bool
     baseline: Path | None
+    report_detail: ReportDetail
+    run_id_file: Path | None
 
 
 def _output_options(args: argparse.Namespace) -> _OutputOptions:
@@ -369,6 +374,8 @@ def _analyze_options(args: argparse.Namespace) -> _AnalyzeOptions:
         fail_on=cast(FailOn, str(args.fail_on)),
         progress=bool(args.progress),
         baseline=output_path(args.baseline),
+        report_detail=cast(ReportDetail, str(args.diagnostics)),
+        run_id_file=output_path(args.run_id_file),
     )
 
 
@@ -887,6 +894,8 @@ def _capture_run(
     persist_run: bool,
     project_path: str,
     progress: ProgressCallback | None = None,
+    report_detail: ReportDetail = "full",
+    emit_output: Callable[[str], None] | None = None,
 ) -> ChecksRunResult:
     try:
         return collect_checks_result(
@@ -897,6 +906,8 @@ def _capture_run(
             persist_run=persist_run,
             project_path=project_path,
             progress=progress,
+            report_detail=report_detail,
+            emit_output=emit_output,
         )
     except TargetLoadError as exc:
         if persist_run:
@@ -1289,6 +1300,9 @@ def command_analyze(args: argparse.Namespace) -> int:
     if _selection_requires_targets(keys):
         _require_configured_targets(cfg)
     project_path = str(project.path)
+    live_diagnostics = (
+        stderr_diagnostic_writer() if options.report_detail != "full" and not options.output.quiet else None
+    )
     result = _capture_run(
         cfg,
         keys,
@@ -1297,7 +1311,12 @@ def command_analyze(args: argparse.Namespace) -> int:
         persist_run=options.persist_run,
         project_path=project_path,
         progress=stderr_progress_writer() if options.progress and not options.output.quiet else None,
+        report_detail=options.report_detail,
+        emit_output=live_diagnostics,
     )
+    # The run is already stored by the time collection returns; the id file is
+    # what lets a parent process avoid reading the full output artifact.
+    _write_run_id_file(options.run_id_file, result.run_id)
     if result.cancelled:
         _discard_output_file(options.output)
         _write_diagnostics(result, options)
@@ -1489,10 +1508,31 @@ def _write_diagnostics(result: ChecksRunResult, options: _AnalyzeOptions) -> Non
     Entries can be multi-line report blocks, so each block is split into its
     physical lines before sanitizing. A target or file name can still not
     inject a control character or an extra break inside one physical line.
+
+    A concise run streamed its lines as they were produced, so writing the
+    buffered transcript here would repeat the whole run at the end. Only the
+    full-report path keeps the transcript for a single write.
     """
-    if not result.output_lines or options.output.quiet:
+    if options.report_detail != "full" or not result.output_lines or options.output.quiet:
         return
     write_stream(sys.stderr, "\n".join(text_physical_lines(result.output_lines)) + "\n")
+
+
+def stderr_diagnostic_writer() -> Callable[[str], None]:
+    """Write one diagnostic block to stderr as it is produced."""
+
+    def write(message: str) -> None:
+        write_stream(sys.stderr, "\n".join(text_physical_lines([message])) + "\n")
+
+    return write
+
+
+def _write_run_id_file(path: Path | None, run_id: str | None) -> None:
+    """Publish the saved run id for a caller that does not read the output file."""
+    if path is None or not run_id:
+        return
+    with contextlib.suppress(OSError):
+        path.write_text(f"{run_id}\n", encoding="utf-8")
 
 
 def _analyze_text(payload: AnalyzePayload) -> list[str]:

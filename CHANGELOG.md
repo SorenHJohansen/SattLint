@@ -8,15 +8,68 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ## [Unreleased]
 
+### Added
+
+- The Analyze view shows the focused analyzer's name, category, and description
+  in a read-only detail area.
+- The Analyze view's output panel is a collapsible **Run log**. **Hide log** and
+  **Show log** toggle it, and the analyzer browser takes the full width while it
+  is hidden.
+- The Results view shows an in-view empty state for no open configuration, no
+  stored runs, no selected run, and a run with no findings. Opening a large run
+  shows a loading line until its tree is ready.
+- The Change Review view shows the last output folder and the absolute path of
+  every generated artifact, plus any per-target failure, for the session.
+- The status bar carries a transient message for confirmations, hints, and
+  recoverable warnings, visible on every view and styled by severity.
+- `sattlint analyze --diagnostics {full,summary,none}` controls the detail of the
+  human-readable report on stderr, and `--run-id-file PATH` writes the saved run
+  ID after persistence.
+
 ### Changed
 
+- The Analyze view saves the analyzer selection as it changes. The Save selection
+  button is gone.
+- An empty `analyzers` list selects no analyzers, and a newly created
+  configuration opens with nothing selected. This matches the CLI and the
+  project file.
+- **Clear all** clears only the selection; it no longer clears the output.
+- Analyzer descriptions moved from the output panel to the Analyze detail area.
+- The output panel is now the **Run log**; **Copy log** and **Clear log** replace
+  **Copy output** and **Clear output**. It shows a concise activity log with one
+  finding count per analyzer instead of repeating every finding, and points at
+  Results for detail.
+- The analysis start line names the per-target and configuration-wide analyzer
+  counts from the same progress event as the live counters.
+- Results empty-state guidance is shown inside the panes, and run listing reads
+  only the open project's summary sidecars.
+- Delete run asks for confirmation in a popup over the Results view instead of
+  replacing the view.
+- A unit that two roots provide is a warning that names the winning root and
+  path; `project targets` and `project check` keep exit code `0` and the loader
+  still uses the first match.
+- Run-history prune trusts a valid summary sidecar, so cleanup does not parse
+  every stored finding set.
+- `output.retention_lines` is described as Run log retention.
 - Magic-number findings ignore integer literals below
   `[analysis].magic_number_ignore_below` (default `21`) and any exact integer
   listed in `[analysis].magic_number_allowed_values`. Small counts, indices, and
   offsets no longer need a name; float literals are still reported.
 
+### Fixed
+
+- Clearing the analyzer selection no longer erases the Run log.
+- The progress start line no longer disagrees with the per-target and
+  configuration-wide live counts.
+- A run with many findings no longer writes every finding to the log; the log
+  stays proportional to the analyzer count while Results keeps every finding.
+- Opening Results or deleting a run no longer parses every project's run records
+  to build the run list.
+
 ### Removed
 
+- The Save selection button and its manual save flow.
+- The duplicate-unit error. A unit provided by two roots is now a warning.
 - The dataflow analyzer no longer reports a non-State variable written from
   several continuous scan sites. The same-cycle analyzer's parallel read/write
   and parallel write checks are unchanged.

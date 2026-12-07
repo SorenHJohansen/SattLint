@@ -267,7 +267,7 @@ def test_project_targets_reports_kind_and_path(
     ]
 
 
-def test_project_targets_reports_an_ambiguous_stem(
+def test_project_targets_reports_a_duplicate_unit_as_a_warning(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -281,9 +281,36 @@ def test_project_targets_reports_an_ambiguous_stem(
 
     code = run_cli(["project", "targets", "--format", "json"])
 
-    assert code == 1
+    assert code == 0
     payload = json.loads(capsys.readouterr().out)
-    assert any("provided by both" in error for error in payload["errors"])
+    assert payload["errors"] == []
+    duplicate_warnings = [warning for warning in payload["warnings"] if "provided by both" in warning]
+    assert len(duplicate_warnings) == 1
+    warning = duplicate_warnings[0]
+    assert "program root 'programs'" in warning
+    assert "library root 'libraries'" in warning
+    assert "The loader uses 'programs'" in warning
+
+
+def test_project_check_treats_a_duplicate_unit_as_a_warning(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    programs = tmp_path / "programs"
+    libraries = tmp_path / "libraries"
+    _write_program(programs, "Demo")
+    _write_program(libraries, "Demo")
+    _write_project(tmp_path, [], abb=libraries)
+
+    code = run_cli(["project", "check", "--format", "json"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["errors"] == []
+    assert any("provided by both" in warning for warning in payload["warnings"])
 
 
 def test_project_check_fails_when_a_target_is_missing(

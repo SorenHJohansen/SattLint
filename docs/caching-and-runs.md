@@ -189,15 +189,18 @@ Each run has:
 - `<run-id>.json`: the run record, holding what the Results view renders plus
   the small fields `runs show` reports: run identity, status, targets,
   analyzers, findings and their details, failure detail, selected analyzer
-  keys, per-analyzer counts and durations, and the output line count;
+  keys, per-analyzer counts and durations, and the run-log block count;
 - `<run-id>.summary`: a small sidecar that lets the results view list runs
   without loading every finding;
 - `<run-id>.acknowledged`: the finding keys acknowledged for that run, when any
   exist.
 
-Session output text, module trees, and stage timings stay in the live run and
-are not persisted. The Results view rebuilds the module tree from each finding's
-module path.
+Run-log text, completed analyzer summaries, module trees, and stage timings stay
+in the live run and are not persisted. The record keeps findings and failure
+detail. `output_line_count` is a count of emitted report blocks, not physical
+lines, and a current record does not store `output_lines`. A legacy record that
+carries `output_lines` is still read. The Results view rebuilds the module tree
+from each finding's module path.
 
 `sattlint runs list` lists stored runs with their status and counts from the
 summary sidecars, and `sattlint runs show` shows one run's analyzers and failure
@@ -219,9 +222,11 @@ A run record contains:
 - selected analyzers;
 - target records and their analyzer records, including findings;
 - project-level analyzer records, including findings;
-- per-analyzer issue counts and durations;
-- the session output line count;
+- per-analyzer issue counts and durations, and a failed analyzer's summary;
+- the number of emitted run-log report blocks, not their text;
 - cancellation state.
+
+It does not store completed analyzer summaries or the run-log text.
 
 The record has its own schema version, independent of the analysis pipeline.
 The current run schema version is 2. A schema 1 record is still read: the fields

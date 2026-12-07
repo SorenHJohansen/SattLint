@@ -14,10 +14,17 @@ from textual.css.query import NoMatches
 from textual.widgets import Button, Static
 
 from sattlint.application import change_review as change_review_application
+from sattlint.application.change_review import (
+    ChangeReviewFailure,
+    ChangeReviewOutcome,
+    GeneratedChangeReview,
+    format_change_review_summary,
+)
 from sattlint.change_review import ChangeReviewResult
 from sattlint.cli import startup as app_module
 from sattlint.cli.startup import analysis_handler_fns
 from sattlint.config.types import ConfigDict
+from sattlint.project.io import init_project
 from tests.helpers.app_textual_support import (
     isolate_app_config_path,
     isolate_textual_projects,
@@ -43,7 +50,33 @@ _CHANGE_REVIEW_CFG: dict[str, object] = {
 
 def test_generate_change_review_handler_is_registered_for_tui() -> None:
     handlers = analysis_handler_fns()
-    assert callable(handlers["generate_change_review"])
+    assert handlers["generate_change_review"] is change_review_application.generate_change_review
+
+
+def test_run_change_review_handler_is_registered_for_tui() -> None:
+    handlers = analysis_handler_fns()
+    assert handlers["run_change_review"] is change_review_application.run_change_review
+
+
+def test_format_change_review_summary_lists_generated_and_failed_targets(tmp_path: Path) -> None:
+    outcome = ChangeReviewOutcome(
+        output_dir=tmp_path,
+        generated=(
+            GeneratedChangeReview(target="Good", html_path=tmp_path / "Good - Change Review.html"),
+            GeneratedChangeReview(target="Also Good", html_path=tmp_path / "Also Good - Change Review.html"),
+        ),
+        failures=(ChangeReviewFailure(target="Bad", message="target is stale"),),
+    )
+
+    summary = format_change_review_summary(outcome)
+
+    assert summary.splitlines() == [
+        f"Change Review generated for 2 target(s) in {tmp_path}:",
+        "- Good: Good - Change Review.html",
+        "- Also Good: Also Good - Change Review.html",
+        "Change Review failed for 1 target(s):",
+        "- Bad: target is stale",
+    ]
 
 
 def test_generate_change_review_handler_requires_targets(tmp_path: Path) -> None:
@@ -291,7 +324,9 @@ def test_change_review_cancel_writes_nothing(monkeypatch: pytest.MonkeyPatch) ->
     app_instance._run_generate_change_review()
 
     assert started == []
-    assert messages == ["Change Review canceled. No artifacts were written."]
+    assert messages == []
+    assert app_instance._status_message == "Change Review canceled. No artifacts were written."
+    assert app_instance._status_message_level == "info"
 
 
 def test_change_review_reuses_the_last_output_folder(tmp_path: Path) -> None:
@@ -305,3 +340,184 @@ def test_change_review_reuses_the_last_output_folder(tmp_path: Path) -> None:
     app_instance._run_generate_change_review()
 
     assert len(pushed) == 1
+
+
+def test_change_review_picker_starts_at_the_configured_default(tmp_path: Path) -> None:
+    configured = tmp_path / "configured-review"
+    app_instance = make_textual_app(
+        cfg={
+            "analyzed_programs_and_libraries": ["TargetA"],
+            "mode": "draft",
+            "debug": False,
+            "review": {"output_dir": str(configured)},
+        },
+        project=False,
+    )
+    app_instance._setup_has_targets = lambda: True
+    app_instance._targets_action_allowed = lambda _action: True
+    pushed: list[object] = []
+    app_instance.push_screen = lambda screen, callback=None: pushed.append(screen)
+
+    app_instance._run_generate_change_review()
+
+    assert len(pushed) == 1
+    screen = pushed[0]
+    assert getattr(screen, "_start_paths", None) == [configured]
+
+
+def test_structured_change_review_outcome_is_stored_and_formatted() -> None:
+    outcome = ChangeReviewOutcome(
+        output_dir=Path("/tmp/review"),
+        generated=(GeneratedChangeReview(target="TargetA", html_path=Path("/tmp/review/TargetA.html")),),
+        failures=(),
+    )
+    calls: list[str] = []
+
+    def fake_handler(_cfg: ConfigDict, _targets: list[str], *, output_dir: Path | None = None) -> object:
+        calls.append("run")
+        return outcome
+
+    app_instance = make_textual_app(
+        cfg=_CHANGE_REVIEW_CFG, project=False, analysis_handlers={"run_change_review": fake_handler}
+    )
+    emitted: list[str] = []
+    applied: list[object] = []
+    app_instance._emit_output_from_thread = emitted.append
+    app_instance._call_on_ui = lambda callback, *args, **kwargs: callback(*args, **kwargs)
+    app_instance._apply_change_review_outcome = lambda value: applied.append(value)
+
+    app_instance._execute_generate_change_review()
+
+    assert calls == ["run"]
+    assert applied == [outcome]
+    assert emitted[-1] == format_change_review_summary(outcome)
+
+
+def test_structured_change_review_handler_is_preferred_over_the_string_wrapper() -> None:
+    outcome = ChangeReviewOutcome(output_dir=Path("/tmp/review"), generated=(), failures=())
+    calls: list[str] = []
+
+    def structured(_cfg: ConfigDict, _targets: list[str], *, output_dir: Path | None = None) -> object:
+        calls.append("structured")
+        return outcome
+
+    def wrapper(_cfg: ConfigDict, _targets: list[str], *, output_dir: Path | None = None) -> str:
+        calls.append("wrapper")
+        return "wrapper summary"
+
+    app_instance = make_textual_app(
+        cfg=_CHANGE_REVIEW_CFG,
+        project=False,
+        analysis_handlers={"run_change_review": structured, "generate_change_review": wrapper},
+    )
+    app_instance._emit_output_from_thread = lambda _text: None
+    app_instance._call_on_ui = lambda callback, *args, **kwargs: callback(*args, **kwargs)
+    app_instance._apply_change_review_outcome = lambda _value: None
+
+    app_instance._execute_generate_change_review()
+
+    assert calls == ["structured"]
+
+
+def test_change_review_view_shows_last_outcome_and_survives_view_switches() -> None:
+    outcome = ChangeReviewOutcome(
+        output_dir=Path("/home/user/reviews"),
+        generated=(
+            GeneratedChangeReview(target="TargetA", html_path=Path("/home/user/reviews/TargetA.html")),
+            GeneratedChangeReview(target="TargetB", html_path=Path("/home/user/reviews/TargetB.html")),
+        ),
+        failures=(),
+    )
+
+    async def _run() -> None:
+        app_instance = make_textual_app(cfg=_CHANGE_REVIEW_CFG, project=False)
+
+        async with app_instance.run_test() as pilot:
+            await pilot.press("ctrl+5")
+            await pilot.pause()
+            label = str(app_instance.query_one("#output-last-review").renderable)
+            assert "No Change Review generated in this session" in label
+            assert "Default output folder:" in label
+
+            app_instance._apply_change_review_outcome(outcome)
+            await pilot.pause()
+            label = str(app_instance.query_one("#output-last-review").renderable)
+            assert "Last output folder: /home/user/reviews" in label
+            assert "TargetA: /home/user/reviews/TargetA.html" in label
+            assert "TargetB: /home/user/reviews/TargetB.html" in label
+
+            await pilot.press("ctrl+1")
+            await pilot.pause()
+            await pilot.press("ctrl+5")
+            await pilot.pause()
+            label = str(app_instance.query_one("#output-last-review").renderable)
+            assert "Last output folder: /home/user/reviews" in label
+
+    asyncio.run(_run())
+
+
+def test_change_review_view_shows_partial_and_total_failures() -> None:
+    partial = ChangeReviewOutcome(
+        output_dir=Path("/home/user/reviews"),
+        generated=(GeneratedChangeReview(target="Good", html_path=Path("/home/user/reviews/Good.html")),),
+        failures=(ChangeReviewFailure(target="Bad", message="target is stale"),),
+    )
+    total = ChangeReviewOutcome(
+        output_dir=Path("/home/user/reviews"),
+        generated=(),
+        failures=(ChangeReviewFailure(target="Bad", message="target is stale"),),
+    )
+
+    async def _run() -> None:
+        app_instance = make_textual_app(cfg=_CHANGE_REVIEW_CFG, project=False)
+        app_instance._setup_has_targets = lambda: True
+
+        async with app_instance.run_test() as pilot:
+            await pilot.press("ctrl+5")
+            await pilot.pause()
+
+            app_instance._apply_change_review_outcome(partial)
+            await pilot.pause()
+            label = str(app_instance.query_one("#output-last-review").renderable)
+            assert "Last output folder: /home/user/reviews" in label
+            assert "Good: /home/user/reviews/Good.html" in label
+            assert "Bad: target is stale" in label
+            assert app_instance._status_message_level == "warning"
+
+            app_instance._apply_change_review_outcome(total)
+            await pilot.pause()
+            label = str(app_instance.query_one("#output-last-review").renderable)
+            assert "Bad: target is stale" in label
+            assert app_instance._status_message_level == "error"
+
+    asyncio.run(_run())
+
+
+def test_loading_another_project_clears_the_last_review_outcome(tmp_path: Path) -> None:
+    outcome = ChangeReviewOutcome(
+        output_dir=Path("/home/user/reviews"),
+        generated=(GeneratedChangeReview(target="TargetA", html_path=Path("/home/user/reviews/TargetA.html")),),
+        failures=(),
+    )
+
+    async def _run() -> None:
+        app_instance = make_textual_app(cfg=_CHANGE_REVIEW_CFG, project=False)
+        app_instance._last_review_outcome = outcome
+        app_instance._start_project_ast_refresh = lambda: None
+
+        async with app_instance.run_test() as pilot:
+            await pilot.press("ctrl+5")
+            await pilot.pause()
+            assert "Last output folder" in str(app_instance.query_one("#output-last-review").renderable)
+
+            project = init_project(tmp_path / "other" / ".slproj")
+            app_instance._apply_loaded_project(project)
+            await pilot.pause()
+
+            assert app_instance._last_review_outcome is None
+            await pilot.press("ctrl+5")
+            await pilot.pause()
+            label = str(app_instance.query_one("#output-last-review").renderable)
+            assert "No Change Review generated in this session" in label
+
+    asyncio.run(_run())

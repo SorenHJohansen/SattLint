@@ -122,6 +122,17 @@ Check all of these:
 Add the root that contains the library to `ABB_lib_dir` or `other_lib_dirs`.
 Order matters: earlier roots are searched first.
 
+### A unit is provided by two roots
+
+A unit with the same name in more than one configured root produces a warning,
+not an error. The loader uses the first match, searching `program_dir`, then
+`other_lib_dirs` in order, then `ABB_lib_dir`. The warning names the winning
+root and path and the other root that provides the same unit.
+
+`project targets` and `project check` still exit `0`, and the unit is analyzed
+once from the winning root. Remove one file or correct the directories to
+silence the warning.
+
 ### A target fails to load
 
 A load is all or nothing. The error names the target and usually the missing
@@ -161,8 +172,9 @@ See [Caching and runs](caching-and-runs.md).
 
 ### `No analyzers selected`
 
-Neither the command line nor the project names an analyzer. Add an `analyzers`
-list to the project or pass `--analyzer`:
+Neither the command line nor the project names an analyzer. An empty
+`analyzers` list selects none. Add an `analyzers` list to the project or pass
+`--analyzer`:
 
 ```bash
 sattlint analyze --project app.slproj --analyzer variables

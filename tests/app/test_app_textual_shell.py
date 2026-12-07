@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import pytest
 from textual.css.query import NoMatches
 from textual.css.stylesheet import Stylesheet
-from textual.widgets import Button
+from textual.widgets import Button, Footer
 
 from sattlint import ui as app_textual
 from sattlint.ui import _app_textual_actions as app_textual_actions_module
@@ -27,6 +27,9 @@ from sattlint.ui import _app_textual_setup as app_textual_setup_module
 from sattlint.ui import _app_textual_shared as app_textual_shared_module
 from sattlint.ui._app_textual_shared import _CompatStatic
 from tests.helpers.app_textual_support import (
+    MINIMUM_TERMINAL_SIZE,
+    assert_button_labels_not_wrapped,
+    assert_no_content_clipped_horizontally,
     assert_no_content_clipped_outside_visible_area,
     isolate_app_config_path,
     isolate_textual_projects,
@@ -107,7 +110,7 @@ def test_textual_quit_keybinding_does_not_crash() -> None:
     asyncio.run(_run())
 
 
-def test_textual_ctrl_c_copy_binding_copies_session_output() -> None:
+def test_textual_ctrl_c_copy_binding_copies_run_log() -> None:
     async def _run() -> None:
         copied: list[str] = []
         app_instance = app_textual.SattLintTextualApp(
@@ -125,10 +128,12 @@ def test_textual_ctrl_c_copy_binding_copies_session_output() -> None:
             await pilot.pause()
 
             output_text = getattr(app_instance.query_one("#output"), "text", "")
+            status_text = str(app_instance.query_one("#status-message", _CompatStatic).renderable)
             assert copied
             assert "Welcome to SattLint." in copied[-1]
             assert copied[-1] in getattr(app_instance.query_one("#output"), "text", "")
-            assert "Copied all Session output because no text was selected." in output_text
+            assert "Copied all Run log because no text was selected." in status_text
+            assert "Copied all Run log because no text was selected." not in output_text
 
     asyncio.run(_run())
 
@@ -166,7 +171,7 @@ def test_textual_help_menu_opens_help_dialog() -> None:
             help_dialog = query_any_screen(app_instance, "#help-dialog")
             help_body = str(query_any_screen(app_instance, "#help-dialog-body-text").renderable)
             assert "Keyboard Shortcuts" in help_body
-            assert "Copy Output" in help_body
+            assert "Copy log" in help_body
             assert "About SattLint" in help_body
             assert "█████████" in help_body
             assert help_dialog.region.x > 0
@@ -604,27 +609,37 @@ def test_textual_shell_does_not_crash_within_window(tmp_path: Path) -> None:
 
 
 def test_textual_no_content_clipped_outside_visible_area() -> None:
-    async def _run() -> None:
-        app_instance = make_textual_app()
+    def _assert_layout(app_instance: app_textual.SattLintTextualApp) -> None:
+        assert_no_content_clipped_outside_visible_area(app_instance)
+        assert_no_content_clipped_horizontally(app_instance)
+        assert_button_labels_not_wrapped(app_instance)
 
-        async with app_instance.run_test(size=(80, 20)) as pilot:
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            get_enabled_analyzers_fn=lambda: [
+                SimpleNamespace(key="timing", name="Timing", description="Timing checks.", category="correctness"),
+                SimpleNamespace(key="state-inference", name="State inference", description="", category="correctness"),
+            ]
+        )
+
+        async with app_instance.run_test(size=MINIMUM_TERMINAL_SIZE) as pilot:
             await pilot.pause()
-            assert_no_content_clipped_outside_visible_area(app_instance)
+            _assert_layout(app_instance)
 
             for key in ("ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+1"):
                 await pilot.press(key)
                 await pilot.pause()
-                assert_no_content_clipped_outside_visible_area(app_instance)
+                _assert_layout(app_instance)
 
             await pilot.press("?")
             await pilot.pause()
-            assert_no_content_clipped_outside_visible_area(app_instance)
+            _assert_layout(app_instance)
             await pilot.press("escape")
             await pilot.pause()
 
             app_instance._show_error_modal("Failed to load target", "\n".join(f"line {i}" for i in range(30)))
             await pilot.pause()
-            assert_no_content_clipped_outside_visible_area(app_instance)
+            _assert_layout(app_instance)
 
     asyncio.run(_run())
 
@@ -653,12 +668,14 @@ def test_textual_analyzer_focus_keeps_the_session_log() -> None:
 
             app_instance._write_output("run output that must survive")
             app_instance._analyze_focused_entry_id = "comment-code"
-            app_instance._write_focused_entry_to_output()
+            app_instance._refresh_analyzer_detail()
             await pilot.pause()
 
             output_text = getattr(app_instance.query_one("#output"), "text", "")
             assert "run output that must survive" in output_text
-            assert "Analyzer: Commented-out code" in output_text
+            assert "Analyzer: Commented-out code" not in output_text
+            detail_text = str(app_instance.query_one("#analyze-detail").renderable)
+            assert "Analyzer: Commented-out code" in detail_text
 
     asyncio.run(_run())
 
@@ -716,6 +733,161 @@ def test_textual_chrome_project_label_falls_back_without_project() -> None:
         async with app_instance.run_test() as pilot:
             await pilot.pause()
             assert str(app_instance.query_one("#status-project").renderable) == "No configuration"
+
+    asyncio.run(_run())
+
+
+def test_textual_status_line_is_visible_on_all_five_views() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test(size=MINIMUM_TERMINAL_SIZE) as pilot:
+            await pilot.pause()
+            app_instance.set_status("Status visible on every view. " * 8, "info")
+            await pilot.pause()
+            long_message = app_instance.query_one("#status-message", _CompatStatic)
+            assert long_message.region.height == 1
+            assert "Status visible on every view." in str(long_message.renderable)
+
+            for key in ("ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5"):
+                await pilot.press(key)
+                await pilot.pause()
+                message = app_instance.query_one("#status-message", _CompatStatic)
+                assert message.display is True
+                assert "Status visible on every view." in str(message.renderable)
+                assert message.region.height == 1
+                assert message.region.width > 0
+                footer = app_instance.query_one(Footer)
+                assert footer.region.height > 0
+                assert footer.region.y >= message.region.bottom
+
+    asyncio.run(_run())
+
+
+def test_textual_status_message_survives_a_view_switch_until_replaced() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            app_instance.set_status("First message.", "info")
+            await pilot.pause()
+
+            await pilot.press("ctrl+2")
+            await pilot.pause()
+            assert "First message." in str(app_instance.query_one("#status-message", _CompatStatic).renderable)
+
+            await pilot.press("ctrl+1")
+            await pilot.pause()
+            assert "First message." in str(app_instance.query_one("#status-message", _CompatStatic).renderable)
+
+            app_instance.set_status("Second message.", "warning")
+            await pilot.pause()
+            assert "Second message." in str(app_instance.query_one("#status-message", _CompatStatic).renderable)
+            assert "First message." not in str(app_instance.query_one("#status-message", _CompatStatic).renderable)
+
+    asyncio.run(_run())
+
+
+def test_textual_status_message_levels_use_distinct_styling() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            app_instance.set_status("Saved.", "success")
+            await pilot.pause()
+            success = app_instance.query_one("#status-message", _CompatStatic)
+            assert success.has_class("status-success")
+            assert "\u2713" in str(success.renderable)
+
+            app_instance.set_status("Careful.", "warning")
+            await pilot.pause()
+            warning = app_instance.query_one("#status-message", _CompatStatic)
+            assert warning.has_class("status-warning")
+            assert "!" in str(warning.renderable)
+
+            app_instance.set_status("Broken.", "error")
+            await pilot.pause()
+            error = app_instance.query_one("#status-message", _CompatStatic)
+            assert error.has_class("status-error")
+            assert "\u2717" in str(error.renderable)
+
+    asyncio.run(_run())
+
+
+def test_textual_live_progress_wins_over_the_status_message() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            app_instance.set_status("Last message.", "warning")
+            await pilot.pause()
+            assert app_instance.query_one("#status-message", _CompatStatic).display is True
+
+            app_instance._busy = True
+            app_instance._active_job_action_id = "action-analyze"
+            app_instance._active_job_label = "Run selected analyzers"
+            app_instance._refresh_shell_state()
+            await pilot.pause()
+            assert app_instance.query_one("#status-message", _CompatStatic).display is False
+            assert app_instance.query_one("#status-progress").display is True
+
+            app_instance._busy = False
+            app_instance._refresh_shell_state()
+            await pilot.pause()
+            assert app_instance.query_one("#status-message", _CompatStatic).display is True
+            assert "Last message." in str(app_instance.query_one("#status-message", _CompatStatic).renderable)
+
+    asyncio.run(_run())
+
+
+def test_textual_run_log_rename_and_collapse_toggle() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            get_enabled_analyzers_fn=lambda: [
+                SimpleNamespace(key="timing", name="Timing", description="Timing checks.", category="correctness")
+            ]
+        )
+
+        async with app_instance.run_test(size=MINIMUM_TERMINAL_SIZE) as pilot:
+            await pilot.pause()
+            assert str(app_instance.query_one("#output-title").renderable) == "Run log"
+            assert str(app_instance.query_one("#settings-edit-output-retention").label) == "Run log retention"
+
+            output_pane = app_instance.query_one("#output-pane")
+            browser = app_instance.query_one("#analyze-browser")
+            assert output_pane.has_class("is-hidden") is False
+            expanded_width = browser.region.width
+
+            app_instance.on_button_pressed(Button.Pressed(Button("", id="analyze-toggle-output")))
+            await pilot.pause()
+            assert output_pane.has_class("is-hidden") is True
+            assert browser.region.width > expanded_width
+            assert str(app_instance.query_one("#analyze-toggle-output").label) == "Show log"
+
+            app_instance.on_button_pressed(Button.Pressed(Button("", id="analyze-toggle-output")))
+            await pilot.pause()
+            assert output_pane.has_class("is-hidden") is False
+            assert browser.region.width == expanded_width
+            assert str(app_instance.query_one("#analyze-toggle-output").label) == "Hide log"
+
+    asyncio.run(_run())
+
+
+def test_textual_analysis_finish_points_to_results() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            app_instance._finish_analysis_run(SimpleNamespace(run_id="stored-run"))
+            await pilot.pause()
+
+            assert "View findings in Results" in app_instance._status_message
+            assert any("View findings in Results" in line for line in app_instance._session_output_lines)
 
     asyncio.run(_run())
 

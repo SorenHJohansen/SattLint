@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -40,6 +41,39 @@ def test_configuration_settings_quarter_screen(snap_compare: Callable[..., bool]
 def test_app_settings_quarter_screen(snap_compare: Callable[..., bool]) -> None:
     app = support.make_textual_app()
     assert snap_compare(app, press=["ctrl+4"], terminal_size=_MINIMUM_SIZE)
+
+
+def test_results_empty_quarter_screen(snap_compare: Callable[..., bool]) -> None:
+    app = support.make_textual_app()
+    assert snap_compare(app, press=["ctrl+2"], terminal_size=_MINIMUM_SIZE)
+
+
+def test_analyze_quarter_screen_with_loaded_project(snap_compare: Callable[..., bool]) -> None:
+    app = support.make_textual_app(
+        get_enabled_analyzers_fn=lambda: [
+            SimpleNamespace(
+                key="timing",
+                name="Timing",
+                description="Scan-cycle timing hazards.",
+                category="correctness",
+            ),
+            SimpleNamespace(
+                key="state-inference",
+                name="State inference",
+                description="Detect incorrect state inference.",
+                category="correctness",
+            ),
+        ]
+    )
+
+    def _select_analyzers(_pilot: object) -> None:
+        app._analyze_selected_entry_ids = {"timing"}
+        app._analyze_focused_entry_id = "timing"
+        app._refresh_analyzer_detail()
+        app._refresh_view()
+        app._refresh_shell_state()
+
+    assert snap_compare(app, press=["ctrl+1"], terminal_size=_MINIMUM_SIZE, run_before=_select_analyzers)
 
 
 def test_configuration_settings_large_window(snap_compare: Callable[..., bool]) -> None:

@@ -55,6 +55,7 @@ if TYPE_CHECKING:
     from textual.binding import BindingType
 
     from ..application.cancellation import AnalysisCancellation
+    from ..application.change_review import ChangeReviewOutcome
     from ._app_textual_results import _FindingsReport, _ModuleNavigation, _ModuleSelection, _ResultsTree
     from ._app_textual_setup import _IntervalTimer
 
@@ -172,15 +173,18 @@ class SattLintTextualAppImpl(
         self._project: SattLintProjectFile | None = None
         self._migration_required = False
         self._show_advanced = False
+        self._show_run_log = True
         self._last_review_output_dir: Path | None = None
+        self._last_review_outcome: ChangeReviewOutcome | None = None
+        self._status_message = ""
+        self._status_message_level = "info"
+        self._analyzer_save_failed = False
         self._ast_refresh_pending = False
         self._analyze_focused_entry_id: str | None = None
         self._analyze_selected_entry_ids: set[str] = set()
-        self._analyze_help_shown = False
         self._suppress_analyze_events = False
         self._selected_run_record: RunRecord | None = None
         self._results_run_summaries: list[RunSummary] = []
-        self._results_empty_state_written = False
         self._results_tree_widget: _ResultsTree | None = None
         self._results_pending_run_id: str | None = None
         self._results_findings_widget: _FindingsReport | None = None
@@ -251,7 +255,12 @@ class SattLintTextualAppImpl(
                                         )
                                     with Horizontal(id="analyze-selection-zone"):
                                         yield Button(
-                                            "Clear output",
+                                            "Hide log",
+                                            id="analyze-toggle-output",
+                                            classes="raised-button toolbar-button",
+                                        )
+                                        yield Button(
+                                            "Clear log",
                                             id="analyze-clear-output",
                                             classes="raised-button toolbar-button",
                                         )
@@ -274,19 +283,18 @@ class SattLintTextualAppImpl(
                                             classes="raised-button",
                                         )
                                         yield Button(
-                                            "Clear selection",
+                                            "Clear all",
                                             id="analyze-clear-selection",
-                                            classes="raised-button",
-                                        )
-                                        yield Button(
-                                            "Save selection",
-                                            id="analyze-save-selection",
                                             classes="raised-button",
                                         )
                                     with Vertical(id="analyze-list-host"):
                                         pass
+                                    yield _CompatStatic(
+                                        "Select an analyzer to see what it reports.",
+                                        id="analyze-detail",
+                                    )
                             with Vertical(id="output-pane"):
-                                yield _CompatStatic("Session output", id="output-title")
+                                yield _CompatStatic("Run log", id="output-title")
                                 yield _SessionOutputLog(id="output")
                     with Horizontal(id="setup-browser", classes="is-hidden"):
                         with Vertical(id="setup-targets-section"):
@@ -400,7 +408,7 @@ class SattLintTextualAppImpl(
                                             )
                                         with Vertical(classes="settings-row"):
                                             yield Button(
-                                                "Session output retention",
+                                                "Run log retention",
                                                 id="settings-edit-output-retention",
                                                 classes="raised-button settings-row-button",
                                             )
@@ -467,6 +475,7 @@ class SattLintTextualAppImpl(
                                     "the output folder, then the review writes one HTML report per target.",
                                     id="output-description",
                                 )
+                                yield _CompatStatic("", id="output-last-review")
                                 with Vertical(classes="settings-row"):
                                     yield Button(
                                         "Generate Change Review",
@@ -478,6 +487,7 @@ class SattLintTextualAppImpl(
         with Horizontal(id="status-bar"):
             yield _CompatStatic("", id="status-project")
             yield _CompatStatic("", id="status-progress")
+            yield _CompatStatic("", id="status-message")
             yield _CompatStatic("", id="status-summary", classes="summary-strip")
         yield Footer()
 
@@ -491,7 +501,6 @@ class SattLintTextualAppImpl(
             "No configuration is open yet. Use Open Configuration or New Configuration in the top bar "
             "to load or create a configuration, then configure its setup and run analyses."
         )
-        self._analyze_help_shown = True
         self._refresh_settings_width_class(self.size.width)
         self._focus_startup_control()
         if not update_checks_disabled():

@@ -101,7 +101,7 @@ See [Analyzer settings](#analyzer-settings).
 | `other_lib_dirs` | list of path strings | Additional library roots. |
 | `string_capacities` | table | Capacity of each string datatype. |
 | `run_history` | table | Whether runs are stored and how many are retained. |
-| `output` | table | Session output retention for the interactive shell. |
+| `output` | table | Run-log retention for the interactive shell. |
 | `review` | table | Change Review output location for headless runs. The interactive shell asks for a folder on each review. |
 | `updates` | table | Whether the interactive shell checks PyPI for a newer release. |
 | `analysis` | table | Analyzer-specific settings. |
@@ -129,8 +129,9 @@ limit = 50
 The limit applies per project: saving a run in one project never deletes
 another project's history.
 
-`output.retention_lines` controls how many lines the interactive session output
-pane keeps.
+`output.retention_lines` controls how many lines the interactive Run log keeps.
+The key name is unchanged for compatibility, but it applies to the Run log, not
+a separate output pane.
 
 `review.output_dir` selects the default Change Review output directory for
 headless runs. An empty value uses `<config dir>/change-review`. A relative

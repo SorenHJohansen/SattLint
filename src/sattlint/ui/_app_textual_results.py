@@ -58,6 +58,7 @@ from ._app_textual_shared import (
     _query_required,
     _QueryHost,
 )
+from ._app_textual_widgets import _ConfirmScreen
 
 if TYPE_CHECKING:
     from textual.widgets._tree import TreeNode as _TreeNode
@@ -148,6 +149,16 @@ _SEVERITY_STYLES: dict[str, str] = {
     "info": "#38545a",
 }
 _NO_FINDINGS = "No findings for this module"
+_NO_FINDINGS_IN_RUN = "No findings in this run"
+_RESULTS_NO_PROJECT = "Open a configuration to browse run history."
+_RESULTS_NO_RUNS = "No saved runs for this configuration. Run an analysis from Analyze."
+_RESULTS_SELECT_RUN = "Select a run to browse its modules."
+_RESULTS_SELECT_MODULE = "Select a module to inspect its findings."
+_RESULTS_LOADING = "Loading run..."
+_RESULTS_EMPTY_CLASS = "results-empty-state"
+#: A run this large took long enough to render that a loading line is worth
+#: painting first; smaller runs finish inside one frame.
+_RESULTS_LOADING_FINDING_THRESHOLD = 200
 
 
 def _severity_for(finding: AnalysisFinding, analyzer_key: str) -> Severity:
@@ -1091,7 +1102,6 @@ class _ResultsHost(_QueryHost, Protocol):
     _active_request: InteractionRequest | None
     _selected_run_record: RunRecord | None
     _results_run_summaries: list[RunSummary]
-    _results_empty_state_written: bool
     _results_tree_widget: _ResultsTree | None
     _results_tree_render_key: str | None
     _results_tree_run_id: str | None
@@ -1108,17 +1118,23 @@ class _ResultsHost(_QueryHost, Protocol):
     _unreadable_runs_pruned: bool
 
     def call_after_refresh(self, callback: Callable[..., object], *args: object) -> bool: ...
+    def push_screen[ScreenResultT](
+        self,
+        screen: object,
+        callback: Callable[[ScreenResultT | None], None] | None = None,
+    ) -> object: ...
     def present_request(
         self, request: InteractionRequest, on_response_fn: Callable[[_InteractionResponse], None] | None = None
     ) -> None: ...
     def _write_output(self, text: str) -> None: ...
+    def set_status(self, message: str, level: str = "info") -> None: ...
     def _report_error(self, title: str, message: str) -> None: ...
     def _refresh_shell_state(self) -> None: ...
     def _current_project_path(self) -> str: ...
     def _results_show_empty_analyzers(self) -> bool: ...
     def _render_results_tree(self, record: RunRecord) -> None: ...
     def _render_selected_run(self) -> None: ...
-    def _refresh_results_runs_list(self) -> None: ...
+    def _refresh_results_runs_list(self, summaries: Sequence[RunSummary] | None = None) -> None: ...
     def _refresh_results_view(self) -> None: ...
     def _apply_pending_results_run_selection(self) -> None: ...
     def _toggle_results_acknowledgement(self, run_id: str, key: str) -> None: ...
@@ -1178,18 +1194,21 @@ def _toggle_results_acknowledgement(self: _ResultsHost, run_id: str, key: str) -
     if key in acknowledged:
         acknowledged.remove(key)
         message = "Acknowledgement cleared."
+        level = "info"
     else:
         acknowledged.add(key)
         message = "Acknowledged finding."
+        level = "success"
     updated = frozenset(acknowledged)
     self._results_acknowledged = updated
     if not save_run_acknowledgements(run_id, updated):
         message = f"{message} It could not be saved to the cache."
+        level = "warning"
     findings_report = self._results_findings_widget
     if findings_report is not None:
         findings_report.set_acknowledged(updated, run_id=run_id)
     _refresh_results_module_colors(self, updated)
-    self._write_output(message)
+    self.set_status(message, level)
 
 
 def _results_warning_lines(self: _ResultsHost) -> tuple[str, ...]:
@@ -1212,7 +1231,7 @@ def _prune_unreadable_runs_once(self: _ResultsHost) -> None:
     if report.unreadable:
         count = report.unreadable
         label = "record" if count == 1 else "records"
-        self._write_output(f"Pruned {count} unreadable run {label}.")
+        self.set_status(f"Pruned {count} unreadable run {label}.", "info")
 
 
 def _current_project_path(self: _ResultsHost) -> str:
@@ -1249,6 +1268,11 @@ def _project_path_key(path_text: str) -> str:
 def _results_run_summaries(self: _ResultsHost) -> tuple[RunSummary, ...]:
     """Stored runs that belong to the open project file.
 
+    The store applies the project scope while reading sidecars, so another
+    project's records are skipped without parsing their finding sets. The
+    result is filtered once more by the view's own path key so a caller that
+    lists without the scope still cannot show another project's run.
+
     A run stored before the project path was recorded cannot be attributed to a
     project, so it is not listed. Its record stays on disk until it ages out.
     """
@@ -1256,7 +1280,88 @@ def _results_run_summaries(self: _ResultsHost) -> tuple[RunSummary, ...]:
     if not project_path:
         return ()
     project_key = _project_path_key(str(project_path))
-    return tuple(summary for summary in list_runs() if _project_path_key(summary.project_path) == project_key)
+    return tuple(
+        summary
+        for summary in list_runs(project_path=str(project_path))
+        if _project_path_key(summary.project_path) == project_key
+    )
+
+
+def _set_results_empty_text(self: _ResultsHost, selector: str, text: str) -> None:
+    """Show or hide one in-view empty state inside an existing Results host."""
+    try:
+        host = _query_required(self, selector, _VerticalBase)
+    except (AttributeError, NoMatches, WrongType):
+        return
+    for child in host.children:
+        if isinstance(child, _CompatStatic) and child.has_class(_RESULTS_EMPTY_CLASS):
+            child.update(text)
+            child.display = bool(text)
+            return
+    if text:
+        host.mount(_CompatStatic(text, classes=_RESULTS_EMPTY_CLASS))
+
+
+def _set_results_pane_empty_states(
+    self: _ResultsHost,
+    *,
+    runs_text: str,
+    tree_text: str,
+    findings_text: str,
+    hide_panes: bool,
+) -> None:
+    """Render the run-list, module-tree, and findings empty states together."""
+    _set_results_empty_text(self, "#results-runs-col", runs_text)
+    _set_results_empty_text(self, "#results-tree-host", tree_text)
+    _set_results_empty_text(self, "#results-findings-host", findings_text)
+    if not hide_panes:
+        return
+    tree = self._results_tree_widget
+    if tree is not None:
+        tree.display = False
+    findings_report = getattr(self, "_results_findings_widget", None)
+    if findings_report is not None:
+        findings_report.display = False
+
+
+def _show_results_no_runs(self: _ResultsHost) -> None:
+    """Explain an empty run history inside the Results panes."""
+    _set_results_pane_empty_states(
+        self,
+        runs_text=_RESULTS_NO_RUNS,
+        tree_text=_RESULTS_SELECT_RUN,
+        findings_text=_RESULTS_SELECT_MODULE,
+        hide_panes=True,
+    )
+
+
+def _show_results_no_project_state(self: _ResultsHost) -> None:
+    """Replace any stale run empty state with the no-project guidance."""
+    _set_results_pane_empty_states(
+        self,
+        runs_text="",
+        tree_text=_RESULTS_NO_PROJECT,
+        findings_text=_RESULTS_NO_PROJECT,
+        hide_panes=True,
+    )
+
+
+def _mount_results_empty_states(self: _ResultsHost) -> None:
+    """Mount the no-project placeholder panes once the DOM is ready.
+
+    The shell composes the Results hosts but mounts the tree and findings
+    widgets only when a run is opened, so a fresh session needs its own text
+    in those panes. Mounting here keeps the app compose file free of Results
+    state while still giving the panes something to show before a project is
+    opened.
+    """
+    _set_results_pane_empty_states(
+        self,
+        runs_text="",
+        tree_text=_RESULTS_NO_PROJECT,
+        findings_text=_RESULTS_NO_PROJECT,
+        hide_panes=False,
+    )
 
 
 def _apply_results_list_index(list_view: _ListViewBase, index: int) -> None:
@@ -1272,14 +1377,24 @@ def _apply_results_list_index(list_view: _ListViewBase, index: int) -> None:
         list_view.index = index
 
 
-def _refresh_results_runs_list(self: _ResultsHost) -> None:
+def _refresh_results_runs_list(
+    self: _ResultsHost,
+    summaries: Sequence[RunSummary] | None = None,
+) -> None:
     try:
         list_view = _query_required(self, "#results-runs-list", _ListViewBase)
     except (NoMatches, WrongType):
         return
 
-    summaries = _results_run_summaries(self)
+    if summaries is None:
+        summaries = _results_run_summaries(self)
+    summaries = tuple(summaries)
     self._results_run_summaries = list(summaries)
+    if summaries:
+        _set_results_empty_text(self, "#results-runs-col", "")
+    else:
+        empty_text = _RESULTS_NO_RUNS if self._current_project_path() else _RESULTS_NO_PROJECT
+        _set_results_empty_text(self, "#results-runs-col", empty_text)
     record = self._selected_run_record
     selected_id = None if record is None else record.run_id
     highlight_index = None
@@ -1317,12 +1432,18 @@ def _refresh_results_runs_list(self: _ResultsHost) -> None:
 def _render_selected_run(self: _ResultsHost) -> None:
     record = self._selected_run_record
     if record is None:
+        _set_results_pane_empty_states(
+            self,
+            runs_text="",
+            tree_text=_RESULTS_SELECT_RUN,
+            findings_text=_RESULTS_SELECT_MODULE,
+            hide_panes=True,
+        )
         return
     self._render_results_tree(record)
 
 
 def _render_results_tree(self: _ResultsHost, record: RunRecord) -> None:
-    previous_run_id = getattr(self, "_results_tree_run_id", None)
     self._selected_run_record = record
     tree = self._results_tree_widget
     if tree is None:
@@ -1342,7 +1463,15 @@ def _render_results_tree(self: _ResultsHost, record: RunRecord) -> None:
         )
         _query_required(self, "#results-findings-host", _VerticalBase).mount(findings_report)
         self._results_findings_widget = findings_report
+    # A selected run replaces the placeholder text in both detail panes.
+    _set_results_empty_text(self, "#results-tree-host", "")
+    _set_results_empty_text(self, "#results-findings-host", "")
+    tree.display = True
+    findings_report.display = True
     warnings = self._results_warning_lines()
+    # The render key is the per-run cache: a refresh that keeps the same run
+    # and warnings reuses the mounted nodes instead of rebuilding the tree and
+    # rediscovering the first selection.
     render_key = f"{record.run_id}:{hash(warnings)}"
     if getattr(self, "_results_tree_render_key", None) != render_key:
         acknowledged = load_run_acknowledgements(record.run_id)
@@ -1360,7 +1489,7 @@ def _render_results_tree(self: _ResultsHost, record: RunRecord) -> None:
         if navigation.first_selection is not None:
             _select_results_module(self, navigation.first_selection)
         else:
-            findings_report.update("No findings")
+            findings_report.update(_NO_FINDINGS_IN_RUN)
     elif self._selected_results_module is not None:
         findings_report.set_selection(
             self._selected_results_module,
@@ -1369,8 +1498,6 @@ def _render_results_tree(self: _ResultsHost, record: RunRecord) -> None:
             acknowledged=self._results_acknowledged,
         )
     self._refresh_shell_state()
-    if record.run_id != previous_run_id:
-        self._write_output("Select a module to inspect its findings.")
 
 
 def _request_results_run_selection(self: _ResultsHost, run_id: str) -> None:
@@ -1389,6 +1516,25 @@ def _request_results_run_selection(self: _ResultsHost, run_id: str) -> None:
     self.call_after_refresh(self._apply_pending_results_run_selection)
 
 
+def _render_loaded_results_record(self: _ResultsHost, record: RunRecord) -> None:
+    """Render a loaded run, painting a loading line first when it is large."""
+    self._selected_run_record = record
+    if record.occurrence_count >= _RESULTS_LOADING_FINDING_THRESHOLD:
+        # A large tree takes long enough to build that the old run or the
+        # placeholder would stay on screen without explanation. Paint a
+        # loading line, then render on the next refresh.
+        _set_results_pane_empty_states(
+            self,
+            runs_text="",
+            tree_text=_RESULTS_LOADING,
+            findings_text=_RESULTS_LOADING,
+            hide_panes=True,
+        )
+        self.call_after_refresh(self._render_selected_run)
+        return
+    self._render_selected_run()
+
+
 def _apply_pending_results_run_selection(self: _ResultsHost) -> None:
     run_id = self._results_pending_run_id
     self._results_pending_run_id = None
@@ -1398,8 +1544,7 @@ def _apply_pending_results_run_selection(self: _ResultsHost) -> None:
     if record is None:
         self._report_error("Could not load run", "That run could not be loaded.")
         return
-    self._selected_run_record = record
-    self._render_selected_run()
+    _render_loaded_results_record(self, record)
 
 
 def _results_show_empty_analyzers(self: _ResultsHost) -> bool:
@@ -1408,10 +1553,11 @@ def _results_show_empty_analyzers(self: _ResultsHost) -> bool:
 
 def _toggle_results_show_empty_analyzers(self: _ResultsHost) -> None:
     self._results_show_empty_analyzers_flag = not self._results_show_empty_analyzers()
-    self._write_output(
+    self.set_status(
         "Now showing analyzers with no findings."
         if self._results_show_empty_analyzers()
-        else "Hiding analyzers with no findings."
+        else "Hiding analyzers with no findings.",
+        "info",
     )
     self._render_selected_run()
 
@@ -1419,22 +1565,22 @@ def _toggle_results_show_empty_analyzers(self: _ResultsHost) -> None:
 def _expand_all_results(self: _ResultsHost) -> None:
     tree = self._results_tree_widget
     if tree is None:
-        self._write_output("No analysis results are available yet.")
+        self.set_status("No analysis results are available yet.", "warning")
         return
     for node in _walk_tree_nodes(tree.root, include_root=True):
         node.expand()
-    self._write_output("Expanded all results.")
+    self.set_status("Expanded all results.", "info")
 
 
 def _collapse_all_results(self: _ResultsHost) -> None:
     tree = self._results_tree_widget
     if tree is None:
-        self._write_output("No analysis results are available yet.")
+        self.set_status("No analysis results are available yet.", "warning")
         return
     for node in _walk_tree_nodes(tree.root, include_root=True):
         node.collapse()
     tree.root.expand()
-    self._write_output("Collapsed all results.")
+    self.set_status("Collapsed all results.", "info")
 
 
 def _walk_tree_nodes(
@@ -1456,17 +1602,10 @@ def _refresh_results_view(self: _ResultsHost) -> None:
         self._selected_results_module = None
         self._results_tree_run_id = None
         self._results_tree_render_key = None
-        tree = self._results_tree_widget
-        if tree is not None:
-            tree.reset("No matching runs", data=None)
-        findings_report = self._results_findings_widget
-        if findings_report is not None:
-            findings_report.update("No findings")
-        if not self._results_empty_state_written:
-            self._results_empty_state_written = True
-            self._write_output("No saved runs for this configuration. Run analyses from the Analyze view.")
+        self._results_acknowledged = frozenset()
+        self._results_navigation = None
+        _show_results_no_runs(self)
         return
-    self._results_empty_state_written = False
     selected_record = self._selected_run_record
     current_id = None if selected_record is None else selected_record.run_id
     if current_id is None or not any(summary.run_id == current_id for summary in summaries):
@@ -1475,46 +1614,91 @@ def _refresh_results_view(self: _ResultsHost) -> None:
         if record is None:
             self._report_error("Could not load run", "That run could not be loaded.")
             return
-        self._selected_run_record = record
+        _render_loaded_results_record(self, record)
+        return
     self._render_selected_run()
+
+
+def _apply_deleted_run(self: _ResultsHost, run_id: str) -> None:
+    """Remove one run from the view and select the next one that remains.
+
+    The summaries are already in memory, so the run list is rebuilt from them
+    instead of rescanning the store. The next run in display order is chosen
+    when the deleted run was not the last one, otherwise the new last run.
+    """
+    summaries = list(self._results_run_summaries)
+    deleted_index = next((index for index, summary in enumerate(summaries) if summary.run_id == run_id), len(summaries))
+    remaining = [summary for summary in summaries if summary.run_id != run_id]
+    self._results_run_summaries = remaining
+    self._selected_results_module = None
+    self._results_tree_run_id = None
+    self._results_tree_render_key = None
+    self._results_acknowledged = frozenset()
+    self._results_navigation = None
+    if not remaining:
+        self._selected_run_record = None
+        self._refresh_results_runs_list(summaries=remaining)
+        _show_results_no_runs(self)
+        self._refresh_shell_state()
+        return
+    next_summary = remaining[min(deleted_index, len(remaining) - 1)]
+    record = load_run(next_summary.run_id)
+    if record is None:
+        self._selected_run_record = None
+        self._refresh_results_runs_list(summaries=remaining)
+        self._report_error("Could not load run", "That run could not be loaded.")
+        _set_results_pane_empty_states(
+            self,
+            runs_text="",
+            tree_text=_RESULTS_SELECT_RUN,
+            findings_text=_RESULTS_SELECT_MODULE,
+            hide_panes=True,
+        )
+        self._refresh_shell_state()
+        return
+    self._selected_run_record = record
+    self._refresh_results_runs_list(summaries=remaining)
+    _render_loaded_results_record(self, record)
+    self._refresh_shell_state()
 
 
 def _delete_selected_run(self: _ResultsHost) -> None:
     record = self._selected_run_record
     if record is None:
-        self._write_output("No run is selected.")
+        self.set_status("No run is selected.", "warning")
         return
     if self._active_request is not None:
         return
 
     run_label = _format_run_timestamp(record.finished_at)
 
-    def _do_delete(response: _InteractionResponse) -> None:
-        if not bool(response):
-            self._write_output("Delete canceled.")
+    def _do_delete(confirmed: bool | None) -> None:
+        if not confirmed:
+            self.set_status("Delete canceled.", "info")
             return
         if not delete_run(record.run_id):
-            self._write_output("That run could not be deleted.")
+            self.set_status("That run could not be deleted.", "warning")
             return
-        self._write_output(f"Deleted run {run_label}.")
-        self._selected_run_record = None
-        self._refresh_results_view()
-        self._refresh_shell_state()
+        self.set_status(f"Deleted run {run_label}.", "success")
+        _apply_deleted_run(self, record.run_id)
 
-    self.present_request(
-        InteractionRequest(
-            kind="confirm",
+    # A modal screen keeps the Results view mounted behind the prompt; the
+    # interaction pane used to replace the whole workspace with the question.
+    self.push_screen(
+        _ConfirmScreen(
             title="Delete run",
             message=f"Delete the stored run from {run_label}? This cannot be undone.",
             note="The run and its results will be removed from the run history.",
         ),
-        on_response_fn=_do_delete,
+        _do_delete,
     )
 
 
 class _TextualResultsMixin:
     """Provides the Results view: run selection and the results tree."""
 
+    on_ready = _mount_results_empty_states
+    _show_results_no_project_state = _show_results_no_project_state
     on_tree_node_selected = on_tree_node_selected
     on_tree_node_highlighted = on_tree_node_highlighted
     _current_project_path = _current_project_path

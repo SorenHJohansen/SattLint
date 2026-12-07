@@ -313,6 +313,8 @@ def test_cancelled_subprocess_run_stops_promptly_with_its_worker_tree(
     script = (
         "import subprocess, sys, time\n"
         "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        # The parent emits each line, so one line proves the stream is live
+        # before the cancel lands.
         "sys.stderr.write('analysis started\\n')\n"
         "sys.stderr.flush()\n"
         "time.sleep(60)\n"
@@ -506,13 +508,88 @@ def test_cancel_requested_before_spawn_never_starts_a_child(
 
 
 def test_analyze_command_keeps_the_project_directory_off_sys_path(tmp_path: Path) -> None:
+    run_id_path = tmp_path / "run.id"
     command = subprocess_analysis_module._analyze_command(
         project_path=tmp_path / "project.slproj",
         output_path=tmp_path / "run.ndjson",
         selected_keys=["comment-code"],
+        run_id_path=run_id_path,
     )
 
     assert command[:4] == [sys.executable, "-P", "-m", subprocess_analysis_module.ANALYZE_MODULE]
+    assert command[command.index("--diagnostics") + 1] == "summary"
+    assert command[command.index("--run-id-file") + 1] == str(run_id_path)
+
+
+def test_subprocess_reads_the_run_id_file_without_an_ndjson_dump(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def command(*, run_id_path: Path | None, **_kwargs: object) -> list[str]:
+        assert run_id_path is not None
+        run_id_path.write_text("run-from-file\n", encoding="utf-8")
+        return [sys.executable, "-c", "raise SystemExit(0)"]
+
+    monkeypatch.setattr(subprocess_analysis_module, "_analyze_command", command)
+
+    result = run_checks_result_in_subprocess(
+        _analysis_cfg(),
+        ["comment-code"],
+        project_path=str(tmp_path / "project.slproj"),
+    )
+
+    assert result.cancelled is False
+    assert result.run_id == "run-from-file"
+
+
+def test_parent_emits_diagnostics_one_line_at_a_time_and_keeps_progress_order(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    start = {
+        "schema_version": 1,
+        "record_type": "progress",
+        "phase": "start",
+        "target_total": 1,
+        "analyzer_total": 1,
+        "project_wide_total": 0,
+        "target_index": 0,
+        "target_name": "",
+        "analyzer_index": 0,
+        "analyzer_name": "",
+        "analyzer_key": "",
+        "project_wide": False,
+    }
+    progress_record = "sattlint-progress " + json.dumps(start, separators=(",", ":"))
+
+    def command(**_kwargs: object) -> list[str]:
+        script = (
+            "import sys\n"
+            "sys.stderr.write('line 0\\n')\n"
+            "sys.stderr.write('line 1\\n')\n"
+            f"sys.stderr.write({progress_record!r} + '\\n')\n"
+            "sys.stderr.write('tail line\\n')\n"
+            "sys.stderr.flush()\n"
+        )
+        return [sys.executable, "-c", script]
+
+    monkeypatch.setattr(subprocess_analysis_module, "_analyze_command", command)
+
+    timeline: list[tuple[str, object]] = []
+    result = run_checks_result_in_subprocess(
+        _analysis_cfg(),
+        ["comment-code"],
+        project_path=str(tmp_path / "project.slproj"),
+        emit_output=lambda text: timeline.append(("emit", text)),
+        progress=lambda event: timeline.append(("progress", event.phase)),
+    )
+
+    assert [kind for kind, _ in timeline] == ["emit", "emit", "progress", "emit"]
+    assert timeline[0][1] == "line 0"
+    assert timeline[1][1] == "line 1"
+    assert timeline[2][1] == ProgressPhase.START
+    assert timeline[3][1] == "tail line"
+    assert list(result.output_lines) == ["line 0", "line 1", "tail line"]
 
 
 def test_child_environment_blocks_cwd_imports_even_without_the_flag(

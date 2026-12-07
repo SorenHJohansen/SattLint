@@ -52,7 +52,7 @@ valid. The string capacity table is required.
 | `slproj_version` | integer | `2` | Project file schema version. |
 | `mode` | string | `"official"` | `"official"` reads official files; `"draft"` reads draft files. |
 | `analyzed_programs_and_libraries` | list of strings | `[]` | Bare unit names to analyze. |
-| `analyzers` | list of strings | `[]` | Analyzer keys this project selects. No default set. |
+| `analyzers` | list of strings | `[]` | Analyzer keys this project selects. An empty list selects none; there is no default set. |
 | `program_dir` | string | `""` | Primary program source directory. |
 | `ABB_lib_dir` | string | `""` | Primary ABB library directory. |
 | `icf_dir` | string | `""` | Directory containing `.icf` configuration files. |
@@ -78,8 +78,12 @@ them as `ignored_files`.
   versions of the same unit.
 - Two files for one unit with the same extension shadow each other and produce
   a warning.
-- The same unit name in two different roots is an error, because the choice
-  would depend on search order. Remove one file or correct the directory.
+- The same unit name in two different roots is a warning, not an error. The
+  loader uses the first match, searching `program_dir`, then `other_lib_dirs` in
+  order, then `ABB_lib_dir`. The warning names the winning root and path, and
+  the other root that provides the same unit. Remove one file or correct the
+  directories to silence it; the unit is still analyzed once from the winning
+  root.
 - A configured name that keeps its file suffix is an error that suggests the
   bare name.
 - A configured target that repeats an earlier name, including a case-only
@@ -171,7 +175,8 @@ The values are behavioral, not cosmetic. They drive:
 
 ## Analyzer selection
 
-Every run names its analyzers. There is no default set.
+Every run names its analyzers. There is no default set, and an empty
+`analyzers` list means no analyzers are selected.
 
 ```toml
 analyzers = ["variables", "sfc", "dataflow"]
@@ -182,7 +187,10 @@ analyzers = ["variables", "sfc", "dataflow"]
 - A run with no selection, on the command line or in the project file, fails
   with an error that lists every selectable analyzer.
 - The interactive Analyze view preselects the project list when a project is
-  opened.
+  opened. A newly created project opens with nothing selected.
+- Changing the selection in the Analyze view saves it to the project file
+  immediately. **Select all** saves every key, and **Clear all** saves an
+  empty list.
 
 Choosing analyzers is exact. Nothing is added, removed, reordered, or folded
 into another analyzer. See [Analyzers](analyzers.md).

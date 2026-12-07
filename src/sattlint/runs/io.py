@@ -327,6 +327,25 @@ def _same_project_path(left: str, right: str) -> bool:
     return os.path.normcase(left) == os.path.normcase(right)
 
 
+def _project_path_key(path_text: str) -> str:
+    """A project path key that ignores separators and relative roots.
+
+    A stored run may report ``C:/work/a.slproj`` while the open project is
+    ``C:\\work\\a.slproj``; both name one file. Resolving first folds relative
+    and absolute spellings together, and the platform's own rule then decides
+    which spellings denote one file, so case-different names stay distinct
+    where the filesystem treats them as different files.
+    """
+    if not path_text.strip():
+        return ""
+    path = Path(path_text).expanduser()
+    try:
+        resolved = path.resolve()
+    except OSError:
+        resolved = path
+    return os.path.normcase(str(resolved))
+
+
 def prune_unreadable_runs(
     *,
     runs_dir: Path | None = None,
@@ -337,11 +356,13 @@ def prune_unreadable_runs(
 ) -> PruneReport:
     """Remove run records this build cannot load, and optionally old readable ones.
 
-    Corrupt records are always removed: no project can claim them, and a record
-    a newer build wrote must not block cleanup. A record from another schema
-    version is left in place unless *force* is set, because it may be history a
-    newer build still needs; deleting it is a permanent loss. A readable run is
-    deleted only when the caller asks to keep a bounded number of the newest.
+    A current-schema summary sidecar is trusted as proof that the run saved
+    successfully, so cleanup does not parse every record. A forced prune parses
+    records anyway, which detects a record damaged after its sidecar was
+    written. A record from another schema version is left in place unless
+    *force* is set, because it may be history a newer build still needs;
+    deleting it is a permanent loss. A readable run is deleted only when the
+    caller asks to keep a bounded number of the newest.
     That cut is scoped to *project_path* unless *all_projects* is set, so
     pruning one project's history never deletes another project's runs. Without
     a project scope and without *all_projects*, readable runs are left alone.
@@ -359,6 +380,15 @@ def prune_unreadable_runs(
     protected: list[str] = []
     for path in paths:
         run_id = path.name[: -len(_RUN_JSON_SUFFIX)]
+        # A current-schema sidecar is written atomically beside a record that
+        # saved successfully, so it is enough to prove the run is readable.
+        # Parsing the record here made cleanup proportional to every stored
+        # finding set. A forced prune still parses because it removes records
+        # another schema wrote, and only the record proves that.
+        summary = None if force else _read_summary_sidecar(resolved_runs_dir, run_id)
+        if summary is not None:
+            readable.append((run_id, summary.project_path))
+            continue
         record = _read_run_file(path, run_id)
         if isinstance(record, RunRecord):
             readable.append((run_id, record.project_path))
@@ -452,18 +482,25 @@ def save_run_for_history(
     return stored
 
 
-def list_runs(*, runs_dir: Path | None = None) -> tuple[RunSummary, ...]:
-    """List persisted runs newest-first.
+def list_runs(*, runs_dir: Path | None = None, project_path: str | None = None) -> tuple[RunSummary, ...]:
+    """List persisted runs newest-first, optionally scoped to one project.
 
     Summaries are read from small per-run sidecar files so a run with a large
     finding set is not fully parsed just to populate the run list. A run
     written before the sidecar existed is summarized in memory; listing never
-    writes to the run store.
+    writes to the run store. When *project_path* is given, records whose
+    sidecar names another project are skipped without parsing, and only
+    sidecar-less records are parsed to decide whether they belong.
     """
-    return scan_runs(runs_dir=runs_dir).summaries
+    return scan_runs(runs_dir=runs_dir, project_path=project_path).summaries
 
 
-def scan_runs(*, runs_dir: Path | None = None, verify: bool = False) -> RunScan:
+def scan_runs(
+    *,
+    runs_dir: Path | None = None,
+    verify: bool = False,
+    project_path: str | None = None,
+) -> RunScan:
     """List readable runs and the run files this build cannot load.
 
     A current-schema summary sidecar is written atomically beside a record
@@ -474,36 +511,51 @@ def scan_runs(*, runs_dir: Path | None = None, verify: bool = False) -> RunScan:
     *verify*, every record is parsed so a damaged record is reported even when a
     valid sidecar still describes it. Skipped files stay on disk until
     ``prune_unreadable_runs`` removes them, so a user can inspect them first.
+
+    *project_path* scopes the listing to one project. A sidecar for another
+    project is skipped without parsing its record; only sidecar-less records
+    are parsed, and their stored project path decides whether they belong.
     """
     resolved_runs_dir = get_runs_dir() if runs_dir is None else runs_dir
     if not resolved_runs_dir.exists():
         return RunScan()
 
+    project_key = _project_path_key(project_path) if project_path else None
     summaries: list[RunSummary] = []
     skipped: list[SkippedRun] = []
     for path in sorted(resolved_runs_dir.glob(f"*{_RUN_JSON_SUFFIX}"), key=lambda p: p.name, reverse=True):
         run_id = path.name[: -len(_RUN_JSON_SUFFIX)]
-        summary = None if verify else _read_summary_sidecar(resolved_runs_dir, run_id)
+        sidecar = _read_summary_sidecar(resolved_runs_dir, run_id)
+        summary = None if verify else sidecar
         if summary is not None:
+            if project_key is not None and _project_path_key(summary.project_path) != project_key:
+                continue
             summaries.append(summary)
             continue
         record = _read_run_file(path, run_id)
         if isinstance(record, RunRecord):
+            if project_key is not None and _project_path_key(record.project_path) != project_key:
+                continue
             summaries.append(RunSummary.from_record(record))
             continue
         # A verified listing ignores the sidecar for readability, but it can
         # still place a damaged record in a project scope.
-        if verify and (record is None or not record.project_path):
-            sidecar = _read_summary_sidecar(resolved_runs_dir, run_id)
-            if sidecar is not None:
-                record = (
-                    SkippedRun(run_id, "unreadable", "the run record could not be read")
-                    if record is None
-                    else replace(record, project_path=sidecar.project_path)
-                )
-        skipped.append(
+        if verify and (record is None or not record.project_path) and sidecar is not None:
+            record = (
+                SkippedRun(run_id, "unreadable", "the run record could not be read")
+                if record is None
+                else replace(record, project_path=sidecar.project_path)
+            )
+        skipped_entry = (
             record if record is not None else SkippedRun(run_id, "unreadable", "the run record could not be read")
         )
+        if project_key is not None:
+            skipped_path = skipped_entry.project_path
+            # An unattributable record could belong to this project, so it is
+            # reported; one that names another project is not this scope.
+            if skipped_path and _project_path_key(skipped_path) != project_key:
+                continue
+        skipped.append(skipped_entry)
     return RunScan(summaries=tuple(summaries), skipped=tuple(skipped))
 
 

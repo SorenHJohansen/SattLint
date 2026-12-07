@@ -4,11 +4,19 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Literal
 
 from ..core.timings import NamedTimings, PhaseTiming, TimingBottleneck
 from ..project.support import LoadFailureDetail, LoadFailureKind
 from ..runs import RunModuleRecord
 from .findings import AnalysisFinding
+
+#: How much of an analyzer's human-readable report the run emits.
+#:
+#: ``full`` writes the entire report body, ``summary`` writes one line per
+#: analyzer with its finding count, and ``none`` writes no analyzer body at all.
+#: Headers, warnings, failures, and the self-check output are always emitted.
+ReportDetail = Literal["full", "summary", "none"]
 
 __all__ = [
     "AnalyzerFailure",
@@ -16,6 +24,7 @@ __all__ = [
     "ChecksRunResult",
     "ChecksTargetResult",
     "LoadFailureLog",
+    "ReportDetail",
     "TargetCompleteness",
     "TargetLoadFailure",
     "build_run_result",

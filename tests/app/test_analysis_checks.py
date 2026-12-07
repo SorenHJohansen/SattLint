@@ -30,6 +30,7 @@ from sattlint.application import (
 from sattlint.application import (
     output as output_module,
 )
+from sattlint.application.progress_text import analysis_start_message
 from sattlint.application.project import LoadedProject
 from sattlint.config import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
@@ -328,6 +329,128 @@ def test_collect_run_checks_result_runs_analyzers_when_self_check_passes():
     assert run_calls == ["run"]
     assert len(result.targets) == 1
     del result
+
+
+class _SummaryTrackingReport:
+    """A report that counts how often its human-readable summary is built."""
+
+    def __init__(self, *, issues: list[Issue], summary_text: str) -> None:
+        self.issues = issues
+        self._summary_text = summary_text
+        self.summary_calls = 0
+
+    def summary(self) -> str:
+        self.summary_calls += 1
+        return self._summary_text
+
+
+def _summary_report() -> _SummaryTrackingReport:
+    return _SummaryTrackingReport(
+        issues=[
+            Issue(kind="unused", message="never read"),
+            Issue(kind="unused", message="also never read"),
+        ],
+        summary_text="Report: Variable issues\nStatus: issues\nFindings:\n  - never read",
+    )
+
+
+def _collect_with_report(
+    report: _SummaryTrackingReport,
+    *,
+    report_detail: checks_application.ReportDetail,
+    lines: list[str],
+) -> checks_application.ChecksRunResult:
+    return checks_application.collect_run_checks_result(
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
+        ["variables"],
+        use_cache=False,
+        persist_run=False,
+        get_enabled_analyzers_fn=lambda: [
+            SimpleNamespace(
+                key="variables",
+                name="Variable issues",
+                scope="per-run",
+                run=lambda _context: report,
+            )
+        ],
+        target_is_library_fn=lambda *_args, **_kwargs: False,
+        self_check_fn=lambda _cfg: True,
+        emit_output=lines.append,
+        report_detail=report_detail,
+    )
+
+
+def test_collect_run_checks_result_summary_detail_writes_counts_not_the_body() -> None:
+    report = _summary_report()
+    lines: list[str] = []
+
+    result = _collect_with_report(report, report_detail="summary", lines=lines)
+
+    assert any("=== Variable issues (variables) ===" in line for line in lines)
+    assert "Variable issues: 2 findings" in lines
+    assert not any("Findings:" in line for line in lines)
+    assert report.summary_calls == 0
+    analyzer = result.targets[0].analyzers[0]
+    assert analyzer.summary is None
+    assert analyzer.issue_count == 2
+    assert len(analyzer.findings) == 2
+
+
+def test_collect_run_checks_result_summary_detail_keeps_a_failed_analyzer_summary() -> None:
+    def _boom(_context: AnalysisContext) -> object:
+        raise RuntimeError("boom")
+
+    lines: list[str] = []
+    result = checks_application.collect_run_checks_result(
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
+        ["variables"],
+        use_cache=False,
+        persist_run=False,
+        get_enabled_analyzers_fn=lambda: [
+            SimpleNamespace(key="variables", name="Variable issues", scope="per-run", run=_boom)
+        ],
+        target_is_library_fn=lambda *_args, **_kwargs: False,
+        self_check_fn=lambda _cfg: True,
+        emit_output=lines.append,
+        report_detail="summary",
+    )
+
+    analyzer = result.targets[0].analyzers[0]
+    assert analyzer.status == "failed"
+    assert analyzer.summary is not None
+    assert any("Variable issues failed: RuntimeError" in line for line in lines)
+    assert not any("Variable issues: 0 findings" in line for line in lines)
+
+
+def test_collect_run_checks_result_full_detail_keeps_the_report_body() -> None:
+    report = _summary_report()
+    lines: list[str] = []
+
+    result = _collect_with_report(report, report_detail="full", lines=lines)
+
+    assert report.summary_calls == 1
+    assert any("Findings:" in line for line in lines)
+    summary_text = result.targets[0].analyzers[0].summary
+    assert summary_text is not None
+    assert "Findings:" in summary_text
+
+
+def test_collect_run_checks_result_none_detail_keeps_only_the_headers() -> None:
+    report = _summary_report()
+    lines: list[str] = []
+
+    result = _collect_with_report(report, report_detail="none", lines=lines)
+
+    assert any("=== Variable issues (variables) ===" in line for line in lines)
+    assert not any("Variable issues:" in line for line in lines)
+    assert not any("Findings:" in line for line in lines)
+    assert report.summary_calls == 0
+    assert result.targets[0].analyzers[0].summary is None
+
+
+def test_analyzer_summary_line_uses_singular_for_one_finding() -> None:
+    assert checks_execution.analyzer_summary_line("Variable issues", 1) == "Variable issues: 1 finding"
+    assert checks_execution.analyzer_summary_line("Variable issues", 2) == "Variable issues: 2 findings"
 
 
 def test_run_checks_runs_selected_non_default_cli_exposed_analyzer(monkeypatch: pytest.MonkeyPatch):
@@ -1699,6 +1822,46 @@ def test_collect_run_checks_result_reports_project_wide_progress() -> None:
     assert events[1].project_wide is True
     assert (events[1].analyzer_index, events[1].analyzer_total) == (1, 0)
     assert events[1].analyzer_name == "Duplicate code"
+
+
+def test_collect_run_checks_result_reports_mixed_scope_start_counts() -> None:
+    events: list[AnalysisProgressEvent] = []
+
+    def _projects(*_args: object, **_kwargs: object) -> Iterator[LoadedProjectParts]:
+        yield ("TargetA", named_object("TargetA"), AnalysisGraphStub(unavailable_libraries=set()))
+
+    mixed_cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    mixed_cfg["analyzed_programs_and_libraries"] = ["TargetA"]
+
+    checks_application.collect_run_checks_result(
+        mixed_cfg,
+        ["state-inference", "duplicate-code"],
+        iter_loaded_projects_fn=_loaded_projects(_projects),
+        get_enabled_analyzers_fn=lambda: [
+            SimpleNamespace(
+                key="state-inference",
+                name="State inference",
+                run=lambda _context: SimpleNamespace(issues=[], summary=lambda: "summary"),
+            ),
+            SimpleNamespace(
+                key="duplicate-code",
+                name="Duplicate code",
+                scope="per-run",
+                run=lambda _context: SimpleNamespace(issues=[], summary=lambda: "summary"),
+            ),
+        ],
+        target_is_library_fn=lambda *_args, **_kwargs: False,
+        self_check_fn=lambda _cfg: True,
+        progress=events.append,
+    )
+
+    start = events[0]
+    assert start.phase is ProgressPhase.START
+    assert (start.target_total, start.analyzer_total, start.project_wide_total) == (1, 1, 1)
+    assert (
+        analysis_start_message(start.target_total, start.analyzer_total, start.project_wide_total)
+        == "Running 2 selected analyzers across 1 target: 1 per target, 1 configuration-wide."
+    )
 
 
 def test_self_check_preflight_receives_the_selected_analyzers() -> None:

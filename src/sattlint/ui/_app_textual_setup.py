@@ -104,15 +104,13 @@ def _output_title_spinner_frame(self: _SetupOutputHost) -> str | None:
 def _output_title_text(self: _SetupOutputHost) -> str:
     active_job_text = self._active_job_text()
     if active_job_text is None:
-        return f"Session output{self._output_retention_note()}"
+        return f"Run log{self._output_retention_note()}"
     spinner_frame = self._output_title_spinner_frame()
     elapsed_text = self._active_job_elapsed_text()
     elapsed_suffix = f" ({elapsed_text})" if elapsed_text is not None else ""
     if spinner_frame is None:
-        return f"Session output - {active_job_text} in progress{elapsed_suffix}{self._output_retention_note()}"
-    return (
-        f"Session output {spinner_frame} - {active_job_text} in progress{elapsed_suffix}{self._output_retention_note()}"
-    )
+        return f"Run log - {active_job_text} in progress{elapsed_suffix}{self._output_retention_note()}"
+    return f"Run log {spinner_frame} - {active_job_text} in progress{elapsed_suffix}{self._output_retention_note()}"
 
 
 def _advance_output_title_spinner(self: _SetupOutputHost) -> None:

@@ -382,6 +382,96 @@ class _NumberPromptScreenImpl(_ModalScreenBase[str | None]):
         self.dismiss(None)
 
 
+class _ConfirmScreenImpl(_ModalScreenBase[bool]):
+    """A small yes/no confirmation popup over the current view.
+
+    The Results view stays mounted behind it, unlike the interaction pane that
+    replaced the whole workspace. Escape and No both answer no; the dialog
+    keeps its own focus trap while it is open.
+    """
+
+    BINDINGS: ClassVar[list[BindingType]] = [("escape", "cancel", "Cancel")]
+
+    DEFAULT_CSS = """
+    _ConfirmScreenImpl {
+        align: center middle;
+        background: #121212 60% !important;
+    }
+
+    #confirm-dialog {
+        width: 64;
+        max-width: 88%;
+        height: auto;
+        padding: 1 2 2 2;
+        background: #b9d9df;
+        color: #001ba3;
+        border: heavy #0077b3;
+    }
+
+    #confirm-title {
+        text-style: bold;
+        color: #001ba3;
+    }
+
+    #confirm-message {
+        height: auto;
+        margin-top: 1;
+        color: #001ba3;
+    }
+
+    #confirm-note {
+        height: auto;
+        margin-top: 1;
+        color: #58787e;
+    }
+
+    #confirm-actions {
+        height: auto;
+        margin-top: 1;
+        align: right middle;
+    }
+    """
+
+    def __init__(
+        self,
+        *,
+        title: str,
+        message: str,
+        note: str = "",
+        confirm_label: str = "Yes",
+        cancel_label: str = "No",
+    ) -> None:
+        super().__init__()
+        self._confirm_title = title
+        self._confirm_message = message
+        self._confirm_note = note
+        self._confirm_label = confirm_label
+        self._cancel_label = cancel_label
+
+    def compose(self) -> _ComposeResult:
+        with _VerticalBase(id="confirm-dialog"):
+            yield _CompatStatic(self._confirm_title, id="confirm-title")
+            yield _CompatStatic(self._confirm_message, id="confirm-message")
+            if self._confirm_note:
+                yield _CompatStatic(self._confirm_note, id="confirm-note")
+            with _HorizontalBase(id="confirm-actions"):
+                yield _ButtonBase(self._confirm_label, id="confirm-yes", classes="raised-button dialog-button")
+                yield _ButtonBase(self._cancel_label, id="confirm-no", classes="raised-button dialog-button")
+
+    def on_mount(self) -> None:
+        self.query_one("#confirm-yes", _ButtonBase).focus()
+
+    def on_button_pressed(self, event: _ButtonBase.Pressed) -> None:
+        button_id = event.button.id or ""
+        if button_id == "confirm-yes":
+            self.dismiss(True)
+        elif button_id == "confirm-no":
+            self.dismiss(False)
+
+    def action_cancel(self) -> None:
+        self.dismiss(False)
+
+
 class _FilteredDirectoryTree(_DirectoryTreeBase):
     def __init__(
         self,
@@ -885,6 +975,7 @@ class _MenubarWidgetImpl(_VerticalBase):
 _InteractionPane = _InteractionPaneImpl
 _HelpScreen = _HelpScreenImpl
 _ErrorScreen = _ErrorScreenImpl
+_ConfirmScreen = _ConfirmScreenImpl
 _NumberPromptScreen = _NumberPromptScreenImpl
 _FileBrowserScreen = _FileBrowserScreenImpl
 _ProjectPickerScreen = _ProjectPickerScreenImpl

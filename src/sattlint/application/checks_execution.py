@@ -40,7 +40,7 @@ from ..utils.casefolding import unit_equal, unit_key
 from . import analyzer_workers
 from . import output as output_module
 from .checks_records import snapshot_module_tree
-from .checks_results import ChecksAnalyzerResult, ChecksTargetResult
+from .checks_results import ChecksAnalyzerResult, ChecksTargetResult, ReportDetail
 from .findings import FindingSourceIndex, build_source_index, extract_report_findings, locate_findings
 
 __all__ = [
@@ -48,6 +48,8 @@ __all__ = [
     "CachedTargetProbe",
     "TargetExecution",
     "TargetRunOutcome",
+    "analyzer_summary_line",
+    "emit_analyzer_detail",
     "execute_target",
     "get_enabled_analyzers",
     "iter_target_outcomes",
@@ -73,6 +75,8 @@ class TargetExecution:
     # that will not be stored must not pay to build it.
     build_module_tree: bool = True
     progress: ProgressCallback | None = None
+    #: How much of each analyzer's report the run emits and records.
+    report_detail: ReportDetail = "full"
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,9 +119,43 @@ def _shared_artifact_profile_text(target_name: str, shared_artifacts: AnalysisSh
     )
 
 
+def _finding_count(result: ChecksAnalyzerResult) -> int:
+    return result.issue_count if result.issue_count is not None else len(result.findings)
+
+
+def analyzer_summary_line(name: str, finding_count: int) -> str:
+    """One concise line for an analyzer in summary mode."""
+    noun = "finding" if finding_count == 1 else "findings"
+    return f"{name}: {finding_count} {noun}"
+
+
+def emit_analyzer_detail(
+    result: ChecksAnalyzerResult,
+    report_detail: ReportDetail,
+    emit_line: Callable[[str], None],
+) -> None:
+    """Emit as much of one analyzer's report as the requested detail allows.
+
+    A failed analyzer keeps its summary in every mode: the summary is stored on
+    the run record and shown in Results, so suppressing it would hide the
+    failure reason from a user who asked for less report text.
+    """
+    if result.status == "failed" and result.summary:
+        emit_line(result.summary)
+        return
+    if report_detail == "full":
+        if result.summary:
+            emit_line(result.summary)
+        return
+    if report_detail == "summary":
+        emit_line(analyzer_summary_line(result.name, _finding_count(result)))
+
+
 def run_per_run_analyzer(
     spec: AnalyzerSpec,
     cfg: ConfigDict,
+    *,
+    report_detail: ReportDetail = "full",
 ) -> ChecksAnalyzerResult:
     started_at = perf_counter()
     try:
@@ -139,7 +177,7 @@ def run_per_run_analyzer(
             issue_count=0,
             duration_ms=round((perf_counter() - started_at) * 1000, 3),
         )
-    summary_text = report.summary()
+    summary_text = report.summary() if report_detail == "full" else None
     findings = extract_report_findings(report, default_name=spec.name)
     return ChecksAnalyzerResult(
         key=spec.key,
@@ -283,8 +321,7 @@ def _run_target_analyzer(
         analyzer_timings_ms[spec.key] = job.result.duration_ms
     if job.phase_timings_ms:
         analyzer_phase_timings_ms[spec.key] = job.phase_timings_ms
-    if job.result.summary is not None:
-        execution.emit_line(job.result.summary)
+    emit_analyzer_detail(job.result, execution.report_detail, execution.emit_line)
     return AnalyzerExecution(result=_located_result(job.result, source_index))
 
 
@@ -535,6 +572,7 @@ def execute_target(
         report_cache=report_cache,
         report_cache_key=execution.report_cache_key,
         specs={spec.key: spec for spec in execution.per_target_analyzers},
+        report_detail=execution.report_detail,
     )
     executions = _iter_analyzer_executions(
         run,
@@ -692,6 +730,7 @@ def _probe_target(
     project_cache_key_fn: Callable[[ConfigDict, str], str],
     source_index: FindingSourceIndex,
     build_module_tree: bool = False,
+    report_detail: ReportDetail = "full",
 ) -> ChecksTargetResult | None:
     """Build a target's result from proven-current reports, or ``None``.
 
@@ -743,9 +782,16 @@ def _probe_target(
                 report_cache.clear(stale_key)
             return None
         report = normalize_report_target_name(report, target_name)
-        summary_text = _summary_text(report)
-        if summary_text is None:
-            return None
+        if report_detail == "full":
+            summary_text = _summary_text(report)
+            if summary_text is None:
+                return None
+        else:
+            # The report is still the payload a consumer reads findings from;
+            # only its summary is skipped so a concise run does not build it.
+            if not isinstance(report, _SummaryReport) or not callable(report.summary):
+                return None
+            summary_text = None
         findings = locate_findings(extract_report_findings(report, default_name=target_name), source_index)
         duration_ms = round((perf_counter() - started_at) * 1000, 3)
         analyzer_timings_ms[spec.key] = duration_ms
@@ -824,6 +870,7 @@ def probe_cached_targets(
                 source_files=source_files,
             ),
             build_module_tree=execution.build_module_tree,
+            report_detail=execution.report_detail,
         )
         if result is None:
             continue
@@ -840,8 +887,7 @@ def _emit_cached_target(probe: CachedTargetProbe, execution: TargetExecution) ->
     execution.emit_line(f"\n=== Target: {result.target_name} ===")
     for analyzer in result.analyzers:
         execution.emit_line(f"\n=== {analyzer.name} ({analyzer.key}) ===")
-        if analyzer.summary:
-            execution.emit_line(analyzer.summary)
+        emit_analyzer_detail(analyzer, execution.report_detail, execution.emit_line)
     flush_stdout()
     return replace(result, load_duration_ms=probe.load_duration_ms)
 
