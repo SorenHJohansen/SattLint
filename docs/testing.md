@@ -9,16 +9,16 @@ captures the failure.
 Use the locked environment:
 
 ```bash
-uv run python -m pytest -q --tb=short
+uv run python -m pytest -q --tb=short -n auto --dist worksteal
 ```
 
 Or the active virtual environment:
 
 ```bash
-python -m pytest -q --tb=short
+python -m pytest -q --tb=short -n auto --dist worksteal
 ```
 
-Useful forms:
+Focused runs stay serial:
 
 ```bash
 # One module
@@ -34,13 +34,14 @@ python -m pytest -q -k "variable_usage"
 python -m pytest -q -m "not slow"
 ```
 
-The full suite is CPU-bound, so parallel workers cut the wall clock
-substantially. `worksteal` hands individual tests to idle workers and
-re-balances as they drain, which keeps every core busy even when one test
-module is large:
+The full suite is CPU-bound, so the primary commands above use parallel
+workers. `worksteal` hands individual tests to idle workers and re-balances as
+they drain, which keeps every core busy even when one test module is large.
+Focused runs stay serial so a failure is easy to read. Add `-n0` to a full-suite
+command to force serial execution when debugging a worker-sensitive failure:
 
 ```bash
-python -m pytest -q -n auto --dist worksteal
+python -m pytest -q --tb=short -n0
 ```
 
 Each worker runs its own fixtures, so tests from one module may land on
