@@ -462,7 +462,11 @@ def _ensure_input_limits_editor(self: _SettingsHost) -> None:
                 id=f"{_LIMIT_BUTTON_PREFIX}{spec.key}",
                 classes="raised-button setup-row-button",
             ),
-            _CompatStatic("", id=f"{_LIMIT_LABEL_PREFIX}{spec.key}", classes="setup-row-label"),
+            _CompatStatic(
+                _input_limit_label_text(self._cfg, spec),
+                id=f"{_LIMIT_LABEL_PREFIX}{spec.key}",
+                classes="setup-row-label",
+            ),
             classes="setup-row",
         )
         for spec in _INPUT_LIMIT_SPECS

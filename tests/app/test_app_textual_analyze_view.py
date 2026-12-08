@@ -11,7 +11,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from rich.segment import Segment
 from textual.containers import VerticalScroll
+from textual.css.query import NoMatches
+from textual.strip import Strip
 from textual.widgets import Button, SelectionList
 from textual.widgets.option_list import OptionDoesNotExist
 
@@ -35,6 +38,33 @@ __all__ = [
     "isolate_app_config_path",
     "isolate_textual_projects",
 ]
+
+
+def test_analyzer_selection_list_keeps_a_strip_too_short_for_a_toggle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    selection_list = app_textual_analyze_module._AnalyzerSelectionList(("Alpha", "alpha", False))
+    short = Strip([Segment("a"), Segment("b")], 2)
+    monkeypatch.setattr(SelectionList, "render_line", lambda _self, _y: short)
+
+    rendered = app_textual_analyze_module._AnalyzerSelectionList.render_line(selection_list, 0)
+
+    assert [segment.text for segment in rendered] == ["a", "b"]
+    assert rendered.cell_length == 2
+
+
+def test_analyzer_detail_ignores_a_missing_widget(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+
+    def _missing(*_args: object, **_kwargs: object) -> object:
+        raise NoMatches("missing widget")
+
+    monkeypatch.setattr(app_textual_analyze_module, "_query_required", _missing)
+
+    app_instance._refresh_analyzer_detail()
+    app_instance._show_analyzer_detail_placeholder()
+
+    assert app_instance._analyze_help_entry_id is None
 
 
 def test_textual_analyze_warns_when_no_targets_are_configured() -> None:

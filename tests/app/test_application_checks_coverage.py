@@ -26,7 +26,7 @@ from sattlint.application.checks_execution import (
     TargetRunOutcome,
     _TargetPresentation,
 )
-from sattlint.application.checks_results import ChecksAnalyzerResult, ChecksTargetResult
+from sattlint.application.checks_results import ChecksAnalyzerResult, ChecksTargetResult, ReportDetail
 from sattlint.application.findings import FindingSourceIndex, build_source_index
 from sattlint.application.project import LoadedProject
 from sattlint.cache import AnalysisReportCache
@@ -267,6 +267,7 @@ def _probe_target(
     *,
     payloads: Mapping[str, object],
     specs: list[SimpleNamespace] | None = None,
+    report_detail: ReportDetail = "full",
 ) -> ChecksTargetResult | None:
     return checks_execution._probe_target(
         _cfg(),
@@ -277,6 +278,7 @@ def _probe_target(
         report_cache_key=_cache_key,
         project_cache_key_fn=_project_key,
         source_index=_empty_source_index(),
+        report_detail=report_detail,
     )
 
 
@@ -298,6 +300,49 @@ def test_probe_target_declines_a_report_without_a_summary(monkeypatch: pytest.Mo
     report = SimpleNamespace(issues=[], hits=[])
 
     assert _probe_target(payloads={"project:variables": {"report": report}}) is None
+
+
+def test_probe_target_declines_a_concise_report_without_a_callable_summary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        checks_execution.project_loading_module,
+        "validate_target_inputs",
+        lambda *_args, **_kwargs: None,
+    )
+    report = SimpleNamespace(issues=[], hits=[], summary=5)
+
+    assert (
+        _probe_target(
+            payloads={"project:variables": {"report": report}},
+            report_detail="summary",
+        )
+        is None
+    )
+
+
+def test_probe_target_accepts_a_concise_report_with_a_callable_summary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        checks_execution.project_loading_module,
+        "validate_target_inputs",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        checks_execution.project_loading_module,
+        "target_is_library_by_name",
+        lambda *_args, **_kwargs: False,
+    )
+    report = SimpleNamespace(issues=[], hits=[], summary=lambda: "variables summary")
+
+    result = _probe_target(
+        payloads={"project:variables": {"report": report}},
+        report_detail="summary",
+    )
+
+    assert result is not None
+    assert result.analyzers[0].summary is None
 
 
 def test_probe_target_declines_when_library_classification_is_unknown(

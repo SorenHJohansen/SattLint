@@ -25,6 +25,7 @@ from sattlint.cli import startup as app_module
 from sattlint.cli.startup import analysis_handler_fns
 from sattlint.config.types import ConfigDict
 from sattlint.project.io import init_project
+from sattlint.ui import _app_textual_analyze as analyze_module
 from tests.helpers.app_textual_support import (
     isolate_app_config_path,
     isolate_textual_projects,
@@ -419,12 +420,80 @@ def test_structured_change_review_handler_is_preferred_over_the_string_wrapper()
     assert calls == ["structured"]
 
 
-def test_change_review_view_shows_last_outcome_and_survives_view_switches() -> None:
+def test_change_review_label_ignores_a_missing_widget(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app(cfg=_CHANGE_REVIEW_CFG, project=False)
+
+    def _missing(*_args: object, **_kwargs: object) -> object:
+        raise NoMatches("missing widget")
+
+    monkeypatch.setattr(analyze_module, "_query_required", _missing)
+
+    app_instance._refresh_change_review_label()
+
+
+def test_change_review_label_falls_back_when_an_artifact_path_cannot_resolve(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    output_dir = tmp_path / "reviews"
+    html_path = output_dir / "TargetA.html"
     outcome = ChangeReviewOutcome(
-        output_dir=Path("/home/user/reviews"),
+        output_dir=output_dir,
+        generated=(GeneratedChangeReview(target="TargetA", html_path=html_path),),
+        failures=(),
+    )
+    original_resolve = Path.resolve
+
+    def _resolve(self: Path, strict: bool = False) -> Path:
+        if self == html_path:
+            raise OSError("cannot resolve")
+        return original_resolve(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", _resolve)
+
+    async def _run() -> None:
+        app_instance = make_textual_app(cfg=_CHANGE_REVIEW_CFG, project=False)
+        app_instance._last_review_outcome = outcome
+
+        async with app_instance.run_test() as pilot:
+            await pilot.press("ctrl+5")
+            await pilot.pause()
+
+            label = str(app_instance.query_one("#output-last-review").renderable)
+            assert f"Last output folder: {output_dir}" in label
+            assert f"TargetA: {html_path}" in label
+
+    asyncio.run(_run())
+
+
+def test_structured_change_review_handler_can_return_a_plain_summary() -> None:
+    def fake_handler(_cfg: ConfigDict, _targets: list[str], *, output_dir: Path | None = None) -> object:
+        del output_dir
+        return "plain summary"
+
+    app_instance = make_textual_app(
+        cfg=_CHANGE_REVIEW_CFG,
+        project=False,
+        analysis_handlers={"run_change_review": fake_handler},
+    )
+    emitted: list[str] = []
+    app_instance._emit_output_from_thread = emitted.append
+    app_instance._call_on_ui = lambda _callback, *_args, **_kwargs: None
+
+    app_instance._execute_generate_change_review()
+
+    assert emitted[-1] == "plain summary"
+
+
+def test_change_review_view_shows_last_outcome_and_survives_view_switches(tmp_path: Path) -> None:
+    output_dir = tmp_path / "reviews"
+    target_a = output_dir / "TargetA.html"
+    target_b = output_dir / "TargetB.html"
+    outcome = ChangeReviewOutcome(
+        output_dir=output_dir,
         generated=(
-            GeneratedChangeReview(target="TargetA", html_path=Path("/home/user/reviews/TargetA.html")),
-            GeneratedChangeReview(target="TargetB", html_path=Path("/home/user/reviews/TargetB.html")),
+            GeneratedChangeReview(target="TargetA", html_path=target_a),
+            GeneratedChangeReview(target="TargetB", html_path=target_b),
         ),
         failures=(),
     )
@@ -442,28 +511,30 @@ def test_change_review_view_shows_last_outcome_and_survives_view_switches() -> N
             app_instance._apply_change_review_outcome(outcome)
             await pilot.pause()
             label = str(app_instance.query_one("#output-last-review").renderable)
-            assert "Last output folder: /home/user/reviews" in label
-            assert "TargetA: /home/user/reviews/TargetA.html" in label
-            assert "TargetB: /home/user/reviews/TargetB.html" in label
+            assert f"Last output folder: {output_dir}" in label
+            assert f"TargetA: {target_a.resolve()}" in label
+            assert f"TargetB: {target_b.resolve()}" in label
 
             await pilot.press("ctrl+1")
             await pilot.pause()
             await pilot.press("ctrl+5")
             await pilot.pause()
             label = str(app_instance.query_one("#output-last-review").renderable)
-            assert "Last output folder: /home/user/reviews" in label
+            assert f"Last output folder: {output_dir}" in label
 
     asyncio.run(_run())
 
 
-def test_change_review_view_shows_partial_and_total_failures() -> None:
+def test_change_review_view_shows_partial_and_total_failures(tmp_path: Path) -> None:
+    output_dir = tmp_path / "reviews"
+    good_html = output_dir / "Good.html"
     partial = ChangeReviewOutcome(
-        output_dir=Path("/home/user/reviews"),
-        generated=(GeneratedChangeReview(target="Good", html_path=Path("/home/user/reviews/Good.html")),),
+        output_dir=output_dir,
+        generated=(GeneratedChangeReview(target="Good", html_path=good_html),),
         failures=(ChangeReviewFailure(target="Bad", message="target is stale"),),
     )
     total = ChangeReviewOutcome(
-        output_dir=Path("/home/user/reviews"),
+        output_dir=output_dir,
         generated=(),
         failures=(ChangeReviewFailure(target="Bad", message="target is stale"),),
     )
@@ -479,8 +550,8 @@ def test_change_review_view_shows_partial_and_total_failures() -> None:
             app_instance._apply_change_review_outcome(partial)
             await pilot.pause()
             label = str(app_instance.query_one("#output-last-review").renderable)
-            assert "Last output folder: /home/user/reviews" in label
-            assert "Good: /home/user/reviews/Good.html" in label
+            assert f"Last output folder: {output_dir}" in label
+            assert f"Good: {good_html.resolve()}" in label
             assert "Bad: target is stale" in label
             assert app_instance._status_message_level == "warning"
 

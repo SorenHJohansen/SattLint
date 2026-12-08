@@ -719,6 +719,7 @@ def test_textual_setup_number_prompt_opens_a_popup_over_the_view() -> None:
 
             app_instance.query_one("#setup-edit-limit-source_byte_limit").press()
             await pilot.pause()
+            await pilot.pause()
 
             assert isinstance(app_instance.screen, app_textual_widgets_module._NumberPromptScreen)
             assert app_instance._interaction_pane is None

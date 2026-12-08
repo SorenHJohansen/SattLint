@@ -1542,7 +1542,7 @@
   "tests/analyzers/variables/test_variables_picture_display_support_coverage.py": {
     "any": 0,
     "cast": 0,
-    "object": 24,
+    "object": 27,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1639,22 +1639,22 @@
   },
   "tests/app/test_app_textual_actions.py": {
     "any": 0,
-    "cast": 3,
-    "object": 87,
+    "cast": 5,
+    "object": 95,
     "pyright": 1,
     "type_ignore": 4
   },
   "tests/app/test_app_textual_analyze_run.py": {
     "any": 0,
     "cast": 0,
-    "object": 33,
+    "object": 35,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_app_textual_analyze_view.py": {
     "any": 1,
     "cast": 0,
-    "object": 4,
+    "object": 7,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1668,7 +1668,7 @@
   "tests/app/test_app_textual_change_review.py": {
     "any": 0,
     "cast": 1,
-    "object": 19,
+    "object": 23,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1766,7 +1766,7 @@
   "tests/app/test_app_textual_widgets.py": {
     "any": 0,
     "cast": 10,
-    "object": 47,
+    "object": 49,
     "pyright": 1,
     "type_ignore": 3
   },
@@ -2424,7 +2424,7 @@
   "tests/runs/test_run_store.py": {
     "any": 0,
     "cast": 0,
-    "object": 11,
+    "object": 13,
     "pyright": 1,
     "type_ignore": 0
   },

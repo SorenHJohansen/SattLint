@@ -519,6 +519,24 @@ def test_textual_execute_analyzers_forwards_cancellation(monkeypatch: pytest.Mon
     assert finished == []
 
 
+def test_textual_execute_analyzers_requests_the_concise_run_log(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    received: list[str] = []
+
+    def _handler(_cfg: object, _keys: object, *, report_detail: str = "") -> SimpleNamespace:
+        received.append(report_detail)
+        return SimpleNamespace(failures=(), analyzer_failures=(), cancelled=True, run_id=None)
+
+    app_instance = make_textual_app(analysis_handlers={"run_checks_result": _handler})
+    monkeypatch.setattr(app_instance, "_emit_output_from_thread", lambda _text: None)
+    monkeypatch.setattr(app_instance, "_call_on_ui", lambda _callback, *_args, **_kwargs: None)
+
+    app_instance._execute_analyzers(("alpha-analyzer",))
+
+    assert received == ["summary"]
+
+
 def test_textual_execute_analyzers_streams_runner_output(monkeypatch: pytest.MonkeyPatch) -> None:
     streamed: list[str] = []
 
@@ -932,5 +950,11 @@ def test_persist_analyzer_selection_skips_a_missing_project_and_a_migration() ->
 
     assert app_instance._dirty is True
     assert "Migrate" in app_instance._status_message
-    assert app_instance._status_message_level == "warning"
     assert load_project(app_instance._project.path).data["analyzers"] == []
+
+    app_instance._migration_required = False
+    object.__setattr__(app_instance, "_project", SimpleNamespace(data=None))
+    app_instance._persist_analyzer_selection()
+
+    assert app_instance._dirty is True
+    assert app_instance._status_message_level == "warning"

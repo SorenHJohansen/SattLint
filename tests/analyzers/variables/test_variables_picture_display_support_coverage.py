@@ -326,6 +326,40 @@ def test_seed_picture_display_context_returns_none_for_an_unknown_typedef_child(
     assert picture_module.seed_picture_display_context(analyzer, ["BasePicture", "TypeDef:Column", "Missing"]) is None
 
 
+def test_seed_picture_display_context_returns_none_when_a_typedef_child_cannot_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    panel = _single_module("Panel")
+    moduletype = _moduletype("Column", submodules=[panel], origin_file=None, origin_lib=None)
+    analyzer = VariablesAnalyzer(_base_picture("BasePicture", moduletype_defs=[moduletype]))
+
+    def _reject(*_args: object, **_kwargs: object) -> object:
+        raise ValueError("no context")
+
+    monkeypatch.setattr(picture_module, "_build_child_picture_display_context", _reject)
+
+    assert picture_module.seed_picture_display_context(analyzer, ["BasePicture", "TypeDef:Column", "Panel"]) is None
+
+
+def test_seed_picture_display_context_returns_none_when_a_cached_instance_cannot_resolve() -> None:
+    instance = _instance("Inst", "MissingType")
+    moduletype = _moduletype("Column", submodules=[instance], origin_file=None, origin_lib=None)
+    analyzer = VariablesAnalyzer(_base_picture("BasePicture", moduletype_defs=[moduletype]))
+    root_path = ("BasePicture", "TypeDef:Column")
+    root_context = picture_module.build_typedef_root_context(analyzer, moduletype, list(root_path))
+    cached_context = analyzer.repath_context(
+        root_context,
+        module_path=[*root_path, "Inst"],
+        display_module_path=["BasePicture<BP>", "TypeDef:Column<TD>", "Inst<MT:MissingType>"],
+    )
+    analyzer._contexts_by_module_path[(*root_path, "Inst")] = cached_context
+
+    assert (
+        picture_module.seed_picture_display_context(analyzer, ["BasePicture", "TypeDef:Column", "Inst", "Nested"])
+        is None
+    )
+
+
 def test_runtime_picture_display_context_rejects_empty_and_foreign_paths() -> None:
     analyzer = VariablesAnalyzer(_base_picture("Root"))
 
