@@ -16,7 +16,7 @@ import pytest
 from textual.app import App, ComposeResult
 from textual.css.query import NoMatches, WrongType
 from textual.screen import Screen
-from textual.widgets import Input
+from textual.widgets import Button, Input
 from textual.widgets._directory_tree import DirEntry as _DirEntry
 
 from sattlint import ui as app_textual
@@ -106,6 +106,39 @@ def test_textual_ast_refresh_modal_keeps_a_large_failure_report_on_screen() -> N
             release_refresh.set()
 
     asyncio.run(_run())
+
+
+def test_confirm_screen_without_a_note_answers_no() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app(project=False)
+        answers: list[object] = []
+
+        async with app_instance.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            app_instance.push_screen(
+                app_textual_widgets_module._ConfirmScreenImpl(title="Delete run", message="Remove it?"),
+                answers.append,
+            )
+            await pilot.pause()
+
+            assert not list(app_instance.screen.query("#confirm-note"))
+
+            await pilot.click("#confirm-no")
+            await pilot.pause()
+
+        assert answers == [False]
+
+    asyncio.run(_run())
+
+
+def test_confirm_screen_ignores_an_unrelated_button(monkeypatch: pytest.MonkeyPatch) -> None:
+    modal = app_textual_widgets_module._ConfirmScreenImpl(title="Delete run", message="Remove it?")
+    dismissed: list[object] = []
+    monkeypatch.setattr(modal, "dismiss", dismissed.append)
+
+    modal.on_button_pressed(Button.Pressed(Button("Other", id="confirm-other")))
+
+    assert dismissed == []
 
 
 def test_textual_ast_refresh_modal_ignores_a_result_after_close(monkeypatch: pytest.MonkeyPatch) -> None:

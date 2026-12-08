@@ -185,6 +185,17 @@ def test_session_output_log_ignores_empty_text() -> None:
     assert log.text == "first line"
 
 
+def test_session_output_log_guards_an_unmounted_text_widget() -> None:
+    log = shared._SessionOutputLog(id="session-log")
+
+    assert log.selected_text == ""
+    log._append_renderable(object())
+    assert log._content.plain == ""
+    log._flush()
+    log._follow = False
+    log._scroll_to_end_if_following()
+
+
 def test_setup_preview_ignores_missing_and_non_directory_roots(tmp_path: Path) -> None:
     library = tmp_path / "library"
     library.mkdir()

@@ -96,6 +96,7 @@ def test_textual_settings_prompt_buttons_open_dialog_and_apply_values() -> None:
         async def _edit(button_id: str, input_value: str, section: str, subkey: str, expected: object) -> None:
             app_instance.query_one(f"#{button_id}").press()
             await pilot.pause()
+            await pilot.pause()
             assert app_instance._active_request is not None
             assert type(app_instance.screen).__name__ == "_NumberPromptScreenImpl"
             app_instance.screen.query_one("#number-prompt-input").value = input_value

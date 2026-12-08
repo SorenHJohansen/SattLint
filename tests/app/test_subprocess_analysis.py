@@ -521,6 +521,30 @@ def test_analyze_command_keeps_the_project_directory_off_sys_path(tmp_path: Path
     assert command[command.index("--run-id-file") + 1] == str(run_id_path)
 
 
+def test_analyze_command_omits_the_run_id_file_without_a_path(tmp_path: Path) -> None:
+    command = subprocess_analysis_module._analyze_command(
+        project_path=tmp_path / "project.slproj",
+        output_path=tmp_path / "run.ndjson",
+        selected_keys=[],
+        run_id_path=None,
+    )
+
+    assert "--run-id-file" not in command
+    assert "--analyzer" not in command
+
+
+def test_read_run_id_file_handles_a_missing_path_and_unreadable_file(tmp_path: Path) -> None:
+    assert subprocess_analysis_module._read_run_id_file(None) is None
+    assert subprocess_analysis_module._read_run_id_file(tmp_path / "missing.id") is None
+
+    path = tmp_path / "run.id"
+    path.write_text("  run-from-file  ", encoding="utf-8")
+    assert subprocess_analysis_module._read_run_id_file(path) == "run-from-file"
+
+    path.write_text("   ", encoding="utf-8")
+    assert subprocess_analysis_module._read_run_id_file(path) is None
+
+
 def test_subprocess_reads_the_run_id_file_without_an_ndjson_dump(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

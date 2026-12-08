@@ -1305,6 +1305,75 @@ def test_textual_ast_refresh_failure_reports_issues_without_output(
     assert len(refreshed) == 1
 
 
+def test_textual_ast_refresh_failure_writes_the_child_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    written: list[str] = []
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "call_after_refresh", lambda _callback: None)
+
+    result = app_textual_widgets_module._AstRefreshModalResult(ok=False, output="cache line\n")
+
+    app_instance._finish_project_ast_refresh(result)
+
+    assert written == [
+        "cache line",
+        "AST cache refresh reported issues. You can continue; the cache will rebuild on demand.",
+    ]
+
+
+def test_render_status_message_ignores_an_unmounted_or_incomplete_shell() -> None:
+    app_instance = make_textual_app()
+    app_instance._render_status_message()
+
+    def _missing(*_args: object, **_kwargs: object) -> object:
+        raise NoMatches("missing widget")
+
+    host = cast(
+        "app_textual_actions_module._ActionsHost",
+        SimpleNamespace(
+            children=(object(),),
+            _status_message_level="info",
+            query_one=_missing,
+        ),
+    )
+
+    app_textual_actions_module._render_status_message(host)
+
+
+def test_numeric_prompt_cancel_resolves_the_default_value() -> None:
+    request = app_textual_shared_module.InteractionRequest(kind="prompt", numeric=True, default="32")
+    pushed: list[Callable[[object], None]] = []
+    resolved: list[tuple[object, object]] = []
+
+    def _push_screen(_screen: object, callback: Callable[[object], None]) -> None:
+        pushed.append(callback)
+
+    host = cast(
+        "app_textual_actions_module._ActionsHost",
+        SimpleNamespace(
+            focused=None,
+            _active_request=None,
+            _active_request_callback=None,
+            _interaction_pane=None,
+            _interaction_previous_focus=None,
+            _refresh_shell_state=lambda: None,
+            push_screen=_push_screen,
+            _resolve_request=lambda pending, result: resolved.append((pending, result)),
+        ),
+    )
+
+    app_textual_actions_module._present_number_request(host, request, None)
+    pushed[0](None)
+
+    assert request.cancelled is True
+    assert resolved == [(request, "32")]
+
+
 # ---------------------------------------------------------------------------
 # Project picker and configuration deletion
 # ---------------------------------------------------------------------------
@@ -1744,6 +1813,25 @@ def test_textual_persist_project_reports_invalid_string_capacities(
     assert app_instance._persist_project() is False
     assert len(reports) == 1
     assert reports[0][0] == "Failed to save configuration"
+
+
+def test_textual_persist_project_keeps_routine_saves_quiet(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    reports: list[tuple[str, str]] = []
+    monkeypatch.setattr(app_instance, "_report_error", lambda title, message: reports.append((title, message)))
+
+    app_instance._migration_required = True
+    assert app_instance._persist_project(report_errors=False) is False
+
+    app_instance._migration_required = False
+    capacities = standard_string_capacities_dict()
+    capacities["string"] = 0
+    app_instance._cfg["string_capacities"] = capacities
+    assert app_instance._persist_project(report_errors=False) is False
+
+    assert reports == []
 
 
 # ---------------------------------------------------------------------------

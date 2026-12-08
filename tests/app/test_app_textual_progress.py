@@ -187,6 +187,33 @@ def test_status_bar_renders_the_live_analysis_phase() -> None:
     asyncio.run(_run())
 
 
+def test_progress_loading_event_without_a_start_skips_the_start_message() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+        written: list[str] = []
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            app_instance._busy = True
+            app_instance._write_output = written.append
+            app_instance._reset_analysis_progress()
+
+            app_instance._apply_analysis_progress(
+                AnalysisProgressEvent(
+                    phase=ProgressPhase.LOADING,
+                    target_total=1,
+                    target_index=1,
+                    target_name="TargetA",
+                )
+            )
+            await pilot.pause()
+
+            assert written == []
+            assert app_instance._analysis_progress is not None
+
+    asyncio.run(_run())
+
+
 def test_status_bar_shows_a_plain_job_label_outside_analysis() -> None:
     async def _run() -> None:
         app_instance = make_textual_app()

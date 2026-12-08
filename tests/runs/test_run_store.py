@@ -2,6 +2,7 @@
 """Focused tests for run-history persistence."""
 
 import json
+import os
 import subprocess
 import sys
 from dataclasses import replace
@@ -1233,6 +1234,36 @@ def test_list_runs_project_scope_parses_only_sidecarless_records(
 
     assert [summary.run_id for summary in summaries] == [legacy_a_id, saved_a.run_id]
     assert sorted(parsed) == [legacy_a_id, legacy_b_id]
+
+
+def test_scan_runs_project_scope_filters_unreadable_records_by_path(
+    tmp_path: Path,
+) -> None:
+    other = tmp_path / "20260102T000000000000Z-b1.json"
+    other.write_text(json.dumps({"schema_version": 9999, "project_path": "/work/b.slproj"}), encoding="utf-8")
+    unattributed = tmp_path / "20260101T000000000000Z-a1.json"
+    unattributed.write_text(json.dumps({"schema_version": 9999}), encoding="utf-8")
+
+    scan = scan_runs(runs_dir=tmp_path, project_path="/work/a.slproj")
+
+    assert scan.summaries == ()
+    assert [skipped.run_id for skipped in scan.skipped] == ["20260101T000000000000Z-a1"]
+
+
+def test_project_path_key_ignores_blank_and_unresolvable_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert runs_io._project_path_key("   ") == ""
+
+    raw = Path("/work/Demo.slproj")
+    expected = os.path.normcase(str(raw))
+
+    def _unresolvable(self: Path, *_args: object, **_kwargs: object) -> Path:
+        raise OSError("cannot resolve")
+
+    monkeypatch.setattr(Path, "resolve", _unresolvable)
+
+    assert runs_io._project_path_key(str(raw)) == expected
 
 
 def test_run_history_policy_reads_the_merged_config() -> None:

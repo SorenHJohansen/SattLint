@@ -917,6 +917,42 @@ def test_deleting_a_middle_run_highlights_the_next_run(
     asyncio.run(_run())
 
 
+def test_deleting_a_run_reports_when_the_next_record_cannot_be_loaded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_path = Path("/p/a.slproj")
+    first = _project_record("delete-fail-1", str(project_path), finished_at="2026-09-06T10:05:00Z")
+    second = _project_record("delete-fail-2", str(project_path), finished_at="2026-09-06T11:05:00Z")
+    summaries = (RunSummary.from_record(first), RunSummary.from_record(second))
+    errors: list[tuple[str, str]] = []
+
+    async def _run() -> None:
+        app_instance = make_textual_app(cfg={"analyzed_programs_and_libraries": ["Root"]})
+        app_instance._project_path = project_path
+        monkeypatch.setattr(results_module, "list_runs", lambda **_kwargs: summaries)
+        monkeypatch.setattr(results_module, "load_run", lambda _run_id: None)
+
+        async with app_instance.run_test(size=MINIMUM_TERMINAL_SIZE) as pilot:
+            await pilot.pause()
+
+            app_instance._results_run_summaries = list(summaries)
+            app_instance._selected_run_record = first
+            monkeypatch.setattr(
+                app_instance,
+                "_report_error",
+                lambda title, message: errors.append((title, message)),
+            )
+
+            results_module._apply_deleted_run(_results_host(app_instance), first.run_id)
+            await pilot.pause()
+
+            assert app_instance._selected_run_record is None
+            assert errors
+            assert set(errors) == {("Could not load run", "That run could not be loaded.")}
+
+    asyncio.run(_run())
+
+
 def test_deleting_the_open_project_replaces_results_empty_states(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1017,7 +1053,7 @@ def test_results_run_summaries_match_a_case_variant_on_a_case_insensitive_platfo
     summaries = [
         SimpleNamespace(run_id="different-case", project_path="C:/Work/A.SLPROJ", project_tag="RootProgram"),
     ]
-    monkeypatch.setattr(results_module, "list_runs", lambda: list(summaries))
+    monkeypatch.setattr(results_module, "list_runs", lambda **_kwargs: list(summaries))
     app_instance = SimpleNamespace(
         _cfg={"analyzed_programs_and_libraries": ["RootProgram"]},
         _project_path=Path(r"C:\work\a.slproj"),
