@@ -1,4 +1,4 @@
-# pyright: reportPrivateUsage=false
+# pyright: reportPrivateUsage=false, reportUnknownLambdaType=false
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -424,3 +424,91 @@ def test_alias_back_propagation_reaches_the_root_whatever_the_link_order() -> No
     assert usage_by_id[id(root)].read is True
     assert usage_by_id[id(root)].field_reads == {"Value": [["Root", "LeafModule"]]}
     assert usage_by_id[id(middle)].field_reads == {"Value": [["Root", "LeafModule"]]}
+
+
+def _resolution_context(resolved: Variable | None) -> Any:
+    def _resolve(_name: str) -> tuple[Variable | None, str, list[str], list[str]]:
+        return (resolved, "", [], [])
+
+    return SimpleNamespace(resolve_variable=_resolve)
+
+
+def test_output_bindings_cover_status_unresolved_and_ignorable_paths() -> None:
+    status = Variable(name="Status", datatype=ScalarDatatype.INTEGER)
+    helper = _ns(status_channel_variable_ids=set(), ignorable_output_variable_ids=set())
+
+    variables_output_bindings_impl._record_status_bindings(
+        helper,
+        "CopyVariable",
+        [VarRef("Source"), VarRef("Destination"), VarRef("Status")],
+        _resolution_context(status),
+    )
+    assert helper.status_channel_variable_ids == {id(status)}
+
+    variables_output_bindings_impl._record_status_bindings(
+        helper,
+        "CopyVariable",
+        [VarRef("Source"), VarRef("Destination"), VarRef("Missing")],
+        _resolution_context(None),
+    )
+    assert helper.status_channel_variable_ids == {id(status)}
+
+    variables_output_bindings_impl._bind_ignorable_output(
+        helper,
+        "Missing",
+        context=_resolution_context(None),
+    )
+    assert helper.ignorable_output_variable_ids == set()
+
+    variables_output_bindings_impl._bind_ignorable_output(
+        helper,
+        "Status",
+        context=_resolution_context(status),
+    )
+    assert helper.ignorable_output_variable_ids == {id(status)}
+    assert variables_output_bindings_impl._has_status_channel_binding(helper, status) is True
+
+
+def test_status_bindings_propagate_through_alias_links() -> None:
+    source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
+    target = Variable(name="Target", datatype=ScalarDatatype.INTEGER)
+    unrelated = Variable(name="Unrelated", datatype=ScalarDatatype.INTEGER)
+    helper = _ns(
+        alias_links=[(source, target, ""), (unrelated, target, "")],
+        status_channel_variable_ids={id(target)},
+    )
+
+    variables_output_bindings_impl._propagate_status_bindings(helper)
+
+    assert helper.status_channel_variable_ids == {id(target), id(source), id(unrelated)}
+
+
+def test_ignorable_output_bindings_cover_short_and_non_variable_arguments() -> None:
+    bound: list[str] = []
+
+    def _bind(full_ref: str, *, context: object) -> None:
+        bound.append(full_ref)
+
+    helper = _ns(bind_ignorable_output=_bind)
+    context = _resolution_context(None)
+
+    variables_output_bindings_impl._record_ignorable_output_bindings(
+        helper,
+        "SearchRecComponent",
+        [],
+        context,
+    )
+    variables_output_bindings_impl._record_ignorable_output_bindings(
+        helper,
+        "SearchRecComponent",
+        [object()] * 7,
+        context,
+    )
+    variables_output_bindings_impl._record_ignorable_output_bindings(
+        helper,
+        "SearchRecComponent",
+        [object()] * 5 + [VarRef("FoundRec")],
+        context,
+    )
+
+    assert bound == ["FoundRec"]

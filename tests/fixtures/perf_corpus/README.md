@@ -27,12 +27,12 @@ About 231 KB of source across 9078 lines. Every consuming unit has a sidecar
 next to it that lists the units it instantiates, so the dependency graph is
 explicit and removing a sidecar breaks the load.
 
-The latching units pin the shapes that exposed unbounded boolean path growth:
-`SequentialLatch` has 65 sequential IF/ELSE statements, `SequenceLatch` has SFC
-alternatives and parallel branches around a branch-heavy step, and
-`RecordLatch` writes boolean record fields through branches. All three keep a
-real latch after the frontier cap. `tests/analyzers/state_integrity/test_reset_contamination_fixture.py`
-loads them directly and asserts that the latch survives.
+The branch-heavy units pin shapes that once exposed unbounded boolean path
+growth: `SequentialLatch` has 65 sequential IF/ELSE statements, `SequenceLatch`
+has SFC alternatives and parallel branches around a branch-heavy step, and
+`RecordLatch` writes boolean record fields through branches. They remain in the
+performance corpus because they exercise the reset-path frontier, even though
+the latch finding rule was retired.
 
 The project file enables the same analyzer set the benchmark harness uses, so a
 run covers parsing, project loading, semantic indexing, and the analyzer
@@ -41,7 +41,7 @@ and each analyzer's share of analyzer time. Names are generic and the content is
 synthetic; no production or third-party source is included.
 
 `library_targets.slproj` is a second project on the same tree. It configures
-only the three latching library units, so a run measures a library target
+only the three branch-heavy library units, so a run measures a library target
 without the programs. The benchmark runs it cold and warm and gates each run at
 256 MB peak RSS and 30 seconds, because a library target can carry a much larger
 branch frontier than a program and its complete cost was previously unmeasured.

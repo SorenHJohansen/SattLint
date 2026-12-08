@@ -175,7 +175,7 @@ The harness also analyzes the committed branch-heavy fixture at
   `bench/analyzer_budget.json`, with `--analyzer-tolerance` (1.5 by default).
 
 The fixture contains sequential branch, SFC, and record-field latch units, so a
-path-frontier regression that once grew to gigabytes fails the RSS or wall-time
+branch-frontier regression that once grew to gigabytes fails the RSS or wall-time
 ceiling. The share gate catches one analyzer that becomes slow while the rest
 stay flat, because a single doubling roughly doubles that analyzer's share.
 Peak RSS is sampled from `/proc/<pid>/status` `VmHWM`; on a platform without it

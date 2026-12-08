@@ -1,3 +1,7 @@
+# pyright: reportPrivateUsage=false, reportUnknownLambdaType=false
+from types import SimpleNamespace
+from typing import Any
+
 from sattline_parser.models.ast_model import (
     BasePicture,
     Equation,
@@ -15,6 +19,7 @@ from sattlint.analyzers.variables import (
     IssueKind,
     VariablesAnalyzer,
 )
+from sattlint.analyzers.variables import _variable_issue_collection as issue_collection_module
 from sattlint.reporting.variables_report import (
     ALL_VARIABLE_ANALYSIS_KINDS,
     GlobalScopeMinimizationIssue,
@@ -29,6 +34,8 @@ from sattlint.reporting.variables_report import (
     VariablesReport,
     WriteWithoutEffectIssue,
 )
+from sattlint.resolution import AccessEvent, AccessKind
+from sattlint.resolution.paths import CanonicalPath
 from sattlint.types import VariableId
 from tests.helpers.variable_test_support import (
     hdr as _hdr,
@@ -581,6 +588,53 @@ def test_high_fan_in_out_reports_a_moduletype_local_in_a_library_target():
         issue for issue in analyzer.issues if issue.kind is IssueKind.HIGH_FAN_IN_OUT and issue.variable is shared
     ]
     assert len(issues) == 1
-    assert "Dv" in (issues[0].role or "")
+    assert "Dv" in str(issues[0])
     assert "high fan-in with 3 readers" in (issues[0].role or "")
     assert issues[0].module_path == ["Root", "Lager"]
+
+
+def test_fan_in_out_labels_cap_long_reader_lists() -> None:
+    summary = issue_collection_module._RootVariableAccessSummary()
+    modules = {(f"Reader{index}",) for index in range(9)}
+    summary.display_paths = {module: module for module in modules}
+
+    labels = issue_collection_module._fan_in_out_labels(summary, modules)
+
+    assert labels.endswith("and 1 more")
+
+
+def test_moduletype_fan_in_out_reports_the_instance_with_the_accesses() -> None:
+    dv = Variable(name="Dv", datatype=ScalarDatatype.INTEGER)
+    typedef = ModuleTypeDef(
+        name="Lager",
+        moduleparameters=[],
+        localvariables=[dv],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+    )
+    event = AccessEvent(
+        kind=AccessKind.READ,
+        canonical_path=CanonicalPath(("Root", "B", "C", "Dv", "Field")),
+        use_module_path=("Root", "B", "C", "Reader"),
+        use_display_path=("Root", "B", "C", "Reader"),
+        syntactic_ref="Dv.Field",
+    )
+    helper: Any = SimpleNamespace(
+        bp=SimpleNamespace(
+            header=_hdr("Root"),
+            moduletype_defs=[typedef],
+            localvariables=[],
+        ),
+        contexts_by_module_path={
+            ("Root", "A"): SimpleNamespace(env={"dv": dv}),
+            ("Root", "B", "C"): SimpleNamespace(env={"dv": dv}),
+        },
+        access_graph=SimpleNamespace(by_path_key={("ROOT", "B", "C", "DV", "FIELD"): [event]}),
+        _is_from_root_origin=lambda *_args, **_kwargs: True,
+    )
+
+    summaries = issue_collection_module._build_moduletype_variable_access_summaries(helper)
+
+    assert len(summaries) == 1
+    assert summaries[0][0] == ("Root", "B", "C")

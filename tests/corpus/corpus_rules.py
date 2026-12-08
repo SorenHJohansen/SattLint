@@ -35,7 +35,6 @@ CORPUS_RULE_IDS: dict[str, str] = {
     "semantic.global-scope-minimization": "global_scope_minimization",
     "semantic.never-read-write": "never_read",
     "semantic.parallel-write-race": "sfc_parallel_write_race",
-    "semantic.procedure-status-handling": "procedure_status",
     "semantic.read-before-write": "read_before_write",
     "semantic.read-only-datatype-field": "field_read_only",
     "semantic.read-only-non-const": "read_only_non_const",

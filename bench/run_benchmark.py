@@ -18,9 +18,9 @@ A separate fixture check analyzes the committed branch-heavy performance corpus
 and gates three things: peak RSS against ``--max-rss-mb`` (512 MB by default),
 wall time against ``--max-fixture-seconds`` (60 seconds by default), and each
 analyzer's share of total analyzer time against the checked-in
-``bench/analyzer_budget.json``. The fixture reproduces the path frontier that
-once grew into gigabytes, and the share gate catches one analyzer that becomes
-slow while the rest stay flat.
+``bench/analyzer_budget.json``. The fixture exercises the reset-path frontier,
+and the share gate catches one analyzer that becomes slow while the rest stay
+flat.
 
 A second fixture check analyzes the committed library-only project, cold and
 warm, and gates peak RSS and wall time for each run against
@@ -524,6 +524,7 @@ def _assert_correct(document: Mapping[str, object], generated: GeneratedProject)
     observed_findings = _int_field(summary, "findings", "summary")
     never_read = _int_field(by_kind, "never_read", "summary.by_kind")
     unused_type = _int_field(by_kind, "module.unused_type", "summary.by_kind")
+    write_without_effect = _int_field(by_kind, "write_without_effect", "summary.by_kind")
 
     if len(targets) != generated.expected_targets or observed_targets != generated.expected_targets:
         raise BenchmarkError(
@@ -534,14 +535,19 @@ def _assert_correct(document: Mapping[str, object], generated: GeneratedProject)
         observed_findings != generated.expected_findings
         or never_read != generated.expected_targets
         or unused_type != generated.expected_targets
+        or write_without_effect != generated.expected_targets
     ):
         raise BenchmarkError(
             f"expected {generated.expected_findings} findings "
-            f"({generated.expected_targets} never-read, {generated.expected_targets} unused-type), "
-            f"got {observed_findings} total, {never_read} never-read, {unused_type} unused-type"
+            f"({generated.expected_targets} never-read, {generated.expected_targets} unused-type, "
+            f"{generated.expected_targets} write-without-effect), "
+            f"got {observed_findings} total, {never_read} never-read, "
+            f"{unused_type} unused-type, {write_without_effect} write-without-effect"
         )
-    if set(by_kind) != {"never_read", "module.unused_type"}:
-        raise BenchmarkError(f"expected only never-read and unused-type findings, got {sorted(by_kind)}")
+    if set(by_kind) != {"never_read", "module.unused_type", "write_without_effect"}:
+        raise BenchmarkError(
+            f"expected only never-read, unused-type, and write-without-effect findings, got {sorted(by_kind)}"
+        )
     failures = document.get("failures")
     if isinstance(failures, list) and cast(list[object], failures):
         raise BenchmarkError(f"analysis reported {len(cast(list[object], failures))} target failures")
@@ -938,7 +944,7 @@ def _run_library_fixture_check(
 
 #: Appended to one unit's body for the edit scenario. It reads and writes the
 #: variable the generated body already uses and has no literal, so the unit
-#: keeps its two findings and the correctness assertion stays valid.
+#: keeps its three findings and the correctness assertion stays valid.
 EDIT_STATEMENT = "      Acc = Acc + Acc;"
 
 

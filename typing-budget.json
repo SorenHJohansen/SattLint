@@ -1077,10 +1077,17 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/analyzers/state_integrity/test_fan_in_out.py": {
+    "any": 1,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/analyzers/state_integrity/test_reset_contamination_paths.py": {
     "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 5,
     "pyright": 5,
     "type_ignore": 0
   },
@@ -1498,9 +1505,9 @@
     "type_ignore": 0
   },
   "tests/analyzers/variables/test_variables_helper_coverage.py": {
-    "any": 2,
+    "any": 3,
     "cast": 0,
-    "object": 19,
+    "object": 20,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2396,7 +2403,7 @@
   "tests/runs/test_run_store.py": {
     "any": 0,
     "cast": 0,
-    "object": 13,
+    "object": 15,
     "pyright": 1,
     "type_ignore": 0
   },

@@ -161,11 +161,10 @@ def _build_moduletype_variable_access_summaries(
     """Fan-in/out summaries for root-owned module-type local variables.
 
     A library's largest shared state usually lives in a module type, not in the
-    base picture. Each declaration contributes one summary, counted across the
-    modules inside every instantiation of that type. Accesses made while the
-    type body is analyzed under its ``TypeDef:`` path and accesses made through
-    a concrete instance are merged, so the same declaration is not reported
-    twice.
+    base picture. Each concrete instantiation contributes its own summary, so a
+    finding is reported at an instance that actually contains the accesses.
+    Accesses made while the type body is analyzed under its ``TypeDef:`` path
+    are shared by every instantiation and are counted for each of them.
     """
     moduletype_locals: dict[int, Variable] = {}
     for moduletype in self.bp.moduletype_defs or []:
@@ -180,7 +179,10 @@ def _build_moduletype_variable_access_summaries(
         return []
 
     locals_by_context: dict[tuple[str, ...], dict[str, Variable]] = {}
-    display_candidates: dict[int, tuple[tuple[int, int], tuple[str, ...]]] = {}
+    display_by_context: dict[tuple[str, ...], tuple[str, ...]] = {}
+    typedef_body_contexts: set[tuple[str, ...]] = set()
+    concrete_contexts_by_variable: dict[int, list[tuple[str, ...]]] = {}
+    typedef_contexts_by_variable: dict[int, list[tuple[str, ...]]] = {}
     for module_path, context in self.contexts_by_module_path.items():
         context_key = tuple(identifier_key(str(segment)) for segment in module_path)
         local_names: dict[str, Variable] = {}
@@ -189,20 +191,25 @@ def _build_moduletype_variable_access_summaries(
                 local_names[identifier_key(str(variable.name))] = variable
         if not local_names:
             continue
-        locals_by_context[context_key] = local_names
         display_path = tuple(str(segment) for segment in module_path)
+        locals_by_context[context_key] = local_names
+        display_by_context[context_key] = display_path
         is_typedef_body = bool(display_path) and display_path[-1].startswith("TypeDef:")
+        if is_typedef_body:
+            typedef_body_contexts.add(context_key)
         for variable in local_names.values():
-            # Prefer a concrete instance over the type body, and the shortest
-            # path so a nested context does not become the display location.
-            rank = (1 if is_typedef_body else 0, len(display_path))
-            current = display_candidates.get(id(variable))
-            if current is None or rank < current[0]:
-                display_candidates[id(variable)] = (rank, display_path)
-    if not locals_by_context:
-        return []
+            target = typedef_contexts_by_variable if is_typedef_body else concrete_contexts_by_variable
+            target.setdefault(id(variable), []).append(context_key)
 
-    summaries: dict[int, _RootVariableAccessSummary] = {}
+    # A concrete instance owns its finding. Only a type that has no concrete
+    # instance falls back to its declaration path.
+    target_contexts_by_variable: dict[int, list[tuple[str, ...]]] = {}
+    for variable_id, contexts in concrete_contexts_by_variable.items():
+        target_contexts_by_variable[variable_id] = contexts
+    for variable_id, contexts in typedef_contexts_by_variable.items():
+        target_contexts_by_variable.setdefault(variable_id, contexts)
+
+    summaries: dict[tuple[tuple[str, ...], int], _RootVariableAccessSummary] = {}
     variables: dict[int, Variable] = {}
     for path_key, events in _iter_access_graph_by_path_items(self):
         # The local variable sits immediately after its module-instance path.
@@ -218,14 +225,22 @@ def _build_moduletype_variable_access_summaries(
                 continue
             variable_id = id(variable)
             variables[variable_id] = variable
-            summary = summaries.setdefault(variable_id, _RootVariableAccessSummary())
-            for event in events:
-                _record_access_event(summary, event, label_start=split)
+            if context_key in typedef_body_contexts:
+                target_contexts = target_contexts_by_variable[variable_id]
+            else:
+                target_contexts = [context_key]
+            for target_context in target_contexts:
+                summary = summaries.setdefault(
+                    (target_context, variable_id),
+                    _RootVariableAccessSummary(),
+                )
+                for event in events:
+                    _record_access_event(summary, event, label_start=split)
             break
 
     return [
-        (display_candidates[variable_id][1], variables[variable_id], summary)
-        for variable_id, summary in summaries.items()
+        (display_by_context[context_key], variables[variable_id], summary)
+        for (context_key, variable_id), summary in summaries.items()
     ]
 
 
@@ -849,7 +864,7 @@ def _add_high_fan_in_out_issues(self: VariablesAnalyzer) -> None:
             HighFanInOutIssue(
                 module_path=[self.bp.header.name],
                 variable=variable,
-                role=f"{variable.name}: {role}",
+                role=role,
             )
         )
         added_issue_count += 1
@@ -863,7 +878,7 @@ def _add_high_fan_in_out_issues(self: VariablesAnalyzer) -> None:
             HighFanInOutIssue(
                 module_path=list(context_path),
                 variable=variable,
-                role=f"{variable.name}: {role}",
+                role=role,
             )
         )
         added_issue_count += 1

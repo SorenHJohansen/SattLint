@@ -64,8 +64,8 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 - High fan-in/out now covers library targets and module-type local variables,
   such as a shared `Dv`, and names the variable in the finding.
 - The Results view caches the run listing for the open project and invalidates it
-  when a run is saved or deleted, so switching between Analyze and Results no
-  longer rescans the run store.
+  when a run is saved, deleted, pruned, or the project changes, so switching
+  between Analyze and Results no longer rescans the run store.
 - A cleanup pass backfills a current summary sidecar for legacy run records, so
   later run listings do not reparse their full finding sets.
 - `output.retention_lines` is described as Run log retention.
@@ -77,6 +77,10 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 ### Fixed
 
 - Clearing the analyzer selection no longer erases the Run log.
+- Starting an analysis appends to the Run log instead of clearing it; **Clear log**
+  is the only action that removes its text.
+- The analyzer detail pane fills the right side to the bottom when the Run log is
+  hidden.
 - The progress start line no longer disagrees with the per-target and
   configuration-wide live counts.
 - A run with many findings no longer writes every finding to the log; the log

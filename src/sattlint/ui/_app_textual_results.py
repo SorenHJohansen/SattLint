@@ -1290,9 +1290,7 @@ def _results_run_summaries(self: _ResultsHost) -> tuple[RunSummary, ...]:
         return ()
     cache_key = (project_path, getattr(self, "_results_run_summaries_cache_epoch", 0))
     if getattr(self, "_results_run_summaries_cache_key", None) == cache_key:
-        cached = cast(tuple[RunSummary, ...] | None, getattr(self, "_results_run_summaries_cache", None))
-        if cached is not None:
-            return cached
+        return cast(tuple[RunSummary, ...], getattr(self, "_results_run_summaries_cache", ()))
     project_key = _project_path_key(str(project_path))
     summaries = tuple(
         summary
