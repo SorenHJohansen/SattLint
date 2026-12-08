@@ -819,21 +819,21 @@ CACHE_MODEL_VERSION = 2
 #: when a private type is nested inside a public one.
 CACHE_FOUNDATION_VERSION = 5
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
-    "comment-code": "2026-12-08-retire-implicit-latch",
-    "cyclomatic-complexity": "2026-12-08-retire-implicit-latch",
-    "sfc": "2026-12-08-retire-implicit-latch",
-    "variables": "2026-12-08-retire-implicit-latch",
-    "datatype-fields": "2026-12-08-retire-implicit-latch",
-    "moduletype-usage": "2026-12-08-retire-implicit-latch",
-    "module-layout": "2026-12-08-retire-implicit-latch",
-    "picture-display-paths": "2026-12-08-retire-implicit-latch",
-    "icf": "2026-12-08-retire-implicit-latch",
-    "dataflow": "2026-12-08-retire-implicit-latch",
-    "same-cycle": "2026-12-08-retire-implicit-latch",
-    "alarm-integrity": "2026-12-08-retire-implicit-latch",
-    "library-contracts": "2026-12-08-retire-implicit-latch",
-    "string-capacity": "2026-12-08-retire-implicit-latch",
-    "string-style": "2026-12-08-retire-implicit-latch",
+    "comment-code": "2026-12-08-concise-fan-in-out",
+    "cyclomatic-complexity": "2026-12-08-concise-fan-in-out",
+    "sfc": "2026-12-08-concise-fan-in-out",
+    "variables": "2026-12-08-concise-fan-in-out",
+    "datatype-fields": "2026-12-08-concise-fan-in-out",
+    "moduletype-usage": "2026-12-08-concise-fan-in-out",
+    "module-layout": "2026-12-08-concise-fan-in-out",
+    "picture-display-paths": "2026-12-08-concise-fan-in-out",
+    "icf": "2026-12-08-concise-fan-in-out",
+    "dataflow": "2026-12-08-concise-fan-in-out",
+    "same-cycle": "2026-12-08-concise-fan-in-out",
+    "alarm-integrity": "2026-12-08-concise-fan-in-out",
+    "library-contracts": "2026-12-08-concise-fan-in-out",
+    "string-capacity": "2026-12-08-concise-fan-in-out",
+    "string-style": "2026-12-08-concise-fan-in-out",
 }
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol

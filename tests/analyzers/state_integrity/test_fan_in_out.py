@@ -184,9 +184,9 @@ def test_high_fan_in_out_is_reported_for_root_global_shared_across_many_modules(
 
     assert len(issues) == 1
     assert "high fan-in with 3 readers" in (issues[0].role or "")
-    assert "ReaderA" in (issues[0].role or "")
-    assert "ReaderB" in (issues[0].role or "")
-    assert "ReaderC" in (issues[0].role or "")
+    assert "ReaderA" not in (issues[0].role or "")
+    assert "ReaderB" not in (issues[0].role or "")
+    assert "ReaderC" not in (issues[0].role or "")
 
 
 def test_high_fan_in_out_is_not_reported_below_threshold():
@@ -378,7 +378,7 @@ def test_variables_report_summary_includes_high_fan_in_out_section():
     issue = HighFanInOutIssue(
         module_path=["BasePicture"],
         variable=variable,
-        role="high fan-in with 3 readers: ReaderA, ReaderB, ReaderC",
+        role="SharedValue: high fan-in with 3 readers",
     )
 
     summary = VariablesReport(basepicture_name="BasePicture", issues=[issue]).summary()
@@ -591,16 +591,6 @@ def test_high_fan_in_out_reports_a_moduletype_local_in_a_library_target():
     assert "Dv" in str(issues[0])
     assert "high fan-in with 3 readers" in (issues[0].role or "")
     assert issues[0].module_path == ["Root", "Lager"]
-
-
-def test_fan_in_out_labels_cap_long_reader_lists() -> None:
-    summary = issue_collection_module._RootVariableAccessSummary()
-    modules = {(f"Reader{index}",) for index in range(9)}
-    summary.display_paths = {module: module for module in modules}
-
-    labels = issue_collection_module._fan_in_out_labels(summary, modules)
-
-    assert labels.endswith("and 1 more")
 
 
 def test_moduletype_fan_in_out_reports_the_instance_with_the_accesses() -> None:

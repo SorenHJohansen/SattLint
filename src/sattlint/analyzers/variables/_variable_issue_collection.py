@@ -166,16 +166,19 @@ def _build_moduletype_variable_access_summaries(
     Accesses made while the type body is analyzed under its ``TypeDef:`` path
     are shared by every instantiation and are counted for each of them.
     """
-    moduletype_locals: dict[int, Variable] = {}
+    moduletype_variables: dict[int, Variable] = {}
     for moduletype in self.bp.moduletype_defs or []:
         if not self._is_from_root_origin(
             getattr(moduletype, "origin_file", None),
             getattr(moduletype, "origin_lib", None),
         ):
             continue
-        for variable in moduletype.localvariables or []:
-            moduletype_locals[id(variable)] = variable
-    if not moduletype_locals:
+        for variable in (
+            *(moduletype.moduleparameters or []),
+            *(moduletype.localvariables or []),
+        ):
+            moduletype_variables[id(variable)] = variable
+    if not moduletype_variables:
         return []
 
     locals_by_context: dict[tuple[str, ...], dict[str, Variable]] = {}
@@ -187,7 +190,7 @@ def _build_moduletype_variable_access_summaries(
         context_key = tuple(identifier_key(str(segment)) for segment in module_path)
         local_names: dict[str, Variable] = {}
         for variable in getattr(context, "env", {}).values():
-            if id(variable) in moduletype_locals and getattr(variable, "name", None):
+            if id(variable) in moduletype_variables and getattr(variable, "name", None):
                 local_names[identifier_key(str(variable.name))] = variable
         if not local_names:
             continue
@@ -820,17 +823,6 @@ def _add_hidden_global_coupling_issues(self: VariablesAnalyzer) -> None:
     self.trace("hidden-global-coupling-scan", added_issue_count=added_issue_count)
 
 
-def _fan_in_out_labels(
-    summary: _RootVariableAccessSummary,
-    modules: set[tuple[str, ...]],
-) -> str:
-    labels = [".".join(summary.display_paths.get(module_key, module_key)) for module_key in sorted(modules)]
-    limit = 8
-    if len(labels) > limit:
-        return ", ".join(labels[:limit]) + f", and {len(labels) - limit} more"
-    return ", ".join(labels)
-
-
 def _fan_in_out_role(
     summary: _RootVariableAccessSummary,
     *,
@@ -838,11 +830,9 @@ def _fan_in_out_role(
 ) -> str:
     role_parts: list[str] = []
     if len(summary.reader_modules) >= threshold:
-        reader_labels = _fan_in_out_labels(summary, summary.reader_modules)
-        role_parts.append(f"high fan-in with {len(summary.reader_modules)} readers: {reader_labels}")
+        role_parts.append(f"high fan-in with {len(summary.reader_modules)} readers")
     if len(summary.writer_modules) >= threshold:
-        writer_labels = _fan_in_out_labels(summary, summary.writer_modules)
-        role_parts.append(f"high fan-out with {len(summary.writer_modules)} writers: {writer_labels}")
+        role_parts.append(f"high fan-out with {len(summary.writer_modules)} writers")
     return "; ".join(role_parts)
 
 
@@ -864,7 +854,7 @@ def _add_high_fan_in_out_issues(self: VariablesAnalyzer) -> None:
             HighFanInOutIssue(
                 module_path=[self.bp.header.name],
                 variable=variable,
-                role=role,
+                role=f"{variable.name}: {role}",
             )
         )
         added_issue_count += 1
@@ -878,7 +868,7 @@ def _add_high_fan_in_out_issues(self: VariablesAnalyzer) -> None:
             HighFanInOutIssue(
                 module_path=list(context_path),
                 variable=variable,
-                role=role,
+                role=f"{variable.name}: {role}",
             )
         )
         added_issue_count += 1

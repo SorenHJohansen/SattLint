@@ -10,6 +10,7 @@ from sattlint.parser_api import constants as grammar_const
 from ..models._variable_issues import (
     DatatypeDuplicationIssue,
     FieldPathVariableIssue,
+    HighFanInOutIssue,
     ImplicitLatchIssue,
     MagicNumberIssue,
     MinMaxMappingMismatchIssue,
@@ -348,7 +349,9 @@ def _format_variable_issue(issue: VariableTargetIssue, location: str) -> str:
         if init_text is not None:
             variable_text = f"{variable_name} ({variable_datatype_text(variable)}, init={init_text})"
 
-    if issue.role in {"localvariable", "moduleparameter"}:
+    if isinstance(issue, HighFanInOutIssue):
+        detail = issue.role or variable_text
+    elif issue.role in {"localvariable", "moduleparameter"}:
         detail = f"{issue.role} {variable_text}"
     elif issue.role:
         detail = f"{variable_text} | {issue.role}"
