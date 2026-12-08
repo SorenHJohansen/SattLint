@@ -20,7 +20,6 @@ from sattlint.reporting.variables_report import (
     ALL_VARIABLE_ANALYSIS_KINDS,
     FieldNeverReadIssue,
     FieldPathVariableIssue,
-    ImplicitLatchIssue,
     NeverReadIssue,
     ReadOnlyNonConstIssue,
     VariableIssue,
@@ -39,7 +38,6 @@ from tests.helpers.variable_test_support import ns as _ns
 def test_variables_execution_collect_typedef_issues_covers_branchy_typedef_roles():
     display_param = Variable(name="DisplayParam", datatype=ScalarDatatype.INTEGER)
     effect_param = Variable(name="EffectParam", datatype=ScalarDatatype.INTEGER)
-    procedure_local = Variable(name="ProcedureLocal", datatype=ScalarDatatype.INTEGER)
     display_local = Variable(name="DisplayLocal", datatype=ScalarDatatype.INTEGER)
     read_only_local = Variable(name="ReadOnlyLocal", datatype=ScalarDatatype.INTEGER)
     written_only_local = Variable(name="WrittenOnlyLocal", datatype=ScalarDatatype.INTEGER)
@@ -47,7 +45,7 @@ def test_variables_execution_collect_typedef_issues_covers_branchy_typedef_roles
     moduletype = ModuleTypeDef(
         name="WorkerType",
         moduleparameters=[display_param, effect_param],
-        localvariables=[procedure_local, display_local, read_only_local, written_only_local, effect_local],
+        localvariables=[display_local, read_only_local, written_only_local, effect_local],
         submodules=[],
         moduledef=None,
         modulecode=None,
@@ -64,7 +62,6 @@ def test_variables_execution_collect_typedef_issues_covers_branchy_typedef_roles
     usage_by_id = {
         id(display_param): _UsageStub(is_display_only=True),
         id(effect_param): _UsageStub(read=True, written=True),
-        id(procedure_local): _UsageStub(read=True),
         id(display_local): _UsageStub(is_display_only=True),
         id(read_only_local): _UsageStub(read=True, is_read_only=True),
         id(written_only_local): _UsageStub(written=True),
@@ -83,9 +80,6 @@ def test_variables_execution_collect_typedef_issues_covers_branchy_typedef_roles
 
     def _usage_for(variable: Variable) -> _UsageStub:
         return usage_by_id[id(variable)]
-
-    def _procedure_status_for(variable: Variable, usage: _UsageStub) -> tuple[str, str] | None:
-        return ("procedure-status", "Status") if variable is procedure_local else None
 
     def _record_issue(issue: VariableIssue) -> None:
         issues.append(
@@ -112,11 +106,10 @@ def test_variables_execution_collect_typedef_issues_covers_branchy_typedef_roles
         _compute_effective_output_keys=_no_effective_output_keys,
         _is_from_root_origin=_always_root_origin,
         _get_usage=_usage_for,
-        _procedure_status_issue=_procedure_status_for,
         _append_issue=_record_issue,
         _has_output_effect=_false_flag,
         _has_ignorable_output_binding=_false_flag,
-        _has_procedure_status_binding=_false_flag,
+        _has_status_channel_binding=_false_flag,
         _is_const_candidate=_true_flag,
     )
 
@@ -129,13 +122,6 @@ def test_variables_execution_collect_typedef_issues_covers_branchy_typedef_roles
         "moduleparameter",
         None,
     ) not in issues
-    assert (
-        IssueKind.PROCEDURE_STATUS,
-        ("Root", "TypeDef:WorkerType"),
-        "ProcedureLocal",
-        "procedure-status",
-        "Status",
-    ) in issues
     assert (
         IssueKind.READ_ONLY_NON_CONST,
         ("Root", "TypeDef:WorkerType"),
@@ -218,11 +204,8 @@ def test_sequence_lifetime_fixture_contains_expected_issue_kinds():
     bp = parse_source_file(fixture)
     issues = VariablesAnalyzer(bp, selected_issue_kinds=frozenset(ALL_VARIABLE_ANALYSIS_KINDS)).run()
 
-    implicit_latch = {issue.variable.name for issue in issues if isinstance(issue, ImplicitLatchIssue)}
     field_never_read = {issue.variable.name for issue in issues if isinstance(issue, FieldNeverReadIssue)}
 
-    assert "LatchValue" in implicit_latch
-    assert "CleanValue" not in implicit_latch
     assert "Batch" in field_never_read
 
 

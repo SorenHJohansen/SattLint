@@ -316,6 +316,8 @@ class PruneReport:
     unreadable: int = 0
     over_limit: int = 0
     kept: int = 0
+    #: Legacy records that were parsed and given a current summary sidecar.
+    backfilled: int = 0
     removed_run_ids: tuple[str, ...] = ()
     #: Records this build cannot read but another schema version wrote. They are
     #: left for the build that wrote them unless the caller forces removal.
@@ -359,10 +361,12 @@ def prune_unreadable_runs(
     A current-schema summary sidecar is trusted as proof that the run saved
     successfully, so cleanup does not parse every record. A forced prune parses
     records anyway, which detects a record damaged after its sidecar was
-    written. A record from another schema version is left in place unless
-    *force* is set, because it may be history a newer build still needs;
-    deleting it is a permanent loss. A readable run is deleted only when the
-    caller asks to keep a bounded number of the newest.
+    written. When a record has no usable sidecar, this pass parses it once and
+    writes a current summary so later listings stay cheap. A record from another
+    schema version is left in place unless *force* is set, because it may be
+    history a newer build still needs; deleting it is a permanent loss. A
+    readable run is deleted only when the caller asks to keep a bounded number
+    of the newest.
     That cut is scoped to *project_path* unless *all_projects* is set, so
     pruning one project's history never deletes another project's runs. Without
     a project scope and without *all_projects*, readable runs are left alone.
@@ -378,6 +382,7 @@ def prune_unreadable_runs(
     readable: list[tuple[str, str]] = []
     unreadable: list[str] = []
     protected: list[str] = []
+    backfilled = 0
     for path in paths:
         run_id = path.name[: -len(_RUN_JSON_SUFFIX)]
         # A current-schema sidecar is written atomically beside a record that
@@ -392,6 +397,12 @@ def prune_unreadable_runs(
         record = _read_run_file(path, run_id)
         if isinstance(record, RunRecord):
             readable.append((run_id, record.project_path))
+            # A sidecar from before project scoping is rejected by the reader,
+            # so the record was parsed anyway. Store the current summary now:
+            # otherwise every later listing pays the same parsing cost.
+            if not force:
+                _write_summary(resolved_runs_dir, RunSummary.from_record(record))
+                backfilled += 1
         elif isinstance(record, SkippedRun) and record.reason == "unknown_schema" and not force:
             protected.append(run_id)
         else:
@@ -424,6 +435,7 @@ def prune_unreadable_runs(
         unreadable=unreadable_removed,
         over_limit=over_limit_removed,
         kept=len(scoped_readable) - over_limit_removed,
+        backfilled=backfilled,
         removed_run_ids=tuple(removed_ids),
         protected=len(protected),
         protected_run_ids=tuple(protected),

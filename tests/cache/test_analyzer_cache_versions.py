@@ -56,64 +56,64 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-12-07-private-moduletype-runtime",
-        "dcb02f5ef5b4bace3f4ba49a94942c06dbe0f457b4a1a156e76744d87fc6da86",
+        "2026-12-08-retire-implicit-latch",
+        "4e8171b7c4cf0e15a6362a51c1f1d5de4bb996c56681fbe16ccd474c9326f4f8",
     ),
     "comment-code": (
-        "2026-12-07-private-moduletype-runtime",
-        "1ad5c79bf8a4a560f7b02d2243aa18a2a2020b56d39ff9f3bce27b117ab75595",
+        "2026-12-08-retire-implicit-latch",
+        "949b7c9f4a93517c78e8908a6f4b41527bc82f6314ac45aa471340473bd3d10b",
     ),
     "cyclomatic-complexity": (
-        "2026-12-07-private-moduletype-runtime",
-        "135d03bd515d55e19166dcc802e3a843e97a1fe94c9079dcb743a4610dea8d88",
+        "2026-12-08-retire-implicit-latch",
+        "86bc9b584fef363212ff9eba51a73801766d9e9e54510a1fa626a3712cea4f11",
     ),
     "dataflow": (
-        "2026-12-07-private-moduletype-runtime",
-        "02c7bc5fca8272ad879ffccbb18c9777ad41c0bf551db78dad5ccf45ee2eebf4",
+        "2026-12-08-retire-implicit-latch",
+        "f388a5c9a540cbade784c49bbd07993ee94354885c0da9207a6afc5a52079660",
     ),
     "datatype-fields": (
-        "2026-12-07-private-moduletype-runtime",
-        "5185fccecb2771867a331f73f3aa6df9323871e298fb57d8f6db376af00d40ab",
+        "2026-12-08-retire-implicit-latch",
+        "0ab8f4425d52eaff4c4f35f898a76bfeacc5fd2c548abf00bf97b172c0581770",
     ),
     "icf": (
-        "2026-12-07-private-moduletype-runtime",
-        "4323849decfa1f93347729a5d108697d75f356408ad8832c9bc44c003dfa8b15",
+        "2026-12-08-retire-implicit-latch",
+        "057d810130a4605089bd0a2fce0abd07fd48ec7c045ee2cafb467216e53f96e8",
     ),
     "library-contracts": (
-        "2026-12-07-private-moduletype-runtime",
-        "026c514385d9ebdd651b9c1016b92c911dca4420bb3e391d988a811087a4b564",
+        "2026-12-08-retire-implicit-latch",
+        "e7beffa3d31124114c9cb5dae4e65080f54beebd942abc75dd124c31417e3c26",
     ),
     "module-layout": (
-        "2026-12-07-private-moduletype-runtime",
-        "8b02e6f14e890ed87de4c62da830f603858a7010be43461050458dee786d1d8c",
+        "2026-12-08-retire-implicit-latch",
+        "6d5a8a8ce90a0425a14307c5806764f1b1766741bca3e3a634f981ec76e03fa1",
     ),
     "moduletype-usage": (
-        "2026-12-07-private-moduletype-runtime",
-        "0c0907b725b776e10f03074b5ae61c7ffb85ff21ccd6114358f5599d8de305ab",
+        "2026-12-08-retire-implicit-latch",
+        "6afc7ed4dd3d32e1d2674ce2eaaf7b11af3e726165a064cd5e46a249a2e414c3",
     ),
     "picture-display-paths": (
-        "2026-12-07-private-moduletype-runtime",
-        "f3ebb9586da0c0e33095a25761bbf36738a2fe3d3c69d041a79c5ad5dc297c27",
+        "2026-12-08-retire-implicit-latch",
+        "1a7e86f65e90be0554c1a283a35a5b0f3003fc0a8024ce9282b378b3faf64dbc",
     ),
     "same-cycle": (
-        "2026-12-07-private-moduletype-runtime",
-        "6a66034d22cb2eeb1483e629ec68c99fa244aca1b40dfc159013d27aa634399d",
+        "2026-12-08-retire-implicit-latch",
+        "207606ad1a1681f9f6a187cbd4a6346e6f91f317eb46840d7d7de38e8ebcd638",
     ),
     "sfc": (
-        "2026-12-07-private-moduletype-runtime",
-        "beb30d07f22e852abe952af40e2cc15a288aa0fade45f8c89c848a1eb7450040",
+        "2026-12-08-retire-implicit-latch",
+        "f5a11bd3d67aea1cdb7b6ddcaf84e9e2e8fb971fec10e7cefa22238083debc23",
     ),
     "string-capacity": (
-        "2026-12-07-private-moduletype-runtime",
-        "3d4ce5103747190e304f8a7f530569e0a951842b0e9fed6e00ba9d14a48f44a1",
+        "2026-12-08-retire-implicit-latch",
+        "a5e76c679732c966f40bdefd9e20acb63b23e8580849d834fd1eed3d73fdb2a4",
     ),
     "string-style": (
-        "2026-12-07-private-moduletype-runtime",
-        "3d4ce5103747190e304f8a7f530569e0a951842b0e9fed6e00ba9d14a48f44a1",
+        "2026-12-08-retire-implicit-latch",
+        "a5e76c679732c966f40bdefd9e20acb63b23e8580849d834fd1eed3d73fdb2a4",
     ),
     "variables": (
-        "2026-12-07-private-moduletype-runtime",
-        "d8ec2d1e1d313ea75d610799d8aabaaa56a6451c6ea813de8649bc7c2820dec9",
+        "2026-12-08-retire-implicit-latch",
+        "bbb2fbf4b9e69efef57d16e0054676cc8af2c590d19cd71b34508e556ef8aec2",
     ),
 }
 

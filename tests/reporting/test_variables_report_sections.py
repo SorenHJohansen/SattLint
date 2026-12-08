@@ -10,6 +10,8 @@ from sattlint.reporting import _variables_report_rendering as rendering
 from sattlint.reporting.target_report import normalize_report_target_name
 from sattlint.reporting.variables_report import (
     _SECTION_RENDERERS,
+    DEFAULT_VARIABLE_ANALYSIS_KINDS,
+    RETIRED_VARIABLE_ANALYSIS_KINDS,
     DatatypeDuplicationIssue,
     IssueKind,
     MagicNumberIssue,
@@ -34,6 +36,21 @@ def _variable(name: str, datatype: str = "Integer") -> Variable:
 
 def test_every_issue_kind_has_a_section_renderer() -> None:
     assert set(_SECTION_RENDERERS) == set(IssueKind)
+
+
+def test_default_visibility_includes_every_active_variable_kind() -> None:
+    for kind in (
+        IssueKind.WRITE_WITHOUT_EFFECT,
+        IssueKind.GLOBAL_SCOPE_MINIMIZATION,
+        IssueKind.HIDDEN_GLOBAL_COUPLING,
+        IssueKind.HIGH_FAN_IN_OUT,
+    ):
+        assert kind in DEFAULT_VARIABLE_ANALYSIS_KINDS
+
+    assert IssueKind.PROCEDURE_STATUS not in DEFAULT_VARIABLE_ANALYSIS_KINDS
+    assert IssueKind.IMPLICIT_LATCH not in DEFAULT_VARIABLE_ANALYSIS_KINDS
+    assert IssueKind.PROCEDURE_STATUS in RETIRED_VARIABLE_ANALYSIS_KINDS
+    assert IssueKind.IMPLICIT_LATCH in RETIRED_VARIABLE_ANALYSIS_KINDS
 
 
 def test_status_and_issue_count_describe_the_same_findings() -> None:

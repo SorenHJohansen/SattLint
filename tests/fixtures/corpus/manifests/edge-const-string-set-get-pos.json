@@ -5,7 +5,6 @@
     "expectation": {
         "expected_finding_ids": [
             "semantic.dead-overwrite",
-            "semantic.procedure-status-handling",
             "semantic.read-only-non-const"
         ],
         "artifact_fragments": {
@@ -13,10 +12,9 @@
                 "missing_dependency_count": 0
             },
             "summary.json": {
-                "finding_count": 3,
+                "finding_count": 2,
                 "rule_counts": {
                     "semantic.dead-overwrite": 1,
-                    "semantic.procedure-status-handling": 1,
                     "semantic.read-only-non-const": 1
                 }
             }

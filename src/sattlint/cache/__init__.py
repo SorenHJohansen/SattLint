@@ -819,21 +819,21 @@ CACHE_MODEL_VERSION = 2
 #: when a private type is nested inside a public one.
 CACHE_FOUNDATION_VERSION = 5
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
-    "comment-code": "2026-12-07-private-moduletype-runtime",
-    "cyclomatic-complexity": "2026-12-07-private-moduletype-runtime",
-    "sfc": "2026-12-07-private-moduletype-runtime",
-    "variables": "2026-12-07-private-moduletype-runtime",
-    "datatype-fields": "2026-12-07-private-moduletype-runtime",
-    "moduletype-usage": "2026-12-07-private-moduletype-runtime",
-    "module-layout": "2026-12-07-private-moduletype-runtime",
-    "picture-display-paths": "2026-12-07-private-moduletype-runtime",
-    "icf": "2026-12-07-private-moduletype-runtime",
-    "dataflow": "2026-12-07-private-moduletype-runtime",
-    "same-cycle": "2026-12-07-private-moduletype-runtime",
-    "alarm-integrity": "2026-12-07-private-moduletype-runtime",
-    "library-contracts": "2026-12-07-private-moduletype-runtime",
-    "string-capacity": "2026-12-07-private-moduletype-runtime",
-    "string-style": "2026-12-07-private-moduletype-runtime",
+    "comment-code": "2026-12-08-retire-implicit-latch",
+    "cyclomatic-complexity": "2026-12-08-retire-implicit-latch",
+    "sfc": "2026-12-08-retire-implicit-latch",
+    "variables": "2026-12-08-retire-implicit-latch",
+    "datatype-fields": "2026-12-08-retire-implicit-latch",
+    "moduletype-usage": "2026-12-08-retire-implicit-latch",
+    "module-layout": "2026-12-08-retire-implicit-latch",
+    "picture-display-paths": "2026-12-08-retire-implicit-latch",
+    "icf": "2026-12-08-retire-implicit-latch",
+    "dataflow": "2026-12-08-retire-implicit-latch",
+    "same-cycle": "2026-12-08-retire-implicit-latch",
+    "alarm-integrity": "2026-12-08-retire-implicit-latch",
+    "library-contracts": "2026-12-08-retire-implicit-latch",
+    "string-capacity": "2026-12-08-retire-implicit-latch",
+    "string-style": "2026-12-08-retire-implicit-latch",
 }
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol

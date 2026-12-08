@@ -251,10 +251,8 @@ def test_library_target_does_not_report_typedefs_from_sibling_projectlib_files()
         _compute_effective_output_keys=_no_effective_output_keys,
         _is_from_root_origin=_root_origin,
         _get_usage=_usage_for,
-        _procedure_status_issue=_ignore,
         _append_issue=_record_issue,
         _has_output_effect=_false_flag,
-        _has_procedure_status_binding=_false_flag,
         _is_const_candidate=_true_flag,
         _collect_issues_from_module=_ignore,
     )

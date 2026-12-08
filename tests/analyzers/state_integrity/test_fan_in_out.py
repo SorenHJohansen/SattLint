@@ -2,6 +2,8 @@ from sattline_parser.models.ast_model import (
     BasePicture,
     Equation,
     ModuleCode,
+    ModuleTypeDef,
+    ModuleTypeInstance,
     ScalarDatatype,
     SingleModule,
     SourceSpan,
@@ -523,3 +525,62 @@ def test_variable_issue_str_formats_datatype_literal_and_role_only_variants():
     assert "reset='ResetCmd'" not in str(variable_issue)
     assert "reset='ResetCmd'" in str(reset_issue)
     assert str(empty_issue) == "[BasePicture]"
+
+
+def test_high_fan_in_out_reports_a_moduletype_local_in_a_library_target():
+    shared = Variable(name="Dv", datatype=ScalarDatatype.INTEGER)
+
+    def _reader(name: str) -> SingleModule:
+        return SingleModule(
+            header=_hdr(name),
+            moduledef=None,
+            moduleparameters=[],
+            localvariables=[Variable(name=f"Seen{name}", datatype=ScalarDatatype.INTEGER)],
+            submodules=[],
+            modulecode=ModuleCode(
+                equationblocks=[
+                    Equation(
+                        name=f"Read{name}",
+                        position=(0.0, 0.0),
+                        size=(1.0, 1.0),
+                        code=[Assignment(target=_varref(f"Seen{name}"), value=_varref("Dv"))],
+                    )
+                ],
+                sequences=[],
+            ),
+            parametermappings=[],
+        )
+
+    moduletype = ModuleTypeDef(
+        name="Lager",
+        moduleparameters=[],
+        localvariables=[shared],
+        submodules=[_reader("ReaderA"), _reader("ReaderB"), _reader("ReaderC")],
+        moduledef=None,
+        modulecode=None,
+    )
+    bp = BasePicture(
+        header=_hdr("Root"),
+        moduletype_defs=[moduletype],
+        localvariables=[],
+        submodules=[
+            ModuleTypeInstance(
+                header=_hdr("Lager"),
+                moduletype_name="Lager",
+                parametermappings=[],
+            )
+        ],
+        modulecode=None,
+        moduledef=None,
+    )
+
+    analyzer = VariablesAnalyzer(bp, analyzed_target_is_library=True)
+    analyzer.run()
+
+    issues = [
+        issue for issue in analyzer.issues if issue.kind is IssueKind.HIGH_FAN_IN_OUT and issue.variable is shared
+    ]
+    assert len(issues) == 1
+    assert "Dv" in (issues[0].role or "")
+    assert "high fan-in with 3 readers" in (issues[0].role or "")
+    assert issues[0].module_path == ["Root", "Lager"]

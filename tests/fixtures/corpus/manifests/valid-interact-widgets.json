@@ -10,10 +10,8 @@
             },
             "summary.json": {
                 "missing_dependencies": [],
-                "finding_count": 1,
-                "rule_counts": {
-                    "semantic.implicit-latch": 1
-                }
+                "finding_count": 0,
+                "rule_counts": {}
             }
         },
         "forbidden_finding_ids": [

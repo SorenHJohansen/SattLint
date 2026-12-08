@@ -291,7 +291,7 @@ def _handle_function_call(  # noqa: PLR0915
             self._walk_stmt_or_expr(argument, context, path, is_ui_read=is_ui_read)
         return
 
-    self._record_procedure_status_bindings(fn_name, args or [], context)
+    self._record_status_bindings(fn_name, args or [], context)
     self._record_ignorable_output_bindings(fn_name, args or [], context)
     fn_key = identifier_key(fn_name)
     if fn_key in _POSITIONAL_RECORD_COMPONENT_BUILTINS:

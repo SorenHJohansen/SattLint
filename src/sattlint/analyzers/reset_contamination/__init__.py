@@ -32,14 +32,12 @@ from ...types import VariableId
 from ...utils.casefolding import identifier_key
 from ..framework import AnalysisSharedArtifacts, BasePictureAnalyzer
 from ..shared.variable_utils import matches_root_origin, same_origin_file_stem
-from ._reset_latching import check_for_modulecode_latching
 from ._reset_path_collection import collect_paths_in_modulecode, path_covers_write
 from ._reset_path_state import PathCollectionDebug, WriteEntry, WriteKey, WriteMap
 
 __all__ = [
     "ResetContaminationAnalyzer",
     "WriteMap",
-    "detect_implicit_latching",
     "detect_reset_contamination",
     "is_from_root_origin",
 ]
@@ -501,53 +499,6 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
                 shared_artifacts=shared_artifacts,
             )
 
-    def detect_implicit_latching(
-        self,
-        issues: list[VariableIssue],
-        limit_to_module_path: list[str] | None = None,
-        *,
-        shared_artifacts: AnalysisSharedArtifacts | None = None,
-        analyzed_target_is_library: bool = False,
-        source_dependencies: Mapping[str, Iterable[str]] | None = None,
-    ) -> None:
-        """Scan module code for boolean latch patterns across branches and steps."""
-        self._analyzed_target_is_library = analyzed_target_is_library
-        self._source_dependencies = source_dependencies
-        self._visited_typedef_keys = set()
-        self._active_typedef_keys = set()
-
-        if self.bp.modulecode is not None and self._should_analyze_path(self.root_path, limit_to_module_path):
-            env = self._build_local_env(self.bp, None, self.bp.localvariables, shared_artifacts=shared_artifacts)
-            check_for_modulecode_latching(self.bp.modulecode, env, self.root_path, issues)
-
-        for mod in self.bp.submodules or []:
-            self._collect_from_module(
-                mod,
-                self.root_path,
-                issues,
-                limit_to_module_path,
-                check_fn=check_for_modulecode_latching,
-                shared_artifacts=shared_artifacts,
-                current_library=getattr(self.bp, "origin_lib", None),
-                current_file=getattr(self.bp, "origin_file", None),
-            )
-
-        if limit_to_module_path is not None:
-            return
-
-        for mt in self.bp.moduletype_defs or []:
-            if not self._typedef_is_from_root(mt):
-                continue
-            td_path = [self.bp.header.name, f"TypeDef:{mt.name}"]
-            self._check_for_typedef(
-                mt,
-                td_path,
-                issues,
-                limit_to_module_path,
-                check_fn=check_for_modulecode_latching,
-                shared_artifacts=shared_artifacts,
-            )
-
 
 def detect_reset_contamination(
     bp: BasePicture,
@@ -566,25 +517,6 @@ def detect_reset_contamination(
         limit_to_module_path,
         debug=debug,
         trace_fn=trace_fn,
-        shared_artifacts=shared_artifacts,
-        analyzed_target_is_library=analyzed_target_is_library,
-        source_dependencies=source_dependencies,
-    )
-
-
-def detect_implicit_latching(
-    bp: BasePicture,
-    issues: list[VariableIssue],
-    limit_to_module_path: list[str] | None = None,
-    *,
-    shared_artifacts: AnalysisSharedArtifacts | None = None,
-    analyzed_target_is_library: bool = False,
-    source_dependencies: Mapping[str, Iterable[str]] | None = None,
-) -> None:
-    analyzer = ResetContaminationAnalyzer(bp)
-    analyzer.detect_implicit_latching(
-        issues,
-        limit_to_module_path,
         shared_artifacts=shared_artifacts,
         analyzed_target_is_library=analyzed_target_is_library,
         source_dependencies=source_dependencies,

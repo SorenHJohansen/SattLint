@@ -1154,7 +1154,7 @@ def test_access_summaries_treat_an_unknown_access_kind_as_a_plain_access() -> No
     summaries = issue_collection_module._build_root_variable_access_summaries(helper)
 
     summary = summaries["SHARED"]
-    assert summary.access_by_module == {("ROOT", "WORKER"): {"read"}}
+    assert summary.access_by_module == {("WORKER",): {"read"}}
     assert summary.reader_modules == set()
     assert summary.writer_modules == set()
     assert issue_collection_module._build_root_variable_access_summaries(helper) is summaries
@@ -1248,7 +1248,7 @@ def _run_helper(
         _analyze_root_scope=_ignore,
         _analyze_library_dependency_typedef_usage=_ignore,
         _apply_alias_back_propagation=_ignore,
-        _propagate_procedure_status_bindings=_ignore,
+        _propagate_status_bindings=_ignore,
         _run_post_traversal_analyses=_ignore,
         _collect_basepicture_issues=_ignore,
         _collect_typedef_issues=_ignore,

@@ -30,7 +30,6 @@ from ...models._variable_issues import (
 from ...reporting.variables_report import (
     IssueKind,
     NeverReadIssue,
-    ProcedureStatusIssue,
     ReadOnlyNonConstIssue,
     UnusedIssue,
     VariableIssue,
@@ -38,7 +37,7 @@ from ...reporting.variables_report import (
 )
 from ...resolution.scope import ScopeContext
 from ...utils.casefolding import identifier_key
-from ..reset_contamination import detect_implicit_latching, detect_reset_contamination
+from ..reset_contamination import detect_reset_contamination
 from ..shared._walk_utils import NestedModule
 from ..shared.variable_utils import mapping_target_name
 from ._usage_tracker import UsageTracker
@@ -61,6 +60,7 @@ from ._variables_contracts import (
     should_collect_issue_kind as _should_collect_issue_kind,
 )
 from ._variables_mapping_refs import ordered_alias_links
+from ._variables_output_bindings import has_out_of_origin_consumer as _has_out_of_origin_consumer
 from ._variables_picture_display_support import (
     build_typedef_root_context,
     record_graphics_binding_occurrences,
@@ -69,7 +69,6 @@ from ._variables_picture_display_support import (
 from ._variables_read_before_write import collect_read_before_write_issues as _collect_read_before_write_issues
 from ._variables_secure_candidates import SecureCandidateFacts
 from ._variables_shadowing import collect_shadowing_issues as _collect_shadowing_issues
-from ._variables_status import has_out_of_origin_consumer as _has_out_of_origin_consumer
 from ._variables_unsafe_defaults import collect_unsafe_default_issues as _collect_unsafe_default_issues
 
 if TYPE_CHECKING:
@@ -100,7 +99,6 @@ _USAGE_VARIABLE_ISSUE_KINDS: frozenset[IssueKind] = frozenset(
     {
         IssueKind.UNUSED,
         IssueKind.READ_ONLY_NON_CONST,
-        IssueKind.PROCEDURE_STATUS,
         IssueKind.NEVER_READ,
         IssueKind.WRITE_WITHOUT_EFFECT,
     }
@@ -120,7 +118,6 @@ _POST_TRAVERSAL_ISSUE_KINDS: frozenset[IssueKind] = frozenset(
     {
         IssueKind.DATATYPE_DUPLICATION,
         IssueKind.RESET_CONTAMINATION,
-        IssueKind.IMPLICIT_LATCH,
         IssueKind.SECURE_CANDIDATE,
         IssueKind.STRING_MAPPING_MISMATCH,
         IssueKind.WRITE_WITHOUT_EFFECT,
@@ -290,8 +287,8 @@ def _reset_analysis_state(self: VariablesAnalyzer) -> None:
     _clear_or_set("_effect_flow_display_names", {})
     _clear_or_set("_external_effect_sinks", set[tuple[str, ...]]())
     _clear_or_set("_effective_output_keys", set[tuple[str, ...]]())
-    _clear_or_set("_procedure_status_bindings", {})
     _clear_or_set("_ignorable_output_variable_ids", set[int]())
+    _clear_or_set("_status_channel_variable_ids", set[int]())
     _clear_or_set("_out_of_origin_consumer_variable_ids", set[int]())
     _clear_or_set("_contexts_by_module_path", {})
     _clear_or_set("_analyzing_typedefs", set[TypedefUsageKey]())
@@ -334,21 +331,6 @@ def _run_post_traversal_analyses(self: VariablesAnalyzer) -> None:
         self._trace(
             "reset-contamination-scan",
             added_issue_count=len(self._issues) - issue_count_before_reset,
-        )
-
-    if _should_collect_issue_kind(self, IssueKind.IMPLICIT_LATCH):
-        issue_count_before_latch = len(self._issues)
-        detect_implicit_latching(
-            self.bp,
-            self._issues,
-            self._limit_to_module_path,
-            shared_artifacts=getattr(self, "_shared_artifacts", None),
-            analyzed_target_is_library=self._analyzed_target_is_library,
-            source_dependencies=getattr(self, "source_dependencies", None),
-        )
-        self._trace(
-            "implicit-latch-scan",
-            added_issue_count=len(self._issues) - issue_count_before_latch,
         )
 
     if _should_collect_issue_kind(self, IssueKind.SECURE_CANDIDATE):
@@ -558,7 +540,6 @@ def _analyze_library_dependency_typedef_usage(self: VariablesAnalyzer) -> None:
 
 def _collect_basepicture_issues(self: VariablesAnalyzer, bp_path: list[str]) -> None:
     collect_unused = _should_collect_issue_kind(self, IssueKind.UNUSED)
-    collect_procedure_status = _should_collect_issue_kind(self, IssueKind.PROCEDURE_STATUS)
     collect_read_only_non_const = _should_collect_issue_kind(self, IssueKind.READ_ONLY_NON_CONST)
     collect_never_read = _should_collect_issue_kind(self, IssueKind.NEVER_READ)
     collect_write_without_effect = _should_collect_issue_kind(self, IssueKind.WRITE_WITHOUT_EFFECT)
@@ -572,19 +553,6 @@ def _collect_basepicture_issues(self: VariablesAnalyzer, bp_path: list[str]) -> 
         if collect_unused and usage.is_unused and not consumed_out_of_origin:
             self._append_issue(
                 UnusedIssue(module_path=bp_path.copy(), variable=variable, role=role, declaration_role=role)
-            )
-            continue
-        procedure_status = self._procedure_status_issue(variable, usage) if collect_procedure_status else None
-        if collect_procedure_status and procedure_status is not None:
-            status_role, field_path = procedure_status
-            self._append_issue(
-                ProcedureStatusIssue(
-                    module_path=bp_path.copy(),
-                    variable=variable,
-                    role=status_role,
-                    field_path=field_path,
-                    declaration_role=role,
-                )
             )
             continue
         if (
@@ -602,6 +570,7 @@ def _collect_basepicture_issues(self: VariablesAnalyzer, bp_path: list[str]) -> 
             and not usage.read
             and not consumed_out_of_origin
             and not self._has_ignorable_output_binding(variable)
+            and not self._has_status_channel_binding(variable)
         ):
             self._append_issue(
                 NeverReadIssue(module_path=bp_path.copy(), variable=variable, role=role, declaration_role=role)
@@ -610,19 +579,13 @@ def _collect_basepicture_issues(self: VariablesAnalyzer, bp_path: list[str]) -> 
             usage.read
             and usage.written
             and not self._has_output_effect(variable, bp_path)
-            and not self._has_procedure_status_binding(variable)
+            and not self._has_status_channel_binding(variable)
         ):
             self._append_issue(
                 WriteWithoutEffectIssue(module_path=bp_path.copy(), variable=variable, role=role, declaration_role=role)
             )
 
-    if (
-        collect_unused
-        or collect_procedure_status
-        or collect_read_only_non_const
-        or collect_never_read
-        or collect_write_without_effect
-    ):
+    if collect_unused or collect_read_only_non_const or collect_never_read or collect_write_without_effect:
         current_library = getattr(self.bp, "origin_lib", None)
         for module in self.bp.submodules or []:
             self._collect_issues_from_module(
@@ -638,17 +601,12 @@ def _collect_typedef_issues(self: VariablesAnalyzer) -> None:
         return
 
     collect_unused = _should_collect_issue_kind(self, IssueKind.UNUSED)
-    collect_procedure_status = _should_collect_issue_kind(self, IssueKind.PROCEDURE_STATUS)
     collect_read_only_non_const = _should_collect_issue_kind(self, IssueKind.READ_ONLY_NON_CONST)
     collect_never_read = _should_collect_issue_kind(self, IssueKind.NEVER_READ)
     collect_write_without_effect = _should_collect_issue_kind(self, IssueKind.WRITE_WITHOUT_EFFECT)
     collect_datatype_fields = _explicitly_selected_issue_kinds(self, _DATATYPE_FIELD_ISSUE_KINDS)
     collect_any_typedef_issue = (
-        collect_unused
-        or collect_procedure_status
-        or collect_read_only_non_const
-        or collect_never_read
-        or collect_write_without_effect
+        collect_unused or collect_read_only_non_const or collect_never_read or collect_write_without_effect
     )
 
     if not collect_any_typedef_issue and not collect_datatype_fields:
@@ -668,13 +626,7 @@ def _collect_typedef_issues(self: VariablesAnalyzer) -> None:
         if collect_write_without_effect:
             self._effective_output_keys = self._compute_effective_output_keys()
 
-        if not (
-            collect_unused
-            or collect_procedure_status
-            or collect_read_only_non_const
-            or collect_never_read
-            or collect_write_without_effect
-        ):
+        if not (collect_unused or collect_read_only_non_const or collect_never_read or collect_write_without_effect):
             continue
 
         for variable in moduletype.moduleparameters or []:
@@ -694,19 +646,6 @@ def _collect_typedef_issues(self: VariablesAnalyzer) -> None:
                     UnusedIssue(module_path=td_path.copy(), variable=variable, role=role, declaration_role=role)
                 )
                 continue
-            procedure_status = self._procedure_status_issue(variable, usage) if collect_procedure_status else None
-            if collect_procedure_status and procedure_status is not None:
-                status_role, field_path = procedure_status
-                self._append_issue(
-                    ProcedureStatusIssue(
-                        module_path=td_path.copy(),
-                        variable=variable,
-                        role=status_role,
-                        field_path=field_path,
-                        declaration_role=role,
-                    )
-                )
-                continue
         for module in moduletype.submodules or []:
             self._collect_issues_from_module(
                 module,
@@ -722,19 +661,6 @@ def _collect_typedef_issues(self: VariablesAnalyzer) -> None:
             if collect_unused and usage.is_unused and not consumed_out_of_origin:
                 self._append_issue(
                     UnusedIssue(module_path=td_path.copy(), variable=variable, role=role, declaration_role=role)
-                )
-                continue
-            procedure_status = self._procedure_status_issue(variable, usage) if collect_procedure_status else None
-            if collect_procedure_status and procedure_status is not None:
-                status_role, field_path = procedure_status
-                self._append_issue(
-                    ProcedureStatusIssue(
-                        module_path=td_path.copy(),
-                        variable=variable,
-                        role=status_role,
-                        field_path=field_path,
-                        declaration_role=role,
-                    )
                 )
                 continue
             if (
@@ -754,6 +680,7 @@ def _collect_typedef_issues(self: VariablesAnalyzer) -> None:
                 and not usage.read
                 and not consumed_out_of_origin
                 and not self._has_ignorable_output_binding(variable)
+                and not self._has_status_channel_binding(variable)
             ):
                 self._append_issue(
                     NeverReadIssue(module_path=td_path.copy(), variable=variable, role=role, declaration_role=role)
@@ -762,7 +689,7 @@ def _collect_typedef_issues(self: VariablesAnalyzer) -> None:
                 usage.read
                 and usage.written
                 and not self._has_output_effect(variable, td_path)
-                and not self._has_procedure_status_binding(variable)
+                and not self._has_status_channel_binding(variable)
             ):
                 self._append_issue(
                     WriteWithoutEffectIssue(
@@ -810,7 +737,7 @@ def run(  # noqa: PLR0915
 
     def _propagate_aliases() -> None:
         self._apply_alias_back_propagation()
-        self._propagate_procedure_status_bindings()
+        self._propagate_status_bindings()
 
     def _finalize_issues() -> None:
         build_root_variable_access_summaries = getattr(self, "_build_root_variable_access_summaries", None)

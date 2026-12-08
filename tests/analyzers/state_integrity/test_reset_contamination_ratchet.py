@@ -32,13 +32,6 @@ from sattlint.analyzers.reset_contamination import (
     WriteMap,
     is_from_root_origin,
 )
-from sattlint.analyzers.reset_contamination._reset_latching import (
-    BooleanPathState,
-    literal_boolean,
-    record_boolean_assignment,
-    record_boolean_function_call,
-    record_boolean_write,
-)
 from sattlint.analyzers.reset_contamination._reset_path_collection_sequence import (
     collect_seq_node_paths,
 )
@@ -272,15 +265,6 @@ def test_reset_contamination_write_recording_filters() -> None:
     record_write(_varref("Missing"), env, out)
     assert out == {}
 
-    bool_out: WriteMap = {}
-    record_boolean_write(None, env, bool_out)
-    record_boolean_write({}, env, bool_out)
-    record_boolean_write(_varref(""), env, bool_out)
-    record_boolean_write(_varref("Counter"), env, bool_out)
-    record_boolean_write(_varref("Flag.Member"), env, bool_out)
-    record_boolean_write(_varref("Flag"), env, bool_out)
-    assert set(bool_out) == {("FLAG", ""), ("FLAG", "MEMBER")}
-
     call_out: WriteMap = {}
     record_function_call_writes("NoSuchBuiltin", [_varref("Counter")], env, call_out)
     record_function_call_writes(
@@ -291,16 +275,6 @@ def test_reset_contamination_write_recording_filters() -> None:
     )
     assert set(call_out) == {("COUNTER", ""), ("FLAG", "")}
 
-    bool_state = BooleanPathState()
-    record_boolean_assignment(_varref("Flag"), "True", env, bool_state)
-    record_boolean_function_call("Other", [_varref("Flag"), True], env, bool_state)
-    record_boolean_function_call("SetBooleanValue", [_varref("Flag")], env, bool_state)
-    record_boolean_function_call("SetBooleanValue", [_varref("Flag"), "True"], env, bool_state)
-    record_boolean_function_call("SetBooleanValue", [_varref("Flag"), True], env, bool_state)
-    assert set(bool_state.true_writes) == {("FLAG", "")}
-    assert bool_state.false_writes == {}
-
-    assert literal_boolean("True") is None
     assert varref_casefold({}) is None
     assert varref_casefold(_varref("")) is None
     assert split_var_ref("") == ("", "")

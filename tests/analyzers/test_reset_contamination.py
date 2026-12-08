@@ -18,7 +18,7 @@ from sattline_parser.models.expressions import Assignment, IfStmt, NotOp, VarRef
 
 from sattlint.analyzers import reset_contamination as reset_contamination_module
 from sattlint.analyzers.framework import AnalysisSharedArtifacts
-from sattlint.reporting.variables_report import ImplicitLatchIssue, ResetContaminationIssue, VariableIssue
+from sattlint.reporting.variables_report import ResetContaminationIssue, VariableIssue
 
 
 def _hdr(name: str) -> ModuleHeader:
@@ -68,38 +68,6 @@ def _reset_modulecode(run_target: str = "Counter", reset_target: str = "Other") 
     )
 
 
-def _typedef_with_latch(name: str) -> ModuleTypeDef:
-    return ModuleTypeDef(
-        name=name,
-        moduleparameters=[],
-        localvariables=[
-            Variable(name="Start", datatype=ScalarDatatype.BOOLEAN),
-            Variable(name="AlarmLatched", datatype=ScalarDatatype.BOOLEAN),
-        ],
-        moduledef=None,
-        modulecode=ModuleCode(
-            equationblocks=[
-                Equation(
-                    name="LatchEq",
-                    position=(0.0, 0.0),
-                    size=(1.0, 1.0),
-                    code=[
-                        IfStmt(
-                            branches=(
-                                (
-                                    _varref("Start"),
-                                    (Assignment(target=_varref("AlarmLatched"), value=True),),
-                                ),
-                            ),
-                            else_block=(),
-                        )
-                    ],
-                )
-            ]
-        ),
-    )
-
-
 def test_state_integrity_top_level_detection_covers_typedef_origin_limit_and_root() -> None:
     typedef_reset = ModuleTypeDef(
         name="ResetType",
@@ -129,13 +97,10 @@ def test_state_integrity_top_level_detection_covers_typedef_origin_limit_and_roo
     )
     typedef_skipped.origin_file = "other.s"
 
-    typedef_latch = _typedef_with_latch("LatchType")
-    typedef_latch.origin_file = "root.s"
-
     bp = BasePicture(
         header=_hdr("Root"),
         datatype_defs=[],
-        moduletype_defs=[typedef_reset, typedef_skipped, typedef_latch],
+        moduletype_defs=[typedef_reset, typedef_skipped],
         localvariables=[
             Variable(name="Start", datatype=ScalarDatatype.BOOLEAN),
             Variable(name="RootLatched", datatype=ScalarDatatype.BOOLEAN),
@@ -190,27 +155,6 @@ def test_state_integrity_top_level_detection_covers_typedef_origin_limit_and_roo
         limit_to_module_path=["Root", "NoMatch"],
     )
     assert limited_reset_issues == []
-
-    latch_issues: list[VariableIssue] = []
-    reset_contamination_module.detect_implicit_latching(bp, latch_issues)
-    assert sorted(
-        (issue.module_path, issue.variable.name) for issue in latch_issues if isinstance(issue, ImplicitLatchIssue)
-    ) == [
-        (["Root"], "RootLatched"),
-        (["Root", "TypeDef:LatchType"], "AlarmLatched"),
-    ]
-
-    limited_latch_issues: list[VariableIssue] = []
-    reset_contamination_module.detect_implicit_latching(
-        bp,
-        limited_latch_issues,
-        limit_to_module_path=["Root", "NoMatch"],
-    )
-    assert [
-        (issue.module_path, issue.variable.name)
-        for issue in limited_latch_issues
-        if isinstance(issue, ImplicitLatchIssue)
-    ] == [(["Root"], "RootLatched")]
 
 
 def _reset_picture(
@@ -293,7 +237,7 @@ def test_reset_contamination_detects_root_modulecode_sequence() -> None:
     ] == [(["Root"], "Counter")]
 
 
-def test_detection_walks_frame_submodules_for_reset_and_latching() -> None:
+def test_detection_walks_frame_submodules_for_reset() -> None:
     child = SingleModule(
         header=_hdr("Child"),
         moduledef=None,
@@ -350,15 +294,9 @@ def test_detection_walks_frame_submodules_for_reset_and_latching() -> None:
     picture = BasePicture(header=_hdr("Root"), submodules=[FrameModule(header=_hdr("Frame"), submodules=[child])])
 
     reset_issues: list[VariableIssue] = []
-    latch_issues: list[VariableIssue] = []
     reset_contamination_module.detect_reset_contamination(
         picture,
         reset_issues,
-        limit_to_module_path=["Root", "Frame", "Child"],
-    )
-    reset_contamination_module.detect_implicit_latching(
-        picture,
-        latch_issues,
         limit_to_module_path=["Root", "Frame", "Child"],
     )
 
@@ -368,9 +306,6 @@ def test_detection_walks_frame_submodules_for_reset_and_latching() -> None:
         and issue.variable.name == "Counter"
         for issue in reset_issues
     )
-    assert [
-        (issue.module_path, issue.variable.name) for issue in latch_issues if isinstance(issue, ImplicitLatchIssue)
-    ] == [(["Root", "Frame", "Child"], "Latch")]
 
 
 def test_reset_contamination_can_consume_shared_indexes() -> None:
@@ -432,7 +367,6 @@ def test_reset_contamination_can_consume_shared_indexes() -> None:
 
     reset_contamination_module.detect_reset_contamination(picture, [], shared_artifacts=shared_artifacts)
     first_build_count = shared_artifacts.counters.local_env_builds
-    reset_contamination_module.detect_implicit_latching(picture, [], shared_artifacts=shared_artifacts)
 
     assert first_build_count == 1
     assert shared_artifacts.counters.local_env_builds == 1

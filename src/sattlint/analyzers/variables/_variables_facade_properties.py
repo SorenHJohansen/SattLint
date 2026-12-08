@@ -14,7 +14,6 @@ from ...resolution.scope import ScopeContext
 from ..shared._validators import ContractMappingValidator, MinMaxValidator, StringMappingValidator
 from ._variables_contracts import TypedefUsageKey
 from ._variables_effect_flow import EffectFlowTracker
-from ._variables_status import ProcedureStatusBinding
 
 
 class _UsageTrackerView(Protocol):
@@ -28,7 +27,7 @@ class _VariablesAnalyzerFacadeState(Protocol):
     _unavailable_libraries: set[str]
     _include_dependency_moduletype_usage: bool
     _alias_links: list[tuple[Variable, Variable, str]]
-    _procedure_status_bindings: dict[int, list[ProcedureStatusBinding]]
+    _status_channel_variable_ids: set[int]
     _ignorable_output_variable_ids: set[int]
     _out_of_origin_consumer_variable_ids: set[int]
     _any_var_index: dict[str, list[Variable]]
@@ -78,8 +77,8 @@ class VariablesAnalyzerFacadePropertiesMixin:
         return self._state()._alias_links
 
     @property
-    def procedure_status_bindings(self) -> dict[int, list[ProcedureStatusBinding]]:
-        return self._state()._procedure_status_bindings
+    def status_channel_variable_ids(self) -> set[int]:
+        return self._state()._status_channel_variable_ids
 
     @property
     def ignorable_output_variable_ids(self) -> set[int]:

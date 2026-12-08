@@ -185,6 +185,9 @@ class SattLintTextualAppImpl(
         self._suppress_analyze_events = False
         self._selected_run_record: RunRecord | None = None
         self._results_run_summaries: list[RunSummary] = []
+        self._results_run_summaries_cache: tuple[RunSummary, ...] = ()
+        self._results_run_summaries_cache_key: tuple[str, int] | None = None
+        self._results_run_summaries_cache_epoch = 0
         self._results_tree_widget: _ResultsTree | None = None
         self._results_pending_run_id: str | None = None
         self._results_findings_widget: _FindingsReport | None = None

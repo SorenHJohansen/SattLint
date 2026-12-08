@@ -57,11 +57,6 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "  Example: 'Scaled = RawInput * 2;' then 'Temp = Scaled + 1;' - "
                 "Scaled only feeds another local value.\n"
                 "\n"
-                "- Implicit latch - a flag is set on one path, never cleared on "
-                "another.\n"
-                "  Example: 'IF StartCmd THEN Running = True; ENDIF;' with no "
-                "'Running = False' on the other path.\n"
-                "\n"
                 "- Reset contamination - a value written during normal operation "
                 "is not reset on reset paths, or an OpSave value is reset when it "
                 "should survive.\n"
@@ -77,11 +72,6 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "blocks are not reported, because the block runs every scan.\n"
                 "  Example: 'Output = InputSignal;' when InputSignal has no init "
                 "value and is never written first.\n"
-                "\n"
-                "- Procedure status ignored - a procedure status output is never "
-                "checked.\n"
-                "  Example: 'RunHomingProcedure(HomingStatus);' and HomingStatus "
-                "is never checked in logic.\n"
                 "\n"
                 "- Shadowing - a local variable hides a variable with the same "
                 "name in an outer scope.\n"
@@ -140,7 +130,6 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "unused_datatype_field",
                 "field_read_only",
                 "read_only_non_const",
-                "procedure_status",
                 "field_never_read",
                 "never_read",
                 "record_component_order_dependence",
@@ -157,7 +146,6 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "unsafe_boolean_default",
                 "read_before_write",
                 "reset_contamination",
-                "implicit_latch",
                 "secure_candidate",
             ),
         ),

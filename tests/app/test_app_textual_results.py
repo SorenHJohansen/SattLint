@@ -1005,6 +1005,33 @@ def test_results_selected_run_without_findings_says_so(monkeypatch: pytest.Monke
     asyncio.run(_run())
 
 
+def test_results_run_summaries_are_cached_until_invalidated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    summaries = [
+        SimpleNamespace(run_id="same-path", project_path="/p/a.slproj", project_tag="RootProgram"),
+    ]
+    calls: list[int] = []
+    monkeypatch.setattr(results_module, "list_runs", lambda **_kwargs: calls.append(1) or list(summaries))
+    app_instance = SimpleNamespace(
+        _cfg={"analyzed_programs_and_libraries": ["RootProgram"]},
+        _project_path=Path("/p/a.slproj"),
+        _results_run_summaries_cache=(),
+        _results_run_summaries_cache_key=None,
+        _results_run_summaries_cache_epoch=0,
+    )
+    app_instance._current_project_path = lambda: results_module._current_project_path(_results_host(app_instance))
+    host = _results_host(app_instance)
+
+    assert [summary.run_id for summary in results_module._results_run_summaries(host)] == ["same-path"]
+    assert [summary.run_id for summary in results_module._results_run_summaries(host)] == ["same-path"]
+    assert len(calls) == 1
+
+    results_module._invalidate_results_run_cache(host)
+    assert [summary.run_id for summary in results_module._results_run_summaries(host)] == ["same-path"]
+    assert len(calls) == 2
+
+
 def test_results_run_summaries_match_the_project_path_and_drop_legacy_runs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1733,6 +1760,7 @@ def test_textual_results_run_list_tracks_the_selected_run(monkeypatch: pytest.Mo
             assert app_instance._selected_run_record.run_id == "w7d-run-2"
 
             monkeypatch.setattr(results_module, "list_runs", lambda **_kwargs: ())
+            app_instance._invalidate_results_run_cache()
             app_instance._refresh_results_view()
             await pilot.pause()
 

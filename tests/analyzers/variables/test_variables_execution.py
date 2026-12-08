@@ -77,50 +77,6 @@ def _run_phase(helper: Any, phase: str, callback: Callable[[], object]) -> None:
     variables_execution_impl._run_timed_phase(helper, phase, callback)
 
 
-def test_variables_execution_collect_basepicture_issues_covers_procedure_status_branch() -> None:
-    procedure_var = Variable(name="ProcedureVar", datatype=ScalarDatatype.INTEGER)
-    bp = BasePicture(
-        header=_hdr("Root"),
-        datatype_defs=[],
-        moduletype_defs=[],
-        localvariables=[procedure_var],
-        submodules=[],
-        modulecode=None,
-        moduledef=None,
-    )
-    issues: list[tuple[IssueKind, tuple[str, ...], str, str, str | None]] = []
-
-    def _get_usage(variable: Variable) -> _UsageStub:
-        return _UsageStub(read=True) if variable is procedure_var else _UsageStub()
-
-    def _procedure_status_issue(
-        variable: Variable,
-        _usage: object,
-    ) -> tuple[str, str | None] | None:
-        if variable is procedure_var:
-            return ("procedure-status", "Status")
-        return None
-
-    def _append_issue(issue: VariableIssue) -> None:
-        _capture_issue(issues, issue)
-
-    helper = _ns(
-        bp=bp,
-        _selected_issue_kinds=None,
-        _get_usage=_get_usage,
-        _procedure_status_issue=_procedure_status_issue,
-        _append_issue=_append_issue,
-        _has_output_effect=_returns_false,
-        _has_procedure_status_binding=_returns_false,
-        _is_const_candidate=_returns_true,
-        _collect_issues_from_module=_noop,
-    )
-
-    variables_execution_impl._collect_basepicture_issues(helper, ["Root"])
-
-    assert issues == [(IssueKind.PROCEDURE_STATUS, ("Root",), "ProcedureVar", "procedure-status", "Status")]
-
-
 def test_variables_execution_collect_basepicture_issues_covers_write_without_effect_branch() -> None:
     effect_var = Variable(name="EffectVar", datatype=ScalarDatatype.INTEGER)
     bp = BasePicture(
@@ -144,10 +100,10 @@ def test_variables_execution_collect_basepicture_issues_covers_write_without_eff
         bp=bp,
         _selected_issue_kinds=None,
         _get_usage=_get_usage,
-        _procedure_status_issue=_noop,
         _append_issue=_append_issue,
         _has_output_effect=_returns_false,
-        _has_procedure_status_binding=_returns_false,
+        _has_ignorable_output_binding=_returns_false,
+        _has_status_channel_binding=_returns_false,
         _is_const_candidate=_returns_true,
         _collect_issues_from_module=_noop,
     )
@@ -155,71 +111,6 @@ def test_variables_execution_collect_basepicture_issues_covers_write_without_eff
     variables_execution_impl._collect_basepicture_issues(helper, ["Root"])
 
     assert issues == [(IssueKind.WRITE_WITHOUT_EFFECT, ("Root",), "EffectVar", "localvariable", None)]
-
-
-def test_variables_execution_collect_typedef_issues_covers_moduleparameter_procedure_status_branch() -> None:
-    procedure_param = Variable(name="ProcedureParam", datatype=ScalarDatatype.INTEGER)
-    moduletype = ModuleTypeDef(
-        name="WorkerType",
-        moduleparameters=[procedure_param],
-        localvariables=[],
-        submodules=[],
-        moduledef=None,
-        modulecode=None,
-    )
-    bp = BasePicture(
-        header=_hdr("Root"),
-        datatype_defs=[],
-        moduletype_defs=[moduletype],
-        localvariables=[],
-        submodules=[],
-        modulecode=None,
-        moduledef=None,
-    )
-    issues: list[tuple[IssueKind, tuple[str, ...], str, str, str | None]] = []
-
-    def _get_usage(variable: Variable) -> _UsageStub:
-        return _UsageStub(read=True) if variable is procedure_param else _UsageStub()
-
-    def _procedure_status_issue(
-        variable: Variable,
-        _usage: object,
-    ) -> tuple[str, str | None] | None:
-        if variable is procedure_param:
-            return ("procedure-status", "Status")
-        return None
-
-    def _append_issue(issue: VariableIssue) -> None:
-        _capture_issue(issues, issue)
-
-    helper = _ns(
-        bp=bp,
-        _limit_to_module_path=None,
-        _selected_issue_kinds=None,
-        _update_status=_noop,
-        _analyze_typedef=_noop,
-        _compute_effective_output_keys=_empty_effective_output_keys,
-        _is_from_root_origin=_always_root_origin,
-        _get_usage=_get_usage,
-        _procedure_status_issue=_procedure_status_issue,
-        _append_issue=_append_issue,
-        _has_output_effect=_returns_false,
-        _has_procedure_status_binding=_returns_false,
-        _is_const_candidate=_returns_true,
-        _collect_issues_from_module=_noop,
-    )
-
-    variables_execution_impl._collect_typedef_issues(helper)
-
-    assert issues == [
-        (
-            IssueKind.PROCEDURE_STATUS,
-            ("Root", "TypeDef:WorkerType"),
-            "ProcedureParam",
-            "procedure-status",
-            "Status",
-        )
-    ]
 
 
 def test_variables_execution_collect_typedef_issues_returns_early_for_scoped_runs() -> None:
@@ -318,7 +209,7 @@ def test_variables_execution_run_records_phase_timings() -> None:
         _analyze_root_scope=_noop,
         _analyze_library_dependency_typedef_usage=_noop,
         _apply_alias_back_propagation=_noop,
-        _propagate_procedure_status_bindings=_noop,
+        _propagate_status_bindings=_noop,
         _run_post_traversal_analyses=_noop,
         _collect_basepicture_issues=_noop,
         _collect_typedef_issues=_noop,
@@ -378,7 +269,7 @@ def test_variables_execution_run_skips_irrelevant_phases_for_unused_only() -> No
         _analyze_root_scope=_noop,
         _analyze_library_dependency_typedef_usage=_noop,
         _apply_alias_back_propagation=_noop,
-        _propagate_procedure_status_bindings=_noop,
+        _propagate_status_bindings=_noop,
         _run_post_traversal_analyses=_noop,
         _collect_basepicture_issues=_noop,
         _collect_typedef_issues=_noop,
@@ -493,7 +384,7 @@ def test_variables_execution_run_debug_logs_phase_counts_and_aggregated_unresolv
         _update_status=_noop,
         _analyze_library_dependency_typedef_usage=_noop,
         _apply_alias_back_propagation=_noop,
-        _propagate_procedure_status_bindings=_noop,
+        _propagate_status_bindings=_noop,
         _run_post_traversal_analyses=_noop,
         _collect_typedef_issues=_noop,
         _add_global_scope_minimization_issues=_noop,
