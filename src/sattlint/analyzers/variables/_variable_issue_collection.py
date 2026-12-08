@@ -23,7 +23,11 @@ from ...config.analysis import (
     magic_number_allowed_values,
     magic_number_ignore_below,
 )
-from ...models._variable_issues import DECLARATION_ROLE_LOCAL_VARIABLE
+from ...models._variable_issues import (
+    DECLARATION_ROLE_LOCAL_VARIABLE,
+    DECLARATION_ROLE_MODULE_PARAMETER,
+    DeclarationRole,
+)
 from ...models.usage import VariableUsage
 from ...reporting.variables_report import (
     FieldNeverReadIssue,
@@ -99,6 +103,15 @@ def _iter_access_graph_by_path_items(
     return list(fallback_index.items())
 
 
+def _events_for_declaration(events: list[AccessEvent], variable_id: int) -> list[AccessEvent]:
+    """Accesses that resolved to this declaration.
+
+    Only a real access event carries declaration identity. Test doubles and
+    older path-only events keep the path-based behavior.
+    """
+    return [event for event in events if event.declaration_id is None or event.declaration_id == variable_id]
+
+
 def _record_access_event(
     summary: _RootVariableAccessSummary,
     event: AccessEvent,
@@ -135,7 +148,7 @@ def _build_root_variable_access_summaries(
         return cached_summaries
 
     root_key = identifier_key(self.bp.header.name)
-    root_variables = {identifier_key(variable.name) for variable in self.bp.localvariables or []}
+    root_variables = {identifier_key(variable.name): variable for variable in self.bp.localvariables or []}
     summaries: dict[str, _RootVariableAccessSummary] = {}
 
     for path_key, events in _iter_access_graph_by_path_items(self):
@@ -143,11 +156,20 @@ def _build_root_variable_access_summaries(
             continue
 
         variable_key = path_key[1]
-        if variable_key not in root_variables:
+        variable = root_variables.get(variable_key)
+        if variable is None:
+            continue
+
+        # A path segment is not identity. A submodule named like a global can
+        # produce a canonical path under the same key, so require the access to
+        # name this declaration. Older/manual events without identity keep the
+        # path-based behavior.
+        matching = _events_for_declaration(events, id(variable))
+        if not matching:
             continue
 
         summary = summaries.setdefault(variable_key, _RootVariableAccessSummary())
-        for event in events:
+        for event in matching:
             _record_access_event(summary, event, label_start=1)
 
     state._root_variable_access_summary_cache_token = cache_token
@@ -155,9 +177,9 @@ def _build_root_variable_access_summaries(
     return summaries
 
 
-def _build_moduletype_variable_access_summaries(
+def _build_moduletype_variable_access_summaries(  # noqa: PLR0915
     self: VariablesAnalyzer,
-) -> list[tuple[tuple[str, ...], Variable, _RootVariableAccessSummary]]:
+) -> list[tuple[tuple[str, ...], Variable, _RootVariableAccessSummary, DeclarationRole]]:
     """Fan-in/out summaries for root-owned module-type local variables.
 
     A library's largest shared state usually lives in a module type, not in the
@@ -167,16 +189,17 @@ def _build_moduletype_variable_access_summaries(
     are shared by every instantiation and are counted for each of them.
     """
     moduletype_variables: dict[int, Variable] = {}
+    moduletype_parameter_ids: set[int] = set()
     for moduletype in self.bp.moduletype_defs or []:
         if not self._is_from_root_origin(
             getattr(moduletype, "origin_file", None),
             getattr(moduletype, "origin_lib", None),
         ):
             continue
-        for variable in (
-            *(moduletype.moduleparameters or []),
-            *(moduletype.localvariables or []),
-        ):
+        for variable in moduletype.moduleparameters or []:
+            moduletype_variables[id(variable)] = variable
+            moduletype_parameter_ids.add(id(variable))
+        for variable in moduletype.localvariables or []:
             moduletype_variables[id(variable)] = variable
     if not moduletype_variables:
         return []
@@ -228,6 +251,9 @@ def _build_moduletype_variable_access_summaries(
                 continue
             variable_id = id(variable)
             variables[variable_id] = variable
+            matching = _events_for_declaration(events, variable_id)
+            if not matching:
+                break
             if context_key in typedef_body_contexts:
                 target_contexts = target_contexts_by_variable[variable_id]
             else:
@@ -237,12 +263,19 @@ def _build_moduletype_variable_access_summaries(
                     (target_context, variable_id),
                     _RootVariableAccessSummary(),
                 )
-                for event in events:
+                for event in matching:
                     _record_access_event(summary, event, label_start=split)
             break
 
     return [
-        (display_by_context[context_key], variables[variable_id], summary)
+        (
+            display_by_context[context_key],
+            variables[variable_id],
+            summary,
+            DECLARATION_ROLE_MODULE_PARAMETER
+            if variable_id in moduletype_parameter_ids
+            else DECLARATION_ROLE_LOCAL_VARIABLE,
+        )
         for (context_key, variable_id), summary in summaries.items()
     ]
 
@@ -854,12 +887,13 @@ def _add_high_fan_in_out_issues(self: VariablesAnalyzer) -> None:
             HighFanInOutIssue(
                 module_path=[self.bp.header.name],
                 variable=variable,
-                role=f"{variable.name}: {role}",
+                role=role,
+                declaration_role=DECLARATION_ROLE_LOCAL_VARIABLE,
             )
         )
         added_issue_count += 1
 
-    for context_path, variable, summary in _build_moduletype_variable_access_summaries(self):
+    for context_path, variable, summary, declaration_role in _build_moduletype_variable_access_summaries(self):
         role = _fan_in_out_role(summary, threshold=threshold)
         if not role:
             continue
@@ -868,7 +902,8 @@ def _add_high_fan_in_out_issues(self: VariablesAnalyzer) -> None:
             HighFanInOutIssue(
                 module_path=list(context_path),
                 variable=variable,
-                role=f"{variable.name}: {role}",
+                role=role,
+                declaration_role=declaration_role,
             )
         )
         added_issue_count += 1
@@ -908,7 +943,7 @@ def _add_global_scope_minimization_issues(self: VariablesAnalyzer) -> None:
         if not common_prefix:
             continue
 
-        candidate_scope = ".".join(summary.display_paths.get(tuple(common_prefix), tuple(common_prefix)))
+        candidate_scope = _display_for_prefix(summary, tuple(common_prefix))
         access_summaries = [
             ".".join(summary.display_paths.get(module_key, module_key))
             for module_key in sorted(summary.access_module_keys)
@@ -931,12 +966,29 @@ def _add_global_scope_minimization_issues(self: VariablesAnalyzer) -> None:
     )
 
 
+def _display_for_prefix(
+    summary: _RootVariableAccessSummary,
+    prefix: tuple[str, ...],
+) -> str:
+    """The declared spelling of a common module-path prefix.
+
+    ``display_paths`` only holds full access keys, so the common prefix of
+    several children may not be a key. Take the prefix from any full access
+    path that starts with it instead of falling back to the folded key.
+    """
+    for module_key, display_path in summary.display_paths.items():
+        if module_key[: len(prefix)] == prefix:
+            return ".".join(display_path[: len(prefix)])
+    return ".".join(prefix)
+
+
 def _is_exempt_magic_number(value: int | float, config: Mapping[str, object] | None) -> bool:
     """Whether a literal is structural rather than a magic number.
 
-    Only integers are exempted: zero always, a magnitude below the configured
-    threshold, and any exact value a project lists as a known constant. A float
-    literal is meaningful on its own, so it is still reported.
+    Zero is always exempt. Other integers are exempt when their magnitude is
+    below the configured threshold or the exact value is listed as a known
+    constant. A non-zero float literal is meaningful on its own, so it is
+    reported.
     """
     if value == 0:
         return True
@@ -955,6 +1007,11 @@ def _add_magic_number_issue(
         return
     if not _should_collect_issue_kind(self, IssueKind.MAGIC_NUMBER):
         return
+    if span is not None:
+        literal_key = (span.start, span.end, span.line, span.column, value)
+        if literal_key in self._seen_magic_numbers:
+            return
+        self._seen_magic_numbers.add(literal_key)
 
     self.append_issue(
         MagicNumberIssue(

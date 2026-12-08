@@ -27,6 +27,7 @@ from ..application.cancellation import AnalysisCancellation
 from ..config.review_paths import review_output_dir_location
 from ..config.types import ConfigDict
 from ..core.progress import AnalysisProgressEvent
+from ..utils.terminal_text import sanitize_terminal_text
 from ._app_textual_actions import _label_value_renderable
 from ._app_textual_shared import (
     _ANALYZER_LIST_ID_PREFIX,
@@ -651,6 +652,9 @@ def _execute_analyzers(
 def _finish_analysis_run(self: _AnalyzeHost, result: object) -> None:
     run_id = _stringify_value(getattr(result, "run_id", "")).strip()
     if not run_id:
+        # Even an unpersisted run may have pruned old history, so the cached
+        # listing must not keep showing records that no longer exist.
+        self._invalidate_results_run_cache()
         self._write_output("This run was not saved to run history, so the Results view still shows earlier runs.")
         self.set_status(
             "This run was not saved to run history. The Results view still shows earlier runs.",
@@ -831,7 +835,9 @@ def _refresh_change_review_label(self: _AnalyzeHost) -> None:
     outcome = self._last_review_outcome
     if outcome is None:
         default_dir = review_output_dir_location(self._cfg)
-        label_widget.update(f"No Change Review generated in this session. Default output folder: {default_dir}")
+        label_widget.update(
+            sanitize_terminal_text(f"No Change Review generated in this session. Default output folder: {default_dir}")
+        )
         return
     lines = [f"Last output folder: {outcome.output_dir}"]
     for generated in outcome.generated:
@@ -842,7 +848,7 @@ def _refresh_change_review_label(self: _AnalyzeHost) -> None:
         lines.append(f"  {generated.target}: {html_path}")
     for failure in outcome.failures:
         lines.append(f"  {failure.target}: {failure.message}")
-    label_widget.update("\n".join(lines))
+    label_widget.update(sanitize_terminal_text("\n".join(lines), keep_newlines=True))
 
 
 class _TextualAnalyzeMixin:

@@ -8,7 +8,7 @@ from typing import cast
 
 from sattlint.config.defaults import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
-from sattlint.config.validation import validate_loaded_config
+from sattlint.config.validation import target_exists, validate_effective_config, validate_loaded_config
 
 
 def _config(program_dir: Path, **overrides: object) -> ConfigDict:
@@ -96,3 +96,32 @@ def test_a_target_that_needs_a_library_root_validates_that_root(tmp_path: Path) 
 
     assert not result.passed
     assert [error.key_path for error in result.errors] == ["other_lib_dirs[0]"]
+
+
+def test_target_exists_uses_the_parser_unit_name_rule(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    _write_program(programs, "Straße")
+    _write_program(programs, "A" * 21)
+    _write_program(programs, "Bad Name")
+    _write_program(programs, "Bad.Name")
+    cfg = _config(programs)
+
+    assert target_exists("Straße", cfg)
+    assert target_exists("A" * 21, cfg)
+    assert not target_exists("Bad Name", cfg)
+    assert not target_exists("Bad.Name", cfg)
+
+
+def test_effective_validation_reports_an_invalid_analyzer_setting(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    cfg = cast(dict[str, object], _config(programs))
+    cfg.pop("analyzers")
+    cfg["analysis"] = {"module_grid": "x"}
+
+    result = validate_effective_config(cfg)
+
+    assert not result.passed
+    assert [(error.key_path, error.message) for error in result.errors] == [
+        ("analysis.module_grid", "analysis.module_grid must be a positive number")
+    ]

@@ -331,38 +331,43 @@ its reason.
 
 Approved only for foreign-platform code, optional-dependency import fallbacks,
 `TYPE_CHECKING` blocks, interpreter entry guards, and typed protocol stubs.
-Every entry needs file, line/block, reason, and wave.
+Every entry needs file, location, reason, and wave. A location is one or more
+line numbers, or a backticked fragment of the pragma line when a line number is
+not stable; `tests/test_coverage_register.py` accepts either form and fails when
+a fragment no longer appears on a coverage pragma line.
 
 | File | Location | Reason | Wave |
 | --- | --- | --- | --- |
-| `config/io.py` | 249-250, 254-255 | Serializer invariants already enforced by `_value_validation_errors` before normalization. | 1 |
-| `config/io.py` | 157->146 | A validated section is either a table or absent; the false/false arc cannot occur. | 1 |
-| `config/string_capacities.py` | 141-142 | Value guard repeats `_mapping_capacity_problems`, which runs immediately before extraction. | 1 |
-| `runs/io.py` | 762->761 | Guard also narrows the element type for the checker after an `all(...)` test. | 1 |
-| `utils/_comment_scanning.py` | 297->300 | `next_ch` equals a non-empty quote, so the None arc cannot occur; the guard narrows the helper argument. | 1 |
-| `reporting/variables_report.py` | 417-418 | The unknown-parameter-target kind is retired data: preserved for stored runs, deliberately omitted from the summary. The existing contract test asserts no section is shown. | 1 |
-| `__main__.py` | 5-6 | `python -m sattlint` entry guard; a subprocess test proves the exit path but the parent coverage run cannot record it. | 7 |
-| `core/_semantic_snapshot.py` | 226->227 | This lookup seam always receives a source path; the guard exists to narrow the Optional return. | 3 |
-| `core/_semantic_index_reference_support.py` | 166->167 | Definition keys come from the same occurrence's padded segment list, so a miss cannot occur. | 3 |
-| `analyzers/dataflow/_dataflow_conditions.py` | 164-166, 198-199, 225-226, 314-315 | Defensive fallbacks for a compare operator, UNKNOWN literal, raw float, and a ternary-parts disagreement that no producer creates. | 4 |
-| `analyzers/dataflow/_dataflow_condition_facts.py` | 34->24, 66->56 | Produced compare facts use only `==` and `<>`. | 4 |
-| `analyzers/dataflow/_dataflow_issue_reporting.py` | 144-145 | Every grouped entry is created with one of its three lists populated. | 4 |
-| `analyzers/dataflow/_dataflow_state.py` | 247->241 | Pending writes are filtered before the pop; nothing mutates the map in between. | 4 |
-| `analyzers/dataflow/_dataflow_traversal.py` | 468->463 | The repeat lookup uses the scope that just resolved the variable. | 4 |
-| `analyzers/icf/__init__.py` | 185->167, 922-932 | Resolved non-empty paths end on a module node; validation already proved the leaf datatype resolves. | 5 |
-| `analyzers/shared/_validators.py` | 102->105 | The bounded-literal arm is reachable only for `str` literals, which take the preceding branch. | 5 |
-| `analyzers/string_usage/_checks.py` | 261-262 | String declarations always resolve a capacity. | 5 |
-| `analyzers/reset_contamination/__init__.py` | 126-127 | The visited-set guard is populated before the active-set guard. | 5 |
-| `analyzers/same_cycle.py` | 179-180, 299-300 | Every walked path is registered; root typedefs are unique. | 5 |
-| `analyzers/_dependency_usage_scope_support.py` | 130-131 | A parameter mapping always names a target. | 5 |
-| `analyzers/_registry_dispatch.py` | 70-71 | Registry wrapper exercised through the registry entry point. | 5 |
-| `change_review/semantic_diff.py` | 335-337, 345-346, 679-680, 707-708, 868->877 | Shapes are always tuples; connection and module unions guarantee one side; add/remove arms already returned. | 6 |
-| `change_review/review.py` | 104-105, 322->325, 327->333 | Earlier guards bound the span; one coalesced location and one block always exist. | 6 |
-| `change_review/source.py` | 216-217 | `split_source_lines` always yields at least one line. | 6 |
-| `change_review/impact.py` | 271-272, 276-277, 298-299, 330->328 | Touch-index identities and block maps come from one version; a context always names a containing object. | 6 |
-| `project/targets.py` | 227->232 | Ordered roots drop a root whose real path repeats an earlier one. | 6 |
-| `project/models.py` | 108->113 | `to_config_dict` always supplies an `analysis` mapping. | 6 |
-| `ui/_app_textual_widgets.py` | 44 | Private Textual import guard; it only runs on a Textual version outside the pinned `>=8.2.7,<9` range. | post-8 |
+| `config/io.py` | 159, 251, 256 | A validated section is either a table or absent; validation rejects `None` and `normalize` always returns a table. | 1 |
+| `config/string_capacities.py` | 141 | Value guard repeats `_mapping_capacity_problems`, which runs immediately before extraction. | 1 |
+| `runs/io.py` | `the preceding check guarantees mappings` | Guard also narrows the element type for the checker after an `all(...)` test. | 1 |
+| `utils/_comment_scanning.py` | 295 | `next_ch` equals a non-empty quote, so the None arc cannot occur; the guard narrows the helper argument. | 1 |
+| `reporting/variables_report.py` | 421 | The unknown-parameter-target kind is retired data: preserved for stored runs, deliberately omitted from the summary. The existing contract test asserts no section is shown. | 1 |
+| `__main__.py` | 5 | `python -m sattlint` entry guard; a subprocess test proves the exit path but the parent coverage run cannot record it. | 7 |
+| `core/_semantic_snapshot.py` | 224 | This lookup seam always receives a source path; the guard exists to narrow the Optional return. | 3 |
+| `core/_semantic_index_reference_support.py` | 166 | Definition keys come from the same occurrence's padded segment list, so a miss cannot occur. | 3 |
+| `analyzers/dataflow/_dataflow_conditions.py` | 164, 196, 226, 315 | Defensive fallbacks for a compare operator, UNKNOWN literal, raw float, and a ternary-parts disagreement that no producer creates. | 4 |
+| `analyzers/dataflow/_dataflow_condition_facts.py` | 36, 68 | Produced compare facts use only `==` and `<>`. | 4 |
+| `analyzers/dataflow/_dataflow_issue_reporting.py` | 144 | Every grouped entry is created with one of its three lists populated. | 4 |
+| `analyzers/dataflow/_dataflow_state.py` | 247 | Pending writes are filtered before the pop; nothing mutates the map in between. | 4 |
+| `analyzers/dataflow/_dataflow_traversal.py` | 464 | The repeat lookup uses the scope that just resolved the variable. | 4 |
+| `analyzers/icf/__init__.py` | 187, 924 | Resolved non-empty paths end on a module node; validation already proved the leaf datatype resolves. | 5 |
+| `analyzers/shared/_validators.py` | 104 | The bounded-literal arm is reachable only for `str` literals, which take the preceding branch. | 5 |
+| `analyzers/string_usage/_checks.py` | 261 | String declarations always resolve a capacity. | 5 |
+| `analyzers/reset_contamination/__init__.py` | 124 | The visited-set guard is populated before the active-set guard. | 5 |
+| `analyzers/same_cycle.py` | 180, 300 | Every walked path is registered; root typedefs are unique. | 5 |
+| `analyzers/_dependency_usage_scope_support.py` | 130 | A parameter mapping always names a target. | 5 |
+| `analyzers/_registry_dispatch.py` | 70, 71 | Registry wrapper exercised through the registry entry point. | 5 |
+| `analyzers/string_inference.py` | 459, 483, 839, 1033 | Literal bindings always carry a target name, contexts are built from module code, unary operators are `+` or `-`, and callers pass a resolved target name. The guards narrow the Optional and enum types for the checker. | 5 |
+| `change_review/semantic_diff.py` | 339, 341, 349, 766, 794, 976 | Shapes are always tuples; connection and module unions guarantee one side; add/remove arms already returned. | 6 |
+| `change_review/review.py` | 106, 324, 329 | Earlier guards bound the span; one coalesced location and one block always exist. | 6 |
+| `change_review/source.py` | 216 | `split_source_lines` always yields at least one line. | 6 |
+| `change_review/impact.py` | 275, 280, 302, 338 | Touch-index identities and block maps come from one version; a context always names a containing object. | 6 |
+| `project/targets.py` | `ordered roots drop duplicate real paths`, `same file reached through two roots` | Ordered roots drop a root whose real path repeats an earlier one, and the same file can be reached through two roots. | 6 |
+| `project/models.py` | 108 | `to_config_dict` always supplies an `analysis` mapping. | 6 |
+| `cache/__init__.py` | `Windows has no user ids` | Windows has no user ids, so the fallback names the default writer for the cache key path. | post-8 |
+| `ui/_app_textual_actions.py` | `runtime-only fallback` | Runtime-only fallback in the action worker; a handler failure is reported through the UI. | post-8 |
+| `ui/_app_textual_widgets.py` | `only reached on an unsupported Textual install` | Private Textual import guard; it only runs on a Textual version outside the pinned `>=8.2.7,<9` range. | post-8 |
 
 Resolved after Wave 8:
 

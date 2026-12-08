@@ -151,6 +151,11 @@ from sattline_parser.project import (
     resolve_distribution_companion_path,
     resolve_graphics_companion_path,
 )
+
+# The parser publishes the unit-name predicate from its discovery module. It is
+# re-exported here so target discovery and configuration validation apply the
+# same rule the parser's own resolver uses.
+from sattline_parser.project.discovery import is_unit_name
 from sattline_parser.types import (
     FieldGraph,
     FieldSpec,
@@ -306,6 +311,7 @@ __all__ = [
     "is_numeric",
     "is_numeric_datatype",
     "is_string_simple_type",
+    "is_unit_name",
     "is_valid_duration_literal",
     "is_valid_time_literal",
     "iter_literal_leaves",

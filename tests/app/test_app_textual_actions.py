@@ -2061,3 +2061,47 @@ def test_analysis_setting_button_dispatch_returns_after_handling(monkeypatch: py
     monkeypatch.setattr(app_instance, "_handle_analysis_setting_button", lambda _button_id: True)
 
     app_instance.on_button_pressed(Button.Pressed(Button("", id="setup-edit-analysis-cyclomatic_step_threshold")))
+
+
+def test_textual_persist_project_writes_only_project_owned_analysis_keys() -> None:
+    app_instance = make_textual_app(
+        cfg={
+            "analyzed_programs_and_libraries": ["TargetA"],
+            "analysis": {
+                "fan_in_out_threshold": 9,
+                "cyclomatic_module_threshold": 33,
+                "cyclomatic_step_threshold": 12,
+            },
+        }
+    )
+    assert app_instance._project is not None
+    app_instance._project.data["analysis"] = {"cyclomatic_step_threshold": 12}
+    app_instance._edited_analysis_keys = set()
+
+    assert app_instance._persist_project() is True
+
+    saved = load_project(app_instance._project.path)
+    assert saved.data["analysis"] == {"cyclomatic_step_threshold": 12}
+
+
+def test_textual_persist_project_adds_an_explicitly_edited_analysis_key() -> None:
+    app_instance = make_textual_app(
+        cfg={
+            "analyzed_programs_and_libraries": ["TargetA"],
+            "analysis": {
+                "fan_in_out_threshold": 9,
+                "cyclomatic_step_threshold": 12,
+            },
+        }
+    )
+    assert app_instance._project is not None
+    app_instance._project.data["analysis"] = {"cyclomatic_step_threshold": 12}
+    app_instance._edited_analysis_keys = {"fan_in_out_threshold"}
+
+    assert app_instance._persist_project() is True
+
+    saved = load_project(app_instance._project.path)
+    assert saved.data["analysis"] == {
+        "cyclomatic_step_threshold": 12,
+        "fan_in_out_threshold": 9,
+    }

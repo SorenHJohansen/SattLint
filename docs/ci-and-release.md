@@ -9,7 +9,7 @@ desktop platforms are Linux and Windows.
 
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
-| `ci.yml` | Pull request, push to `main`, manual, reusable call, nightly schedule | Lint, type-check, test, benchmark ratios, fuzz, dependency audit, docs checks, packaging on 3.13 and 3.14. |
+| `ci.yml` | Pull request, push to `main`, manual, reusable call, nightly schedule | Lint, type-check, covered tests on 3.13, non-UI tests on 3.14, benchmark ratios, fuzz, dependency audit, docs checks, packaging on 3.13 and 3.14. |
 | `publish.yml` | `v*` tag or manual dispatch | Run the release gate, build with a fixed `SOURCE_DATE_EPOCH`, verify the exact archive contents, install and analyze both the wheel and the sdist in clean environments, checksum the validated files, and publish those files to PyPI. |
 | `scorecard.yml` | Weekly schedule and push to `main` | OpenSSF supply-chain analysis. |
 
@@ -34,6 +34,14 @@ desktop platforms are Linux and Windows.
     package version, the UI import, and the CLI entry point. The packaging
     matrix below proves the wheel and the sdist on both supported interpreters;
     this step is the quick 3.13 smoke inside the gate.
+
+### Python 3.14 lane
+
+Runs the non-UI pytest selection (`-m "not ui"`) on Python 3.14. The covered gate
+stays on 3.13, so the suite is measured once, while the 3.14 lane proves the
+other supported interpreter runs the same tests. Textual shell tests are
+excluded because they need the UI event loop and already run on the covered
+lane.
 
 ### Windows gate
 
@@ -68,15 +76,19 @@ Runs on Python 3.13 and 3.14. Each job:
 ### Benchmark
 
 Runs the deterministic `bench/` harness on the shared Linux runner for every
-pull request and `main` push. The merge gate is ratio-based: warm over cold, 200
-units over 50, and per-line cost must stay under the limits in
-`bench/baseline.json`. The warm-over-cold limit is tight enough to catch a lost
-warm target path; the size and per-line limits stay loose for shared-runner
-noise. The benchmark uses `--no-save`, because a saved run builds the module
-tree the Results view needs and deliberately keeps the full load path. The job
-also runs the harness self-check, which proves a synthetic regression fails the
-same evaluator. It does not apply an absolute wall-clock limit, so shared-runner
-variance cannot flake the gate.
+pull request and `main` push. The merge gate is ratio-based: the limits are the
+`RATIO_LIMITS` mapping in `bench/run_benchmark.py`, covering warm over cold, 200
+units over 50, per-line cost, saved over unsaved, and edit over warm. The
+harness measures four scenarios: `small`, `large`, `dense`, and `edit`. The
+unsaved `cold`, `warm`, and `no_cache` modes pass `--no-save`; the persisted
+`saved` and `edit` modes deliberately omit it, because they measure the default
+stored path that builds the module tree the Results view needs. The
+warm-over-cold limit is tight enough to catch a lost warm target path; the size
+and per-line limits stay loose for shared-runner noise. The job also runs the
+harness self-check, which proves a synthetic ratio regression, a zero-finding
+fixture document, and a missing or mismatched absolute baseline fail the same
+evaluators. It does not apply an absolute wall-clock limit on this runner, so
+shared-runner variance cannot flake the gate.
 
 The same job analyzes the committed branch-heavy performance corpus and gates
 peak RSS, wall time, and each analyzer's share of analyzer time. The fixture
@@ -94,9 +106,11 @@ the measured 63 MB cold peak and 2 second cold run.
 
 A separate `benchmark-budget` job runs from the nightly schedule on the
 repository's fixed self-hosted Linux x86_64 runner. It compares the medians with
-the committed baseline and fails when one grows by more than 25 percent. Refresh
-the baseline on that runner before relying on the budget. See
-[Development](development.md).
+the committed baseline and fails when one grows by more than 25 percent. It also
+fails when the baseline has no median for a measured scenario or mode, or when
+the baseline metadata no longer matches the runner, interpreter, parser, or
+benchmark config. Refresh the baseline on that runner before relying on the
+budget. See [Development](development.md).
 
 ### Fuzz smoke
 

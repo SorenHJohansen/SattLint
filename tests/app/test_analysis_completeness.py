@@ -131,7 +131,8 @@ def test_an_undeclared_variable_is_counted_in_json_and_named_in_text(
     code, out, _err = _analyze(capsys, project, output_format="text")
     assert code == 0
     assert "Completeness: 1 of 1 target(s) analyzed." in out
-    assert "Parser diagnostics accepted without a finding: UNDEFINED_VARIABLE: 1" in out
+    assert "Parser diagnostics accepted without a finding: undefined name: 1" in out
+    assert "UNDEFINED_VARIABLE" not in out
     assert "not a clean result" not in out
 
 
@@ -286,4 +287,5 @@ def test_an_unavailable_library_is_reported_in_json_and_text(
     code, out, _err = _analyze(capsys, project, output_format="text")
     assert code == 0
     assert "Library could not be loaded: MISSINGVENDORLIB" in out
-    assert "UNKNOWN_DATATYPE_NAME: 3" in out
+    assert "unknown datatype name: 3" in out
+    assert "UNKNOWN_DATATYPE_NAME" not in out

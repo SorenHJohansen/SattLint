@@ -400,7 +400,7 @@ class HighFanInOutIssue(VariableTargetIssue):
     kind: ClassVar[Literal[IssueKind.HIGH_FAN_IN_OUT]] = IssueKind.HIGH_FAN_IN_OUT
 
     def __str__(self) -> str:
-        return _role_issue_text(self.module_path, self.role)
+        return _variable_issue_text(self.module_path, self.variable, self.role)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

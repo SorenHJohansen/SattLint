@@ -23,6 +23,7 @@ from textual.css.query import NoMatches, WrongType
 
 from ..application.progress_text import analysis_start_message
 from ..core.progress import AnalysisProgressEvent, ProgressPhase
+from ..utils.terminal_text import sanitize_terminal_label
 from ._app_textual_shared import _CompatStatic
 
 if TYPE_CHECKING:
@@ -133,19 +134,21 @@ def _format_duration_seconds(seconds: float) -> str:
 
 
 def _analysis_phase_text(state: _AnalysisProgressState) -> str:
+    target_name = sanitize_terminal_label(state.target_name)
+    analyzer_name = sanitize_terminal_label(state.analyzer_name)
     if state.phase is ProgressPhase.LOADING:
-        return f"Loading target {state.target_index}/{state.target_total} {state.target_name}".strip()
+        return f"Loading target {state.target_index}/{state.target_total} {target_name}".strip()
     if state.phase is ProgressPhase.ANALYZING:
         if state.project_wide:
             position = f"Configuration-wide {state.analyzer_index}/{state.project_wide_total}".strip()
-            return f"{position} {state.analyzer_name}".strip()
-        observation = f"Target {state.target_index}/{state.target_total} {state.target_name}".strip()
+            return f"{position} {analyzer_name}".strip()
+        observation = f"Target {state.target_index}/{state.target_total} {target_name}".strip()
         analyzer = f"analyzer {state.analyzer_index}/{state.analyzer_total}".strip()
-        if state.analyzer_name:
-            analyzer = f"{analyzer} {state.analyzer_name}"
+        if analyzer_name:
+            analyzer = f"{analyzer} {analyzer_name}"
         return _STATUS_PROGRESS_INNER_SEPARATOR.join((observation, analyzer))
     if state.phase is ProgressPhase.TARGET_COMPLETE:
-        return f"Completed target {state.target_index}/{state.target_total} {state.target_name}".strip()
+        return f"Completed target {state.target_index}/{state.target_total} {target_name}".strip()
     return "Starting analysis"
 
 

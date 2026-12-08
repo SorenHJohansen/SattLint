@@ -25,6 +25,7 @@ from sattlint.runs import (
     RunSummary,
     RunTargetRecord,
     list_runs,
+    load_run,
     save_run,
 )
 
@@ -401,6 +402,43 @@ def test_a_failed_analysis_is_recorded_and_becomes_latest(
     assert newest.run_id in payload["error"]["message"]
 
 
+def test_a_failed_analysis_publishes_the_id_of_its_stored_failure_record(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    project = _write_project(tmp_path / "project")
+    result = ChecksRunResult(
+        output_lines=("Demo: root failed",),
+        targets=(),
+        selected_analyzers=("variables",),
+        failures=(TargetLoadFailure(target_name="Demo", message="root failed"),),
+    )
+    monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fake_collect(result))
+    run_id_file = tmp_path / "run.id"
+
+    code = run_cli(
+        [
+            "analyze",
+            "--project",
+            str(project),
+            "--format",
+            "json",
+            "--run-id-file",
+            str(run_id_file),
+        ]
+    )
+
+    assert code == 2
+    capsys.readouterr()
+    stored_id = run_id_file.read_text(encoding="utf-8").strip()
+    assert stored_id
+    record = load_run(stored_id)
+    assert record is not None
+    assert record.status == "failed"
+    assert [summary.run_id for summary in list_runs()] == [stored_id]
+
+
 def test_a_partial_analysis_is_recorded_as_failed_and_latest_refuses_it(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -434,6 +472,7 @@ def test_a_partial_analysis_is_recorded_as_failed_and_latest_refuses_it(
 
     assert code == 2
     payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "failed"
     assert payload["failed_targets"] == 1
     assert [entry["target"] for entry in payload["failures"]] == ["Other"]
     assert [entry["module"] for entry in payload["findings"]] == ["Demo"]
@@ -459,6 +498,31 @@ def test_a_partial_analysis_is_recorded_as_failed_and_latest_refuses_it(
 
     assert code == 0
     assert json.loads(capsys.readouterr().out)["run"]["run_id"] == success.run_id
+
+
+def test_analyze_payload_reports_a_completed_run_status(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    project = _write_project(tmp_path / "project")
+    result = ChecksRunResult(
+        output_lines=("Demo analyzed",),
+        targets=(
+            ChecksTargetResult(
+                target_name="Demo",
+                is_library=False,
+                analyzers=(ChecksAnalyzerResult(key="variables", name="Variable issues", status="completed"),),
+            ),
+        ),
+        selected_analyzers=("variables",),
+    )
+    monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fake_collect(result))
+
+    code = run_cli(["analyze", "--project", str(project), "--format", "json", "--fail-on", "none"])
+
+    assert code == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "ok"
 
 
 def test_runs_list_reports_a_record_with_an_unknown_schema(
@@ -521,6 +585,7 @@ def test_latest_findings_refuse_a_run_listed_from_a_legacy_sidecar_but_unreadabl
         issue_count=0,
         cancelled=False,
         project_path=scope,
+        sequence=2,
     )
     (runs_dir / f"{unknown}.summary").write_text(json.dumps(summary.to_dict()), encoding="utf-8")
 
@@ -528,7 +593,7 @@ def test_latest_findings_refuse_a_run_listed_from_a_legacy_sidecar_but_unreadabl
 
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
-    # The versionless sidecar lists the newer record; opening it is what fails.
+    # A versionless sidecar lists the newer record; opening it is what fails.
     assert [run["run_id"] for run in payload["runs"]] == [unknown, readable.run_id]
     assert payload["skipped_count"] == 0
 
@@ -696,7 +761,7 @@ def test_runs_prune_scope_still_removes_unreadable_records_globally(
     assert payload["protected"] == 1
     assert payload["over_limit"] == 1
     assert payload["removed_run_ids"] == [old_a.run_id]
-    assert [summary.run_id for summary in list_runs()] == [new_a.run_id, kept_b.run_id]
+    assert [summary.run_id for summary in list_runs()] == [kept_b.run_id, new_a.run_id]
 
 
 def test_runs_prune_keep_without_a_project_is_refused(

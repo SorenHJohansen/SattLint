@@ -73,11 +73,14 @@ def access_event(
     path_parts: tuple[str, ...],
     use_module_path: list[str],
     kind: object,
+    *,
+    declaration_id: int | None = None,
 ) -> SimpleNamespace:
     return SimpleNamespace(
         canonical_path=SimpleNamespace(key=lambda: path_parts),
         use_module_path=use_module_path,
         kind=kind,
+        declaration_id=declaration_id,
     )
 
 

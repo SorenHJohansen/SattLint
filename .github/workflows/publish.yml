@@ -198,6 +198,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      attestations: write
     steps:
       # The verified artifact holds exactly the files the validation job
       # installed and analyzed. The checksum file proves they arrived intact.
@@ -217,6 +218,7 @@ jobs:
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist
+          attestations: true
           # A re-run must publish the new artifact or fail; silently skipping an
           # existing version would report success without a release.
           skip-existing: false

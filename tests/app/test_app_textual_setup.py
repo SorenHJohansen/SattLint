@@ -186,6 +186,55 @@ def test_textual_project_picker_selects_the_first_project_after_mount(tmp_path: 
     asyncio.run(_run())
 
 
+def test_textual_project_picker_lists_a_case_variant_suffix(tmp_path: Path) -> None:
+    project = tmp_path / "Mixed.SLProj"
+    project.write_text("{}", encoding="utf-8")
+
+    async def _run() -> None:
+        app_instance = make_textual_app(project=False)
+        screen = app_textual_widgets_module._ProjectPickerScreen(projects_dir=tmp_path)
+
+        async with app_instance.run_test() as pilot:
+            app_instance.push_screen(screen)
+            await pilot.pause()
+            await pilot.pause()
+
+            assert screen._selected_path == project
+            assert screen.query_one("#project-picker-open").disabled is False
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize("action_name", ["_open_project_browser", "_new_project"])
+def test_textual_managed_configuration_errors_are_reported_not_raised(
+    monkeypatch: pytest.MonkeyPatch,
+    action_name: str,
+) -> None:
+    app_instance = make_textual_app(project=False)
+    reports: list[tuple[str, str]] = []
+    pushed: list[object] = []
+    requests: list[object] = []
+
+    def _unwritable() -> Path:
+        raise PermissionError("permission denied")
+
+    monkeypatch.setattr(app_textual_actions_module.config_module, "get_projects_dir", _unwritable)
+    monkeypatch.setattr(app_instance, "_report_error", lambda title, message: reports.append((title, message)))
+    monkeypatch.setattr(app_instance, "push_screen", lambda screen, callback=None: pushed.append(screen))
+    monkeypatch.setattr(app_instance, "present_request", lambda request, on_response_fn=None: requests.append(request))
+
+    getattr(app_instance, action_name)()
+
+    assert reports == [
+        (
+            "Configuration folder unavailable",
+            "Could not open the configuration folder: permission denied",
+        )
+    ]
+    assert pushed == []
+    assert requests == []
+
+
 def test_textual_project_picker_has_no_typed_path_or_browse_control() -> None:
     async def _run() -> None:
         app_instance = make_textual_app(project=False)

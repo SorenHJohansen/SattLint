@@ -17,6 +17,7 @@ from sattlint.project.targets import (
     _same_suffix_warnings,
     duplicate_target_warnings,
     infer_project_mode,
+    scan_project_target_candidates,
     scan_project_targets,
 )
 
@@ -319,3 +320,42 @@ def test_shadowed_library_root_is_not_searched(tmp_path: Path) -> None:
 
     assert [target.name for target in scan.targets] == []
     assert any("Hidden" in error for error in scan.errors)
+
+
+def test_scan_ignores_stems_that_cannot_be_unit_names(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    space_path = _write(programs, "Bad Name", ".s")
+    dot_path = _write(programs, "Bad.Name", ".s")
+
+    scan = scan_project_targets(_config(programs, mode="draft"))
+
+    assert scan.targets == []
+    assert set(scan.ignored_files) == {space_path, dot_path}
+    assert any("not a valid unit name" in warning for warning in scan.warnings)
+    warning = next(warning for warning in scan.warnings if "not a valid unit name" in warning)
+    assert "Bad Name.s" in warning
+    assert "Bad.Name.s" in warning
+
+
+def test_candidate_scan_does_not_offer_stems_that_cannot_be_unit_names(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    _write(programs, "Bad Name", ".s")
+    _write(programs, "Bad.Name", ".s")
+    _write(programs, "Good", ".s")
+
+    candidates = scan_project_target_candidates(_config(programs, mode="draft"))
+
+    assert [candidate.name for candidate in candidates] == ["Good"]
+
+
+def test_scan_accepts_unicode_and_full_length_unit_names(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    long_name = "A" * 21
+    _write(programs, "Straße", ".s")
+    _write(programs, long_name, ".s")
+
+    scan = scan_project_targets(_config(programs, mode="draft"))
+
+    assert not scan.errors
+    assert sorted(target.name for target in scan.targets) == sorted(["Straße", long_name])
+    assert scan.ignored_files == []

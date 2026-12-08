@@ -42,6 +42,13 @@
     "python_version": "3.14.10",
     "sattlint_version": "2026.11.6"
   },
+  "mode_schema": [
+    "cold",
+    "warm",
+    "no_cache",
+    "saved",
+    "edit"
+  ],
   "ratios": {
     "edit_over_warm": {
       "details": {
@@ -82,6 +89,7 @@
       "value": 0.1847
     }
   },
+  "regeneration_note": "The absolute medians were recorded on a development host with Python 3.14 and SattLint 2026.11.6. Regenerate this file on the nightly self-hosted Linux x86_64 runner with `python -m bench.run_benchmark --update-baseline`. The saved and edit medians are null until that run records them, and the absolute budget intentionally fails on the mismatch.",
   "scenarios": {
     "dense": {
       "expected_findings": 150,
@@ -93,12 +101,22 @@
       "total_lines": 8000,
       "units": 50
     },
+    "edit": {
+      "expected_findings": 150,
+      "lines_per_unit": 40,
+      "medians_ms": {
+        "edit": null
+      },
+      "total_lines": 2000,
+      "units": 50
+    },
     "large": {
       "expected_findings": 600,
       "lines_per_unit": 40,
       "medians_ms": {
         "cold": 9185.451,
         "no_cache": 2766.925,
+        "saved": null,
         "warm": 787.318
       },
       "total_lines": 8000,
@@ -110,6 +128,7 @@
       "medians_ms": {
         "cold": 2167.174,
         "no_cache": 877.515,
+        "saved": null,
         "warm": 400.228
       },
       "total_lines": 2000,

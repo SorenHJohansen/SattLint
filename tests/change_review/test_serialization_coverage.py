@@ -1250,3 +1250,29 @@ def test_spanless_references_still_record_the_source_file_but_no_sites() -> None
     assert statements[0].produced_keys == ()
     assert ref_sites == frozenset()
     assert files == frozenset({"Demo.s"})
+
+
+def test_markdown_neutralizes_inline_html_in_metadata_and_symbols() -> None:
+    review = _review()
+    malicious = replace(
+        review,
+        metadata=replace(
+            review.metadata,
+            project="<img src=x onerror=alert(1)>.slproj",
+            official_revision="<script>alert(1)</script>",
+        ),
+    )
+
+    markdown = review_to_markdown(malicious)
+
+    assert "<img" not in markdown
+    assert "<script" not in markdown
+    assert "&lt;img" in markdown
+    assert "&lt;script&gt;" in markdown
+
+
+def test_html_report_csp_forbids_base_and_form_targets() -> None:
+    html = review_to_html(_review())
+
+    assert "base-uri 'none'" in html
+    assert "form-action 'none'" in html

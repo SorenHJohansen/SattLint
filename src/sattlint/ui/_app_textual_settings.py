@@ -218,6 +218,7 @@ class _SettingsHost(Protocol):
     _app_settings_unsaved: bool
     _show_advanced: bool
     _update_status: UpdateStatus | None
+    _edited_analysis_keys: set[str]
 
     @property
     def _app_only_cfg(self) -> ConfigObjectMap: ...
@@ -521,6 +522,7 @@ def _prompt_input_limit(self: _SettingsHost, key: str, *, label: str) -> None:
             return
         stored = value if spec.unit == "files" else value * _MIB
         _section_table(self._cfg, "analysis")[key] = stored
+        self._edited_analysis_keys.add(key)
         self._mark_setup_changed(f"Updated the {label} to {_format_limit_value(stored, spec.unit)}.")
 
     self.present_request(request, on_response_fn=_apply_response)
@@ -680,6 +682,7 @@ def _prompt_analysis_setting(self: _SettingsHost, spec: _AnalysisSettingSpec) ->
             self._report_error("Invalid value", f"The {spec.label} must be a positive finite number.")
             return
         _analysis_table(self)[spec.key] = value
+        self._edited_analysis_keys.add(spec.key)
         self._mark_setup_changed(f"Updated the {spec.label} to {value}.")
 
     self.present_request(request, on_response_fn=_apply_response)
@@ -702,6 +705,7 @@ def _prompt_unsafe_default_tokens(self: _SettingsHost) -> None:
             self._report_error("Invalid value", "Enter at least one token.")
             return
         _analysis_table(self)["unsafe_default_tokens"] = list(tokens)
+        self._edited_analysis_keys.add("unsafe_default_tokens")
         self._mark_setup_changed("Updated the unsafe default tokens.")
 
     self.present_request(request, on_response_fn=_apply_response)

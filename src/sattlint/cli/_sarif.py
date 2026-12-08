@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from contextlib import suppress
 from pathlib import Path
+from urllib.parse import quote
 
 from ..__version__ import __version__
 from ..application.findings import kind_human_label
@@ -39,7 +40,10 @@ def _artifact_uri(path: str, project_root: Path | None) -> str:
     if project_root is not None:
         with suppress(ValueError):
             artifact = artifact.relative_to(project_root)
-    return artifact.as_posix()
+    # SARIF 2.1.0 requires an RFC 3986 URI reference. Keep the path
+    # separators and the Windows drive colon, encode spaces, '#', and
+    # non-ASCII.
+    return quote(artifact.as_posix(), safe="/:")
 
 
 def _region(finding: FlatFinding) -> JsonObject | None:

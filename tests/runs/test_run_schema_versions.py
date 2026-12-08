@@ -161,7 +161,7 @@ def test_retention_does_not_delete_a_foreign_record(tmp_path: Path) -> None:
     assert (tmp_path / f"{foreign_id}.json").exists()
 
 
-def test_a_schema_one_record_is_listed_opened_and_kept_by_retention(tmp_path: Path) -> None:
+def test_a_schema_one_record_is_listed_opened_and_ages_out_like_any_readable_run(tmp_path: Path) -> None:
     legacy_id = "20260301T000000000000Z-legacy"
     _write_record(tmp_path / f"{legacy_id}.json", legacy_id, version=1)
     newer = save_run(
@@ -176,18 +176,25 @@ def test_a_schema_one_record_is_listed_opened_and_kept_by_retention(tmp_path: Pa
 
     scan = scan_runs(runs_dir=tmp_path)
 
-    assert [summary.run_id for summary in scan.summaries] == [legacy_id, newer.run_id]
+    # The saved run is the newest by write order; the schema-one record has no
+    # sequence and falls back to its run id, behind every sequenced record.
+    assert [summary.run_id for summary in scan.summaries] == [newer.run_id, legacy_id]
     assert scan.skipped == ()
     legacy = load_run(legacy_id, runs_dir=tmp_path)
     assert legacy is not None
     assert legacy.project_tag == "RootProgram"
     assert legacy.targets == ()
 
+    # It is readable, so cleanup keeps it; only the age cut can remove it.
+    report = prune_unreadable_runs(runs_dir=tmp_path)
+    assert report.removed == 0
+    assert (tmp_path / f"{legacy_id}.json").exists()
+
     removed = prune_runs(tmp_path, limit=1)
 
     assert removed == 1
-    assert (tmp_path / f"{legacy_id}.json").exists()
-    assert not (tmp_path / f"{newer.run_id}.json").exists()
+    assert not (tmp_path / f"{legacy_id}.json").exists()
+    assert (tmp_path / f"{newer.run_id}.json").exists()
 
 
 def test_prune_protects_a_newer_schema_record_until_forced(tmp_path: Path) -> None:

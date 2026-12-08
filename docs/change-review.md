@@ -162,7 +162,10 @@ object changed**. Empty groups are hidden and counts update as you filter.
 Sort changes within each group by name or change type, or reset to the original
 report order. The controls run locally in the browser without network access;
 when JavaScript is disabled, the full, unfiltered report is still readable.
-Source and metadata are HTML-escaped before rendering.
+Source and metadata are HTML-escaped before rendering. The report carries a
+`default-src 'none'` Content Security Policy with `base-uri 'none'` and
+`form-action 'none'`; the Markdown serializer neutralizes inline HTML in
+metadata and symbol text.
 
 ## Headless command
 

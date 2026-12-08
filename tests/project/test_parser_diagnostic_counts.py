@@ -1,3 +1,4 @@
+# pyright: reportPrivateUsage=false
 """Parser diagnostics SattLint accepts or stops on are counted, not dropped.
 
 The loader deliberately keeps some parser codes out of the load result, and a
@@ -16,7 +17,12 @@ from sattline_parser.project import SattLineProgram, SattLineProject
 
 from sattlint.core.syntax import CodeMode
 from sattlint.models.project_graph import ProjectGraph
-from sattlint.project.parser_adapter import ParserProjectBinding, convert_project_into_graph
+from sattlint.project.parser_adapter import (
+    _SUPPRESSED_DIAGNOSTIC_CODES,
+    _SUPPRESSED_DIAGNOSTIC_OWNERS,
+    ParserProjectBinding,
+    convert_project_into_graph,
+)
 
 _SMALL_PROGRAM = (
     '"SyntaxVersion"\n'
@@ -60,6 +66,30 @@ def _binding(program_dir: Path) -> ParserProjectBinding:
         abb_lib_dir=None,
         mode=CodeMode.DRAFT,
     )
+
+
+def test_every_suppressed_diagnostic_names_an_owner_or_parser_cli_delegation() -> None:
+    """Every accepted code points at a producer or explicitly at the parser CLI."""
+    assert set(_SUPPRESSED_DIAGNOSTIC_OWNERS) == set(_SUPPRESSED_DIAGNOSTIC_CODES)
+    repository_root = Path(__file__).resolve().parents[2]
+
+    for code, owner in _SUPPRESSED_DIAGNOSTIC_OWNERS.items():
+        assert owner.owner.strip(), f"{code.name} has no named owner"
+        assert owner.reason.strip(), f"{code.name} has no written reason"
+        if owner.delegated_to_parser_cli:
+            assert owner.owner == "parser CLI", f"{code.name} claims a SattLint owner without a producer"
+        else:
+            assert owner.producing_path is not None
+            assert (repository_root / owner.producing_path).is_file(), f"{code.name} names a missing producer"
+
+
+def test_duplicate_sibling_and_unknown_mapping_target_delegate_to_the_parser_cli() -> None:
+    """Neither code has a SattLint analyzer that produces the matching finding."""
+    for code in (DiagnosticCode.DUPLICATE_SIBLING_SUBMODULE, DiagnosticCode.PARAMETER_MAPPING_TARGET_UNKNOWN):
+        owner = _SUPPRESSED_DIAGNOSTIC_OWNERS[code]
+
+        assert owner.delegated_to_parser_cli is True
+        assert owner.owner == "parser CLI"
 
 
 def test_suppressed_diagnostics_are_counted_per_code_without_failing_the_load() -> None:

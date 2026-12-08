@@ -99,6 +99,42 @@ def _generate_run_id() -> str:
     return f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}-{uuid4().hex[:6]}"
 
 
+#: The order key for one stored run. A persisted sequence is the write order, so
+#: a clock that steps backwards cannot move a new run below an older one. A
+#: record written before the sequence existed falls back to its run id, whose
+#: timestamp prefix is the ordering that build used. Sequenced records sort
+#: above legacy ones, which keeps a new run at the head of the list after an
+#: upgrade and keeps retention from cutting it.
+def _run_order_key(*, sequence: int, run_id: str) -> tuple[int, int, str]:
+    return (1 if sequence > 0 else 0, sequence, run_id)
+
+
+def _next_sequence(runs_dir: Path) -> int:
+    """The write-order value for a run saved now.
+
+    The highest sequence already on disk is the newest record, so one above it
+    is the new newest even when the wall clock stepped backwards. Sidecars are
+    the cheap source; a record without one is parsed so a missing sidecar cannot
+    make two runs share a write order.
+    """
+    highest = 0
+    sidecar_ids: set[str] = set()
+    for path in runs_dir.glob(f"*{_SUMMARY_SUFFIX}"):
+        run_id = path.name[: -len(_SUMMARY_SUFFIX)]
+        summary = _read_summary_sidecar(runs_dir, run_id)
+        if summary is not None:
+            sidecar_ids.add(run_id)
+            highest = max(highest, summary.sequence)
+    for path in runs_dir.glob(f"*{_RUN_JSON_SUFFIX}"):
+        run_id = path.name[: -len(_RUN_JSON_SUFFIX)]
+        if run_id in sidecar_ids:
+            continue
+        record = _read_run_file(path, run_id)
+        if isinstance(record, RunRecord):
+            highest = max(highest, record.sequence)
+    return highest + 1
+
+
 def _join_truncation_notes(existing: str | None, notes: list[str]) -> str | None:
     parts = [existing] if existing else []
     parts.extend(notes)
@@ -168,6 +204,7 @@ def _with_stored_findings(record: RunRecord, dropped: int, reported: int) -> Run
         _drop_findings(record, dropped),
         truncated=True,
         truncation_note=_join_truncation_notes(record.truncation_note, [note]),
+        reported_occurrence_count=reported,
     )
 
 
@@ -236,6 +273,10 @@ def save_run(record: RunRecord, *, runs_dir: Path | None = None) -> RunRecord:
             run_id = _generate_run_id()
         stored_record = replace(record, run_id=run_id)
 
+    # The write order is assigned from the stored history, not the clock. A
+    # backwards clock step must not make a new run look older than the runs
+    # already on disk.
+    stored_record = replace(stored_record, sequence=_next_sequence(resolved_runs_dir))
     stored_record = _bound_run_record(stored_record)
     payload = stored_record.to_dict()
     _atomic_write_json(_run_path(resolved_runs_dir, stored_record.run_id), payload)
@@ -262,15 +303,18 @@ def prune_runs(runs_dir: Path | None, *, limit: int) -> int:
 def _prune_runs_beyond_limit(runs_dir: Path, *, limit: int) -> int:
     if limit < 0:
         return 0
-    paths = sorted(runs_dir.glob(f"*{_RUN_JSON_SUFFIX}"), key=lambda path: path.name, reverse=True)
-    readable = [
-        path for path in paths if isinstance(_read_run_file(path, path.name[: -len(_RUN_JSON_SUFFIX)]), RunRecord)
-    ]
+    readable: list[tuple[tuple[int, int, str], Path]] = []
+    for path in runs_dir.glob(f"*{_RUN_JSON_SUFFIX}"):
+        run_id = path.name[: -len(_RUN_JSON_SUFFIX)]
+        record = _read_run_file(path, run_id)
+        if isinstance(record, RunRecord):
+            readable.append((_run_order_key(sequence=record.sequence, run_id=run_id), path))
     if len(readable) <= limit:
         return 0
+    readable.sort(key=lambda item: item[0], reverse=True)
 
     removed = 0
-    for path in reversed(readable[limit:]):
+    for _order, path in reversed(readable[limit:]):
         run_id = path.name[: -len(_RUN_JSON_SUFFIX)]
         try:
             path.unlink()
@@ -355,6 +399,7 @@ def prune_unreadable_runs(
     project_path: str | None = None,
     all_projects: bool = False,
     force: bool = False,
+    keep_run_id: str | None = None,
 ) -> PruneReport:
     """Remove run records this build cannot load, and optionally old readable ones.
 
@@ -375,18 +420,19 @@ def prune_unreadable_runs(
     a project scope and without *all_projects*, readable runs are left alone.
 
     A negative *keep* disables the cut; zero removes every readable run in the
-    scope.
+    scope. A run named by *keep_run_id* is never deleted by that cut, so the
+    record a caller has just written survives a clock step that would otherwise
+    make it look like the oldest run.
     """
-    resolved_runs_dir = get_runs_dir() if runs_dir is None else runs_dir
-    if not resolved_runs_dir.exists():
+    resolved_runs_dir = get_runs_dir_or_none() if runs_dir is None else runs_dir
+    if resolved_runs_dir is None or not resolved_runs_dir.exists():
         return PruneReport()
 
-    paths = sorted(resolved_runs_dir.glob(f"*{_RUN_JSON_SUFFIX}"), key=lambda path: path.name, reverse=True)
-    readable: list[tuple[str, str]] = []
+    readable: list[tuple[tuple[int, int, str], str, str]] = []
     unreadable: list[str] = []
     protected: list[str] = []
     backfilled = 0
-    for path in paths:
+    for path in resolved_runs_dir.glob(f"*{_RUN_JSON_SUFFIX}"):
         run_id = path.name[: -len(_RUN_JSON_SUFFIX)]
         # A current-schema sidecar is written atomically beside a record that
         # saved successfully, so it is enough to prove the run is readable.
@@ -395,11 +441,11 @@ def prune_unreadable_runs(
         # another schema wrote, and only the record proves that.
         summary = None if force else _read_summary_sidecar(resolved_runs_dir, run_id)
         if summary is not None:
-            readable.append((run_id, summary.project_path))
+            readable.append((_run_order_key(sequence=summary.sequence, run_id=run_id), run_id, summary.project_path))
             continue
         record = _read_run_file(path, run_id)
         if isinstance(record, RunRecord):
-            readable.append((run_id, record.project_path))
+            readable.append((_run_order_key(sequence=record.sequence, run_id=run_id), run_id, record.project_path))
             # A sidecar from before project scoping is rejected by the reader,
             # so the record was parsed anyway. Store the current summary now:
             # otherwise every later listing pays the same parsing cost.
@@ -409,6 +455,8 @@ def prune_unreadable_runs(
             protected.append(run_id)
         else:
             unreadable.append(run_id)
+
+    readable.sort(key=lambda entry: entry[0], reverse=True)
 
     removed_ids: list[str] = []
     unreadable_removed = 0
@@ -421,12 +469,16 @@ def prune_unreadable_runs(
         readable
         if all_projects or project_path is None
         else [
-            (run_id, record_path) for run_id, record_path in readable if _same_project_path(record_path, project_path)
+            (_order, run_id, record_path)
+            for _order, run_id, record_path in readable
+            if _same_project_path(record_path, project_path)
         ]
     )
     over_limit_removed = 0
     if keep is not None and keep >= 0 and (all_projects or project_path is not None):
-        for run_id, _record_path in scoped_readable[keep:]:
+        for _order, run_id, _record_path in scoped_readable[keep:]:
+            if keep_run_id is not None and run_id == keep_run_id:
+                continue
             if _remove_run_files(resolved_runs_dir, run_id):
                 removed_ids.append(run_id)
                 over_limit_removed += 1
@@ -462,15 +514,16 @@ def run_history_policy(raw: Mapping[str, object]) -> RunHistoryPolicy:
     return RunHistoryPolicy(enabled=bool(section.get("enabled", True)), limit=limit)
 
 
-def _apply_history_limit(runs_dir: Path, *, limit: int, project_path: str) -> None:
+def _apply_history_limit(runs_dir: Path, *, limit: int, project_path: str, keep_run_id: str | None = None) -> None:
     """Apply the history limit to one project's readable runs.
 
     Unreadable records are cleaned globally, and a record from another schema
     version is left for its own build. Only the readable records that belong to
     *project_path* are cut, so saving in one project never deletes another
-    project's history.
+    project's history. The record this caller just wrote is never part of the
+    cut.
     """
-    prune_unreadable_runs(runs_dir=runs_dir, keep=limit, project_path=project_path)
+    prune_unreadable_runs(runs_dir=runs_dir, keep=limit, project_path=project_path, keep_run_id=keep_run_id)
 
 
 def save_run_for_history(
@@ -492,7 +545,9 @@ def save_run_for_history(
         stored = save_run(record, runs_dir=resolved_runs_dir)
     except OSError:
         return None
-    _apply_history_limit(resolved_runs_dir, limit=policy.limit, project_path=stored.project_path)
+    _apply_history_limit(
+        resolved_runs_dir, limit=policy.limit, project_path=stored.project_path, keep_run_id=stored.run_id
+    )
     return stored
 
 
@@ -530,27 +585,29 @@ def scan_runs(
     project is skipped without parsing its record; only sidecar-less records
     are parsed, and their stored project path decides whether they belong.
     """
-    resolved_runs_dir = get_runs_dir() if runs_dir is None else runs_dir
-    if not resolved_runs_dir.exists():
+    resolved_runs_dir = get_runs_dir_or_none() if runs_dir is None else runs_dir
+    if resolved_runs_dir is None or not resolved_runs_dir.exists():
         return RunScan()
 
     project_key = _project_path_key(project_path) if project_path else None
-    summaries: list[RunSummary] = []
-    skipped: list[SkippedRun] = []
-    for path in sorted(resolved_runs_dir.glob(f"*{_RUN_JSON_SUFFIX}"), key=lambda p: p.name, reverse=True):
+    summary_entries: list[tuple[tuple[int, int, str], RunSummary]] = []
+    skipped_entries: list[tuple[tuple[int, int, str], SkippedRun]] = []
+    for path in resolved_runs_dir.glob(f"*{_RUN_JSON_SUFFIX}"):
         run_id = path.name[: -len(_RUN_JSON_SUFFIX)]
         sidecar = _read_summary_sidecar(resolved_runs_dir, run_id)
         summary = None if verify else sidecar
         if summary is not None:
             if project_key is not None and _project_path_key(summary.project_path) != project_key:
                 continue
-            summaries.append(summary)
+            summary_entries.append((_run_order_key(sequence=summary.sequence, run_id=run_id), summary))
             continue
         record = _read_run_file(path, run_id)
         if isinstance(record, RunRecord):
             if project_key is not None and _project_path_key(record.project_path) != project_key:
                 continue
-            summaries.append(RunSummary.from_record(record))
+            summary_entries.append(
+                (_run_order_key(sequence=record.sequence, run_id=run_id), RunSummary.from_record(record))
+            )
             continue
         # A verified listing ignores the sidecar for readability, but it can
         # still place a damaged record in a project scope.
@@ -569,14 +626,24 @@ def scan_runs(
             # reported; one that names another project is not this scope.
             if skipped_path and _project_path_key(skipped_path) != project_key:
                 continue
-        skipped.append(skipped_entry)
-    return RunScan(summaries=tuple(summaries), skipped=tuple(skipped))
+        # A damaged record with a readable sidecar still carries the sequence
+        # that placed it; one without a sidecar falls back to its run id.
+        skipped_sequence = 0 if sidecar is None else sidecar.sequence
+        skipped_entries.append((_run_order_key(sequence=skipped_sequence, run_id=run_id), skipped_entry))
+    summary_entries.sort(key=lambda entry: entry[0], reverse=True)
+    skipped_entries.sort(key=lambda entry: entry[0], reverse=True)
+    return RunScan(
+        summaries=tuple(summary for _order, summary in summary_entries),
+        skipped=tuple(skipped for _order, skipped in skipped_entries),
+    )
 
 
 def load_run(run_id: str, *, runs_dir: Path | None = None) -> RunRecord | None:
     if not _is_valid_run_id(run_id):
         return None
-    resolved_runs_dir = get_runs_dir() if runs_dir is None else runs_dir
+    resolved_runs_dir = get_runs_dir_or_none() if runs_dir is None else runs_dir
+    if resolved_runs_dir is None:
+        return None
     record = _read_run_file(_run_path(resolved_runs_dir, run_id), run_id)
     return record if isinstance(record, RunRecord) else None
 
@@ -585,7 +652,9 @@ def delete_run(run_id: str, *, runs_dir: Path | None = None) -> bool:
     """Delete a persisted run by id, returning True when a file was removed."""
     if not _is_valid_run_id(run_id):
         return False
-    resolved_runs_dir = get_runs_dir() if runs_dir is None else runs_dir
+    resolved_runs_dir = get_runs_dir_or_none() if runs_dir is None else runs_dir
+    if resolved_runs_dir is None:
+        return False
     path = _run_path(resolved_runs_dir, run_id)
     if not path.exists():
         return False
@@ -623,9 +692,12 @@ def _read_summary_sidecar(runs_dir: Path, run_id: str) -> RunSummary | None:
     try:
         with path.open("r", encoding="utf-8") as handle:
             payload = json.load(handle)
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeError, json.JSONDecodeError):
         return None
     if not as_json_object(payload):
+        return None
+    stored_run_id = payload.get("run_id")
+    if stored_run_id is not None and stored_run_id != run_id:
         return None
     version = payload.get("schema_version")
     if version is not None and version != RUN_RECORD_SCHEMA_VERSION:
@@ -688,7 +760,9 @@ def load_run_acknowledgements(run_id: str, *, runs_dir: Path | None = None) -> f
     """
     if not _is_valid_run_id(run_id):
         return frozenset()
-    resolved_runs_dir = get_runs_dir() if runs_dir is None else runs_dir
+    resolved_runs_dir = get_runs_dir_or_none() if runs_dir is None else runs_dir
+    if resolved_runs_dir is None:
+        return frozenset()
     return _load_acknowledged_file(_acknowledged_path(resolved_runs_dir, run_id))
 
 
@@ -723,7 +797,7 @@ def _load_acknowledged_file(path: Path) -> frozenset[str]:
     try:
         with path.open("r", encoding="utf-8") as handle:
             payload = json.load(handle)
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeError, json.JSONDecodeError):
         return frozenset()
     if not as_json_array(payload):
         return frozenset()
@@ -741,10 +815,13 @@ def _read_run_file(path: Path, run_id: str) -> RunRecord | SkippedRun | None:
     try:
         with path.open("r", encoding="utf-8") as handle:
             payload = json.load(handle)
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeError, json.JSONDecodeError):
         return SkippedRun(run_id, "unreadable", "the file is not valid JSON")
     if not as_json_object(payload):
         return SkippedRun(run_id, "unreadable", "the file is not a JSON object")
+    stored_run_id = payload.get("run_id")
+    if stored_run_id is not None and stored_run_id != run_id:
+        return SkippedRun(run_id, "unreadable", "the run id does not match the file name")
     version = payload.get("schema_version")
     if version not in _READABLE_SCHEMA_VERSIONS:
         return SkippedRun(

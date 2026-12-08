@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from ...models.usage import VariableUsage
 from ...resolution import AccessEvent, AccessGraph, AccessKind, CanonicalPath
+from ...resolution.paths import CanonicalPathKey
 
 if TYPE_CHECKING:
     from sattlint.parser_api import Variable
@@ -32,6 +33,9 @@ class UsageTracker:
         canonical_path: CanonicalPath,
         context: ScopeContext,
         syntactic_ref: str,
+        *,
+        declaration_id: int | None = None,
+        declaration_key: CanonicalPathKey | None = None,
     ) -> None:
         if not self.record_access_graph:
             return
@@ -42,6 +46,8 @@ class UsageTracker:
                 use_module_path=tuple(context.module_path),
                 use_display_path=tuple(context.display_module_path),
                 syntactic_ref=syntactic_ref,
+                declaration_id=declaration_id,
+                declaration_key=declaration_key,
             )
         )
 
@@ -80,4 +86,6 @@ class UsageTracker:
             canonical_path=canonical,
             context=context,
             syntactic_ref=syntactic_ref,
+            declaration_id=id(variable),
+            declaration_key=canonical.key(),
         )
