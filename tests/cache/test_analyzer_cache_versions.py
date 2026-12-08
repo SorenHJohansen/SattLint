@@ -56,64 +56,64 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-12-08-retire-implicit-latch",
-        "5feed6b0899c9ebf0869ed95aeeaac99be3b2b205fae20130f36d702c5c99f99",
+        "2026-12-08-concise-fan-in-out",
+        "8771010d9c0f9817008deddbcaf85538333e204fd2bbb7b9775bb39138a7fc21",
     ),
     "comment-code": (
-        "2026-12-08-retire-implicit-latch",
-        "cbc69b0f7d5e146ccc8596b0e93296982d74df325eaff17b93654388becaa24b",
+        "2026-12-08-concise-fan-in-out",
+        "3ffeea01cba9270977b6163a0de30f71e7112111d75e6b74382281e8eaa3b352",
     ),
     "cyclomatic-complexity": (
-        "2026-12-08-retire-implicit-latch",
-        "ae04dcaf5b618bcd471f7a8a148afd7cea13ee4b0b91f995b7a0f19d17b43a85",
+        "2026-12-08-concise-fan-in-out",
+        "f7655e8dd3f837448ac54239334aff8024cd75f464b70fb196606e14e028ac2a",
     ),
     "dataflow": (
-        "2026-12-08-retire-implicit-latch",
-        "cc6fac1193108f4d823777fea28a8c3629a507df6c8219e09207451fb91965d4",
+        "2026-12-08-concise-fan-in-out",
+        "c74fd67d94682f8fe3d575c13368ff1f974bc8840673b6686c4fb284e86b5aac",
     ),
     "datatype-fields": (
-        "2026-12-08-retire-implicit-latch",
-        "359cc1ebe3b241f8ae32d89870dee23d463c07469e9cdd02af119aebb3447b24",
+        "2026-12-08-concise-fan-in-out",
+        "4c2ead366a9c871557565cd404440682170daca926df267b91e74442b272c40d",
     ),
     "icf": (
-        "2026-12-08-retire-implicit-latch",
-        "4efdd9d6f076c95d2843272ab0689e0a11791b9364d365fe5ae1001c5f4d7d7f",
+        "2026-12-08-concise-fan-in-out",
+        "da7cbf59a94e5cc66c5b9996065bfbafe414878e376e6108c7f0a34797dcc6aa",
     ),
     "library-contracts": (
-        "2026-12-08-retire-implicit-latch",
-        "f3fc1b287c7de194f523b72508c0c9fefa30a5dd658149cd64a7e3e3a29ddd4e",
+        "2026-12-08-concise-fan-in-out",
+        "f79512737a3d441948fc34b9ddd5c860a5403c641714f4b0eb728882b8adf4e6",
     ),
     "module-layout": (
-        "2026-12-08-retire-implicit-latch",
-        "227654d21ac1cf41f19c50b462364f59f817b24509ceaf4a618145483c828a93",
+        "2026-12-08-concise-fan-in-out",
+        "db78eb8cc34cbf267bd4884152d0bdab1c74642330ef83bce69bddd9608d522f",
     ),
     "moduletype-usage": (
-        "2026-12-08-retire-implicit-latch",
-        "9067d4cd395fc26670771fcbe3b1702890a7d550ad5a767342526027f6f1b801",
+        "2026-12-08-concise-fan-in-out",
+        "6993e8411c2d17228e68dcf9102fefba9d4f675ff4540b29d05097ea32b7b551",
     ),
     "picture-display-paths": (
-        "2026-12-08-retire-implicit-latch",
-        "d07cd336b37e0ad8c6cfa0f173e2bd033bba286b843551ca71901f1efd157b6e",
+        "2026-12-08-concise-fan-in-out",
+        "a891586ae07dbf1090c057e5164e1c2e14c3b6722c0ccbf02f6ef4d477b9d905",
     ),
     "same-cycle": (
-        "2026-12-08-retire-implicit-latch",
-        "44a80adac13fa252f7453c9b5c3052173883a65bcca69b75537ea92d79f0ffd3",
+        "2026-12-08-concise-fan-in-out",
+        "532a5fd7f8782c78e04cf6213e1339810e595a1a2155ccd79fbac8af1136e344",
     ),
     "sfc": (
-        "2026-12-08-retire-implicit-latch",
-        "63174d9a904a695e5d3f82f35a3f8ea783502631b1b42c93aa2f00860334cff9",
+        "2026-12-08-concise-fan-in-out",
+        "5312ab7ffbe73e0f3fe4a389057564a766957292f90bd2d4cd93f71533db626a",
     ),
     "string-capacity": (
-        "2026-12-08-retire-implicit-latch",
-        "a7fefe228060bc4dbd0d0fd582fccff3ff8fd367aa5aed3e5b836c67f079102d",
+        "2026-12-08-concise-fan-in-out",
+        "916b6330fbb2e8ce902cae53ab2d21f2ef634f55ae14174b9c0604962065d0ec",
     ),
     "string-style": (
-        "2026-12-08-retire-implicit-latch",
-        "a7fefe228060bc4dbd0d0fd582fccff3ff8fd367aa5aed3e5b836c67f079102d",
+        "2026-12-08-concise-fan-in-out",
+        "916b6330fbb2e8ce902cae53ab2d21f2ef634f55ae14174b9c0604962065d0ec",
     ),
     "variables": (
-        "2026-12-08-retire-implicit-latch",
-        "ca99a562d1883af668ecb4f8a3a4d678a6866d56dd0791fb77f1220c906256fb",
+        "2026-12-08-concise-fan-in-out",
+        "568b4478a8c53fc06b091043b101670702061ef993dc6f92d1b9ac3696647644",
     ),
 }
 
