@@ -977,6 +977,11 @@ def load_program_ast(
     *,
     status_update_fn: Callable[[str], None] | None = None,
 ) -> tuple[BasePicture, ProjectGraph]:
+    # Change Review and ICF use this seam, not iter_loaded_projects. Enforce the
+    # same source and project limits here so a reviewed or referenced file
+    # cannot bypass the preflight.
+    _reset_source_size_snapshot()
+    _enforce_input_limits(cfg, target_name=program_name, target_names=(program_name,))
     # The parser's per-file cache verifies every entry against the source bytes,
     # so a program the ICF per-run pass loads again is parsed at most once.
     binding = build_parser_binding(
@@ -1042,6 +1047,12 @@ def load_program_asts(
     names = list(dict.fromkeys(name for name in program_names if name))
     if not names:
         return {}, ProjectGraph()
+
+    _reset_source_size_snapshot()
+    # Check each name so an oversized file that belongs to any program in the
+    # batch is fatal, not only the first program's files.
+    for name in names:
+        _enforce_input_limits(cfg, target_name=name, target_names=tuple(names))
 
     cache_dir = cache_module.get_cache_dir_or_none()
     cache = None if cache_dir is None else cache_module.build_ast_cache(cache_dir, cache_module.ASTCache)

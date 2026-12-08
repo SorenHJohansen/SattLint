@@ -22,6 +22,7 @@ from .picture_display_runtime import (
     find_node,
     find_parent_node,
     find_suffix_nodes,
+    suffix_candidates_are_ambiguous,
 )
 from .validation import (
     PictureDisplayPathRow,
@@ -231,6 +232,24 @@ def resolve_picture_display_path(
             runtime_tree,
             module_path,
             exclude_path=module_path if exact_current is not None else None,
+        )
+
+    if (
+        exact_current is None
+        and same_program
+        and suffix_current is not None
+        and suffix_candidates_are_ambiguous(module_path, suffix_candidates)
+    ):
+        # Several modules share the trailing path with different lengths, so
+        # choosing the shortest would silently resolve against a wrong branch.
+        rendered = ", ".join(repr(".".join(candidate.path)) for candidate in suffix_candidates)
+        return PictureDisplayPathResolution(
+            path_text=path_text,
+            program_name=program_name,
+            declaring_module_path=module_path,
+            resolved_module_path=None,
+            failure_reason="ambiguous_declaring_module",
+            detail=f"declaring module {'.'.join(module_path)!r} matches several modules: {rendered}",
         )
 
     used_suffix_recovery = False

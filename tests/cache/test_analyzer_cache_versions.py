@@ -56,64 +56,64 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-12-08-concise-fan-in-out",
-        "8771010d9c0f9817008deddbcaf85538333e204fd2bbb7b9775bb39138a7fc21",
+        "2026-12-09-access-identity",
+        "a3fdc0866e16733ba892d9a10772d2242ba9697243cb9c9ddeb18986899b88aa",
     ),
     "comment-code": (
-        "2026-12-08-concise-fan-in-out",
-        "3ffeea01cba9270977b6163a0de30f71e7112111d75e6b74382281e8eaa3b352",
+        "2026-12-09-access-identity",
+        "634d9f306e94305ba6449230038d062a2fdac952f35ab898ee9b490a242cbc01",
     ),
     "cyclomatic-complexity": (
-        "2026-12-08-concise-fan-in-out",
-        "f7655e8dd3f837448ac54239334aff8024cd75f464b70fb196606e14e028ac2a",
+        "2026-12-09-access-identity",
+        "036a69de0c9ed0f70b245a2833e8df1aed9263629fb45b6c53712c333b2624e3",
     ),
     "dataflow": (
-        "2026-12-08-concise-fan-in-out",
-        "c74fd67d94682f8fe3d575c13368ff1f974bc8840673b6686c4fb284e86b5aac",
+        "2026-12-09-access-identity",
+        "5d6dfff97273790bddb2735b1289076498caa581cc00882a3cbaa581d7cc7889",
     ),
     "datatype-fields": (
-        "2026-12-08-concise-fan-in-out",
-        "4c2ead366a9c871557565cd404440682170daca926df267b91e74442b272c40d",
+        "2026-12-09-access-identity",
+        "10804b97d35ea971518483e7c375dbd8751fdf66f9186d2836a9fe3e01fdb549",
     ),
     "icf": (
-        "2026-12-08-concise-fan-in-out",
-        "da7cbf59a94e5cc66c5b9996065bfbafe414878e376e6108c7f0a34797dcc6aa",
+        "2026-12-09-access-identity",
+        "e5eefd52a5b45b4897056cc5e9a86ac301d7dfc7d42fad98a2e6043ffbd7855f",
     ),
     "library-contracts": (
-        "2026-12-08-concise-fan-in-out",
-        "f79512737a3d441948fc34b9ddd5c860a5403c641714f4b0eb728882b8adf4e6",
+        "2026-12-09-access-identity",
+        "155ba15f540c61b32dc46f0dd29f152802c072828628f1689cd9f54e697b5186",
     ),
     "module-layout": (
-        "2026-12-08-concise-fan-in-out",
-        "db78eb8cc34cbf267bd4884152d0bdab1c74642330ef83bce69bddd9608d522f",
+        "2026-12-09-access-identity",
+        "cbccd182e92c1c4085a7e8f32e8886dfbf0f581e5823791187e02c282938192b",
     ),
     "moduletype-usage": (
-        "2026-12-08-concise-fan-in-out",
-        "6993e8411c2d17228e68dcf9102fefba9d4f675ff4540b29d05097ea32b7b551",
+        "2026-12-09-access-identity",
+        "a2eae854d9f7f5568efaebc87abb9146b9fa1dbe46bed7dd49a46fdf62d36cc8",
     ),
     "picture-display-paths": (
-        "2026-12-08-concise-fan-in-out",
-        "a891586ae07dbf1090c057e5164e1c2e14c3b6722c0ccbf02f6ef4d477b9d905",
+        "2026-12-09-access-identity",
+        "1779ad8a1b7faf58438e60153a54212d300284156cd9309c726ac3861686e2bf",
     ),
     "same-cycle": (
-        "2026-12-08-concise-fan-in-out",
-        "532a5fd7f8782c78e04cf6213e1339810e595a1a2155ccd79fbac8af1136e344",
+        "2026-12-09-access-identity",
+        "673907001738d44f3dcd8ba08c04dfd6291c0c45e345f066c7edde6a099fc66c",
     ),
     "sfc": (
-        "2026-12-08-concise-fan-in-out",
-        "5312ab7ffbe73e0f3fe4a389057564a766957292f90bd2d4cd93f71533db626a",
+        "2026-12-09-access-identity",
+        "6948cbec3147b84f89db708e3496470449966cf7da6d52965fef162224e1c3f1",
     ),
     "string-capacity": (
-        "2026-12-08-concise-fan-in-out",
-        "916b6330fbb2e8ce902cae53ab2d21f2ef634f55ae14174b9c0604962065d0ec",
+        "2026-12-09-access-identity",
+        "c40583aaa6f19e54f16323acb4d914ed27285bdcb1bfadfb1ffdc4579e3b69c0",
     ),
     "string-style": (
-        "2026-12-08-concise-fan-in-out",
-        "916b6330fbb2e8ce902cae53ab2d21f2ef634f55ae14174b9c0604962065d0ec",
+        "2026-12-09-access-identity",
+        "c40583aaa6f19e54f16323acb4d914ed27285bdcb1bfadfb1ffdc4579e3b69c0",
     ),
     "variables": (
-        "2026-12-08-concise-fan-in-out",
-        "568b4478a8c53fc06b091043b101670702061ef993dc6f92d1b9ac3696647644",
+        "2026-12-09-access-identity",
+        "1ee4417d57d3f4dfa0055507505c5b6b7ecd7868a9cb55187dd3beac6c12181d",
     ),
 }
 

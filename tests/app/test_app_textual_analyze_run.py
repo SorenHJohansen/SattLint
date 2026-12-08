@@ -625,6 +625,22 @@ def test_textual_finish_analysis_run_reports_a_run_without_stored_history(
     app_instance._finish_analysis_run(SimpleNamespace(run_id="stored-run"))
 
     assert activated == ["results"]
+    assert messages[-1] == "View findings in Results."
+
+
+def test_textual_finish_analysis_run_without_history_invalidates_the_run_listing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    invalidated: list[bool] = []
+    monkeypatch.setattr(app_instance, "_invalidate_results_run_cache", lambda: invalidated.append(True))
+    monkeypatch.setattr(app_instance, "_write_output", lambda _text: None)
+
+    app_instance._finish_analysis_run(SimpleNamespace(run_id=None))
+
+    # A history-disabled run still applies the retention cut, so the cached
+    # listing must be dropped even though no run id was returned.
+    assert invalidated == [True]
 
 
 def test_textual_execute_analyzers_reports_target_load_failures(monkeypatch: pytest.MonkeyPatch) -> None:

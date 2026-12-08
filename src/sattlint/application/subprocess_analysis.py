@@ -441,13 +441,18 @@ def run_checks_result_in_subprocess(
             return ChecksRunResult(output_lines=tuple(lines), run_id=run_id)
         if (cancellation is not None and cancellation.cancelled) or return_code == 130:
             return ChecksRunResult(output_lines=tuple(lines), cancelled=True)
+        # A failure exit code may still have stored a failed-attempt record and
+        # published its id. Reading it here lets the parent select that run in
+        # Results instead of reporting the run as absent from history.
+        failure_run_id = _read_run_id_file(run_id_path)
         partial_failures = _read_partial_failures(output_path) if return_code == 2 else None
         if partial_failures is not None:
             # The child analyzed at least one target and reported the others as
-            # load failures. Its run was deliberately not saved, so there is no
-            # run id to return.
+            # load failures. Its findings are not stored as a completed run; the
+            # failed-attempt record it published is what the parent selects.
             return ChecksRunResult(
                 output_lines=tuple(lines),
+                run_id=failure_run_id,
                 failures=partial_failures.failures,
                 failed_target_count=partial_failures.failed_targets,
             )
@@ -455,11 +460,13 @@ def run_checks_result_in_subprocess(
         if stderr_failures is not None:
             return ChecksRunResult(
                 output_lines=tuple(lines),
+                run_id=failure_run_id,
                 failures=stderr_failures,
                 failed_target_count=len(stderr_failures),
             )
         return ChecksRunResult(
             output_lines=tuple(lines),
+            run_id=failure_run_id,
             failures=(TargetLoadFailure(target_name="analysis", message=f"Child process exited with {return_code}."),),
         )
     finally:

@@ -349,8 +349,8 @@ def _issue_data_value(item: ReportIssue) -> dict[str, FindingDataValue]:
             data[str(key)] = _sanitize_data_value(value)
     if isinstance(item, FieldPathVariableIssue | UnusedDatatypeFieldIssue) and item.field_path:
         data.setdefault("field_path", item.field_path)
-        if isinstance(item, VariableTargetIssue):
-            data.setdefault("variable_name", item.variable.name)
+    if isinstance(item, VariableTargetIssue):
+        data.setdefault("variable_name", item.variable.name)
     declaration_role = _declaration_role_value(item)
     if declaration_role is not None:
         data.setdefault("declaration_role", declaration_role)

@@ -34,6 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE_ASSETS = ROOT / "src" / "sattlint" / "assets"
 SOURCE_STYLESHEET = ROOT / "src" / "sattlint" / "ui" / "app_textual.tcss"
+SOURCE_PACKAGE = ROOT / "src" / "sattlint"
 
 #: Package data the wheel must carry, and the sdist must carry under ``src/``.
 ASSET_MEMBERS = ("__init__.py", "sqhj")
@@ -115,6 +116,16 @@ def check_wheel(path: Path) -> None:
     for required in ("sattlint/__init__.py", "sattlint/__main__.py"):
         if required not in names:
             _fail(f"{path.name} is missing {required}")
+    source_modules = {
+        f"sattlint/{module.relative_to(SOURCE_PACKAGE).as_posix()}"
+        for module in SOURCE_PACKAGE.rglob("*.py")
+        if "__pycache__" not in module.parts
+    }
+    wheel_modules = {name for name in names if name.startswith("sattlint/") and name.endswith(".py")}
+    if wheel_modules != source_modules:
+        missing = sorted(source_modules - wheel_modules)
+        stale = sorted(wheel_modules - source_modules)
+        _fail(f"{path.name} module set differs from src/sattlint; missing={missing[:5]}, stale={stale[:5]}")
     if not any(name.endswith(".dist-info/METADATA") for name in names):
         _fail(f"{path.name} has no distribution metadata")
 

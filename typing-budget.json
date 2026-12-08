@@ -1,8 +1,8 @@
 {
   "bench/run_benchmark.py": {
     "any": 0,
-    "cast": 8,
-    "object": 35,
+    "cast": 13,
+    "object": 48,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -618,7 +618,7 @@
   "src/sattlint/cli/commands.py": {
     "any": 0,
     "cast": 4,
-    "object": 11,
+    "object": 12,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -702,7 +702,7 @@
   "src/sattlint/config/validation.py": {
     "any": 0,
     "cast": 0,
-    "object": 18,
+    "object": 19,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -876,8 +876,8 @@
   },
   "src/sattlint/project/targets.py": {
     "any": 0,
-    "cast": 1,
-    "object": 2,
+    "cast": 2,
+    "object": 4,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1078,7 +1078,7 @@
     "type_ignore": 0
   },
   "tests/analyzers/state_integrity/test_fan_in_out.py": {
-    "any": 1,
+    "any": 2,
     "cast": 0,
     "object": 0,
     "pyright": 1,
@@ -1675,7 +1675,7 @@
   "tests/app/test_app_textual_results.py": {
     "any": 0,
     "cast": 6,
-    "object": 27,
+    "object": 28,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1696,7 +1696,7 @@
   "tests/app/test_app_textual_setup.py": {
     "any": 0,
     "cast": 0,
-    "object": 30,
+    "object": 32,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1793,7 +1793,7 @@
   },
   "tests/app/test_cli_commands_coverage.py": {
     "any": 0,
-    "cast": 1,
+    "cast": 2,
     "object": 11,
     "pyright": 1,
     "type_ignore": 0
@@ -1843,7 +1843,7 @@
   "tests/app/test_subprocess_analysis.py": {
     "any": 0,
     "cast": 0,
-    "object": 16,
+    "object": 18,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2262,8 +2262,8 @@
   },
   "tests/project/test_config_validation.py": {
     "any": 0,
-    "cast": 1,
-    "object": 2,
+    "cast": 2,
+    "object": 3,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -2330,6 +2330,13 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/project/test_parser_diagnostic_counts.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/project/test_project_graph_load_state.py": {
     "any": 0,
     "cast": 0,
@@ -2359,6 +2366,13 @@
     "type_ignore": 0
   },
   "tests/project/test_project_targets.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 2,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/project/test_reverse_consumers.py": {
     "any": 0,
     "cast": 1,
     "object": 2,

@@ -433,6 +433,9 @@ class RecordPayload(TypedDict):
     finished_at: str
     project_tag: str
     project_path: str
+    #: Write order, independent of the wall clock. Records written before it
+    #: existed load as zero and fall back to their run-id timestamp.
+    sequence: int
     selected_analyzers: Sequence[str]
     cancelled: bool
     targets: Sequence[TargetPayload]
@@ -444,6 +447,7 @@ class RecordPayload(TypedDict):
     status: RunStatus
     failures: Sequence[FailurePayload]
     failure_message: str | None
+    reported_occurrences: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -453,6 +457,9 @@ class RunRecord:
     finished_at: str
     project_tag: str
     project_path: str = ""
+    #: Write order, independent of the wall clock. Zero means a record written
+    #: before the field existed; listings fall back to the run-id timestamp.
+    sequence: int = 0
     selected_analyzers: tuple[str, ...] = ()
     cancelled: bool = False
     targets: tuple[RunTargetRecord, ...] = ()
@@ -466,6 +473,9 @@ class RunRecord:
     status: RunStatus = RUN_STATUS_OK
     failures: tuple[RunFailure, ...] = ()
     failure_message: str | None = None
+    #: Every issue reported before the record cap dropped findings. ``None``
+    #: means the record was not truncated and the stored findings are complete.
+    reported_occurrence_count: int | None = None
 
     @property
     def target_count(self) -> int:
@@ -486,6 +496,13 @@ class RunRecord:
     def issue_count(self) -> int:
         """Deprecated alias for :attr:`occurrence_count`, kept for one release."""
         return self.occurrence_count
+
+    @property
+    def reported_occurrences(self) -> int:
+        """The occurrence count before record truncation dropped findings."""
+        if self.reported_occurrence_count is None:
+            return self.occurrence_count
+        return self.reported_occurrence_count
 
     @property
     def finding_count(self) -> int:
@@ -546,6 +563,7 @@ class RunRecord:
             "finished_at": self.finished_at,
             "project_tag": self.project_tag,
             "project_path": self.project_path,
+            "sequence": self.sequence,
             "selected_analyzers": list(self.selected_analyzers),
             "cancelled": self.cancelled,
             "targets": [target.to_dict() for target in self.targets],
@@ -556,6 +574,7 @@ class RunRecord:
             "status": self.status,
             "failures": [failure.to_dict() for failure in self.failures],
             "failure_message": self.failure_message,
+            "reported_occurrences": self.reported_occurrence_count,
         }
 
     @classmethod
@@ -582,6 +601,7 @@ def _decode_record_payload(payload: Mapping[str, JsonValue]) -> RecordPayload:
         finished_at=_text_field(payload, "finished_at"),
         project_tag=_text_field(payload, "project_tag"),
         project_path=_text_field(payload, "project_path"),
+        sequence=_int_field(payload, "sequence"),
         selected_analyzers=_text_sequence(payload.get("selected_analyzers")),
         cancelled=_bool_field(payload, "cancelled"),
         targets=[_decode_target_payload(item) for item in _mapping_sequence(payload.get("targets"))],
@@ -596,6 +616,7 @@ def _decode_record_payload(payload: Mapping[str, JsonValue]) -> RecordPayload:
         status=_status_field(payload, "status"),
         failures=[_decode_failure_payload(item) for item in _mapping_sequence(payload.get("failures"))],
         failure_message=optional_text(payload.get("failure_message")),
+        reported_occurrences=_optional_int_field(payload, "reported_occurrences"),
     )
 
 
@@ -608,6 +629,7 @@ def _record(payload: RecordPayload) -> RunRecord:
         finished_at=payload["finished_at"],
         project_tag=payload["project_tag"],
         project_path=payload["project_path"],
+        sequence=payload["sequence"],
         selected_analyzers=tuple(payload["selected_analyzers"]),
         cancelled=payload["cancelled"],
         targets=tuple(_target_record(target) for target in payload["targets"]),
@@ -620,6 +642,7 @@ def _record(payload: RecordPayload) -> RunRecord:
         status=payload["status"],
         failures=tuple(_failure_record(failure) for failure in payload["failures"]),
         failure_message=payload["failure_message"],
+        reported_occurrence_count=payload["reported_occurrences"],
     )
 
 
@@ -663,6 +686,8 @@ class SummaryPayload(TypedDict):
     status: RunStatus
     failure_count: int
     truncated: bool
+    sequence: int
+    reported_occurrences: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -683,6 +708,19 @@ class RunSummary:
     truncated: bool = False
     #: Distinct findings after repeated identical issues collapse.
     finding_count: int = 0
+    #: Write order, independent of the wall clock. Zero means a sidecar written
+    #: before the field existed; listings fall back to the run-id timestamp.
+    sequence: int = 0
+    #: Every issue reported before the record cap dropped findings. ``None``
+    #: means the stored findings are complete.
+    reported_occurrence_count: int | None = None
+
+    @property
+    def reported_occurrences(self) -> int:
+        """The occurrence count before record truncation dropped findings."""
+        if self.reported_occurrence_count is None:
+            return self.issue_count
+        return self.reported_occurrence_count
 
     @classmethod
     def from_record(cls, record: RunRecord) -> RunSummary:
@@ -700,6 +738,8 @@ class RunSummary:
             failure_count=len(record.failures) + len(record.failed_analyzers),
             truncated=record.truncated,
             finding_count=record.finding_count,
+            sequence=record.sequence,
+            reported_occurrence_count=record.reported_occurrence_count,
         )
 
     def to_dict(self) -> JsonObject:
@@ -719,6 +759,8 @@ class RunSummary:
             "status": self.status,
             "failure_count": self.failure_count,
             "truncated": self.truncated,
+            "sequence": self.sequence,
+            "reported_occurrences": self.reported_occurrence_count,
         }
 
     @classmethod
@@ -747,6 +789,8 @@ def _decode_summary_payload(payload: Mapping[str, JsonValue]) -> SummaryPayload:
         status=_status_field(payload, "status"),
         failure_count=_int_field(payload, "failure_count"),
         truncated=_bool_field(payload, "truncated"),
+        sequence=_int_field(payload, "sequence"),
+        reported_occurrences=_optional_int_field(payload, "reported_occurrences"),
     )
 
 
@@ -765,6 +809,8 @@ def _summary(payload: SummaryPayload) -> RunSummary:
         failure_count=payload["failure_count"],
         truncated=payload["truncated"],
         finding_count=payload["finding_count"],
+        sequence=payload["sequence"],
+        reported_occurrence_count=payload["reported_occurrences"],
     )
 
 

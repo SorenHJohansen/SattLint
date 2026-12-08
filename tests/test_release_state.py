@@ -97,6 +97,11 @@ def release_problems(tag_name: str | None, sections: list[Section]) -> list[str]
             f"CHANGELOG.md has no dated section for the package version {version}; "
             f"add '## [{version}] - <date>' before tagging"
         )
+    unreleased = next((section for section in sections if section.label == "Unreleased"), None)
+    if unreleased is not None and unreleased.body.strip():
+        problems.append(
+            "CHANGELOG.md still has entries under [Unreleased]; move them into the dated release section before tagging"
+        )
     return problems
 
 
@@ -157,3 +162,23 @@ def test_a_tag_must_name_the_package_version() -> None:
     sections = [Section(label=version, release_date="2026-11-29", body="")]
 
     assert release_problems("v2000.1.1", sections) != []
+
+
+def test_a_tag_needs_an_empty_unreleased_section() -> None:
+    version = package_version()
+    sections = [
+        Section(label="Unreleased", release_date=None, body="- work in progress"),
+        Section(label=version, release_date="2026-11-29", body=""),
+    ]
+
+    assert release_problems(f"v{version}", sections) != []
+
+
+def test_a_tag_is_clean_when_unreleased_is_empty() -> None:
+    version = package_version()
+    sections = [
+        Section(label="Unreleased", release_date=None, body=""),
+        Section(label=version, release_date="2026-11-29", body=""),
+    ]
+
+    assert release_problems(f"v{version}", sections) == []

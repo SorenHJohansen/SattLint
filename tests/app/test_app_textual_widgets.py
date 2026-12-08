@@ -1836,3 +1836,19 @@ def test_the_supported_textual_range_matches_the_declared_dependency() -> None:
 
     declared = next(dependency for dependency in dependencies if dependency.startswith("textual"))
     assert declared == app_textual_widgets_module._TEXTUAL_SUPPORTED_RANGE
+
+
+def test_textual_project_picker_degrades_when_the_directory_is_unreadable(tmp_path: Path) -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app(project=False)
+        screen = app_textual_widgets_module._ProjectPickerScreen(projects_dir=tmp_path / "missing")
+
+        async with app_instance.run_test() as pilot:
+            app_instance.push_screen(screen)
+            await pilot.pause()
+            await pilot.pause()
+
+            assert screen._selected_path is None
+            assert screen.query_one("#project-picker-open", app_textual_widgets_module._ButtonBase).disabled is True
+
+    asyncio.run(_run())

@@ -5,6 +5,7 @@ from typing import Any
 from sattline_parser.models.ast_model import (
     BasePicture,
     Equation,
+    IntLiteral,
     ModuleCode,
     ModuleTypeDef,
     ModuleTypeInstance,
@@ -628,3 +629,189 @@ def test_moduletype_fan_in_out_reports_the_instance_with_the_accesses() -> None:
 
     assert len(summaries) == 1
     assert summaries[0][0] == ("Root", "B", "C")
+
+
+def test_root_global_named_like_a_submodule_is_not_cross_attributed() -> None:
+    shared = Variable(name="Worker", datatype=ScalarDatatype.INTEGER)
+
+    def _writer(name: str) -> SingleModule:
+        local = Variable(name="Y", datatype=ScalarDatatype.INTEGER)
+        return SingleModule(
+            header=_hdr(name),
+            moduledef=None,
+            moduleparameters=[],
+            localvariables=[local],
+            submodules=[],
+            modulecode=ModuleCode(
+                equationblocks=[
+                    Equation(
+                        name=f"Write{name}",
+                        position=(0.0, 0.0),
+                        size=(1.0, 1.0),
+                        code=[Assignment(target=_varref("Y"), value=1)],
+                    )
+                ],
+                sequences=[],
+            ),
+            parametermappings=[],
+        )
+
+    colliding = SingleModule(
+        header=_hdr("Worker"),
+        moduledef=None,
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[_writer("C1"), _writer("C2"), _writer("C3")],
+        modulecode=None,
+        parametermappings=[],
+    )
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[shared],
+        submodules=[colliding],
+        modulecode=None,
+        moduledef=None,
+    )
+
+    analyzer = VariablesAnalyzer(bp)
+    analyzer.run()
+
+    kinds = {issue.kind for issue in analyzer.issues if getattr(issue, "variable", None) is shared}
+    assert kinds == {IssueKind.UNUSED}
+
+
+def test_high_fan_in_out_counts_every_moduletype_instance() -> None:
+    def _reader(name: str) -> SingleModule:
+        seen = Variable(name=f"Seen{name}", datatype=ScalarDatatype.INTEGER)
+        return SingleModule(
+            header=_hdr(name),
+            moduledef=None,
+            moduleparameters=[],
+            localvariables=[seen],
+            submodules=[],
+            modulecode=ModuleCode(
+                equationblocks=[
+                    Equation(
+                        name=f"Read{name}",
+                        position=(0.0, 0.0),
+                        size=(1.0, 1.0),
+                        code=[Assignment(target=_varref(f"Seen{name}"), value=_varref("G"))],
+                    )
+                ],
+                sequences=[],
+            ),
+            parametermappings=[],
+        )
+
+    typedef = ModuleTypeDef(
+        name="T",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[_reader("R1"), _reader("R2"), _reader("R3")],
+        moduledef=None,
+        modulecode=None,
+    )
+    shared = Variable(name="G", datatype=ScalarDatatype.INTEGER)
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[shared],
+        moduletype_defs=[typedef],
+        submodules=[
+            ModuleTypeInstance(header=_hdr("Inst1"), moduletype_name="T", parametermappings=[]),
+            ModuleTypeInstance(header=_hdr("Inst2"), moduletype_name="T", parametermappings=[]),
+        ],
+        modulecode=None,
+        moduledef=None,
+    )
+
+    analyzer = VariablesAnalyzer(bp)
+    analyzer.run()
+
+    fan_in = [
+        issue for issue in analyzer.issues if issue.kind is IssueKind.HIGH_FAN_IN_OUT and issue.variable is shared
+    ]
+    assert len(fan_in) == 1
+    assert "high fan-in with 6 readers" in (fan_in[0].role or "")
+    assert not any(
+        issue.kind is IssueKind.GLOBAL_SCOPE_MINIMIZATION and issue.variable is shared for issue in analyzer.issues
+    )
+
+
+def test_magic_number_in_a_module_type_is_reported_once_at_the_instance_path() -> None:
+    literal_span = SourceSpan(start=0, end=0, line=5, column=5)
+    local = Variable(name="Y", datatype=ScalarDatatype.INTEGER)
+    typedef = ModuleTypeDef(
+        name="T",
+        moduleparameters=[],
+        localvariables=[local],
+        submodules=[],
+        moduledef=None,
+        modulecode=ModuleCode(
+            equationblocks=[
+                Equation(
+                    name="Eq",
+                    position=(0.0, 0.0),
+                    size=(1.0, 1.0),
+                    code=[Assignment(target=_varref("Y"), value=IntLiteral(1000, literal_span))],
+                )
+            ],
+            sequences=[],
+        ),
+    )
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[],
+        moduletype_defs=[typedef],
+        submodules=[ModuleTypeInstance(header=_hdr("Inst0"), moduletype_name="T", parametermappings=[])],
+        modulecode=None,
+        moduledef=None,
+    )
+
+    analyzer = VariablesAnalyzer(bp)
+    analyzer.run()
+
+    magic = [issue for issue in analyzer.issues if issue.kind is IssueKind.MAGIC_NUMBER]
+    assert len(magic) == 1
+    assert magic[0].module_path == ["Root", "Inst0"]
+
+
+def test_display_for_prefix_falls_back_when_no_access_starts_with_it() -> None:
+    summary = issue_collection_module._RootVariableAccessSummary()
+    summary.display_paths[("other",)] = ("Other",)
+
+    assert issue_collection_module._display_for_prefix(summary, ("missing",)) == "missing"
+
+
+def test_moduletype_summary_ignores_an_event_from_a_different_declaration() -> None:
+    declared = Variable(name="Dv", datatype=ScalarDatatype.INTEGER)
+    other = Variable(name="Dv", datatype=ScalarDatatype.INTEGER)
+    typedef = ModuleTypeDef(
+        name="T",
+        moduleparameters=[],
+        localvariables=[declared, other],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+    )
+    event = AccessEvent(
+        kind=AccessKind.READ,
+        canonical_path=CanonicalPath(("Root", "B", "Dv")),
+        use_module_path=("Root", "B", "Reader"),
+        use_display_path=("Root", "B", "Reader"),
+        syntactic_ref="Dv",
+        declaration_id=id(declared),
+    )
+    helper: Any = SimpleNamespace(
+        bp=SimpleNamespace(header=_hdr("Root"), moduletype_defs=[typedef], localvariables=[]),
+        contexts_by_module_path={("Root", "B"): SimpleNamespace(env={"dv": other})},
+        access_graph=SimpleNamespace(by_path_key={("ROOT", "B", "DV"): [event]}),
+        _is_from_root_origin=lambda *_args, **_kwargs: True,
+    )
+
+    assert issue_collection_module._build_moduletype_variable_access_summaries(helper) == []
+
+
+def test_analyzer_exposes_the_active_typedef_set() -> None:
+    analyzer = VariablesAnalyzer(BasePicture(header=_hdr("Root")))
+
+    assert analyzer.analyzing_typedefs == set()

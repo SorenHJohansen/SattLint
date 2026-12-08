@@ -28,6 +28,11 @@ class AccessEvent:
     use_module_path: tuple[str, ...]
     use_display_path: tuple[str, ...]
     syntactic_ref: str
+    # The declaration this access actually resolved to. Paths alone are not
+    # identity: a variable and a submodule may share a spelling, and the same
+    # name may exist in different libraries. Older/manual events may omit this.
+    declaration_id: int | None = None
+    declaration_key: CanonicalPathKey | None = None
 
 
 @dataclass

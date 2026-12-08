@@ -26,6 +26,7 @@ from .picture_display_runtime_helpers import (
     find_node,
     find_parent_node,
     find_suffix_nodes,
+    suffix_candidates_are_ambiguous,
 )
 from .validation import GraphicsCompositeRecord
 
@@ -42,6 +43,7 @@ __all__ = [
     "find_node",
     "find_parent_node",
     "find_suffix_nodes",
+    "suffix_candidates_are_ambiguous",
 ]
 
 if TYPE_CHECKING:

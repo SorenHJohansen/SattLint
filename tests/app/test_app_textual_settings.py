@@ -566,6 +566,7 @@ def _settings_prompt_host(cfg: dict[str, object] | None = None) -> SimpleNamespa
         _app_settings_unsaved=False,
         _show_advanced=False,
         _update_status=None,
+        _edited_analysis_keys=set(),
         _app_only_cfg=app_only,
         present_request=lambda request, on_response_fn=None: captured.update(request=request, callback=on_response_fn),
         _mark_setup_changed=lambda message, **kwargs: marked.append(message),

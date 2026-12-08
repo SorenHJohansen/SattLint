@@ -105,6 +105,38 @@ jobs:
           /tmp/clean-venv/bin/python -c "import sattlint.ui; print('ui package importable')"
           /tmp/clean-venv/bin/python -c "from sattlint.cli.startup import cli; print('entry point reachable')"
 
+  # The main gate runs the covered suite on 3.13. This lane proves the rest of
+  # the tests still pass on the other supported interpreter without paying for
+  # a second coverage combination. The Textual shell tests are the only ones
+  # that need the UI event loop, so they stay on the covered lane.
+  python-314-tests:
+    name: Python 3.14 tests (non-UI)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install the locked dev environment
+        run: uv sync --locked --extra dev
+
+      - name: Non-UI pytest on 3.14
+        run: >-
+          uv run --frozen python -m pytest -q --tb=short -n auto
+          --dist worksteal -m "not ui"
+
   # The ratio gate catches caching and scaling regressions without an absolute
   # wall-clock limit, which would flake on a shared runner. The generated
   # project and every cache live under a temporary directory.

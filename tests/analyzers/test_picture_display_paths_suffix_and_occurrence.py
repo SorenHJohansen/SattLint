@@ -131,6 +131,29 @@ def test_resolve_picture_display_path_recovers_missing_declaring_module_by_suffi
     )
 
 
+def test_resolve_picture_display_path_reports_ambiguity_when_suffix_matches_differ_in_length() -> None:
+    base_picture = BasePicture(
+        header=ModuleHeader(name="BasePicture", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
+        name="BasePicture",
+        moduledef=ModuleDef(),
+        submodules=[
+            module("Short", [module("A", [module("B", [module("C")])])]),
+            module("Long", [module("S", [module("A", [module("B", [module("C", [module("Target")])])])])]),
+        ],
+    )
+
+    resolution = resolve_picture_display_path(
+        "+Target",
+        base_picture=base_picture,
+        declaring_module_path=("BasePicture", "Missing", "Parent", "A", "B", "C"),
+    )
+
+    assert resolution.ok is False
+    assert resolution.failure_reason == "ambiguous_declaring_module"
+    assert "BasePicture.Short.A.B.C" in (resolution.detail or "")
+    assert "BasePicture.Long.S.A.B.C" in (resolution.detail or "")
+
+
 def test_correlate_picture_display_records_maps_local_moduletype_record_to_template_path() -> None:
     base_picture = base_picture_with_moduletype_form_picture_display()
     record = PictureDisplayRecord(

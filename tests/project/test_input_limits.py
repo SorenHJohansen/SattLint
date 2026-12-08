@@ -39,6 +39,7 @@ from sattlint.project.loading import (
     _enforce_input_limits,
     cache_manifest_files,
     iter_loaded_projects,
+    load_program_ast,
     load_project,
 )
 from sattlint.project.support import cache_key_for_target, require_analyzed_targets
@@ -502,3 +503,22 @@ def test_missing_optional_root_is_omitted_from_the_manifest_and_changes_the_key(
     icf_dir.mkdir()
     after = compute_cache_key(cfg, analysis_target="Unit")
     assert before != after
+
+
+def test_single_program_load_enforces_the_source_limit_before_parsing(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    oversized = programs / "Big.s"
+    oversized.write_bytes(b"x" * 4096)
+
+    with pytest.raises(ValueError) as excinfo:
+        load_program_ast(
+            _config(programs, mode="draft", source_byte_limit=1024),
+            "Big",
+        )
+
+    message = str(excinfo.value)
+    assert str(oversized) in message
+    assert "4096" in message
+    assert "1024" in message
+    assert "[analysis].source_byte_limit" in message

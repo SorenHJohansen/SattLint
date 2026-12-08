@@ -45,7 +45,7 @@ you change dependencies and commit it with the change.
 | `src/sattlint/` | Product source. |
 | `tests/` | Owner suites, regression tests, and fixtures. |
 | `scripts/` | Repository tooling, including the docs checker and fuzzers. |
-| `bench/` | Opt-in performance harness, pinned unit template, and ratio baseline. |
+| `bench/` | Opt-in performance harness, pinned unit template, absolute baseline, and analyzer budget. |
 | `.github/` | Workflows, issue templates, pull request template, and scoped instruction files. |
 | `docs/` | Canonical documentation. |
 | `pyproject.toml` | Package metadata, dependencies, tool configuration. |
@@ -145,21 +145,23 @@ See [Testing](testing.md) for the owner-suite map.
 
 The benchmark is opt in and never collected by the pytest suite. It generates a
 deterministic SattLine project in a temporary directory, runs the real
-`sattlint analyze` command in a subprocess, and reports cold, warm, and
-`--no-cache` medians for three scenarios:
+`sattlint analyze` command in a subprocess, and reports cold, warm, no-cache,
+persisted `saved`, and persisted `edit` medians for four scenarios:
 
 | Scenario | Units | Lines per unit | Purpose |
 | --- | --- | --- | --- |
-| `small` | 50 | 40 | Baseline size and warm-cache behavior. |
+| `small` | 50 | 40 | Baseline size, warm-cache behavior, and the persisted path. |
 | `large` | 200 | 40 | Scaling with the target count. |
 | `dense` | 50 | 160 | Scaling with the line count at a fixed target count. |
+| `edit` | 50 | 40 | A stored run after one unit's source changed. |
 
 Every repetition gets a fresh `HOME` and fresh XDG cache, config, data, and
-state directories, so the user's configuration and cache never participate.
-The subprocess runs `analyze --no-save`: the warm target path intentionally
-requires no persisted run record, because a saved run builds the module tree the
-Results view needs. The warm numbers therefore measure the cache-only path, not
-a saved TUI run.
+state directories, so the user's configuration and cache never participate. The
+unsaved `cold`, `warm`, and `no_cache` modes pass `--no-save`. The persisted
+`saved` and `edit` modes omit it on purpose: they measure the default path that
+stores the run record and the navigation tree the Results view needs. `saved`
+is primed once and then measured, and `edit` is the warm stored run after one
+generated unit changes.
 Each subprocess has a timeout (180 seconds by default), and the generated
 project is removed after a passing run. The generator pins one minimal unit
 template in `bench/unit_template.s`; project size and lines per unit come from
@@ -184,9 +186,11 @@ fixture project, and the analyzer budget must name the same set, so a new
 analyzer cannot stay outside the gate. Run `--update-analyzer-budget` after
 adding or intentionally retiming an analyzer.
 
-The harness also asserts correctness on every measured run: the target count
-and the finding counts must match the generated size. A changed or failed
-target stops the benchmark before ratios are considered.
+The harness also asserts correctness on every measured run: the target count must
+match and the total finding count and per-kind finding counts for the committed
+fixtures must clear their pinned floors. A changed or failed target, or an
+analyzer that stops reporting on the fixture shape, stops the benchmark before
+ratios are considered.
 
 A second committed fixture at
 `tests/fixtures/perf_corpus/library_targets.slproj` configures only the three
@@ -218,43 +222,52 @@ Use `--keep-work-dir` to inspect the generated project after a failure, and
 
 Shared runners vary in CPU, load, and neighbours, so an absolute wall-clock
 limit would flake. The merge gate uses within-run ratios, which cancel most of
-that variation:
+that variation. The limits are the `RATIO_LIMITS` mapping in
+`bench/run_benchmark.py`:
 
 | Ratio | Limit | Catches |
 | --- | --- | --- |
 | Warm over cold | 0.30 | Cache not used on the second run. |
 | 200 units over 50 | 6.0 | Superlinear scaling with the target count. |
 | Per-line cost | 2.0 | Superlinear scaling with the unit size. |
+| Saved over unsaved | 3.0 | A stored run rebuilding the graph the fast path avoids. |
+| Edit over warm | 6.0 | A one-unit edit invalidating the whole cache. |
 
-The checked-in baseline at `bench/baseline.json` stores the medians from a
-passing run and the ratio limits. Ratios are recomputed from the current run on
-every CI run. The stored medians are informational there; they are the gate
-only in the nightly budget job. A uniform slowdown keeps all three ratios
+Ratios are recomputed from the current run on every CI run. The checked-in
+baseline at `bench/baseline.json` stores the medians and the run metadata, not
+the ratio limits. Its medians are informational on shared runners; they are the
+gate only in the nightly budget job. A uniform slowdown keeps every ratio
 stable, so the nightly absolute budget is the signal for that case.
 
 ### Refreshing the baseline
 
-Refresh the baseline only after a deliberate performance change, and include
-the new values in the pull request:
+Refresh the baseline only on the nightly runner and only after a deliberate
+performance change, and include the new values in the pull request:
 
 ```bash
 uv run python -m bench.run_benchmark --update-baseline
 ```
 
 The harness refuses to write a baseline that fails the ratio gate. Commit
-`bench/baseline.json` with the change.
+`bench/baseline.json` with the change. The absolute budget fails when a measured
+scenario or mode has no baseline median, or when the baseline's Python version,
+parser version, SattLint version, host shape, or benchmark config disagrees with
+the current run. `--allow-baseline-mismatch` relaxes only the metadata check for
+a local investigation; it never relaxes the ratio gate or a missing mode.
 
 ### Nightly absolute budget
 
 A separate nightly job runs on the repository's single self-hosted runner with
-the labels `self-hosted`, `linux`, and `x64`. It compares each median with the
-baseline and fails when a median grows by more than 25 percent. Refresh the
-baseline on that runner after a hardware or dependency change, because absolute
-times are only comparable on identical hardware. The ratio gate still runs in
-the same job, so the nightly result reports both signals. The medians in the
-checked-in baseline were recorded on a development machine; run
-`--update-baseline` once on the benchmark runner and commit the result before
-relying on the nightly budget.
+the labels `self-hosted`, `linux`, and `x64`. It compares each measured median
+with the baseline and fails when a median grows by more than 25 percent. It also
+fails when the baseline has no median for a scenario or mode this run measured,
+or when the baseline metadata no longer matches the runner and interpreter.
+Refresh the baseline on that runner after a hardware, interpreter, or dependency
+change, because absolute times are only comparable on identical hardware. The
+ratio gate still runs in the same job, so the nightly result reports both
+signals. The medians in the checked-in baseline were recorded on a development
+machine; run `--update-baseline` once on the benchmark runner and commit the
+result before relying on the nightly budget.
 
 ## Adding an analyzer
 

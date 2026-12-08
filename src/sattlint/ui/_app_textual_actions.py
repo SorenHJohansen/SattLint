@@ -57,7 +57,7 @@ from ..project.types import ProjectDict
 from ..runs import RunRecord, RunSummary
 from ..types import JsonObject, JsonValue
 from ..utils.casefolding import casefold_key
-from ..utils.terminal_text import sanitize_terminal_text
+from ..utils.terminal_text import sanitize_terminal_label, sanitize_terminal_text
 from ._app_textual_settings import _INPUT_LIMIT_KEYS
 from ._app_textual_shared import (
     _ANALYZER_LIST_ID_PREFIX,
@@ -238,6 +238,7 @@ class _ActionsHost(_QueryHost, Protocol):
     _selected_run_record: RunRecord | None
     _results_run_summaries: list[RunSummary]
     _migration_required: bool
+    _edited_analysis_keys: set[str]
     _show_advanced: bool
     _show_run_log: bool
     _status_message: str
@@ -678,8 +679,8 @@ def _project_display_name(project: SattLintProjectFile) -> str:
     """
     label = project.path.stem.strip()
     if label and casefold_key(label) not in {casefold_key(_SLPROJ_FILENAME), ""}:
-        return label
-    return project.root.name.strip()
+        return sanitize_terminal_label(label)
+    return sanitize_terminal_label(project.root.name.strip())
 
 
 def _refresh_summary(self: _ActionsHost) -> None:
@@ -711,7 +712,7 @@ def set_status(self: _ActionsHost, message: str, level: str = "info") -> None:
     auto-hidden. Live progress takes the segment while a job runs, and the
     stored message returns when the job finishes.
     """
-    self._status_message = message.strip()
+    self._status_message = sanitize_terminal_label(message)
     self._status_message_level = level if level in _STATUS_LEVELS else "info"
     self._refresh_shell_state()
 
@@ -1353,6 +1354,24 @@ def _focus_setup_start_control(self: _ActionsHost) -> None:
         self.query_one("#setup-target-browse", Button).focus()
 
 
+def _managed_projects_dir_or_report(self: _ActionsHost) -> Path | None:
+    """Resolve the managed configuration folder, reporting a filesystem failure.
+
+    The folder lives under the user configuration directory and is created on
+    demand. An unwritable or unreadable configuration root must not raise out
+    of a toolbar action, so the failure is reported through the same popup a
+    failed project load uses.
+    """
+    try:
+        return config_module.get_projects_dir()
+    except OSError as exc:
+        self._report_error(
+            "Configuration folder unavailable",
+            f"Could not open the configuration folder: {exc}",
+        )
+        return None
+
+
 def _has_saved_configurations() -> bool:
     """Whether the configuration folder holds at least one saved configuration."""
     try:
@@ -1425,6 +1444,7 @@ def _load_project_object(
 def _apply_loaded_project(self: _ActionsHost, project: SattLintProjectFile) -> None:
     previous_project_path = self._project_path
     self._project = project
+    self._edited_analysis_keys = set()
     self._cfg = project.to_default_merged_config_dict(self._app_only_cfg)
     self._project_path = project.path
     # Artifacts from one configuration must not be presented as belonging to
@@ -1475,7 +1495,10 @@ def _finish_project_ast_refresh(self: _ActionsHost, result: _AstRefreshModalResu
 
 
 def _open_project_browser(self: _ActionsHost) -> None:
-    projects_dir = config_module.get_projects_dir()
+    managed_projects_dir = _managed_projects_dir_or_report(self)
+    if managed_projects_dir is None:
+        return
+    projects_dir = managed_projects_dir
     if not projects_dir.is_dir():
         projects_dir = Path.cwd().resolve()
 
@@ -1561,7 +1584,9 @@ def _new_configuration_name(raw: str) -> str | None:
 def _new_project(self: _ActionsHost) -> None:
     if self._active_request is not None:
         return
-    projects_dir = config_module.get_projects_dir()
+    projects_dir = _managed_projects_dir_or_report(self)
+    if projects_dir is None:
+        return
     request = InteractionRequest(
         kind="prompt",
         title="New Configuration",
@@ -1690,13 +1715,18 @@ def _persist_project(self: _ActionsHost, *, report_errors: bool = True) -> bool:
     abb_lib_dir = str(cfg_raw.get("ABB_lib_dir", ""))
     icf_dir = str(cfg_raw.get("icf_dir", ""))
     other_lib_dirs = _string_list_config_value(cfg_raw, "other_lib_dirs")
+    # A project owns only the analysis keys it declares plus keys the user
+    # explicitly edits here. Everything else is inherited from the user
+    # configuration and must keep inheriting it.
+    owned_keys: set[str] = set(project.data["analysis"])
+    owned_keys.update(self._edited_analysis_keys)
     # Ceilings belong to the user configuration. The merged runtime table carries
     # them so the loader can clamp, but writing them here would bake one user's
     # bound into the configuration file.
     analysis_settings = {
         key: value
         for key, value in _json_object_copy(cfg_raw.get("analysis")).items()
-        if key not in BYTE_LIMIT_CEILINGS
+        if key in owned_keys and key not in BYTE_LIMIT_CEILINGS
     }
     try:
         project_data: ProjectDict = {

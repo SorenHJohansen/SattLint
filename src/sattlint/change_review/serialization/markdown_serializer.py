@@ -23,6 +23,11 @@ from ..semantic_diff import ChangeChange, ChangeKind
 _RELEVANT_DEFINITION_ROLES = {"read", "produced", "dependency"}
 
 
+def _md_text(value: str) -> str:
+    """Neutralize inline HTML in text that is not inside a code span."""
+    return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def _longest_backtick_run(source: str) -> int:
     """Length of the longest run of backticks anywhere in ``source``."""
     longest = 0
@@ -61,9 +66,9 @@ def _render_summary(review: ChangeReview) -> list[str]:
     lines = [
         "## Summary",
         "",
-        f"- **Project:** {review.metadata.project}",
-        f"- **Official revision:** {review.metadata.official_revision}",
-        f"- **Draft revision:** {review.metadata.draft_revision}",
+        f"- **Project:** {_md_text(review.metadata.project)}",
+        f"- **Official revision:** {_md_text(review.metadata.official_revision)}",
+        f"- **Draft revision:** {_md_text(review.metadata.draft_revision)}",
         "",
         f"- **Semantic changes:** {stats.semantic_change_count}",
     ]
@@ -135,8 +140,8 @@ def _render_blocks_of_change(change: ChangeChange) -> list[str]:
 
 
 def _render_change_entry(review: ChangeReview, change: ChangeChange, number: int) -> list[str]:
-    lines = [f"### Change {number} — {change.symbol}", ""]
-    lines.append(f"**{_kind_label(change.kind.value)}** — {change.detail}")
+    lines = [f"### Change {number} — {_md_text(change.symbol)}", ""]
+    lines.append(f"**{_kind_label(change.kind.value)}** — {_md_text(change.detail)}")
     if change.statement_context:
         lines.append("")
         lines.append(f"*Context: {change.statement_context}*")
@@ -174,7 +179,7 @@ def _render_symbol_changes(changes: list[tuple[int, ChangeChange]]) -> list[str]
         suffix = f" — {value}" if value is not None else ""
         if location is not None and location.file is not None and location.line is not None:
             suffix += f" ({location.file}:{location.line})"
-        lines.append(f"- Change {number}: **{change.detail}** — `{change.symbol}`{suffix}")
+        lines.append(f"- Change {number}: **{_md_text(change.detail)}** — `{change.symbol}`{suffix}")
     lines.append("")
     return lines
 
@@ -240,7 +245,7 @@ def _render_relevant_variables(review: ChangeReview) -> list[str]:
         return lines
     lines.extend(["## Relevant Variables", ""])
     for fact in definitions:
-        lines.append(f"### {fact.symbol}")
+        lines.append(f"### {_md_text(fact.symbol)}")
         lines.append("")
         lines.append("Relevant because:")
         lines.append("")

@@ -14,6 +14,7 @@ from typing import Protocol
 from rich.text import Text
 
 from ..config.types import ConfigDict, ConfigPathValue
+from ..utils.terminal_text import sanitize_terminal_label
 from ._app_textual_shared import (
     _SetupTargetCandidate,
     _stringify_list_values,
@@ -57,8 +58,8 @@ class _SetupDisplayHost(Protocol):
 
 
 def _setup_value_text(primary: str, secondary: str | None = None) -> Text | str:
-    primary_text = primary.strip()
-    secondary_text = secondary.strip() if secondary is not None else ""
+    primary_text = sanitize_terminal_label(primary.strip())
+    secondary_text = sanitize_terminal_label(secondary.strip()) if secondary is not None else ""
     text = Text()
     text.append(primary_text, style=_SETUP_VALUE_STYLE)
     if secondary_text:

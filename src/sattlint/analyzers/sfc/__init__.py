@@ -220,15 +220,15 @@ def _collect_fork_issues(
                 f"{finding.target!r} in sequence {target_sequence!r}."
             )
             explanation = (
-                "A fork into another sequence bypasses that sequence's own entry step, "
-                "so its initial step and state may never run."
+                "A fork into another sequence jumps past that sequence's own entry step, so its initial "
+                "step never runs and the target re-enters outside its normal predecessor."
             )
             suggestion = "Fork within the same sequence, or start the other sequence through its own initial step."
         elif finding.host_name and identifier_key(finding.target) == identifier_key(finding.host_name):
             message = f"{host_type} {host!r} in sequence {sequence!r} forks back to itself."
             explanation = (
-                "A fork back to the same step re-enters a step that is already active, "
-                "which can repeat its ENTER/EXIT code in the same scan or create a tight loop."
+                "A fork back to the same step re-enters an active step, so its ENTER and EXIT code can "
+                "run again in the same scan and the sequence can loop without advancing."
             )
             suggestion = (
                 "Name a different target, or remove the fork when the transition already continues the sequence."
@@ -236,8 +236,9 @@ def _collect_fork_issues(
         else:
             message = f"{host_type} {host!r} in sequence {sequence!r} forks back to its own step {finding.target!r}."
             explanation = (
-                "The transition forks back to the step it belongs to, so the step never "
-                "advances to the rest of the sequence."
+                "The transition forks back to the step it belongs to, so that step re-enters while already "
+                "active: its ENTER and EXIT code can run again in the same scan and the sequence never "
+                "advances past it."
             )
             suggestion = (
                 "Remove the fork when the transition should continue forward, or target the next step explicitly."

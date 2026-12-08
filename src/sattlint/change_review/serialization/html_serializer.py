@@ -308,7 +308,8 @@ def render_review(review: ChangeReview) -> RenderedReview:
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>",
         "<meta name='viewport' content='width=device-width,initial-scale=1'>",
         "<meta http-equiv='Content-Security-Policy' "
-        f"content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{_SCRIPT_HASH}'\">",
+        f"content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{_SCRIPT_HASH}'; "
+        "base-uri 'none'; form-action 'none'\">",
         f"<title>Change Review — {_text(review.metadata.project)}</title><style>{_STYLE}</style></head><body>",
         "<h1>Change Review</h1>",
         f"<p><strong>Project:</strong> {_text(review.metadata.project)} · "

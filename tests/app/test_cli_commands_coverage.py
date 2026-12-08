@@ -904,7 +904,7 @@ def test_analyze_text_reports_completeness_without_failures(
     assert code == 0
     text = capsys.readouterr().out
     assert "Completeness: 1 of 1 target(s) analyzed." in text
-    assert "Parser diagnostics accepted without a finding: unknown_directive: 1" in text
+    assert "Parser diagnostics accepted without a finding: unknown directive: 1" in text
     assert "A failed target was not analyzed" not in text
     assert "Reported from the analysis cache" not in text
 
@@ -1093,7 +1093,7 @@ def test_analyze_text_reports_completeness_and_partial_failures(
     assert "Failed targets (1):" in text
     assert "Completeness: 1 of 2 target(s) analyzed." in text
     assert "Library could not be loaded: Lib" in text
-    assert "Parser diagnostics accepted without a finding: unknown_directive: 2" in text
+    assert "Parser diagnostics accepted without a finding: unknown directive: 2" in text
     assert "Reported from the analysis cache without recounting parser diagnostics: Demo" in text
     assert "A failed target was not analyzed" in text
 
@@ -1145,3 +1145,27 @@ def test_findings_latest_ignores_older_and_out_of_scope_unreadable_records(
     payload = json.loads(capsys.readouterr().out)
     assert payload["run"]["run_id"] == record.run_id
     assert payload["summary"]["findings"] == 1
+
+
+def test_a_failure_record_with_history_disabled_clears_the_run_id_file(tmp_path: Path) -> None:
+    cfg = cast(
+        ConfigDict,
+        {
+            "analyzed_programs_and_libraries": ["Demo"],
+            "run_history": {"enabled": False, "limit": 50},
+        },
+    )
+    run_id_file = tmp_path / "run-id"
+    run_id_file.write_text("stale\n", encoding="utf-8")
+
+    stored = commands_module._save_failure_record(
+        cfg,
+        project_path="/work/demo.slproj",
+        status=commands_module.RUN_STATUS_FAILED,
+        failures=(RunFailure(kind="target", message="could not load", target="Demo"),),
+        message="failed",
+        run_id_file=run_id_file,
+    )
+
+    assert stored is None
+    assert run_id_file.read_text(encoding="utf-8") == ""

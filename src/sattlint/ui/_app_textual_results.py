@@ -46,6 +46,7 @@ from ..runs import (
     load_run,
     load_run_acknowledgements,
     prune_unreadable_runs,
+    runs_dir_location,
     save_run_acknowledgements,
 )
 from ..runs.finding_keys import finding_acknowledgement_key
@@ -679,6 +680,9 @@ def _run_information_lines(record: RunRecord) -> tuple[str, ...]:
     if record.truncated:
         detail = record.truncation_note or "record detail was truncated"
         lines.append(f"Record: truncated ({detail})")
+        reported = record.reported_occurrences
+        if reported != record.occurrence_count:
+            lines.append(f"Reported occurrences: {reported} (stored {record.occurrence_count})")
     return tuple(lines)
 
 
@@ -1101,9 +1105,11 @@ class _ResultsHost(_QueryHost, Protocol):
     _project_path: Path | None
     _active_request: InteractionRequest | None
     _selected_run_record: RunRecord | None
+    _results_selected_run_id: str | None
+    _results_unreadable_run_id: str | None
     _results_run_summaries: list[RunSummary]
     _results_run_summaries_cache: tuple[RunSummary, ...]
-    _results_run_summaries_cache_key: tuple[str, int] | None
+    _results_run_summaries_cache_key: tuple[str, int, int, int] | None
     _results_run_summaries_cache_epoch: int
     _results_tree_widget: _ResultsTree | None
     _results_tree_render_key: str | None
@@ -1270,6 +1276,23 @@ def _project_path_key(path_text: str) -> str:
     return os.path.normcase(str(resolved))
 
 
+def _runs_directory_signature() -> tuple[int, int]:
+    """A cheap fingerprint of the run store for the listing cache.
+
+    Another process can save or delete a run while this session is open. The
+    directory's modification time changes for either operation, and the record
+    count catches a replacement that did not move a coarse timestamp, so a
+    cached listing is reused only while the store itself is unchanged.
+    """
+    runs_dir = runs_dir_location()
+    try:
+        stat = runs_dir.stat()
+        count = sum(1 for _ in runs_dir.glob("*.json"))
+    except OSError:
+        return (0, 0)
+    return (stat.st_mtime_ns, count)
+
+
 def _results_run_summaries(self: _ResultsHost) -> tuple[RunSummary, ...]:
     """Stored runs that belong to the open project file.
 
@@ -1282,13 +1305,18 @@ def _results_run_summaries(self: _ResultsHost) -> tuple[RunSummary, ...]:
     project, so it is not listed. Its record stays on disk until it ages out.
 
     The listing is cached per project and invalidated when this session saves,
-    deletes, or prunes a run, so switching between Analyze and Results does not
-    rescan the run store.
+    deletes, or prunes a run. It is also keyed by a fingerprint of the run
+    directory, so a run another process saves or deletes becomes visible
+    without switching views or restarting.
     """
     project_path = self._current_project_path()
     if not project_path:
         return ()
-    cache_key = (project_path, getattr(self, "_results_run_summaries_cache_epoch", 0))
+    cache_key = (
+        project_path,
+        getattr(self, "_results_run_summaries_cache_epoch", 0),
+        *_runs_directory_signature(),
+    )
     if getattr(self, "_results_run_summaries_cache_key", None) == cache_key:
         return cast(tuple[RunSummary, ...], getattr(self, "_results_run_summaries_cache", ()))
     project_key = _project_path_key(str(project_path))
@@ -1425,6 +1453,11 @@ def _refresh_results_runs_list(
                 break
     if highlight_index is None and summaries:
         highlight_index = 0
+    if highlight_index is not None:
+        # The highlighted row is the run an action such as Delete targets, even
+        # when the record behind it cannot be opened. A corrupt record listed
+        # from its sidecar must still be removable.
+        self._results_selected_run_id = summaries[highlight_index].run_id
 
     # Keep the already-mounted items when the content is unchanged so the
     # selected run stays highlighted; only rebuild when the labels differ.
@@ -1439,7 +1472,7 @@ def _refresh_results_runs_list(
         # when the index assignment runs before the items are mounted.
         list_view.clear()
         for index, summary in enumerate(summaries):
-            item = _ListItemBase(_CompatStatic(_run_summary_label(summary)))
+            item = _ListItemBase(_CompatStatic(sanitize_terminal_label(_run_summary_label(summary))))
             if index == highlight_index:
                 item.set_class(True, "-highlight")
             list_view.append(item)
@@ -1447,6 +1480,28 @@ def _refresh_results_runs_list(
             list_view.call_after_refresh(_apply_results_list_index, list_view, highlight_index)
     elif highlight_index is not None:
         list_view.index = highlight_index
+
+
+def _summary_shell_record(summary: RunSummary) -> RunRecord:
+    """An identity-only record for a listed run whose record cannot be opened.
+
+    The Results view cannot render a corrupt record, but the run still appears
+    in the list and must be selectable for deletion. This shell carries only
+    the fields the selection and delete flows read; it is never rendered as a
+    result tree.
+    """
+    return RunRecord(
+        run_id=summary.run_id,
+        started_at=summary.started_at,
+        finished_at=summary.finished_at,
+        project_tag=summary.project_tag,
+        project_path=summary.project_path,
+        sequence=summary.sequence,
+        cancelled=summary.cancelled,
+        truncated=summary.truncated,
+        status=summary.status,
+        reported_occurrence_count=summary.reported_occurrence_count,
+    )
 
 
 def _render_selected_run(self: _ResultsHost) -> None:
@@ -1460,11 +1515,16 @@ def _render_selected_run(self: _ResultsHost) -> None:
             hide_panes=True,
         )
         return
+    if record.run_id == getattr(self, "_results_unreadable_run_id", None):
+        self._report_error("Could not load run", "That run could not be loaded.")
+        return
     self._render_results_tree(record)
 
 
 def _render_results_tree(self: _ResultsHost, record: RunRecord) -> None:
     self._selected_run_record = record
+    self._results_selected_run_id = record.run_id
+    self._results_unreadable_run_id = None
     tree = self._results_tree_widget
     if tree is None:
         tree = _new_results_tree()
@@ -1560,6 +1620,7 @@ def _apply_pending_results_run_selection(self: _ResultsHost) -> None:
     self._results_pending_run_id = None
     if run_id is None or run_id == getattr(self, "_results_tree_run_id", None):
         return
+    self._results_selected_run_id = run_id
     record = load_run(run_id)
     if record is None:
         self._report_error("Could not load run", "That run could not be loaded.")
@@ -1621,6 +1682,8 @@ def _refresh_results_view(self: _ResultsHost) -> None:
     if not summaries:
         self._selected_run_record = None
         self._selected_results_module = None
+        self._results_selected_run_id = None
+        self._results_unreadable_run_id = None
         self._results_tree_run_id = None
         self._results_tree_render_key = None
         self._results_acknowledged = frozenset()
@@ -1631,8 +1694,13 @@ def _refresh_results_view(self: _ResultsHost) -> None:
     current_id = None if selected_record is None else selected_record.run_id
     if current_id is None or not any(summary.run_id == current_id for summary in summaries):
         summary = summaries[0]
+        self._results_selected_run_id = summary.run_id
         record = load_run(summary.run_id)
         if record is None:
+            # Keep the listed run selected so it can still be deleted, and
+            # record that its tree must not be rendered.
+            self._results_unreadable_run_id = summary.run_id
+            self._selected_run_record = _summary_shell_record(summary)
             self._report_error("Could not load run", "That run could not be loaded.")
             return
         _render_loaded_results_record(self, record)
@@ -1657,8 +1725,10 @@ def _apply_deleted_run(self: _ResultsHost, run_id: str) -> None:
     self._results_tree_render_key = None
     self._results_acknowledged = frozenset()
     self._results_navigation = None
+    self._results_unreadable_run_id = None
     if not remaining:
         self._selected_run_record = None
+        self._results_selected_run_id = None
         self._refresh_results_runs_list(summaries=remaining)
         _show_results_no_runs(self)
         self._refresh_shell_state()
@@ -1686,23 +1756,29 @@ def _apply_deleted_run(self: _ResultsHost, run_id: str) -> None:
 
 def _delete_selected_run(self: _ResultsHost) -> None:
     record = self._selected_run_record
-    if record is None:
+    # A corrupt record that its sidecar still lists cannot be opened, but the
+    # user must be able to remove it. The highlighted run id is tracked
+    # independently of whether the record loaded, so it wins over a record that
+    # belongs to a different row.
+    selected_id = getattr(self, "_results_selected_run_id", None)
+    run_id = selected_id or (record.run_id if record is not None else None)
+    if not run_id:
         self.set_status("No run is selected.", "warning")
         return
     if self._active_request is not None:
         return
 
-    run_label = _format_run_timestamp(record.finished_at)
+    run_label = _format_run_timestamp(record.finished_at) if record is not None else run_id
 
     def _do_delete(confirmed: bool | None) -> None:
         if not confirmed:
             self.set_status("Delete canceled.", "info")
             return
-        if not delete_run(record.run_id):
+        if not delete_run(run_id):
             self.set_status("That run could not be deleted.", "warning")
             return
         self.set_status(f"Deleted run {run_label}.", "success")
-        _apply_deleted_run(self, record.run_id)
+        _apply_deleted_run(self, run_id)
 
     # A modal screen keeps the Results view mounted behind the prompt; the
     # interaction pane used to replace the whole workspace with the question.

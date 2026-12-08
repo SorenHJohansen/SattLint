@@ -339,6 +339,10 @@ class VariablesAnalyzer(
         self._issues: list[VariableIssue] = []
         self._param_mapping_issue_indexes: dict[tuple[IssueKind, int], int] = {}
         self._record_component_order_datatypes_seen: set[str] = set()
+        # One literal can be reached from both the concrete instance walk and
+        # the type-definition walk. The span and value identify the literal, so
+        # the first (concrete) finding wins.
+        self._seen_magic_numbers: set[tuple[int, int, int, int, int | float]] = set()
         self.usage_tracker = UsageTracker(
             record_access_graph=not self._field_usage_only,
             record_locations=not self._field_usage_only,
