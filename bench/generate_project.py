@@ -40,11 +40,12 @@ BENCHMARK_ANALYZERS: tuple[str, ...] = (
 #: remain.
 BODY_STATEMENT = "      Acc = Acc + Input;"
 
-#: Each unit contributes exactly two findings: ``Output`` is written and never
-#: read, and the ``Worker`` type is invoked only inside its declaring library
-#: unit, which has no consumer in the scanned workspace. Both counts are part
-#: of the harness correctness assertion.
-FINDINGS_PER_UNIT = 2
+#: Each unit contributes three findings: ``Output`` is written and never read,
+#: the ``Worker`` type is invoked only inside its declaring library unit, which
+#: has no consumer in the scanned workspace, and ``Acc`` is written and read but
+#: never reaches an output. All counts are part of the harness correctness
+#: assertion.
+FINDINGS_PER_UNIT = 3
 
 _PROJECT_TEMPLATE = """slproj_version = 2
 analyzed_programs_and_libraries = [{targets}]

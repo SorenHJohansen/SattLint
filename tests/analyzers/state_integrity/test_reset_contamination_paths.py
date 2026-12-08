@@ -21,6 +21,9 @@ from sattline_parser.models.ast_model import (
 from sattline_parser.models.expressions import Assignment, BoolOp, IfStmt, NotOp
 
 from sattlint.analyzers.reset_contamination import ResetContaminationAnalyzer
+from sattlint.analyzers.reset_contamination._reset_path_collection_sequence import (
+    collect_seq_node_paths,
+)
 from sattlint.analyzers.reset_contamination._reset_path_condition import (
     ResetConditionFlags,
     classify_reset_condition,
@@ -398,3 +401,36 @@ def test_reset_contamination_helpers_merge_parallel_paths_and_record_writes():
     }
     assert merge_parallel_branch_results([[run_state], [reset_state]]) == []
     assert path_covers_write(reset_state.reset_writes, ("COUNTER", "MEMBER")) is True
+
+
+def test_seq_node_paths_without_debug_cover_remaining_node_kinds() -> None:
+    state = PathState()
+    env: dict[str, Variable] = {}
+
+    def _collect_block(
+        _nodes: object,
+        _env: object,
+        _reset_ref: object,
+        _reset_old: object,
+        states: list[PathState],
+        **_kwargs: object,
+    ) -> list[PathState]:
+        return list(states)
+
+    nodes = [
+        SFCAlternative(branches=[[]]),
+        SFCSubsequence(name="Nested", body=[]),
+        SFCTransitionSub(name="NestedTransition", body=[]),
+        object(),
+    ]
+
+    for node in nodes:
+        result = collect_seq_node_paths(
+            node,
+            env,
+            "OpSeq.Reset",
+            set(),
+            [state],
+            collect_stmt_block_paths=_collect_block,
+        )
+        assert result == [state]

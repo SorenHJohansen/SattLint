@@ -362,7 +362,10 @@ def prune_unreadable_runs(
     successfully, so cleanup does not parse every record. A forced prune parses
     records anyway, which detects a record damaged after its sidecar was
     written. When a record has no usable sidecar, this pass parses it once and
-    writes a current summary so later listings stay cheap. A record from another
+    writes a current summary so later listings stay cheap. Backfilling is a
+    sidecar cache upgrade, so it also covers readable records outside a scoped
+    prune; the run records themselves are untouched. A forced prune parses
+    without backfilling. A record from another
     schema version is left in place unless *force* is set, because it may be
     history a newer build still needs; deleting it is a permanent loss. A
     readable run is deleted only when the caller asks to keep a bounded number
@@ -400,8 +403,7 @@ def prune_unreadable_runs(
             # A sidecar from before project scoping is rejected by the reader,
             # so the record was parsed anyway. Store the current summary now:
             # otherwise every later listing pays the same parsing cost.
-            if not force:
-                _write_summary(resolved_runs_dir, RunSummary.from_record(record))
+            if not force and _write_summary(resolved_runs_dir, RunSummary.from_record(record)):
                 backfilled += 1
         elif isinstance(record, SkippedRun) and record.reason == "unknown_schema" and not force:
             protected.append(run_id)
@@ -662,12 +664,13 @@ def _atomic_write_json(path: Path, payload: object) -> None:
         raise
 
 
-def _write_summary(runs_dir: Path, summary: RunSummary) -> None:
+def _write_summary(runs_dir: Path, summary: RunSummary) -> bool:
     payload: JsonObject = {"schema_version": RUN_RECORD_SCHEMA_VERSION, **summary.to_dict()}
     try:
         _atomic_write_json(_summary_path(runs_dir, summary.run_id), payload)
     except (OSError, TypeError, ValueError):
-        return
+        return False
+    return True
 
 
 def _remove_summary(runs_dir: Path, run_id: str) -> None:

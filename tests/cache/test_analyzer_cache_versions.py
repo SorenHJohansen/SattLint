@@ -57,63 +57,63 @@ def _is_wiring(path: Path) -> bool:
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
         "2026-12-08-retire-implicit-latch",
-        "4e8171b7c4cf0e15a6362a51c1f1d5de4bb996c56681fbe16ccd474c9326f4f8",
+        "5feed6b0899c9ebf0869ed95aeeaac99be3b2b205fae20130f36d702c5c99f99",
     ),
     "comment-code": (
         "2026-12-08-retire-implicit-latch",
-        "949b7c9f4a93517c78e8908a6f4b41527bc82f6314ac45aa471340473bd3d10b",
+        "cbc69b0f7d5e146ccc8596b0e93296982d74df325eaff17b93654388becaa24b",
     ),
     "cyclomatic-complexity": (
         "2026-12-08-retire-implicit-latch",
-        "86bc9b584fef363212ff9eba51a73801766d9e9e54510a1fa626a3712cea4f11",
+        "ae04dcaf5b618bcd471f7a8a148afd7cea13ee4b0b91f995b7a0f19d17b43a85",
     ),
     "dataflow": (
         "2026-12-08-retire-implicit-latch",
-        "f388a5c9a540cbade784c49bbd07993ee94354885c0da9207a6afc5a52079660",
+        "cc6fac1193108f4d823777fea28a8c3629a507df6c8219e09207451fb91965d4",
     ),
     "datatype-fields": (
         "2026-12-08-retire-implicit-latch",
-        "0ab8f4425d52eaff4c4f35f898a76bfeacc5fd2c548abf00bf97b172c0581770",
+        "359cc1ebe3b241f8ae32d89870dee23d463c07469e9cdd02af119aebb3447b24",
     ),
     "icf": (
         "2026-12-08-retire-implicit-latch",
-        "057d810130a4605089bd0a2fce0abd07fd48ec7c045ee2cafb467216e53f96e8",
+        "4efdd9d6f076c95d2843272ab0689e0a11791b9364d365fe5ae1001c5f4d7d7f",
     ),
     "library-contracts": (
         "2026-12-08-retire-implicit-latch",
-        "e7beffa3d31124114c9cb5dae4e65080f54beebd942abc75dd124c31417e3c26",
+        "f3fc1b287c7de194f523b72508c0c9fefa30a5dd658149cd64a7e3e3a29ddd4e",
     ),
     "module-layout": (
         "2026-12-08-retire-implicit-latch",
-        "6d5a8a8ce90a0425a14307c5806764f1b1766741bca3e3a634f981ec76e03fa1",
+        "227654d21ac1cf41f19c50b462364f59f817b24509ceaf4a618145483c828a93",
     ),
     "moduletype-usage": (
         "2026-12-08-retire-implicit-latch",
-        "6afc7ed4dd3d32e1d2674ce2eaaf7b11af3e726165a064cd5e46a249a2e414c3",
+        "9067d4cd395fc26670771fcbe3b1702890a7d550ad5a767342526027f6f1b801",
     ),
     "picture-display-paths": (
         "2026-12-08-retire-implicit-latch",
-        "1a7e86f65e90be0554c1a283a35a5b0f3003fc0a8024ce9282b378b3faf64dbc",
+        "d07cd336b37e0ad8c6cfa0f173e2bd033bba286b843551ca71901f1efd157b6e",
     ),
     "same-cycle": (
         "2026-12-08-retire-implicit-latch",
-        "207606ad1a1681f9f6a187cbd4a6346e6f91f317eb46840d7d7de38e8ebcd638",
+        "44a80adac13fa252f7453c9b5c3052173883a65bcca69b75537ea92d79f0ffd3",
     ),
     "sfc": (
         "2026-12-08-retire-implicit-latch",
-        "f5a11bd3d67aea1cdb7b6ddcaf84e9e2e8fb971fec10e7cefa22238083debc23",
+        "63174d9a904a695e5d3f82f35a3f8ea783502631b1b42c93aa2f00860334cff9",
     ),
     "string-capacity": (
         "2026-12-08-retire-implicit-latch",
-        "a5e76c679732c966f40bdefd9e20acb63b23e8580849d834fd1eed3d73fdb2a4",
+        "a7fefe228060bc4dbd0d0fd582fccff3ff8fd367aa5aed3e5b836c67f079102d",
     ),
     "string-style": (
         "2026-12-08-retire-implicit-latch",
-        "a5e76c679732c966f40bdefd9e20acb63b23e8580849d834fd1eed3d73fdb2a4",
+        "a7fefe228060bc4dbd0d0fd582fccff3ff8fd367aa5aed3e5b836c67f079102d",
     ),
     "variables": (
         "2026-12-08-retire-implicit-latch",
-        "bbb2fbf4b9e69efef57d16e0054676cc8af2c590d19cd71b34508e556ef8aec2",
+        "ca99a562d1883af668ecb4f8a3a4d678a6866d56dd0791fb77f1220c906256fb",
     ),
 }
 

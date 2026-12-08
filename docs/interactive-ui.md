@@ -91,7 +91,8 @@ The Analyze view lists the selectable analyzers from the registry.
 - The Run log shows a concise activity log: the start line, per-target and
   per-analyzer progress, one finding count per analyzer, warnings, errors, and
   the completion summary. It does not repeat every finding; full detail is in
-  Results.
+  Results. Starting another analysis appends to the log; only **Clear log**
+  removes its text.
 - **Hide log** collapses the Run log and gives the analyzer detail area the full
   right side; **Show log** restores the half-and-half split. **Clear log** clears
   the log, not run history. Drag over the Run log to select text; **Copy log**

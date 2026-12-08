@@ -268,6 +268,24 @@ def test_save_run_writes_summary_sidecar(tmp_path: Path) -> None:
     assert payload["issue_count"] == 1
 
 
+def test_prune_does_not_count_a_failed_sidecar_backfill(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    record = save_run(replace(_sample_record(), project_path="/work/demo.slproj"), runs_dir=tmp_path)
+    (tmp_path / f"{record.run_id}.summary").unlink()
+
+    def _fail(*_args: object, **_kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(runs_io, "_atomic_write_json", _fail)
+
+    report = prune_unreadable_runs(runs_dir=tmp_path)
+
+    assert report.backfilled == 0
+    assert not (tmp_path / f"{record.run_id}.summary").exists()
+
+
 def test_list_runs_trusts_a_valid_summary_sidecar(tmp_path: Path) -> None:
     record = save_run(_sample_record(), runs_dir=tmp_path)
     (tmp_path / f"{record.run_id}.json").write_text("not json", encoding="utf-8")

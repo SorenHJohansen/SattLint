@@ -84,7 +84,7 @@
   },
   "scenarios": {
     "dense": {
-      "expected_findings": 100,
+      "expected_findings": 150,
       "lines_per_unit": 160,
       "medians_ms": {
         "cold": 4802.046,
@@ -94,7 +94,7 @@
       "units": 50
     },
     "large": {
-      "expected_findings": 400,
+      "expected_findings": 600,
       "lines_per_unit": 40,
       "medians_ms": {
         "cold": 9185.451,
@@ -105,7 +105,7 @@
       "units": 200
     },
     "small": {
-      "expected_findings": 100,
+      "expected_findings": 150,
       "lines_per_unit": 40,
       "medians_ms": {
         "cold": 2167.174,

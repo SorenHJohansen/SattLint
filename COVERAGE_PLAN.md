@@ -354,8 +354,6 @@ Every entry needs file, line/block, reason, and wave.
 | `analyzers/string_usage/_checks.py` | 261-262 | String declarations always resolve a capacity. | 5 |
 | `analyzers/reset_contamination/__init__.py` | 126-127 | The visited-set guard is populated before the active-set guard. | 5 |
 | `analyzers/same_cycle.py` | 179-180, 299-300 | Every walked path is registered; root typedefs are unique. | 5 |
-| `analyzers/string_inference.py` | 455-456, 479->482, 831->834, 1025-1026 | Literal bindings carry a target name; module contexts carry code; unary operators are `+`/`-`. | 5 |
-| `analyzers/reset_contamination/_reset_latching_paths.py` | 348-349 | The write key already resolved the variable. | 5 |
 | `analyzers/_dependency_usage_scope_support.py` | 130-131 | A parameter mapping always names a target. | 5 |
 | `analyzers/_registry_dispatch.py` | 70-71 | Registry wrapper exercised through the registry entry point. | 5 |
 | `change_review/semantic_diff.py` | 335-337, 345-346, 679-680, 707-708, 868->877 | Shapes are always tuples; connection and module unions guarantee one side; add/remove arms already returned. | 6 |

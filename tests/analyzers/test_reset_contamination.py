@@ -367,6 +367,7 @@ def test_reset_contamination_can_consume_shared_indexes() -> None:
 
     reset_contamination_module.detect_reset_contamination(picture, [], shared_artifacts=shared_artifacts)
     first_build_count = shared_artifacts.counters.local_env_builds
+    reset_contamination_module.detect_reset_contamination(picture, [], shared_artifacts=shared_artifacts)
 
     assert first_build_count == 1
     assert shared_artifacts.counters.local_env_builds == 1
@@ -513,3 +514,44 @@ def test_compound_reset_guard_classifies_the_branch_as_a_reset_path() -> None:
         (issue.module_path, issue.variable.name) for issue in issues if isinstance(issue, ResetContaminationIssue)
     ]
     assert reported == []
+
+
+def test_reset_scan_skips_a_single_module_outside_the_limit_but_visits_children() -> None:
+    child = SingleModule(
+        header=_hdr("Child"),
+        moduledef=None,
+        moduleparameters=[],
+        localvariables=[
+            Variable(name="Counter", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Other", datatype=ScalarDatatype.INTEGER),
+            Variable(name="ResetValue", datatype=ScalarDatatype.INTEGER),
+            Variable(name="SeqResetOld", datatype=ScalarDatatype.BOOLEAN),
+        ],
+        submodules=[],
+        modulecode=_reset_modulecode(),
+        parametermappings=[],
+    )
+    outside = SingleModule(
+        header=_hdr("Outside"),
+        moduledef=None,
+        moduleparameters=[],
+        localvariables=[
+            Variable(name="Counter", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Other", datatype=ScalarDatatype.INTEGER),
+            Variable(name="ResetValue", datatype=ScalarDatatype.INTEGER),
+            Variable(name="SeqResetOld", datatype=ScalarDatatype.BOOLEAN),
+        ],
+        submodules=[child],
+        modulecode=_reset_modulecode(),
+        parametermappings=[],
+    )
+    picture = BasePicture(header=_hdr("Root"), submodules=[outside])
+    issues: list[VariableIssue] = []
+
+    reset_contamination_module.detect_reset_contamination(
+        picture,
+        issues,
+        limit_to_module_path=["Root", "Other"],
+    )
+
+    assert issues == []
