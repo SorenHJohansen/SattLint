@@ -58,6 +58,16 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   still uses the first match.
 - Run-history prune trusts a valid summary sidecar, so cleanup does not parse
   every stored finding set.
+- Variable analysis now reports write-without-effect, global-scope minimization,
+  hidden global coupling, and high fan-in/out by default. These checks were
+  previously computed and then hidden.
+- High fan-in/out now covers library targets and module-type local variables,
+  such as a shared `Dv`, and names the variable in the finding.
+- The Results view caches the run listing for the open project and invalidates it
+  when a run is saved or deleted, so switching between Analyze and Results no
+  longer rescans the run store.
+- A cleanup pass backfills a current summary sidecar for legacy run records, so
+  later run listings do not reparse their full finding sets.
 - `output.retention_lines` is described as Run log retention.
 - Magic-number findings ignore integer literals below
   `[analysis].magic_number_ignore_below` (default `21`) and any exact integer
@@ -83,6 +93,13 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Removed
 
+- The procedure-status check is removed. Status outputs are ordinary writes;
+  status-channel sinks stay recognised so they are not re-reported as never-read,
+  and a stored run still renders its old procedure-status findings.
+- The implicit-latch check is removed. Its local path analysis could not tell an
+  intentional latch from a missing clear, so it produced mostly false positives
+  on handshakes, state variables, and latches cleared in another step. A stored
+  run still renders its old implicit-latch findings.
 - The Save selection button and its manual save flow.
 - The duplicate-unit error. A unit provided by two roots is now a warning.
 - The dataflow analyzer no longer reports a non-State variable written from

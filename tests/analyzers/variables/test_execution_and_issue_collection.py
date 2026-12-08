@@ -255,7 +255,7 @@ def test_variables_execution_run_logs_start_and_completion(
         _trace=_ignore_call,
         _analyze_root_scope=_ignore_call,
         _apply_alias_back_propagation=_ignore_call,
-        _propagate_procedure_status_bindings=_ignore_call,
+        _propagate_status_bindings=_ignore_call,
         _run_post_traversal_analyses=_ignore_call,
         _collect_basepicture_issues=_ignore_call,
         _collect_typedef_issues=_ignore_call,
@@ -941,17 +941,13 @@ def test_variables_analyzer_reuse_resets_access_state_for_limited_rerun():
 
 
 def test_variable_issue_collection_collect_module_issue_helper_covers_remaining_branches():
-    procedure_param = Variable(name="ProcedureParam", datatype=ScalarDatatype.INTEGER)
     ui_param = Variable(name="UiParam", datatype=ScalarDatatype.INTEGER)
     effect_param = Variable(name="EffectParam", datatype=ScalarDatatype.INTEGER)
-    procedure_local = Variable(name="ProcedureLocal", datatype=ScalarDatatype.INTEGER)
     ui_local = Variable(name="UiLocal", datatype=ScalarDatatype.INTEGER)
     read_only_local = Variable(name="ReadOnlyLocal", datatype=ScalarDatatype.INTEGER)
     usage_by_id = {
-        id(procedure_param): _UsageStub(read=True),
         id(ui_param): _UsageStub(is_display_only=True),
         id(effect_param): _UsageStub(read=True, written=True),
-        id(procedure_local): _UsageStub(read=True),
         id(ui_local): _UsageStub(is_display_only=True),
         id(read_only_local): _UsageStub(read=True, is_read_only=True),
     }
@@ -959,8 +955,8 @@ def test_variable_issue_collection_collect_module_issue_helper_covers_remaining_
     module = SingleModule(
         header=_hdr("Worker"),
         moduledef=None,
-        moduleparameters=[procedure_param, ui_param, effect_param],
-        localvariables=[procedure_local, ui_local, read_only_local],
+        moduleparameters=[ui_param, effect_param],
+        localvariables=[ui_local, read_only_local],
         submodules=[],
         modulecode=None,
         parametermappings=[],
@@ -980,35 +976,19 @@ def test_variable_issue_collection_collect_module_issue_helper_covers_remaining_
     def _module_usage(variable: Variable) -> _UsageStub:
         return usage_by_id[id(variable)]
 
-    def _status_issue(variable: Variable, usage: _UsageStub) -> tuple[str, str] | None:
-        if variable is procedure_param or variable is procedure_local:
-            return ("procedure-status", "Status")
-        return None
-
     helper = _ns(
         append_issue=_record_module_issue,
         _selected_issue_kinds=None,
         get_usage=_module_usage,
         has_output_effect=_false_flag,
-        has_procedure_status_binding=_false_flag,
         is_const_candidate=_true_flag,
-        procedure_status_issue=_status_issue,
         _get_usage=_module_usage,
-        _procedure_status_issue=_status_issue,
         _has_output_effect=_false_flag,
-        _has_procedure_status_binding=_false_flag,
         _is_const_candidate=_true_flag,
     )
 
     variable_issue_collection_module._collect_issues_from_module(helper, module, ["Root"])
 
-    assert (
-        IssueKind.PROCEDURE_STATUS,
-        ("Root", "Worker"),
-        "ProcedureParam",
-        "procedure-status",
-        "Status",
-    ) in issues
     assert (
         IssueKind.WRITE_WITHOUT_EFFECT,
         ("Root", "Worker"),
@@ -1016,13 +996,6 @@ def test_variable_issue_collection_collect_module_issue_helper_covers_remaining_
         "moduleparameter",
         None,
     ) not in issues
-    assert (
-        IssueKind.PROCEDURE_STATUS,
-        ("Root", "Worker"),
-        "ProcedureLocal",
-        "procedure-status",
-        "Status",
-    ) in issues
     assert (IssueKind.READ_ONLY_NON_CONST, ("Root", "Worker"), "UiLocal", "localvariable", None) in issues
     assert (
         IssueKind.READ_ONLY_NON_CONST,

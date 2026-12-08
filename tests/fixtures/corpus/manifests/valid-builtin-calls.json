@@ -10,11 +10,10 @@
             },
             "summary.json": {
                 "missing_dependencies": [],
-                "finding_count": 9,
+                "finding_count": 7,
                 "rule_counts": {
                     "semantic.dead-overwrite": 1,
                     "semantic.never-read-write": 3,
-                    "semantic.procedure-status-handling": 2,
                     "semantic.read-only-non-const": 3
                 }
             }

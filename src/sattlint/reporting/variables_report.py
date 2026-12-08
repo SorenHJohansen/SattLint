@@ -58,7 +58,7 @@ __all__ = [
     "ALL_VARIABLE_ANALYSIS_KINDS",
     "DATATYPE_FIELD_ANALYSIS_KINDS",
     "DEFAULT_VARIABLE_ANALYSIS_KINDS",
-    "LOW_CONFIDENCE_VARIABLE_ANALYSIS_KINDS",
+    "RETIRED_VARIABLE_ANALYSIS_KINDS",
     "SECTION_TITLES",
     "SUMMARY_SECTION_ORDER",
     "DatatypeDuplicationIssue",
@@ -112,6 +112,10 @@ DEFAULT_VARIABLE_ANALYSIS_KINDS: tuple[IssueKind, ...] = (
     IssueKind.SHADOWING,
     IssueKind.UNSAFE_BOOLEAN_DEFAULT,
     IssueKind.READ_BEFORE_WRITE,
+    IssueKind.WRITE_WITHOUT_EFFECT,
+    IssueKind.GLOBAL_SCOPE_MINIMIZATION,
+    IssueKind.HIDDEN_GLOBAL_COUPLING,
+    IssueKind.HIGH_FAN_IN_OUT,
 )
 
 # Field verdicts are global: a field is reported only when no loaded unit
@@ -129,12 +133,12 @@ RETIRED_PER_INSTANCE_FIELD_KINDS: tuple[IssueKind, ...] = (
     IssueKind.FIELD_NEVER_READ,
 )
 
-LOW_CONFIDENCE_VARIABLE_ANALYSIS_KINDS: tuple[IssueKind, ...] = (
+# The procedure-status check was retired: status outputs are ordinary writes,
+# and reporting every unconsumed one was noise. The implicit-latch check was
+# retired too: its local path analysis could not distinguish an intentional
+# latch from a missing clear. Both kinds stay known so stored runs still render.
+RETIRED_VARIABLE_ANALYSIS_KINDS: tuple[IssueKind, ...] = (
     IssueKind.PROCEDURE_STATUS,
-    IssueKind.WRITE_WITHOUT_EFFECT,
-    IssueKind.GLOBAL_SCOPE_MINIMIZATION,
-    IssueKind.HIDDEN_GLOBAL_COUPLING,
-    IssueKind.HIGH_FAN_IN_OUT,
     IssueKind.IMPLICIT_LATCH,
 )
 
@@ -142,7 +146,7 @@ ALL_VARIABLE_ANALYSIS_KINDS: tuple[IssueKind, ...] = (
     *DEFAULT_VARIABLE_ANALYSIS_KINDS,
     *DATATYPE_FIELD_ANALYSIS_KINDS,
     *RETIRED_PER_INSTANCE_FIELD_KINDS,
-    *LOW_CONFIDENCE_VARIABLE_ANALYSIS_KINDS,
+    *RETIRED_VARIABLE_ANALYSIS_KINDS,
 )
 
 SUMMARY_SECTION_ORDER: tuple[IssueKind, ...] = (*ALL_VARIABLE_ANALYSIS_KINDS,)

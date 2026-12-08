@@ -26,7 +26,6 @@ from ...reporting.variables_report import (
     DATATYPE_FIELD_ANALYSIS_KINDS,
     DEFAULT_VARIABLE_ANALYSIS_KINDS,
     FieldPathVariableIssue,
-    ImplicitLatchIssue,
     IssueKind,
     MagicNumberIssue,
     ReadBeforeWriteIssue,
@@ -60,8 +59,8 @@ from ._variables_analyzer_facade import VariablesAnalyzerFacadeMixin
 from ._variables_contracts import TypedefUsageKey, VariablesContractsMixin
 from ._variables_effect_flow import EffectFlowTracker
 from ._variables_execution import VariablesExecutionMixin
+from ._variables_output_bindings import VariablesOutputBindingMixin
 from ._variables_secure_candidates import SecureCandidateFacts
-from ._variables_status import ProcedureStatusBinding, VariablesStatusMixin
 from ._variables_submodules import VariablesSubmodulesMixin
 
 log = logging.getLogger("SattLint")
@@ -295,13 +294,7 @@ def _string_mapping_issue_preference(issue: StringMappingMismatchIssue) -> tuple
 
 def _issue_site(issue: VariableIssue) -> str | None:
     match issue:
-        case (
-            MagicNumberIssue()
-            | UnsafeBooleanDefaultIssue()
-            | ReadBeforeWriteIssue()
-            | RecordComponentOrderIssue()
-            | ImplicitLatchIssue()
-        ):
+        case MagicNumberIssue() | UnsafeBooleanDefaultIssue() | ReadBeforeWriteIssue() | RecordComponentOrderIssue():
             return issue.site
         case _:
             return None
@@ -314,7 +307,7 @@ class VariablesAnalyzer(
     VariablesTraversalMixin,
     VariablesAccessMixin,
     VariablesContractsMixin,
-    VariablesStatusMixin,
+    VariablesOutputBindingMixin,
     VariablesSubmodulesMixin,
     VariablesExecutionMixin,
     VariablesConstMixin,
@@ -378,7 +371,7 @@ class VariablesAnalyzer(
         self._effect_flow_display_names: dict[tuple[str, ...], str] = {}
         self._external_effect_sinks: set[tuple[str, ...]] = set()
         self._effective_output_keys: set[tuple[str, ...]] = set()
-        self._procedure_status_bindings: dict[int, list[ProcedureStatusBinding]] = defaultdict(list)
+        self._status_channel_variable_ids: set[int] = set()
         self._ignorable_output_variable_ids: set[int] = set()
         self._out_of_origin_consumer_variable_ids: set[int] = set()
         self._effect_flow_tracker = EffectFlowTracker(

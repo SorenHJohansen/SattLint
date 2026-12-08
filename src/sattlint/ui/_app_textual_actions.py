@@ -409,6 +409,7 @@ class _ActionsHost(_QueryHost, Protocol):
         cancellable: bool = False,
     ) -> None: ...
     def _refresh_view(self) -> None: ...
+    def _invalidate_results_run_cache(self) -> None: ...
     def _refresh_shell_state(self) -> None: ...
 
 
@@ -1063,10 +1064,6 @@ def _request_cancel_active_action(self: _ActionsHost) -> None:
     self._refresh_shell_state()
 
 
-def action_clear_output(self: _ActionsHost) -> None:
-    self._clear_session_output()
-
-
 def action_save_config(self: _ActionsHost) -> None:
     if self._active_view == "settings":
         try:
@@ -1164,8 +1161,6 @@ def _start_action(
     self._refresh_summary()
     self._refresh_shell_state()
     self._refresh_view()
-    if action_id in ("action-analyze",):
-        self._clear_session_output()
     self._write_output(f"Starting {label}... Live output is shown in the Run log.")
 
     def _run() -> None:
@@ -1443,6 +1438,7 @@ def _apply_loaded_project(self: _ActionsHost, project: SattLintProjectFile) -> N
     self._seed_analyze_selection(project.analyzers)
     self._ast_refresh_pending = True
     self._clear_session_output()
+    self._invalidate_results_run_cache()
     if tuple(self.children):
         for warning in (*project.warnings, *self._project_scan_warnings):
             self._write_output(f"Warning: {warning}")
@@ -1973,7 +1969,6 @@ if TYPE_CHECKING:
         def action_quit_shell(self) -> None: ...
         def action_quit(self) -> None: ...
         def action_cancel_run(self) -> None: ...
-        def action_clear_output(self) -> None: ...
         def action_save_config(self) -> None: ...
         def action_back(self) -> None: ...
         def _request_quit_shell(self) -> None: ...
@@ -2052,7 +2047,6 @@ else:
         action_quit_shell = action_quit_shell
         action_quit = action_quit
         action_cancel_run = action_cancel_run
-        action_clear_output = action_clear_output
         action_save_config = action_save_config
         action_back = action_back
         _request_quit_shell = _request_quit_shell

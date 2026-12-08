@@ -15,7 +15,6 @@ from ...models._variable_issues import (
 from ...reporting.variables_report import (
     IssueKind,
     NeverReadIssue,
-    ProcedureStatusIssue,
     ReadOnlyNonConstIssue,
     UnusedIssue,
     WriteWithoutEffectIssue,
@@ -26,7 +25,7 @@ from ._variables_contracts import (
 from ._variables_contracts import (
     should_collect_issue_kind as _should_collect_issue_kind,
 )
-from ._variables_status import has_out_of_origin_consumer as _has_out_of_origin_consumer
+from ._variables_output_bindings import has_out_of_origin_consumer as _has_out_of_origin_consumer
 
 if TYPE_CHECKING:
     from . import VariablesAnalyzer
@@ -36,7 +35,6 @@ _MODULE_VARIABLE_ISSUE_KINDS: frozenset[IssueKind] = frozenset(
     {
         IssueKind.UNUSED,
         IssueKind.READ_ONLY_NON_CONST,
-        IssueKind.PROCEDURE_STATUS,
         IssueKind.NEVER_READ,
         IssueKind.WRITE_WITHOUT_EFFECT,
     }
@@ -51,18 +49,11 @@ def _collect_variable_issues(
     role: DeclarationRole,
 ) -> None:
     collect_unused = _should_collect_issue_kind(self, IssueKind.UNUSED)
-    collect_procedure_status = _should_collect_issue_kind(self, IssueKind.PROCEDURE_STATUS)
     collect_read_only_non_const = _should_collect_issue_kind(self, IssueKind.READ_ONLY_NON_CONST)
     collect_never_read = _should_collect_issue_kind(self, IssueKind.NEVER_READ)
     collect_write_without_effect = _should_collect_issue_kind(self, IssueKind.WRITE_WITHOUT_EFFECT)
 
-    if not (
-        collect_unused
-        or collect_procedure_status
-        or collect_read_only_non_const
-        or collect_never_read
-        or collect_write_without_effect
-    ):
+    if not (collect_unused or collect_read_only_non_const or collect_never_read or collect_write_without_effect):
         return
 
     for variable in variables or []:
@@ -77,20 +68,6 @@ def _collect_variable_issues(
             and not (role == DECLARATION_ROLE_MODULE_PARAMETER and getattr(self, "analyzed_target_is_library", False))
         ):
             self.append_issue(UnusedIssue(module_path=path.copy(), variable=variable, role=role, declaration_role=role))
-            continue
-
-        procedure_status = self.procedure_status_issue(variable, usage) if collect_procedure_status else None
-        if collect_procedure_status and procedure_status is not None:
-            status_role, field_path = procedure_status
-            self.append_issue(
-                ProcedureStatusIssue(
-                    module_path=path.copy(),
-                    variable=variable,
-                    role=status_role,
-                    field_path=field_path,
-                    declaration_role=role,
-                )
-            )
             continue
 
         if (
@@ -112,6 +89,7 @@ def _collect_variable_issues(
             and not usage.read
             and not consumed_out_of_origin
             and not self.has_ignorable_output_binding(variable)
+            and not self.has_status_channel_binding(variable)
         ):
             self.append_issue(
                 NeverReadIssue(module_path=path.copy(), variable=variable, role=role, declaration_role=role)
@@ -124,7 +102,7 @@ def _collect_variable_issues(
             and usage.read
             and usage.written
             and not self.has_output_effect(variable, path)
-            and not self.has_procedure_status_binding(variable)
+            and not self.has_status_channel_binding(variable)
         ):
             self.append_issue(
                 WriteWithoutEffectIssue(module_path=path.copy(), variable=variable, role=role, declaration_role=role)

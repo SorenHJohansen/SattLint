@@ -279,6 +279,20 @@ def test_list_runs_trusts_a_valid_summary_sidecar(tmp_path: Path) -> None:
     assert [summary.run_id for summary in summaries] == [record.run_id]
 
 
+def test_prune_backfills_a_legacy_record_sidecar(tmp_path: Path) -> None:
+    record = save_run(replace(_sample_record(), project_path="/work/demo.slproj"), runs_dir=tmp_path)
+    summary_path = tmp_path / f"{record.run_id}.summary"
+    summary_path.unlink()
+
+    report = prune_unreadable_runs(runs_dir=tmp_path)
+
+    assert report.backfilled == 1
+    payload = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert payload["schema_version"] == RUN_RECORD_SCHEMA_VERSION
+    assert payload["project_path"] == "/work/demo.slproj"
+    assert [summary.run_id for summary in list_runs(runs_dir=tmp_path)] == [record.run_id]
+
+
 def test_scan_runs_verify_parses_a_record_with_a_valid_sidecar(tmp_path: Path) -> None:
     record = save_run(_sample_record(), runs_dir=tmp_path)
     (tmp_path / f"{record.run_id}.json").write_text("not json", encoding="utf-8")

@@ -33,7 +33,6 @@ CORPUS_RULE_IDS: dict[str, str] = {
     "semantic.duplicate-sibling-name": "module.duplicate_sibling_name",
     "semantic.duplicate-transition-guard": "sfc_duplicate_transition_guard",
     "semantic.global-scope-minimization": "global_scope_minimization",
-    "semantic.implicit-latch": "implicit_latch",
     "semantic.never-read-write": "never_read",
     "semantic.parallel-write-race": "sfc_parallel_write_race",
     "semantic.procedure-status-handling": "procedure_status",

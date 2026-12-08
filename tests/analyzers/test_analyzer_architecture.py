@@ -38,7 +38,7 @@ from sattlint.analyzers.variables._variable_traversal import VariablesTraversalM
 from sattlint.analyzers.variables._variables_access import VariablesAccessMixin
 from sattlint.analyzers.variables._variables_contracts import VariablesContractsMixin
 from sattlint.analyzers.variables._variables_execution import VariablesExecutionMixin
-from sattlint.analyzers.variables._variables_status import VariablesStatusMixin
+from sattlint.analyzers.variables._variables_output_bindings import VariablesOutputBindingMixin
 from sattlint.analyzers.variables._variables_submodules import VariablesSubmodulesMixin
 from sattlint.models.load_diagnostics import LoadDiagnostics
 from sattlint.models.project_graph import ProjectGraph
@@ -195,7 +195,7 @@ def test_variables_analyzer_uses_helper_mixins_instead_of_local_method_injection
         VariablesTraversalMixin,
         VariablesAccessMixin,
         VariablesContractsMixin,
-        VariablesStatusMixin,
+        VariablesOutputBindingMixin,
         VariablesSubmodulesMixin,
         VariablesExecutionMixin,
         VariablesConstMixin,
@@ -208,7 +208,7 @@ def test_variables_analyzer_uses_helper_mixins_instead_of_local_method_injection
     assert "_repath_context" not in VariablesAnalyzer.__dict__
     assert "_canonical_path" not in VariablesAnalyzer.__dict__
     assert "_check_param_mapping" not in VariablesAnalyzer.__dict__
-    assert "_bind_procedure_status" not in VariablesAnalyzer.__dict__
+    assert "_has_out_of_origin_consumer" not in VariablesAnalyzer.__dict__
     assert "_walk_submodules" not in VariablesAnalyzer.__dict__
     assert "run" not in VariablesAnalyzer.__dict__
     assert "_is_const_candidate" not in VariablesAnalyzer.__dict__
@@ -217,7 +217,7 @@ def test_variables_analyzer_uses_helper_mixins_instead_of_local_method_injection
     assert VariablesAnalyzer._repath_context.__qualname__.startswith("VariablesTraversalMixin.")
     assert VariablesAnalyzer._canonical_path.__qualname__.startswith("VariablesAccessMixin.")
     assert VariablesAnalyzer._check_param_mapping.__qualname__.startswith("VariablesContractsMixin.")
-    assert VariablesAnalyzer._bind_procedure_status.__qualname__.startswith("VariablesStatusMixin.")
+    assert VariablesAnalyzer._has_out_of_origin_consumer.__qualname__.startswith("VariablesOutputBindingMixin.")
     assert VariablesAnalyzer._walk_submodules.__qualname__.startswith("VariablesSubmodulesMixin.")
     assert VariablesAnalyzer.run.__qualname__.startswith("VariablesExecutionMixin.")
     assert VariablesAnalyzer._is_const_candidate.__qualname__.startswith("VariablesConstMixin.")

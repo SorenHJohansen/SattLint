@@ -1,7 +1,6 @@
 # pyright: reportPrivateUsage=false
 from __future__ import annotations
 
-from collections import defaultdict
 from types import SimpleNamespace
 from typing import Any, ClassVar
 
@@ -19,10 +18,9 @@ from sattlint.analyzers.variables import _variable_issue_collection as variable_
 from sattlint.analyzers.variables import _variables_access as variables_access_module
 from sattlint.analyzers.variables import _variables_execution as variables_execution_module
 from sattlint.analyzers.variables import _variables_mapping_refs as mapping_refs_module
-from sattlint.analyzers.variables import _variables_status as variables_status_module
+from sattlint.analyzers.variables import _variables_output_bindings as variables_output_bindings_module
 from sattlint.analyzers.variables._variables_analyzer_facade import VariablesAnalyzerFacadeMixin
 from sattlint.analyzers.variables._variables_facade_properties import VariablesAnalyzerFacadePropertiesMixin
-from sattlint.models.usage import VariableUsage
 from sattlint.reporting.variables_report import (
     FieldPathVariableIssue,
     UnusedDatatypeFieldIssue,
@@ -37,7 +35,7 @@ from tests.helpers.variable_test_support import ns as _ns
 variable_issue_collection_impl = variable_issue_collection_module
 variables_access_impl = variables_access_module
 variables_execution_impl = variables_execution_module
-variables_status_impl = variables_status_module
+variables_output_bindings_impl = variables_output_bindings_module
 VariablesAnalyzerType = VariablesAnalyzer
 
 
@@ -45,199 +43,23 @@ def _returns_false(*_args: object, **_kwargs: object) -> bool:
     return False
 
 
-def test_variables_status_cover_binding_branches(monkeypatch: pytest.MonkeyPatch) -> None:
-    variable = Variable(name="StatusVar", datatype=ScalarDatatype.INTEGER)
-    helper = _ns(
-        procedure_status_bindings=defaultdict(list),
-        ignorable_output_variable_ids=set(),
-    )
-
-    def _resolve_missing_variable(*_args: object) -> tuple[None, None, list[str], None]:
-        return (None, None, [], None)
-
-    none_context = _ns(resolve_variable=_resolve_missing_variable)
-    variables_status_impl._bind_procedure_status(
-        helper,
-        "StatusVar",
-        call_name="Fn",
-        parameter=_ns(name="Out", channel_kind=None),
-        context=none_context,
-    )
-    variables_status_impl._bind_ignorable_output(helper, "StatusVar", context=none_context)
-    assert helper.procedure_status_bindings == {}
-    assert helper.ignorable_output_variable_ids == set()
-
-    def _resolve_bound_variable(*_args: object) -> tuple[Variable, str, list[str], None]:
-        return (variable, "Field", ["Root"], None)
-
-    good_context = _ns(resolve_variable=_resolve_bound_variable)
-    variables_status_impl._bind_procedure_status(
-        helper,
-        "StatusVar",
-        call_name="Fn",
-        parameter=_ns(name="Out", channel_kind=None),
-        context=good_context,
-    )
-    variables_status_impl._bind_procedure_status(
-        helper,
-        "StatusVar",
-        call_name="Fn",
-        parameter=_ns(name="Out", channel_kind=None),
-        context=good_context,
-    )
-    variables_status_impl._bind_ignorable_output(helper, "StatusVar", context=good_context)
-    assert len(helper.procedure_status_bindings[id(variable)]) == 1
-    assert id(variable) in helper.ignorable_output_variable_ids
-
-    signature = _ns(
-        parameters=[
-            _ns(is_status_channel=True, is_output=True, name="StatusOut", channel_kind="status", direction="out"),
-            _ns(is_status_channel=False, is_output=False, name="Ignored", channel_kind=None, direction="in"),
-            _ns(is_status_channel=False, is_output=True, name="FoundRec", channel_kind=None, direction="out"),
-        ]
-    )
-    status_calls: list[str] = []
-    ignorable_calls: list[str] = []
-
-    def _bind_status(full_ref: str, **_kwargs: object) -> None:
-        status_calls.append(full_ref)
-
-    def _bind_ignorable(full_ref: str, **_kwargs: object) -> None:
-        ignorable_calls.append(full_ref)
-
-    recorder = _ns(
-        bind_procedure_status=_bind_status,
-        bind_ignorable_output=_bind_ignorable,
-    )
-
-    def _resolve_missing_signature(_fn_name: str) -> None:
-        return None
-
-    def _resolve_signature(_fn_name: str) -> object:
-        return signature
-
-    monkeypatch.setattr(variables_status_module, "resolve_call_signature", _resolve_missing_signature)
-    variables_status_impl._record_procedure_status_bindings(recorder, "Fn", [], good_context)
-    variables_status_impl._record_procedure_status_bindings(recorder, "Fn", [object()], good_context)
-    variables_status_impl._record_ignorable_output_bindings(recorder, "SearchRecComponent", [], good_context)
-    monkeypatch.setattr(variables_status_module, "resolve_call_signature", _resolve_signature)
-    variables_status_impl._record_procedure_status_bindings(
-        recorder,
-        "Fn",
-        [object()],
-        good_context,
-    )
-    variables_status_impl._record_procedure_status_bindings(
-        recorder,
-        "Fn",
-        [object(), object(), object()],
-        good_context,
-    )
-    variables_status_impl._record_procedure_status_bindings(
-        recorder,
-        "Fn",
-        [VarRef(name="StatusVar")],
-        good_context,
-    )
-    variables_status_impl._record_ignorable_output_bindings(
-        recorder,
-        "SearchRecComponent",
-        [],
-        good_context,
-    )
-    variables_status_impl._record_ignorable_output_bindings(
-        recorder,
-        "SearchRecComponent",
-        [object(), object(), object()],
-        good_context,
-    )
-    variables_status_impl._record_ignorable_output_bindings(
-        recorder,
-        "SearchRecComponent",
-        [object(), object(), object()],
-        good_context,
-    )
-    variables_status_impl._record_ignorable_output_bindings(
-        recorder,
-        "SearchRecComponent",
-        [object(), object(), VarRef(name="StatusVar")],
-        good_context,
-    )
-    variables_status_impl._record_ignorable_output_bindings(
-        recorder,
-        "Fn",
-        [VarRef(name="StatusVar")],
-        good_context,
-    )
-    assert status_calls == ["StatusVar"]
-    assert ignorable_calls == ["StatusVar"]
-
-
-def test_variables_status_propagation_and_variables_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_variables_output_bindings_and_variables_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
     source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
-    target = Variable(name="Target", datatype=ScalarDatatype.INTEGER)
-    binding = variables_status_module.ProcedureStatusBinding(
-        call_name="Fn",
-        parameter_name="Out",
-        channel_kind="status",
-        field_path="Leaf",
-    )
-    root_binding = variables_status_module.ProcedureStatusBinding(
-        call_name="Fn",
-        parameter_name="Out",
-        channel_kind="status",
-        field_path=None,
-    )
-    helper = _ns(
-        alias_links=[(source, target, "Mapped")],
-        procedure_status_bindings=defaultdict(list, {id(target): [binding, root_binding], id(source): []}),
-    )
-    variables_status_impl._propagate_procedure_status_bindings(helper)
-    variables_status_impl._propagate_procedure_status_bindings(helper)
-    assert helper.procedure_status_bindings[id(source)] == [
-        variables_status_module.ProcedureStatusBinding(
-            call_name="Fn",
-            parameter_name="Out",
-            channel_kind="status",
-            field_path="Mapped.Leaf",
-        ),
-        variables_status_module.ProcedureStatusBinding(
-            call_name="Fn",
-            parameter_name="Out",
-            channel_kind="status",
-            field_path="Mapped",
-        ),
-    ]
-    no_binding_helper = _ns(
-        alias_links=[(source, target, "Mapped")],
-        procedure_status_bindings=defaultdict(list),
-    )
-    variables_status_impl._propagate_procedure_status_bindings(no_binding_helper)
-    assert no_binding_helper.procedure_status_bindings == defaultdict(list)
 
     assert (
-        variables_status_impl._has_procedure_status_binding(
-            _ns(procedure_status_bindings={id(source): [binding]}),
-            source,
-        )
-        is True
-    )
-    assert (
-        variables_status_impl._has_ignorable_output_binding(
+        variables_output_bindings_impl._has_ignorable_output_binding(
             _ns(ignorable_output_variable_ids={id(source)}),
             source,
         )
         is True
     )
-    status_issue = variables_status_impl._procedure_status_issue(
-        _ns(procedure_status_bindings={id(source): [binding]}),
-        source,
-        VariableUsage(written=True, ui_read=True),
+    assert (
+        variables_output_bindings_impl._has_out_of_origin_consumer(
+            _ns(out_of_origin_consumer_variable_ids={id(source)}),
+            source,
+        )
+        is True
     )
-    assert status_issue is not None
-    status_role, field_path = status_issue
-    assert status_role.startswith("procedure status output")
-    assert field_path == "Leaf"
 
     report = VariablesReport(
         basepicture_name="Root",
@@ -265,44 +87,6 @@ def test_variables_status_propagation_and_variables_helpers(monkeypatch: pytest.
     assert analyzer.analysis_warnings == ["demo warning"]
     assert warning_log == ["demo warning"]
     assert traces == [("warning", {"message": "demo warning"})]
-
-
-def test_variables_status_procedure_status_issue_covers_remaining_branches() -> None:
-    bound_var = Variable(name="BoundStatus", datatype=ScalarDatatype.INTEGER)
-    binding = variables_status_module.ProcedureStatusBinding(
-        call_name="RunProc",
-        parameter_name="StatusOut",
-        channel_kind="status",
-        field_path="Leaf",
-    )
-    helper = _ns(
-        procedure_status_bindings={id(bound_var): [binding]},
-    )
-
-    assert variables_status_impl._procedure_status_issue(
-        helper,
-        bound_var,
-        VariableUsage(written=True),
-    ) == (
-        "procedure status output from 'RunProc' parameter 'StatusOut' is ignored after the procedure writes it.",
-        "Leaf",
-    )
-    assert (
-        variables_status_impl._procedure_status_issue(
-            helper,
-            bound_var,
-            VariableUsage(),
-        )
-        is None
-    )
-    assert (
-        variables_status_impl._procedure_status_issue(
-            helper,
-            bound_var,
-            VariableUsage(written=True, non_ui_read=True),
-        )
-        is None
-    )
 
 
 def test_variables_analyzer_warn_trace_and_status_helpers_cover_remaining_branches() -> None:
@@ -550,14 +334,6 @@ def test_variable_issue_collection_and_variables_cover_remaining_branches(monkey
             id(effect_var): _UsageStub(read=True, written=True),
         }[id(variable)]
 
-    def _procedure_status_issue(
-        variable: Variable,
-        _usage: _UsageStub,
-    ) -> tuple[str, str | None] | None:
-        if variable is proc_var:
-            return ("status-role", "Field")
-        return None
-
     def _append_issue(issue: VariableIssue) -> None:
         issues.append(
             (
@@ -575,9 +351,7 @@ def test_variable_issue_collection_and_variables_cover_remaining_branches(monkey
         _selected_issue_kinds=None,
         is_from_root_origin=_is_from_root_origin,
         get_usage=_get_usage,
-        procedure_status_issue=_procedure_status_issue,
         has_output_effect=_returns_false,
-        has_procedure_status_binding=_returns_false,
         append_issue=_append_issue,
     )
 
@@ -597,9 +371,7 @@ def test_variable_issue_collection_and_variables_cover_remaining_branches(monkey
     )
     mod = _ns(header=_ns(name="Worker"), moduletype_name="WorkerType")
     variable_issue_collection_impl._collect_issues_from_module(helper, mod, ["Root"])
-    assert issues == [
-        (IssueKind.PROCEDURE_STATUS, "status-role", "Field"),
-    ]
+    assert issues == []
 
     report = VariablesReport(
         basepicture_name="Root",
@@ -652,63 +424,3 @@ def test_alias_back_propagation_reaches_the_root_whatever_the_link_order() -> No
     assert usage_by_id[id(root)].read is True
     assert usage_by_id[id(root)].field_reads == {"Value": [["Root", "LeafModule"]]}
     assert usage_by_id[id(middle)].field_reads == {"Value": [["Root", "LeafModule"]]}
-
-
-def test_procedure_status_bindings_reach_the_root_whatever_the_link_order() -> None:
-    root = Variable(name="Root", datatype=ScalarDatatype.INTEGER)
-    middle = Variable(name="Middle", datatype=ScalarDatatype.INTEGER)
-    leaf = Variable(name="Leaf", datatype=ScalarDatatype.INTEGER)
-    binding = variables_status_module.ProcedureStatusBinding(
-        call_name="ReadValue",
-        parameter_name="Status",
-        channel_kind="status",
-        field_path="Result",
-    )
-    bindings: defaultdict[int, list[variables_status_module.ProcedureStatusBinding]] = defaultdict(
-        list, {id(leaf): [binding]}
-    )
-    helper = _ns(
-        alias_links=[(root, middle, ""), (middle, leaf, "")],
-        procedure_status_bindings=bindings,
-    )
-
-    variables_status_impl._propagate_procedure_status_bindings(helper)
-
-    assert bindings[id(root)] == [binding]
-    assert bindings[id(middle)] == [binding]
-
-
-def test_procedure_status_message_names_every_call_that_shares_a_sink() -> None:
-    sink = Variable(name="Sink", datatype=ScalarDatatype.INTEGER)
-    bindings = defaultdict(
-        list,
-        {
-            id(sink): [
-                variables_status_module.ProcedureStatusBinding(
-                    call_name="ReadValue",
-                    parameter_name="Status",
-                    channel_kind="status",
-                    field_path="First",
-                ),
-                variables_status_module.ProcedureStatusBinding(
-                    call_name="WriteValue",
-                    parameter_name="Out",
-                    channel_kind="status",
-                    field_path=None,
-                ),
-            ]
-        },
-    )
-    helper = _ns(procedure_status_bindings=bindings)
-
-    issue = variables_status_impl._procedure_status_issue(
-        helper,
-        sink,
-        VariableUsage(written=True),
-    )
-
-    assert issue is not None
-    message, field_path = issue
-    assert "'ReadValue' parameter 'Status'" in message
-    assert "'WriteValue' parameter 'Out'" in message
-    assert field_path == "First"

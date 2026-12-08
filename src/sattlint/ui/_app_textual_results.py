@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, cast
 from weakref import WeakKeyDictionary
 
 from rich.cells import cell_len as _cell_len
@@ -1102,6 +1102,9 @@ class _ResultsHost(_QueryHost, Protocol):
     _active_request: InteractionRequest | None
     _selected_run_record: RunRecord | None
     _results_run_summaries: list[RunSummary]
+    _results_run_summaries_cache: tuple[RunSummary, ...]
+    _results_run_summaries_cache_key: tuple[str, int] | None
+    _results_run_summaries_cache_epoch: int
     _results_tree_widget: _ResultsTree | None
     _results_tree_render_key: str | None
     _results_tree_run_id: str | None
@@ -1140,6 +1143,7 @@ class _ResultsHost(_QueryHost, Protocol):
     def _toggle_results_acknowledgement(self, run_id: str, key: str) -> None: ...
     def _results_warning_lines(self) -> tuple[str, ...]: ...
     def _prune_unreadable_runs_once(self) -> None: ...
+    def _invalidate_results_run_cache(self) -> None: ...
 
 
 def on_tree_node_selected(self: _ResultsHost, event: _TreeBase.NodeSelected[_ResultsNodeData]) -> None:
@@ -1228,6 +1232,7 @@ def _prune_unreadable_runs_once(self: _ResultsHost) -> None:
         return
     self._unreadable_runs_pruned = True
     report = prune_unreadable_runs()
+    _invalidate_results_run_cache(self)
     if report.unreadable:
         count = report.unreadable
         label = "record" if count == 1 else "records"
@@ -1275,16 +1280,33 @@ def _results_run_summaries(self: _ResultsHost) -> tuple[RunSummary, ...]:
 
     A run stored before the project path was recorded cannot be attributed to a
     project, so it is not listed. Its record stays on disk until it ages out.
+
+    The listing is cached per project and invalidated when this session saves,
+    deletes, or prunes a run, so switching between Analyze and Results does not
+    rescan the run store.
     """
     project_path = self._current_project_path()
     if not project_path:
         return ()
+    cache_key = (project_path, getattr(self, "_results_run_summaries_cache_epoch", 0))
+    if getattr(self, "_results_run_summaries_cache_key", None) == cache_key:
+        cached = cast(tuple[RunSummary, ...] | None, getattr(self, "_results_run_summaries_cache", None))
+        if cached is not None:
+            return cached
     project_key = _project_path_key(str(project_path))
-    return tuple(
+    summaries = tuple(
         summary
         for summary in list_runs(project_path=str(project_path))
         if _project_path_key(summary.project_path) == project_key
     )
+    self._results_run_summaries_cache_key = cache_key
+    self._results_run_summaries_cache = summaries
+    return summaries
+
+
+def _invalidate_results_run_cache(self: _ResultsHost) -> None:
+    self._results_run_summaries_cache_epoch = getattr(self, "_results_run_summaries_cache_epoch", 0) + 1
+    self._results_run_summaries_cache_key = None
 
 
 def _set_results_empty_text(self: _ResultsHost, selector: str, text: str) -> None:
@@ -1627,6 +1649,7 @@ def _apply_deleted_run(self: _ResultsHost, run_id: str) -> None:
     instead of rescanning the store. The next run in display order is chosen
     when the deleted run was not the last one, otherwise the new last run.
     """
+    _invalidate_results_run_cache(self)
     summaries = list(self._results_run_summaries)
     deleted_index = next((index for index, summary in enumerate(summaries) if summary.run_id == run_id), len(summaries))
     remaining = [summary for summary in summaries if summary.run_id != run_id]
@@ -1717,6 +1740,7 @@ class _TextualResultsMixin:
     _refresh_results_view = _refresh_results_view
     _results_warning_lines = _results_warning_lines
     _prune_unreadable_runs_once = _prune_unreadable_runs_once
+    _invalidate_results_run_cache = _invalidate_results_run_cache
 
 
 __all__ = ["_TextualResultsMixin", "_module_findings_report"]

@@ -15,7 +15,6 @@ from sattlint.parser_api import (
     Variable,
 )
 
-from ...core.call_signatures import CallParameter
 from ...models.usage import VariableUsage
 from ...reporting.variables_report import VariableIssue
 from ...resolution.scope import ScopeContext
@@ -46,38 +45,20 @@ class VariablesAnalyzerFacadeMixin(VariablesAnalyzerFacadePropertiesMixin):
     def has_output_effect(self, variable: Variable, path: list[str]) -> bool:
         return self._has_output_effect(variable, path)
 
-    def has_procedure_status_binding(self, variable: Variable) -> bool:
-        return self._has_procedure_status_binding(variable)
-
     def has_ignorable_output_binding(self, variable: Variable) -> bool:
         return self._has_ignorable_output_binding(variable)
 
+    def has_status_channel_binding(self, variable: Variable) -> bool:
+        return self._has_status_channel_binding(variable)
+
     def has_out_of_origin_consumer(self, variable: Variable) -> bool:
         return self._has_out_of_origin_consumer(variable)
-
-    def procedure_status_issue(self, variable: Variable, usage: VariableUsage) -> tuple[str, str | None] | None:
-        return self._procedure_status_issue(variable, usage)
 
     def is_const_candidate(self, variable: Variable) -> bool:
         return self._is_const_candidate(variable)
 
     def site_str(self) -> str | None:
         return self._site_str()
-
-    def bind_procedure_status(
-        self,
-        full_ref: str,
-        *,
-        call_name: str,
-        parameter: CallParameter,
-        context: ScopeContext,
-    ) -> None:
-        self._bind_procedure_status(
-            full_ref,
-            call_name=call_name,
-            parameter=parameter,
-            context=context,
-        )
 
     def bind_ignorable_output(
         self,

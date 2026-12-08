@@ -21,11 +21,6 @@ from sattline_parser.models.ast_model import (
 from sattline_parser.models.expressions import Assignment, BoolOp, IfStmt, NotOp
 
 from sattlint.analyzers.reset_contamination import ResetContaminationAnalyzer
-from sattlint.analyzers.reset_contamination._reset_latching import (
-    BooleanPathState,
-    record_boolean_assignment,
-    record_boolean_function_call,
-)
 from sattlint.analyzers.reset_contamination._reset_path_condition import (
     ResetConditionFlags,
     classify_reset_condition,
@@ -403,21 +398,3 @@ def test_reset_contamination_helpers_merge_parallel_paths_and_record_writes():
     }
     assert merge_parallel_branch_results([[run_state], [reset_state]]) == []
     assert path_covers_write(reset_state.reset_writes, ("COUNTER", "MEMBER")) is True
-
-    boolean_state = BooleanPathState()
-    record_boolean_assignment(_varref("Flag"), True, env, boolean_state)
-    record_boolean_function_call(
-        "SetBooleanValue",
-        [_varref("Flag"), False],
-        env,
-        boolean_state,
-    )
-    record_boolean_function_call(
-        "SetBooleanValue",
-        [_varref("Flag.Member"), True],
-        env,
-        boolean_state,
-    )
-
-    assert set(boolean_state.true_writes) == {("FLAG", "MEMBER")}
-    assert set(boolean_state.false_writes) == {("FLAG", "")}

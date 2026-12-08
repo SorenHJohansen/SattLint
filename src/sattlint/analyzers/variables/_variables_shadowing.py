@@ -180,7 +180,7 @@ def _check_shadowing(
         parent = parent_locals.get(key)
         if not parent:
             continue
-        if _is_integer_status_indicator(self, var) or _is_integer_status_indicator(self, parent.variable):
+        if _is_integer_status_indicator(var) or _is_integer_status_indicator(parent.variable):
             continue
         parent_path = ".".join(parent.module_path)
         issue = ShadowingIssue(
@@ -196,7 +196,7 @@ def _check_shadowing(
             self._issues.append(issue)
 
 
-def _is_integer_status_indicator(self: VariablesAnalyzer, variable: Variable) -> bool:
+def _is_integer_status_indicator(variable: Variable) -> bool:
     datatype = variable.datatype
     is_integer = datatype == ScalarDatatype.INTEGER or (
         isinstance(datatype, str) and identifier_key(datatype) == _INTEGER_TYPE_KEY
@@ -205,10 +205,7 @@ def _is_integer_status_indicator(self: VariablesAnalyzer, variable: Variable) ->
         return False
 
     name = identifier_key(variable.name)
-    if name == _SI_PREFIX or (name.startswith(_SI_PREFIX) and name[len(_SI_PREFIX) :].isdigit()):
-        return True
-
-    return any(binding.channel_kind == "status" for binding in self.procedure_status_bindings.get(id(variable), []))
+    return name == _SI_PREFIX or (name.startswith(_SI_PREFIX) and name[len(_SI_PREFIX) :].isdigit())
 
 
 def _extend_locals(

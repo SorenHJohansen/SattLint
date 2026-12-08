@@ -3,9 +3,7 @@
     "target_file": "../semantic/analyzer/VariableReadBeforeWriteClean.s",
     "mode": "analyzer-variables",
     "expectation": {
-        "expected_finding_ids": [
-            "implicit_latch"
-        ],
+        "expected_finding_ids": [],
         "artifact_fragments": {
             "status.json": {
                 "execution_status": "ok",
@@ -14,10 +12,8 @@
             },
             "summary.json": {
                 "analyzer_key": "variables",
-                "finding_count": 1,
-                "rule_counts": {
-                    "implicit_latch": 1
-                }
+                "finding_count": 0,
+                "rule_counts": {}
             }
         },
         "forbidden_finding_ids": [

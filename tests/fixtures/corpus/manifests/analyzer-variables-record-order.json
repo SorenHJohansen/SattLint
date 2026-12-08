@@ -5,7 +5,6 @@
     "expectation": {
         "expected_finding_ids": [
             "never_read",
-            "procedure_status",
             "record_component_order_dependence"
         ],
         "artifact_fragments": {
@@ -16,10 +15,9 @@
             },
             "summary.json": {
                 "analyzer_key": "variables",
-                "finding_count": 3,
+                "finding_count": 2,
                 "rule_counts": {
                     "never_read": 1,
-                    "procedure_status": 1,
                     "record_component_order_dependence": 1
                 }
             }

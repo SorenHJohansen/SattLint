@@ -71,7 +71,7 @@ def test_variables_execution_filters_noisy_unresolved_debug_names(
         _analyze_root_scope=_analyze_root_scope,
         _analyze_library_dependency_typedef_usage=lambda: None,
         _apply_alias_back_propagation=lambda: None,
-        _propagate_procedure_status_bindings=lambda: None,
+        _propagate_status_bindings=lambda: None,
         _run_post_traversal_analyses=lambda: None,
         _collect_basepicture_issues=_collect_basepicture_issues,
         _collect_typedef_issues=lambda: None,

@@ -110,17 +110,15 @@ It reports, among other things:
 - read-only variables that are not declared constant;
 - variables written but never read;
 - writes whose value never reaches an output;
-- implicit latches;
 - reset contamination, including an OpSave value that a reset path clears;
 - secure candidates: local numeric or boolean values written in a step and
   read by a transition guard, which a restart before that transition could lose;
 - reads before a write or initialization in the same scope;
-- ignored procedure-status outputs;
 - shadowing between scopes;
 - unsafe boolean defaults;
 - globals that could be localized;
 - hidden global coupling;
-- high fan-in or fan-out;
+- high fan-in or fan-out of a root-level or module-type local variable;
 - duplicated datatypes;
 - Min/Max mapping mismatches;
 - contract mismatches;

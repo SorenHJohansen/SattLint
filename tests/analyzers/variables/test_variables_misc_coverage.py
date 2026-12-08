@@ -31,7 +31,7 @@ from sattlint.analyzers.variables import _variables_secure_candidates as secure_
 from sattlint.analyzers.variables import _variables_shadowing as shadowing_module
 from sattlint.analyzers.variables._datatype_leaf_index import LeafPathIndex
 from sattlint.analyzers.variables._variables_analyzer_facade import VariablesAnalyzerFacadeMixin
-from sattlint.analyzers.variables._variables_status import VariablesStatusMixin
+from sattlint.analyzers.variables._variables_output_bindings import VariablesOutputBindingMixin
 from sattlint.models._variable_issues import (
     DECLARATION_ROLE_LOCAL_VARIABLE,
     UnknownParameterTargetIssue,
@@ -254,8 +254,8 @@ def test_shadowing_prefers_the_append_hook_when_it_exists() -> None:
     assert helper._issues == []
 
 
-def test_status_mixin_answers_out_of_origin_consumer_from_recorded_ids() -> None:
-    class Probe(VariablesStatusMixin):
+def test_output_binding_mixin_answers_out_of_origin_consumer_from_recorded_ids() -> None:
+    class Probe(VariablesOutputBindingMixin):
         out_of_origin_consumer_variable_ids: set[int]
 
     probe: Any = Probe.__new__(Probe)
@@ -446,16 +446,10 @@ def test_module_issue_scan_descends_into_moduletype_submodules() -> None:
     def _get_usage(_variable: Variable) -> _UsageStub:
         return _UsageStub()
 
-    def _no_status_issue(_variable: Variable, _usage: _UsageStub) -> tuple[str, str | None] | None:
-        return None
-
     def _is_const_candidate(_variable: Variable) -> bool:
         return True
 
     def _no_output_effect(_variable: Variable, _path: list[str]) -> bool:
-        return False
-
-    def _no_status_binding(_variable: Variable) -> bool:
         return False
 
     def _no_ignorable_binding(_variable: Variable) -> bool:
@@ -470,10 +464,8 @@ def test_module_issue_scan_descends_into_moduletype_submodules() -> None:
         limit_to_module_path=["Root"],
         unavailable_libraries=set(),
         get_usage=_get_usage,
-        procedure_status_issue=_no_status_issue,
         is_const_candidate=_is_const_candidate,
         has_output_effect=_no_output_effect,
-        has_procedure_status_binding=_no_status_binding,
         has_ignorable_output_binding=_no_ignorable_binding,
         is_from_root_origin=_from_root_origin,
         append_issue=recorded.append,

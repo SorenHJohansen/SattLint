@@ -213,6 +213,26 @@ def test_textual_analyze_running_state_calls_out_output_location() -> None:
     asyncio.run(_run())
 
 
+def test_textual_analyze_start_keeps_the_existing_run_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app(analysis_handlers={"run_checks_result": lambda _cfg: None})
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            app_instance._write_output("Earlier session line")
+            await pilot.pause()
+
+            monkeypatch.setattr(app_instance, "_start_action_thread", lambda _work, *, label, action_id: None)
+            app_instance._start_action("Run selected analyses", lambda: None, action_id="action-analyze")
+            await pilot.pause()
+
+            output_text = getattr(app_instance.query_one("#output"), "text", "")
+            assert "Earlier session line" in output_text
+            assert "Starting Run selected analyses... Live output is shown in the Run log." in output_text
+
+    asyncio.run(_run())
+
+
 def test_textual_analyze_running_state_uses_calm_output_title_spinner(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, object] = {}
     timer_calls = {"resume": 0, "pause": 0}

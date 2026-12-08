@@ -223,20 +223,6 @@
     "pyright": 0,
     "type_ignore": 0
   },
-  "src/sattlint/analyzers/reset_contamination/_reset_latching.py": {
-    "any": 0,
-    "cast": 0,
-    "object": 2,
-    "pyright": 0,
-    "type_ignore": 0
-  },
-  "src/sattlint/analyzers/reset_contamination/_reset_latching_paths.py": {
-    "any": 0,
-    "cast": 0,
-    "object": 11,
-    "pyright": 0,
-    "type_ignore": 0
-  },
   "src/sattlint/analyzers/reset_contamination/_reset_path_collection_sequence.py": {
     "any": 0,
     "cast": 0,
@@ -433,6 +419,13 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "src/sattlint/analyzers/variables/_variables_output_bindings.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 4,
+    "pyright": 0,
+    "type_ignore": 0
+  },
   "src/sattlint/analyzers/variables/_variables_picture_display_support.py": {
     "any": 0,
     "cast": 1,
@@ -445,13 +438,6 @@
     "cast": 0,
     "object": 0,
     "pyright": 1,
-    "type_ignore": 0
-  },
-  "src/sattlint/analyzers/variables/_variables_status.py": {
-    "any": 0,
-    "cast": 0,
-    "object": 4,
-    "pyright": 0,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variables_submodules.py": {
@@ -981,7 +967,7 @@
   },
   "src/sattlint/ui/_app_textual_results.py": {
     "any": 0,
-    "cast": 0,
+    "cast": 1,
     "object": 4,
     "pyright": 1,
     "type_ignore": 0
@@ -1089,20 +1075,6 @@
     "cast": 1,
     "object": 0,
     "pyright": 1,
-    "type_ignore": 0
-  },
-  "tests/analyzers/state_integrity/test_implicit_latch_and_sfc_contract.py": {
-    "any": 0,
-    "cast": 0,
-    "object": 1,
-    "pyright": 0,
-    "type_ignore": 0
-  },
-  "tests/analyzers/state_integrity/test_reset_contamination_latching_helpers.py": {
-    "any": 0,
-    "cast": 0,
-    "object": 0,
-    "pyright": 5,
     "type_ignore": 0
   },
   "tests/analyzers/state_integrity/test_reset_contamination_paths.py": {
@@ -1507,7 +1479,7 @@
   "tests/analyzers/variables/test_variables_execution.py": {
     "any": 1,
     "cast": 0,
-    "object": 26,
+    "object": 24,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1528,7 +1500,7 @@
   "tests/analyzers/variables/test_variables_helper_coverage.py": {
     "any": 2,
     "cast": 0,
-    "object": 24,
+    "object": 19,
     "pyright": 1,
     "type_ignore": 0
   },

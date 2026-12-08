@@ -1,7 +1,6 @@
 import pytest
 from sattline_parser.models.ast_model import (
     BasePicture,
-    Equation,
     FrameModule,
     ModuleCode,
     ModuleHeader,
@@ -11,7 +10,6 @@ from sattline_parser.models.ast_model import (
     SingleModule,
     Variable,
 )
-from sattline_parser.models.expressions import FuncCall, FuncCallStmt, VarRef
 
 from sattlint.analyzers.variables import analyze_variables
 from sattlint.reporting.variables_report import DEFAULT_VARIABLE_ANALYSIS_KINDS, IssueKind
@@ -69,36 +67,6 @@ def test_shadowing_still_reports_noninteger_si_name_collision() -> None:
     )
 
     assert any(issue.kind is IssueKind.SHADOWING for issue in report.issues)
-
-
-def test_shadowing_ignores_integer_variable_bound_to_status_channel() -> None:
-    status_name = "OperationStatus"
-    report = _nested_shadowing_report(
-        Variable(name=status_name, datatype=ScalarDatatype.INTEGER),
-        [
-            Variable(name=status_name, datatype=ScalarDatatype.INTEGER),
-            Variable(name="Text", datatype=ScalarDatatype.STRING),
-        ],
-        child_module_code=ModuleCode(
-            equationblocks=[
-                Equation(
-                    name="Main",
-                    position=(0.0, 0.0),
-                    size=(1.0, 1.0),
-                    code=[
-                        FuncCallStmt(
-                            call=FuncCall(
-                                name="SetStringPos",
-                                args=(VarRef(name="Text"), 1, VarRef(name=status_name)),
-                            )
-                        )
-                    ],
-                )
-            ]
-        ),
-    )
-
-    assert report.issues == []
 
 
 def test_shadowing_detected_for_nested_locals() -> None:

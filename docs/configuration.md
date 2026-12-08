@@ -160,7 +160,7 @@ configuration and in a project file. Project values win.
 | `cyclomatic_module_threshold` | `20` | Cyclomatic complexity: worst scope in a program or module. |
 | `cyclomatic_step_threshold` | `10` | Cyclomatic complexity: an SFC step. |
 | `cyclomatic_equation_block_threshold` | `10` | Cyclomatic complexity: an equation block. |
-| `fan_in_out_threshold` | `3` | Variable analysis: high fan-in or fan-out of a root-level variable. |
+| `fan_in_out_threshold` | `3` | Variable analysis: high fan-in or fan-out of a root-level or module-type local variable. |
 | `module_grid` | `0.02` | Module layout: drawing grid used when a module writes no `Grid` clause. |
 | `module_grid_tolerance` | `0.00001` | Module layout: distance below which a value counts as exactly on the grid. The same distance decides when an object is fully outside a clipping rectangle. |
 | `source_byte_limit` | `33554432` | Largest single source file, in bytes, that the loader parses. |

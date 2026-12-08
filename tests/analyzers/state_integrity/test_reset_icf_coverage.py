@@ -35,7 +35,6 @@ from sattline_parser.models.expressions import (
     BoolOp,
     FuncCall,
     FuncCallStmt,
-    IfStmt,
     NotOp,
     VarRef,
 )
@@ -49,18 +48,6 @@ from sattlint.analyzers.icf import (
 )
 from sattlint.analyzers.icf._icf_file_io import IcfFileTooLargeError, _without_value_prefix
 from sattlint.analyzers.reset_contamination import ResetContaminationAnalyzer
-from sattlint.analyzers.reset_contamination._reset_latching import (
-    BooleanPathState,
-    scan_stmt_block_for_latching,
-    scan_stmt_for_latching,
-)
-from sattlint.analyzers.reset_contamination._reset_latching_paths import (
-    boolean_write_key,
-    merge_boolean_parallel_branch_results,
-    record_boolean_assignment,
-    record_boolean_write,
-    split_var_ref,
-)
 from sattlint.analyzers.reset_contamination._reset_path_collection_sequence import (
     collect_seq_node_paths,
 )
@@ -87,7 +74,7 @@ from sattlint.config.defaults import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.reporting.icf_report import ICFEntry, ICFValidationReport
-from sattlint.reporting.variables_report import ImplicitLatchIssue, VariableIssue
+from sattlint.reporting.variables_report import VariableIssue
 from sattlint.utils.casefolding import identifier_key
 
 
@@ -131,71 +118,6 @@ def _config(
 # ---------------------------------------------------------------------------
 # Boolean latching path helpers
 # ---------------------------------------------------------------------------
-
-
-def test_boolean_write_helpers_ignore_non_variable_targets() -> None:
-    env = _env(Variable(name="Flag", datatype=ScalarDatatype.BOOLEAN))
-    state = BooleanPathState()
-    out: WriteMap = {}
-
-    assert boolean_write_key(object(), env) is None
-    assert boolean_write_key(_varref(".field"), env) is None
-    assert record_boolean_write(object(), env, out) is None
-    # A literal write to a target that is not a variable records nothing, and
-    # the opposite bucket is left untouched.
-    record_boolean_assignment(object(), True, env, state)
-
-    assert out == {}
-    assert state.true_writes == {}
-    assert state.false_writes == {}
-
-    record_boolean_assignment(_varref("Flag"), True, env, state)
-
-    assert set(state.true_writes) == {("FLAG", "")}
-
-
-def test_boolean_split_var_ref_separates_base_from_field() -> None:
-    assert split_var_ref("") == ("", "")
-    assert split_var_ref("Flag") == ("Flag", "")
-    assert split_var_ref("Flag.Member") == ("Flag", "Member")
-
-
-def test_boolean_parallel_merge_stops_when_a_branch_has_no_viable_path() -> None:
-    state = BooleanPathState()
-    state.true_writes[("FLAG", "")] = (Variable(name="Flag", datatype=ScalarDatatype.BOOLEAN), "")
-
-    assert merge_boolean_parallel_branch_results([[], [state]]) == []
-    assert merge_boolean_parallel_branch_results([[state], [state]]) != []
-
-
-def test_scanning_none_statement_is_a_no_op() -> None:
-    issues: list[VariableIssue] = []
-
-    scan_stmt_for_latching(None, {}, ["Root"], issues, set(), site="EQ:None")
-
-    assert issues == []
-
-
-def test_non_boolean_literal_clears_do_not_suppress_a_latch() -> None:
-    """A FALSE write to a non-boolean name is not a latch-clear.
-
-    The helper skips a false assignment and a ``SetBooleanValue`` call whose
-    target does not resolve to a boolean, so the nested true write still latches.
-    """
-    flag = Variable(name="Flag", datatype=ScalarDatatype.BOOLEAN)
-    statements = [
-        _assign("Counter", False),
-        FuncCallStmt(call=FuncCall(name="SetBooleanValue", args=(_varref("Counter"), False))),
-        IfStmt(
-            branches=((_varref("Gate"), (Assignment(target=_varref("Flag"), value=True),)),),
-            else_block=None,
-        ),
-    ]
-    issues: list[VariableIssue] = []
-
-    scan_stmt_block_for_latching(statements, _env(flag), ["Root"], issues, set(), site="EQ:Gate")
-
-    assert [issue.variable.name for issue in issues if isinstance(issue, ImplicitLatchIssue)] == ["Flag"]
 
 
 def test_function_call_output_writes_land_in_the_run_bucket() -> None:

@@ -55,6 +55,7 @@ __all__ = [
     "_add_high_fan_in_out_issues",
     "_add_magic_number_issue",
     "_add_unused_datatype_field_issues",
+    "_build_moduletype_variable_access_summaries",
     "_build_root_variable_access_summaries",
     "_collect_issues_from_module",
     "_is_exempt_magic_number",
@@ -98,6 +99,28 @@ def _iter_access_graph_by_path_items(
     return list(fallback_index.items())
 
 
+def _record_access_event(
+    summary: _RootVariableAccessSummary,
+    event: AccessEvent,
+    *,
+    label_start: int,
+) -> None:
+    display_path = tuple(str(segment) for segment in event.use_module_path)
+    relative_path = display_path[label_start:]
+    if not relative_path:
+        summary.has_root_level_access = True
+        return
+
+    module_key = tuple(identifier_key(segment) for segment in relative_path)
+    summary.access_module_keys.add(module_key)
+    summary.display_paths.setdefault(module_key, relative_path)
+    summary.access_by_module.setdefault(module_key, set()).add(event.kind)
+    if event.kind is AccessKind.READ:
+        summary.reader_modules.add(module_key)
+    elif event.kind is AccessKind.WRITE:
+        summary.writer_modules.add(module_key)
+
+
 def _build_root_variable_access_summaries(
     self: VariablesAnalyzer,
 ) -> dict[str, _RootVariableAccessSummary]:
@@ -125,22 +148,85 @@ def _build_root_variable_access_summaries(
 
         summary = summaries.setdefault(variable_key, _RootVariableAccessSummary())
         for event in events:
-            module_key = tuple(identifier_key(str(segment)) for segment in event.use_module_path)
-            if len(module_key) <= 1:
-                summary.has_root_level_access = True
-                continue
-
-            summary.access_module_keys.add(module_key)
-            summary.display_paths.setdefault(module_key, tuple(str(segment) for segment in event.use_module_path))
-            summary.access_by_module.setdefault(module_key, set()).add(event.kind)
-            if event.kind is AccessKind.READ:
-                summary.reader_modules.add(module_key)
-            elif event.kind is AccessKind.WRITE:
-                summary.writer_modules.add(module_key)
+            _record_access_event(summary, event, label_start=1)
 
     state._root_variable_access_summary_cache_token = cache_token
     state._root_variable_access_summary_cache = summaries
     return summaries
+
+
+def _build_moduletype_variable_access_summaries(
+    self: VariablesAnalyzer,
+) -> list[tuple[tuple[str, ...], Variable, _RootVariableAccessSummary]]:
+    """Fan-in/out summaries for root-owned module-type local variables.
+
+    A library's largest shared state usually lives in a module type, not in the
+    base picture. Each declaration contributes one summary, counted across the
+    modules inside every instantiation of that type. Accesses made while the
+    type body is analyzed under its ``TypeDef:`` path and accesses made through
+    a concrete instance are merged, so the same declaration is not reported
+    twice.
+    """
+    moduletype_locals: dict[int, Variable] = {}
+    for moduletype in self.bp.moduletype_defs or []:
+        if not self._is_from_root_origin(
+            getattr(moduletype, "origin_file", None),
+            getattr(moduletype, "origin_lib", None),
+        ):
+            continue
+        for variable in moduletype.localvariables or []:
+            moduletype_locals[id(variable)] = variable
+    if not moduletype_locals:
+        return []
+
+    locals_by_context: dict[tuple[str, ...], dict[str, Variable]] = {}
+    display_candidates: dict[int, tuple[tuple[int, int], tuple[str, ...]]] = {}
+    for module_path, context in self.contexts_by_module_path.items():
+        context_key = tuple(identifier_key(str(segment)) for segment in module_path)
+        local_names: dict[str, Variable] = {}
+        for variable in getattr(context, "env", {}).values():
+            if id(variable) in moduletype_locals and getattr(variable, "name", None):
+                local_names[identifier_key(str(variable.name))] = variable
+        if not local_names:
+            continue
+        locals_by_context[context_key] = local_names
+        display_path = tuple(str(segment) for segment in module_path)
+        is_typedef_body = bool(display_path) and display_path[-1].startswith("TypeDef:")
+        for variable in local_names.values():
+            # Prefer a concrete instance over the type body, and the shortest
+            # path so a nested context does not become the display location.
+            rank = (1 if is_typedef_body else 0, len(display_path))
+            current = display_candidates.get(id(variable))
+            if current is None or rank < current[0]:
+                display_candidates[id(variable)] = (rank, display_path)
+    if not locals_by_context:
+        return []
+
+    summaries: dict[int, _RootVariableAccessSummary] = {}
+    variables: dict[int, Variable] = {}
+    for path_key, events in _iter_access_graph_by_path_items(self):
+        # The local variable sits immediately after its module-instance path.
+        # Try the longest context first so a nested type is not attributed to
+        # an outer module with a local of the same name.
+        for split in range(len(path_key) - 1, 0, -1):
+            context_key = path_key[:split]
+            context_locals = locals_by_context.get(context_key)
+            if context_locals is None:
+                continue
+            variable = context_locals.get(path_key[split])
+            if variable is None:
+                continue
+            variable_id = id(variable)
+            variables[variable_id] = variable
+            summary = summaries.setdefault(variable_id, _RootVariableAccessSummary())
+            for event in events:
+                _record_access_event(summary, event, label_start=split)
+            break
+
+    return [
+        (display_candidates[variable_id][1], variables[variable_id], summary)
+        for variable_id, summary in summaries.items()
+    ]
 
 
 type _DatatypeStateKey = tuple[str, str]
@@ -705,7 +791,7 @@ def _add_hidden_global_coupling_issues(self: VariablesAnalyzer) -> None:
             kinds = summary.access_by_module[module_key]
             labels = "/".join(kind.value for kind in sorted(kinds, key=lambda kind: kind.value))
             display_path = summary.display_paths.get(module_key, module_key)
-            module_summaries.append(f"{'.'.join(display_path[1:])} ({labels})")
+            module_summaries.append(f"{'.'.join(display_path)} ({labels})")
 
         self.append_issue(
             HiddenGlobalCouplingIssue(
@@ -719,11 +805,33 @@ def _add_hidden_global_coupling_issues(self: VariablesAnalyzer) -> None:
     self.trace("hidden-global-coupling-scan", added_issue_count=added_issue_count)
 
 
-def _add_high_fan_in_out_issues(self: VariablesAnalyzer) -> None:
-    if self.analyzed_target_is_library:
-        self.trace("high-fan-in-out-scan", added_issue_count=0)
-        return
+def _fan_in_out_labels(
+    summary: _RootVariableAccessSummary,
+    modules: set[tuple[str, ...]],
+) -> str:
+    labels = [".".join(summary.display_paths.get(module_key, module_key)) for module_key in sorted(modules)]
+    limit = 8
+    if len(labels) > limit:
+        return ", ".join(labels[:limit]) + f", and {len(labels) - limit} more"
+    return ", ".join(labels)
 
+
+def _fan_in_out_role(
+    summary: _RootVariableAccessSummary,
+    *,
+    threshold: int,
+) -> str:
+    role_parts: list[str] = []
+    if len(summary.reader_modules) >= threshold:
+        reader_labels = _fan_in_out_labels(summary, summary.reader_modules)
+        role_parts.append(f"high fan-in with {len(summary.reader_modules)} readers: {reader_labels}")
+    if len(summary.writer_modules) >= threshold:
+        writer_labels = _fan_in_out_labels(summary, summary.writer_modules)
+        role_parts.append(f"high fan-out with {len(summary.writer_modules)} writers: {writer_labels}")
+    return "; ".join(role_parts)
+
+
+def _add_high_fan_in_out_issues(self: VariablesAnalyzer) -> None:
     threshold = fan_in_out_threshold(getattr(self, "_config", None))
     added_issue_count = 0
     summaries = _build_root_variable_access_summaries(self)
@@ -733,28 +841,29 @@ def _add_high_fan_in_out_issues(self: VariablesAnalyzer) -> None:
         if summary is None:
             continue
 
-        if len(summary.reader_modules) < threshold and len(summary.writer_modules) < threshold:
+        role = _fan_in_out_role(summary, threshold=threshold)
+        if not role:
             continue
-
-        role_parts: list[str] = []
-        if len(summary.reader_modules) >= threshold:
-            reader_labels = [
-                ".".join(summary.display_paths.get(module_key, module_key)[1:])
-                for module_key in sorted(summary.reader_modules)
-            ]
-            role_parts.append(f"high fan-in with {len(summary.reader_modules)} readers: " + ", ".join(reader_labels))
-        if len(summary.writer_modules) >= threshold:
-            writer_labels = [
-                ".".join(summary.display_paths.get(module_key, module_key)[1:])
-                for module_key in sorted(summary.writer_modules)
-            ]
-            role_parts.append(f"high fan-out with {len(summary.writer_modules)} writers: " + ", ".join(writer_labels))
 
         self.append_issue(
             HighFanInOutIssue(
                 module_path=[self.bp.header.name],
                 variable=variable,
-                role="; ".join(role_parts),
+                role=f"{variable.name}: {role}",
+            )
+        )
+        added_issue_count += 1
+
+    for context_path, variable, summary in _build_moduletype_variable_access_summaries(self):
+        role = _fan_in_out_role(summary, threshold=threshold)
+        if not role:
+            continue
+
+        self.append_issue(
+            HighFanInOutIssue(
+                module_path=list(context_path),
+                variable=variable,
+                role=f"{variable.name}: {role}",
             )
         )
         added_issue_count += 1
@@ -788,15 +897,15 @@ def _add_global_scope_minimization_issues(self: VariablesAnalyzer) -> None:
             ):
                 shared_len += 1
             common_prefix = common_prefix[:shared_len]
-            if len(common_prefix) <= 1:
+            if not common_prefix:
                 break
 
-        if len(common_prefix) <= 1:
+        if not common_prefix:
             continue
 
-        candidate_scope = ".".join(summary.display_paths.get(tuple(common_prefix), tuple(common_prefix))[1:])
+        candidate_scope = ".".join(summary.display_paths.get(tuple(common_prefix), tuple(common_prefix)))
         access_summaries = [
-            ".".join(summary.display_paths.get(module_key, module_key)[1:])
+            ".".join(summary.display_paths.get(module_key, module_key))
             for module_key in sorted(summary.access_module_keys)
         ]
 

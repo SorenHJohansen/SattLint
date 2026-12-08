@@ -166,26 +166,6 @@ def test_textual_ctrl_c_copies_the_run_log_selection() -> None:
     asyncio.run(_run())
 
 
-def test_textual_ctrl_l_clear_binding_clears_session_output() -> None:
-    async def _run() -> None:
-        app_instance = make_textual_app()
-
-        async with app_instance.run_test() as pilot:
-            await pilot.pause()
-
-            app_instance._write_output("Extra output")
-            await pilot.pause()
-            assert "Extra output" in getattr(app_instance.query_one("#output"), "text", "")
-
-            app_instance.action_clear_output()
-            await pilot.pause()
-
-            assert getattr(app_instance.query_one("#output"), "text", "") == ""
-            assert app_instance._session_output_lines == []
-
-    asyncio.run(_run())
-
-
 def test_textual_help_menu_opens_help_dialog() -> None:
     async def _run() -> None:
         app_instance = make_textual_app()
@@ -888,6 +868,7 @@ def test_textual_run_log_rename_and_collapse_toggle() -> None:
             output_pane = app_instance.query_one("#output-pane")
             browser = app_instance.query_one("#analyze-browser")
             detail = app_instance.query_one("#analyze-detail-scroll")
+            analyze_right = app_instance.query_one("#analyze-right")
             assert output_pane.has_class("is-hidden") is False
             shown_detail_height = detail.region.height
             browser_width = browser.region.width
@@ -896,6 +877,8 @@ def test_textual_run_log_rename_and_collapse_toggle() -> None:
             await pilot.pause()
             assert output_pane.has_class("is-hidden") is True
             assert detail.region.height > shown_detail_height
+            # With the log hidden the detail fills the pane to its bottom edge.
+            assert detail.region.bottom == analyze_right.region.bottom
             assert browser.region.width == browser_width
             assert str(app_instance.query_one("#analyze-toggle-output").label) == "Show log"
 
