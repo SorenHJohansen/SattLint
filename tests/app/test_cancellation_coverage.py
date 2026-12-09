@@ -355,9 +355,17 @@ def test_windows_child_without_an_open_process_handle_is_left_alone(monkeypatch:
 
 def test_posix_child_is_not_touched_by_the_windows_binding(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(os, "name", "posix")
-    monkeypatch.setattr(cancellation_module, "_kernel32", _fail)
+    looked_up: list[str] = []
+
+    def _record_kernel32() -> object:
+        looked_up.append("kernel32")
+        raise AssertionError("the POSIX binding must not load kernel32")
+
+    monkeypatch.setattr(cancellation_module, "_kernel32", _record_kernel32)
 
     keep_child_with_parent(_as_process(_FakeProcess(9)))
+
+    assert looked_up == []
 
 
 def test_prctl_is_resolved_once_and_reused(monkeypatch: pytest.MonkeyPatch, prctl_state: None) -> None:

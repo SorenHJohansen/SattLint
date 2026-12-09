@@ -45,6 +45,7 @@ def test_the_default_review_directory_is_narrowed(tmp_path: Path, monkeypatch: p
 def test_a_refused_mode_change_does_not_abort_generation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     directory = tmp_path / "default"
     directory.mkdir()
+    directory.chmod(0o755)
     monkeypatch.setattr(change_review, "is_default_review_output_dir", _always_default)
 
     def refuse(self: Path, mode: int) -> None:
@@ -53,6 +54,10 @@ def test_a_refused_mode_change_does_not_abort_generation(tmp_path: Path, monkeyp
     monkeypatch.setattr(Path, "chmod", refuse)
 
     change_review._prepare_output_dir(directory)
+
+    # The refused narrowing is swallowed and the existing directory keeps its mode.
+    assert directory.is_dir()
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o755
 
 
 @posix_only

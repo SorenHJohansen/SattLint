@@ -14,7 +14,6 @@ from typing import TypeIs
 
 import tomli_w
 
-from ..cache.decoding import as_object_dict, as_sequence
 from ..config.string_capacities import (
     STANDARD_STRING_CAPACITIES,
     StringCapacities,
@@ -23,6 +22,7 @@ from ..config.string_capacities import (
 from ..config.types import ConfigMode
 from ..types import JsonObject, JsonValue
 from ..utils.casefolding import identifier_key
+from ..utils.decoding import as_object_dict, as_sequence
 from .models import SattLintProjectFile
 from .types import DEFAULT_PROJECT_DICT, SLPROJ_VERSION, ProjectDict
 

@@ -155,8 +155,8 @@ def test_load_project_returns_cached_project_without_building_loader(monkeypatch
     assert seen_cache_dirs == [Path("custom-cache-dir")]
     assert validated_load_calls == ["cache-key"]
     assert merge_calls == [(cached_root, cached_graph)]
-    assert cached_graph.analysis_cache_key == "cache-key"
-    assert cached_graph.analysis_manifest_files == frozenset({Path("programs/TargetA.s")})
+    assert cached_graph.cache_provenance.analysis_cache_key == "cache-key"
+    assert cached_graph.cache_provenance.analysis_manifest_files == frozenset({Path("programs/TargetA.s")})
 
 
 def test_load_project_rebuilds_when_cached_project_is_invalid(monkeypatch: pytest.MonkeyPatch):
@@ -231,8 +231,8 @@ def test_load_project_rebuilds_when_cached_project_is_invalid(monkeypatch: pytes
     saved_bp, saved_graph = result
     assert saved_bp == ("bp-fresh", "TargetA")
     assert getattr(saved_graph, "source_files", None) == {Path("programs/TargetA.s")}
-    assert saved_graph.analysis_cache_key == "cache-key"
-    assert saved_graph.analysis_manifest_files == frozenset({Path("programs/TargetA.s")})
+    assert saved_graph.cache_provenance.analysis_cache_key == "cache-key"
+    assert saved_graph.cache_provenance.analysis_manifest_files == frozenset({Path("programs/TargetA.s")})
     assert len(loader_calls) == 1
     assert len(save_calls) == 1
     assert save_calls[0][0] == "cache-key"

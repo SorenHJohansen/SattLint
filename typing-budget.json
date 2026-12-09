@@ -538,13 +538,6 @@
     "pyright": 1,
     "type_ignore": 0
   },
-  "src/sattlint/cache/decoding.py": {
-    "any": 0,
-    "cast": 0,
-    "object": 21,
-    "pyright": 0,
-    "type_ignore": 0
-  },
   "src/sattlint/cache/manager.py": {
     "any": 0,
     "cast": 0,
@@ -1032,6 +1025,13 @@
     "any": 0,
     "cast": 0,
     "object": 1,
+    "pyright": 0,
+    "type_ignore": 0
+  },
+  "src/sattlint/utils/decoding.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 21,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1654,7 +1654,7 @@
   "tests/app/test_app_textual_change_review.py": {
     "any": 0,
     "cast": 1,
-    "object": 23,
+    "object": 24,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1773,7 +1773,7 @@
   "tests/app/test_cancellation_coverage.py": {
     "any": 1,
     "cast": 2,
-    "object": 41,
+    "object": 42,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2242,7 +2242,7 @@
   "tests/helpers/stubs.py": {
     "any": 0,
     "cast": 0,
-    "object": 9,
+    "object": 8,
     "pyright": 0,
     "type_ignore": 0
   },

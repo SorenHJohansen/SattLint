@@ -97,18 +97,18 @@ def test_merge_project_basepicture_is_deterministic(graph: ProjectGraph, base_pi
 def test_record_missing_library_records_missing(graph: ProjectGraph) -> None:
     record_missing_library(graph, name="MissingLib", mode="draft")
 
-    assert any("Missing code file for 'MissingLib'" in message for message in graph.missing)
-    assert "MISSINGLIB" in graph.unavailable_libraries
-    failure = graph.failures["MISSINGLIB"]
+    assert any("Missing code file for 'MissingLib'" in message for message in graph.diagnostics.missing)
+    assert "MISSINGLIB" in graph.diagnostics.unavailable_libraries
+    failure = graph.diagnostics.failures["MISSINGLIB"]
     assert failure.name == "MissingLib"
-    assert failure.message == graph.missing[0]
+    assert failure.message == graph.diagnostics.missing[0]
 
 
 def test_record_missing_library_is_reported_like_any_other(graph: ProjectGraph) -> None:
     record_missing_library(graph, name="AlphaUnitL", mode="official")
 
-    assert "ALPHAUNITL" in graph.unavailable_libraries
-    assert any("Missing code file for 'AlphaUnitL'" in message for message in graph.missing)
+    assert "ALPHAUNITL" in graph.diagnostics.unavailable_libraries
+    assert any("Missing code file for 'AlphaUnitL'" in message for message in graph.diagnostics.missing)
 
 
 def test_library_dependencies_edges_use_language_identity(graph: ProjectGraph) -> None:

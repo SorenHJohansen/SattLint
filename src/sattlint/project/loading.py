@@ -42,6 +42,7 @@ from ..graphics.graphics_context_helpers import resolve_graphics_companion_path
 from ..graphics.validation import picture_display_asset_probe_paths
 from ..models.project_graph import ProjectGraph, merge_project_basepicture
 from ..utils.casefolding import unit_key
+from ..utils.root_order import ordered_roots
 from .loader_config import build_parser_binding, validate_loader_config
 from .loading_support import (
     _attach_analysis_cache_metadata,
@@ -62,7 +63,6 @@ from .parser_adapter import (
     load_parser_projects,
     read_dependency_names,
 )
-from .root_order import ordered_roots
 from .support import LoadFailureDetail, configured_icf_files, describe_load_failure
 
 LoadedProject = tuple[str, BasePicture, ProjectGraph]
@@ -808,13 +808,13 @@ def load_project(  # noqa: PLR0915
             with contextlib.suppress(AttributeError):
                 graph.cache_provenance.loaded_from_cache = True
             with contextlib.suppress(AttributeError):
-                graph.load_stage_timings = {}
+                graph.timings.load_stage_timings = {}
             with contextlib.suppress(AttributeError):
-                graph.load_stage_timings_by_program = {}
+                graph.timings.load_stage_timings_by_program = {}
             with contextlib.suppress(AttributeError):
-                graph.graphics_load_timings = {}
+                graph.timings.graphics_load_timings = {}
             with contextlib.suppress(AttributeError):
-                graph.graphics_load_timings_by_program = {}
+                graph.timings.graphics_load_timings_by_program = {}
             _attach_analysis_cache_metadata(
                 graph,
                 cache_key=key,
@@ -875,10 +875,10 @@ def load_project(  # noqa: PLR0915
             raise RuntimeError(f"Target {selected_target!r} was not parsed.")
         error_kwargs: dict[str, object] = {
             "resolved": list(graph.ast_by_name.keys()),
-            "missing": graph.missing,
-            "warnings": graph.warnings,
+            "missing": graph.diagnostics.missing,
+            "warnings": graph.diagnostics.warnings,
             "direct_dependencies": direct_dependencies,
-            "failures": graph.failures,
+            "failures": graph.diagnostics.failures,
         }
         raise target_load_error_factory(selected_target, **error_kwargs)
 
@@ -913,7 +913,7 @@ def load_project(  # noqa: PLR0915
         find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
         resolve_graphics_companion_path_fn=resolve_graphics_companion_path,
     )
-    if graph.unavailable_libraries or getattr(graph, "failures", None):
+    if graph.diagnostics.unavailable_libraries or getattr(graph.diagnostics, "failures", None):
         # A dependency that is absent now can appear as a file later, and the
         # manifest cannot see a file that does not exist yet. Persisting this
         # graph would replay the unresolved or failed result after the cause is
@@ -1066,14 +1066,14 @@ def load_program_asts(
             cached_asts, cached_graph = cast(tuple[dict[str, BasePicture], ProjectGraph], cached_project_tuple)
             with contextlib.suppress(AttributeError):
                 cached_graph.cache_provenance.loaded_from_cache = True
-            for attr in (
-                "load_stage_timings",
-                "load_stage_timings_by_program",
-                "graphics_load_timings",
-                "graphics_load_timings_by_program",
-            ):
-                with contextlib.suppress(AttributeError):
-                    setattr(cached_graph, attr, {})
+            with contextlib.suppress(AttributeError):
+                cached_graph.timings.load_stage_timings = {}
+            with contextlib.suppress(AttributeError):
+                cached_graph.timings.load_stage_timings_by_program = {}
+            with contextlib.suppress(AttributeError):
+                cached_graph.timings.graphics_load_timings = {}
+            with contextlib.suppress(AttributeError):
+                cached_graph.timings.graphics_load_timings_by_program = {}
             _attach_analysis_cache_metadata(
                 cached_graph,
                 cache_key=key,
@@ -1116,7 +1116,7 @@ def load_program_asts(
         resolve_graphics_companion_path_fn=resolve_graphics_companion_path,
         include_icf_inputs=False,
     )
-    if graph.unavailable_libraries or getattr(graph, "failures", None):
+    if graph.diagnostics.unavailable_libraries or getattr(graph.diagnostics, "failures", None):
         # An incomplete batch must not be replayed after the missing dependency
         # appears; the caller still gets this load.
 

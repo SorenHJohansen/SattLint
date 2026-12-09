@@ -276,13 +276,21 @@ The registry is the single rule catalog.
 1. Write the analyzer as a `run(context) -> Report` callable with a thin public
    `analyze_*` entry point.
 2. Put implementation on a class or focused helper modules.
-3. Add an `AnalyzerSpec` with key, name, description, category, scope, and the
-   kind keys it can emit.
-4. Add a curated severity and optional label for each emitted kind, plus a
-   `default_severity` for a kind without an entry.
+3. Add one `AnalyzerSpecTemplate` in
+   `src/sattlint/analyzers/_registry_spec_templates.py` with key, name,
+   description, module, entrypoint, category, scope, default severity, report
+   cache version, and the kind keys it can emit. The registry derives the
+   runnable, catalogue, and delivery metadata from that declaration.
+4. Add a curated severity and optional label for each emitted kind in
+   `src/sattlint/findings/kinds.py`, or rely on the template's
+   `default_severity` when the kind has no entry.
 5. Add a focused owner test and a minimal fixture.
 6. Update [Analyzers](analyzers.md) and any project examples that list keys.
 7. Run the analyzer architecture tests.
+
+The template's `version` is part of the report cache key. Bump it in the same
+change that alters the analyzer's findings; the analyzer cache-version test
+fails when the implementation digest moves without a version change.
 
 ### In-process analyzer registration
 

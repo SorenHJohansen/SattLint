@@ -239,7 +239,7 @@ def test_engine_is_not_imported_below_the_top_layers() -> None:
     assert violations == []
 
 
-#: The reviewed package-level runtime edge set at the start of Wave 7.
+#: The reviewed package-level runtime edge set.
 #:
 #: This is debt, not a target architecture. A new edge fails the test so a
 #: refactor must decide whether to add coupling or move the code. Removing an
@@ -288,22 +288,21 @@ _KNOWN_PACKAGE_EDGES = frozenset(
         ("cli", "runs"),
         ("cli", "ui"),
         ("cli", "utils"),
-        ("config", "project"),
+        ("config", "utils"),
         ("console", "utils"),
         ("core", "cache"),
         ("core", "config"),
         ("core", "models"),
         ("core", "resolution"),
         ("core", "utils"),
-        ("findings", "cache"),
         ("findings", "models"),
+        ("findings", "utils"),
         ("graphics", "analyzers"),
         ("graphics", "config"),
         ("graphics", "models"),
         ("graphics", "resolution"),
         ("graphics", "utils"),
         ("graphics", "validation"),
-        ("models", "cache"),
         ("models", "utils"),
         ("project", "cache"),
         ("project", "config"),

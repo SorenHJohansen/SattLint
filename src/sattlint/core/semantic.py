@@ -47,7 +47,7 @@ def _build_semantic_snapshot(
         base_picture,
         root_origin_file=root_origin_file,
         root_origin_library=root_origin_library,
-        unavailable_libraries=project_graph.unavailable_libraries,
+        unavailable_libraries=project_graph.diagnostics.unavailable_libraries,
         include_dependency_modules=include_dependency_modules,
         graphics_attachments=project_graph.graphics_attachments_for(base_picture),
         build_reference_index=build_reference_index,

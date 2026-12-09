@@ -854,16 +854,21 @@ def test_textual_setup_skips_the_input_limits_card_without_a_settings_column(
 ) -> None:
     async def _run() -> None:
         app_instance = make_textual_app()
+        queried: list[str] = []
 
         async with app_instance.run_test() as pilot:
             await pilot.pause()
 
-            def _no_match(_selector: str, _expect_type: object = None) -> None:
+            def _no_match(selector: str, _expect_type: object = None) -> None:
+                queried.append(selector)
                 raise NoMatches("#setup-settings-col")
 
             monkeypatch.setattr(app_instance, "query_one", _no_match)
 
             app_instance._ensure_input_limits_editor()
+
+            # Both the mount point and the missing column are checked, ending the mount.
+            assert queried[-1] == "#setup-settings-col"
 
     asyncio.run(_run())
 

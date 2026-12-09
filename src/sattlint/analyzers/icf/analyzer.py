@@ -204,7 +204,7 @@ def _load_referenced_program(
         loaded = _LoadedProgram(
             base_picture=merge_project_basepicture(program_bp, graph),
             moduletype_index=_moduletype_index_for(graph),
-            unavailable_libraries=frozenset(graph.unavailable_libraries),
+            unavailable_libraries=frozenset(graph.diagnostics.unavailable_libraries),
         )
 
     program_cache[key] = loaded
@@ -326,7 +326,7 @@ def _preload_referenced_programs(
         program_cache[identifier_key(program_name)] = _LoadedProgram(
             base_picture=merge_project_basepicture(program_bp, graph),
             moduletype_index=moduletype_index,
-            unavailable_libraries=frozenset(graph.unavailable_libraries),
+            unavailable_libraries=frozenset(graph.diagnostics.unavailable_libraries),
         )
 
 

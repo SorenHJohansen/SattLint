@@ -103,7 +103,8 @@ def test_analyze_job_runs_the_report_cache_and_passes_its_report_through(
     def fake_cache(graph: object, *, run_fn: Callable[[], object], **kwargs: object) -> object:
         analyzer_cache_key = kwargs["analyzer_cache_key"]
         assert isinstance(analyzer_cache_key, str)
-        calls.append((str(getattr(graph, "analysis_cache_key", None)), analyzer_cache_key))
+        cache_provenance = getattr(graph, "cache_provenance", None)
+        calls.append((str(getattr(cache_provenance, "analysis_cache_key", None)), analyzer_cache_key))
         return run_fn()
 
     monkeypatch.setattr(analyzer_workers.report_cache_module, "run_with_analysis_report_cache", fake_cache)

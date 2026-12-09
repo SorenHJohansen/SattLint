@@ -1560,13 +1560,19 @@ def test_apply_results_list_index_ignores_an_out_of_range_index() -> None:
 
 def test_refresh_results_runs_list_returns_when_the_list_is_missing() -> None:
     query_error = NoMatches
+    queried: list[str] = []
 
-    def _raise_lookup_error(*_args: object, **_kwargs: object) -> object:
+    def _raise_lookup_error(selector: str, *_args: object, **_kwargs: object) -> object:
+        queried.append(selector)
         raise query_error("no results list")
 
     host = SimpleNamespace(query_exactly_one=_raise_lookup_error)
 
     results_module._refresh_results_runs_list(_results_host(host))
+
+    # The lookup fails before the run summaries are recorded on the host.
+    assert queried == ["#results-runs-list"]
+    assert not hasattr(host, "_results_run_summaries")
 
 
 def test_acknowledgement_toggle_ignores_other_runs() -> None:
@@ -1814,15 +1820,18 @@ def test_render_selected_run_does_not_render_an_unreadable_shell() -> None:
 
 
 def test_render_selected_run_does_nothing_without_a_record() -> None:
-    results_module._render_selected_run(
-        _results_host(
-            SimpleNamespace(
-                _selected_run_record=None,
-                _results_tree_widget=None,
-                _results_findings_widget=None,
-            )
-        )
+    host = SimpleNamespace(
+        _selected_run_record=None,
+        _results_tree_widget=None,
+        _results_findings_widget=None,
     )
+
+    results_module._render_selected_run(_results_host(host))
+
+    # No run is selected, so the panes are left unpopulated and no tree is built.
+    assert host._selected_run_record is None
+    assert host._results_tree_widget is None
+    assert host._results_findings_widget is None
 
 
 def test_tree_selection_handler_ignores_nodes_without_a_module() -> None:
@@ -1830,8 +1839,12 @@ def test_tree_selection_handler_ignores_nodes_without_a_module() -> None:
         "Tree.NodeSelected[results_module._ResultsNodeData]",
         SimpleNamespace(node=SimpleNamespace(data=None)),
     )
+    host = SimpleNamespace(_selected_results_module=None)
 
-    results_module.on_tree_node_selected(_results_host(SimpleNamespace()), event)
+    results_module.on_tree_node_selected(_results_host(host), event)
+
+    # A node without module data must not change the selected module.
+    assert host._selected_results_module is None
 
 
 def test_select_results_module_records_the_selection_without_a_findings_pane() -> None:

@@ -277,8 +277,8 @@ class _CompletenessLog:
     def record_loaded(self, target_name: str, graph: ProjectGraph) -> _TargetCompletenessRecord:
         # A graph from an older cache or a test double may predate these fields,
         # so an absent value counts as "nothing recorded" rather than a crash.
-        suppressed = dict(cast(dict[str, int], getattr(graph, "suppressed_diagnostics", {})))
-        unavailable = tuple(sorted(cast(set[str], getattr(graph, "unavailable_libraries", set[str]()))))
+        suppressed = dict(cast(dict[str, int], getattr(graph.diagnostics, "suppressed_diagnostics", {})))
+        unavailable = tuple(sorted(cast(set[str], getattr(graph.diagnostics, "unavailable_libraries", set[str]()))))
         self._entries[unit_key(target_name)] = TargetCompleteness(
             target_name=target_name,
             suppressed_diagnostics=dict(suppressed),
@@ -364,13 +364,6 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
 
     analysis_settings = cfg.get("analysis")
 
-    def report_cache_key(project_key: str, analyzer_key: str) -> str:
-        return compute_analysis_report_cache_key(
-            project_key,
-            analyzer_key,
-            analysis_settings=analysis_settings,
-        )
-
     analyzers = list(
         cast(
             list[AnalyzerSpec],
@@ -381,6 +374,20 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
         )
     )
     selected_analyzer_keys = tuple(spec.key for spec in analyzers)
+
+    # The report cache key reads each selected spec's declared version. A
+    # pseudo-entry such as target completeness names no spec, so it keeps the
+    # stable key it had before analyzer versions moved into the spec. Spec-like
+    # test doubles may not declare a version, so a missing one reads as absent.
+    analyzer_versions: dict[str, str | None] = {spec.key: getattr(spec, "version", None) for spec in analyzers}
+
+    def report_cache_key(project_key: str, analyzer_key: str) -> str:
+        return compute_analysis_report_cache_key(
+            project_key,
+            analyzer_key,
+            analyzer_version=analyzer_versions.get(analyzer_key),
+            analysis_settings=analysis_settings,
+        )
 
     if not analyzers:
         emit_line("❌ No matching checks found")

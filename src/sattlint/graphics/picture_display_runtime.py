@@ -68,7 +68,7 @@ def _resolve_runtime_moduletype(
             matches,
             current_library=current_library,
             current_file=current_file,
-            unavailable_libraries=(graph.unavailable_libraries if graph is not None else None),
+            unavailable_libraries=(graph.diagnostics.unavailable_libraries if graph is not None else None),
             library_dependencies=(graph.library_dependencies if graph is not None else None),
             source_dependencies=(graph.source_dependencies if graph is not None else None),
             # A private dependency type is legal when it is instantiated inside

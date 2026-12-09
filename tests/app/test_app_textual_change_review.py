@@ -422,13 +422,18 @@ def test_structured_change_review_handler_is_preferred_over_the_string_wrapper()
 
 def test_change_review_label_ignores_a_missing_widget(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = make_textual_app(cfg=_CHANGE_REVIEW_CFG, project=False)
+    queried: list[str] = []
 
-    def _missing(*_args: object, **_kwargs: object) -> object:
+    def _missing(_host: object, selector: str, *_args: object, **_kwargs: object) -> object:
+        queried.append(selector)
         raise NoMatches("missing widget")
 
     monkeypatch.setattr(analyze_module, "_query_required", _missing)
 
     app_instance._refresh_change_review_label()
+
+    # The label lookup is attempted once and the missing widget ends the refresh.
+    assert queried == ["#output-last-review"]
 
 
 def test_change_review_label_falls_back_when_an_artifact_path_cannot_resolve(

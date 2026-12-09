@@ -14,9 +14,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TypeIs
 
-from ..cache.decoding import as_json_object, as_object_mapping, as_sequence
 from ..models.severity import SEVERITIES, Severity
 from ..types import JsonValue
+from ..utils.decoding import as_json_object, as_object_mapping, as_sequence
 
 type FindingDataValue = JsonValue
 

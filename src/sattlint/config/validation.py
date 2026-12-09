@@ -12,6 +12,7 @@ from typing import TypedDict
 
 from .. import parser_api
 from ..types import TargetName
+from ..utils.root_order import ordered_roots
 from ._narrow import is_object_list, is_object_sequence, is_str_keyed_dict
 from .defaults import (
     VALID_TOP_LEVEL_CONFIG_KEYS,
@@ -582,10 +583,6 @@ def _analysis_validation_errors(analysis: ConfigObjectMap) -> list[ConfigValidat
 
 def _ordered_target_roots(dirs: list[Path]) -> list[Path]:
     """Discovery roots in loader order, dropping a shadowed or repeated root."""
-    # Imported here because the project package imports this module while it
-    # initializes, so a module-level import would close the cycle.
-    from ..project.root_order import ordered_roots  # noqa: PLC0415
-
     return list(ordered_roots(dirs))
 
 

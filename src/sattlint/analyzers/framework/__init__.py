@@ -225,7 +225,7 @@ class AnalysisContext:
 
     @property
     def unavailable_libraries(self) -> set[str]:
-        return set() if self.graph is None else self.graph.unavailable_libraries
+        return set() if self.graph is None else self.graph.diagnostics.unavailable_libraries
 
 
 def build_analysis_context(
@@ -275,6 +275,9 @@ class AnalyzerSpec:
     name: str
     description: str
     run: Analyzer
+    #: The report cache version marker. A behavior change without a bump would
+    #: replay the cached report the old implementation produced.
+    version: str = ""
     category: str = "correctness"
     enabled: bool = True
     scope: AnalyzerScope = "per-target"

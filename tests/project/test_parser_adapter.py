@@ -95,7 +95,7 @@ def test_convert_populates_graph_from_registry() -> None:
     assert graph.source_files == {lib / "A.s", prg / "B.s"}
     assert graph.library_dependencies["PRG"] == {"LIB"}
     assert graph.source_dependencies == {"A": set(), "B": {"A"}}
-    assert graph.missing == []
+    assert graph.diagnostics.missing == []
 
 
 def test_convert_flags_root_not_loaded_as_missing() -> None:
@@ -106,9 +106,9 @@ def test_convert_flags_root_not_loaded_as_missing() -> None:
     convert_project_into_graph(project, graph, binding=_binding(prg), root_name="R")
 
     assert set(graph.ast_by_name) == {"A"}
-    assert "R" in graph.unavailable_libraries
-    assert any("'R'" in entry and "B" not in entry for entry in graph.missing)
-    assert len(graph.missing) == 1
+    assert "R" in graph.diagnostics.unavailable_libraries
+    assert any("'R'" in entry and "B" not in entry for entry in graph.diagnostics.missing)
+    assert len(graph.diagnostics.missing) == 1
 
 
 def test_convert_failed_root_is_not_also_reported_as_missing() -> None:
@@ -124,10 +124,10 @@ def test_convert_failed_root_is_not_also_reported_as_missing() -> None:
     convert_project_into_graph(project, graph, binding=_binding(prg), root_name="A")
 
     assert graph.ast_by_name == {}
-    assert set(graph.failures) == {"A"}
-    assert "A" not in graph.unavailable_libraries
-    assert not any("Missing code file" in entry for entry in graph.missing)
-    assert graph.missing == [graph.failures["A"].message]
+    assert set(graph.diagnostics.failures) == {"A"}
+    assert "A" not in graph.diagnostics.unavailable_libraries
+    assert not any("Missing code file" in entry for entry in graph.diagnostics.missing)
+    assert graph.diagnostics.missing == [graph.diagnostics.failures["A"].message]
 
 
 def test_index_failure_retracts_a_partially_committed_program(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -145,8 +145,8 @@ def test_index_failure_retracts_a_partially_committed_program(monkeypatch: pytes
     assert graph.ast_by_name == {}
     assert "A" not in binding._indexed_names
     assert graph.graphics_attachments == {}
-    assert set(graph.failures) == {"A"}
-    assert graph.missing == [graph.failures["A"].message]
+    assert set(graph.diagnostics.failures) == {"A"}
+    assert graph.diagnostics.missing == [graph.diagnostics.failures["A"].message]
 
 
 def test_index_failure_retracts_every_committed_definition(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -179,7 +179,7 @@ def test_index_failure_retracts_every_committed_definition(monkeypatch: pytest.M
     assert graph.source_files == set()
     assert graph.source_dependencies == {}
     assert graph.library_dependencies == {}
-    assert set(graph.failures) == {"A"}
+    assert set(graph.diagnostics.failures) == {"A"}
 
 
 def test_convert_raises_on_cycle_always() -> None:
@@ -230,7 +230,7 @@ def test_convert_does_not_reindex_a_unit_that_already_failed() -> None:
         binding=binding,
         root_name="A",
     )
-    assert set(graph.failures) == {"A"}
+    assert set(graph.diagnostics.failures) == {"A"}
 
     consumer = _program("B", dependencies=("A",), source_path=prg / "B.s")
     convert_project_into_graph(
@@ -246,8 +246,8 @@ def test_convert_does_not_reindex_a_unit_that_already_failed() -> None:
     )
 
     assert set(graph.ast_by_name) == {"B"}
-    assert set(graph.failures) == {"A"}
-    assert not set(graph.ast_by_name) & set(graph.failures)
+    assert set(graph.diagnostics.failures) == {"A"}
+    assert not set(graph.ast_by_name) & set(graph.diagnostics.failures)
 
 
 def test_an_unrelated_broken_consumer_leaves_the_target_graph_unchanged() -> None:
@@ -303,7 +303,7 @@ def test_an_unrelated_broken_consumer_leaves_the_target_graph_unchanged() -> Non
     assert with_broken_consumer.source_file_libraries == plain.source_file_libraries
     assert with_broken_consumer.source_dependencies == plain.source_dependencies
     assert with_broken_consumer.library_dependencies == plain.library_dependencies
-    assert set(with_broken_consumer.failures) == {"A", "X"}
+    assert set(with_broken_consumer.diagnostics.failures) == {"A", "X"}
 
 
 def _definition_program(name: str, source_path: Path) -> SattLineProgram:
@@ -326,8 +326,8 @@ def _assert_only_the_failure_is_recorded(graph: ProjectGraph) -> None:
     assert graph.source_dependencies == {}
     assert graph.library_dependencies == {}
     assert graph.graphics_attachments == {}
-    assert set(graph.failures) == {"A"}
-    assert graph.missing == [graph.failures["A"].message]
+    assert set(graph.diagnostics.failures) == {"A"}
+    assert graph.diagnostics.missing == [graph.diagnostics.failures["A"].message]
 
 
 def test_a_failing_stage_timing_sink_leaves_no_graph_trace() -> None:
@@ -403,7 +403,7 @@ def test_a_successful_index_commits_every_definition_collection() -> None:
     assert graph.source_file_libraries == {prg / "A.s": "prg"}
     assert graph.library_dependencies == {"PRG": set()}
     assert recorded == [("A", "index")]
-    assert graph.failures == {}
+    assert graph.diagnostics.failures == {}
 
 
 def test_a_failed_root_drops_the_warnings_it_recorded() -> None:
@@ -426,8 +426,8 @@ def test_a_failed_root_drops_the_warnings_it_recorded() -> None:
         root_name="A",
     )
 
-    assert graph.warnings == []
-    assert set(graph.failures) == {"A"}
+    assert graph.diagnostics.warnings == []
+    assert set(graph.diagnostics.failures) == {"A"}
 
 
 def test_a_dependency_keeps_the_warning_it_recorded() -> None:
@@ -449,8 +449,8 @@ def test_a_dependency_keeps_the_warning_it_recorded() -> None:
     )
 
     assert set(graph.ast_by_name) == {"A", "B"}
-    assert graph.failures == {}
-    assert graph.warnings == ["A: conflicting datecode"]
+    assert graph.diagnostics.failures == {}
+    assert graph.diagnostics.warnings == ["A: conflicting datecode"]
 
 
 def test_convert_ast_only_skips_graphics_and_indexing() -> None:
@@ -727,8 +727,8 @@ def test_convert_extra_roots_records_each_missing_root() -> None:
     )
 
     assert set(graph.ast_by_name) == {"A"}
-    assert any("'R1'" in entry for entry in graph.missing)
-    assert any("'R2'" in entry for entry in graph.missing)
+    assert any("'R1'" in entry for entry in graph.diagnostics.missing)
+    assert any("'R2'" in entry for entry in graph.diagnostics.missing)
 
 
 def _recording_binding(program_dir: Path, cache_dir: Path | None) -> ParserProjectBinding:

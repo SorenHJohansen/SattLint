@@ -267,14 +267,19 @@ def test_textual_call_on_ui_drops_callbacks_after_quitting(monkeypatch: pytest.M
 
 def test_textual_call_on_ui_ignores_a_stopped_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = make_textual_app()
+    attempted: list[str] = []
 
     def _raise(*_args: object, **_kwargs: object) -> None:
+        attempted.append("call_from_thread")
         raise RuntimeError("App is not running")
 
     monkeypatch.setattr(app_instance, "call_from_thread", _raise)
 
     # The worker must keep unwinding instead of propagating the shutdown error.
     app_instance._call_on_ui(lambda: None)
+
+    # The marshal was attempted once and its shutdown error was swallowed.
+    assert attempted == ["call_from_thread"]
 
 
 def test_textual_action_thread_is_a_daemon_the_app_never_joins() -> None:
@@ -894,13 +899,17 @@ def test_textual_refresh_summary_returns_before_querying_without_children(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app_instance = make_textual_app()
+    queried: list[str] = []
 
-    def _unexpected_query(*_args: object, **_kwargs: object) -> object:
+    def _unexpected_query(selector: str, *_args: object, **_kwargs: object) -> object:
+        queried.append(selector)
         raise AssertionError("an empty shell must not query widgets")
 
     monkeypatch.setattr(app_instance, "query_one", _unexpected_query)
 
     app_instance._refresh_summary()
+
+    assert queried == []
 
 
 def test_textual_refresh_summary_survives_missing_status_widgets(
@@ -1330,7 +1339,10 @@ def test_render_status_message_ignores_an_unmounted_or_incomplete_shell() -> Non
     app_instance = make_textual_app()
     app_instance._render_status_message()
 
-    def _missing(*_args: object, **_kwargs: object) -> object:
+    queried: list[str] = []
+
+    def _missing(selector: str, *_args: object, **_kwargs: object) -> object:
+        queried.append(selector)
         raise NoMatches("missing widget")
 
     host = cast(
@@ -1343,6 +1355,9 @@ def test_render_status_message_ignores_an_unmounted_or_incomplete_shell() -> Non
     )
 
     app_textual_actions_module._render_status_message(host)
+
+    # The first widget lookup fails, so the renderer bails before touching state.
+    assert queried == ["#status-message"]
 
 
 def test_numeric_prompt_cancel_resolves_the_default_value() -> None:
@@ -2085,9 +2100,17 @@ def test_textual_refresh_view_survives_a_missing_analyze_list_actions_row(
 
 def test_analysis_setting_button_dispatch_returns_after_handling(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = make_textual_app()
-    monkeypatch.setattr(app_instance, "_handle_analysis_setting_button", lambda _button_id: True)
+    dispatched: list[str] = []
+
+    def _handle(button_id: str) -> bool:
+        dispatched.append(button_id)
+        return True
+
+    monkeypatch.setattr(app_instance, "_handle_analysis_setting_button", _handle)
 
     app_instance.on_button_pressed(Button.Pressed(Button("", id="setup-edit-analysis-cyclomatic_step_threshold")))
+
+    assert dispatched == ["setup-edit-analysis-cyclomatic_step_threshold"]
 
 
 def test_textual_persist_project_writes_only_project_owned_analysis_keys() -> None:

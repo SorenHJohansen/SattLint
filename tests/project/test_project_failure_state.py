@@ -13,7 +13,7 @@ def test_record_project_failure_keeps_the_detail_on_the_typed_record() -> None:
 
     record_project_failure(graph, "Program", RuntimeError("unexpected token"))
 
-    failure = graph.failures["PROGRAM"]
+    failure = graph.diagnostics.failures["PROGRAM"]
     assert failure.name == "Program"
     assert failure.detail == "unexpected token"
 
@@ -44,4 +44,4 @@ def test_project_warning_state_has_a_single_store() -> None:
 
     record_project_warning(graph, "Program", ValidationNotice(message="unknown clause"))
 
-    assert graph.warnings == ["Program: unknown clause"]
+    assert graph.diagnostics.warnings == ["Program: unknown clause"]

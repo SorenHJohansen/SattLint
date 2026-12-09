@@ -347,6 +347,9 @@ def test_write_cache_ignores_oserror(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     monkeypatch.setattr(Path, "write_text", _fail)
     update_check._write_cache(tmp_path / "update.json", {"latest_version": "2026.12.2"})
 
+    # The cache write failure leaves no partial artifact behind.
+    assert list(tmp_path.glob("update.json*")) == []
+
 
 def test_read_cache_rejects_non_object_payload(tmp_path: Path) -> None:
     cache = tmp_path / "update.json"

@@ -21,7 +21,6 @@ import hashlib
 from importlib import import_module
 from pathlib import Path
 
-from sattlint import cache as cache_module
 from sattlint.analyzers._registry_spec_templates import default_spec_templates
 
 _ANALYZERS_ROOT = Path(__file__).resolve().parents[2] / "src" / "sattlint" / "analyzers"
@@ -50,69 +49,69 @@ def _is_wiring(path: Path) -> bool:
 
 #: Fingerprint pins: ``analyzer key -> (version marker, implementation digest)``.
 #:
-#: The version marker lives in ``sattlint/cache/__init__.py``. Bump it in the
+#: The version marker lives in the analyzer's own spec template. Bump it in the
 #: same change that edits the analyzer, then replace the digest here with the
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
         "2026-12-09-findings-package",
-        "567e63bed664a631c10c662afc371091ee5dd1c33eaa941fdc100e34b9012830",
+        "7365a734987336152cc4d481831350811af2e069d901a2bc2c6afb9464a1c2c4",
     ),
     "comment-code": (
         "2026-12-09-findings-package",
-        "d88da42e6c2a04a14b19898d13ece3c3eb8093dbacedddbb0c7f08527c7e27ac",
+        "08e9f8178414e7c328280391da9f71d1fd0b789146ebdf78e664056286e3ba51",
     ),
     "cyclomatic-complexity": (
         "2026-12-09-findings-package",
-        "9e70636b0977b12ccabc61b25bfbccc66de4cae8f60a228649e5cea3e407d6b3",
+        "86747e8328a34b80f587d0d5b5a31daf8b2c48ea60bfb05f2f21759b5fe0538e",
     ),
     "dataflow": (
         "2026-12-09-findings-package",
-        "7b798ee2f4ef35170c414bea7abf78f5c0423f8e3771320bac7283369b7f8b67",
+        "8fc9a690884f9b8c8843dfa1cdb05134fa7a3e4b6d792a56b3d6afb71ab639ce",
     ),
     "datatype-fields": (
         "2026-12-09-findings-package",
-        "f14b1b5f66e34719cd67909cd01d7284005489827123d5ac087924a687683659",
+        "2f8ed545859560926617ad3c1f8abe2c10704c929cb234bb3b6e496e7774bd6c",
     ),
     "icf": (
         "2026-12-09-findings-package",
-        "9f14e8f8cacd78358dab14d8b8b3c48cedd393fc1d561c6689744d35828d769b",
+        "4d99808c3fd7b4f7bb18c8cca9b228fe0cce2be97e1415b917679c0194c89aaf",
     ),
     "library-contracts": (
         "2026-12-09-findings-package",
-        "0aebe53f6a7b7e8ac4dc6e4de35228ec94a8bd93488335ae119cbd60c9975806",
+        "3180785041f9218fbb3dc4ea636cef0f9da795ff284510a4a190ed416a48bb60",
     ),
     "module-layout": (
         "2026-12-09-findings-package",
-        "f2e201b2c8a6ae621996557eb907190dbc3dedf7391fd2e940175c8d3c44e8fd",
+        "9c26693e1c65869e84d2495b602ba9d6aac7479d301ae975d2e285f72a146aef",
     ),
     "moduletype-usage": (
         "2026-12-09-findings-package",
-        "43a8eaae671bd2d819b2664cd468c2e4f497426a82199a511986de44cdcf5815",
+        "0adab6f4581f946e913588a58e9f3f360bcc34c6d63209bb94f2dc9d5c38a5f0",
     ),
     "picture-display-paths": (
         "2026-12-09-findings-package",
-        "7dd6e31c0d99f524d7878ab39d401861fd33c28dbc796ee6ee5dd64a1e0f58a8",
+        "7aea284a65608bdc8819ee806e9919ee9ad607409eaadab85d8d2817a24443bd",
     ),
     "same-cycle": (
         "2026-12-09-findings-package",
-        "50a27d3e1aa4648412348c9115bbe55ab669229bb869926767ccc8d04fcee674",
+        "513a3cc803c06592622c01a2315d5bbc3473cec43e8ea5380a875c39ec105532",
     ),
     "sfc": (
         "2026-12-09-findings-package",
-        "84e456039f20a1e8b02dc67c7a45766a099733f40fe43bad0a7bec4671b60658",
+        "5c9bf6ae61921e471b0c340e9c0e76ddd4c8e0c824120feb8b0992291abf92f0",
     ),
     "string-capacity": (
         "2026-12-09-findings-package",
-        "e6c51b008661606b5387e793f2879a1c2763c2bedec68a94f1cc6b1ba6fddbdd",
+        "fdbe47a313df8061697850df6670d960fade2dde8db4906bbda6bb5191272bb3",
     ),
     "string-style": (
         "2026-12-09-findings-package",
-        "e6c51b008661606b5387e793f2879a1c2763c2bedec68a94f1cc6b1ba6fddbdd",
+        "fdbe47a313df8061697850df6670d960fade2dde8db4906bbda6bb5191272bb3",
     ),
     "variables": (
         "2026-12-09-findings-package",
-        "eedecb5102f743ceb9cb0942bea2ea554032aa1eecc50ca89dc4104f66662af0",
+        "d93ba3546202d6c49045ff433540a2598d3cf11419c9240378c06eb0616d9db7",
     ),
 }
 
@@ -120,6 +119,11 @@ PINS: dict[str, tuple[str, str]] = {
 def _analyzer_module_names() -> dict[str, str]:
     """Map each selectable analyzer key to the module that implements it."""
     return {template.key: template.module for template in default_spec_templates()}
+
+
+def _analyzer_versions() -> dict[str, str]:
+    """Map each selectable analyzer key to its declared report cache version."""
+    return {template.key: template.version for template in default_spec_templates()}
 
 
 def _module_path(module_name: str) -> Path | None:
@@ -204,19 +208,21 @@ def implementation_digest(module_name: str) -> str | None:
 
 def test_every_analyzer_has_a_report_cache_version_and_a_pin() -> None:
     modules = _analyzer_module_names()
-    versions = cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS
+    versions = _analyzer_versions()
 
     assert set(modules) == set(versions), (
-        "Every selectable analyzer needs a report cache version in sattlint/cache/__init__.py and a pin here."
+        "Every selectable analyzer needs a report cache version in its spec template and a pin here."
     )
+    assert all(versions.values()), "Every analyzer's spec template must declare a report cache version."
     assert set(PINS) == set(modules), "Every analyzer needs a fingerprint pin; run this test to see the digest."
 
 
 def test_an_analyzer_change_requires_a_report_cache_version_bump() -> None:
     changed: list[str] = []
+    versions = _analyzer_versions()
     for key, module_name in sorted(_analyzer_module_names().items()):
         pinned = PINS.get(key)
-        version = cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS.get(key)
+        version = versions.get(key)
         digest = implementation_digest(module_name)
         if pinned is None or digest is None:
             changed.append(f"{key}: no pin or module")
@@ -226,5 +232,5 @@ def test_an_analyzer_change_requires_a_report_cache_version_bump() -> None:
 
     assert not changed, (
         "An analyzer's implementation changed without a report cache version bump. "
-        "Bump its marker in src/sattlint/cache/__init__.py, then pin:\n  " + "\n  ".join(changed)
+        "Bump its marker in src/sattlint/analyzers/_registry_spec_templates.py, then pin:\n  " + "\n  ".join(changed)
     )
