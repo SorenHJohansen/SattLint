@@ -177,19 +177,20 @@ def test_review_status_reports_outcome_and_output_folder() -> None:
     app_instance._active_view = "output"
     assert app_instance._status_text() == "No review generated"
 
-    app_instance._last_review_output_dir = Path("/tmp/review-output")
-    assert app_instance._status_text() == "No review generated, output folder /tmp/review-output"
+    output_dir = Path("/tmp/review-output")
+    app_instance._last_review_output_dir = output_dir
+    assert app_instance._status_text() == f"No review generated, output folder {output_dir}"
 
     app_instance._last_review_outcome = ChangeReviewOutcome(
-        output_dir=Path("/tmp/review-output"),
-        generated=(GeneratedChangeReview(target="TargetA", html_path=Path("/tmp/review-output/a.html")),),
+        output_dir=output_dir,
+        generated=(GeneratedChangeReview(target="TargetA", html_path=output_dir / "a.html"),),
         failures=(),
     )
 
     text = app_instance._status_text()
 
     assert "1 target generated" in text
-    assert "output folder /tmp/review-output" in text
+    assert f"output folder {output_dir}" in text
 
 
 def test_review_status_reports_failed_targets() -> None:
