@@ -237,3 +237,150 @@ def test_engine_is_not_imported_below_the_top_layers() -> None:
                     violations.append(f"{path.relative_to(SRC_DIR)}: imports {imported} (forbidden: engine)")
 
     assert violations == []
+
+
+#: The reviewed package-level runtime edge set at the start of Wave 7.
+#:
+#: This is debt, not a target architecture. A new edge fails the test so a
+#: refactor must decide whether to add coupling or move the code. Removing an
+#: edge also fails until the baseline is updated, so the graph only ratchets
+#: down. Type-checking-only imports are excluded; function-local imports count
+#: because they still create a runtime dependency when called.
+_KNOWN_PACKAGE_EDGES = frozenset(
+    {
+        ("__main__", "cli"),
+        ("analyzers", "config"),
+        ("analyzers", "core"),
+        ("analyzers", "findings"),
+        ("analyzers", "graphics"),
+        ("analyzers", "models"),
+        ("analyzers", "project"),
+        ("analyzers", "reporting"),
+        ("analyzers", "resolution"),
+        ("analyzers", "utils"),
+        ("application", "analyzers"),
+        ("application", "cache"),
+        ("application", "change_review"),
+        ("application", "config"),
+        ("application", "core"),
+        ("application", "findings"),
+        ("application", "models"),
+        ("application", "project"),
+        ("application", "reporting"),
+        ("application", "resolution"),
+        ("application", "runs"),
+        ("application", "utils"),
+        ("cache", "config"),
+        ("cache", "utils"),
+        ("change_review", "cache"),
+        ("change_review", "config"),
+        ("change_review", "core"),
+        ("change_review", "models"),
+        ("change_review", "project"),
+        ("change_review", "resolution"),
+        ("change_review", "utils"),
+        ("cli", "analyzers"),
+        ("cli", "application"),
+        ("cli", "cache"),
+        ("cli", "config"),
+        ("cli", "core"),
+        ("cli", "project"),
+        ("cli", "runs"),
+        ("cli", "ui"),
+        ("cli", "utils"),
+        ("config", "project"),
+        ("console", "utils"),
+        ("core", "cache"),
+        ("core", "config"),
+        ("core", "models"),
+        ("core", "resolution"),
+        ("core", "utils"),
+        ("findings", "cache"),
+        ("findings", "models"),
+        ("graphics", "analyzers"),
+        ("graphics", "config"),
+        ("graphics", "models"),
+        ("graphics", "resolution"),
+        ("graphics", "utils"),
+        ("graphics", "validation"),
+        ("models", "cache"),
+        ("models", "utils"),
+        ("project", "cache"),
+        ("project", "config"),
+        ("project", "core"),
+        ("project", "graphics"),
+        ("project", "models"),
+        ("project", "utils"),
+        ("project", "validation"),
+        ("reporting", "core"),
+        ("reporting", "findings"),
+        ("reporting", "models"),
+        ("reporting", "resolution"),
+        ("reporting", "utils"),
+        ("resolution", "models"),
+        ("resolution", "utils"),
+        ("runs", "cache"),
+        ("runs", "core"),
+        ("runs", "findings"),
+        ("runs", "models"),
+        ("ui", "analyzers"),
+        ("ui", "application"),
+        ("ui", "assets"),
+        ("ui", "config"),
+        ("ui", "core"),
+        ("ui", "models"),
+        ("ui", "project"),
+        ("ui", "runs"),
+        ("ui", "utils"),
+        ("utils", "config"),
+        ("validation", "models"),
+    }
+)
+
+
+def _package_edges() -> set[tuple[str, str]]:
+    """Runtime package-to-package edges, excluding TYPE_CHECKING-only imports."""
+    packages = {path.name for path in SRC_DIR.iterdir() if path.is_dir()}
+    edges: set[tuple[str, str]] = set()
+
+    class _Visitor(ast.NodeVisitor):
+        def __init__(self, path: Path, source: str) -> None:
+            self.path = path
+            self.source = source
+
+        def visit_If(self, node: ast.If) -> None:
+            if isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING":
+                return
+            self.generic_visit(node)
+
+        def visit_Import(self, node: ast.Import) -> None:
+            self._add(node)
+
+        def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+            self._add(node)
+
+        def _add(self, node: ast.Import | ast.ImportFrom) -> None:
+            base_dotted = _module_dotted_name(self.path)
+            for imported in _resolve_imports(node, base_dotted):
+                if not imported.startswith("sattlint."):
+                    continue
+                target = imported[len("sattlint.") :].split(".", 1)[0]
+                if target in packages and target != self.source:
+                    edges.add((self.source, target))
+
+    for path in sorted(SRC_DIR.rglob("*.py")):
+        relative = path.relative_to(SRC_DIR)
+        source = relative.parts[0] if len(relative.parts) > 1 else path.stem
+        _Visitor(path, source).visit(ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))
+    return edges
+
+
+def test_package_dependency_edges_match_the_reviewed_baseline() -> None:
+    actual = _package_edges()
+    added = sorted(actual - _KNOWN_PACKAGE_EDGES)
+    removed = sorted(_KNOWN_PACKAGE_EDGES - actual)
+
+    assert not added and not removed, (
+        "The package dependency graph changed. Review each edge and update the baseline:\n"
+        f"added={added}\nremoved={removed}"
+    )
