@@ -88,6 +88,16 @@ def _config_with_analysis(cfg: ConfigDict, **analysis: object) -> ConfigDict:
     return _partial_config(**values)
 
 
+def _source_snapshot(cfg: ConfigDict) -> loading_module._SourceSizeSnapshot:
+    """The stat snapshot the preflight accepts, exposed for the test's assertion."""
+    return loading_module._source_size_snapshot(
+        loading_module._configured_source_roots(cfg),
+        loading_module._source_suffixes(cfg),
+        loading_module.source_byte_limit(cfg),
+        loading_module.project_byte_limit(cfg),
+    )
+
+
 def _write_project(root: Path, targets: Sequence[str]) -> None:
     (root / "programs").mkdir(parents=True, exist_ok=True)
     libs = root / "libs"
@@ -456,6 +466,10 @@ def test_an_unreadable_root_contributes_no_files(monkeypatch: pytest.MonkeyPatch
     # The unreadable root is the parser's failure to report, not the preflight's.
     loading_module.validate_target_inputs(cfg, target_name="Huge", target_names=["Huge"])
 
+    snapshot = _source_snapshot(cfg)
+    assert snapshot.file_count == 0
+    assert snapshot.total_bytes == 0
+
 
 def test_a_file_that_cannot_be_stat_ed_is_not_counted(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     root = tmp_path / "libs"
@@ -475,6 +489,11 @@ def test_a_file_that_cannot_be_stat_ed_is_not_counted(monkeypatch: pytest.Monkey
 
     loading_module.validate_target_inputs(cfg, target_name="Small", target_names=["Small"])
 
+    # The unstattable file is skipped; only the readable source is charged.
+    snapshot = _source_snapshot(cfg)
+    assert snapshot.file_count == 1
+    assert snapshot.total_bytes == 1
+
 
 def test_a_directory_named_like_source_is_not_counted(tmp_path: Path) -> None:
     root = tmp_path / "libs"
@@ -484,6 +503,11 @@ def test_a_directory_named_like_source_is_not_counted(tmp_path: Path) -> None:
     cfg = _config_with_analysis(_project_config(tmp_path, ["Small"]), source_byte_limit=16, project_byte_limit=16)
 
     loading_module.validate_target_inputs(cfg, target_name="Small", target_names=["Small"])
+
+    # A directory whose name looks like source is not a source file.
+    snapshot = _source_snapshot(cfg)
+    assert snapshot.file_count == 1
+    assert snapshot.total_bytes == 8
 
 
 def test_one_source_reached_through_two_roots_counts_once(tmp_path: Path) -> None:
@@ -502,6 +526,10 @@ def test_one_source_reached_through_two_roots_counts_once(tmp_path: Path) -> Non
 
     # Both roots are searched, and the same real file must not be charged twice.
     loading_module.validate_target_inputs(cfg, target_name="Only", target_names=["Only"])
+
+    snapshot = _source_snapshot(cfg)
+    assert snapshot.file_count == 1
+    assert snapshot.total_bytes == 477
 
 
 # --------------------------------------------------------------------------- #
@@ -748,7 +776,7 @@ def test_visiting_an_empty_consumer_list_changes_nothing(monkeypatch: pytest.Mon
     loading_module._visit_targets_into_graph(_unused_binding(), graph, [], lib_names={})
 
     assert loads == []
-    assert graph.failures == {}
+    assert graph.diagnostics.failures == {}
 
 
 def test_a_consumer_missing_from_the_batch_result_is_recorded(
@@ -764,7 +792,7 @@ def test_a_consumer_missing_from_the_batch_result_is_recorded(
 
     loading_module._visit_targets_into_graph(_unused_binding(), graph, [("ConsumerA", None)], lib_names={})
 
-    failure = graph.failures[unit_key("ConsumerA")]
+    failure = graph.diagnostics.failures[unit_key("ConsumerA")]
     assert failure.name == "ConsumerA"
     assert "target was not loaded" in failure.message
 
@@ -868,7 +896,7 @@ class _BatchCacheStub:
 
 def test_an_incomplete_batch_is_returned_without_being_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     graph = AnalysisGraphStub(ast_by_name={"First": named_object("First"), "Second": named_object("Second")})
-    graph.unavailable_libraries.add(unit_key("MissingLib"))
+    graph.diagnostics.unavailable_libraries.add(unit_key("MissingLib"))
     cache = _BatchCacheStub()
     _stub_program_batch(monkeypatch, graph, cache_dir=tmp_path / "cache", cache=cache)
 
@@ -877,7 +905,7 @@ def test_an_incomplete_batch_is_returned_without_being_cached(tmp_path: Path, mo
     assert set(asts) == {"First", "Second"}
     assert returned is graph
     assert cache.saved == []
-    assert graph.analysis_cache_key is None
+    assert graph.cache_provenance.analysis_cache_key is None
 
 
 def test_a_batch_cache_write_failure_keeps_the_loaded_programs(

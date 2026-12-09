@@ -257,6 +257,11 @@ def test_nearest_declaration_usage_returns_when_the_forwarded_parameter_has_no_r
         external_typename=None,
     )
 
+    # Without a usage recorder the tracker records neither effect edges nor accesses.
+    assert tracker._effect_flow_edges == {}
+    assert tracker._external_effect_sinks == set()
+    assert tracker._control_sources == []
+
 
 def test_external_mapping_usage_records_access_without_a_recorder_or_declaration_path() -> None:
     access_calls: list[tuple[AccessKind, tuple[tuple[str, ...], str, str], tuple[str, ...], str]] = []

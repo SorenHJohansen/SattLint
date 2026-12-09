@@ -713,6 +713,10 @@ def test_ensure_analysis_editors_tolerate_missing_containers() -> None:
     app_textual_settings_module._refresh_analysis_setting_labels(typed)
     app_textual_settings_module._refresh_ceiling_labels(typed)
 
+    # A missing container ends each editor path without marking or reporting a change.
+    assert host._marked == []
+    assert host._errors == []
+
 
 def test_analysis_setting_value_defaults_for_wrong_types() -> None:
     host = _settings_prompt_host({"analysis": {"module_grid": True, "fan_in_out_threshold": "3"}})

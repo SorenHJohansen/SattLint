@@ -9,11 +9,13 @@ genuinely dynamic UI or runtime tests.
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from pathlib import Path
 
+from sattlint.models.cache_provenance import CacheProvenance
+from sattlint.models.load_diagnostics import LoadDiagnostics
 from sattlint.models.load_timings import LoadTimings
-from sattlint.models.project_graph import GraphicsAttachments
+from sattlint.models.project_graph import GraphicsAttachments, ProjectFailure
 from sattlint.utils.casefolding import unit_key
 
 
@@ -21,27 +23,11 @@ def _string_list() -> list[str]:
     return []
 
 
-def _string_set() -> set[str]:
-    return set()
-
-
 def _path_set() -> set[Path]:
     return set()
 
 
-def _path_frozenset() -> frozenset[Path]:
-    return frozenset()
-
-
-def _float_dict() -> dict[str, float]:
-    return {}
-
-
 def _object_dict() -> dict[str, object]:
-    return {}
-
-
-def _nested_float_dict() -> dict[str, dict[str, float]]:
     return {}
 
 
@@ -79,32 +65,59 @@ def _graphics_attachments_dict() -> dict[str, GraphicsAttachments]:
 class AnalysisGraphStub:
     ast_by_name: dict[str, object] = field(default_factory=_object_dict)
     root_origins: dict[str, RootOriginStub] = field(default_factory=_root_origin_dict)
-    missing: list[str] = field(default_factory=_string_list)
-    unavailable_libraries: set[str] = field(default_factory=_string_set)
-    warnings: list[str] = field(default_factory=_string_list)
     source_files: set[Path] = field(default_factory=_path_set)
-    failures: dict[str, object] = field(default_factory=_object_dict)
     graphics_attachments: dict[str, GraphicsAttachments] = field(default_factory=_graphics_attachments_dict)
-    analysis_cache_key: str | None = None
-    analysis_manifest_files: frozenset[Path] = field(default_factory=_path_frozenset)
-    load_stage_timings: dict[str, float] = field(default_factory=_float_dict)
-    load_stage_timings_by_program: dict[str, dict[str, float]] = field(default_factory=_nested_float_dict)
-    graphics_load_timings: dict[str, float] = field(default_factory=_float_dict)
-    graphics_load_timings_by_program: dict[str, dict[str, float]] = field(default_factory=_nested_float_dict)
+    timings: LoadTimings = field(default_factory=LoadTimings)
+    diagnostics: LoadDiagnostics = field(default_factory=LoadDiagnostics)
+    cache_provenance: CacheProvenance = field(default_factory=CacheProvenance)
 
-    @property
-    def timings(self) -> LoadTimings:
-        """The flat timing fields as the value the loader records into.
+    #: Flat keyword arguments the stub accepted before it carried the grouped
+    #: values. They are folded into ``timings``, ``diagnostics``, and
+    #: ``cache_provenance`` in ``__post_init__`` and are not stored themselves.
+    missing: InitVar[list[str] | None] = None
+    unavailable_libraries: InitVar[set[str] | None] = None
+    warnings: InitVar[list[str] | None] = None
+    failures: InitVar[dict[str, ProjectFailure] | None] = None
+    analysis_cache_key: InitVar[str | None] = None
+    analysis_manifest_files: InitVar[frozenset[Path] | None] = None
+    load_stage_timings: InitVar[dict[str, float] | None] = None
+    load_stage_timings_by_program: InitVar[dict[str, dict[str, float]] | None] = None
+    graphics_load_timings: InitVar[dict[str, float] | None] = None
+    graphics_load_timings_by_program: InitVar[dict[str, dict[str, float]] | None] = None
 
-        The stub predates that value and keeps its fields flat, so the view
-        shares the stub's dictionaries instead of copying them.
-        """
-        return LoadTimings(
-            load_stage_timings=self.load_stage_timings,
-            load_stage_timings_by_program=self.load_stage_timings_by_program,
-            graphics_load_timings=self.graphics_load_timings,
-            graphics_load_timings_by_program=self.graphics_load_timings_by_program,
-        )
+    def __post_init__(
+        self,
+        missing: list[str] | None,
+        unavailable_libraries: set[str] | None,
+        warnings: list[str] | None,
+        failures: dict[str, ProjectFailure] | None,
+        analysis_cache_key: str | None,
+        analysis_manifest_files: frozenset[Path] | None,
+        load_stage_timings: dict[str, float] | None,
+        load_stage_timings_by_program: dict[str, dict[str, float]] | None,
+        graphics_load_timings: dict[str, float] | None,
+        graphics_load_timings_by_program: dict[str, dict[str, float]] | None,
+    ) -> None:
+        if missing is not None:
+            self.diagnostics.missing.extend(missing)
+        if unavailable_libraries is not None:
+            self.diagnostics.unavailable_libraries.update(unavailable_libraries)
+        if warnings is not None:
+            self.diagnostics.warnings.extend(warnings)
+        if failures is not None:
+            self.diagnostics.failures.update(failures)
+        if analysis_cache_key is not None:
+            self.cache_provenance.analysis_cache_key = analysis_cache_key
+        if analysis_manifest_files is not None:
+            self.cache_provenance.analysis_manifest_files = analysis_manifest_files
+        if load_stage_timings is not None:
+            self.timings.load_stage_timings = load_stage_timings
+        if load_stage_timings_by_program is not None:
+            self.timings.load_stage_timings_by_program = load_stage_timings_by_program
+        if graphics_load_timings is not None:
+            self.timings.graphics_load_timings = graphics_load_timings
+        if graphics_load_timings_by_program is not None:
+            self.timings.graphics_load_timings_by_program = graphics_load_timings_by_program
 
     def program_for(self, name: str) -> object | None:
         """The indexed program, matched the way the real graph matches it."""

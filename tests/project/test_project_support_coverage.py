@@ -41,9 +41,9 @@ from sattlint.project.parser_adapter import (
     load_parser_project,
     record_missing_library,
 )
-from sattlint.project.root_order import ordered_roots
 from sattlint.project.targets import infer_project_mode, scan_project_targets
 from sattlint.project.types import DEFAULT_PROJECT_DICT
+from sattlint.utils.root_order import ordered_roots
 
 _SMALL_PROGRAM = (
     '"SyntaxVersion"\n'
@@ -143,9 +143,9 @@ def test_record_missing_library_names_the_requester_only_when_it_differs(request
 
     record_missing_library(graph, name="Missing", mode="draft", requester=requester)
 
-    assert graph.missing == [expected]
-    assert graph.unavailable_libraries == {"MISSING"}
-    failure = graph.failures["MISSING"]
+    assert graph.diagnostics.missing == [expected]
+    assert graph.diagnostics.unavailable_libraries == {"MISSING"}
+    failure = graph.diagnostics.failures["MISSING"]
     assert failure.detail == "code file is missing (draft)"
 
 
@@ -205,7 +205,7 @@ def test_a_program_without_a_source_path_is_skipped() -> None:
     )
 
     assert graph.ast_by_name == {}
-    assert graph.missing == ["Missing code file for 'A' (draft)"]
+    assert graph.diagnostics.missing == ["Missing code file for 'A' (draft)"]
 
 
 def test_load_parser_project_loads_several_targets_in_one_pass(tmp_path: Path) -> None:
@@ -280,7 +280,7 @@ def test_an_unreadable_candidate_sidecar_is_skipped_with_a_warning(tmp_path: Pat
     )
 
     assert visits == []
-    assert graph.warnings == [
+    assert graph.diagnostics.warnings == [
         f"Broken: dependency sidecar {tmp_path / 'Broken.l'} could not be read: permission denied"
     ]
 

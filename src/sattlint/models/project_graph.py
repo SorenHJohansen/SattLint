@@ -6,9 +6,9 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, overload
 
-from ..cache.decoding import as_object_dict, as_object_set, as_sequence
 from ..parser_api import BasePicture, DataType, ModuleTypeDef
 from ..utils.casefolding import identifier_equal, unit_key
+from ..utils.decoding import as_object_dict, as_object_set, as_sequence
 from .cache_provenance import CacheProvenance
 from .load_diagnostics import LoadDiagnostics
 from .load_timings import LoadTimings
@@ -350,108 +350,6 @@ class ProjectGraph:
                 analysis_manifest_files=_as_path_frozenset(provenance_state.get("analysis_manifest_files")),
                 loaded_from_cache=_as_bool(provenance_state.get("loaded_from_cache")),
             )
-
-    # Deprecated read/write views of :attr:`timings`. They keep callers that
-    # still address the flat names working for one release; new code should use
-    # ``graph.timings``.
-    @property
-    def load_stage_timings(self) -> dict[str, float]:
-        """Deprecated: use ``graph.timings.load_stage_timings``."""
-        return self.timings.load_stage_timings
-
-    @load_stage_timings.setter
-    def load_stage_timings(self, value: dict[str, float]) -> None:
-        self.timings.load_stage_timings = value
-
-    @property
-    def load_stage_timings_by_program(self) -> dict[str, dict[str, float]]:
-        """Deprecated: use ``graph.timings.load_stage_timings_by_program``."""
-        return self.timings.load_stage_timings_by_program
-
-    @load_stage_timings_by_program.setter
-    def load_stage_timings_by_program(self, value: dict[str, dict[str, float]]) -> None:
-        self.timings.load_stage_timings_by_program = value
-
-    @property
-    def graphics_load_timings(self) -> dict[str, float]:
-        """Deprecated: use ``graph.timings.graphics_load_timings``."""
-        return self.timings.graphics_load_timings
-
-    @graphics_load_timings.setter
-    def graphics_load_timings(self, value: dict[str, float]) -> None:
-        self.timings.graphics_load_timings = value
-
-    @property
-    def graphics_load_timings_by_program(self) -> dict[str, dict[str, float]]:
-        """Deprecated: use ``graph.timings.graphics_load_timings_by_program``."""
-        return self.timings.graphics_load_timings_by_program
-
-    @graphics_load_timings_by_program.setter
-    def graphics_load_timings_by_program(self, value: dict[str, dict[str, float]]) -> None:
-        self.timings.graphics_load_timings_by_program = value
-
-    # Deprecated read-only views of :attr:`diagnostics`. They keep callers that
-    # still address the flat names working for one release; new code should use
-    # ``graph.diagnostics``.
-    @property
-    def missing(self) -> list[str]:
-        """Deprecated: use ``graph.diagnostics.missing``."""
-        return self.diagnostics.missing
-
-    @property
-    def warnings(self) -> list[str]:
-        """Deprecated: use ``graph.diagnostics.warnings``."""
-        return self.diagnostics.warnings
-
-    @property
-    def failures(self) -> dict[str, ProjectFailure]:
-        """Deprecated: use ``graph.diagnostics.failures``."""
-        return self.diagnostics.failures
-
-    @property
-    def unavailable_libraries(self) -> set[str]:
-        """Deprecated: use ``graph.diagnostics.unavailable_libraries``."""
-        return self.diagnostics.unavailable_libraries
-
-    @property
-    def suppressed_diagnostics(self) -> dict[str, int]:
-        """Deprecated: use ``graph.diagnostics.suppressed_diagnostics``."""
-        return self.diagnostics.suppressed_diagnostics
-
-    @property
-    def root_diagnostics(self) -> dict[str, int]:
-        """Deprecated: use ``graph.diagnostics.root_diagnostics``."""
-        return self.diagnostics.root_diagnostics
-
-    # Deprecated read/write views of :attr:`cache_provenance`. The cache-metadata
-    # seam still assigns these names, so the setters stay for one release; new
-    # code should use ``graph.cache_provenance``.
-    @property
-    def analysis_cache_key(self) -> str | None:
-        """Deprecated: use ``graph.cache_provenance.analysis_cache_key``."""
-        return self.cache_provenance.analysis_cache_key
-
-    @analysis_cache_key.setter
-    def analysis_cache_key(self, value: str | None) -> None:
-        self.cache_provenance.analysis_cache_key = value
-
-    @property
-    def analysis_manifest_files(self) -> frozenset[Path]:
-        """Deprecated: use ``graph.cache_provenance.analysis_manifest_files``."""
-        return self.cache_provenance.analysis_manifest_files
-
-    @analysis_manifest_files.setter
-    def analysis_manifest_files(self, value: frozenset[Path]) -> None:
-        self.cache_provenance.analysis_manifest_files = value
-
-    @property
-    def loaded_from_cache(self) -> bool:
-        """Deprecated: use ``graph.cache_provenance.loaded_from_cache``."""
-        return self.cache_provenance.loaded_from_cache
-
-    @loaded_from_cache.setter
-    def loaded_from_cache(self, value: bool) -> None:
-        self.cache_provenance.loaded_from_cache = value
 
     def program_for(self, name: str) -> BasePicture | None:
         """The parsed program addressed by ``name``, or ``None`` when absent.

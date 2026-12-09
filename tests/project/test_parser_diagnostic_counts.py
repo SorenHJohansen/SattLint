@@ -113,9 +113,9 @@ def test_suppressed_diagnostics_are_counted_per_code_without_failing_the_load() 
     )
 
     assert set(graph.ast_by_name) == {"A"}
-    assert graph.failures == {}
-    assert graph.suppressed_diagnostics == {"UNDEFINED_VARIABLE": 2, "UNKNOWN_DATATYPE_NAME": 1}
-    assert graph.root_diagnostics == {}
+    assert graph.diagnostics.failures == {}
+    assert graph.diagnostics.suppressed_diagnostics == {"UNDEFINED_VARIABLE": 2, "UNKNOWN_DATATYPE_NAME": 1}
+    assert graph.diagnostics.root_diagnostics == {}
 
 
 def test_a_dependency_diagnostic_is_reported_as_a_notice_when_not_suppressed() -> None:
@@ -136,9 +136,9 @@ def test_a_dependency_diagnostic_is_reported_as_a_notice_when_not_suppressed() -
     )
 
     assert set(graph.ast_by_name) == {"Dep", "R"}
-    assert graph.suppressed_diagnostics == {}
-    assert graph.root_diagnostics == {}
-    assert any("duplicate variable" in warning for warning in graph.warnings)
+    assert graph.diagnostics.suppressed_diagnostics == {}
+    assert graph.diagnostics.root_diagnostics == {}
+    assert any("duplicate variable" in warning for warning in graph.diagnostics.warnings)
 
 
 def test_a_suppressed_dependency_diagnostic_is_counted_not_reported_as_a_notice() -> None:
@@ -159,8 +159,8 @@ def test_a_suppressed_dependency_diagnostic_is_counted_not_reported_as_a_notice(
     )
 
     assert set(graph.ast_by_name) == {"Dep", "R"}
-    assert graph.suppressed_diagnostics == {"UNKNOWN_MODULETYPE_NAME": 1}
-    assert graph.warnings == []
+    assert graph.diagnostics.suppressed_diagnostics == {"UNKNOWN_MODULETYPE_NAME": 1}
+    assert graph.diagnostics.warnings == []
 
 
 def test_every_root_diagnostic_is_counted_while_the_first_still_decides() -> None:
@@ -178,10 +178,10 @@ def test_every_root_diagnostic_is_counted_while_the_first_still_decides() -> Non
     )
 
     assert graph.ast_by_name == {}
-    assert graph.root_diagnostics == {"DUPLICATE_VARIABLE_NAME": 1, "DUPLICATE_RECORD_FIELD_NAME": 1}
-    assert sum(graph.root_diagnostics.values()) == 2
-    assert graph.suppressed_diagnostics == {}
-    failure = graph.failures["A"]
+    assert graph.diagnostics.root_diagnostics == {"DUPLICATE_VARIABLE_NAME": 1, "DUPLICATE_RECORD_FIELD_NAME": 1}
+    assert sum(graph.diagnostics.root_diagnostics.values()) == 2
+    assert graph.diagnostics.suppressed_diagnostics == {}
+    failure = graph.diagnostics.failures["A"]
     assert first.message in failure.message
     assert second.message not in failure.message
 
@@ -205,8 +205,8 @@ def test_a_suppressed_code_is_never_counted_as_a_root_error() -> None:
         root_name="A",
     )
 
-    assert graph.root_diagnostics == {}
-    assert graph.suppressed_diagnostics == {
+    assert graph.diagnostics.root_diagnostics == {}
+    assert graph.diagnostics.suppressed_diagnostics == {
         "PARAMETER_MAPPING_TARGET_UNKNOWN": 1,
         "DUPLICATE_SIBLING_SUBMODULE": 1,
     }

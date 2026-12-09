@@ -22,7 +22,7 @@ from typing import cast
 from ..config.types import ConfigDict, ConfigMode
 from ..parser_api import LoadMode, UnitIdentity, code_ext_candidates, is_unit_name
 from ..utils.casefolding import dedupe_unit_names, unit_key
-from .root_order import ordered_root_entries
+from ..utils.root_order import ordered_root_entries
 
 
 @dataclass(frozen=True, slots=True)

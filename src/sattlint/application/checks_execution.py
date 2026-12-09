@@ -527,10 +527,10 @@ def execute_target(
     analyzer_timings_ms: dict[str, float] = {}
     analyzer_phase_timings_ms: dict[str, tuple[PhaseTiming, ...]] = {}
     stage_timings_ms = profiling_module.normalize_named_timings_ms(
-        getattr(graph, "load_stage_timings", None), scale=1000.0
+        getattr(graph.timings, "load_stage_timings", None), scale=1000.0
     )
     graphics_timings_ms = profiling_module.normalize_named_timings_ms(
-        getattr(graph, "graphics_load_timings", None),
+        getattr(graph.timings, "graphics_load_timings", None),
         scale=1000.0,
     )
     is_library = execution.target_is_library_fn(execution.cfg, project_bp, graph)

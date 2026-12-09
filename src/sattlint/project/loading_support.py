@@ -59,21 +59,21 @@ def _emit_debug_load_summary(
 
     emit_output_fn(
         f"DEBUG load summary for {target_name}: source_files={len(graph.source_files)}, "
-        f"warnings={len(graph.warnings)}, "
-        f"missing={len(graph.missing)}, "
-        f"unavailable_libraries={len(graph.unavailable_libraries)}"
+        f"warnings={len(graph.diagnostics.warnings)}, "
+        f"missing={len(graph.diagnostics.missing)}, "
+        f"unavailable_libraries={len(graph.diagnostics.unavailable_libraries)}"
     )
 
-    if graph.load_stage_timings:
-        emit_output_fn(_format_refresh_stage_timings(dict(graph.load_stage_timings), refresh_mode="full"))
+    if graph.timings.load_stage_timings:
+        emit_output_fn(_format_refresh_stage_timings(dict(graph.timings.load_stage_timings), refresh_mode="full"))
 
-    if graph.graphics_load_timings:
-        emit_output_fn(_format_named_timings("Graphics load phase totals", dict(graph.graphics_load_timings)))
+    if graph.timings.graphics_load_timings:
+        emit_output_fn(_format_named_timings("Graphics load phase totals", dict(graph.timings.graphics_load_timings)))
 
 
 def _attach_analysis_cache_metadata(graph: ProjectGraph, *, cache_key: str, manifest_files: Iterable[Path]) -> None:
-    graph.analysis_cache_key = cache_key
-    graph.analysis_manifest_files = frozenset(manifest_files)
+    graph.cache_provenance.analysis_cache_key = cache_key
+    graph.cache_provenance.analysis_manifest_files = frozenset(manifest_files)
 
 
 def _workspace_dependency_suffixes(mode: CodeMode | str | None) -> tuple[str, ...]:

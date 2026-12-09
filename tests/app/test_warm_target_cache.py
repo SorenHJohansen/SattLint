@@ -22,6 +22,7 @@ from sattline_parser.models.ast_model import BasePicture, ModuleHeader, ModuleTy
 from sattline_parser.project import LoadValidation
 
 from sattlint.analyzers.framework import Issue
+from sattlint.analyzers.registry import get_registry_analyzer_spec
 from sattlint.analyzers.shared.instance_paths import scoped_analysis_basepicture
 from sattlint.application import checks as checks_application
 from sattlint.application import checks_execution
@@ -591,7 +592,12 @@ def test_an_older_saved_report_is_rebuilt_once_and_then_reused(
         "TargetA",
         compute_cache_key_fn=compute_cache_key,
     )
-    cache_key = compute_analysis_report_cache_key(project_key, "variables", analysis_settings=cfg.get("analysis"))
+    cache_key = compute_analysis_report_cache_key(
+        project_key,
+        "variables",
+        analyzer_version=get_registry_analyzer_spec("variables").version,
+        analysis_settings=cfg.get("analysis"),
+    )
     payload = report_cache.load(cache_key)
     assert is_str_keyed_dict(payload)
     cached_report = payload["report"]
@@ -630,7 +636,12 @@ def test_a_presented_report_with_an_unresolvable_typedef_is_reused(
 
     report_cache = AnalysisReportCache(get_cache_dir())
     project_key = cache_key_for_target(cfg, "TargetA", compute_cache_key_fn=compute_cache_key)
-    cache_key = compute_analysis_report_cache_key(project_key, "variables", analysis_settings=cfg.get("analysis"))
+    cache_key = compute_analysis_report_cache_key(
+        project_key,
+        "variables",
+        analyzer_version=get_registry_analyzer_spec("variables").version,
+        analysis_settings=cfg.get("analysis"),
+    )
     payload = report_cache.load(cache_key)
     assert is_str_keyed_dict(payload)
     cached_report = payload["report"]

@@ -15,6 +15,7 @@ import pytest
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader
 
 from sattlint import cache as cache_module
+from sattlint.analyzers._registry_spec_templates import default_spec_templates
 from sattlint.cache.classes import AnalysisReportCache, ASTCache
 from sattlint.models import _variable_issues as variable_issues_module
 from sattlint.models.cache_provenance import CacheProvenance
@@ -25,14 +26,16 @@ def _stored_payload(value: object) -> TypeIs[dict[str, object]]:
     return isinstance(value, dict)
 
 
-def test_analyzer_version_bump_only_invalidates_that_analyzer(monkeypatch: pytest.MonkeyPatch) -> None:
-    baseline = cache_module.compute_analysis_report_cache_key("project", "variables")
-    unrelated = cache_module.compute_analysis_report_cache_key("project", "same-cycle")
+def _analyzer_versions() -> dict[str, str]:
+    return {template.key: template.version for template in default_spec_templates()}
 
-    monkeypatch.setitem(cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS, "variables", "test-bump")
 
-    assert cache_module.compute_analysis_report_cache_key("project", "variables") != baseline
-    assert cache_module.compute_analysis_report_cache_key("project", "same-cycle") == unrelated
+def test_analyzer_version_bump_only_invalidates_that_analyzer() -> None:
+    baseline = cache_module.compute_analysis_report_cache_key("project", "variables", analyzer_version="v1")
+    unrelated = cache_module.compute_analysis_report_cache_key("project", "same-cycle", analyzer_version="v1")
+
+    assert cache_module.compute_analysis_report_cache_key("project", "variables", analyzer_version="v2") != baseline
+    assert cache_module.compute_analysis_report_cache_key("project", "same-cycle", analyzer_version="v1") == unrelated
 
 
 @pytest.mark.parametrize("analyzer_key", ["variables", "datatype-fields", "dataflow", "icf"])
@@ -42,7 +45,7 @@ def test_record_layout_analyzers_carry_a_report_cache_version(analyzer_key: str)
     Without a tag the key is unchanged by the resolution change, so an entry
     computed with the old name-only layouts would be reused.
     """
-    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS.get(analyzer_key)
+    assert _analyzer_versions().get(analyzer_key)
 
 
 def _variable_issue_layout_fingerprint() -> str:
@@ -68,13 +71,14 @@ def test_variable_issue_layout_change_invalidates_cached_variable_reports() -> N
     expected fingerprint and tags in this test.
     """
     assert _variable_issue_layout_fingerprint() == "5a9a47422408ce18"
-    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["variables"] == "2026-12-09-findings-package"
-    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["datatype-fields"] == "2026-12-09-findings-package"
-    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["same-cycle"] == "2026-12-09-findings-package"
+    versions = _analyzer_versions()
+    assert versions["variables"] == "2026-12-09-findings-package"
+    assert versions["datatype-fields"] == "2026-12-09-findings-package"
+    assert versions["same-cycle"] == "2026-12-09-findings-package"
     # The string checks model InsertString's third argument through one shared
     # helper, so a stale report could replay the cursor-position reading.
-    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["string-capacity"] == "2026-12-09-findings-package"
-    assert cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS["string-style"] == "2026-12-09-findings-package"
+    assert versions["string-capacity"] == "2026-12-09-findings-package"
+    assert versions["string-style"] == "2026-12-09-findings-package"
 
 
 def test_the_cached_model_version_changes_both_cache_keys(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,7 +129,7 @@ def test_a_real_cached_graph_round_trips_through_the_restricted_unpickler(tmp_pa
     restored_asts, restored_graph = restored_project
     assert isinstance(restored_asts["Demo"], BasePicture)
     assert isinstance(restored_graph, ProjectGraph)
-    assert restored_graph.analysis_manifest_files == frozenset({source})
+    assert restored_graph.cache_provenance.analysis_manifest_files == frozenset({source})
 
 
 def test_ast_cache_save_load_and_validate(tmp_path: Path) -> None:

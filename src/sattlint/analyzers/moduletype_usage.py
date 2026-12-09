@@ -90,7 +90,7 @@ def _collect_invocations(
                 index.get(unit_key(module.moduletype_name), []),
                 current_library=scope.origin_lib,
                 current_file=scope.origin_file,
-                unavailable_libraries=None if graph is None else graph.unavailable_libraries,
+                unavailable_libraries=None if graph is None else graph.diagnostics.unavailable_libraries,
                 library_dependencies=None if graph is None else graph.library_dependencies,
                 source_dependencies=None if graph is None else graph.source_dependencies,
             )
@@ -117,7 +117,7 @@ def analyze_moduletype_usage(
         base_picture = analysis_context.base_picture
         analyzed_target_is_library = analyzed_target_is_library or analysis_context.target_is_library
 
-    if graph is not None and graph.missing:
+    if graph is not None and graph.diagnostics.missing:
         target_name = Path(base_picture.origin_file).stem if base_picture.origin_file else base_picture.header.name
         target_name = unit_key(target_name)
         downstream: set[str] = set()
@@ -128,8 +128,8 @@ def analyze_moduletype_usage(
                 continue
             downstream.add(dependency)
             pending.extend(graph.source_dependencies.get(dependency, set()))
-        unavailable = {unit_key(name) for name in graph.unavailable_libraries}
-        if graph.failures or not unavailable or not unavailable.issubset(downstream):
+        unavailable = {unit_key(name) for name in graph.diagnostics.unavailable_libraries}
+        if graph.diagnostics.failures or not unavailable or not unavailable.issubset(downstream):
             raise ValueError("Module-type usage is incomplete because consumer source could not be loaded.")
 
     pictures, definitions, index = _collect_definitions(base_picture, graph)

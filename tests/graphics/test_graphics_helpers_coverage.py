@@ -53,7 +53,7 @@ def test_attachment_without_a_companion_is_empty() -> None:
     )
 
     assert attachments is EMPTY_GRAPHICS_ATTACHMENTS
-    assert graph.warnings == []
+    assert graph.diagnostics.warnings == []
 
 
 def test_draft_body_records_timings_path_warnings_and_parser_messages() -> None:
@@ -82,7 +82,7 @@ def test_draft_body_records_timings_path_warnings_and_parser_messages() -> None:
     assert {owner for owner, _phase, _elapsed in timings} == {"Root"}
     assert statuses == ["computing picture display path warnings"]
     assert attachments.picture_display_diagnostics_computed is True
-    assert graph.warnings == ["Root: graphics validation warning: stray token"]
+    assert graph.diagnostics.warnings == ["Root: graphics validation warning: stray token"]
 
 
 def test_draft_body_without_a_status_callback_still_computes_path_warnings() -> None:
@@ -120,7 +120,7 @@ def test_official_body_skips_path_warning_computation() -> None:
     assert attachments.picture_display_diagnostics_computed is False
     assert attachments.picture_display_diagnostics == ()
     assert statuses == []
-    assert graph.warnings == ["Root: graphics validation warning: stray token"]
+    assert graph.diagnostics.warnings == ["Root: graphics validation warning: stray token"]
 
 
 def test_non_graphics_suffix_has_no_source_context(tmp_path: Path) -> None:

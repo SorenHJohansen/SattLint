@@ -22,8 +22,8 @@ from ..config.defaults import PROJECT_CACHE_CONFIG_KEYS
 from ..config.paths import absolute_env_dir
 from ..types import JsonValue
 from ..utils.casefolding import unit_key
+from ..utils.decoding import as_int, as_mapping, as_object_collection, as_sequence, as_str
 from .classes import AnalysisReportCache, ASTCache
-from .decoding import as_int, as_mapping, as_object_collection, as_sequence, as_str
 from .manager import (
     CacheManager,
     build_analysis_report_cache,
@@ -820,23 +820,6 @@ CACHE_MODEL_VERSION = 3
 #: version 5 lets runtime picture reconstruction opt out of source-level privacy
 #: when a private type is nested inside a public one.
 CACHE_FOUNDATION_VERSION = 7
-_ANALYSIS_REPORT_ANALYZER_VERSIONS = {
-    "comment-code": "2026-12-09-findings-package",
-    "cyclomatic-complexity": "2026-12-09-findings-package",
-    "sfc": "2026-12-09-findings-package",
-    "variables": "2026-12-09-findings-package",
-    "datatype-fields": "2026-12-09-findings-package",
-    "moduletype-usage": "2026-12-09-findings-package",
-    "module-layout": "2026-12-09-findings-package",
-    "picture-display-paths": "2026-12-09-findings-package",
-    "icf": "2026-12-09-findings-package",
-    "dataflow": "2026-12-09-findings-package",
-    "same-cycle": "2026-12-09-findings-package",
-    "alarm-integrity": "2026-12-09-findings-package",
-    "library-contracts": "2026-12-09-findings-package",
-    "string-capacity": "2026-12-09-findings-package",
-    "string-style": "2026-12-09-findings-package",
-}
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol
 # objects from a different parse than the one the analyzers hold, so identity-based lookups
@@ -949,14 +932,17 @@ def compute_analysis_report_cache_key(
     project_cache_key: str,
     analyzer_key: str,
     *,
+    analyzer_version: str | None = None,
     analysis_settings: object = None,
 ) -> str:
     """Derive the per-analyzer report cache key.
 
-    Analyzer knobs under ``analysis`` change findings without changing the
-    parsed project, so they are part of the key. The settings are serialized in
-    a stable form; non-JSON values fall back to ``repr`` so an unrepresentable
-    value still invalidates the cache instead of silently sharing an entry.
+    ``analyzer_version`` is the spec's declared report cache marker. An entry
+    for a pseudo-key that names no analyzer passes ``None``. Analyzer knobs
+    under ``analysis`` change findings without changing the parsed project, so
+    they are part of the key. The settings are serialized in a stable form;
+    non-JSON values fall back to ``repr`` so an unrepresentable value still
+    invalidates the cache instead of silently sharing an entry.
     """
     payload: dict[str, object] = {
         "schema": CACHE_KEY_SCHEMA_VERSION,
@@ -965,7 +951,7 @@ def compute_analysis_report_cache_key(
         "parser": parser_api.PARSER_VERSION,
         "project": project_cache_key,
         "analyzer": analyzer_key,
-        "analyzer_version": _ANALYSIS_REPORT_ANALYZER_VERSIONS.get(analyzer_key),
+        "analyzer_version": analyzer_version,
         # The analyzer input is now the invoked-type scope, not the full
         # dependency namespace; reports cached under the old view must not be
         # reused. Generation 3 also covers the presented-cache switch to the

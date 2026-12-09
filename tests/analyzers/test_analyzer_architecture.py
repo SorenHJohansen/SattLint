@@ -276,6 +276,7 @@ def test_registry_runners_resolve_the_declared_entrypoint_lazily(monkeypatch: py
         description="demo",
         module="sattlint.analyzers.demo",
         entrypoint="run",
+        version="test-version",
     )
     monkeypatch.setattr(registry_specs_module, "default_spec_templates", lambda: (template,))
 
