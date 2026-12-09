@@ -12,8 +12,10 @@ rest of SattLint uses.
 
 from __future__ import annotations
 
+import statistics
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from itertools import chain
 from typing import Literal, NotRequired, TypedDict
 
@@ -158,6 +160,16 @@ def _timings_value(value: Mapping[str, JsonValue] | None) -> NamedTimings | None
     return NamedTimings.of(normalized) if normalized else None
 
 
+def _named_timings(value: JsonValue) -> NamedTimings:
+    """A decoded timing object, with an empty mapping when none survived."""
+    return _timings_value(_mapping_field(value)) or NamedTimings()
+
+
+def _json_timings(timings: NamedTimings) -> dict[str, JsonValue]:
+    """A named-timing mapping with the JSON value type the writer needs."""
+    return dict(timings.to_dict().items())
+
+
 class AnalyzerPayload(TypedDict):
     """The stored shape of one analyzer result.
 
@@ -292,9 +304,10 @@ def _module_record(payload: ModulePayload) -> RunModuleRecord:
 class TargetPayload(TypedDict):
     """The stored shape of one analyzed target.
 
-    The module tree and load timings stay in memory while the run is produced;
+    The module tree and stage timings stay in memory while the run is produced;
     the Results view rebuilds the tree from finding module paths, so neither is
-    written. A record an older build wrote may still carry them.
+    written. A record an older build wrote may still carry them. The target load
+    duration is written because history-based estimates reuse it.
     """
 
     target_name: str
@@ -317,11 +330,14 @@ class RunTargetRecord:
     load_duration_ms: float | None = None
 
     def to_dict(self) -> JsonObject:
-        return {
+        payload: JsonObject = {
             "target_name": self.target_name,
             "is_library": self.is_library,
             "analyzers": [analyzer.to_dict() for analyzer in self.analyzers],
         }
+        if self.load_duration_ms is not None:
+            payload["load_duration_ms"] = self.load_duration_ms
+        return payload
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, JsonValue]) -> RunTargetRecord:
@@ -624,6 +640,95 @@ def _record(payload: RecordPayload) -> RunRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class RunTimings:
+    """Compact durations a later run can use to estimate its own cost.
+
+    The values are milliseconds. Load and analysis totals are kept apart so an
+    estimate can tell time spent loading a target from time spent analyzing it.
+    Per-analyzer values are the median across the targets that ran that key.
+    Older sidecars carry no block; then every value stays empty.
+    """
+
+    total_duration_ms: float | None = None
+    target_load_ms: NamedTimings = field(default_factory=NamedTimings)
+    target_total_ms: NamedTimings = field(default_factory=NamedTimings)
+    analyzer_ms: NamedTimings = field(default_factory=NamedTimings)
+    selected_analyzers: tuple[str, ...] = ()
+
+    @property
+    def is_empty(self) -> bool:
+        return (
+            self.total_duration_ms is None
+            and not len(self.target_load_ms)
+            and not len(self.target_total_ms)
+            and not len(self.analyzer_ms)
+            and not self.selected_analyzers
+        )
+
+    @classmethod
+    def from_record(cls, record: RunRecord) -> RunTimings:
+        """Summarize the durations a completed record already carries."""
+        target_load: dict[str, float] = {}
+        target_totals: dict[str, float] = {}
+        analyzer_durations: dict[str, list[float]] = {}
+        for target in record.targets:
+            if target.load_duration_ms is not None:
+                target_load[target.target_name] = target.load_duration_ms
+            durations = [analyzer.duration_ms for analyzer in target.analyzers if analyzer.duration_ms is not None]
+            if durations:
+                target_totals[target.target_name] = sum(durations)
+            for analyzer in target.analyzers:
+                if analyzer.duration_ms is not None:
+                    analyzer_durations.setdefault(analyzer.key, []).append(analyzer.duration_ms)
+        for analyzer in record.project_analyzers:
+            if analyzer.duration_ms is not None:
+                analyzer_durations.setdefault(analyzer.key, []).append(analyzer.duration_ms)
+        return cls(
+            total_duration_ms=_record_total_duration_ms(record.started_at, record.finished_at),
+            target_load_ms=NamedTimings.of(target_load),
+            target_total_ms=NamedTimings.of(target_totals),
+            analyzer_ms=NamedTimings.of(
+                {key: float(statistics.median(values)) for key, values in analyzer_durations.items()}
+            ),
+            selected_analyzers=record.selected_analyzers,
+        )
+
+    def to_dict(self) -> JsonObject:
+        payload: JsonObject = {}
+        if self.total_duration_ms is not None:
+            payload["total_duration_ms"] = self.total_duration_ms
+        if len(self.target_load_ms):
+            payload["target_load_ms"] = _json_timings(self.target_load_ms)
+        if len(self.target_total_ms):
+            payload["target_total_ms"] = _json_timings(self.target_total_ms)
+        if len(self.analyzer_ms):
+            payload["analyzer_ms"] = _json_timings(self.analyzer_ms)
+        if self.selected_analyzers:
+            payload["selected_analyzers"] = list(self.selected_analyzers)
+        return payload
+
+    @classmethod
+    def from_dict(cls, payload: Mapping[str, JsonValue]) -> RunTimings:
+        return cls(
+            total_duration_ms=_optional_float_field(payload, "total_duration_ms"),
+            target_load_ms=_named_timings(payload.get("target_load_ms")),
+            target_total_ms=_named_timings(payload.get("target_total_ms")),
+            analyzer_ms=_named_timings(payload.get("analyzer_ms")),
+            selected_analyzers=tuple(_text_sequence(payload.get("selected_analyzers"))),
+        )
+
+
+def _record_total_duration_ms(started_at: str, finished_at: str) -> float | None:
+    """The wall-clock duration between two stored timestamps, or ``None``."""
+    try:
+        started = datetime.fromisoformat(started_at)
+        finished = datetime.fromisoformat(finished_at)
+    except (TypeError, ValueError):
+        return None
+    return max(0.0, (finished - started).total_seconds() * 1000.0)
+
+
+@dataclass(frozen=True, slots=True)
 class SkippedRun:
     """A run file that this build lists but cannot load."""
 
@@ -646,7 +751,8 @@ class SummaryPayload(TypedDict):
 
     ``occurrences`` is the reported issue count and ``issue_count`` remains its
     sidecar name for one release. ``finding_count`` collapses repeated identical
-    issues; a sidecar written before it existed reports the raw count.
+    issues; a sidecar written before it existed reports the raw count. The
+    optional ``timings`` block carries reusable durations for later estimates.
     """
 
     run_id: str
@@ -663,6 +769,7 @@ class SummaryPayload(TypedDict):
     status: RunStatus
     failure_count: int
     truncated: bool
+    timings: NotRequired[Mapping[str, JsonValue]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -683,6 +790,8 @@ class RunSummary:
     truncated: bool = False
     #: Distinct findings after repeated identical issues collapse.
     finding_count: int = 0
+    #: Reusable durations; a sidecar written before the block existed is empty.
+    timings: RunTimings = field(default_factory=RunTimings)
 
     @classmethod
     def from_record(cls, record: RunRecord) -> RunSummary:
@@ -700,10 +809,11 @@ class RunSummary:
             failure_count=len(record.failures) + len(record.failed_analyzers),
             truncated=record.truncated,
             finding_count=record.finding_count,
+            timings=RunTimings.from_record(record),
         )
 
     def to_dict(self) -> JsonObject:
-        return {
+        payload: JsonObject = {
             "run_id": self.run_id,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
@@ -720,6 +830,9 @@ class RunSummary:
             "failure_count": self.failure_count,
             "truncated": self.truncated,
         }
+        if not self.timings.is_empty:
+            payload["timings"] = self.timings.to_dict()
+        return payload
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, JsonValue]) -> RunSummary:
@@ -728,26 +841,30 @@ class RunSummary:
 
 def _decode_summary_payload(payload: Mapping[str, JsonValue]) -> SummaryPayload:
     occurrences = _int_field(payload, "occurrences") if "occurrences" in payload else _int_field(payload, "issue_count")
-    return SummaryPayload(
-        run_id=_text_field(payload, "run_id"),
-        started_at=_text_field(payload, "started_at"),
-        finished_at=_text_field(payload, "finished_at"),
-        project_tag=_text_field(payload, "project_tag"),
-        target_count=_int_field(payload, "target_count"),
-        analyzer_count=_int_field(payload, "analyzer_count"),
+    timings = _mapping_field(payload.get("timings"))
+    summary: SummaryPayload = {
+        "run_id": _text_field(payload, "run_id"),
+        "started_at": _text_field(payload, "started_at"),
+        "finished_at": _text_field(payload, "finished_at"),
+        "project_tag": _text_field(payload, "project_tag"),
+        "target_count": _int_field(payload, "target_count"),
+        "analyzer_count": _int_field(payload, "analyzer_count"),
         # A payload with no collapsed count predates it; the raw count is the
         # best available answer until the record beside it is read again.
-        finding_count=_int_field(payload, "finding_count") if "finding_count" in payload else occurrences,
-        occurrences=occurrences,
-        issue_count=occurrences,
-        cancelled=_bool_field(payload, "cancelled"),
+        "finding_count": _int_field(payload, "finding_count") if "finding_count" in payload else occurrences,
+        "occurrences": occurrences,
+        "issue_count": occurrences,
+        "cancelled": _bool_field(payload, "cancelled"),
         # Older records and sidecars predate the field; an empty path means unknown.
-        project_path=_text_field(payload, "project_path"),
+        "project_path": _text_field(payload, "project_path"),
         # Sidecars written before failure visibility existed describe a completed run.
-        status=_status_field(payload, "status"),
-        failure_count=_int_field(payload, "failure_count"),
-        truncated=_bool_field(payload, "truncated"),
-    )
+        "status": _status_field(payload, "status"),
+        "failure_count": _int_field(payload, "failure_count"),
+        "truncated": _bool_field(payload, "truncated"),
+    }
+    if timings is not None:
+        summary["timings"] = timings
+    return summary
 
 
 def _summary(payload: SummaryPayload) -> RunSummary:
@@ -765,6 +882,8 @@ def _summary(payload: SummaryPayload) -> RunSummary:
         failure_count=payload["failure_count"],
         truncated=payload["truncated"],
         finding_count=payload["finding_count"],
+        # A sidecar written before the timing block existed decodes to no history.
+        timings=RunTimings.from_dict(payload["timings"]) if "timings" in payload else RunTimings(),
     )
 
 
@@ -782,5 +901,6 @@ __all__ = [
     "RunStatus",
     "RunSummary",
     "RunTargetRecord",
+    "RunTimings",
     "SkippedRun",
 ]

@@ -25,6 +25,18 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   every generated artifact, plus any per-target failure, for the session.
 - The status bar carries a transient message for confirmations, hints, and
   recoverable warnings, visible on every view and styled by severity.
+- The status bar has compact, medium, and full layouts. It keeps one row at the
+  minimum terminal size, shows the view context for the active view, and keeps a
+  persistent outcome after a finished, cancelled, or failed job.
+- Views and Help stay available while an analysis runs, and the Results run list
+  and tree controls remain usable. Mutating controls stay disabled until the run
+  ends.
+- The time-left estimate uses stored run durations for the first target,
+  handles configuration-wide analyzers with their own phase, and shows a human
+  duration and expected finish time.
+- Opening a large run reads and prepares it off the UI thread and mounts the
+  tree in batches, so the shell stays responsive. Selecting a run that is
+  already loaded reuses it.
 - `sattlint analyze --diagnostics {full,summary,none}` controls the detail of the
   human-readable report on stderr, and `--run-id-file PATH` writes the saved run
   ID after persistence.
@@ -83,6 +95,12 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   hidden.
 - The progress start line no longer disagrees with the per-target and
   configuration-wide live counts.
+- The configuration-wide time estimate no longer includes the time spent on the
+  target loop, and the status bar no longer clips the project, progress, or view
+  context at the supported terminal sizes.
+- Switching back to Results with the same run and module no longer rebuilds the
+  findings pane, and module highlighting no longer scans every finding in the
+  target.
 - A run with many findings no longer writes every finding to the log; the log
   stays proportional to the analyzer count while Results keeps every finding.
 - Opening Results or deleting a run no longer parses every project's run records

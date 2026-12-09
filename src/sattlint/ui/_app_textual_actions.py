@@ -58,6 +58,7 @@ from ..runs import RunRecord, RunSummary
 from ..types import JsonObject, JsonValue
 from ..utils.casefolding import casefold_key
 from ..utils.terminal_text import sanitize_terminal_text
+from ._app_textual_progress import _format_duration_seconds
 from ._app_textual_settings import _INPUT_LIMIT_KEYS
 from ._app_textual_shared import (
     _ANALYZER_LIST_ID_PREFIX,
@@ -376,7 +377,13 @@ class _ActionsHost(_QueryHost, Protocol):
     def _emit_output_from_thread(self, text: str) -> None: ...
     def _clear_session_output(self) -> None: ...
     def _clear_output_and_refocus(self) -> None: ...
-    def _finish_action(self, dirty: bool = False, *, clear_dirty_on_success: bool = False) -> None: ...
+    def _finish_action(
+        self,
+        dirty: bool = False,
+        *,
+        clear_dirty_on_success: bool = False,
+        failed: bool = False,
+    ) -> None: ...
     def _handle_toolbar_action(self, button_id: str) -> None: ...
     def _interaction_screen_active(self) -> bool: ...
     def _project_loaded(self) -> bool: ...
@@ -411,6 +418,7 @@ class _ActionsHost(_QueryHost, Protocol):
     def _refresh_view(self) -> None: ...
     def _invalidate_results_run_cache(self) -> None: ...
     def _refresh_shell_state(self) -> None: ...
+    def _refresh_analysis_duration_model(self) -> None: ...
 
 
 def _styled_output_text(*segments: tuple[str, str]) -> Text:
@@ -942,7 +950,19 @@ def _toggle_run_log(self: _ActionsHost) -> None:
     self.set_status(label, "info")
 
 
-def _finish_action(self: _ActionsHost, dirty: bool = False, *, clear_dirty_on_success: bool = False) -> None:
+def _finish_action(
+    self: _ActionsHost,
+    dirty: bool = False,
+    *,
+    clear_dirty_on_success: bool = False,
+    failed: bool = False,
+) -> None:
+    # Read the outcome before the reset clears it: a cancellation request and
+    # the job label belong to the action that just ended.
+    was_cancelled = self._cancel_requested
+    label = (self._active_job_label or "Action").strip()
+    started_at = self._active_job_started_at
+    elapsed = 0.0 if started_at is None else max(0.0, time.monotonic() - started_at)
     self._busy = False
     self._active_cancellation = None
     self._cancel_requested = False
@@ -957,6 +977,12 @@ def _finish_action(self: _ActionsHost, dirty: bool = False, *, clear_dirty_on_su
     self._refresh_summary()
     self._refresh_shell_state()
     self._refresh_view()
+    # Success messages are set by the action itself. Cancellation and failure
+    # are only known here, so leave a persistent outcome in the status bar.
+    if failed:
+        self.set_status(f"{label} failed after {_format_duration_seconds(elapsed)}.", "error")
+    elif was_cancelled:
+        self.set_status(f"{label} cancelled after {_format_duration_seconds(elapsed)}.", "info")
 
 
 def _interaction_screen_active(self: _ActionsHost) -> bool:
@@ -972,15 +998,19 @@ def _handle_toolbar_action(self: _ActionsHost, button_id: str) -> None:
     if button_id == "action-quit":
         self._request_quit_shell()
         return
-    if self._busy:
-        self._write_output("Another action is still running. Wait for it to finish first.")
-        return
+    # View switching and Help only read stored state, so they stay available
+    # while a job runs. Mutating actions below remain gated by the busy flag.
     view_name = self._VIEW_ACTIONS.get(button_id)
     if view_name is not None:
         self._activate_view(view_name)
-    elif button_id == "action-help":
+        return
+    if button_id == "action-help":
         self._open_help_popup()
-    elif button_id == "menu-file-open-project":
+        return
+    if self._busy:
+        self._write_output("Another action is still running. Wait for it to finish first.")
+        return
+    if button_id == "menu-file-open-project":
         self._open_project_browser()
     elif button_id == "menu-file-new-project":
         self._new_project()
@@ -1065,6 +1095,9 @@ def _request_cancel_active_action(self: _ActionsHost) -> None:
 
 
 def action_save_config(self: _ActionsHost) -> None:
+    if self._busy:
+        self._write_output("Another action is still running. Wait for it to finish first.")
+        return
     if self._active_view == "settings":
         try:
             config_module.save_app_settings(config_module.get_config_path(), self._app_only_cfg)
@@ -1167,6 +1200,7 @@ def _start_action(
         output_stream = _TextualOutput(emit_text_fn=self._emit_output_from_thread)
         dirty = False
         clear_dirty = False
+        failed = False
         try:
             with redirect_stdout(output_stream), redirect_stderr(output_stream):
                 result = action_fn(cancellation) if cancellable else action_fn()
@@ -1178,9 +1212,15 @@ def _start_action(
         except KeyboardInterrupt:
             self._emit_output_from_thread(f"{label} interrupted.")
         except Exception as exc:  # pragma: no cover - runtime-only fallback  # noqa: BLE001
+            failed = True
             self._call_on_ui(self._report_error, f"{label} failed", f"{label} failed: {exc}")
         finally:
-            self._call_on_ui(self._finish_action, dirty, clear_dirty_on_success=clear_dirty)
+            self._call_on_ui(
+                self._finish_action,
+                dirty,
+                clear_dirty_on_success=clear_dirty,
+                failed=failed,
+            )
 
     self._start_action_thread(_run, label=label, action_id=action_id)
 
@@ -1285,6 +1325,13 @@ def _refresh_view(self: _ActionsHost) -> None:  # noqa: PLR0915
         tab_id = tab.id or ""
         tab_view = tab_id.removeprefix("nav-tab-")
         tab.set_class(tab_view == self._active_view, "nav-tab-active")
+
+    # A short trailing marker keeps the running analysis discoverable from any
+    # view without widening the tab enough to reflow the bar.
+    with suppress(NoMatches, WrongType):
+        analyze_tab = self.query_one("#nav-tab-analyze", _CompatStatic)
+        analyze_tab.update("Analyze *" if self._busy else "Analyze")
+        analyze_tab.set_class(self._busy, "nav-tab-running")
 
     no_project = not self._project_loaded()
     if no_project:
@@ -1427,15 +1474,19 @@ def _apply_loaded_project(self: _ActionsHost, project: SattLintProjectFile) -> N
     self._project = project
     self._cfg = project.to_default_merged_config_dict(self._app_only_cfg)
     self._project_path = project.path
-    # Artifacts from one configuration must not be presented as belonging to
-    # another, so the session's last review result is dropped on a project swap.
+    # Artifacts and stored runs from one configuration must not be presented as
+    # belonging to another, so the session's last review result and selected run
+    # are dropped on a project swap.
     if previous_project_path != project.path:
         self._last_review_outcome = None
+        self._selected_run_record = None
+        self._results_run_summaries = []
     self._project_load_warnings = tuple(project.warnings)
     self._refresh_project_scan()
     self._dirty = False
     self._startup_output = ""
     self._seed_analyze_selection(project.analyzers)
+    self._refresh_analysis_duration_model()
     self._ast_refresh_pending = True
     self._clear_session_output()
     self._invalidate_results_run_cache()
@@ -1509,9 +1560,12 @@ def _confirm_delete_configuration(self: _ActionsHost, path: Path) -> None:
         if project is not None and project.path == path:
             self._project = None
             self._project_path = None
+            self._refresh_analysis_duration_model()
             self._cfg = self._app_only_cfg.copy()
             self._dirty = False
             self._last_review_outcome = None
+            self._selected_run_record = None
+            self._results_run_summaries = []
             self._analyze_selected_entry_ids.clear()
             self._clear_session_output()
             self._refresh_summary()
@@ -1769,18 +1823,20 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
     analyze_clear_output_button.disabled = toolbar_disabled or not analyze_view or not self._show_run_log
     results_expand_button = _query_required(self, "#results-expand-all", Button)
     results_collapse_button = _query_required(self, "#results-collapse-all", Button)
-    results_expand_button.disabled = toolbar_disabled or not results_view or interaction_locked
-    results_collapse_button.disabled = toolbar_disabled or not results_view or interaction_locked
+    # Browsing stored history is safe while a run is active: the run list, the
+    # tree controls, and the findings pane only read saved data. Deleting a run
+    # still waits because the run history is mutating state.
+    results_browse_disabled = interaction_active or interaction_locked or not results_view
+    results_expand_button.disabled = results_browse_disabled
+    results_collapse_button.disabled = results_browse_disabled
     try:
         results_delete_run_button = self.query_one("#results-delete-run", Button)
-        results_delete_run_button.disabled = (
-            toolbar_disabled or not results_view or interaction_locked or self._selected_run_record is None
-        )
+        results_delete_run_button.disabled = results_browse_disabled or self._busy or self._selected_run_record is None
     except (NoMatches, WrongType):
         pass
     try:
         results_runs_list = self.query_one("#results-runs-list", ListView)
-        results_runs_list.disabled = toolbar_disabled or not results_view or interaction_locked
+        results_runs_list.disabled = results_browse_disabled
     except (NoMatches, WrongType):
         pass
     for selection_list in self.query(_SELECTION_LIST_TYPE):
@@ -1843,8 +1899,6 @@ def on_click(self: _ActionsHost, event: Click) -> None:
 
 def _on_nav_tab_click(self: _ActionsHost, event: Click) -> None:
     if self._interaction_screen_active():
-        return
-    if self._busy:
         return
     widget = event.widget
     if widget is None:
@@ -1942,7 +1996,13 @@ if TYPE_CHECKING:
         def _clear_session_output(self) -> None: ...
         def _clear_output_and_refocus(self) -> None: ...
         def _toggle_run_log(self) -> None: ...
-        def _finish_action(self, dirty: bool = False, *, clear_dirty_on_success: bool = False) -> None: ...
+        def _finish_action(
+            self,
+            dirty: bool = False,
+            *,
+            clear_dirty_on_success: bool = False,
+            failed: bool = False,
+        ) -> None: ...
         def _interaction_screen_active(self) -> bool: ...
         def _handle_toolbar_action(self, button_id: str) -> None: ...
         def on_click(self, event: Click) -> None: ...

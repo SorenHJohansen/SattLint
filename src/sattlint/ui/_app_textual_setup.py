@@ -28,7 +28,6 @@ from ._app_textual_setup_display import (
     _output_retention_note,
     _selected_setup_candidate,
     _setup_candidates,
-    _status_text,
     _summary_text,
 )
 from ._app_textual_setup_targets import (
@@ -157,7 +156,6 @@ if TYPE_CHECKING:
         def _selected_setup_candidate(self) -> _SetupTargetCandidate | None: ...
         def _configured_target_names(self) -> tuple[str, ...]: ...
         def _summary_text(self) -> str: ...
-        def _status_text(self) -> str: ...
         def _active_job_text(self) -> str | None: ...
         def _active_job_elapsed_text(self) -> str | None: ...
         def _output_title_spinner_frame(self) -> str | None: ...
@@ -208,7 +206,6 @@ else:
         _selected_setup_candidate = _selected_setup_candidate
         _configured_target_names = _configured_target_names
         _summary_text = _summary_text
-        _status_text = _status_text
         _active_job_text = _active_job_text
         _active_job_elapsed_text = _active_job_elapsed_text
         _output_title_spinner_frame = _output_title_spinner_frame

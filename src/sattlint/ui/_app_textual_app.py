@@ -49,6 +49,7 @@ from ._app_textual_shared import (
     _SessionOutputLog,
     _ShellViewState,
 )
+from ._app_textual_status import _TextualStatusMixin
 from ._app_textual_widgets import _MenubarWidget
 
 if TYPE_CHECKING:
@@ -92,12 +93,22 @@ _DEFAULT_VIEW_REGISTRY: dict[str, _ShellViewState] = {
     ),
 }
 
+#: Below this width the status bar hides the project and summary segments and
+#: shortens the live progress text.
+_STATUS_COMPACT_WIDTH = 140
+
+#: At and above this width the full progress text fits beside the project and
+#: summary segments. Between the two widths the medium text keeps positions
+#: and the estimate without the current names.
+_STATUS_FULL_WIDTH = 170
+
 
 class SattLintTextualAppImpl(
     _TextualSetupMixin,
     _TextualActionsMixin,
     _TextualAnalyzeMixin,
     _TextualProgressMixin,
+    _TextualStatusMixin,
     _TextualSettingsMixin,
     _TextualResultsMixin,
     App[None],
@@ -226,6 +237,8 @@ class SattLintTextualAppImpl(
         self._startup_output = ""
         self._analyze_help_entry_id: str | None = None
         self._status_progress_rendered: str | None = None
+        self._status_compact = True
+        self._status_medium = False
 
     def compose(self) -> ComposeResult:  # noqa: PLR0915
         with Vertical(id="top-bar"):
@@ -497,7 +510,7 @@ class SattLintTextualAppImpl(
         yield Footer()
 
     def on_mount(self) -> None:
-        self._refresh_summary()
+        self._refresh_status_layout(self.size.width)
         self._refresh_view()
         self._refresh_shell_state()
         self._clear_session_output()
@@ -513,6 +526,19 @@ class SattLintTextualAppImpl(
 
     def on_resize(self, event: Resize) -> None:
         self._refresh_settings_width_class(event.size.width)
+        self._refresh_status_layout(event.size.width)
+
+    def _refresh_status_layout(self, width: int) -> None:
+        """Switch the status bar between the compact, medium, and full layouts."""
+        self._status_compact = width < _STATUS_COMPACT_WIDTH
+        self._status_medium = _STATUS_COMPACT_WIDTH <= width < _STATUS_FULL_WIDTH
+        try:
+            status_bar = self.query_one("#status-bar", Horizontal)
+        except (NoMatches, WrongType):
+            status_bar = None
+        if status_bar is not None:
+            status_bar.set_class(self._status_compact, "compact")
+        self._refresh_summary()
 
     def _refresh_settings_width_class(self, width: int) -> None:
         try:

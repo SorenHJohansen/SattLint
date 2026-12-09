@@ -419,7 +419,7 @@ def test_textual_toolbar_key_switches_routed_view() -> None:
     asyncio.run(_run())
 
 
-def test_textual_toolbar_keys_respect_busy_guard() -> None:
+def test_textual_toolbar_keys_switch_views_while_busy() -> None:
     async def _run() -> None:
         app_instance = app_textual.SattLintTextualApp(
             cfg=typed_cfg({}),
@@ -440,14 +440,17 @@ def test_textual_toolbar_keys_respect_busy_guard() -> None:
             app_instance._refresh_shell_state()
             await pilot.pause()
 
-            await pilot.press("ctrl+1")
             await pilot.press("ctrl+4")
             await pilot.pause()
 
+            assert app_instance._active_view == "settings"
+
+            await pilot.press("f1")
+            await pilot.pause()
+
+            assert opened_help == ["help"]
             output_text = getattr(app_instance.query_one("#output"), "text", "")
-            assert app_instance._active_view == "analyze"
-            assert opened_help == []
-            assert output_text.count("Another action is still running. Wait for it to finish first.") == 2
+            assert "Another action is still running. Wait for it to finish first." not in output_text
 
     asyncio.run(_run())
 

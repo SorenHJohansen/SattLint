@@ -24,6 +24,7 @@ from sattlint.runs import (
     RunRecord,
     RunSummary,
     RunTargetRecord,
+    RunTimings,
     delete_run,
     list_runs,
     load_run,
@@ -84,6 +85,7 @@ def _sample_record_with_timings() -> RunRecord:
         started_at="2026-09-06T10:00:00Z",
         finished_at="2026-09-06T10:05:00Z",
         project_tag="RootProgram",
+        selected_analyzers=("variables",),
         targets=(
             RunTargetRecord(
                 target_name="RootProgram",
@@ -176,14 +178,14 @@ def test_analyzer_report_kind_is_written_and_restored(tmp_path: Path) -> None:
     assert RunAnalyzerRecord.from_dict(analyzer.to_dict()) == analyzer
 
 
-def test_run_stage_timings_are_not_stored(tmp_path: Path) -> None:
+def test_run_stage_timings_are_not_stored_but_the_load_duration_is(tmp_path: Path) -> None:
     stored = save_run(_sample_record_with_timings(), runs_dir=tmp_path)
 
     loaded = load_run(stored.run_id, runs_dir=tmp_path)
 
     assert loaded is not None
     target = loaded.targets[0]
-    assert target.load_duration_ms is None
+    assert target.load_duration_ms == 812.5
     assert target.stage_timings_ms is None
     assert target.graphics_timings_ms is None
     assert target.analyzers[0].phase_timings_ms == ()
@@ -192,7 +194,7 @@ def test_run_stage_timings_are_not_stored(tmp_path: Path) -> None:
 
     payload = json.loads((tmp_path / f"{stored.run_id}.json").read_text(encoding="utf-8"))
     target_payload = payload["targets"][0]
-    assert "load_duration_ms" not in target_payload
+    assert target_payload["load_duration_ms"] == 812.5
     assert "stage_timings_ms" not in target_payload
     assert "graphics_timings_ms" not in target_payload
     assert "phase_timings_ms" not in target_payload["analyzers"][0]
@@ -254,6 +256,80 @@ def test_run_summary_round_trips_through_dict() -> None:
     )
 
     assert RunSummary.from_dict(summary.to_dict()) == summary
+
+
+def test_run_summary_round_trips_its_reusable_timings() -> None:
+    summary = RunSummary(
+        run_id="r1",
+        started_at="2026-09-06T10:00:00Z",
+        finished_at="2026-09-06T10:00:10Z",
+        project_tag="RootProgram",
+        target_count=1,
+        analyzer_count=1,
+        issue_count=0,
+        cancelled=False,
+        timings=RunTimings(
+            total_duration_ms=10_000.0,
+            target_load_ms=NamedTimings.of({"RootProgram": 250.0}),
+            target_total_ms=NamedTimings.of({"RootProgram": 750.0}),
+            analyzer_ms=NamedTimings.of({"variables": 750.0}),
+            selected_analyzers=("variables",),
+        ),
+    )
+
+    restored = RunSummary.from_dict(summary.to_dict())
+
+    assert restored == summary
+    assert restored.timings.total_duration_ms == 10_000.0
+    assert restored.timings.target_load_ms == {"RootProgram": 250.0}
+    assert restored.timings.target_total_ms == {"RootProgram": 750.0}
+    assert restored.timings.analyzer_ms == {"variables": 750.0}
+    assert restored.timings.selected_analyzers == ("variables",)
+
+
+def test_an_old_summary_without_timings_decodes_to_an_empty_model() -> None:
+    payload = dict(
+        RunSummary(
+            run_id="r1",
+            started_at="2026-09-06T10:00:00Z",
+            finished_at="2026-09-06T10:05:00Z",
+            project_tag="RootProgram",
+            target_count=0,
+            analyzer_count=0,
+            issue_count=0,
+            cancelled=False,
+        ).to_dict()
+    )
+    payload.pop("timings", None)
+
+    restored = RunSummary.from_dict(payload)
+
+    assert restored.timings.is_empty
+    assert RunTimings.from_dict({}).is_empty
+
+
+def test_a_summary_sidecar_carries_the_reusable_timings(tmp_path: Path) -> None:
+    stored = save_run(_sample_record_with_timings(), runs_dir=tmp_path)
+
+    payload = json.loads((tmp_path / f"{stored.run_id}.summary").read_text(encoding="utf-8"))
+    timings = payload["timings"]
+    assert timings["target_load_ms"] == {"RootProgram": 812.5}
+    assert timings["target_total_ms"] == {"RootProgram": 9.5}
+    assert timings["analyzer_ms"] == {"variables": 9.5}
+    assert timings["selected_analyzers"] == ["variables"]
+    assert timings["total_duration_ms"] == 300_000.0
+
+    summaries = list_runs(runs_dir=tmp_path)
+    assert summaries[0].timings.target_load_ms == {"RootProgram": 812.5}
+
+
+def test_a_target_record_round_trips_its_load_duration() -> None:
+    target = RunTargetRecord(target_name="RootProgram", load_duration_ms=125.5)
+
+    restored = RunTargetRecord.from_dict(target.to_dict())
+
+    assert restored.load_duration_ms == 125.5
+    assert target.to_dict()["load_duration_ms"] == 125.5
 
 
 def test_save_run_writes_summary_sidecar(tmp_path: Path) -> None:

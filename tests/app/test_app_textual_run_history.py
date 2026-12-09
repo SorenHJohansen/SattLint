@@ -28,6 +28,19 @@ __all__ = [
 ]
 
 
+def _run_results_load_inline(
+    host: app_textual_results_module._ResultsHost,
+    request: app_textual_results_module._ResultsLoadRequest,
+) -> None:
+    """Execute a results load synchronously, so tests never poll a thread."""
+    app_textual_results_module._apply_results_load_result(host, app_textual_results_module._load_results_run(request))
+
+
+@pytest.fixture(autouse=True)
+def _inline_results_load(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(app_textual_results_module, "_start_results_load_thread", _run_results_load_inline)
+
+
 def _module_roots(
     tree: Tree[app_textual_results_module._ModuleSelection | None],
 ) -> list[TreeNode[app_textual_results_module._ModuleSelection | None]]:

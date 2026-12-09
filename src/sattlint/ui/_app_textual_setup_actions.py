@@ -142,6 +142,7 @@ def _activate_view(self: _SetupActionHost, view_name: str) -> None:
     self._active_view = view_name
     self._refresh_view()
     self._set_active_action(None)
+    self._refresh_summary()
     self._refresh_shell_state()
 
 

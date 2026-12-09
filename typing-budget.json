@@ -6,6 +6,13 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "scripts/benchmark_ui_results.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 2,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "scripts/coverage_ledger.py": {
     "any": 0,
     "cast": 0,
@@ -967,9 +974,9 @@
   },
   "src/sattlint/ui/_app_textual_results.py": {
     "any": 0,
-    "cast": 1,
-    "object": 4,
-    "pyright": 1,
+    "cast": 2,
+    "object": 12,
+    "pyright": 2,
     "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_settings.py": {
@@ -1012,6 +1019,13 @@
     "cast": 0,
     "object": 7,
     "pyright": 0,
+    "type_ignore": 0
+  },
+  "src/sattlint/ui/_app_textual_status.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
     "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_widgets.py": {
@@ -1619,9 +1633,9 @@
   "tests/app/test_app_textual_actions.py": {
     "any": 0,
     "cast": 5,
-    "object": 95,
+    "object": 96,
     "pyright": 1,
-    "type_ignore": 4
+    "type_ignore": 5
   },
   "tests/app/test_app_textual_analyze_run.py": {
     "any": 0,
@@ -1666,16 +1680,16 @@
     "type_ignore": 0
   },
   "tests/app/test_app_textual_progress.py": {
-    "any": 0,
+    "any": 1,
     "cast": 0,
-    "object": 6,
+    "object": 9,
     "pyright": 1,
     "type_ignore": 1
   },
   "tests/app/test_app_textual_results.py": {
     "any": 0,
     "cast": 6,
-    "object": 27,
+    "object": 38,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1729,9 +1743,9 @@
     "type_ignore": 1
   },
   "tests/app/test_app_textual_snapshots.py": {
-    "any": 0,
+    "any": 1,
     "cast": 0,
-    "object": 5,
+    "object": 7,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1739,6 +1753,13 @@
     "any": 0,
     "cast": 1,
     "object": 17,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/app/test_app_textual_status.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
     "pyright": 1,
     "type_ignore": 0
   },

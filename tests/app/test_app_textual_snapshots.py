@@ -11,9 +11,11 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
+import sattlint.ui._app_textual_setup_display as setup_display_module
 import tests.helpers.app_textual_support as support
 
 #: The minimum supported terminal: a quarter of a 2560x1440 logical screen.
@@ -120,3 +122,46 @@ def test_app_settings_advanced_quarter_screen(snap_compare: Callable[..., bool])
         app._toggle_advanced()
 
     assert snap_compare(app, press=["ctrl+4"], terminal_size=_MINIMUM_SIZE, run_before=_show_advanced)
+
+
+def _start_busy_job(app: Any, *, started_at: float) -> None:
+    app._busy = True
+    app._active_job_label = "Run selected analyzers"
+    app._active_job_started_at = started_at
+    app._reset_analysis_progress()
+    app._refresh_view()
+    app._refresh_shell_state()
+
+
+def _freeze_job_clock(monkeypatch: pytest.MonkeyPatch, fixed: float) -> None:
+    monkeypatch.setattr(
+        setup_display_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: fixed),
+    )
+
+
+def test_busy_configuration_settings_quarter_screen(
+    snap_compare: Callable[..., bool], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixed = 1000.0
+    _freeze_job_clock(monkeypatch, fixed)
+    app = support.make_textual_app()
+
+    def _start(_pilot: object) -> None:
+        _start_busy_job(app, started_at=fixed - 30)
+
+    assert snap_compare(app, press=["ctrl+3"], terminal_size=_MINIMUM_SIZE, run_before=_start)
+
+
+def test_busy_configuration_settings_large_window(
+    snap_compare: Callable[..., bool], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixed = 1000.0
+    _freeze_job_clock(monkeypatch, fixed)
+    app = support.make_textual_app()
+
+    def _start(_pilot: object) -> None:
+        _start_busy_job(app, started_at=fixed - 30)
+
+    assert snap_compare(app, press=["ctrl+3"], terminal_size=_LARGE_SIZE, run_before=_start)
