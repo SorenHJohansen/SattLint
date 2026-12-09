@@ -994,3 +994,27 @@ def test_persist_analyzer_selection_skips_a_missing_project_and_a_migration() ->
 
     assert app_instance._dirty is True
     assert app_instance._status_message_level == "warning"
+
+
+def test_analysis_refuses_a_dirty_project() -> None:
+    app_instance = make_textual_app()
+    app_instance._dirty = True
+    started: list[object] = []
+    app_instance._start_action = lambda *args, **kwargs: started.append((args, kwargs))
+
+    app_instance._run_selected_analyzers()
+
+    assert started == []
+    assert app_instance._status_message == "Save the configuration before running analysis."
+
+
+def test_change_review_refuses_a_dirty_project() -> None:
+    app_instance = make_textual_app()
+    app_instance._dirty = True
+    pushed: list[object] = []
+    app_instance.push_screen = lambda *args, **kwargs: pushed.append((args, kwargs))
+
+    app_instance._run_generate_change_review()
+
+    assert pushed == []
+    assert app_instance._status_message == "Save the configuration before generating a Change Review."

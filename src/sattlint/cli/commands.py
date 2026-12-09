@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import os
 import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -58,6 +57,7 @@ from ..runs import (
     scan_runs,
     utc_now_iso,
 )
+from ..runs.paths import same_project_path as _same_project_path
 from ..utils.terminal_text import sanitize_terminal_label
 from ._findings import (
     FindingFilters,
@@ -1710,10 +1710,6 @@ def _selector_scope(selector: str, raw_project: str | None) -> tuple[str, str | 
     if raw_project is None and selector.strip().casefold() != _LATEST_SELECTOR:
         return selector, None
     return selector, _scoped_project_path(raw_project)
-
-
-def _same_project_path(left: str, right: str) -> bool:
-    return os.path.normcase(left) == os.path.normcase(right)
 
 
 def _in_project_scope(project_path: str, scope: str | None) -> bool:
