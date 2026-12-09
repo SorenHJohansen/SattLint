@@ -428,7 +428,7 @@ def test_limit_override_notices_name_the_project_and_ceiling_values(tmp_path: Pa
 def test_nested_source_files_are_not_counted(tmp_path: Path) -> None:
     programs = tmp_path / "programs"
     programs.mkdir()
-    (programs / "Small.s").write_text(_PROGRAM.format(name="Small"), encoding="utf-8")
+    (programs / "Small.s").write_text(_PROGRAM.format(name="Small"), encoding="utf-8", newline="\n")
     nested = programs / "nested"
     nested.mkdir()
     (nested / "Huge.s").write_bytes(b"x" * 4096)
