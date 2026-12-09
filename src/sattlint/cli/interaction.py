@@ -1,36 +1,21 @@
-"""CLI-level console interaction bridge for the Textual shell.
+"""Compatibility re-export of the console interaction contract.
 
-The interactive shell is Textual-only. This module defines the interaction
-contract and holds the registered bridge, which the shell installs while it is
-running so the CLI helpers can route prompts through the active app.
+The contract now lives in :mod:`sattlint.application.interaction`. This module
+keeps the historical import path working for existing callers and tests.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass
+from ..application.interaction import (
+    MenuInteraction,
+    clear_textual_menu_interaction,
+    set_textual_menu_interaction,
+    textual_menu_interaction,
+)
 
-
-@dataclass(frozen=True)
-class MenuInteraction:
-    choose_menu_option: Callable[..., str]
-    prompt: Callable[..., str]
-    confirm: Callable[[str], bool]
-    pause: Callable[[], None]
-
-
-_textual_menu_interaction: MenuInteraction | None = None
-
-
-def set_textual_menu_interaction(interaction: MenuInteraction | None) -> None:
-    global _textual_menu_interaction
-    _textual_menu_interaction = interaction
-
-
-def clear_textual_menu_interaction() -> None:
-    global _textual_menu_interaction
-    _textual_menu_interaction = None
-
-
-def textual_menu_interaction() -> MenuInteraction | None:
-    return _textual_menu_interaction
+__all__ = [
+    "MenuInteraction",
+    "clear_textual_menu_interaction",
+    "set_textual_menu_interaction",
+    "textual_menu_interaction",
+]

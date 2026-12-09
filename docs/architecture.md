@@ -61,9 +61,10 @@ context.
 
 | Path | Owns |
 | --- | --- |
-| `src/sattlint/cli/` | Command-line parser, headless commands, startup, menu text, console interaction bridge. |
+| `src/sattlint/cli/` | Command-line parser, headless commands, startup, and menu text. |
 | `src/sattlint/ui/` | Textual application, screens, widgets, view state, keyboard behavior. |
-| `src/sattlint/application/` | Terminal-agnostic workflows: project orchestration, checks execution, findings, run records, output, Change Review entry, subprocess analysis. |
+| `src/sattlint/application/` | Terminal-agnostic workflows: project orchestration, checks execution, finding normalization, run records, output, Change Review entry, subprocess analysis, and the menu interaction port. |
+| `src/sattlint/findings/` | Neutral finding contract: framework issues, report protocol, per-kind metadata, and the analysis finding record shared by reporting, runs, CLI and UI. |
 | `src/sattlint/config/` | Configuration types, defaults, validation, TOML I/O, paths, string capacities, self-check. |
 | `src/sattlint/project/` | `.slproj` model and I/O, parser binding, parser adapter, loading orchestration, project support helpers, project cache bridge. |
 | `src/sattlint/core/` | Semantic snapshot, semantic index, syntax helpers, call signatures, origin matching, logging, profiling, timings, terminal utilities. |
@@ -157,7 +158,7 @@ Framework structure issues and the variable issue records both implement the
 protocol, so the findings layer consumes either without probing private fields.
 
 Severity and human labels have one source: `FINDING_KINDS` in
-`src/sattlint/analyzers/framework/finding_kinds.py`. A kind without an entry
+`src/sattlint/findings/kinds.py`. A kind without an entry
 falls back to `AnalyzerSpec.default_severity`, and a kind without a curated
 label is humanized from its key. Severity is keyed by kind, not by analyzer
 category, because one analyzer can report both proven defects and advice.

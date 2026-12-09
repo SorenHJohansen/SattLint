@@ -10,9 +10,10 @@ from dataclasses import dataclass, replace
 from ..application.findings import (
     AnalysisFinding,
     Severity,
+    analyzer_default_severity,
+    effective_finding_severity,
     finding_data_key,
     finding_kind_for_label,
-    finding_severity,
     known_finding_kinds,
 )
 from ..runs import RunRecord, SkippedRun, list_runs, load_run, scan_runs
@@ -25,26 +26,6 @@ from ._payloads import FindingGroup, FindingPayload, FindingSummary, GroupBy, Ru
 _PROJECT_ANALYZER_TARGET = ""
 
 _SEVERITY_ORDER: tuple[Severity, ...] = ("error", "warning", "info")
-
-
-def analyzer_default_severity(analyzer_key: str) -> Severity:
-    """The delivery default for an analyzer, or ``warning`` outside the catalog."""
-    from ..analyzers.registry import get_default_analyzer_catalog  # noqa: PLC0415
-
-    for metadata in get_default_analyzer_catalog().analyzers:
-        if metadata.spec.key == analyzer_key:
-            return metadata.delivery.severity
-    return "warning"
-
-
-def effective_finding_severity(finding: AnalysisFinding, analyzer_key: str) -> Severity:
-    """The finding's saved severity, its kind severity, or its analyzer default.
-
-    Runs stored before severity was recorded carry ``None``. Resolving the kind
-    first keeps those historical findings consistent with a fresh run instead
-    of widening them to the analyzer's broader default.
-    """
-    return finding.severity or finding_severity(finding.kind) or analyzer_default_severity(analyzer_key)
 
 
 @dataclass(frozen=True, slots=True)

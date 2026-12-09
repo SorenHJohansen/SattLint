@@ -23,11 +23,11 @@ from textual.widgets import Tree as _TreeBase
 
 from ..application.findings import (
     AnalysisFinding,
+    effective_finding_severity,
     finding_data_key,
     format_source_location,
     kind_human_label,
 )
-from ..cli._findings import effective_finding_severity
 from ..models._variable_issues import (
     DECLARATION_ROLE_LOCAL_VARIABLE,
     DECLARATION_ROLE_MODULE_PARAMETER,

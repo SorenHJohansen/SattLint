@@ -7,7 +7,7 @@ both sides must agree on what makes two findings the same one.
 
 from __future__ import annotations
 
-from ..application.findings import AnalysisFinding, finding_data_key
+from ..findings.analysis import AnalysisFinding, finding_data_key
 
 type FindingIdentity = tuple[str, str, str, str | None, tuple[str, ...], str | None, str | None, str, str]
 

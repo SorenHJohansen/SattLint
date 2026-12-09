@@ -12,9 +12,9 @@ from typing import TypeIs
 
 import pytest
 
-from sattlint.application.findings import AnalysisFinding
 from sattlint.cli._findings import flat_findings
 from sattlint.core.timings import NamedTimings, PhaseTiming
+from sattlint.findings.analysis import AnalysisFinding
 from sattlint.runs import (
     RUN_RECORD_SCHEMA_VERSION,
     PruneReport,

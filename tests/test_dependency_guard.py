@@ -170,6 +170,57 @@ def test_analyzers_use_only_the_public_reporting_surface() -> None:
     assert violations == []
 
 
+def test_ui_layer_does_not_import_cli() -> None:
+    """The UI depends on the application layer, never on the CLI surface.
+
+    The only allowed edge between the two surfaces is the lazy shell launch in
+    ``cli/startup.py``. A relative import from any UI module still resolves to
+    ``sattlint.cli`` through the shared import resolver, so both spellings are
+    caught here.
+    """
+    violations: list[str] = []
+    ui_root = SRC_DIR / "ui"
+    for path in sorted(ui_root.rglob("*.py")):
+        base_dotted = _module_dotted_name(path)
+        module = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in _import_nodes(module):
+            for imported in _resolve_imports(node, base_dotted):
+                if _hits_target(imported, "cli"):
+                    violations.append(f"{path.relative_to(SRC_DIR)}: imports {imported} (forbidden: cli)")
+
+    assert violations == []
+
+
+def test_reporting_does_not_import_analyzers() -> None:
+    """Reporting reads the neutral findings package, never the analyzer layer."""
+    violations: list[str] = []
+    reporting_root = SRC_DIR / "reporting"
+    for path in sorted(reporting_root.rglob("*.py")):
+        base_dotted = _module_dotted_name(path)
+        module = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in _import_nodes(module):
+            for imported in _resolve_imports(node, base_dotted):
+                if _hits_target(imported, "analyzers"):
+                    violations.append(f"{path.relative_to(SRC_DIR)}: imports {imported} (forbidden: analyzers)")
+
+    assert violations == []
+
+
+def test_runs_does_not_import_application() -> None:
+    """Run history consumes the finding model directly, not application workflows."""
+    violations: list[str] = []
+    runs_root = SRC_DIR / "runs"
+    for path in sorted(runs_root.rglob("*.py")):
+        base_dotted = _module_dotted_name(path)
+        module = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in _import_nodes(module):
+            for imported in _resolve_imports(node, base_dotted):
+                if _hits_target(imported, "application"):
+                    violations.append(f"{path.relative_to(SRC_DIR)}: imports {imported} (forbidden: application)")
+
+    assert violations == []
+
+
 def test_engine_is_not_imported_below_the_top_layers() -> None:
     # The project loader is the only path into the parser. A second top-level
     # orchestration module must not reappear; every layer reaches the loader

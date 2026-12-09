@@ -174,13 +174,6 @@
     "pyright": 0,
     "type_ignore": 0
   },
-  "src/sattlint/analyzers/framework/issue.py": {
-    "any": 2,
-    "cast": 0,
-    "object": 0,
-    "pyright": 0,
-    "type_ignore": 0
-  },
   "src/sattlint/analyzers/icf/analyzer.py": {
     "any": 1,
     "cast": 1,
@@ -499,7 +492,7 @@
   "src/sattlint/application/findings.py": {
     "any": 0,
     "cast": 0,
-    "object": 10,
+    "object": 7,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -773,6 +766,20 @@
     "any": 0,
     "cast": 0,
     "object": 3,
+    "pyright": 0,
+    "type_ignore": 0
+  },
+  "src/sattlint/findings/analysis.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 3,
+    "pyright": 0,
+    "type_ignore": 0
+  },
+  "src/sattlint/findings/issue.py": {
+    "any": 2,
+    "cast": 0,
+    "object": 0,
     "pyright": 0,
     "type_ignore": 0
   },

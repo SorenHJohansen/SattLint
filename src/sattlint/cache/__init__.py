@@ -804,8 +804,10 @@ CACHE_KEY_SCHEMA_VERSION = 3
 #: against the classes loaded now, so an entry written by a build with a different
 #: model shape must miss even when the key schema is unchanged. Bump this when a
 #: cached model class gains, loses, or reorders a field. Version 2 added the
-#: source span to analyzer issues, which a cached report is decoded into.
-CACHE_MODEL_VERSION = 2
+#: source span to analyzer issues, which a cached report is decoded into. Version 3
+#: moved the analyzer issue record into the findings package, which changes the
+#: module path a cached report pickles it under.
+CACHE_MODEL_VERSION = 3
 #: The resolution foundation a cached entry was resolved with: symbol tables, the
 #: type graph, scope lookup, and the module-type index. A change there changes the
 #: findings without changing the shape of a cached record, so it needs its own
@@ -819,21 +821,21 @@ CACHE_MODEL_VERSION = 2
 #: when a private type is nested inside a public one.
 CACHE_FOUNDATION_VERSION = 7
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
-    "comment-code": "2026-12-09-design-signal",
-    "cyclomatic-complexity": "2026-12-09-design-signal",
-    "sfc": "2026-12-09-design-signal",
-    "variables": "2026-12-09-design-signal",
-    "datatype-fields": "2026-12-09-design-signal",
-    "moduletype-usage": "2026-12-09-design-signal",
-    "module-layout": "2026-12-09-design-signal",
-    "picture-display-paths": "2026-12-09-design-signal",
-    "icf": "2026-12-09-design-signal",
-    "dataflow": "2026-12-09-design-signal",
-    "same-cycle": "2026-12-09-design-signal",
-    "alarm-integrity": "2026-12-09-design-signal",
-    "library-contracts": "2026-12-09-design-signal",
-    "string-capacity": "2026-12-09-design-signal",
-    "string-style": "2026-12-09-design-signal",
+    "comment-code": "2026-12-09-findings-package",
+    "cyclomatic-complexity": "2026-12-09-findings-package",
+    "sfc": "2026-12-09-findings-package",
+    "variables": "2026-12-09-findings-package",
+    "datatype-fields": "2026-12-09-findings-package",
+    "moduletype-usage": "2026-12-09-findings-package",
+    "module-layout": "2026-12-09-findings-package",
+    "picture-display-paths": "2026-12-09-findings-package",
+    "icf": "2026-12-09-findings-package",
+    "dataflow": "2026-12-09-findings-package",
+    "same-cycle": "2026-12-09-findings-package",
+    "alarm-integrity": "2026-12-09-findings-package",
+    "library-contracts": "2026-12-09-findings-package",
+    "string-capacity": "2026-12-09-findings-package",
+    "string-style": "2026-12-09-findings-package",
 }
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol

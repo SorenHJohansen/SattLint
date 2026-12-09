@@ -16,6 +16,8 @@ from ...config.string_capacities import (
 )
 from ...config.types import ConfigDict
 from ...core.timings import PhaseTiming
+from ...findings.issue import Findings, Issue, ReportIssue, empty_issues, format_report_header
+from ...findings.kinds import FINDING_KINDS, FindingKindMetadata
 from ...models.project_graph import ProjectGraph
 from ...models.severity import Severity
 from ._shared_analysis import (
@@ -25,8 +27,6 @@ from ._shared_analysis import (
     VariableAnalysisArtifacts,
     published_variable_analyzer,
 )
-from .finding_kinds import FINDING_KINDS, FindingKindMetadata
-from .issue import Findings, Issue, ReportIssue, format_report_header
 
 type AnalyzerScope = Literal["per-target", "per-run"]
 
@@ -57,10 +57,6 @@ __all__ = [
     "format_report_header",
     "published_variable_analyzer",
 ]
-
-
-def empty_issues() -> list[Issue]:
-    return []
 
 
 class TraceRecorder(Protocol):
