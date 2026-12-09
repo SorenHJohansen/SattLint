@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
-from sattlint.parser_api import ModuleTypeDef, Variable
+from sattlint.parser_api import BasePicture, ModuleCode, ModuleTypeDef, Variable
 
 from ...resolution import TypeGraph
+from ..shared.module_code_walk import (
+    ModuleCodeEntry,
+    build_modulecode_index,
+    iter_modulecode_entries,
+    iter_modulecodes,
+)
+from ..shared.target_origin import TargetOriginFilter
 
 if TYPE_CHECKING:
     from ..variables._variables_contracts import TypedefUsageKey
@@ -20,6 +27,29 @@ class AnalysisPerformanceCounters:
     variable_foundation_builds: int = 0
     variable_root_traversals: int = 0
     local_env_builds: int = 0
+    modulecode_index_builds: int = 0
+
+
+def iter_modulecodes_shared(
+    base_picture: BasePicture,
+    *,
+    shared_artifacts: AnalysisSharedArtifacts | None,
+    moduletype_filter: TargetOriginFilter | None = None,
+) -> Iterator[tuple[list[str], ModuleCode | None]]:
+    """Yield module code pairs, reusing the per-target index when artifacts are available.
+
+    Without shared artifacts this is the uncached ``iter_modulecodes`` walk.
+    """
+
+    if shared_artifacts is None:
+        yield from iter_modulecodes(base_picture, moduletype_filter=moduletype_filter)
+        return
+
+    for entry in iter_modulecode_entries(
+        shared_artifacts.ensure_modulecode_index(base_picture),
+        moduletype_filter=moduletype_filter,
+    ):
+        yield list(entry.module_path), entry.modulecode
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +97,7 @@ class FieldUsageOnlyAnalyzer(Protocol):
 @dataclass(slots=True)
 class AnalysisSharedArtifacts:
     variable_analysis: VariableAnalysisArtifacts | None = None
+    modulecode_index: tuple[ModuleCodeEntry, ...] | None = None
     local_variable_envs: dict[int, dict[str, Variable]] = field(default_factory=lambda: {})
     counters: AnalysisPerformanceCounters = field(default_factory=AnalysisPerformanceCounters)
     # The canonical, fully-run VariablesAnalyzer for the current target (populated by the
@@ -89,12 +120,27 @@ class AnalysisSharedArtifacts:
             self.counters.variable_foundation_builds += 1
         return self.variable_analysis
 
+    def ensure_modulecode_index(self, base_picture: BasePicture) -> tuple[ModuleCodeEntry, ...]:
+        """Lazily materialize the module-code index for this target and memoize it.
+
+        The index is a tuple of immutable entries, so it is shared read-only by
+        every pass that walks module code. It holds parser ``ModuleCode`` and
+        ``ModuleTypeDef`` instances, so it is scoped to one parse and never
+        persisted.
+        """
+        if self.modulecode_index is None:
+            self.modulecode_index = build_modulecode_index(base_picture)
+            self.counters.modulecode_index_builds += 1
+        return self.modulecode_index
+
 
 __all__ = [
     "AnalysisPerformanceCounters",
     "AnalysisSharedArtifacts",
     "FieldUsageOnlyAnalyzer",
+    "ModuleCodeEntry",
     "PublishedVariableAnalyzer",
     "VariableAnalysisArtifacts",
+    "iter_modulecodes_shared",
     "published_variable_analyzer",
 ]

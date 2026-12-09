@@ -21,7 +21,13 @@ from sattlint.parser_api import (
 )
 
 from ...utils.casefolding import identifier_key
-from ..framework import AnalysisContext, Issue, SimpleReport
+from ..framework import (
+    AnalysisContext,
+    AnalysisSharedArtifacts,
+    Issue,
+    SimpleReport,
+    iter_modulecodes_shared,
+)
 from ..shared.module_code_walk import iter_modulecodes
 from ..shared.target_origin import TargetOriginFilter, build_target_origin_filter_for_basepicture
 from ._sfc_fork_checks import (
@@ -161,10 +167,15 @@ def collect_sfc_reachability_findings(
     base_picture: BasePicture,
     *,
     moduletype_filter: TargetOriginFilter | None = None,
+    shared_artifacts: AnalysisSharedArtifacts | None = None,
 ) -> list[SfcReachabilityFinding]:
     findings: list[SfcReachabilityFinding] = []
 
-    for module_path, modulecode in iter_modulecodes(base_picture, moduletype_filter=moduletype_filter):
+    for module_path, modulecode in iter_modulecodes_shared(
+        base_picture,
+        shared_artifacts=shared_artifacts,
+        moduletype_filter=moduletype_filter,
+    ):
         if modulecode is None:
             continue
         for sequence in modulecode.sequences or []:
@@ -177,9 +188,14 @@ def _collect_initial_step_issues(
     base_picture: BasePicture,
     *,
     moduletype_filter: TargetOriginFilter | None = None,
+    shared_artifacts: AnalysisSharedArtifacts | None = None,
 ) -> list[Issue]:
     issues: list[Issue] = []
-    for module_path, modulecode in iter_modulecodes(base_picture, moduletype_filter=moduletype_filter):
+    for module_path, modulecode in iter_modulecodes_shared(
+        base_picture,
+        shared_artifacts=shared_artifacts,
+        moduletype_filter=moduletype_filter,
+    ):
         if modulecode is None:
             continue
         for sequence in modulecode.sequences or []:
@@ -204,10 +220,15 @@ def _collect_fork_issues(
     base_picture: BasePicture,
     *,
     moduletype_filter: TargetOriginFilter | None = None,
+    shared_artifacts: AnalysisSharedArtifacts | None = None,
     selected_issue_kinds: AbstractSet[str] | None = None,
 ) -> list[Issue]:
     issues: list[Issue] = []
-    for finding in collect_sfc_fork_findings(base_picture, moduletype_filter=moduletype_filter):
+    for finding in collect_sfc_fork_findings(
+        base_picture,
+        moduletype_filter=moduletype_filter,
+        shared_artifacts=shared_artifacts,
+    ):
         if selected_issue_kinds is not None and finding.kind not in selected_issue_kinds:
             continue
         host = finding.host_name or "<unnamed>"
@@ -285,12 +306,23 @@ def analyze_sfc(
         base_picture,
         analyzed_target_is_library=bool(analysis_context is not None and analysis_context.target_is_library),
     )
+    shared_artifacts = analysis_context.shared_artifacts if analysis_context is not None else None
 
     issues: list[Issue] = []
     if _should_collect_any_issue_kinds(_SFC_INITIAL_STEP_ISSUE_KINDS):
-        issues.extend(_collect_initial_step_issues(base_picture, moduletype_filter=moduletype_filter))
+        issues.extend(
+            _collect_initial_step_issues(
+                base_picture,
+                moduletype_filter=moduletype_filter,
+                shared_artifacts=shared_artifacts,
+            )
+        )
     if _should_collect_any_issue_kinds(_SFC_REACHABILITY_ISSUE_KINDS):
-        for finding in collect_sfc_reachability_findings(base_picture, moduletype_filter=moduletype_filter):
+        for finding in collect_sfc_reachability_findings(
+            base_picture,
+            moduletype_filter=moduletype_filter,
+            shared_artifacts=shared_artifacts,
+        ):
             branch_context = _format_branch_path(finding.branch_path)
             terminator = _format_terminator(finding.terminated_by)
             data = {
@@ -329,12 +361,19 @@ def analyze_sfc(
                 )
 
     if _should_collect_any_issue_kinds(_SFC_TRANSITION_LOGIC_ISSUE_KINDS):
-        issues.extend(_collect_transition_logic_issues(base_picture, moduletype_filter=moduletype_filter))
+        issues.extend(
+            _collect_transition_logic_issues(
+                base_picture,
+                moduletype_filter=moduletype_filter,
+                shared_artifacts=shared_artifacts,
+            )
+        )
     if _should_collect_any_issue_kinds(SFC_FORK_ISSUE_KINDS):
         issues.extend(
             _collect_fork_issues(
                 base_picture,
                 moduletype_filter=moduletype_filter,
+                shared_artifacts=shared_artifacts,
                 selected_issue_kinds=normalized_selected_issue_kinds,
             )
         )

@@ -23,8 +23,10 @@ from ...models.severity import Severity
 from ._shared_analysis import (
     AnalysisSharedArtifacts,
     FieldUsageOnlyAnalyzer,
+    ModuleCodeEntry,
     PublishedVariableAnalyzer,
     VariableAnalysisArtifacts,
+    iter_modulecodes_shared,
     published_variable_analyzer,
 )
 
@@ -44,6 +46,7 @@ __all__ = [
     "FindingKindMetadata",
     "Findings",
     "Issue",
+    "ModuleCodeEntry",
     "ProgramAstBatchLoader",
     "ProgramAstLoader",
     "PublishedVariableAnalyzer",
@@ -55,6 +58,7 @@ __all__ = [
     "build_analysis_context",
     "empty_issues",
     "format_report_header",
+    "iter_modulecodes_shared",
     "published_variable_analyzer",
 ]
 

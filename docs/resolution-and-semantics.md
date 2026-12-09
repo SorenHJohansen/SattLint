@@ -188,8 +188,8 @@ Leaf expansion uses an explicit policy:
 Per-target analyzers may receive an `AnalysisSharedArtifacts` holder for their
 target. It memoizes work derived from the parsed project, such as the
 variable-analysis foundation (type graph, indices, root environment, and
-any-variable index) and local-variable environments, with performance counters
-for diagnostics.
+any-variable index), local-variable environments, and the module-code index
+that the state-flow passes walk, with performance counters for diagnostics.
 
 The holder is opportunistic:
 
