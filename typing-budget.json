@@ -1744,7 +1744,7 @@
   },
   "tests/app/test_app_textual_setup_coverage.py": {
     "any": 0,
-    "cast": 4,
+    "cast": 6,
     "object": 35,
     "pyright": 1,
     "type_ignore": 0

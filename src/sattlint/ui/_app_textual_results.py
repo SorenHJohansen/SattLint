@@ -1488,6 +1488,10 @@ class _ResultsLoadState:
     generation: int = 0
     project_key: str = ""
     pending_run_id: str | None = None
+    #: A delete-next run whose failed load must clear the selection instead of
+    #: keeping the unreadable run selected. A concurrent refresh for the same
+    #: run must honor this too.
+    suppress_unreadable_run_id: str | None = None
     cache: _CachedResultsRun | None = None
     builder: _ResultsTreeBuilder | None = None
 
@@ -1537,6 +1541,7 @@ def _sync_results_project_generation(self: _ResultsHost) -> _ResultsLoadState:
     if state.project_key and key != state.project_key:
         state.generation += 1
         state.pending_run_id = None
+        state.suppress_unreadable_run_id = None
         state.cache = None
         _cancel_results_tree_builder(self)
     state.project_key = key
@@ -1663,7 +1668,8 @@ def _apply_results_load_result(self: _ResultsHost, result: _ResultsLoadResult) -
             (item for item in self._results_run_summaries if item.run_id == request.run_id),
             None,
         )
-        if request.keep_unreadable_on_failure and summary is not None:
+        suppressed = state.suppress_unreadable_run_id == request.run_id
+        if request.keep_unreadable_on_failure and summary is not None and not suppressed:
             # Keep the listed run selected so it can still be deleted, and make
             # clear that its tree is not renderable.
             self._results_selected_run_id = request.run_id
@@ -1691,6 +1697,7 @@ def _apply_results_load_result(self: _ResultsHost, result: _ResultsLoadResult) -
         self._report_error("Could not load run", result.error or _RESULTS_LOAD_ERROR)
         self._refresh_results_runs_list(summaries=self._results_run_summaries)
         return
+    state.suppress_unreadable_run_id = None
     state.cache = _CachedResultsRun(result.record, result.prepared)
     _render_prepared_results(self, result.record, result.prepared)
     self._refresh_results_runs_list(summaries=self._results_run_summaries)
@@ -2302,6 +2309,10 @@ def _request_results_run_selection(self: _ResultsHost, run_id: str) -> None:
     """
     if not run_id:
         return
+    state = _results_load_state(self)
+    # An explicit selection is not the delete-next flow, so a corrupt record
+    # can again stay selected for deletion.
+    state.suppress_unreadable_run_id = None
     if run_id == getattr(self, "_results_tree_run_id", None):
         # The latest request names the rendered run, so a deferred callback
         # must not load a run the user highlighted in between.
@@ -2434,6 +2445,7 @@ def _apply_deleted_run(self: _ResultsHost, run_id: str) -> None:
     if not remaining:
         self._selected_run_record = None
         self._results_selected_run_id = None
+        state.suppress_unreadable_run_id = None
         self._refresh_results_runs_list(summaries=remaining)
         _show_results_no_runs(self)
         self._refresh_shell_state()
@@ -2442,6 +2454,7 @@ def _apply_deleted_run(self: _ResultsHost, run_id: str) -> None:
     self._selected_run_record = None
     # The run list highlights the in-flight selection once the next record loads.
     state.pending_run_id = next_summary.run_id
+    state.suppress_unreadable_run_id = next_summary.run_id
     self._refresh_shell_state()
     _start_results_run_selection(self, next_summary.run_id, keep_unreadable_on_failure=False)
 
