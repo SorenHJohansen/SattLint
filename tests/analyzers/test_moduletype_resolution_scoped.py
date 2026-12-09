@@ -26,8 +26,6 @@ from sattlint.models.project_graph import ProjectGraph
 from sattlint.resolution.common import (
     find_all_aliases,
     find_all_aliases_upstream,
-    find_module_by_name,
-    get_module_path,
     is_external_to_module,
     varname_base,
     varname_full,
@@ -370,7 +368,7 @@ def test_resolve_module_by_strict_path_reports_close_matches_for_unknown_segment
         _resolve_module_by_strict_path(bp, "Delute")
 
 
-def test_module_lookup_and_scope_helpers_cover_typedef_and_regular_paths():
+def test_scope_helpers_cover_regular_paths():
     local = Variable(name="LocalOnly", datatype=ScalarDatatype.INTEGER)
     mp = Variable(name="FromParam", datatype=ScalarDatatype.INTEGER)
     child = SingleModule(
@@ -387,13 +385,6 @@ def test_module_lookup_and_scope_helpers_cover_typedef_and_regular_paths():
         localvariables=[Variable(name="RootVar", datatype=ScalarDatatype.BOOLEAN)],
         submodules=[child],
     )
-
-    assert find_module_by_name(bp, "mytype") is typedef
-    assert find_module_by_name(bp, "child") is child
-    assert find_module_by_name(bp, "missing") is None
-
-    assert get_module_path(bp, typedef) == ["BasePicture", "TypeDef:MyType"]
-    assert get_module_path(bp, child) == ["BasePicture", "Child"]
 
     assert is_external_to_module(["BasePicture", "Child"], ["BasePicture", "Child"]) is False
     assert is_external_to_module(["BasePicture"], ["BasePicture", "Child"]) is True

@@ -22,9 +22,14 @@ atheris requires Linux and Python 3.11+ (a prebuilt wheel is provided):
 
 ```bash
 python -m pip install -e ".[fuzz]"
-python scripts/fuzz/icf_fuzzer.py -runs=100000 -max_len=4096
-python scripts/fuzz/graphics_fuzzer.py -runs=100000 -max_len=4096
+python scripts/fuzz/icf_fuzzer.py scripts/fuzz/corpus/icf -runs=100000 -max_len=4096
+python scripts/fuzz/graphics_fuzzer.py scripts/fuzz/corpus/graphics -runs=100000 -max_len=4096
 ```
+
+The small synthetic seed corpora in `scripts/fuzz/corpus/` give the mutator
+valid tokens from the start. Atheris writes new coverage-increasing inputs back
+to the corpus directory, so keep a local run's additions out of commits unless
+they are reviewed.
 
 Useful libFuzzer-style flags: `-runs=N` (stop after N inputs), `-max_len=N`
 (input size cap), `-timeout=S` (seconds per input), `-max_total_time=S` (stop

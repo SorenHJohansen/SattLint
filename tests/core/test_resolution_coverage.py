@@ -27,8 +27,6 @@ from sattlint.models.project_graph import ProjectGraph
 from sattlint.resolution._alias_utils import find_all_aliases, find_all_aliases_upstream
 from sattlint.resolution.common import (
     ModuleTypeResolutionCache,
-    find_module_by_name,
-    get_module_path,
     resolve_module_by_strict_path,
     select_moduletype_def_strict,
 )
@@ -197,36 +195,6 @@ def test_resolve_global_name_searches_env_only_and_reports_its_own_location() ->
 # ---------------------------------------------------------------------------
 # Module lookup and module paths
 # ---------------------------------------------------------------------------
-
-
-def _nested_picture() -> tuple[BasePicture, SingleModule, FrameModule, ModuleTypeInstance, SingleModule]:
-    deep = SingleModule(header=_header("Deep"), moduledef=None)
-    frame = FrameModule(header=_header("Frame"), submodules=[deep])
-    instance = ModuleTypeInstance(header=_header("Inst"), moduletype_name="AnyType")
-    middle = SingleModule(header=_header("Middle"), submodules=[instance, frame])
-    bp = BasePicture(header=_header("Root"), submodules=[middle])
-    return bp, middle, frame, instance, deep
-
-
-def test_find_module_by_name_searches_single_and_frame_descendants() -> None:
-    bp, middle, frame, instance, deep = _nested_picture()
-
-    assert find_module_by_name(bp, "middle") is middle
-    assert find_module_by_name(bp, "frame") is frame
-    assert find_module_by_name(bp, "deep") is deep
-    # An instance has no submodules to search, but is still found itself.
-    assert find_module_by_name(bp, "inst") is instance
-    assert find_module_by_name(bp, "absent") is None
-
-
-def test_get_module_path_walks_nested_modules_and_returns_empty_when_absent() -> None:
-    bp, middle, frame, instance, deep = _nested_picture()
-
-    assert get_module_path(bp, middle) == ["Root", "Middle"]
-    assert get_module_path(bp, instance) == ["Root", "Middle", "Inst"]
-    assert get_module_path(bp, frame) == ["Root", "Middle", "Frame"]
-    assert get_module_path(bp, deep) == ["Root", "Middle", "Frame", "Deep"]
-    assert get_module_path(bp, SingleModule(header=_header("Detached"), moduledef=None)) == []
 
 
 def test_strict_path_strips_the_basepicture_prefix() -> None:

@@ -831,6 +831,11 @@ def _add_hidden_global_coupling_issues(self: VariablesAnalyzer) -> None:
         if summary is None:
             continue
 
+        # Scope minimization is the more actionable finding for this
+        # declaration. Do not repeat the same design problem as coupling.
+        if id(variable) in self._root_design_signal_ids:
+            continue
+
         if len(summary.access_by_module) < 2:
             continue
 
@@ -851,6 +856,7 @@ def _add_hidden_global_coupling_issues(self: VariablesAnalyzer) -> None:
                 role=("hidden global coupling across modules: " + ", ".join(module_summaries)),
             )
         )
+        self._root_design_signal_ids.add(id(variable))
         added_issue_count += 1
 
     self.trace("hidden-global-coupling-scan", added_issue_count=added_issue_count)
@@ -877,6 +883,9 @@ def _add_high_fan_in_out_issues(self: VariablesAnalyzer) -> None:
     for variable in self.bp.localvariables or []:
         summary = summaries.get(identifier_key(variable.name))
         if summary is None:
+            continue
+
+        if id(variable) in self._root_design_signal_ids:
             continue
 
         role = _fan_in_out_role(summary, threshold=threshold)
@@ -958,6 +967,7 @@ def _add_global_scope_minimization_issues(self: VariablesAnalyzer) -> None:
                 ),
             )
         )
+        self._root_design_signal_ids.add(id(variable))
         added_issue_count += 1
 
     self.trace(

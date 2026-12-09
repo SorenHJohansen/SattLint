@@ -974,6 +974,30 @@ def test_persist_analyzer_selection_clears_its_own_dirty_flag_on_retry(
     assert app_instance._analyzer_save_failed is False
 
 
+def test_clear_selected_analyzers_keeps_a_failed_save_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app(get_enabled_analyzers_fn=_analyzer_specs)
+    app_instance._analyze_selected_entry_ids = {"alpha"}
+    monkeypatch.setattr(app_instance, "_persist_project", lambda **_kwargs: False)
+    monkeypatch.setattr(app_instance, "_show_analyzer_detail_placeholder", lambda: None)
+
+    app_instance._clear_selected_analyzers()
+
+    assert app_instance._status_message_level == "warning"
+    assert "Could not save the analyzer selection" in app_instance._status_message
+    assert app_instance._analyze_selected_entry_ids == set()
+
+
+def test_select_all_analyzers_keeps_a_failed_save_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app(get_enabled_analyzers_fn=_analyzer_specs)
+    monkeypatch.setattr(app_instance, "_persist_project", lambda **_kwargs: False)
+
+    app_instance._select_all_analyzers()
+
+    assert app_instance._status_message_level == "warning"
+    assert "Could not save the analyzer selection" in app_instance._status_message
+    assert app_instance._analyze_selected_entry_ids == {"alpha"}
+
+
 def test_persist_analyzer_selection_skips_a_missing_project_and_a_migration() -> None:
     no_project = make_textual_app(project=False)
     no_project._persist_analyzer_selection()

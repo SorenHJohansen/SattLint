@@ -909,13 +909,15 @@ def _mark_settings_changed(self: _SettingsHost, message: str) -> None:
         if is_str_keyed_dict(app_analysis)
         else {}
     )
+    failure_message: str | None = None
     try:
         config_module.save_app_settings(config_module.get_config_path(), self._app_only_cfg)
         if ceilings:
             config_module.save_app_analysis_ceilings(config_module.get_config_path(), ceilings)
     except (OSError, ValueError) as exc:
         self._app_settings_unsaved = True
-        self._report_error("Save failed", f"App settings could not be saved: {exc}")
+        failure_message = f"App settings could not be saved: {exc}"
+        self._report_error("Save failed", failure_message)
     else:
         self._app_settings_unsaved = False
     self._refresh_project_scan()
@@ -924,7 +926,10 @@ def _mark_settings_changed(self: _SettingsHost, message: str) -> None:
     self._refresh_view()
     self._set_active_action(None)
     self._refresh_shell_state()
-    self.set_status(message, "success")
+    if failure_message is None:
+        self.set_status(message, "success")
+    else:
+        self.set_status(failure_message, "warning")
 
 
 def _apply_output_retention(self: _SettingsHost) -> None:

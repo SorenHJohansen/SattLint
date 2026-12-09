@@ -430,7 +430,7 @@ def test_textual_setup_add_selected_target_marks_dirty(tmp_path: Path, monkeypat
     assert cfg["analyzed_programs_and_libraries"] == ["TargetA"]
     assert cfg["analyzed_programs_and_libraries"] is not original_targets
     assert app_instance._dirty is True
-    assert messages == ["Added analysis target 'TargetA' from the Setup view."]
+    assert messages == ["Configuration could not be saved. The change stays in memory."]
 
 
 def test_textual_setup_remove_selected_target_marks_dirty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -468,7 +468,7 @@ def test_textual_setup_remove_selected_target_marks_dirty(tmp_path: Path, monkey
     assert cfg["analyzed_programs_and_libraries"] == []
     assert cfg["analyzed_programs_and_libraries"] is not original_targets
     assert app_instance._dirty is True
-    assert messages == ["Removed analysis target 'TargetA' from the Setup view."]
+    assert messages == ["Configuration could not be saved. The change stays in memory."]
 
 
 def test_textual_new_project_creates_configuration_from_the_entered_name(
@@ -969,6 +969,58 @@ def test_textual_setup_save_failure_keeps_the_dirty_flag(monkeypatch: pytest.Mon
 
     assert app_instance._dirty is True
     assert errors == ["Failed to save configuration: Failed to save configuration: read-only configuration"]
+
+
+def test_textual_setup_save_failure_reports_a_warning_not_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+    statuses: list[tuple[str, str]] = []
+
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_project_scan", lambda: None)
+    monkeypatch.setattr(app_instance, "_write_output", lambda _text: None)
+    monkeypatch.setattr(app_instance, "_report_error", lambda _title, _message: None)
+    monkeypatch.setattr(
+        app_instance,
+        "set_status",
+        lambda message, level="info": statuses.append((str(message), str(level))),
+    )
+    monkeypatch.setattr(
+        app_textual_actions_module,
+        "_save_slproj",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("read-only configuration")),
+    )
+
+    app_instance._cfg["program_dir"] = "/some/program/dir"
+    app_instance._mark_setup_changed("updated")
+
+    assert statuses == [("Configuration could not be saved. The change stays in memory.", "warning")]
+
+
+def test_textual_setup_dir_choice_failure_reports_a_warning(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    app_instance = make_textual_app(project=False)
+    statuses: list[tuple[str, str]] = []
+
+    monkeypatch.setattr(app_instance, "_persist_project", lambda **_kwargs: False)
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(
+        app_instance,
+        "set_status",
+        lambda message, level="info": statuses.append((str(message), str(level))),
+    )
+
+    selected_dir = tmp_path / "libraries"
+    selected_dir.mkdir()
+
+    app_instance._apply_setup_dir_choice("ABB_lib_dir", selected_dir, label="ABB_lib_dir", is_list=False)
+
+    assert app_instance._cfg["ABB_lib_dir"] == str(selected_dir)
+    assert statuses == [("Configuration could not be saved. The change stays in memory.", "warning")]
 
 
 def test_textual_open_project_loads_and_unlocks_views(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

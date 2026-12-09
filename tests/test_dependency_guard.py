@@ -117,13 +117,13 @@ def test_guard_sees_imports_nested_in_type_checking_and_functions() -> None:
                 from sattlint.cli import startup
 
             def load() -> None:
-                from sattlint.core.syntax import parse_source_file
+                from sattlint.core.syntax import CodeMode
             """
         )
     )
     imported = {name for node in _import_nodes(module) for name in _resolve_imports(node, "sattlint.core.example")}
     assert "sattlint.cli.startup" in imported
-    assert "sattlint.core.syntax.parse_source_file" in imported
+    assert "sattlint.core.syntax.CodeMode" in imported
 
 
 _PROJECT_LOADER_LAYERS = ("core", "models", "resolution", "graphics", "analyzers")

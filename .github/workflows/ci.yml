@@ -401,10 +401,10 @@ jobs:
         run: uv sync --locked --extra fuzz
 
       - name: ICF reader fuzz smoke
-        run: uv run --frozen python scripts/fuzz/icf_fuzzer.py -runs=200000 -max_len=4096 -timeout=5
+        run: uv run --frozen python scripts/fuzz/icf_fuzzer.py scripts/fuzz/corpus/icf -runs=200000 -max_len=4096 -timeout=5
 
       - name: Graphics validator fuzz smoke
-        run: uv run --frozen python scripts/fuzz/graphics_fuzzer.py -runs=200000 -max_len=4096 -timeout=5
+        run: uv run --frozen python scripts/fuzz/graphics_fuzzer.py scripts/fuzz/corpus/graphics -runs=200000 -max_len=4096 -timeout=5
 
   dependency-audit:
     name: Dependency audit

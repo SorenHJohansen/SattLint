@@ -56,64 +56,64 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-12-09-access-identity",
-        "a3fdc0866e16733ba892d9a10772d2242ba9697243cb9c9ddeb18986899b88aa",
+        "2026-12-09-design-signal",
+        "a69dbc79c433fdd3c20c6d59088ae56c8ac3112adcbfefb705bceb0f9cda0586",
     ),
     "comment-code": (
-        "2026-12-09-access-identity",
-        "634d9f306e94305ba6449230038d062a2fdac952f35ab898ee9b490a242cbc01",
+        "2026-12-09-design-signal",
+        "3bedab926f9e49d65d816ad8c9026443be19fbfb2a1ec5733078046d9db01296",
     ),
     "cyclomatic-complexity": (
-        "2026-12-09-access-identity",
-        "036a69de0c9ed0f70b245a2833e8df1aed9263629fb45b6c53712c333b2624e3",
+        "2026-12-09-design-signal",
+        "b8789a633b336d2617556b7b06134989479379915e21f7d036209c1054f5687e",
     ),
     "dataflow": (
-        "2026-12-09-access-identity",
-        "5d6dfff97273790bddb2735b1289076498caa581cc00882a3cbaa581d7cc7889",
+        "2026-12-09-design-signal",
+        "6199a3c56d20ae2e371541b0ce6b6141deb98d713c4afbe298d720dc60bf918d",
     ),
     "datatype-fields": (
-        "2026-12-09-access-identity",
-        "10804b97d35ea971518483e7c375dbd8751fdf66f9186d2836a9fe3e01fdb549",
+        "2026-12-09-design-signal",
+        "3740a0def3b02df91de4dfcff9866135674287350e01c134a355601bc3db5bf1",
     ),
     "icf": (
-        "2026-12-09-access-identity",
-        "e5eefd52a5b45b4897056cc5e9a86ac301d7dfc7d42fad98a2e6043ffbd7855f",
+        "2026-12-09-design-signal",
+        "9e7cba9613bc644978a5780e74dca4be1ef1c81bbbb173cf4644c933bce8fd13",
     ),
     "library-contracts": (
-        "2026-12-09-access-identity",
-        "155ba15f540c61b32dc46f0dd29f152802c072828628f1689cd9f54e697b5186",
+        "2026-12-09-design-signal",
+        "ac819b79ca836ab1ef454d31d7db8a4d364831082da5b255e98873fc01a85de7",
     ),
     "module-layout": (
-        "2026-12-09-access-identity",
-        "cbccd182e92c1c4085a7e8f32e8886dfbf0f581e5823791187e02c282938192b",
+        "2026-12-09-design-signal",
+        "03889380d1684d4eab35183b78b89d89f6af45a64724af07afc314713e304bb5",
     ),
     "moduletype-usage": (
-        "2026-12-09-access-identity",
-        "a2eae854d9f7f5568efaebc87abb9146b9fa1dbe46bed7dd49a46fdf62d36cc8",
+        "2026-12-09-design-signal",
+        "8d56c4d8be1d0fb3b10817383491e96fd728b765e24653557ba532cf3ae1ef2f",
     ),
     "picture-display-paths": (
-        "2026-12-09-access-identity",
-        "1779ad8a1b7faf58438e60153a54212d300284156cd9309c726ac3861686e2bf",
+        "2026-12-09-design-signal",
+        "37bf7989da1f88e169f819f30e9d7118539404d1b26bca76da7b1330e63cc988",
     ),
     "same-cycle": (
-        "2026-12-09-access-identity",
-        "673907001738d44f3dcd8ba08c04dfd6291c0c45e345f066c7edde6a099fc66c",
+        "2026-12-09-design-signal",
+        "e0c3264dc6a78b8ab9666787b478d3b689bda88de13aa9670cf474bac230a9cd",
     ),
     "sfc": (
-        "2026-12-09-access-identity",
-        "6948cbec3147b84f89db708e3496470449966cf7da6d52965fef162224e1c3f1",
+        "2026-12-09-design-signal",
+        "dbfcf0e6d5710a87378fadc5a1d0b92ba3061f3d3c1f0ee287580468cf943485",
     ),
     "string-capacity": (
-        "2026-12-09-access-identity",
-        "c40583aaa6f19e54f16323acb4d914ed27285bdcb1bfadfb1ffdc4579e3b69c0",
+        "2026-12-09-design-signal",
+        "4ac4e44f6e0dea8eb934438389a916f3379c92e2eb4e26d2af88f7eed44d233e",
     ),
     "string-style": (
-        "2026-12-09-access-identity",
-        "c40583aaa6f19e54f16323acb4d914ed27285bdcb1bfadfb1ffdc4579e3b69c0",
+        "2026-12-09-design-signal",
+        "4ac4e44f6e0dea8eb934438389a916f3379c92e2eb4e26d2af88f7eed44d233e",
     ),
     "variables": (
-        "2026-12-09-access-identity",
-        "1ee4417d57d3f4dfa0055507505c5b6b7ecd7868a9cb55187dd3beac6c12181d",
+        "2026-12-09-design-signal",
+        "4f22ff6efe6315bebb79827bbddf57b45b24c2be9a79713bd33690597e1c5de2",
     ),
 }
 

@@ -1768,6 +1768,26 @@ def test_request_results_run_selection_skips_current_and_pending_runs() -> None:
     assert len(deferred) == 1
 
 
+def test_request_results_run_selection_clears_pending_when_returning_to_the_rendered_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    deferred: list[Callable[[], object]] = []
+    host = SimpleNamespace(_results_tree_run_id="run-a", _results_pending_run_id=None)
+    host.call_after_refresh = deferred.append
+    host._apply_pending_results_run_selection = lambda: None
+
+    results_module._request_results_run_selection(_results_host(host), "run-b")
+    assert host._results_pending_run_id == "run-b"
+    assert len(deferred) == 1
+
+    results_module._request_results_run_selection(_results_host(host), "run-a")
+    assert host._results_pending_run_id is None
+
+    monkeypatch.setattr(results_module, "load_run", lambda _run_id: pytest.fail("a stale run was loaded"))
+
+    results_module._apply_pending_results_run_selection(_results_host(host))
+
+
 def test_apply_pending_results_run_selection_reports_a_missing_run(monkeypatch: pytest.MonkeyPatch) -> None:
     errors: list[tuple[str, str]] = []
     host = SimpleNamespace(_results_pending_run_id="r9", _results_tree_run_id=None)

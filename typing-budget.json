@@ -1675,7 +1675,7 @@
   "tests/app/test_app_textual_results.py": {
     "any": 0,
     "cast": 6,
-    "object": 28,
+    "object": 29,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2067,7 +2067,7 @@
   "tests/core/test_core_infrastructure_coverage.py": {
     "any": 0,
     "cast": 1,
-    "object": 19,
+    "object": 13,
     "pyright": 1,
     "type_ignore": 0
   },

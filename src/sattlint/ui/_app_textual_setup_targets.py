@@ -123,7 +123,10 @@ def _mark_setup_changed(self: _SetupTargetsHost, message: str, *, reset_candidat
     self._refresh_view()
     self._set_active_action(None)
     self._refresh_shell_state()
-    self.set_status(message, "success")
+    if persisted:
+        self.set_status(message, "success")
+    else:
+        self.set_status("Configuration could not be saved. The change stays in memory.", "warning")
 
 
 def _replace_setup_list_value(
@@ -446,7 +449,10 @@ def _apply_setup_dir_choice(
     self._refresh_view()
     self._set_active_action(None)
     self._refresh_shell_state()
-    self.set_status(f"Updated {label} from the Setup view.", "success")
+    if persisted:
+        self.set_status(f"Updated {label} from the Setup view.", "success")
+    else:
+        self.set_status("Configuration could not be saved. The change stays in memory.", "warning")
 
 
 def _open_help_popup(self: _SetupTargetsHost) -> None:

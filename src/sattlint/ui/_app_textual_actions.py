@@ -312,7 +312,7 @@ class _ActionsHost(_QueryHost, Protocol):
     def _refresh_change_review_label(self) -> None: ...
     def _select_all_analyzers(self) -> None: ...
     def _clear_selected_analyzers(self) -> None: ...
-    def _persist_analyzer_selection(self) -> None: ...
+    def _persist_analyzer_selection(self) -> bool: ...
     def _run_selected_analyzers(self) -> None: ...
     def _run_generate_change_review(self) -> None: ...
     def _refresh_setup_target_list(self) -> None: ...
@@ -1443,13 +1443,14 @@ def _load_project_object(
 
 def _apply_loaded_project(self: _ActionsHost, project: SattLintProjectFile) -> None:
     previous_project_path = self._project_path
+    project_changed = previous_project_path != project.path
     self._project = project
     self._edited_analysis_keys = set()
     self._cfg = project.to_default_merged_config_dict(self._app_only_cfg)
     self._project_path = project.path
     # Artifacts from one configuration must not be presented as belonging to
     # another, so the session's last review result is dropped on a project swap.
-    if previous_project_path != project.path:
+    if project_changed:
         self._last_review_outcome = None
     self._project_load_warnings = tuple(project.warnings)
     self._refresh_project_scan()
@@ -1457,7 +1458,10 @@ def _apply_loaded_project(self: _ActionsHost, project: SattLintProjectFile) -> N
     self._startup_output = ""
     self._seed_analyze_selection(project.analyzers)
     self._ast_refresh_pending = True
-    self._clear_session_output()
+    # Reopening the same configuration keeps the Run log; only Clear log
+    # removes its text. A different configuration starts with a clean log.
+    if project_changed:
+        self._clear_session_output()
     self._invalidate_results_run_cache()
     if tuple(self.children):
         for warning in (*project.warnings, *self._project_scan_warnings):

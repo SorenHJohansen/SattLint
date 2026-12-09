@@ -1080,6 +1080,7 @@ def test_global_scope_minimization_skips_summaries_without_access_modules(
         append_issue=issues.append,
         _trace=_ignore,
         trace=_ignore,
+        _root_design_signal_ids=set(),
     )
     summary = issue_collection_module._RootVariableAccessSummary()
     monkeypatch.setattr(
@@ -1111,6 +1112,7 @@ def test_high_fan_in_out_reports_a_writer_only_outlier(monkeypatch: pytest.Monke
         append_issue=issues.append,
         _trace=_ignore,
         trace=_ignore,
+        _root_design_signal_ids=set(),
     )
     summary = issue_collection_module._RootVariableAccessSummary(
         reader_modules={("root", "reader")},

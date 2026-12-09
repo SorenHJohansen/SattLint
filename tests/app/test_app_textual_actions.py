@@ -1454,6 +1454,33 @@ def test_textual_project_picker_open_loads_the_selected_project(
     assert reports == []
 
 
+def test_textual_reopening_the_same_configuration_keeps_the_run_log(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    app_instance = make_textual_app(project=False)
+    cleared: list[str] = []
+    monkeypatch.setattr(app_instance, "_clear_session_output", lambda: cleared.append("clear"))
+    monkeypatch.setattr(app_instance, "_refresh_project_scan", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "_start_project_ast_refresh", lambda: None)
+
+    project = init_project(tmp_path / "reopened" / ".slproj")
+    app_instance._apply_loaded_project(project)
+
+    assert cleared == ["clear"]
+
+    app_instance._apply_loaded_project(project)
+
+    assert cleared == ["clear"]
+
+    other_project = init_project(tmp_path / "other" / ".slproj")
+    app_instance._apply_loaded_project(other_project)
+
+    assert cleared == ["clear", "clear"]
+
+
 def test_textual_project_picker_open_reports_a_load_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     app_instance = make_textual_app()
     loaded: list[object] = []
