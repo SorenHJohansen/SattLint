@@ -25,7 +25,7 @@ FIXTURE_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "sample_sattlin
 # Add a fixture here whenever a real file surfaces a new analyzer crash shape.
 # The file must load through the production project loader without a strict
 # validation failure so the sweep reaches the analyzers.
-ANALYZER_CRASH_FIXTURES = ("EnableExpr",)
+ANALYZER_CRASH_FIXTURES = ("EnableExpr", "LinterTestProgram")
 
 
 def _load_base_picture(stem: str):

@@ -15,6 +15,8 @@ from uuid import uuid4
 from .. import cache as cache_module
 from ..cache.decoding import as_int, as_json_array, as_json_object, as_mapping, as_str
 from ..types import JsonObject, JsonValue
+from .paths import project_path_key as _project_path_key
+from .paths import same_project_path as _same_project_path
 from .types import (
     RUN_RECORD_SCHEMA_VERSION,
     RunAnalyzerRecord,
@@ -367,29 +369,6 @@ class PruneReport:
     #: left for the build that wrote them unless the caller forces removal.
     protected: int = 0
     protected_run_ids: tuple[str, ...] = ()
-
-
-def _same_project_path(left: str, right: str) -> bool:
-    return os.path.normcase(left) == os.path.normcase(right)
-
-
-def _project_path_key(path_text: str) -> str:
-    """A project path key that ignores separators and relative roots.
-
-    A stored run may report ``C:/work/a.slproj`` while the open project is
-    ``C:\\work\\a.slproj``; both name one file. Resolving first folds relative
-    and absolute spellings together, and the platform's own rule then decides
-    which spellings denote one file, so case-different names stay distinct
-    where the filesystem treats them as different files.
-    """
-    if not path_text.strip():
-        return ""
-    path = Path(path_text).expanduser()
-    try:
-        resolved = path.resolve()
-    except OSError:
-        resolved = path
-    return os.path.normcase(str(resolved))
 
 
 def prune_unreadable_runs(

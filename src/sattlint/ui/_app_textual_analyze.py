@@ -555,6 +555,12 @@ def _show_analyzer_detail_placeholder(self: _AnalyzeHost) -> None:
 def _run_selected_analyzers(self: _AnalyzeHost) -> None:
     if not self._targets_action_allowed("analysis"):
         return
+    # Analyze runs the saved project file, so a failed save would make it run
+    # an older configuration than the one on screen. Refuse instead of
+    # silently analyzing stale settings.
+    if self._dirty or self._migration_required:
+        self.set_status("Save the configuration before running analysis.", "warning")
+        return
     selected_keys = self._selected_analyzer_keys()
     if not selected_keys:
         available = tuple(item.entry_id for item in self._available_analyzer_items())
@@ -736,6 +742,11 @@ def _select_all_analyzers(self: _AnalyzeHost) -> None:
 
 def _run_generate_change_review(self: _AnalyzeHost) -> None:
     if not self._targets_action_allowed("analysis"):
+        return
+    # Change Review uses the in-memory configuration while Analyze uses the
+    # saved one. Require a saved configuration so both workflows agree.
+    if self._dirty or self._migration_required:
+        self.set_status("Save the configuration before generating a Change Review.", "warning")
         return
     if not self._setup_has_targets():
         self.set_status("No configured analysis targets are available for Change Review.", "warning")

@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -50,6 +49,7 @@ from ..runs import (
     save_run_acknowledgements,
 )
 from ..runs.finding_keys import finding_acknowledgement_key
+from ..runs.paths import project_path_key as _project_path_key
 from ..utils.casefolding import identifier_key
 from ..utils.terminal_text import sanitize_terminal_label
 from ._app_textual_shared import (
@@ -1254,26 +1254,6 @@ def _current_project_path(self: _ResultsHost) -> str:
     """
     raw_path = self._project_path
     return "" if raw_path is None else str(raw_path)
-
-
-def _project_path_key(path_text: str) -> str:
-    """A project path key that ignores separators and relative roots.
-
-    A stored run may report ``C:/work/a.slproj`` while the open project is
-    ``C:\\work\\a.slproj``; both name one file. Resolving first folds relative
-    and absolute spellings together and uses the platform separator, and the
-    platform's own path rule then decides which spellings denote one file, so
-    two case-different names stay distinct where the filesystem treats them as
-    different files.
-    """
-    if not path_text.strip():
-        return ""
-    path = Path(path_text).expanduser()
-    try:
-        resolved = path.resolve()
-    except OSError:
-        resolved = path
-    return os.path.normcase(str(resolved))
 
 
 def _runs_directory_signature() -> tuple[int, int]:

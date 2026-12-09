@@ -60,13 +60,22 @@ than hanging a CI job.
 | Marker | Use |
 | --- | --- |
 | `slow` | Long-running tests, deselectable with `-m "not slow"`. |
-| `integration` | Tests that combine multiple layers. |
+| `integration` | Tests that spawn a child process or drive the PTY smoke test. |
 | `unit` | Focused unit tests. |
 | `ui` | Textual shell tests, deselectable with `-m "not ui"`. |
 | `parser` | Parser-surface behavior. |
 | `analyzer` | Analyzer behavior. |
 
 Markers are strict: an unregistered marker is a configuration error.
+
+## UI snapshots
+
+`tests/app/test_app_textual_snapshots.py` pins the rendered settings views at
+80x24 and 120x40. Regenerate a snapshot with `--snapshot-update` only after
+reading the rendered diff and confirming the layout change is intended; a bulk
+update accepts every change without review. Add a focused geometry assertion
+when a new view has important layout behavior that a full SVG diff cannot
+describe.
 
 ## Test map
 
