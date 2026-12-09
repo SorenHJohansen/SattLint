@@ -353,12 +353,12 @@ a fragment no longer appears on a coverage pragma line.
 | `analyzers/dataflow/_dataflow_traversal.py` | 464 | The repeat lookup uses the scope that just resolved the variable. | 4 |
 | `analyzers/icf/__init__.py` | 187, 924 | Resolved non-empty paths end on a module node; validation already proved the leaf datatype resolves. | 5 |
 | `analyzers/shared/_validators.py` | 104 | The bounded-literal arm is reachable only for `str` literals, which take the preceding branch. | 5 |
-| `analyzers/string_usage/_checks.py` | 261 | String declarations always resolve a capacity. | 5 |
+| `analyzers/string_usage/_checks.py` | 263 | String declarations always resolve a capacity. | 5 |
 | `analyzers/reset_contamination/__init__.py` | 124 | The visited-set guard is populated before the active-set guard. | 5 |
 | `analyzers/same_cycle.py` | 180, 300 | Every walked path is registered; root typedefs are unique. | 5 |
 | `analyzers/_dependency_usage_scope_support.py` | 130 | A parameter mapping always names a target. | 5 |
 | `analyzers/_registry_dispatch.py` | 70, 71 | Registry wrapper exercised through the registry entry point. | 5 |
-| `analyzers/string_inference.py` | 459, 483, 839, 1033 | Literal bindings always carry a target name, contexts are built from module code, unary operators are `+` or `-`, and callers pass a resolved target name. The guards narrow the Optional and enum types for the checker. | 5 |
+| `core/string_inference/engine.py` | 459, 483, 839, 1033 | Literal bindings always carry a target name, contexts are built from module code, unary operators are `+` or `-`, and callers pass a resolved target name. The guards narrow the Optional and enum types for the checker. | 5 |
 | `change_review/semantic_diff.py` | 339, 341, 349, 766, 794, 976 | Shapes are always tuples; connection and module unions guarantee one side; add/remove arms already returned. | 6 |
 | `change_review/review.py` | 106, 324, 329 | Earlier guards bound the span; one coalesced location and one block always exist. | 6 |
 | `change_review/source.py` | 216 | `split_source_lines` always yields at least one line. | 6 |

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import cast
 
 from ..__version__ import __version__ as current_version
-from ..config.paths import absolute_env_dir, config_path_location
+from .env_paths import absolute_env_dir
 
 UPDATE_CACHE_FILENAME = "update-check.json"
 UPDATE_CHECK_INTERVAL_SECONDS = 24 * 60 * 60
@@ -116,10 +116,10 @@ def update_checks_disabled() -> bool:
     return any(os.environ.get(name, "").strip() for name in _ENV_DISABLES)
 
 
-def updates_enabled_in_config() -> bool:
+def updates_enabled_in_config(config_path: Path) -> bool:
     """Read the user-config update toggle without emitting config diagnostics."""
     try:
-        with config_path_location().open("rb") as handle:
+        with config_path.open("rb") as handle:
             raw = tomllib.load(handle)
     except (OSError, tomllib.TOMLDecodeError):
         return True

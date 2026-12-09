@@ -55,63 +55,63 @@ def _is_wiring(path: Path) -> bool:
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
         "2026-12-09-findings-package",
-        "7365a734987336152cc4d481831350811af2e069d901a2bc2c6afb9464a1c2c4",
+        "a8d46845f0e60c001474807334fdb26cc739dc8c5f68d2ed4c4d710c5ecd6d95",
     ),
     "comment-code": (
         "2026-12-09-findings-package",
-        "08e9f8178414e7c328280391da9f71d1fd0b789146ebdf78e664056286e3ba51",
+        "98e1d411a20047cfcff259e4f07b2deeeb1a60aae34be09e665624eb57843f20",
     ),
     "cyclomatic-complexity": (
         "2026-12-09-findings-package",
-        "86747e8328a34b80f587d0d5b5a31daf8b2c48ea60bfb05f2f21759b5fe0538e",
+        "34f0f46b2d7cd4662005fb27d009afab41061f9f278f810019236068c9bcfa46",
     ),
     "dataflow": (
         "2026-12-09-findings-package",
-        "8fc9a690884f9b8c8843dfa1cdb05134fa7a3e4b6d792a56b3d6afb71ab639ce",
+        "aa4188589836cffa337ff29406f6e09572d9d3931f7f4f38687c34c5b55a7a72",
     ),
     "datatype-fields": (
         "2026-12-09-findings-package",
-        "2f8ed545859560926617ad3c1f8abe2c10704c929cb234bb3b6e496e7774bd6c",
+        "2d92fe8d745f7e8a5036fd861f44a38784c2890198726dae0bdf4c0c3816f5d6",
     ),
     "icf": (
         "2026-12-09-findings-package",
-        "4d99808c3fd7b4f7bb18c8cca9b228fe0cce2be97e1415b917679c0194c89aaf",
+        "50e5ba7ffd83b25c368eafc9da3bff712648100703bb90da7f80743e07435bb4",
     ),
     "library-contracts": (
         "2026-12-09-findings-package",
-        "3180785041f9218fbb3dc4ea636cef0f9da795ff284510a4a190ed416a48bb60",
+        "b469284b4e65ef568f85cce6103143ed0320d3a36c402e86145a5b0d116928e3",
     ),
     "module-layout": (
         "2026-12-09-findings-package",
-        "9c26693e1c65869e84d2495b602ba9d6aac7479d301ae975d2e285f72a146aef",
+        "d163cdfadfc7016536569e6b7d0caeea376f2fb8999356f15aa45fe495e9681b",
     ),
     "moduletype-usage": (
         "2026-12-09-findings-package",
-        "0adab6f4581f946e913588a58e9f3f360bcc34c6d63209bb94f2dc9d5c38a5f0",
+        "349d99839831dc77482232344cc5e7da796a5ad74b6a1cff4d76df8339dd3ad8",
     ),
     "picture-display-paths": (
         "2026-12-09-findings-package",
-        "7aea284a65608bdc8819ee806e9919ee9ad607409eaadab85d8d2817a24443bd",
+        "68496b11b5eb0f8e07f9a9463a6eb31cbbb661be802bbf451a54721dd88a4420",
     ),
     "same-cycle": (
         "2026-12-09-findings-package",
-        "513a3cc803c06592622c01a2315d5bbc3473cec43e8ea5380a875c39ec105532",
+        "588130c9e06ca450d29a170b7c17bb22b2fedd28a8f9606d758cfbaf969c29a2",
     ),
     "sfc": (
         "2026-12-09-findings-package",
-        "5c9bf6ae61921e471b0c340e9c0e76ddd4c8e0c824120feb8b0992291abf92f0",
+        "80600d326d77c60fff152d23f19e6944c9a265e858eebdd4a5533381747f0fac",
     ),
     "string-capacity": (
         "2026-12-09-findings-package",
-        "fdbe47a313df8061697850df6670d960fade2dde8db4906bbda6bb5191272bb3",
+        "e09dbcec1e46d93917d664e7e5c34a183d5c244c174746c29becf26a63cb39a9",
     ),
     "string-style": (
         "2026-12-09-findings-package",
-        "fdbe47a313df8061697850df6670d960fade2dde8db4906bbda6bb5191272bb3",
+        "e09dbcec1e46d93917d664e7e5c34a183d5c244c174746c29becf26a63cb39a9",
     ),
     "variables": (
         "2026-12-09-findings-package",
-        "d93ba3546202d6c49045ff433540a2598d3cf11419c9240378c06eb0616d9db7",
+        "26b34e560f97608c3b22e303b000d2a39a3e4657c9374e7bd35ff4f56be4c0cf",
     ),
 }
 

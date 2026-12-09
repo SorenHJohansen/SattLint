@@ -261,18 +261,17 @@ def test_cached_notice_handles_missing_and_old_versions(tmp_path: Path, monkeypa
 def test_updates_enabled_in_config_reads_the_toggle(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     config = tmp_path / "config.toml"
     config.write_text("[updates]\nenabled = false\n", encoding="utf-8")
-    monkeypatch.setattr(update_cache, "config_path_location", lambda: config)
 
-    assert update_cache.updates_enabled_in_config() is False
+    assert update_cache.updates_enabled_in_config(config) is False
 
     config.write_text("[updates]\nenabled = true\n", encoding="utf-8")
-    assert update_cache.updates_enabled_in_config() is True
+    assert update_cache.updates_enabled_in_config(config) is True
 
     config.write_text("[updates]\nenabled = 1\n", encoding="utf-8")
-    assert update_cache.updates_enabled_in_config() is True
+    assert update_cache.updates_enabled_in_config(config) is True
 
     config.write_text("not toml", encoding="utf-8")
-    assert update_cache.updates_enabled_in_config() is True
+    assert update_cache.updates_enabled_in_config(config) is True
 
 
 def test_update_checks_disabled_for_ci_and_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -301,7 +300,7 @@ def _prepare_update_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pa
     config = tmp_path / "config.toml"
     config.write_text("[updates]\nenabled = true\n", encoding="utf-8")
     monkeypatch.setattr(update_cache, "update_cache_path", lambda: cache)
-    monkeypatch.setattr(update_cache, "config_path_location", lambda: config)
+    monkeypatch.setattr("sattlint.config.paths.config_path_location", lambda: config)
     return cache
 
 
@@ -377,9 +376,8 @@ def test_cached_notice_respects_the_disabled_environment(tmp_path: Path, monkeyp
 def test_updates_enabled_in_config_defaults_without_the_table(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     config = tmp_path / "config.toml"
     config.write_text("debug = false\n", encoding="utf-8")
-    monkeypatch.setattr(update_cache, "config_path_location", lambda: config)
 
-    assert update_cache.updates_enabled_in_config() is True
+    assert update_cache.updates_enabled_in_config(config) is True
 
 
 def test_update_status_payload_none() -> None:
