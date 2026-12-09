@@ -37,8 +37,12 @@ from sattlint.project.io import load_project as load_project_file
 from sattlint.project.loading import (
     _configured_source_roots,
     _enforce_input_limits,
+    _source_size_snapshot,
+    _source_suffixes,
+    _SourceSizeSnapshot,
     cache_manifest_files,
     iter_loaded_projects,
+    load_program_ast,
     load_project,
 )
 from sattlint.project.support import cache_key_for_target, require_analyzed_targets
@@ -97,6 +101,16 @@ def _unexpected_cache_key(_cfg: ConfigDict, _target: str) -> str:
     raise AssertionError("the input preflight must reject before the parser is used")
 
 
+def _source_snapshot(cfg: ConfigDict) -> _SourceSizeSnapshot:
+    """The stat snapshot the preflight accepts, exposed for the test's assertion."""
+    return _source_size_snapshot(
+        _configured_source_roots(cfg),
+        _source_suffixes(cfg),
+        source_byte_limit(cfg),
+        project_byte_limit(cfg),
+    )
+
+
 def test_source_file_over_the_limit_fails_before_parsing(tmp_path: Path) -> None:
     programs = tmp_path / "programs"
     programs.mkdir()
@@ -127,12 +141,17 @@ def test_default_source_limit_accepts_a_multi_megabyte_library_body(tmp_path: Pa
     body = programs / "Large.s"
     with body.open("wb") as handle:
         handle.truncate(9 * 1024 * 1024)
+    cfg = _config(programs, mode="draft")
 
     _enforce_input_limits(
-        _config(programs, mode="draft"),
+        cfg,
         target_name="Large",
         target_names=["Large"],
     )
+
+    snapshot = _source_snapshot(cfg)
+    assert snapshot.file_count == 1
+    assert snapshot.total_bytes == 9 * 1024 * 1024
 
 
 def test_project_total_over_the_limit_fails_with_the_total(tmp_path: Path) -> None:
@@ -165,12 +184,17 @@ def test_only_the_parser_code_suffixes_count_toward_the_limits(tmp_path: Path) -
     (programs / "Small.x").write_bytes(b"x" * 128)
     (programs / "Small.sattline").write_bytes(b"x" * 8192)
     (programs / "Notes.txt").write_bytes(b"x" * 8192)
+    cfg = _config(programs, mode="draft", source_byte_limit=1024, project_byte_limit=1024)
 
     _enforce_input_limits(
-        _config(programs, mode="draft", source_byte_limit=1024, project_byte_limit=1024),
+        cfg,
         target_name="Small",
         target_names=["Small"],
     )
+
+    snapshot = _source_snapshot(cfg)
+    assert snapshot.file_count == 2
+    assert snapshot.total_bytes == 256
 
 
 def test_the_official_mode_counts_only_the_official_extension(tmp_path: Path) -> None:
@@ -178,12 +202,17 @@ def test_the_official_mode_counts_only_the_official_extension(tmp_path: Path) ->
     programs.mkdir()
     (programs / "Small.s").write_bytes(b"x" * 8192)
     (programs / "Small.x").write_bytes(b"x" * 128)
+    cfg = _config(programs, mode="official", source_byte_limit=1024, project_byte_limit=1024)
 
     _enforce_input_limits(
-        _config(programs, mode="official", source_byte_limit=1024, project_byte_limit=1024),
+        cfg,
         target_name="Small",
         target_names=["Small"],
     )
+
+    snapshot = _source_snapshot(cfg)
+    assert snapshot.file_count == 1
+    assert snapshot.total_bytes == 128
 
 
 def test_source_limit_fails_only_the_oversized_target(tmp_path: Path) -> None:
@@ -346,6 +375,10 @@ def test_a_configured_ceiling_allows_a_larger_limit(tmp_path: Path) -> None:
 
     _enforce_input_limits(cfg, target_name="Small", target_names=["Small"])
 
+    # The raised ceiling is accepted and the limit is not narrowed back down.
+    assert source_byte_limit(cfg) == 2_000_000_000
+    assert _source_snapshot(cfg).total_bytes == 4096
+
 
 def _write_project_limits(path: Path) -> None:
     init_project(path)
@@ -395,16 +428,21 @@ def test_limit_override_notices_name_the_project_and_ceiling_values(tmp_path: Pa
 def test_nested_source_files_are_not_counted(tmp_path: Path) -> None:
     programs = tmp_path / "programs"
     programs.mkdir()
-    (programs / "Small.s").write_text(_PROGRAM.format(name="Small"), encoding="utf-8")
+    (programs / "Small.s").write_text(_PROGRAM.format(name="Small"), encoding="utf-8", newline="\n")
     nested = programs / "nested"
     nested.mkdir()
     (nested / "Huge.s").write_bytes(b"x" * 4096)
+    cfg = _config(programs, mode="draft", source_byte_limit=1024, project_byte_limit=1024)
 
     _enforce_input_limits(
-        _config(programs, mode="draft", source_byte_limit=1024, project_byte_limit=1024),
+        cfg,
         target_name="Small",
         target_names=["Small"],
     )
+
+    snapshot = _source_snapshot(cfg)
+    assert snapshot.file_count == 1
+    assert snapshot.total_bytes == len(_PROGRAM.format(name="Small").encode("utf-8"))
 
 
 def test_overlapping_roots_count_a_file_once(tmp_path: Path) -> None:
@@ -415,6 +453,10 @@ def test_overlapping_roots_count_a_file_once(tmp_path: Path) -> None:
     cfg["ABB_lib_dir"] = str(libraries)
 
     _enforce_input_limits(cfg, target_name="UnitA", target_names=["UnitA"])
+
+    snapshot = _source_snapshot(cfg)
+    assert snapshot.file_count == 1
+    assert snapshot.total_bytes == 477
 
 
 def test_a_root_shadowed_by_directory_name_is_not_counted(tmp_path: Path) -> None:
@@ -502,3 +544,40 @@ def test_missing_optional_root_is_omitted_from_the_manifest_and_changes_the_key(
     icf_dir.mkdir()
     after = compute_cache_key(cfg, analysis_target="Unit")
     assert before != after
+
+
+def test_single_program_load_skips_an_oversized_other_configured_target(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    (programs / "Small.s").write_text(_PROGRAM.format(name="Small"), encoding="utf-8")
+    oversized = programs / "Big.s"
+    oversized.write_bytes(b"x" * 4096)
+    cfg = _config(programs, mode="draft", source_byte_limit=1024)
+    cfg["analyzed_programs_and_libraries"] = ["Small", "Big"]
+
+    small_bp, small_graph = load_program_ast(cfg, "Small")
+
+    assert small_graph.program_name_for(small_bp) == "Small"
+    with pytest.raises(ValueError) as excinfo:
+        load_program_ast(cfg, "Big")
+
+    assert str(oversized) in str(excinfo.value)
+
+
+def test_single_program_load_enforces_the_source_limit_before_parsing(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    oversized = programs / "Big.s"
+    oversized.write_bytes(b"x" * 4096)
+
+    with pytest.raises(ValueError) as excinfo:
+        load_program_ast(
+            _config(programs, mode="draft", source_byte_limit=1024),
+            "Big",
+        )
+
+    message = str(excinfo.value)
+    assert str(oversized) in message
+    assert "4096" in message
+    assert "1024" in message
+    assert "[analysis].source_byte_limit" in message

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -56,7 +57,7 @@ class UpdateStatus:
 def _write_cache(path: Path, payload: Mapping[str, object]) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        temp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        temp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
         temp.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
         os.replace(temp, path)
     except OSError:
@@ -69,10 +70,13 @@ def _status_from_cache(payload: Mapping[str, object] | None) -> UpdateStatus | N
     latest = payload.get("latest_version")
     checked_at = payload.get("checked_at")
     error = payload.get("error")
+    checked_at_value = (
+        float(checked_at) if isinstance(checked_at, int | float) and not isinstance(checked_at, bool) else None
+    )
     return UpdateStatus(
         current_version=current_version,
         latest_version=latest if isinstance(latest, str) else None,
-        checked_at=float(checked_at) if isinstance(checked_at, int | float) else None,
+        checked_at=checked_at_value,
         update_available=isinstance(latest, str) and is_newer_version(latest),
         error=error if isinstance(error, str) else None,
     )
@@ -122,7 +126,7 @@ def check_for_update(
     fresh = (
         status is not None
         and status.checked_at is not None
-        and now_value - status.checked_at < UPDATE_CHECK_INTERVAL_SECONDS
+        and max(0.0, now_value - status.checked_at) < UPDATE_CHECK_INTERVAL_SECONDS
     )
     if not force and (fresh or not refresh):
         return status

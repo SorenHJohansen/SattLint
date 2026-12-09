@@ -176,3 +176,23 @@ def test_sarif_quiet_writes_only_the_document(
     captured = capsys.readouterr()
     assert captured.err == ""
     assert json.loads(captured.out)["version"] == "2.1.0"
+
+
+def test_sarif_percent_encodes_spaces_hashes_and_non_ascii(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _write_project(tmp_path / ".slproj")
+    source = tmp_path / "My Project" / "Demo#1 Ü.s"
+    source.parent.mkdir()
+    source.write_text("(* module *)\n", encoding="utf-8")
+    _install(monkeypatch, _run(file=str(source), line=1, project_path=str(project)))
+
+    code = run_cli(["findings", "--run", "run-sarif", "--format", "sarif"])
+
+    assert code == 0
+    result = json.loads(capsys.readouterr().out)["runs"][0]["results"][0]
+    uri = result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+    assert " " not in uri
+    assert "#" not in uri
+    assert "My%20Project" in uri
+    assert "Demo%231%20%C3%9C.s" in uri

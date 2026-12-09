@@ -18,6 +18,7 @@ from ..models.project_graph import ProjectFailure, ProjectGraph
 from ..models.project_graph_warnings import record_project_warning as record_project_warning
 from ..utils.casefolding import identifier_key, unit_key
 from .support import LOAD_FAILURE_MARKER, PARSE_FAILURE_MARKER
+from .targets import configured_root_entries
 
 _STAGE_ORDER = ("load_or_parse", "validate", "attach_graphics", "index")
 log = logging.getLogger("SattLint")
@@ -58,21 +59,21 @@ def _emit_debug_load_summary(
 
     emit_output_fn(
         f"DEBUG load summary for {target_name}: source_files={len(graph.source_files)}, "
-        f"warnings={len(graph.warnings)}, "
-        f"missing={len(graph.missing)}, "
-        f"unavailable_libraries={len(graph.unavailable_libraries)}"
+        f"warnings={len(graph.diagnostics.warnings)}, "
+        f"missing={len(graph.diagnostics.missing)}, "
+        f"unavailable_libraries={len(graph.diagnostics.unavailable_libraries)}"
     )
 
-    if graph.load_stage_timings:
-        emit_output_fn(_format_refresh_stage_timings(dict(graph.load_stage_timings), refresh_mode="full"))
+    if graph.timings.load_stage_timings:
+        emit_output_fn(_format_refresh_stage_timings(dict(graph.timings.load_stage_timings), refresh_mode="full"))
 
-    if graph.graphics_load_timings:
-        emit_output_fn(_format_named_timings("Graphics load phase totals", dict(graph.graphics_load_timings)))
+    if graph.timings.graphics_load_timings:
+        emit_output_fn(_format_named_timings("Graphics load phase totals", dict(graph.timings.graphics_load_timings)))
 
 
 def _attach_analysis_cache_metadata(graph: ProjectGraph, *, cache_key: str, manifest_files: Iterable[Path]) -> None:
-    graph.analysis_cache_key = cache_key
-    graph.analysis_manifest_files = frozenset(manifest_files)
+    graph.cache_provenance.analysis_cache_key = cache_key
+    graph.cache_provenance.analysis_manifest_files = frozenset(manifest_files)
 
 
 def _workspace_dependency_suffixes(mode: CodeMode | str | None) -> tuple[str, ...]:
@@ -109,26 +110,16 @@ def _with_status_line(
 def _iter_workspace_reverse_library_consumer_dependency_files(
     cfg: ConfigDict,
 ) -> Iterator[tuple[str, Path]]:
-    raw_program_dir = cfg.get("program_dir")
-    raw_other_lib_dirs = cfg.get("other_lib_dirs")
-    raw_abb_lib_dir = cfg.get("ABB_lib_dir")
-    if not raw_program_dir:
-        return
-    other_lib_dirs = raw_other_lib_dirs or []
-    base_dirs = [
-        Path(str(raw_program_dir)),
-        *(Path(str(path)) for path in other_lib_dirs),
-        # A library can sit in the vendor root and still import the analyzed
-        # target; the workspace-wide scan sees those consumers only when that
-        # root is part of the search.
-        *([Path(str(raw_abb_lib_dir))] if raw_abb_lib_dir else []),
-    ]
+    # A library-only project has no program_dir, but its consumers can live in
+    # other_lib_dirs or the ABB root. The scan must use the same expanded,
+    # ordered, root-shadowed set that discovery lists targets from.
+    base_entries = configured_root_entries(cfg)
     suffixes = _workspace_dependency_suffixes(cfg.get("mode", "official"))
 
     # One sidecar per program: the most preferred suffix wins, and a program
     # whose preferred sidecar is absent still contributes through the fallback.
     chosen: dict[str, tuple[tuple[int, int], Path]] = {}
-    for directory_rank, base_dir in enumerate(base_dirs):
+    for directory_rank, (base_dir, _kind) in enumerate(base_entries):
         if not base_dir.exists() or not base_dir.is_dir():
             continue
         try:

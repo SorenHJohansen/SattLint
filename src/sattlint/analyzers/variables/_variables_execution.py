@@ -262,6 +262,9 @@ def _reset_analysis_state(self: VariablesAnalyzer) -> None:
     self._limit_to_module_path = None
     _clear_or_set("_phase_timings", [])
     _clear_or_set("_record_component_order_datatypes_seen", set[str]())
+    _clear_or_set("_seen_magic_numbers", set[tuple[int, int, int, int, int | float]]())
+    _clear_or_set("_issue_collection_diversion_depth", 0)
+    _clear_or_set("_root_design_signal_ids", set[int]())
     previous_tracker = getattr(self, "usage_tracker", None)
     self.usage_tracker = UsageTracker(
         record_access_graph=getattr(previous_tracker, "record_access_graph", True),

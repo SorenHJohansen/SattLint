@@ -5,6 +5,7 @@ from sattline_parser.ast import MappingSource
 from sattline_parser.models.ast_model import (
     BasePicture,
     Equation,
+    FrameModule,
     ModuleCode,
     ModuleDef,
     ModuleHeader,
@@ -380,6 +381,66 @@ def test_picture_display_path_analyzer_ignores_resolved_paths() -> None:
     )
 
     assert report.issues == []
+
+
+def _ambiguous_suffix_base_picture() -> BasePicture:
+    def module(
+        name: str, submodules: list[SingleModule | FrameModule | ModuleTypeInstance] | None = None
+    ) -> SingleModule:
+        return SingleModule(
+            header=ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
+            moduledef=ModuleDef(),
+            submodules=submodules or [],
+        )
+
+    return BasePicture(
+        header=ModuleHeader(name="BasePicture", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
+        name="BasePicture",
+        moduledef=ModuleDef(),
+        submodules=[
+            module("Short", [module("A", [module("B", [module("C")])])]),
+            module("Long", [module("S", [module("A", [module("B", [module("C", [module("Target")])])])])]),
+        ],
+    )
+
+
+def test_picture_display_path_analyzer_reports_ambiguous_declaring_module() -> None:
+    base_picture = _ambiguous_suffix_base_picture()
+    base_picture_attachments = graphics_attachments(
+        picture_display_occurrences=[
+            PictureDisplayOccurrence(
+                program_name="BasePicture",
+                declaring_module_path=("BasePicture", "Missing", "Parent", "A", "B", "C"),
+                record=PictureDisplayRecord(
+                    record_index=1,
+                    record_start_line=1,
+                    record_end_line=2,
+                    path_rows=(
+                        PictureDisplayPathRow(
+                            record_index=1,
+                            index_token=ROOT_PATH_STEP,
+                            index_value=0,
+                            kind="literal",
+                            raw_text="+Target",
+                            span=SourceSpan(start=0, end=0, line=1, column=1),
+                        ),
+                    ),
+                ),
+            )
+        ]
+    )
+
+    report = analyze_picture_display_paths(
+        base_picture,
+        string_capacities=STANDARD_STRING_CAPACITIES,
+        graph=graph_with_attachments(base_picture, base_picture_attachments),
+    )
+
+    assert len(report.issues) == 1
+    issue = report.issues[0]
+    assert issue.kind == "picture_display_paths.unresolved"
+    assert (issue.data or {}).get("failure_reason") == "ambiguous_declaring_module"
+    assert "matches several modules" in issue.message
 
 
 def test_picture_display_path_analyzer_reports_generic_variable_path_candidates() -> None:

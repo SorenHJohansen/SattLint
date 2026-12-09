@@ -1,9 +1,8 @@
 """Ownership of the load bookkeeping a project graph carries.
 
 Timings, diagnostics, and cache provenance are separate mutable values, so a
-reader can address one without the others. The graph keeps deprecated flat
-views of each field for one release; these tests pin both the ownership and the
-delegation.
+reader can address one without the others. These tests pin that ownership and
+the compatibility path for a graph pickled before the values were grouped.
 """
 
 from __future__ import annotations
@@ -57,30 +56,6 @@ def test_timings_record_copies_the_accumulators() -> None:
     assert graph.timings.graphics_load_timings_by_program == {"Target": {"attach_graphics": 0.5}}
 
 
-def test_deprecated_timing_views_delegate_to_the_owned_value() -> None:
-    graph = ProjectGraph()
-    graph.timings.load_stage_timings["index"] = 0.25
-    graph.timings.graphics_load_timings["attach_graphics"] = 0.5
-
-    assert graph.load_stage_timings is graph.timings.load_stage_timings
-    assert graph.graphics_load_timings is graph.timings.graphics_load_timings
-
-    graph.load_stage_timings = {"validate": 0.75}
-    graph.graphics_load_timings_by_program = {"Target": {"attach_graphics": 0.5}}
-
-    assert graph.timings.load_stage_timings == {"validate": 0.75}
-    assert graph.timings.graphics_load_timings_by_program == {"Target": {"attach_graphics": 0.5}}
-
-
-def test_deprecated_nested_timing_views_delegate_to_the_owned_value() -> None:
-    graph = ProjectGraph()
-    graph.timings.load_stage_timings_by_program["Target"] = {"index": 0.25}
-    graph.timings.graphics_load_timings_by_program["Target"] = {"attach_graphics": 0.5}
-
-    assert graph.load_stage_timings_by_program == {"Target": {"index": 0.25}}
-    assert graph.graphics_load_timings_by_program == {"Target": {"attach_graphics": 0.5}}
-
-
 def test_timings_and_diagnostics_are_independently_owned() -> None:
     graph = ProjectGraph()
     graph.timings.graphics_load_timings["attach_graphics"] = 0.5
@@ -119,23 +94,6 @@ def test_recording_diagnostics_leaves_the_timing_value_untouched() -> None:
     assert graph.diagnostics.missing == ["parse failed", "code file is missing"]
 
 
-def test_deprecated_diagnostic_views_delegate_to_the_owned_value() -> None:
-    graph = ProjectGraph()
-    graph.diagnostics.missing.append("missing")
-    graph.diagnostics.warnings.append("warning")
-    graph.diagnostics.unavailable_libraries.add("MISSINGLIB")
-    graph.diagnostics.suppressed_diagnostics["UNKNOWN_DATATYPE_NAME"] = 1
-    graph.diagnostics.root_diagnostics["DUPLICATE_VARIABLE_NAME"] = 1
-    graph.diagnostics.failures["A"] = ProjectFailure(name="A", message="failed")
-
-    assert graph.missing is graph.diagnostics.missing
-    assert graph.warnings is graph.diagnostics.warnings
-    assert graph.unavailable_libraries is graph.diagnostics.unavailable_libraries
-    assert graph.suppressed_diagnostics is graph.diagnostics.suppressed_diagnostics
-    assert graph.root_diagnostics is graph.diagnostics.root_diagnostics
-    assert graph.failures is graph.diagnostics.failures
-
-
 def test_cache_provenance_is_its_own_value() -> None:
     graph = ProjectGraph()
     graph.cache_provenance.analysis_cache_key = "project-key"
@@ -150,18 +108,6 @@ def test_cache_provenance_is_its_own_value() -> None:
     assert other.cache_provenance.loaded_from_cache is False
     assert graph.timings.load_stage_timings == {}
     assert graph.diagnostics.missing == []
-
-
-def test_deprecated_provenance_views_delegate_to_the_owned_value() -> None:
-    graph = ProjectGraph()
-
-    graph.analysis_cache_key = "project-key"
-    graph.analysis_manifest_files = frozenset({Path("programs/Target.s")})
-    graph.loaded_from_cache = True
-
-    assert graph.analysis_cache_key == graph.cache_provenance.analysis_cache_key
-    assert graph.analysis_manifest_files == graph.cache_provenance.analysis_manifest_files
-    assert graph.loaded_from_cache is graph.cache_provenance.loaded_from_cache
 
 
 def test_a_graph_pickled_with_flat_load_state_restores_into_the_owned_values() -> None:

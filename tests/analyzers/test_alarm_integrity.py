@@ -57,6 +57,30 @@ def _event_detector_typedef(*, with_default_priority: bool) -> ModuleTypeDef:
     )
 
 
+def _detector_instance(name: str, tag: str, condition: str) -> ModuleTypeInstance:
+    return ModuleTypeInstance(
+        header=_hdr(name),
+        moduletype_name="EventDetector1",
+        parametermappings=[
+            ParameterMapping(
+                target=_varref("Tag"),
+                source_type=MappingSource.VALUE,
+                is_duration=False,
+                is_source_global=False,
+                source_literal=tag,
+            ),
+            ParameterMapping(
+                target=_varref("Condition"),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=False,
+                source=_varref(condition),
+                source_literal=None,
+            ),
+        ],
+    )
+
+
 def test_alarm_integrity_detects_duplicate_tags_across_instances() -> None:
     bp = BasePicture(
         header=_hdr("Root"),
@@ -117,6 +141,37 @@ def test_alarm_integrity_detects_duplicate_tags_across_instances() -> None:
     duplicate_tag_issues = [issue for issue in report.issues if issue.kind == "alarm.duplicate_tag"]
     assert len(duplicate_tag_issues) == 2
     assert all("Unit.Temp.High" in issue.message for issue in duplicate_tag_issues)
+
+
+def test_alarm_integrity_detects_duplicate_tags_for_shared_root_owned_moduletype() -> None:
+    """Two instances of one root-owned type share the tag check across a nested parent."""
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[
+            Variable(name="CondA", datatype=ScalarDatatype.BOOLEAN),
+            Variable(name="CondB", datatype=ScalarDatatype.BOOLEAN),
+        ],
+        moduletype_defs=[_event_detector_typedef(with_default_priority=True)],
+        submodules=[
+            SingleModule(
+                header=_hdr("Parent"),
+                submodules=[
+                    _detector_instance("AlarmA", "Unit.Temp.High", "CondA"),
+                    _detector_instance("AlarmB", "Unit.Temp.High", "CondB"),
+                ],
+            )
+        ],
+        origin_file="Root.s",
+    )
+
+    report = analyze_alarm_integrity(bp)
+
+    duplicate_tag_issues = [issue for issue in report.issues if issue.kind == "alarm.duplicate_tag"]
+    assert len(duplicate_tag_issues) == 2
+    assert {tuple(issue.module_path or []) for issue in duplicate_tag_issues} == {
+        ("Root", "Parent", "AlarmA"),
+        ("Root", "Parent", "AlarmB"),
+    }
 
 
 def test_alarm_integrity_detects_duplicate_conditions_across_instances() -> None:
@@ -1150,6 +1205,41 @@ def test_alarm_integrity_merges_a_sibling_clear_of_a_root_alarm() -> None:
 
     never_cleared_issues = [issue for issue in report.issues if issue.kind == "alarm.never_cleared"]
     assert never_cleared_issues == []
+
+
+def test_alarm_integrity_counts_a_clear_performed_in_a_nested_submodule() -> None:
+    """A clear in a grandchild counts for a root-level alarm condition.
+
+    The nested scope merges the parent environment, so a write there resolves
+    to the same root variable object the alarm source maps.
+    """
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[Variable(name="AlarmTrip", datatype=ScalarDatatype.BOOLEAN)],
+        moduletype_defs=[_event_detector_typedef(with_default_priority=True)],
+        submodules=[
+            _detector_instance("AlarmA", "TRIP", "AlarmTrip"),
+            SingleModule(
+                header=_hdr("Outer"),
+                submodules=[_boolean_write_module("Clearer", False)],
+            ),
+        ],
+        modulecode=ModuleCode(
+            equationblocks=[
+                Equation(
+                    name="Main",
+                    position=(0.0, 0.0),
+                    size=(1.0, 1.0),
+                    code=[FuncCallStmt(call=FuncCall(name="SetBooleanValue", args=(_varref("AlarmTrip"), True)))],
+                )
+            ]
+        ),
+        origin_file="Root.s",
+    )
+
+    report = analyze_alarm_integrity(bp)
+
+    assert [issue for issue in report.issues if issue.kind == "alarm.never_cleared"] == []
 
 
 def _detector_typedef(parameter_names: tuple[str, ...]) -> ModuleTypeDef:

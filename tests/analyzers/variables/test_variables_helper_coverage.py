@@ -21,6 +21,7 @@ from sattlint.analyzers.variables import _variables_mapping_refs as mapping_refs
 from sattlint.analyzers.variables import _variables_output_bindings as variables_output_bindings_module
 from sattlint.analyzers.variables._variables_analyzer_facade import VariablesAnalyzerFacadeMixin
 from sattlint.analyzers.variables._variables_facade_properties import VariablesAnalyzerFacadePropertiesMixin
+from sattlint.core.string_inference import contexts as string_contexts_module
 from sattlint.reporting.variables_report import (
     FieldPathVariableIssue,
     UnusedDatatypeFieldIssue,
@@ -262,13 +263,13 @@ def test_variable_utils_cover_mapping_and_origin_fallback_branches(monkeypatch: 
     assert variable_utils_module.same_origin_file_stem("root.s", None) is False
     assert variable_utils_module.same_origin_file_stem("Dir/Root.S", "root.g") is True
 
-    original_path = variable_utils_module.Path
+    original_path = string_contexts_module.Path
 
     class RaisingPath:
         def __init__(self, path: str) -> None:
             raise ValueError(path)
 
-    monkeypatch.setattr(variable_utils_module, "Path", RaisingPath)
+    monkeypatch.setattr(string_contexts_module, "Path", RaisingPath)
     try:
         assert variable_utils_module.same_origin_file_stem("Root.s", "root.g") is True
         assert (
@@ -292,7 +293,7 @@ def test_variable_utils_cover_mapping_and_origin_fallback_branches(monkeypatch: 
             is True
         )
     finally:
-        monkeypatch.setattr(variable_utils_module, "Path", original_path)
+        monkeypatch.setattr(string_contexts_module, "Path", original_path)
 
     assert variable_utils_module.matches_root_origin(None, "Root.s") is True
     assert (

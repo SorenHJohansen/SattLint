@@ -193,6 +193,77 @@ def test_partial_child_exit_surfaces_per_target_failures(
     )
 
 
+def test_a_failed_child_run_id_is_returned_on_a_partial_exit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    envelope = {
+        "schema_version": 1,
+        "command": "analyze",
+        "record_type": "envelope",
+        "run_id": None,
+        "failures": [{"target": "Bad", "kind": "load", "message": "could not be loaded"}],
+        "failed_targets": 1,
+    }
+
+    def command(*, output_path: Path, run_id_path: Path | None, **_kwargs: object) -> list[str]:
+        assert run_id_path is not None
+        script = (
+            "import json\n"
+            f"open({str(output_path)!r}, 'w', encoding='utf-8').write(json.dumps({envelope!r}) + '\\n')\n"
+            f"open({str(run_id_path)!r}, 'w', encoding='utf-8').write('failed-run-id\\n')\n"
+            "raise SystemExit(2)\n"
+        )
+        return [sys.executable, "-c", script]
+
+    monkeypatch.setattr(subprocess_analysis_module, "_analyze_command", command)
+
+    result = run_checks_result_in_subprocess(
+        _analysis_cfg(),
+        ["comment-code"],
+        project_path=str(tmp_path / "project.slproj"),
+    )
+
+    assert result.total_failed_targets == 1
+    assert result.run_id == "failed-run-id"
+
+
+def test_a_failed_child_run_id_is_returned_on_an_error_exit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    error_envelope = {
+        "schema_version": 1,
+        "command": "error",
+        "error": {
+            "code": "target_load_failed",
+            "message": "Analysis stopped because 1 target(s) could not be loaded.",
+            "details": {"Bad": "could not be loaded"},
+        },
+    }
+
+    def command(*, output_path: Path, run_id_path: Path | None, **_kwargs: object) -> list[str]:
+        assert run_id_path is not None
+        script = (
+            "import json, sys\n"
+            f"open({str(run_id_path)!r}, 'w', encoding='utf-8').write('failed-run-id\\n')\n"
+            f"sys.stderr.write(json.dumps({error_envelope!r}) + '\\n')\n"
+            "raise SystemExit(2)\n"
+        )
+        return [sys.executable, "-c", script]
+
+    monkeypatch.setattr(subprocess_analysis_module, "_analyze_command", command)
+
+    result = run_checks_result_in_subprocess(
+        _analysis_cfg(),
+        ["comment-code"],
+        project_path=str(tmp_path / "project.slproj"),
+    )
+
+    assert [failure.target_name for failure in result.failures] == ["Bad"]
+    assert result.run_id == "failed-run-id"
+
+
 def test_non_partial_child_exit_keeps_the_generic_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

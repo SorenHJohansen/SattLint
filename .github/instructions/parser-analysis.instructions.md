@@ -14,7 +14,7 @@ applyTo: ["src/sattlint/parser_api.py", "src/sattlint/project/parser_adapter.py"
 - Parser AST collections are tuples. A walker that tests `isinstance(value, list)` silently skips them; accept list and tuple.
 - Bump every cache version when the parser model changes shape. A renamed enum, a replaced field, or a changed collection type changes the pickled AST, and a stale entry must be rejected rather than decoded.
 - Module layout blocks are singular (`moduledef`, `modulecode`), and a module type definition has no parameter mappings. A mapping belongs to the submodule or module-type instance that invokes it.
-- Unit and dependency names are SattLine identifiers of at most 20 characters, so fixture file names must comply or the loader refuses to resolve them.
+- Unit and dependency names are SattLine identifiers with no fixed length bound: the discovery rule accepts any legal bare file-name component and refuses separators, drive or stream colons, control characters, and the Windows-invalid filename characters. Fixture file names must satisfy that rule or the loader refuses to resolve them; a longer name such as a 21-character unit still resolves.
 - Do not add silent fallback behavior around parser validation; SattLint keeps its raise-on-first-error policy in `sattlint.validation.policy`.
 - Minimal fixtures still need three header `STRING` lines before `BasePicture`.
 - Compare unit and module-type names with `utils.casefolding.unit_key`/`unit_equal`, which use the parser's CP1252 language identity (`Straße` stays distinct from `STRASSE`). Use `.casefold()` only for plain text that is not a name the parser owns.

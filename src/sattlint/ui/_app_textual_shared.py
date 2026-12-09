@@ -18,7 +18,7 @@ from textual.containers import VerticalScroll
 from textual.css.query import NoMatches, WrongType
 from textual.widgets import Static
 
-from ..cli.interaction import MenuInteraction
+from ..application.interaction import MenuInteraction
 from ..config.types import ConfigDict
 from ..project.root_order import ordered_roots
 from ..project.targets import ProjectTargetCandidate, scan_project_target_candidates

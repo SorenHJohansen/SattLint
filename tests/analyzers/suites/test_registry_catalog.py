@@ -78,6 +78,19 @@ def test_builtin_analyzer_delivery_severity_defaults():
     }
 
 
+def test_builtin_specs_carry_the_template_report_cache_version() -> None:
+    from sattlint.analyzers._registry_spec_templates import default_spec_templates  # noqa: PLC0415
+    from sattlint.analyzers._registry_specs import build_default_analyzers  # noqa: PLC0415
+
+    templates = {template.key: template for template in default_spec_templates()}
+    specs = {spec.key: spec for spec in build_default_analyzers()}
+
+    assert set(specs) == set(templates)
+    for key, template in templates.items():
+        assert template.version
+        assert specs[key].version == template.version
+
+
 def test_default_runner_closures_reach_every_declared_entrypoint(monkeypatch: pytest.MonkeyPatch) -> None:
     from sattlint.analyzers import _registry_specs as registry_specs_module  # noqa: PLC0415
     from sattlint.analyzers._registry_spec_templates import default_spec_templates  # noqa: PLC0415

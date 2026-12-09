@@ -1595,6 +1595,46 @@ def test_results_run_summaries_are_cached_until_invalidated(
     assert len(calls) == 2
 
 
+def test_results_run_summaries_reload_when_the_run_directory_changes(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    runs_dir = tmp_path / "runs"
+    runs_dir.mkdir()
+    first = SimpleNamespace(run_id="first", project_path="/p/a.slproj", project_tag="RootProgram")
+    second = SimpleNamespace(run_id="second", project_path="/p/a.slproj", project_tag="RootProgram")
+    summaries: list[SimpleNamespace] = [first]
+    calls: list[int] = [0]
+
+    def _list_runs(**_kwargs: object) -> list[SimpleNamespace]:
+        calls[0] += 1
+        return list(summaries)
+
+    monkeypatch.setattr(results_module, "list_runs", _list_runs)
+    monkeypatch.setattr(results_module, "runs_dir_location", lambda: runs_dir)
+    app_instance = SimpleNamespace(
+        _cfg={"analyzed_programs_and_libraries": ["RootProgram"]},
+        _project_path=Path("/p/a.slproj"),
+        _results_run_summaries_cache=(),
+        _results_run_summaries_cache_key=None,
+        _results_run_summaries_cache_epoch=0,
+    )
+    app_instance._current_project_path = lambda: results_module._current_project_path(_results_host(app_instance))
+    host = _results_host(app_instance)
+
+    assert [summary.run_id for summary in results_module._results_run_summaries(host)] == ["first"]
+    assert [summary.run_id for summary in results_module._results_run_summaries(host)] == ["first"]
+    assert calls == [1]
+
+    # Another process saved a run: the store directory changed, so the cached
+    # listing is not reused.
+    (runs_dir / "second.json").write_text("{}", encoding="utf-8")
+    summaries.insert(0, second)
+
+    assert [summary.run_id for summary in results_module._results_run_summaries(host)] == ["second", "first"]
+    assert calls == [2]
+
+
 def test_results_run_summaries_match_the_project_path_and_drop_legacy_runs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2356,13 +2396,19 @@ def test_apply_results_list_index_ignores_an_out_of_range_index() -> None:
 
 def test_refresh_results_runs_list_returns_when_the_list_is_missing() -> None:
     query_error = NoMatches
+    queried: list[str] = []
 
-    def _raise_lookup_error(*_args: object, **_kwargs: object) -> object:
+    def _raise_lookup_error(selector: str, *_args: object, **_kwargs: object) -> object:
+        queried.append(selector)
         raise query_error("no results list")
 
     host = SimpleNamespace(query_exactly_one=_raise_lookup_error)
 
     results_module._refresh_results_runs_list(_results_host(host))
+
+    # The lookup fails before the run summaries are recorded on the host.
+    assert queried == ["#results-runs-list"]
+    assert host._results_run_summaries == []
 
 
 def test_acknowledgement_toggle_ignores_other_runs() -> None:
@@ -2448,8 +2494,59 @@ def test_refresh_results_view_reports_an_unloadable_run(monkeypatch: pytest.Monk
 
     results_module._refresh_results_view(_results_host(host))
 
-    assert host._selected_run_record is None
+    assert host._selected_run_record is not None
+    assert host._selected_run_record.run_id == summary.run_id
+    assert host._results_unreadable_run_id == summary.run_id
     assert errors == [("Could not load run", "That run could not be loaded.")]
+
+
+def test_refresh_results_view_tracks_a_listed_run_whose_record_cannot_be_opened(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    summary = RunSummary.from_record(_record())
+    errors: list[tuple[str, str]] = []
+    host = SimpleNamespace(
+        _results_run_summaries=[summary],
+        _selected_run_record=None,
+        _results_selected_run_id=None,
+    )
+    host._refresh_results_runs_list = lambda summaries=None: None
+    host._report_error = lambda title, message: errors.append((title, message))
+    monkeypatch.setattr(results_module, "load_run", lambda _run_id: None)
+
+    results_module._refresh_results_view(_results_host(host))
+
+    assert host._selected_run_record is not None
+    assert host._selected_run_record.run_id == summary.run_id
+    assert host._results_selected_run_id == summary.run_id
+    assert host._results_unreadable_run_id == summary.run_id
+    assert errors == [("Could not load run", "That run could not be loaded.")]
+
+
+def test_delete_selected_run_removes_a_listed_run_whose_record_cannot_be_opened(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    deleted: list[str] = []
+    applied: list[str] = []
+    messages: list[str] = []
+    summary = RunSummary.from_record(_record())
+    host = SimpleNamespace(
+        _selected_run_record=None,
+        _results_selected_run_id=summary.run_id,
+        _active_request=None,
+        _results_run_summaries=[summary],
+    )
+    host.set_status = lambda message, level="info": messages.append(message)
+    host.push_screen = lambda _screen, callback=None: callback(True) if callback is not None else None
+    host._refresh_shell_state = lambda: None
+    monkeypatch.setattr(results_module, "delete_run", lambda run_id: deleted.append(run_id) or True)
+    monkeypatch.setattr(results_module, "_apply_deleted_run", lambda _host, run_id: applied.append(run_id))
+
+    results_module._delete_selected_run(_results_host(host))
+
+    assert deleted == [summary.run_id]
+    assert applied == [summary.run_id]
+    assert messages == [f"Deleted run {summary.run_id}."]
 
 
 def test_delete_selected_run_reports_no_selection() -> None:
@@ -2513,6 +2610,26 @@ def test_request_results_run_selection_skips_current_and_pending_runs() -> None:
     assert len(deferred) == 1
 
 
+def test_request_results_run_selection_clears_pending_when_returning_to_the_rendered_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    deferred: list[Callable[[], object]] = []
+    host = SimpleNamespace(_results_tree_run_id="run-a", _results_pending_run_id=None)
+    host.call_after_refresh = deferred.append
+    host._apply_pending_results_run_selection = lambda: None
+
+    results_module._request_results_run_selection(_results_host(host), "run-b")
+    assert host._results_pending_run_id == "run-b"
+    assert len(deferred) == 1
+
+    results_module._request_results_run_selection(_results_host(host), "run-a")
+    assert host._results_pending_run_id is None
+
+    monkeypatch.setattr(results_module, "load_run", lambda _run_id: pytest.fail("a stale run was loaded"))
+
+    results_module._apply_pending_results_run_selection(_results_host(host))
+
+
 def test_apply_pending_results_run_selection_reports_a_missing_run(monkeypatch: pytest.MonkeyPatch) -> None:
     errors: list[tuple[str, str]] = []
     host = SimpleNamespace(_results_pending_run_id="r9", _results_tree_run_id=None)
@@ -2525,16 +2642,32 @@ def test_apply_pending_results_run_selection_reports_a_missing_run(monkeypatch: 
     assert errors == [("Could not load run", "That run could not be loaded.")]
 
 
-def test_render_selected_run_does_nothing_without_a_record() -> None:
-    results_module._render_selected_run(
-        _results_host(
-            SimpleNamespace(
-                _selected_run_record=None,
-                _results_tree_widget=None,
-                _results_findings_widget=None,
-            )
-        )
+def test_render_selected_run_does_not_render_an_unreadable_shell() -> None:
+    errors: list[tuple[str, str]] = []
+    host = SimpleNamespace(
+        _selected_run_record=_run_record("corrupt"),
+        _results_unreadable_run_id="corrupt",
     )
+    host._report_error = lambda title, message: errors.append((title, message))
+
+    results_module._render_selected_run(_results_host(host))
+
+    assert errors == [("Could not load run", "That run could not be loaded.")]
+
+
+def test_render_selected_run_does_nothing_without_a_record() -> None:
+    host = SimpleNamespace(
+        _selected_run_record=None,
+        _results_tree_widget=None,
+        _results_findings_widget=None,
+    )
+
+    results_module._render_selected_run(_results_host(host))
+
+    # No run is selected, so the panes are left unpopulated and no tree is built.
+    assert host._selected_run_record is None
+    assert host._results_tree_widget is None
+    assert host._results_findings_widget is None
 
 
 def test_tree_selection_handler_ignores_nodes_without_a_module() -> None:
@@ -2542,8 +2675,12 @@ def test_tree_selection_handler_ignores_nodes_without_a_module() -> None:
         "Tree.NodeSelected[results_module._ResultsNodeData]",
         SimpleNamespace(node=SimpleNamespace(data=None)),
     )
+    host = SimpleNamespace(_selected_results_module=None)
 
-    results_module.on_tree_node_selected(_results_host(SimpleNamespace()), event)
+    results_module.on_tree_node_selected(_results_host(host), event)
+
+    # A node without module data must not change the selected module.
+    assert host._selected_results_module is None
 
 
 def test_select_results_module_records_the_selection_without_a_findings_pane() -> None:
@@ -2752,6 +2889,7 @@ def test_results_tree_adds_run_information_problems_and_warnings() -> None:
         status="failed",
         truncated=True,
         truncation_note="too many findings",
+        reported_occurrence_count=5,
         failures=(RunFailure(kind="target", message="could not load", target="Root"),),
     )
     tree = results_module._new_results_tree()
@@ -2772,6 +2910,7 @@ def test_results_tree_adds_run_information_problems_and_warnings() -> None:
     info_lines = [_label_text(node).plain for node in information.children]
     assert "Status: failed" in info_lines
     assert any(line.startswith("Record: truncated") for line in info_lines)
+    assert any("Reported occurrences: 5 (stored 1)" in line for line in info_lines)
 
     problem_lines = [_label_text(node).plain for node in tree.root.children[1].children]
     assert any("Root: could not load" in line for line in problem_lines)
@@ -2847,3 +2986,11 @@ def test_run_information_and_problems_include_cancelled_and_analyzer_detail() ->
     assert "Cancelled: yes" in info
     assert any("Root/variables: analyzer exploded" in line for line in problems)
     assert any("Root/variables: failed - bad input" in line for line in problems)
+
+
+def test_run_information_omits_reported_occurrences_when_counts_match() -> None:
+    record = replace(_record(), truncated=True, reported_occurrence_count=_record().occurrence_count)
+
+    info = results_module._run_information_lines(record)
+
+    assert not any("Reported occurrences" in line for line in info)

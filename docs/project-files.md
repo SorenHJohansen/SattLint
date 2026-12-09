@@ -209,7 +209,9 @@ directory live in the user configuration, so opening a project does not reset
 them to built-in defaults.
 
 The analyzer settings table is merged field by field, so a project can override
-one threshold and inherit the rest.
+one threshold and inherit the rest. Saving the project writes only the analysis
+keys the project already declares or that you edit in Configuration Settings;
+inherited user values are not copied into the file.
 
 ## Validation and warnings
 

@@ -261,18 +261,17 @@ def test_cached_notice_handles_missing_and_old_versions(tmp_path: Path, monkeypa
 def test_updates_enabled_in_config_reads_the_toggle(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     config = tmp_path / "config.toml"
     config.write_text("[updates]\nenabled = false\n", encoding="utf-8")
-    monkeypatch.setattr(update_cache, "config_path_location", lambda: config)
 
-    assert update_cache.updates_enabled_in_config() is False
+    assert update_cache.updates_enabled_in_config(config) is False
 
     config.write_text("[updates]\nenabled = true\n", encoding="utf-8")
-    assert update_cache.updates_enabled_in_config() is True
+    assert update_cache.updates_enabled_in_config(config) is True
 
     config.write_text("[updates]\nenabled = 1\n", encoding="utf-8")
-    assert update_cache.updates_enabled_in_config() is True
+    assert update_cache.updates_enabled_in_config(config) is True
 
     config.write_text("not toml", encoding="utf-8")
-    assert update_cache.updates_enabled_in_config() is True
+    assert update_cache.updates_enabled_in_config(config) is True
 
 
 def test_update_checks_disabled_for_ci_and_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -301,7 +300,7 @@ def _prepare_update_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pa
     config = tmp_path / "config.toml"
     config.write_text("[updates]\nenabled = true\n", encoding="utf-8")
     monkeypatch.setattr(update_cache, "update_cache_path", lambda: cache)
-    monkeypatch.setattr(update_cache, "config_path_location", lambda: config)
+    monkeypatch.setattr("sattlint.config.paths.config_path_location", lambda: config)
     return cache
 
 
@@ -347,6 +346,9 @@ def test_write_cache_ignores_oserror(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     monkeypatch.setattr(Path, "write_text", _fail)
     update_check._write_cache(tmp_path / "update.json", {"latest_version": "2026.12.2"})
 
+    # The cache write failure leaves no partial artifact behind.
+    assert list(tmp_path.glob("update.json*")) == []
+
 
 def test_read_cache_rejects_non_object_payload(tmp_path: Path) -> None:
     cache = tmp_path / "update.json"
@@ -374,9 +376,8 @@ def test_cached_notice_respects_the_disabled_environment(tmp_path: Path, monkeyp
 def test_updates_enabled_in_config_defaults_without_the_table(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     config = tmp_path / "config.toml"
     config.write_text("debug = false\n", encoding="utf-8")
-    monkeypatch.setattr(update_cache, "config_path_location", lambda: config)
 
-    assert update_cache.updates_enabled_in_config() is True
+    assert update_cache.updates_enabled_in_config(config) is True
 
 
 def test_update_status_payload_none() -> None:
@@ -412,3 +413,33 @@ def test_text_command_skips_the_advisory_when_updates_are_disabled(
 
     assert run_cli(["analyzers", "list"]) == 0
     assert "Update available" not in capsys.readouterr().err
+
+
+def test_pre_release_is_not_newer_than_the_release() -> None:
+    assert update_check.is_newer_version("2026.12.1rc1", "2026.12.1") is False
+
+
+def test_post_release_and_v_prefix_are_compared_by_calendar_base() -> None:
+    assert update_check.is_newer_version("2026.12.1.post1", "2026.12.1") is True
+    assert update_check.is_newer_version("v2026.12.2", "2026.12.1") is True
+    assert update_check.is_newer_version("v2026.12.1", "2026.12.1") is False
+
+
+def test_a_malformed_checked_at_is_ignored() -> None:
+    status = update_check._status_from_cache({"latest_version": "2026.12.2", "checked_at": "not a number"})
+
+    assert status is not None
+    assert status.checked_at is None
+
+
+def test_non_calendar_versions_fall_back_to_string_comparison() -> None:
+    assert update_check.is_newer_version("beta", "2026.12.1") is True
+    assert update_check.is_newer_version("beta", "beta") is False
+
+
+def test_unknown_suffix_is_older_than_the_release() -> None:
+    assert update_check.is_newer_version("2026.12.1.unknown", "2026.12.1") is False
+
+
+def test_equal_rank_suffixes_compare_lexically() -> None:
+    assert update_check.is_newer_version("2026.12.1.zzz", "2026.12.1.yyy") is True

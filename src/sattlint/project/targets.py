@@ -20,9 +20,9 @@ from pathlib import Path
 from typing import cast
 
 from ..config.types import ConfigDict, ConfigMode
-from ..parser_api import LoadMode, UnitIdentity, code_ext_candidates
+from ..parser_api import LoadMode, UnitIdentity, code_ext_candidates, is_unit_name
 from ..utils.casefolding import dedupe_unit_names, unit_key
-from .root_order import ordered_root_entries
+from ..utils.root_order import ordered_root_entries
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,10 +76,11 @@ class TargetScan:
 
 @dataclass(frozen=True, slots=True)
 class _RootCodeFiles:
-    """The source files one root holds, split by the active mode."""
+    """The source files one root holds, split by identity and active mode."""
 
     active: Mapping[str, list[Path]]
     ignored: tuple[Path, ...]
+    invalid_names: tuple[Path, ...]
 
 
 def _mode_name(cfg: ConfigDict) -> ConfigMode:
@@ -116,19 +117,32 @@ def _ordered_roots(roots: list[tuple[Path, str]]) -> tuple[tuple[Path, str], ...
     return ordered_root_entries(roots)
 
 
-def _configured_roots(cfg: ConfigDict) -> tuple[tuple[Path, str], ...]:
+def configured_root_entries(cfg: Mapping[str, object]) -> tuple[tuple[Path, str], ...]:
+    """Every configured root in loader order, with its discovery kind.
+
+    Discovery, validation, the preflight, and the reverse-consumer scan must
+    describe the same root set. This one function owns the expansion and the
+    search order so a library-only project searches ``other_lib_dirs`` and
+    ``ABB_lib_dir`` exactly as a project with a ``program_dir`` would.
+    """
     roots: list[tuple[Path, str]] = []
     raw_program = str(cfg.get("program_dir", "") or "").strip()
     if raw_program:
         roots.append((Path(raw_program).expanduser(), "program"))
-    for raw in cfg.get("other_lib_dirs") or ():
-        text = str(raw).strip()
-        if text:
-            roots.append((Path(text).expanduser(), "library"))
+    raw_other_dirs = cfg.get("other_lib_dirs")
+    if isinstance(raw_other_dirs, (list, tuple)):
+        for raw in cast(Sequence[object], raw_other_dirs):
+            text = str(raw).strip()
+            if text:
+                roots.append((Path(text).expanduser(), "library"))
     raw_abb = str(cfg.get("ABB_lib_dir", "") or "").strip()
     if raw_abb:
         roots.append((Path(raw_abb).expanduser(), "library"))
     return _ordered_roots(roots)
+
+
+def _configured_roots(cfg: ConfigDict) -> tuple[tuple[Path, str], ...]:
+    return configured_root_entries(cfg)
 
 
 def _scan_root(
@@ -144,19 +158,26 @@ def _scan_root(
     """
     active: dict[str, list[Path]] = {}
     ignored: list[Path] = []
+    invalid_names: list[Path] = []
     if not root.is_dir():
-        return _RootCodeFiles(active=active, ignored=())
+        return _RootCodeFiles(active=active, ignored=(), invalid_names=())
     for path in sorted(root.iterdir(), key=lambda entry: entry.name):
         if not path.is_file():
             continue
         suffix = path.suffix.lower()
         if suffix not in candidate_suffixes:
             continue
-        if suffix in active_suffixes:
-            active.setdefault(unit_key(path.stem), []).append(path)
+        if suffix not in active_suffixes:
+            ignored.append(path)
             continue
-        ignored.append(path)
-    return _RootCodeFiles(active=active, ignored=tuple(ignored))
+        # The parser resolves a unit through its own name rule. A file whose
+        # stem cannot be a unit name is not a target even though its extension
+        # matches the active mode, so discovery must not offer it.
+        if not is_unit_name(path.stem):
+            invalid_names.append(path)
+            continue
+        active.setdefault(unit_key(path.stem), []).append(path)
+    return _RootCodeFiles(active=active, ignored=tuple(ignored), invalid_names=tuple(invalid_names))
 
 
 def _mode_switch(mode: ConfigMode) -> str:
@@ -171,6 +192,15 @@ def ignored_candidates_message(files: Sequence[Path], mode: ConfigMode) -> str:
         counts[suffix] = counts.get(suffix, 0) + 1
     parts = ", ".join(f"{count} {suffix} file(s)" for suffix, count in sorted(counts.items()))
     return f"{parts} ignored because mode is {mode}; use mode = {_mode_switch(mode)}."
+
+
+def ignored_invalid_name_message(files: Sequence[Path]) -> str:
+    """Why matching source files were skipped: their stems are not unit names."""
+    shown = ", ".join(path.name for path in files)
+    return (
+        f"{len(files)} source file(s) ignored because the file name is not a valid unit name: "
+        f"{shown}. Rename each file to its bare unit name."
+    )
 
 
 def _same_suffix_warnings(stem: str, paths: Sequence[Path], root: Path) -> list[str]:
@@ -253,12 +283,15 @@ def scan_project_targets(cfg: ConfigDict) -> TargetScan:
     scan = TargetScan(mode=mode)
     seen: dict[str, ProjectTarget] = {}
     seen_roots: dict[str, tuple[Path, str]] = {}
+    ignored_by_mode: list[Path] = []
+    invalid_names: list[Path] = []
     configured_targets = _configured_targets(cfg)
     scan.warnings.extend(duplicate_target_warnings(configured_targets))
 
     for root, kind in _configured_roots(cfg):
         root_files = _scan_root(root, active_suffixes=active_suffixes, candidate_suffixes=candidate_suffixes)
-        scan.ignored_files.extend(root_files.ignored)
+        ignored_by_mode.extend(root_files.ignored)
+        invalid_names.extend(root_files.invalid_names)
         for stem_key, paths in root_files.active.items():
             scan.warnings.extend(_same_suffix_warnings(paths[0].stem, paths, root))
             path = paths[0]
@@ -280,8 +313,12 @@ def scan_project_targets(cfg: ConfigDict) -> TargetScan:
             seen[stem_key] = ProjectTarget(name=path.stem, kind=kind, path=path)
             seen_roots[stem_key] = (root, kind)
 
-    if scan.ignored_files:
-        scan.warnings.append(ignored_candidates_message(scan.ignored_files, mode))
+    scan.ignored_files.extend(ignored_by_mode)
+    scan.ignored_files.extend(invalid_names)
+    if ignored_by_mode:
+        scan.warnings.append(ignored_candidates_message(ignored_by_mode, mode))
+    if invalid_names:
+        scan.warnings.append(ignored_invalid_name_message(invalid_names))
 
     for index, raw_target in enumerate(configured_targets):
         name = str(raw_target)
@@ -332,6 +369,8 @@ def scan_project_target_candidates(cfg: ConfigDict) -> tuple[ProjectTargetCandid
                 continue
             suffix = path.suffix.lower()
             if suffix not in preview_suffixes:
+                continue
+            if not is_unit_name(path.stem):
                 continue
             key = unit_key(path.stem)
             if key not in grouped:
@@ -433,8 +472,10 @@ __all__ = [
     "ProjectTarget",
     "ProjectTargetCandidate",
     "TargetScan",
+    "configured_root_entries",
     "duplicate_target_warnings",
     "ignored_candidates_message",
+    "ignored_invalid_name_message",
     "infer_project_mode",
     "scan_project_target_candidates",
     "scan_project_targets",

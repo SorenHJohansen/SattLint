@@ -500,6 +500,8 @@ def test_step_that_forks_back_to_itself_is_reported() -> None:
 
     assert [issue.kind for issue in report.issues] == ["sfc_self_fork"]
     assert "forks back to itself" in report.issues[0].message
+    assert "re-enters an active step" in (report.issues[0].explanation or "")
+    assert "ENTER and EXIT" in (report.issues[0].explanation or "")
     assert report.issues[0].data is not None
     assert report.issues[0].data["host"] == "Loop"
 
@@ -527,6 +529,8 @@ def test_transition_that_forks_back_to_its_own_step_is_reported() -> None:
 
     assert [issue.kind for issue in report.issues] == ["sfc_self_fork"]
     assert "forks back to its own step 'Loop'" in report.issues[0].message
+    assert "re-enters while already active" in (report.issues[0].explanation or "")
+    assert "never advances past it" in (report.issues[0].explanation or "")
 
 
 def test_transition_fork_in_an_alternative_branch_back_to_its_step_is_reported() -> None:
@@ -579,6 +583,8 @@ def test_fork_to_a_different_sequence_is_reported() -> None:
     assert report.issues[0].data is not None
     assert report.issues[0].data["target_sequence"] == "Running"
     assert "sequence 'Running'" in report.issues[0].message
+    assert "jumps past" in (report.issues[0].explanation or "")
+    assert "entry step" in (report.issues[0].explanation or "")
 
 
 def test_forward_fork_within_the_same_sequence_is_not_reported() -> None:

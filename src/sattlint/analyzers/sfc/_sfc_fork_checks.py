@@ -26,7 +26,7 @@ from sattlint.parser_api import (
 )
 
 from ...utils.casefolding import identifier_key
-from ..shared.module_code_walk import iter_modulecodes
+from ..framework import AnalysisSharedArtifacts, iter_modulecodes_shared
 from ..shared.target_origin import TargetOriginFilter
 
 SFC_SELF_FORK_KIND = "sfc_self_fork"
@@ -70,9 +70,14 @@ def collect_sfc_fork_findings(
     base_picture: BasePicture,
     *,
     moduletype_filter: TargetOriginFilter | None = None,
+    shared_artifacts: AnalysisSharedArtifacts | None = None,
 ) -> list[SfcForkFinding]:
     findings: list[SfcForkFinding] = []
-    for module_path, modulecode in iter_modulecodes(base_picture, moduletype_filter=moduletype_filter):
+    for module_path, modulecode in iter_modulecodes_shared(
+        base_picture,
+        shared_artifacts=shared_artifacts,
+        moduletype_filter=moduletype_filter,
+    ):
         if modulecode is None:
             continue
         registry = _name_registry(modulecode)

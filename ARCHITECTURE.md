@@ -22,6 +22,7 @@ flowchart LR
 
     subgraph Analysis["Analysis layer"]
         ANALYZERS["analyzers/"]
+        FINDINGS["findings/ (neutral finding model)"]
         CORE["core/ and resolution/"]
         PROJECT["project/ (loader binding, loading)"]
         MODELS["models/ (project graph, issues)"]
@@ -65,9 +66,12 @@ does not own analysis logic, and analyzers do not import the project loader.
 - `src/sattlint/models/` owns `ProjectGraph`, the grouped load state
   (`LoadTimings`, `LoadDiagnostics`, `CacheProvenance`), variable issues, and
   severity.
+- `src/sattlint/findings/` owns the neutral finding contract, the report
+  protocol, the analysis finding record, and the per-kind severity and label
+  table. Reporting, runs, CLI, UI, and analyzers consume it without importing
+  each other's private models.
 - `src/sattlint/analyzers/` owns the analyzer implementations, the registry,
-  the framework contract (`AnalysisContext`, `AnalyzerSpec`, `Report`,
-  `ReportIssue`), and the per-kind severity and label table.
+  and the framework contract (`AnalysisContext`, `AnalyzerSpec`, `Report`).
 - `src/sattlint/core/` and `src/sattlint/resolution/` own the semantic snapshot,
   syntax helpers, symbol tables, type graph, and access graph.
 - `src/sattlint/cache/` owns the AST cache and analysis report cache;

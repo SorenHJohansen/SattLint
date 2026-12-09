@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from sattlint.project.root_order import ordered_root_entries, ordered_roots
+from sattlint.utils.root_order import ordered_root_entries, ordered_roots
 
 
 def _directory(root: Path, name: str) -> Path:

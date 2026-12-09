@@ -31,6 +31,7 @@ def build_default_analyzers() -> list[AnalyzerSpec]:
             name=template.name,
             description=template.description,
             run=_build_runner(template),
+            version=template.version,
             category=template.category,
             enabled=template.enabled,
             scope=template.scope,

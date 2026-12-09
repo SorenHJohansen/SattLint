@@ -6,14 +6,15 @@ import os
 import subprocess
 import sys
 from dataclasses import replace
+from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 from typing import TypeIs
 
 import pytest
 
-from sattlint.application.findings import AnalysisFinding
 from sattlint.cli._findings import flat_findings
 from sattlint.core.timings import NamedTimings, PhaseTiming
+from sattlint.findings.analysis import AnalysisFinding
 from sattlint.runs import (
     RUN_RECORD_SCHEMA_VERSION,
     PruneReport,
@@ -954,11 +955,24 @@ def test_save_run_drops_findings_to_fit_the_record_cap(
     stored_count = len(analyzer.findings)
     assert 0 < stored_count < len(findings)
     assert f"stored {stored_count} of {len(findings)} findings" in stored.truncation_note
+    assert stored.reported_occurrences == len(findings)
+    assert stored.occurrence_count == stored_count
 
     loaded = load_run(stored.run_id, runs_dir=tmp_path)
     assert loaded is not None
     assert len(loaded.targets[0].analyzers[0].findings) == stored_count
     assert loaded.truncated is True
+    assert loaded.reported_occurrences == len(findings)
+    summary_payload = json.loads((tmp_path / f"{stored.run_id}.summary").read_text(encoding="utf-8"))
+    assert summary_payload["occurrences"] == stored_count
+    assert summary_payload["reported_occurrences"] == len(findings)
+
+
+def test_an_untruncated_record_reports_no_reported_count(tmp_path: Path) -> None:
+    stored = save_run(_sample_record(), runs_dir=tmp_path)
+
+    assert stored.reported_occurrence_count is None
+    assert stored.reported_occurrences == stored.occurrence_count == 1
 
 
 def test_saved_record_bytes_match_the_canonical_serialization(tmp_path: Path) -> None:
@@ -1340,7 +1354,7 @@ def test_list_runs_project_scope_parses_only_sidecarless_records(
 
     summaries = list_runs(runs_dir=tmp_path, project_path="/work/a.slproj")
 
-    assert [summary.run_id for summary in summaries] == [legacy_a_id, saved_a.run_id]
+    assert [summary.run_id for summary in summaries] == [saved_a.run_id, legacy_a_id]
     assert sorted(parsed) == [legacy_a_id, legacy_b_id]
 
 
@@ -1446,6 +1460,47 @@ def test_save_run_for_history_applies_the_limit_per_project(tmp_path: Path) -> N
         is None
     )
     assert {summary.run_id for summary in list_runs(runs_dir=tmp_path)} == {new_a.run_id, kept_b.run_id}
+
+
+def test_a_run_saved_after_a_backwards_clock_step_stays_newest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Clock(datetime):
+        """A controllable UTC clock for the run-id generator."""
+
+        current = datetime(2026, 10, 10, 12, 0, 0, tzinfo=UTC)
+
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:
+            return cls.current if tz is None else cls.current.astimezone(tz)
+
+    monkeypatch.setattr(runs_io, "datetime", _Clock)
+    policy = RunHistoryPolicy(enabled=True, limit=1)
+
+    def _record() -> RunRecord:
+        return RunRecord(
+            run_id="",
+            started_at="2026-10-10T12:00:00Z",
+            finished_at="2026-10-10T12:00:01Z",
+            project_tag="RootProgram",
+            project_path="/work/demo.slproj",
+        )
+
+    first = save_run_for_history(_record(), policy=policy, runs_dir=tmp_path)
+
+    _Clock.current = datetime(2026, 10, 1, 12, 0, 0, tzinfo=UTC)
+    second = save_run_for_history(_record(), policy=policy, runs_dir=tmp_path)
+
+    assert first is not None
+    assert second is not None
+    # The clock stepped back, so the new run's id sorts below the old one. The
+    # write order must still place the new run first, and the limit must delete
+    # the old one rather than the record that was just written.
+    assert second.run_id < first.run_id
+    assert [summary.run_id for summary in list_runs(runs_dir=tmp_path)] == [second.run_id]
+    assert load_run(second.run_id, runs_dir=tmp_path) is not None
+    assert load_run(first.run_id, runs_dir=tmp_path) is None
 
 
 def test_save_run_for_history_still_cleans_unreadable_records_globally(tmp_path: Path) -> None:
@@ -1944,3 +1999,114 @@ def test_prune_runs_skips_a_record_that_cannot_be_removed(
     assert prune_runs(tmp_path, limit=1) == 0
     assert locked.exists()
     assert load_run(newest.run_id, runs_dir=tmp_path) is not None
+
+
+def test_invalid_utf8_in_a_run_record_is_skipped_not_raised(tmp_path: Path) -> None:
+    record = save_run(_sample_record(), runs_dir=tmp_path)
+    runs_io._remove_summary(tmp_path, record.run_id)
+    (tmp_path / f"{record.run_id}.json").write_bytes(b'{"run_id": "\x80"}')
+
+    assert list_runs(runs_dir=tmp_path) == ()
+
+
+def test_invalid_utf8_in_a_summary_falls_back_to_the_record(tmp_path: Path) -> None:
+    record = save_run(_sample_record(), runs_dir=tmp_path)
+    (tmp_path / f"{record.run_id}.summary").write_bytes(b"\x80")
+
+    summaries = list_runs(runs_dir=tmp_path)
+
+    assert [summary.run_id for summary in summaries] == [record.run_id]
+
+
+def test_invalid_utf8_in_acknowledgements_is_treated_as_empty(tmp_path: Path) -> None:
+    record = save_run(_sample_record(), runs_dir=tmp_path)
+    save_run_acknowledgements(record.run_id, {"key"}, runs_dir=tmp_path)
+    (tmp_path / f"{record.run_id}.acknowledged").write_bytes(b"\x80")
+
+    assert load_run_acknowledgements(record.run_id, runs_dir=tmp_path) == frozenset()
+
+
+def test_a_summary_with_another_run_id_is_rejected(tmp_path: Path) -> None:
+    record = save_run(_sample_record(), runs_dir=tmp_path)
+    summary_path = runs_io._summary_path(tmp_path, record.run_id)
+    payload = json.loads(summary_path.read_text(encoding="utf-8"))
+    payload["run_id"] = "another-run"
+    summary_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    assert runs_io._read_summary_sidecar(tmp_path, record.run_id) is None
+    assert [summary.run_id for summary in list_runs(runs_dir=tmp_path)] == [record.run_id]
+
+
+def test_prune_never_removes_the_record_it_just_wrote(tmp_path: Path) -> None:
+    record = save_run(replace(_sample_record(), project_path="/work/demo.slproj"), runs_dir=tmp_path)
+
+    prune_unreadable_runs(
+        runs_dir=tmp_path,
+        keep=0,
+        project_path="/work/demo.slproj",
+        keep_run_id=record.run_id,
+    )
+
+    assert load_run(record.run_id, runs_dir=tmp_path) is not None
+
+
+def test_reads_degrade_when_the_cache_directory_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runs_io, "get_runs_dir_or_none", lambda: None)
+
+    assert load_run("run-1") is None
+    assert delete_run("run-1") is False
+    assert load_run_acknowledgements("run-1") == frozenset()
+
+
+def test_a_summary_without_count_fields_is_ignored(tmp_path: Path) -> None:
+    runs_io._summary_path(tmp_path, "run-1").write_text(
+        json.dumps({"run_id": "run-1", "started_at": "2026-01-01T00:00:00Z", "project_path": ""}),
+        encoding="utf-8",
+    )
+
+    assert runs_io._read_summary_sidecar(tmp_path, "run-1") is None
+
+
+def test_a_summary_with_an_invalid_field_is_ignored(tmp_path: Path) -> None:
+    runs_io._summary_path(tmp_path, "run-1").write_text(
+        json.dumps(
+            {
+                "run_id": "run-1",
+                "started_at": "2026-01-01T00:00:00Z",
+                "project_path": "",
+                "occurrences": 1,
+                "finding_count": "not a number",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert runs_io._read_summary_sidecar(tmp_path, "run-1") is None
+
+
+def test_a_record_with_another_run_id_is_reported_unreadable(tmp_path: Path) -> None:
+    (tmp_path / "run-1.json").write_text(json.dumps({"run_id": "another-run"}), encoding="utf-8")
+
+    scan = scan_runs(runs_dir=tmp_path)
+
+    assert scan.summaries == ()
+    assert len(scan.skipped) == 1
+    assert scan.skipped[0].reason == "unreadable"
+
+
+def test_reported_occurrences_falls_back_to_the_issue_count() -> None:
+    summary = RunSummary(
+        run_id="run-1",
+        started_at="2026-01-01T00:00:00Z",
+        finished_at="2026-01-01T00:00:01Z",
+        project_tag="Demo",
+        target_count=1,
+        analyzer_count=1,
+        issue_count=5,
+        cancelled=False,
+    )
+
+    assert summary.reported_occurrences == 5
+    assert replace(summary, reported_occurrence_count=9).reported_occurrences == 9

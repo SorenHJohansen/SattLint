@@ -23,6 +23,7 @@ from textual.widgets import ListItem as _ListItemBase
 from textual.widgets import ListView as _ListViewBase
 from textual.widgets import Tree as _TreeBase
 
+from ..project.io import SLPROJ_SUFFIX
 from ..utils.casefolding import casefold_key, identifier_key
 from ._app_textual_shared import (
     InteractionRequest,
@@ -72,6 +73,11 @@ def _require_widget[WidgetT: _Widget](
     if expected_type is None:
         return _query_required(widget_owner, selector)
     return _query_required(widget_owner, selector, expected_type)
+
+
+#: The one configuration-file suffix, folded once for the case-insensitive
+#: match that project discovery applies.
+_SLPROJ_SUFFIX_KEY = SLPROJ_SUFFIX.upper()
 
 
 def _configuration_file_sort_key(path: Path) -> str:
@@ -707,8 +713,12 @@ class _ProjectPickerScreenImpl(_ModalScreenBase[Path | tuple[str, Path] | None])
         self._refresh_list()
 
     def _refresh_list(self) -> None:
+        try:
+            entries = tuple(self._projects_dir.iterdir())
+        except OSError:
+            entries = ()
         self._project_paths = sorted(
-            (path for path in self._projects_dir.glob("*.slproj") if path.is_file()),
+            (path for path in entries if path.is_file() and path.suffix.upper() == _SLPROJ_SUFFIX_KEY),
             key=_configuration_file_sort_key,
         )
         list_view = _require_widget(self, "#project-picker-list", _ListViewBase)

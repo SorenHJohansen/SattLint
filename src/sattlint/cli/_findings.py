@@ -4,20 +4,21 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 
 from ..application.findings import (
     AnalysisFinding,
     Severity,
+    analyzer_default_severity,
+    effective_finding_severity,
     finding_data_key,
     finding_kind_for_label,
-    finding_severity,
     known_finding_kinds,
 )
 from ..runs import RunRecord, SkippedRun, list_runs, load_run, scan_runs
 from ..runs.finding_identity import FindingIdentity, finding_context, finding_identity_key, finding_site
+from ..runs.paths import same_project_path as _same_project_path
 from ..utils.casefolding import identifier_key
 from ._output import CliError
 from ._payloads import FindingGroup, FindingPayload, FindingSummary, GroupBy, RunPayload
@@ -25,26 +26,6 @@ from ._payloads import FindingGroup, FindingPayload, FindingSummary, GroupBy, Ru
 _PROJECT_ANALYZER_TARGET = ""
 
 _SEVERITY_ORDER: tuple[Severity, ...] = ("error", "warning", "info")
-
-
-def analyzer_default_severity(analyzer_key: str) -> Severity:
-    """The delivery default for an analyzer, or ``warning`` outside the catalog."""
-    from ..analyzers.registry import get_default_analyzer_catalog  # noqa: PLC0415
-
-    for metadata in get_default_analyzer_catalog().analyzers:
-        if metadata.spec.key == analyzer_key:
-            return metadata.delivery.severity
-    return "warning"
-
-
-def effective_finding_severity(finding: AnalysisFinding, analyzer_key: str) -> Severity:
-    """The finding's saved severity, its kind severity, or its analyzer default.
-
-    Runs stored before severity was recorded carry ``None``. Resolving the kind
-    first keeps those historical findings consistent with a fresh run instead
-    of widening them to the analyzer's broader default.
-    """
-    return finding.severity or finding_severity(finding.kind) or analyzer_default_severity(analyzer_key)
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,10 +342,6 @@ def group_findings(findings: Iterable[FlatFinding], group_by: GroupBy) -> list[F
         {"key": key, "group_by": group_by, "count": len(ids), "finding_ids": ids}
         for key, ids in sorted(buckets.items(), key=lambda item: item[0].casefold())
     ]
-
-
-def _same_project_path(left: str, right: str) -> bool:
-    return os.path.normcase(left) == os.path.normcase(right)
 
 
 def _matching_skipped(

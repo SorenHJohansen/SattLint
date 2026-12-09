@@ -186,6 +186,55 @@ def test_textual_project_picker_selects_the_first_project_after_mount(tmp_path: 
     asyncio.run(_run())
 
 
+def test_textual_project_picker_lists_a_case_variant_suffix(tmp_path: Path) -> None:
+    project = tmp_path / "Mixed.SLProj"
+    project.write_text("{}", encoding="utf-8")
+
+    async def _run() -> None:
+        app_instance = make_textual_app(project=False)
+        screen = app_textual_widgets_module._ProjectPickerScreen(projects_dir=tmp_path)
+
+        async with app_instance.run_test() as pilot:
+            app_instance.push_screen(screen)
+            await pilot.pause()
+            await pilot.pause()
+
+            assert screen._selected_path == project
+            assert screen.query_one("#project-picker-open").disabled is False
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize("action_name", ["_open_project_browser", "_new_project"])
+def test_textual_managed_configuration_errors_are_reported_not_raised(
+    monkeypatch: pytest.MonkeyPatch,
+    action_name: str,
+) -> None:
+    app_instance = make_textual_app(project=False)
+    reports: list[tuple[str, str]] = []
+    pushed: list[object] = []
+    requests: list[object] = []
+
+    def _unwritable() -> Path:
+        raise PermissionError("permission denied")
+
+    monkeypatch.setattr(app_textual_actions_module.config_module, "get_projects_dir", _unwritable)
+    monkeypatch.setattr(app_instance, "_report_error", lambda title, message: reports.append((title, message)))
+    monkeypatch.setattr(app_instance, "push_screen", lambda screen, callback=None: pushed.append(screen))
+    monkeypatch.setattr(app_instance, "present_request", lambda request, on_response_fn=None: requests.append(request))
+
+    getattr(app_instance, action_name)()
+
+    assert reports == [
+        (
+            "Configuration folder unavailable",
+            "Could not open the configuration folder: permission denied",
+        )
+    ]
+    assert pushed == []
+    assert requests == []
+
+
 def test_textual_project_picker_has_no_typed_path_or_browse_control() -> None:
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
@@ -381,7 +430,7 @@ def test_textual_setup_add_selected_target_marks_dirty(tmp_path: Path, monkeypat
     assert cfg["analyzed_programs_and_libraries"] == ["TargetA"]
     assert cfg["analyzed_programs_and_libraries"] is not original_targets
     assert app_instance._dirty is True
-    assert messages == ["Added analysis target 'TargetA' from the Setup view."]
+    assert messages == ["Configuration could not be saved. The change stays in memory."]
 
 
 def test_textual_setup_remove_selected_target_marks_dirty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -419,7 +468,7 @@ def test_textual_setup_remove_selected_target_marks_dirty(tmp_path: Path, monkey
     assert cfg["analyzed_programs_and_libraries"] == []
     assert cfg["analyzed_programs_and_libraries"] is not original_targets
     assert app_instance._dirty is True
-    assert messages == ["Removed analysis target 'TargetA' from the Setup view."]
+    assert messages == ["Configuration could not be saved. The change stays in memory."]
 
 
 def test_textual_new_project_creates_configuration_from_the_entered_name(
@@ -805,16 +854,21 @@ def test_textual_setup_skips_the_input_limits_card_without_a_settings_column(
 ) -> None:
     async def _run() -> None:
         app_instance = make_textual_app()
+        queried: list[str] = []
 
         async with app_instance.run_test() as pilot:
             await pilot.pause()
 
-            def _no_match(_selector: str, _expect_type: object = None) -> None:
+            def _no_match(selector: str, _expect_type: object = None) -> None:
+                queried.append(selector)
                 raise NoMatches("#setup-settings-col")
 
             monkeypatch.setattr(app_instance, "query_one", _no_match)
 
             app_instance._ensure_input_limits_editor()
+
+            # Both the mount point and the missing column are checked, ending the mount.
+            assert queried[-1] == "#setup-settings-col"
 
     asyncio.run(_run())
 
@@ -920,6 +974,58 @@ def test_textual_setup_save_failure_keeps_the_dirty_flag(monkeypatch: pytest.Mon
 
     assert app_instance._dirty is True
     assert errors == ["Failed to save configuration: Failed to save configuration: read-only configuration"]
+
+
+def test_textual_setup_save_failure_reports_a_warning_not_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+    statuses: list[tuple[str, str]] = []
+
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_project_scan", lambda: None)
+    monkeypatch.setattr(app_instance, "_write_output", lambda _text: None)
+    monkeypatch.setattr(app_instance, "_report_error", lambda _title, _message: None)
+    monkeypatch.setattr(
+        app_instance,
+        "set_status",
+        lambda message, level="info": statuses.append((str(message), str(level))),
+    )
+    monkeypatch.setattr(
+        app_textual_actions_module,
+        "_save_slproj",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("read-only configuration")),
+    )
+
+    app_instance._cfg["program_dir"] = "/some/program/dir"
+    app_instance._mark_setup_changed("updated")
+
+    assert statuses == [("Configuration could not be saved. The change stays in memory.", "warning")]
+
+
+def test_textual_setup_dir_choice_failure_reports_a_warning(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    app_instance = make_textual_app(project=False)
+    statuses: list[tuple[str, str]] = []
+
+    monkeypatch.setattr(app_instance, "_persist_project", lambda **_kwargs: False)
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(
+        app_instance,
+        "set_status",
+        lambda message, level="info": statuses.append((str(message), str(level))),
+    )
+
+    selected_dir = tmp_path / "libraries"
+    selected_dir.mkdir()
+
+    app_instance._apply_setup_dir_choice("ABB_lib_dir", selected_dir, label="ABB_lib_dir", is_list=False)
+
+    assert app_instance._cfg["ABB_lib_dir"] == str(selected_dir)
+    assert statuses == [("Configuration could not be saved. The change stays in memory.", "warning")]
 
 
 def test_textual_open_project_loads_and_unlocks_views(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

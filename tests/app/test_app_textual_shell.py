@@ -109,6 +109,9 @@ def test_textual_quit_keybinding_does_not_crash() -> None:
             await pilot.press("ctrl+q")
             await pilot.pause()
 
+            # The binding exits the app cleanly instead of leaving the loop running.
+            assert app_instance.is_running is False
+
     asyncio.run(_run())
 
 
@@ -651,6 +654,9 @@ def test_textual_no_content_clipped_outside_visible_area() -> None:
             app_instance._show_error_modal("Failed to load target", "\n".join(f"line {i}" for i in range(30)))
             await pilot.pause()
             _assert_layout(app_instance)
+
+        # The layout checks above are the assertions; the final modal is now open.
+        assert app_instance._error_modal_active is True
 
     asyncio.run(_run())
 

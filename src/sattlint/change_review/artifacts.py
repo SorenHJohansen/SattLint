@@ -87,6 +87,10 @@ def write_review_artifact(review: ChangeReview, output_dir: Path) -> tuple[Path,
     _ensure_review_directory(output_dir)
     base = artifact_base_name(review.metadata.project, review.metadata.generated_at)
     html_path = output_dir / f"{base}.html"
+    if html_path.exists():
+        # Two reviews can share a target name and a frozen clock. Never
+        # overwrite a report that another run already wrote.
+        html_path = output_dir / f"{base} - {uuid4().hex[:8]}.html"
     rendered = render_review(review)
     _atomic_write_text(html_path, rendered.html)
     return html_path, rendered.metadata_size

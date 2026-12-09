@@ -425,7 +425,11 @@ def test_extract_report_findings_synthesizes_site_and_context_from_attributes() 
     assert len(findings) == 1
     # Scope and mapping relation are separate keys: the variable names the
     # scope, the arrow text names the relation.
-    assert findings[0].data == {"context": "TargetVal", "relation": "TargetVal => SourceVal"}
+    assert findings[0].data == {
+        "variable_name": "TargetVal",
+        "context": "TargetVal",
+        "relation": "TargetVal => SourceVal",
+    }
 
 
 def test_kind_human_label_returns_short_phrase() -> None:

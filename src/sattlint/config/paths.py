@@ -5,24 +5,11 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from ..utils.env_paths import absolute_env_dir
+
 
 def get_config_path() -> Path:
     return get_config_dir() / "config.toml"
-
-
-def absolute_env_dir(variable: str) -> Path | None:
-    """The absolute directory named by *variable*, or ``None`` when unusable.
-
-    An empty value, whitespace, or a relative path cannot name a base directory
-    (``Path("")`` is the current directory), so each yields ``None`` and the
-    caller applies the platform default. A caller that has a valid value never
-    evaluates its default.
-    """
-    value = os.environ.get(variable, "").strip()
-    if not value:
-        return None
-    candidate = Path(value)
-    return candidate if candidate.is_absolute() else None
 
 
 def _config_base_dir() -> Path:

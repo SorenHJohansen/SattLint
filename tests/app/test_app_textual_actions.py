@@ -269,14 +269,19 @@ def test_textual_call_on_ui_drops_callbacks_after_quitting(monkeypatch: pytest.M
 
 def test_textual_call_on_ui_ignores_a_stopped_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = make_textual_app()
+    attempted: list[str] = []
 
     def _raise(*_args: object, **_kwargs: object) -> None:
+        attempted.append("call_from_thread")
         raise RuntimeError("App is not running")
 
     monkeypatch.setattr(app_instance, "call_from_thread", _raise)
 
     # The worker must keep unwinding instead of propagating the shutdown error.
     app_instance._call_on_ui(lambda: None)
+
+    # The marshal was attempted once and its shutdown error was swallowed.
+    assert attempted == ["call_from_thread"]
 
 
 def test_textual_action_thread_is_a_daemon_the_app_never_joins() -> None:
@@ -896,13 +901,17 @@ def test_textual_refresh_summary_returns_before_querying_without_children(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app_instance = make_textual_app()
+    queried: list[str] = []
 
-    def _unexpected_query(*_args: object, **_kwargs: object) -> object:
+    def _unexpected_query(selector: str, *_args: object, **_kwargs: object) -> object:
+        queried.append(selector)
         raise AssertionError("an empty shell must not query widgets")
 
     monkeypatch.setattr(app_instance, "query_one", _unexpected_query)
 
     app_instance._refresh_summary()
+
+    assert queried == []
 
 
 def test_textual_refresh_summary_survives_missing_status_widgets(
@@ -1332,7 +1341,10 @@ def test_render_status_message_ignores_an_unmounted_or_incomplete_shell() -> Non
     app_instance = make_textual_app()
     app_instance._render_status_message()
 
-    def _missing(*_args: object, **_kwargs: object) -> object:
+    queried: list[str] = []
+
+    def _missing(selector: str, *_args: object, **_kwargs: object) -> object:
+        queried.append(selector)
         raise NoMatches("missing widget")
 
     host = cast(
@@ -1345,6 +1357,9 @@ def test_render_status_message_ignores_an_unmounted_or_incomplete_shell() -> Non
     )
 
     app_textual_actions_module._render_status_message(host)
+
+    # The first widget lookup fails, so the renderer bails before touching state.
+    assert queried == ["#status-message"]
 
 
 def test_numeric_prompt_cancel_resolves_the_default_value() -> None:
@@ -1454,6 +1469,33 @@ def test_textual_project_picker_open_loads_the_selected_project(
     assert [getattr(value, "path", None) for value in loaded] == [project.path]
     assert written == [f"Opened configuration: {project.path.name}"]
     assert reports == []
+
+
+def test_textual_reopening_the_same_configuration_keeps_the_run_log(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    app_instance = make_textual_app(project=False)
+    cleared: list[str] = []
+    monkeypatch.setattr(app_instance, "_clear_session_output", lambda: cleared.append("clear"))
+    monkeypatch.setattr(app_instance, "_refresh_project_scan", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "_start_project_ast_refresh", lambda: None)
+
+    project = init_project(tmp_path / "reopened" / ".slproj")
+    app_instance._apply_loaded_project(project)
+
+    assert cleared == ["clear"]
+
+    app_instance._apply_loaded_project(project)
+
+    assert cleared == ["clear"]
+
+    other_project = init_project(tmp_path / "other" / ".slproj")
+    app_instance._apply_loaded_project(other_project)
+
+    assert cleared == ["clear", "clear"]
 
 
 def test_textual_project_picker_open_reports_a_load_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -2061,9 +2103,17 @@ def test_textual_refresh_view_survives_a_missing_analyze_list_actions_row(
 
 def test_analysis_setting_button_dispatch_returns_after_handling(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = make_textual_app()
-    monkeypatch.setattr(app_instance, "_handle_analysis_setting_button", lambda _button_id: True)
+    dispatched: list[str] = []
+
+    def _handle(button_id: str) -> bool:
+        dispatched.append(button_id)
+        return True
+
+    monkeypatch.setattr(app_instance, "_handle_analysis_setting_button", _handle)
 
     app_instance.on_button_pressed(Button.Pressed(Button("", id="setup-edit-analysis-cyclomatic_step_threshold")))
+
+    assert dispatched == ["setup-edit-analysis-cyclomatic_step_threshold"]
 
 
 # ---------------------------------------------------------------------------
@@ -2214,3 +2264,47 @@ def test_textual_save_configuration_stays_blocked_while_busy(
 
     assert saved == []
     assert written == ["Another action is still running. Wait for it to finish first."]
+
+
+def test_textual_persist_project_writes_only_project_owned_analysis_keys() -> None:
+    app_instance = make_textual_app(
+        cfg={
+            "analyzed_programs_and_libraries": ["TargetA"],
+            "analysis": {
+                "fan_in_out_threshold": 9,
+                "cyclomatic_module_threshold": 33,
+                "cyclomatic_step_threshold": 12,
+            },
+        }
+    )
+    assert app_instance._project is not None
+    app_instance._project.data["analysis"] = {"cyclomatic_step_threshold": 12}
+    app_instance._edited_analysis_keys = set()
+
+    assert app_instance._persist_project() is True
+
+    saved = load_project(app_instance._project.path)
+    assert saved.data["analysis"] == {"cyclomatic_step_threshold": 12}
+
+
+def test_textual_persist_project_adds_an_explicitly_edited_analysis_key() -> None:
+    app_instance = make_textual_app(
+        cfg={
+            "analyzed_programs_and_libraries": ["TargetA"],
+            "analysis": {
+                "fan_in_out_threshold": 9,
+                "cyclomatic_step_threshold": 12,
+            },
+        }
+    )
+    assert app_instance._project is not None
+    app_instance._project.data["analysis"] = {"cyclomatic_step_threshold": 12}
+    app_instance._edited_analysis_keys = {"fan_in_out_threshold"}
+
+    assert app_instance._persist_project() is True
+
+    saved = load_project(app_instance._project.path)
+    assert saved.data["analysis"] == {
+        "cyclomatic_step_threshold": 12,
+        "fan_in_out_threshold": 9,
+    }

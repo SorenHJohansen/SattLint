@@ -241,7 +241,7 @@ def test_load_project_skips_cache_when_a_dependency_is_unavailable(monkeypatch: 
     )
 
     assert result == (root_bp, graph)
-    assert graph.analysis_cache_key is None
+    assert graph.cache_provenance.analysis_cache_key is None
 
 
 def test_load_project_raises_default_error_when_target_missing(monkeypatch: pytest.MonkeyPatch):
@@ -375,8 +375,8 @@ def test_load_project_uses_cached_ast_only_project_and_manifest_metadata(monkeyp
     )
 
     assert result == (root_bp, graph)
-    assert graph.analysis_cache_key == "cache-key"
-    assert graph.analysis_manifest_files == frozenset({Path("programs/TargetA.z")})
+    assert graph.cache_provenance.analysis_cache_key == "cache-key"
+    assert graph.cache_provenance.analysis_manifest_files == frozenset({Path("programs/TargetA.z")})
 
 
 def test_load_project_ast_only_collects_stage_timings(monkeypatch: pytest.MonkeyPatch):
@@ -450,10 +450,10 @@ def test_load_project_ast_only_collects_stage_timings(monkeypatch: pytest.Monkey
     )
 
     assert result == (root_bp, graph)
-    assert graph.load_stage_timings == {"load_or_parse": 0.1, "validate": 0.2}
-    assert graph.load_stage_timings_by_program == {"TargetA": {"load_or_parse": 0.1, "validate": 0.2}}
-    assert graph.graphics_load_timings == {"attach-graphics": 0.3}
-    assert graph.graphics_load_timings_by_program == {"TargetA": {"attach-graphics": 0.3}}
+    assert graph.timings.load_stage_timings == {"load_or_parse": 0.1, "validate": 0.2}
+    assert graph.timings.load_stage_timings_by_program == {"TargetA": {"load_or_parse": 0.1, "validate": 0.2}}
+    assert graph.timings.graphics_load_timings == {"attach-graphics": 0.3}
+    assert graph.timings.graphics_load_timings_by_program == {"TargetA": {"attach-graphics": 0.3}}
 
 
 def test_load_project_uses_custom_target_load_error_factory(monkeypatch: pytest.MonkeyPatch):
@@ -833,9 +833,9 @@ def test_load_project_drops_stale_stage_timings_on_a_cache_hit(monkeypatch: pyte
         cache_key_for_target_fn=lambda _cfg, _target: "cache-key",
     )
 
-    assert graph.load_stage_timings == {}
-    assert graph.load_stage_timings_by_program == {}
-    assert graph.graphics_load_timings == {}
+    assert graph.timings.load_stage_timings == {}
+    assert graph.timings.load_stage_timings_by_program == {}
+    assert graph.timings.graphics_load_timings == {}
 
 
 def test_a_refresh_rebuilds_the_graph_but_keeps_the_verified_parser_cache(

@@ -252,19 +252,26 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
         self.contexts_by_module_path[tuple(child_path)] = typedef_context
         _walk_submodule_headers(self, child, typedef_context, child_path)
 
-        if mt_key not in self.param_reads_by_typedef and mt_key not in self.analyzing_typedefs:
-            if dependency_owned_moduletype:
-                # Traverse dependency typedefs for usage propagation, but keep findings on the edge mapping.
-                divert_issue_collection = getattr(self, "divert_issue_collection", None)
-                diversion: AbstractContextManager[object]
-                if callable(divert_issue_collection):
-                    diversion = cast(AbstractContextManager[object], divert_issue_collection())
-                else:
-                    diversion = nullcontext()
-                with diversion:
-                    self.analyze_typedef_with_context(moduletype, typedef_context, path=child_path)
+        # The first instance records the type uses and collects the type-level
+        # findings. Every later instance must still record its own access
+        # events, or a global used by instance 2 looks unused or confined to
+        # instance 1. Suppress issue collection on those later walks so the
+        # findings stay per declaration, not per instance. A recursive type is
+        # already stopped by analyze_typedef_with_context's active-type guard.
+        first_walk = mt_key not in self.param_reads_by_typedef
+        if dependency_owned_moduletype or not first_walk:
+            # Traverse dependency typedefs for usage propagation, but keep
+            # findings on the edge mapping.
+            divert_issue_collection = getattr(self, "divert_issue_collection", None)
+            diversion: AbstractContextManager[object]
+            if callable(divert_issue_collection):
+                diversion = cast(AbstractContextManager[object], divert_issue_collection())
             else:
+                diversion = nullcontext()
+            with diversion:
                 self.analyze_typedef_with_context(moduletype, typedef_context, path=child_path)
+        else:
+            self.analyze_typedef_with_context(moduletype, typedef_context, path=child_path)
 
         for mapping in child.parametermappings or []:
             full_source_name = _mapping_source_full_ref(mapping)

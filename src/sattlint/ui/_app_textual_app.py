@@ -20,8 +20,8 @@ from textual.events import Resize
 from textual.widgets import Button, Footer, ListView
 
 from ..analyzers.framework import AnalyzerSpec
+from ..application.interaction import MenuInteraction
 from ..application.update_check import UpdateStatus, check_for_update, update_checks_disabled
-from ..cli.interaction import MenuInteraction
 from ..config.types import ConfigDict
 from ..project import SattLintProjectFile
 from ..project.targets import ProjectTargetCandidate
@@ -183,6 +183,7 @@ class SattLintTextualAppImpl(
         self._active_job_started_at: float | None = None
         self._project: SattLintProjectFile | None = None
         self._migration_required = False
+        self._edited_analysis_keys: set[str] = set()
         self._show_advanced = False
         self._show_run_log = True
         self._last_review_output_dir: Path | None = None

@@ -625,6 +625,22 @@ def test_textual_finish_analysis_run_reports_a_run_without_stored_history(
     app_instance._finish_analysis_run(SimpleNamespace(run_id="stored-run"))
 
     assert activated == ["results"]
+    assert messages[-1] == "View findings in Results."
+
+
+def test_textual_finish_analysis_run_without_history_invalidates_the_run_listing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    invalidated: list[bool] = []
+    monkeypatch.setattr(app_instance, "_invalidate_results_run_cache", lambda: invalidated.append(True))
+    monkeypatch.setattr(app_instance, "_write_output", lambda _text: None)
+
+    app_instance._finish_analysis_run(SimpleNamespace(run_id=None))
+
+    # A history-disabled run still applies the retention cut, so the cached
+    # listing must be dropped even though no run id was returned.
+    assert invalidated == [True]
 
 
 def test_textual_execute_analyzers_reports_target_load_failures(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -958,6 +974,30 @@ def test_persist_analyzer_selection_clears_its_own_dirty_flag_on_retry(
     assert app_instance._analyzer_save_failed is False
 
 
+def test_clear_selected_analyzers_keeps_a_failed_save_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app(get_enabled_analyzers_fn=_analyzer_specs)
+    app_instance._analyze_selected_entry_ids = {"alpha"}
+    monkeypatch.setattr(app_instance, "_persist_project", lambda **_kwargs: False)
+    monkeypatch.setattr(app_instance, "_show_analyzer_detail_placeholder", lambda: None)
+
+    app_instance._clear_selected_analyzers()
+
+    assert app_instance._status_message_level == "warning"
+    assert "Could not save the analyzer selection" in app_instance._status_message
+    assert app_instance._analyze_selected_entry_ids == set()
+
+
+def test_select_all_analyzers_keeps_a_failed_save_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app(get_enabled_analyzers_fn=_analyzer_specs)
+    monkeypatch.setattr(app_instance, "_persist_project", lambda **_kwargs: False)
+
+    app_instance._select_all_analyzers()
+
+    assert app_instance._status_message_level == "warning"
+    assert "Could not save the analyzer selection" in app_instance._status_message
+    assert app_instance._analyze_selected_entry_ids == {"alpha"}
+
+
 def test_persist_analyzer_selection_skips_a_missing_project_and_a_migration() -> None:
     no_project = make_textual_app(project=False)
     no_project._persist_analyzer_selection()
@@ -978,3 +1018,27 @@ def test_persist_analyzer_selection_skips_a_missing_project_and_a_migration() ->
 
     assert app_instance._dirty is True
     assert app_instance._status_message_level == "warning"
+
+
+def test_analysis_refuses_a_dirty_project() -> None:
+    app_instance = make_textual_app()
+    app_instance._dirty = True
+    started: list[object] = []
+    app_instance._start_action = lambda *args, **kwargs: started.append((args, kwargs))
+
+    app_instance._run_selected_analyzers()
+
+    assert started == []
+    assert app_instance._status_message == "Save the configuration before running analysis."
+
+
+def test_change_review_refuses_a_dirty_project() -> None:
+    app_instance = make_textual_app()
+    app_instance._dirty = True
+    pushed: list[object] = []
+    app_instance.push_screen = lambda *args, **kwargs: pushed.append((args, kwargs))
+
+    app_instance._run_generate_change_review()
+
+    assert pushed == []
+    assert app_instance._status_message == "Save the configuration before generating a Change Review."

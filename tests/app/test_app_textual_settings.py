@@ -175,6 +175,26 @@ def test_textual_app_save_failure_keeps_unsaved_project_changes(monkeypatch: pyt
     assert errors == ["Save failed: App settings could not be saved: read-only configuration"]
 
 
+def test_textual_app_save_failure_reports_a_warning_not_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+    _isolate_settings_side_effects(app_instance, monkeypatch)
+    statuses: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        app_instance,
+        "set_status",
+        lambda message, level="info": statuses.append((str(message), str(level))),
+    )
+    monkeypatch.setattr(
+        config_module,
+        "save_app_settings",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("read-only configuration")),
+    )
+
+    app_instance._mark_settings_changed("updated run history")
+
+    assert statuses == [("App settings could not be saved: read-only configuration", "warning")]
+
+
 def test_textual_app_save_flag_clears_only_after_its_own_success(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = make_textual_app()
     _isolate_settings_side_effects(app_instance, monkeypatch)
@@ -566,6 +586,7 @@ def _settings_prompt_host(cfg: dict[str, object] | None = None) -> SimpleNamespa
         _app_settings_unsaved=False,
         _show_advanced=False,
         _update_status=None,
+        _edited_analysis_keys=set(),
         _app_only_cfg=app_only,
         present_request=lambda request, on_response_fn=None: captured.update(request=request, callback=on_response_fn),
         _mark_setup_changed=lambda message, **kwargs: marked.append(message),
@@ -691,6 +712,10 @@ def test_ensure_analysis_editors_tolerate_missing_containers() -> None:
     app_textual_settings_module._ensure_ceiling_editor(typed)
     app_textual_settings_module._refresh_analysis_setting_labels(typed)
     app_textual_settings_module._refresh_ceiling_labels(typed)
+
+    # A missing container ends each editor path without marking or reporting a change.
+    assert host._marked == []
+    assert host._errors == []
 
 
 def test_analysis_setting_value_defaults_for_wrong_types() -> None:

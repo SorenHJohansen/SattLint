@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import os
 import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -19,7 +18,7 @@ from ..cache.decoding import as_mapping, as_object_mapping, as_sequence
 from ..config.analysis import limit_override_notices
 from ..config.string_capacities import STRING_CAPACITY_KEYS
 from ..config.types import ConfigDict
-from ..config.validation import validate_loaded_config
+from ..config.validation import validate_config, validate_loaded_config
 from ..core.progress import (
     AnalysisProgressEvent,
     ProgressCallback,
@@ -58,6 +57,7 @@ from ..runs import (
     scan_runs,
     utc_now_iso,
 )
+from ..runs.paths import same_project_path as _same_project_path
 from ..utils.terminal_text import sanitize_terminal_label
 from ._findings import (
     FindingFilters,
@@ -286,6 +286,25 @@ def _label(value: object) -> str:
     multi-line block.
     """
     return sanitize_terminal_label(str(value))
+
+
+_DIAGNOSTIC_LABELS = {
+    "DUPLICATE_SIBLING_SUBMODULE": "duplicate sibling module name",
+    "UNDEFINED_VARIABLE": "undefined name",
+    "UNKNOWN_DATATYPE_NAME": "unknown datatype name",
+    "UNKNOWN_MODULETYPE_NAME": "unknown module type name",
+    "PARAMETER_MAPPING_TARGET_UNKNOWN": "unknown parameter mapping target",
+    "DATECODE_CONFLICT": "date code conflict",
+}
+
+
+def _diagnostic_label(name: object) -> str:
+    """A public phrase for a parser diagnostic code in human output.
+
+    JSON and NDJSON keep the stable code; text output names the condition.
+    """
+    code = str(name)
+    return _DIAGNOSTIC_LABELS.get(code, sanitize_terminal_label(code.replace("_", " ").lower()))
 
 
 _OUTPUT_ARTIFACT_SUFFIXES = frozenset({".json", ".ndjson", ".sarif", ".md", ".txt"})
@@ -572,9 +591,16 @@ def command_project_check(args: argparse.Namespace) -> int:
     # ``analyzers`` is injected from the project for checks and is not a
     # persisted config key, so the mapping stays a plain table.
     check_cfg: Mapping[str, object] = {**cfg, "analyzers": list(project.analyzers)}
-    validation = validate_loaded_config(check_cfg)
+    # Value validation covers the analyzer settings table, ceilings, and every
+    # other schema rule; filesystem validation covers roots and targets. A
+    # value error is a configuration error, so it exits 2 rather than the 1
+    # used for a project whose settings are valid but whose files are not.
+    value_validation = validate_config(cfg)
+    filesystem_validation = validate_loaded_config(check_cfg)
     scan = scan_project_targets(cfg)
-    errors = [f"{error.key_path}: {error.message}" for error in validation.errors] + list(scan.errors)
+    errors = [
+        f"{error.key_path}: {error.message}" for error in (*value_validation.errors, *filesystem_validation.errors)
+    ] + list(scan.errors)
     warnings = [*project.warnings, *scan.warnings, *limit_override_notices(cfg)]
     payload: ProjectCheckPayload = {
         "schema_version": SCHEMA_VERSION,
@@ -588,6 +614,8 @@ def command_project_check(args: argparse.Namespace) -> int:
         "ignored_files": [str(path) for path in scan.ignored_files],
     }
     _emit_document(options, payload=payload, text_lines=_project_check_text(payload))
+    if value_validation.errors:
+        return 2
     return 0 if not errors else 1
 
 
@@ -863,12 +891,14 @@ def _save_failure_record(
     failures: tuple[RunFailure, ...],
     message: str,
     result: ChecksRunResult | None = None,
+    run_id_file: Path | None = None,
 ) -> RunRecord | None:
     """Store a run that did not complete, so ``latest`` cannot show an older success.
 
     A failed analysis used to leave no record, which made ``latest`` resolve to
     the previous successful run. The stored record carries the status and the
-    failure detail that ``runs show`` reports.
+    failure detail that ``runs show`` reports. When *run_id_file* is given, the
+    stored id is published there so a parent process can select the failed run.
     """
     if result is not None and result.run_id:
         # The checks pipeline may already have stored an empty record for a run
@@ -882,7 +912,14 @@ def _save_failure_record(
         message=message,
         result=result,
     )
-    return save_run_for_history(record, policy=run_history_policy(cfg))
+    stored = save_run_for_history(record, policy=run_history_policy(cfg))
+    if stored is not None:
+        _write_run_id_file(run_id_file, stored.run_id)
+    else:
+        # A record may have been deleted above and history may now be off. A
+        # caller must not select an id that no longer names a stored run.
+        _clear_run_id_file(run_id_file)
+    return stored
 
 
 def _capture_run(
@@ -896,6 +933,7 @@ def _capture_run(
     progress: ProgressCallback | None = None,
     report_detail: ReportDetail = "full",
     emit_output: Callable[[str], None] | None = None,
+    run_id_file: Path | None = None,
 ) -> ChecksRunResult:
     try:
         return collect_checks_result(
@@ -917,6 +955,7 @@ def _capture_run(
                 status=RUN_STATUS_FAILED,
                 failures=(),
                 message=str(exc),
+                run_id_file=run_id_file,
             )
         raise CliError(str(exc), code="target_load_failed", exit_code=2) from exc
 
@@ -1036,6 +1075,7 @@ def _admit_run_result(
                 failures=(),
                 message=f"No analyzers matched the request: {', '.join(keys)}.",
                 result=result,
+                run_id_file=options.run_id_file,
             )
         raise CliError(
             f"No analyzers matched the request: {', '.join(keys)}.",
@@ -1057,6 +1097,7 @@ def _admit_run_result(
                     failures=failures,
                     message=f"Analysis stopped because {len(result.failures)} target(s) could not be loaded.",
                     result=result,
+                    run_id_file=options.run_id_file,
                 )
             raise _target_load_error(result.failures)
         # A partial run is reported now with exit 2, and it is also recorded as
@@ -1072,6 +1113,7 @@ def _admit_run_result(
                 failures=failures,
                 message=f"Analysis finished with {len(result.failures)} target(s) that could not be loaded: {subject}.",
                 result=result,
+                run_id_file=options.run_id_file,
             )
         return result.failures
     if not result.targets:
@@ -1084,6 +1126,7 @@ def _admit_run_result(
                 failures=(),
                 message="Analysis did not produce any target results.",
                 result=result,
+                run_id_file=options.run_id_file,
             )
         if options.output.output_format == "text":
             _write_diagnostics(result, options)
@@ -1111,6 +1154,7 @@ def _admit_run_result(
                 failures=tuple(_run_failure_from_analyzer(failure) for failure in analyzer_failures),
                 message=f"{len(analyzer_failures)} analyzer(s) failed.",
                 result=result,
+                run_id_file=options.run_id_file,
             )
         failed_analyzers = ", ".join(failure.analyzer_name for failure in analyzer_failures)
         raise CliError(
@@ -1292,6 +1336,10 @@ def _load_analyze_baseline(path: Path | None, project_root: Path) -> tuple[Path 
 
 def command_analyze(args: argparse.Namespace) -> int:
     options = _analyze_options(args)
+    # The file describes this command's run only. Clear an earlier id before a
+    # failure can leave the caller selecting a run that this invocation did not
+    # produce.
+    _clear_run_id_file(options.run_id_file)
     project = _resolve_project(options.project)
     _drain_quiet_warnings(options.output)
     baseline_path, baseline = _load_analyze_baseline(options.baseline, project.root)
@@ -1313,6 +1361,7 @@ def command_analyze(args: argparse.Namespace) -> int:
         progress=stderr_progress_writer() if options.progress and not options.output.quiet else None,
         report_detail=options.report_detail,
         emit_output=live_diagnostics,
+        run_id_file=options.run_id_file,
     )
     # The run is already stored by the time collection returns; the id file is
     # what lets a parent process avoid reading the full output artifact.
@@ -1341,6 +1390,7 @@ def command_analyze(args: argparse.Namespace) -> int:
         "command": "analyze",
         "run_id": result.run_id,
         "cancelled": result.cancelled,
+        "status": RUN_STATUS_FAILED if result.failures else RUN_STATUS_OK,
         "project": {
             "path": str(project.path),
             "targets": list(cfg.get("analyzed_programs_and_libraries", [])),
@@ -1535,6 +1585,14 @@ def _write_run_id_file(path: Path | None, run_id: str | None) -> None:
         path.write_text(f"{run_id}\n", encoding="utf-8")
 
 
+def _clear_run_id_file(path: Path | None) -> None:
+    """Leave no run id behind when the command stored no run."""
+    if path is None:
+        return
+    with contextlib.suppress(OSError):
+        path.write_text("", encoding="utf-8")
+
+
 def _analyze_text(payload: AnalyzePayload) -> list[str]:
     summary = payload["summary"]
     lines = [
@@ -1582,7 +1640,7 @@ def _completeness_text(block: CompletenessPayload) -> list[str]:
     for name in unavailable:
         lines.append(f"  Library could not be loaded: {_label(name)}")
     if suppressed:
-        counts = "  ".join(f"{_label(name)}: {count}" for name, count in suppressed.items())
+        counts = "  ".join(f"{_diagnostic_label(name)}: {count}" for name, count in suppressed.items())
         lines.append(f"  Parser diagnostics accepted without a finding: {counts}")
     cached = block["analyzed_from_cache"]
     if cached:
@@ -1652,10 +1710,6 @@ def _selector_scope(selector: str, raw_project: str | None) -> tuple[str, str | 
     if raw_project is None and selector.strip().casefold() != _LATEST_SELECTOR:
         return selector, None
     return selector, _scoped_project_path(raw_project)
-
-
-def _same_project_path(left: str, right: str) -> bool:
-    return os.path.normcase(left) == os.path.normcase(right)
 
 
 def _in_project_scope(project_path: str, scope: str | None) -> bool:

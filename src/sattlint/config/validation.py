@@ -12,6 +12,7 @@ from typing import TypedDict
 
 from .. import parser_api
 from ..types import TargetName
+from ..utils.root_order import ordered_roots
 from ._narrow import is_object_list, is_object_sequence, is_str_keyed_dict
 from .defaults import (
     VALID_TOP_LEVEL_CONFIG_KEYS,
@@ -244,10 +245,19 @@ def _none_value_errors(value: object, *, key_path: str) -> list[ConfigValidation
     return errors
 
 
+def _is_path_value(value: object) -> bool:
+    """Whether a configured value carries a filesystem path.
+
+    The runtime configuration holds either the text a file stores or a resolved
+    ``Path`` the project loader built, so both forms are valid here.
+    """
+    return isinstance(value, str | os.PathLike)
+
+
 def _top_level_type_errors(cfg: Mapping[str, object]) -> list[ConfigValidationError]:
     """Reject values whose type contradicts the documented config contract."""
     errors: list[ConfigValidationError] = []
-    string_keys = ("mode", "program_dir", "ABB_lib_dir", "icf_dir")
+    path_keys = ("program_dir", "ABB_lib_dir", "icf_dir")
     string_list_keys = ("analyzed_programs_and_libraries", "other_lib_dirs")
 
     debug = cfg.get("debug")
@@ -259,10 +269,14 @@ def _top_level_type_errors(cfg: Mapping[str, object]) -> list[ConfigValidationEr
             )
         )
 
-    for key in string_keys:
+    mode = cfg.get("mode")
+    if mode is not None and not isinstance(mode, str):
+        errors.append(ConfigValidationError(key_path="mode", message="mode must be a string"))
+
+    for key in path_keys:
         value = cfg.get(key)
-        if value is not None and not isinstance(value, str):
-            errors.append(ConfigValidationError(key_path=key, message=f"{key} must be a string"))
+        if value is not None and not _is_path_value(value):
+            errors.append(ConfigValidationError(key_path=key, message=f"{key} must be a path string"))
 
     for key in string_list_keys:
         value = cfg.get(key)
@@ -274,7 +288,11 @@ def _top_level_type_errors(cfg: Mapping[str, object]) -> list[ConfigValidationEr
         if any(item is None for item in value):
             # The none-value pass reports the exact index.
             continue
-        if not all(isinstance(item, str) for item in value):
+        if key == "other_lib_dirs":
+            invalid_item = any(not _is_path_value(item) for item in value)
+        else:
+            invalid_item = any(not isinstance(item, str) for item in value)
+        if invalid_item:
             errors.append(ConfigValidationError(key_path=key, message=f"{key} must be a list of strings"))
 
     return errors
@@ -565,17 +583,14 @@ def _analysis_validation_errors(analysis: ConfigObjectMap) -> list[ConfigValidat
 
 def _ordered_target_roots(dirs: list[Path]) -> list[Path]:
     """Discovery roots in loader order, dropping a shadowed or repeated root."""
-    # Imported here because the project package imports this module while it
-    # initializes, so a module-level import would close the cycle.
-    from ..project.root_order import ordered_roots  # noqa: PLC0415
-
     return list(ordered_roots(dirs))
 
 
 def target_exists(target: str, cfg: Mapping[str, object]) -> bool:
-    # A target is a bare unit name. Reject anything that would leave the
-    # directory being probed, since the lookup builds a path from the name.
-    if not target or Path(target).name != target:
+    # A target is a bare unit name. Use the parser's own predicate so
+    # validation agrees with target discovery and the resolver about which
+    # stems can name a unit at all.
+    if not parser_api.is_unit_name(target):
         return False
 
     other_lib_dirs = _object_list(cfg.get("other_lib_dirs", []))

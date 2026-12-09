@@ -33,10 +33,11 @@ Known behaviour approximations:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from time import perf_counter
+from types import MappingProxyType
 
 from sattlint.parser_api import (
     DependencyCycleError,
@@ -68,41 +69,83 @@ from .loading_support import (
 
 LoadStageTimingSink = Callable[[str, str, float], None]
 
-#: Parser rules SattLint deliberately does not enforce. Duplicate sibling names
-#: are accepted here because inline copies legitimately share a role name with
-#: different datecodes; the old adapter passed
-#: ``enforce_unique_submodule_names=False`` for the same reason.
-#: Language diagnostics owned by the parser CLI, not by SattLint analyzers.
-#:
-#: A load returns a target's complete declared closure or raises, so a missing
-#: library is no longer a load condition. A program can still name a datatype or
-#: module type that no loaded file declares, and the parser reports that per
-#: file. SattLint keeps these codes out of the load result and lets its
-#: analyzers own the structural findings they can prove (for example duplicate
-#: siblings); undefined names and unknown datatype/moduletype names stay the
-#: parser CLI's responsibility. Every suppressed diagnostic is counted on
+_PARSER_CLI_OWNER = "parser CLI"
+
+
+@dataclass(frozen=True)
+class SuppressedDiagnosticOwner:
+    """Who owns a parser diagnostic that SattLint accepts without failing.
+
+    ``producing_path`` names the SattLint module that constructs the equivalent
+    finding. When it is ``None`` the owner is the parser CLI, which validates the
+    source directly; SattLint counts the diagnostic instead of duplicating it.
+    """
+
+    owner: str
+    reason: str
+    # Reserved for a future analyzer-owned code: every current entry delegates
+    # to the parser CLI, so the path stays absent.
+    producing_path: str | None = None
+
+    @property
+    def delegated_to_parser_cli(self) -> bool:
+        return self.producing_path is None
+
+
+#: Parser rules SattLint deliberately does not enforce. A load returns a target's
+#: complete declared closure or raises, so a missing library is not a load
+#: condition. The parser can still report a name that no loaded file declares;
+#: SattLint keeps that code out of the load result because the loaded closure
+#: cannot prove the name is wrong, and the parser CLI owns the structural
+#: diagnostic. Every suppressed diagnostic is counted on
 #: ``ProjectGraph.diagnostics.suppressed_diagnostics`` so a run can state it
 #: instead of reporting the target as fully analyzed.
-#: Do not add a code here without a written reason and a corpus case.
-_SUPPRESSED_DIAGNOSTIC_CODES = frozenset(
+#:
+#: Every entry names its owner. A code whose owner is an analyzer must carry a
+#: ``producing_path`` that constructs the finding; otherwise the owner is the
+#: parser CLI. Do not add a code without an entry here and a corpus case.
+_SUPPRESSED_DIAGNOSTIC_OWNERS: Mapping[DiagnosticCode, SuppressedDiagnosticOwner] = MappingProxyType(
     {
-        # Duplicate sibling module names are reported by the module-structure
-        # analyzer; the loader keeps the first definition and continues.
-        DiagnosticCode.DUPLICATE_SIBLING_SUBMODULE,
-        # An undefined name is reported by the parser CLI, not by SattLint.
-        DiagnosticCode.UNDEFINED_VARIABLE,
-        # A datatype name can belong to a library outside the loaded closure;
-        # the datatype analyzers report what they can resolve.
-        DiagnosticCode.UNKNOWN_DATATYPE_NAME,
-        # A module type name can sit outside the loaded closure; moduletype
-        # resolution reports ambiguity separately.
-        DiagnosticCode.UNKNOWN_MODULETYPE_NAME,
-        # The variables analyzer owns unknown mapping targets and reports them
-        # for every mapping source, so the root must still be indexed for that
-        # analysis.
-        DiagnosticCode.PARAMETER_MAPPING_TARGET_UNKNOWN,
+        DiagnosticCode.DUPLICATE_SIBLING_SUBMODULE: SuppressedDiagnosticOwner(
+            owner=_PARSER_CLI_OWNER,
+            reason=(
+                "Inline module copies may share a role name with different date codes, so a "
+                "duplicate sibling is not a SattLint finding; the parser CLI reports the structural duplicate."
+            ),
+        ),
+        DiagnosticCode.UNDEFINED_VARIABLE: SuppressedDiagnosticOwner(
+            owner=_PARSER_CLI_OWNER,
+            reason=(
+                "The parser CLI validates the language and reports the undefined name; SattLint only "
+                "counts that the target loaded with it."
+            ),
+        ),
+        DiagnosticCode.UNKNOWN_DATATYPE_NAME: SuppressedDiagnosticOwner(
+            owner=_PARSER_CLI_OWNER,
+            reason=(
+                "A datatype can belong to a library outside the loaded closure; SattLint checks "
+                "the field usage it can resolve and the parser CLI reports the unknown name."
+            ),
+        ),
+        DiagnosticCode.UNKNOWN_MODULETYPE_NAME: SuppressedDiagnosticOwner(
+            owner=_PARSER_CLI_OWNER,
+            reason=(
+                "A module type can sit outside the loaded closure; SattLint checks the usage it "
+                "can resolve and the parser CLI reports the unknown name."
+            ),
+        ),
+        DiagnosticCode.PARAMETER_MAPPING_TARGET_UNKNOWN: SuppressedDiagnosticOwner(
+            owner=_PARSER_CLI_OWNER,
+            reason=(
+                "SattLint accepts an extra mapping target because the loaded module type may not "
+                "declare every parameter; the parser CLI reports the unknown target."
+            ),
+        ),
     }
 )
+
+#: The suppressed codes as a set, derived from their owners so the two cannot drift.
+_SUPPRESSED_DIAGNOSTIC_CODES = frozenset(_SUPPRESSED_DIAGNOSTIC_OWNERS)
 
 
 def _project_memo_factory() -> dict[tuple[str, str], SattLineProject]:

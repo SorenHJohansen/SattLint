@@ -22,6 +22,7 @@ from ..config.types import ConfigDict
 from ..core.syntax import CodeMode, code_ext_candidates, deps_ext_candidates, normalize_code_mode
 from ..runs import RunSummary
 from ..utils.casefolding import identifier_key
+from ..utils.terminal_text import sanitize_terminal_label
 from ._app_textual_setup_display import (
     _setup_mode_text,
     _setup_other_dirs_text,
@@ -122,7 +123,10 @@ def _mark_setup_changed(self: _SetupTargetsHost, message: str, *, reset_candidat
     self._refresh_view()
     self._set_active_action(None)
     self._refresh_shell_state()
-    self.set_status(message, "success")
+    if persisted:
+        self.set_status(message, "success")
+    else:
+        self.set_status("Configuration could not be saved. The change stays in memory.", "warning")
 
 
 def _replace_setup_list_value(
@@ -168,12 +172,13 @@ def _refresh_setup_target_list(self: _SetupTargetsHost) -> None:
             None,
         )
 
+    display_targets = [sanitize_terminal_label(target) for target in configured_targets]
     existing_labels = [
         str(getattr(next(iter(child.children), _CompatStatic("")), "renderable", "")) for child in lv.children
     ]
-    if existing_labels != configured_targets:
+    if existing_labels != display_targets:
         lv.clear()
-        for index, target in enumerate(configured_targets):
+        for index, target in enumerate(display_targets):
             item = ListItem(_CompatStatic(target))
             if index == highlight_index:
                 # ``ListView.clear`` posts a highlight reset; marking the item
@@ -444,7 +449,10 @@ def _apply_setup_dir_choice(
     self._refresh_view()
     self._set_active_action(None)
     self._refresh_shell_state()
-    self.set_status(f"Updated {label} from the Setup view.", "success")
+    if persisted:
+        self.set_status(f"Updated {label} from the Setup view.", "success")
+    else:
+        self.set_status("Configuration could not be saved. The change stays in memory.", "warning")
 
 
 def _open_help_popup(self: _SetupTargetsHost) -> None:

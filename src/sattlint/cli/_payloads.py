@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ..application.findings import Severity
     from ..config.string_capacities import StringCapacitiesDict
     from ..project.support import LoadFailureKind
+    from ..runs.types import RunStatus
 
 type GroupBy = Literal["none", "module", "analyzer", "target", "kind"]
 
@@ -244,6 +245,7 @@ class AnalyzePayload(TypedDict):
     command: str
     run_id: str | None
     cancelled: bool
+    status: RunStatus
     project: AnalyzeProject
     selected_analyzers: list[str]
     summary: AnalyzeSummary

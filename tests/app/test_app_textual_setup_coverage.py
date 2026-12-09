@@ -769,3 +769,12 @@ def test_activate_view_refreshes_the_shell(monkeypatch: pytest.MonkeyPatch) -> N
     assert app_instance._active_view == "results"
     assert refreshed == ["results"]
     assert actions == [None]
+
+
+def test_setup_value_text_neutralizes_terminal_controls() -> None:
+    value = setup_display_module._setup_value_text("Worker\x1b[2J", "/tmp/\x9b31m")
+
+    assert isinstance(value, Text)
+    assert "\x1b" not in value.plain
+    assert "\x9b" not in value.plain
+    assert "?" in value.plain

@@ -224,7 +224,13 @@ A run record contains:
 - project-level analyzer records, including findings;
 - per-analyzer issue counts and durations, and a failed analyzer's summary;
 - the number of emitted run-log report blocks, not their text;
-- cancellation state.
+- cancellation state;
+- a write-order `sequence`, independent of the wall clock, so two records saved
+  with the same or a coarser timestamp still list in the order they were
+  written. A record from before the field existed carries zero and falls back
+  to its run-id timestamp;
+- `reported_occurrences`, the issue count before the record bound dropped
+  findings. It is `null` when the stored findings are complete.
 
 It does not store completed analyzer summaries or the run-log text.
 
@@ -290,9 +296,11 @@ until the record fits or no findings remain. The truncation note states how many
 findings were stored versus reported.
 
 A shortened record has `truncated: true` and a `truncation_note` that names what
-was cut. A record that fits keeps `truncated: false` and `truncation_note: null`.
-Records written before these fields existed load with those defaults, and the
-schema version is unchanged.
+was cut. Its `reported_occurrences` keeps the count every analyzer reported, so
+the truncation note can state how many findings were stored versus reported.
+A record that fits keeps `truncated: false`, `truncation_note: null`, and
+`reported_occurrences: null`. Records written before these fields existed load
+with those defaults, and the schema version is unchanged.
 
 ### Retention
 

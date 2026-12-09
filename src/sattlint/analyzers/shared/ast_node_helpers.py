@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TypeIs
 
-from sattlint.parser_api import CodeItem, IfStmt, SLExpression
+from sattlint.core.string_inference.statement_sites import if_branches, if_else_block
 
 
 def is_object_sequence(value: object) -> TypeIs[list[object] | tuple[object, ...]]:
@@ -26,13 +26,4 @@ def is_object_mapping(value: object) -> TypeIs[dict[object, object]]:
     return isinstance(value, dict)
 
 
-def if_branches(node: CodeItem | SLExpression) -> list[tuple[SLExpression, list[CodeItem]]]:
-    if isinstance(node, IfStmt):
-        return [(cond, list(body)) for cond, body in node.branches]
-    return []
-
-
-def if_else_block(node: CodeItem | SLExpression) -> list[CodeItem] | None:
-    if isinstance(node, IfStmt):
-        return list(node.else_block) if node.else_block is not None else None
-    return None
+__all__ = ["if_branches", "if_else_block", "is_object_mapping", "is_object_sequence", "is_object_tuple"]

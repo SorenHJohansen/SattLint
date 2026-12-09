@@ -389,13 +389,13 @@ def test_record_project_load_failure_names_the_program_message_and_dependency():
         ProjectLoadError("Dep", "missing code file", dependency="Dep"),
     )
 
-    failure = graph.failures["CONSUMER"]
+    failure = graph.diagnostics.failures["CONSUMER"]
     assert failure.name == "Consumer"
     assert failure.line is None
     assert failure.column is None
     assert "missing code file" in failure.message
     assert "dependency 'Dep'" in failure.message
-    assert graph.missing == [failure.message]
+    assert graph.diagnostics.missing == [failure.message]
 
 
 def test_analysis_loading_cache_manifest_files_adds_distribution_companions(tmp_path: Path):
@@ -500,8 +500,8 @@ def test_an_unreadable_unrelated_sidecar_warns_and_keeps_the_target(tmp_path: Pa
     graph = _load_draft_target(program_dir, "Main")
 
     assert set(graph.ast_by_name) == {"Main"}
-    assert any("Broken.l" in warning for warning in graph.warnings)
-    assert graph.failures == {}
+    assert any("Broken.l" in warning for warning in graph.diagnostics.warnings)
+    assert graph.diagnostics.failures == {}
 
 
 def test_a_readable_sidecar_still_loads_its_consumer(tmp_path: Path):
@@ -514,7 +514,7 @@ def test_a_readable_sidecar_still_loads_its_consumer(tmp_path: Path):
     graph = _load_draft_target(program_dir, "Dep")
 
     assert set(graph.ast_by_name) == {"Dep", "Consumer"}
-    assert graph.warnings == []
+    assert graph.diagnostics.warnings == []
 
 
 def test_cache_manifest_tracks_a_sidecar_of_a_unit_that_does_not_consume_the_target(tmp_path: Path):

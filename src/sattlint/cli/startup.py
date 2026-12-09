@@ -17,25 +17,35 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO, TypedDict
 
-from .interaction import (
-    MenuInteraction,
-    clear_textual_menu_interaction,
-    set_textual_menu_interaction,
-    textual_menu_interaction,
-)
-
-# The public names below replace the interaction functions in this module, so
-# keep the imported implementations under a private name for the wrappers.
-_ui_clear_textual_menu_interaction = clear_textual_menu_interaction
-_ui_set_textual_menu_interaction = set_textual_menu_interaction
-_ui_textual_menu_interaction = textual_menu_interaction
-
+# The interaction contract lives in the application layer. It is imported
+# lazily inside the wrappers below so a light invocation (``--version`` or
+# ``--help``) never loads the application package before the interactive shell
+# actually needs the bridge.
 if TYPE_CHECKING:
     from ..analyzers.framework import AnalyzerSpec
     from ..application.cancellation import AnalysisCancellation
     from ..application.checks import ChecksRunResult
+    from ..application.interaction import MenuInteraction
     from ..config.types import ConfigDict
     from ..core.progress import ProgressCallback
+
+
+def _ui_clear_textual_menu_interaction() -> None:
+    from ..application.interaction import clear_textual_menu_interaction as _clear  # noqa: PLC0415
+
+    _clear()
+
+
+def _ui_set_textual_menu_interaction(interaction: MenuInteraction | None) -> None:
+    from ..application.interaction import set_textual_menu_interaction as _set  # noqa: PLC0415
+
+    _set(interaction)
+
+
+def _ui_textual_menu_interaction() -> MenuInteraction | None:
+    from ..application.interaction import textual_menu_interaction as _current  # noqa: PLC0415
+
+    return _current()
 
 
 def set_textual_menu_interaction(interaction: MenuInteraction | None) -> None:

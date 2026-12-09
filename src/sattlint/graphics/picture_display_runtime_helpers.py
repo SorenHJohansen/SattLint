@@ -194,6 +194,22 @@ def find_best_suffix_node(
     return best_match
 
 
+def suffix_candidates_are_ambiguous(
+    path: tuple[str, ...],
+    candidates: tuple[RuntimeModuleNode, ...],
+) -> bool:
+    """True when the longest shared suffix names more than one module.
+
+    The candidates are ordered by suffix length and then by path length. A
+    second candidate with the same longest suffix but a different total length
+    makes the first one a guess, so the declaring module is ambiguous.
+    """
+    if len(candidates) < 2:
+        return False
+    best_suffix_length = _common_suffix_length(candidates[0].path, path)
+    return _common_suffix_length(candidates[1].path, path) == best_suffix_length
+
+
 def find_suffix_nodes(
     runtime_tree: RuntimeTree,
     path: tuple[str, ...],

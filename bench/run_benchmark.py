@@ -11,8 +11,8 @@ gates it against the unsaved warm run instead of leaving the persisted path
 unmeasured.
 
 Ratios, not absolute wall-clock times, are the merge gate on shared CI
-runners. The nightly budget job runs on one fixed runner and compares absolute
-medians with a 25 percent tolerance.
+runners. An optional local absolute comparison against a baseline you pass with
+``--baseline PATH`` remains available for a single fixed machine.
 
 A separate fixture check analyzes the committed branch-heavy performance corpus
 and gates three things: peak RSS against ``--max-rss-mb`` (512 MB by default),
@@ -32,6 +32,7 @@ sequential cost was previously unmeasured.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 import platform
@@ -75,8 +76,6 @@ PERSISTED_MODES: frozenset[Mode] = frozenset({"saved", "edit"})
 
 BENCH_ROOT = Path(__file__).resolve().parent
 
-DEFAULT_BASELINE = BENCH_ROOT / "baseline.json"
-
 #: Committed branch-heavy project used for the peak-RSS ceiling. The fixture is
 #: small enough to run on every benchmark job, and its latching units reproduce
 #: the path frontier that once grew into gigabytes.
@@ -102,6 +101,38 @@ LIBRARY_FIXTURE_PROJECT = BENCH_ROOT.parent / "tests" / "fixtures" / "perf_corpu
 #: failing long before a runaway library frontier starts swapping.
 DEFAULT_MAX_LIBRARY_RSS_MB = 256.0
 DEFAULT_MAX_LIBRARY_SECONDS = 30.0
+
+#: Minimum finding counts by kind for the branch-heavy fixture. The fixture is
+#: deterministic, so a zero or sharply lower count means an analyzer stopped
+#: reporting on the shape the benchmark is meant to exercise. Floors leave a
+#: little room for legitimate rule changes without letting the fixture decay
+#: into a parse-only measurement.
+FIXTURE_FINDING_FLOORS: Mapping[str, int] = {
+    "dataflow.condition_always_false": 3,
+    "dataflow.condition_always_true": 1,
+    "dataflow.dead_overwrite": 1,
+    "dataflow.unreachable_branch": 1,
+    "equation.cyclomatic_complexity": 1,
+    "high_fan_in_out": 4,
+    "magic_number": 8,
+    "module.cyclomatic_complexity": 2,
+    "module.unused_type": 2,
+    "never_read": 90,
+    "read_only_non_const": 2,
+    "step.cyclomatic_complexity": 1,
+    "unused": 2,
+    "unused_datatype_field": 1,
+    "write_without_effect": 2,
+}
+
+#: The library fixture analyzes only the three latching units, so it has no
+#: program-level fan-in or write-without-effect findings. The remaining kinds
+#: still have to be present.
+LIBRARY_FIXTURE_FINDING_FLOORS: Mapping[str, int] = {
+    kind: floor
+    for kind, floor in FIXTURE_FINDING_FLOORS.items()
+    if kind not in {"high_fan_in_out", "write_without_effect"}
+}
 
 #: Per-analyzer budget file and share tolerance. A single analyzer that doubles
 #: while the rest stay flat roughly doubles its share of the total analyzer
@@ -129,8 +160,8 @@ RATIO_LIMITS: dict[str, float] = {
     "edit_over_warm": 6.0,
 }
 
-#: Nightly absolute budgets allow this much growth over the checked-in medians
-#: before the fixed-runner job fails.
+#: The optional local absolute budget allows this much growth over the baseline
+#: medians before it fails.
 ABSOLUTE_TOLERANCE = 0.25
 
 
@@ -366,12 +397,26 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Rewrite bench/analyzer_budget.json from this fixture run.",
     )
-    parser.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE, help="Baseline JSON path.")
-    parser.add_argument("--update-baseline", action="store_true", help="Rewrite the baseline with this run's medians.")
+    parser.add_argument(
+        "--baseline",
+        type=Path,
+        default=None,
+        help="Baseline JSON for an optional local absolute comparison.",
+    )
+    parser.add_argument(
+        "--update-baseline",
+        action="store_true",
+        help="Rewrite the explicit --baseline file with this run's medians.",
+    )
     parser.add_argument(
         "--absolute-budget",
         action="store_true",
-        help="Also fail when a median exceeds the baseline median by the tolerance. Nightly only.",
+        help="Also fail when a median exceeds the explicit --baseline median by the tolerance. Local only.",
+    )
+    parser.add_argument(
+        "--allow-baseline-mismatch",
+        action="store_true",
+        help="Allow a baseline recorded under different metadata or config; local investigation only.",
     )
     parser.add_argument(
         "--max-ratio",
@@ -797,8 +842,13 @@ def _fixture_check(
     )
 
 
-def _assert_fixture_targets(document: Mapping[str, object], expected_targets: int, label: str) -> None:
-    """Fail unless the document is a complete analysis of the expected targets."""
+def _assert_fixture_targets(
+    document: Mapping[str, object],
+    expected_targets: int,
+    label: str,
+    finding_floors: Mapping[str, int],
+) -> None:
+    """Fail unless the document is a complete analysis with the expected findings."""
     if document.get("command") != "analyze":
         raise BenchmarkError(f"unexpected command in {label} output: {document.get('command')!r}")
     summary = _mapping(document.get("summary"), "summary")
@@ -808,6 +858,19 @@ def _assert_fixture_targets(document: Mapping[str, object], expected_targets: in
     failures = document.get("failures")
     if isinstance(failures, list) and cast(list[object], failures):
         raise BenchmarkError(f"{label} analysis reported {len(cast(list[object], failures))} target failures")
+
+    observed_findings = _int_field(summary, "findings", "summary")
+    by_kind = _mapping(summary.get("by_kind"), "summary.by_kind")
+    shortfalls: list[str] = []
+    total_floor = sum(finding_floors.values())
+    if observed_findings < total_floor:
+        shortfalls.append(f"total {observed_findings} (floor {total_floor})")
+    for kind, floor in sorted(finding_floors.items()):
+        observed = _int_field(by_kind, kind, "summary.by_kind")
+        if observed < floor:
+            shortfalls.append(f"{kind} {observed} (floor {floor})")
+    if shortfalls:
+        raise BenchmarkError(f"{label} findings fell below the pinned floors: " + "; ".join(shortfalls))
 
 
 def _measure_fixture(
@@ -843,7 +906,7 @@ def _measure_fixture(
     ]
     hard_timeout = min(timeout, time_limit_seconds + 5.0)
     peak_kb, elapsed_ms, document = _run_with_rss(command, cwd=FIXTURE_PROJECT.parent, env=env, timeout=hard_timeout)
-    _assert_fixture_targets(document, target_count, "the fixture")
+    _assert_fixture_targets(document, target_count, "the fixture", FIXTURE_FINDING_FLOORS)
     profile_log = Path(env["XDG_CACHE_HOME"]) / "sattlint" / "profile" / "profile.jsonl"
     analyzer_ms = _read_analyzer_totals(profile_log)
     return (
@@ -909,7 +972,12 @@ def _measure_library_fixture(
             env=env,
             timeout=timeout,
         )
-        _assert_fixture_targets(document, target_count, f"the library fixture {mode} run")
+        _assert_fixture_targets(
+            document,
+            target_count,
+            f"the library fixture {mode} run",
+            LIBRARY_FIXTURE_FINDING_FLOORS,
+        )
         runs[mode] = LibraryRunMeasurement(peak_kb=peak_kb, elapsed_ms=elapsed_ms)
     return LibraryFixtureMeasurement(cold=runs["cold"], warm=runs["warm"])
 
@@ -1103,23 +1171,80 @@ def _ratio_checks(
     }
 
 
+_BASELINE_IDENTITY_FIELDS: tuple[str, ...] = ("python_version", "parser_version", "sattlint_version")
+_BASELINE_HOST_FIELDS: tuple[str, ...] = ("machine", "cpu_count")
+_BASELINE_CONFIG_FIELDS: tuple[str, ...] = (
+    "units_small",
+    "units_large",
+    "lines_per_unit",
+    "dense_line_multiplier",
+    "repeats",
+)
+
+
+def _baseline_mismatches(
+    baseline: Mapping[str, object],
+    *,
+    metadata: Mapping[str, object],
+    config: Mapping[str, object],
+) -> list[str]:
+    """Metadata and config differences that make a baseline incomparable."""
+    problems: list[str] = []
+    baseline_metadata = _mapping(baseline.get("metadata"), "baseline.metadata")
+    for key in _BASELINE_IDENTITY_FIELDS:
+        expected = baseline_metadata.get(key)
+        current = metadata.get(key)
+        if expected != current:
+            problems.append(f"{key}: baseline {expected!r}, current {current!r}")
+    baseline_host = _mapping(baseline_metadata.get("host"), "baseline.metadata.host")
+    current_host = _mapping(metadata.get("host"), "metadata.host")
+    for key in _BASELINE_HOST_FIELDS:
+        expected = baseline_host.get(key)
+        current = current_host.get(key)
+        if expected != current:
+            problems.append(f"host.{key}: baseline {expected!r}, current {current!r}")
+    baseline_config = _mapping(baseline.get("config"), "baseline.config")
+    for key in _BASELINE_CONFIG_FIELDS:
+        expected = baseline_config.get(key)
+        current = config.get(key)
+        if expected != current:
+            problems.append(f"config.{key}: baseline {expected!r}, current {current!r}")
+    return problems
+
+
 def _absolute_checks(
     measurements: Mapping[str, ScenarioMeasurement],
     baseline: Mapping[str, object],
+    *,
+    metadata: Mapping[str, object],
+    config: Mapping[str, object],
+    allow_mismatch: bool,
 ) -> list[GateCheck]:
+    mismatches = _baseline_mismatches(baseline, metadata=metadata, config=config)
+    if mismatches and not allow_mismatch:
+        raise BenchmarkError(
+            "baseline metadata does not match this run: "
+            + "; ".join(mismatches)
+            + ". Regenerate the baseline with --update-baseline, "
+            "or pass --allow-baseline-mismatch for a local check."
+        )
     baseline_scenarios = _mapping(baseline.get("scenarios"), "baseline.scenarios")
     checks: list[GateCheck] = []
     for name, measurement in sorted(measurements.items()):
         raw_scenario = baseline_scenarios.get(name)
         if raw_scenario is None:
-            continue
-        medians = _mapping(_mapping(raw_scenario, f"baseline.scenarios.{name}").get("medians_ms"), "medians_ms")
+            raise BenchmarkError(f"baseline has no scenario {name!r}; regenerate the baseline with --update-baseline")
+        scenario = _mapping(raw_scenario, f"baseline.scenarios.{name}")
+        medians = _mapping(scenario.get("medians_ms"), f"baseline.scenarios.{name}.medians_ms")
         for mode in ALL_MODES:
             if not measurement.timings.samples(mode):
                 continue
             raw_baseline = medians.get(mode)
             if isinstance(raw_baseline, bool) or not isinstance(raw_baseline, (int, float)):
-                continue
+                raise BenchmarkError(
+                    f"baseline has no numeric {mode} median for scenario {name!r}; "
+                    "regenerate the baseline with --update-baseline"
+                )
             limit = float(raw_baseline) * (1.0 + ABSOLUTE_TOLERANCE)
             checks.append(
                 GateCheck(
@@ -1266,6 +1391,7 @@ def _document(
         }
     return {
         "schema_version": 1,
+        "mode_schema": list(ALL_MODES),
         "config": dict(config),
         "metadata": dict(metadata),
         "scenarios": {
@@ -1291,14 +1417,26 @@ def _write_json(path: Path, document: Mapping[str, object]) -> None:
     path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
 
 
-def _load_baseline(path: Path) -> Mapping[str, object] | None:
-    if not path.exists():
+def _load_baseline(path: Path | None) -> Mapping[str, object] | None:
+    if path is None or not path.exists():
         return None
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise BenchmarkError(f"cannot read baseline {path}: {error}") from error
     return _mapping(payload, str(path))
+
+
+def _resolve_baseline(args: argparse.Namespace) -> Mapping[str, object] | None:
+    """Load the explicit baseline and reject the absolute modes without one."""
+    baseline = _load_baseline(args.baseline)
+    if args.absolute_budget and args.baseline is None:
+        raise BenchmarkError("--absolute-budget needs an explicit --baseline PATH")
+    if args.absolute_budget and baseline is None:
+        raise BenchmarkError(f"--absolute-budget needs a baseline, but {args.baseline} does not exist")
+    if args.update_baseline and args.baseline is None:
+        raise BenchmarkError("--update-baseline needs an explicit --baseline PATH")
+    return baseline
 
 
 def _print_library_gates(check: LibraryFixtureCheck) -> None:
@@ -1525,8 +1663,123 @@ def _self_check_fixture_gates() -> None:
     )
     if not library_within_limits.passed:
         raise BenchmarkError("the library gates must pass below their limits")
+
+    fixture_targets = len(_project_list(FIXTURE_PROJECT, "analyzed_programs_and_libraries"))
+
+    def fixture_document(by_kind: Mapping[str, int], findings: int) -> dict[str, object]:
+        return {
+            "command": "analyze",
+            "summary": {"targets": fixture_targets, "findings": findings, "by_kind": dict(by_kind)},
+            "failures": [],
+        }
+
+    floor_document = fixture_document(FIXTURE_FINDING_FLOORS, sum(FIXTURE_FINDING_FLOORS.values()))
+    _assert_fixture_targets(floor_document, fixture_targets, "self-check", FIXTURE_FINDING_FLOORS)
+    zero_document = fixture_document(dict.fromkeys(FIXTURE_FINDING_FLOORS, 0), 0)
+    try:
+        _assert_fixture_targets(zero_document, fixture_targets, "self-check", FIXTURE_FINDING_FLOORS)
+    except BenchmarkError:
+        pass
+    else:
+        raise BenchmarkError("the fixture finding gate must fail a zero-finding document")
+    low_total_document = fixture_document(FIXTURE_FINDING_FLOORS, 0)
+    try:
+        _assert_fixture_targets(low_total_document, fixture_targets, "self-check", FIXTURE_FINDING_FLOORS)
+    except BenchmarkError:
+        pass
+    else:
+        raise BenchmarkError("the fixture finding gate must fail a low total even when each kind clears its floor")
+
     if sys.platform.startswith("linux") and _read_vm_hwm_kb(os.getpid()) is None:
         raise BenchmarkError("the harness cannot read VmHWM on this Linux host")
+
+
+def _self_check_absolute_budget() -> None:
+    """Prove the absolute budget rejects missing modes and metadata drift."""
+    small_spec = ScenarioSpec("small", 50, 40, MODES)
+    large_spec = ScenarioSpec("large", 200, 40, MODES)
+    dense_spec = ScenarioSpec("dense", 50, 160, WARM_MODES)
+    edit_spec = ScenarioSpec("edit", 50, 40, ("edit",))
+    measurements = {
+        "small": _synthetic_measurement(
+            small_spec, 2000, {"cold": 1000.0, "warm": 180.0, "no_cache": 450.0, "saved": 200.0}
+        ),
+        "large": _synthetic_measurement(
+            large_spec, 8000, {"cold": 4000.0, "warm": 720.0, "no_cache": 1800.0, "saved": 800.0}
+        ),
+        "dense": _synthetic_measurement(dense_spec, 8000, {"cold": 2000.0, "warm": 360.0}),
+        "edit": _synthetic_measurement(edit_spec, 2000, {"edit": 300.0}),
+    }
+    config: dict[str, object] = {
+        "units_small": 50,
+        "units_large": 200,
+        "lines_per_unit": 40,
+        "dense_line_multiplier": 4,
+        "repeats": 3,
+    }
+    metadata = _metadata(measurements, load_start=[0.0], load_end=[0.0])
+    baseline: dict[str, object] = {
+        "schema_version": 1,
+        "config": dict(config),
+        "metadata": metadata,
+        "scenarios": {
+            name: {
+                "medians_ms": {
+                    mode: measurement.timings.median(mode) for mode in ALL_MODES if measurement.timings.samples(mode)
+                }
+            }
+            for name, measurement in measurements.items()
+        },
+    }
+    checks = _absolute_checks(measurements, baseline, metadata=metadata, config=config, allow_mismatch=False)
+    if not checks:
+        raise BenchmarkError("the absolute budget must produce checks for this run")
+    document = _document(
+        measurements,
+        {},
+        config,
+        metadata=metadata,
+        include_samples=False,
+        fixture_check=None,
+        library_check=None,
+    )
+    if document.get("mode_schema") != list(ALL_MODES):
+        raise BenchmarkError("the baseline schema must name every measured mode")
+
+    missing_mode = copy.deepcopy(baseline)
+    missing_scenarios = cast(dict[str, object], missing_mode["scenarios"])
+    missing_small = cast(dict[str, object], missing_scenarios["small"])
+    missing_medians = cast(dict[str, object], missing_small["medians_ms"])
+    missing_medians.pop("saved")
+    try:
+        _absolute_checks(measurements, missing_mode, metadata=metadata, config=config, allow_mismatch=False)
+    except BenchmarkError as error:
+        if "no numeric saved median" not in str(error):
+            raise BenchmarkError(f"the absolute budget reported the wrong missing-mode error: {error}") from error
+    else:
+        raise BenchmarkError("the absolute budget must fail when a measured mode has no baseline")
+
+    missing_scenario = copy.deepcopy(baseline)
+    cast(dict[str, object], missing_scenario["scenarios"]).pop("edit")
+    try:
+        _absolute_checks(measurements, missing_scenario, metadata=metadata, config=config, allow_mismatch=False)
+    except BenchmarkError as error:
+        if "no scenario 'edit'" not in str(error):
+            raise BenchmarkError(f"the absolute budget reported the wrong missing-scenario error: {error}") from error
+    else:
+        raise BenchmarkError("the absolute budget must fail when a measured scenario has no baseline")
+
+    mismatched = copy.deepcopy(baseline)
+    mismatched_metadata = cast(dict[str, object], mismatched["metadata"])
+    mismatched_metadata["python_version"] = "0.0"
+    try:
+        _absolute_checks(measurements, mismatched, metadata=metadata, config=config, allow_mismatch=False)
+    except BenchmarkError as error:
+        if "python_version" not in str(error):
+            raise BenchmarkError(f"the absolute budget reported the wrong metadata error: {error}") from error
+    else:
+        raise BenchmarkError("the absolute budget must fail when baseline metadata disagrees")
+    _absolute_checks(measurements, mismatched, metadata=metadata, config=config, allow_mismatch=True)
 
 
 def _run_self_check() -> int:
@@ -1622,11 +1875,13 @@ def _run_self_check() -> int:
             raise BenchmarkError(f"the edit scenario must change exactly one unit, changed {sorted(changed)}")
 
     _self_check_fixture_gates()
+    _self_check_absolute_budget()
 
     print(
         "Self-check passed: normal ratios pass; warm, saved, size, per-line, and edit regressions fail; "
-        "both saved and unsaved modes are measured; analyzer coverage, share, RSS, and wall-time gates fail "
-        "above their limits; the library fixture RSS and wall-time gates behave the same way; "
+        "both saved and unsaved modes are measured; analyzer coverage, share, RSS, wall-time, and finding "
+        "gates fail above or below their limits; the absolute budget rejects missing modes and metadata drift; "
+        "the library fixture RSS and wall-time gates behave the same way; "
         "generation and the one-unit edit are deterministic."
     )
     return 0
@@ -1661,9 +1916,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         }
         budget = None if args.update_analyzer_budget else _load_analyzer_budget(ANALYZER_BUDGET_PATH)
         _check_analyzer_coverage(budget)
-        baseline = _load_baseline(args.baseline)
-        if args.absolute_budget and baseline is None:
-            raise BenchmarkError(f"--absolute-budget needs a baseline, but {args.baseline} does not exist")
+        baseline = _resolve_baseline(args)
         if args.update_baseline and args.max_ratio:
             raise BenchmarkError("--update-baseline cannot be combined with --max-ratio")
 
@@ -1679,7 +1932,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         library_check = _run_library_fixture_check(args, work_dir, source_root=_sattlint_source_root())
         metadata = _metadata(measurements, load_start=load_start, load_end=_load_average())
         ratios = _ratio_checks(measurements, limits)
-        absolute = _absolute_checks(measurements, baseline) if args.absolute_budget and baseline is not None else []
+        absolute = (
+            _absolute_checks(
+                measurements,
+                baseline,
+                metadata=metadata,
+                config=config,
+                allow_mismatch=args.allow_baseline_mismatch,
+            )
+            if args.absolute_budget and baseline is not None
+            else []
+        )
         passed = (
             all(check.passed for check in ratios.values())
             and all(check.passed for check in absolute)

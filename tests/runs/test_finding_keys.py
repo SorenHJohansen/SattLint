@@ -6,7 +6,7 @@ from collections.abc import Mapping
 
 import pytest
 
-from sattlint.application.findings import AnalysisFinding
+from sattlint.findings.analysis import AnalysisFinding
 from sattlint.runs.finding_identity import finding_context, finding_identity_key, finding_site
 from sattlint.runs.finding_keys import finding_acknowledgement_key
 from sattlint.types import JsonValue

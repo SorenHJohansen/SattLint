@@ -17,10 +17,10 @@ from sattlint.parser_api import (
 )
 
 from ...core.call_signatures import resolve_call_signature
+from ...core.string_inference import BlockKind, iter_statement_sites
 from ...resolution.scope import ScopeContext
 from ...utils.casefolding import identifier_key
 from .._dependency_usage_scope_support import DependencyUsageScopeSupportMixin
-from .statement_sites import BlockKind, iter_statement_sites
 
 
 @dataclass(frozen=True)

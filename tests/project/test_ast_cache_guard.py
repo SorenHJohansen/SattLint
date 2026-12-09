@@ -148,7 +148,7 @@ def test_an_edit_after_the_parse_blocks_the_ast_write_and_the_next_run_repairs_i
 
     monkeypatch.setattr(loading_module, "_load_parser_graph", _fail_load)
     _bp, warm = _load(cfg, cache_dir)
-    assert warm.loaded_from_cache is True
+    assert warm.cache_provenance.loaded_from_cache is True
     assert warm.program_for("TargetA") is not None
 
 
@@ -167,7 +167,7 @@ def test_a_normal_load_writes_an_entry_and_a_warm_run_serves_it(
 
     monkeypatch.setattr(loading_module, "_load_parser_graph", _fail_load)
     _bp, warm = _load(cfg, cache_dir)
-    assert warm.loaded_from_cache is True
+    assert warm.cache_provenance.loaded_from_cache is True
     assert warm.program_for("TargetA") is not None
 
 

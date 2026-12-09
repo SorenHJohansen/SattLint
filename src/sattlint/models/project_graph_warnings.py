@@ -14,4 +14,4 @@ __all__ = ["record_project_warning"]
 
 
 def record_project_warning(graph: ProjectGraph, name: str, message: ValidationWarning) -> None:
-    graph.warnings.append(f"{name}: {coerce_validation_notice(message).message}")
+    graph.diagnostics.warnings.append(f"{name}: {coerce_validation_notice(message).message}")

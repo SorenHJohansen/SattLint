@@ -27,6 +27,7 @@ from ..application.cancellation import AnalysisCancellation
 from ..config.review_paths import review_output_dir_location
 from ..config.types import ConfigDict
 from ..core.progress import AnalysisProgressEvent
+from ..utils.terminal_text import sanitize_terminal_text
 from ._app_textual_actions import _label_value_renderable
 from ._app_textual_shared import (
     _ANALYZER_LIST_ID_PREFIX,
@@ -207,7 +208,7 @@ class _AnalyzeHost(_QueryHost, Protocol):
         project_path: str | None = None,
         cancellation: AnalysisCancellation | None = None,
     ) -> None: ...
-    def _persist_analyzer_selection(self) -> None: ...
+    def _persist_analyzer_selection(self) -> bool: ...
     def _persist_project(self, *, report_errors: bool = True) -> bool: ...
     def _finish_analysis_run(self, result: object) -> None: ...
     def _refresh_analysis_duration_model(self) -> None: ...
@@ -555,6 +556,12 @@ def _show_analyzer_detail_placeholder(self: _AnalyzeHost) -> None:
 def _run_selected_analyzers(self: _AnalyzeHost) -> None:
     if not self._targets_action_allowed("analysis"):
         return
+    # Analyze runs the saved project file, so a failed save would make it run
+    # an older configuration than the one on screen. Refuse instead of
+    # silently analyzing stale settings.
+    if self._dirty or self._migration_required:
+        self.set_status("Save the configuration before running analysis.", "warning")
+        return
     selected_keys = self._selected_analyzer_keys()
     # A selection change alters which stored durations are comparable, so the
     # prior model is refreshed before the first progress event can use it.
@@ -655,6 +662,9 @@ def _execute_analyzers(
 def _finish_analysis_run(self: _AnalyzeHost, result: object) -> None:
     run_id = _stringify_value(getattr(result, "run_id", "")).strip()
     if not run_id:
+        # Even an unpersisted run may have pruned old history, so the cached
+        # listing must not keep showing records that no longer exist.
+        self._invalidate_results_run_cache()
         self._write_output("This run was not saved to run history, so the Results view still shows earlier runs.")
         self.set_status(
             "This run was not saved to run history. The Results view still shows earlier runs.",
@@ -674,32 +684,33 @@ def _clear_selected_analyzers(self: _AnalyzeHost) -> None:
         return
     self._analyze_selected_entry_ids.clear()
     self._refresh_view()
-    self._persist_analyzer_selection()
+    saved = self._persist_analyzer_selection()
     self._refresh_shell_state()
     self._show_analyzer_detail_placeholder()
-    self.set_status("Cleared the analyzer selection.", "info")
+    if saved:
+        self.set_status("Cleared the analyzer selection.", "info")
 
 
-def _persist_analyzer_selection(self: _AnalyzeHost) -> None:
+def _persist_analyzer_selection(self: _AnalyzeHost) -> bool:
     """Write the current analyzer selection to the open configuration.
 
     A routine auto-save stays quiet: it never opens a modal, and on success it
     preserves the previous unsaved flag so an analyzer change cannot clear an
-    unrelated failed setup save.
+    unrelated failed setup save. Returns whether the selection reached disk.
     """
     project = self._project
     if project is None:
-        return
+        return False
     if self._migration_required:
         self._dirty = True
         self.set_status(
             "Configuration uses an older file version. Migrate it before saving the analyzer selection.",
             "warning",
         )
-        return
+        return False
     data = getattr(project, "data", None)
     if not isinstance(data, dict):
-        return
+        return False
     ordered_keys = self._selected_analyzer_keys()
     typed_data = cast(dict[str, object], data)
     typed_data["analyzers"] = list(ordered_keys)
@@ -711,7 +722,7 @@ def _persist_analyzer_selection(self: _AnalyzeHost) -> None:
         # the dirty flag; an unrelated failed setup save stays marked.
         self._dirty = previous_dirty and not was_failed
         self.set_status("Analyzer selection saved.", "success")
-        return
+        return True
     self._analyzer_save_failed = True
     self._dirty = True
     self.set_status(
@@ -719,6 +730,7 @@ def _persist_analyzer_selection(self: _AnalyzeHost) -> None:
         "correct the configuration and change the selection again to retry.",
         "warning",
     )
+    return False
 
 
 def _select_all_analyzers(self: _AnalyzeHost) -> None:
@@ -728,8 +740,10 @@ def _select_all_analyzers(self: _AnalyzeHost) -> None:
         return
     self._analyze_selected_entry_ids.update(entry_ids)
     self._refresh_view()
-    self._persist_analyzer_selection()
+    saved = self._persist_analyzer_selection()
     self._refresh_shell_state()
+    if not saved:
+        return
     count = len(entry_ids)
     label = "analyzer" if count == 1 else "analyzers"
     self.set_status(f"Selected all {count} {label}.", "info")
@@ -737,6 +751,11 @@ def _select_all_analyzers(self: _AnalyzeHost) -> None:
 
 def _run_generate_change_review(self: _AnalyzeHost) -> None:
     if not self._targets_action_allowed("analysis"):
+        return
+    # Change Review uses the in-memory configuration while Analyze uses the
+    # saved one. Require a saved configuration so both workflows agree.
+    if self._dirty or self._migration_required:
+        self.set_status("Save the configuration before generating a Change Review.", "warning")
         return
     if not self._setup_has_targets():
         self.set_status("No configured analysis targets are available for Change Review.", "warning")
@@ -836,7 +855,9 @@ def _refresh_change_review_label(self: _AnalyzeHost) -> None:
     outcome = self._last_review_outcome
     if outcome is None:
         default_dir = review_output_dir_location(self._cfg)
-        label_widget.update(f"No Change Review generated in this session. Default output folder: {default_dir}")
+        label_widget.update(
+            sanitize_terminal_text(f"No Change Review generated in this session. Default output folder: {default_dir}")
+        )
         return
     lines = [f"Last output folder: {outcome.output_dir}"]
     for generated in outcome.generated:
@@ -847,7 +868,7 @@ def _refresh_change_review_label(self: _AnalyzeHost) -> None:
         lines.append(f"  {generated.target}: {html_path}")
     for failure in outcome.failures:
         lines.append(f"  {failure.target}: {failure.message}")
-    label_widget.update("\n".join(lines))
+    label_widget.update(sanitize_terminal_text("\n".join(lines), keep_newlines=True))
 
 
 class _TextualAnalyzeMixin:

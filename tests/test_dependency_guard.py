@@ -117,13 +117,13 @@ def test_guard_sees_imports_nested_in_type_checking_and_functions() -> None:
                 from sattlint.cli import startup
 
             def load() -> None:
-                from sattlint.core.syntax import parse_source_file
+                from sattlint.core.syntax import CodeMode
             """
         )
     )
     imported = {name for node in _import_nodes(module) for name in _resolve_imports(node, "sattlint.core.example")}
     assert "sattlint.cli.startup" in imported
-    assert "sattlint.core.syntax.parse_source_file" in imported
+    assert "sattlint.core.syntax.CodeMode" in imported
 
 
 _PROJECT_LOADER_LAYERS = ("core", "models", "resolution", "graphics", "analyzers")
@@ -170,6 +170,57 @@ def test_analyzers_use_only_the_public_reporting_surface() -> None:
     assert violations == []
 
 
+def test_ui_layer_does_not_import_cli() -> None:
+    """The UI depends on the application layer, never on the CLI surface.
+
+    The only allowed edge between the two surfaces is the lazy shell launch in
+    ``cli/startup.py``. A relative import from any UI module still resolves to
+    ``sattlint.cli`` through the shared import resolver, so both spellings are
+    caught here.
+    """
+    violations: list[str] = []
+    ui_root = SRC_DIR / "ui"
+    for path in sorted(ui_root.rglob("*.py")):
+        base_dotted = _module_dotted_name(path)
+        module = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in _import_nodes(module):
+            for imported in _resolve_imports(node, base_dotted):
+                if _hits_target(imported, "cli"):
+                    violations.append(f"{path.relative_to(SRC_DIR)}: imports {imported} (forbidden: cli)")
+
+    assert violations == []
+
+
+def test_reporting_does_not_import_analyzers() -> None:
+    """Reporting reads the neutral findings package, never the analyzer layer."""
+    violations: list[str] = []
+    reporting_root = SRC_DIR / "reporting"
+    for path in sorted(reporting_root.rglob("*.py")):
+        base_dotted = _module_dotted_name(path)
+        module = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in _import_nodes(module):
+            for imported in _resolve_imports(node, base_dotted):
+                if _hits_target(imported, "analyzers"):
+                    violations.append(f"{path.relative_to(SRC_DIR)}: imports {imported} (forbidden: analyzers)")
+
+    assert violations == []
+
+
+def test_runs_does_not_import_application() -> None:
+    """Run history consumes the finding model directly, not application workflows."""
+    violations: list[str] = []
+    runs_root = SRC_DIR / "runs"
+    for path in sorted(runs_root.rglob("*.py")):
+        base_dotted = _module_dotted_name(path)
+        module = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in _import_nodes(module):
+            for imported in _resolve_imports(node, base_dotted):
+                if _hits_target(imported, "application"):
+                    violations.append(f"{path.relative_to(SRC_DIR)}: imports {imported} (forbidden: application)")
+
+    assert violations == []
+
+
 def test_engine_is_not_imported_below_the_top_layers() -> None:
     # The project loader is the only path into the parser. A second top-level
     # orchestration module must not reappear; every layer reaches the loader
@@ -186,3 +237,148 @@ def test_engine_is_not_imported_below_the_top_layers() -> None:
                     violations.append(f"{path.relative_to(SRC_DIR)}: imports {imported} (forbidden: engine)")
 
     assert violations == []
+
+
+#: The reviewed package-level runtime edge set.
+#:
+#: This is debt, not a target architecture. A new edge fails the test so a
+#: refactor must decide whether to add coupling or move the code. Removing an
+#: edge also fails until the baseline is updated, so the graph only ratchets
+#: down. Type-checking-only imports are excluded; function-local imports count
+#: because they still create a runtime dependency when called.
+_KNOWN_PACKAGE_EDGES = frozenset(
+    {
+        ("__main__", "cli"),
+        ("analyzers", "config"),
+        ("analyzers", "core"),
+        ("analyzers", "findings"),
+        ("analyzers", "graphics"),
+        ("analyzers", "models"),
+        ("analyzers", "project"),
+        ("analyzers", "reporting"),
+        ("analyzers", "resolution"),
+        ("analyzers", "utils"),
+        ("application", "analyzers"),
+        ("application", "cache"),
+        ("application", "change_review"),
+        ("application", "config"),
+        ("application", "core"),
+        ("application", "findings"),
+        ("application", "models"),
+        ("application", "project"),
+        ("application", "reporting"),
+        ("application", "resolution"),
+        ("application", "runs"),
+        ("application", "utils"),
+        ("cache", "config"),
+        ("cache", "utils"),
+        ("change_review", "cache"),
+        ("change_review", "config"),
+        ("change_review", "core"),
+        ("change_review", "models"),
+        ("change_review", "project"),
+        ("change_review", "resolution"),
+        ("change_review", "utils"),
+        ("cli", "analyzers"),
+        ("cli", "application"),
+        ("cli", "cache"),
+        ("cli", "config"),
+        ("cli", "core"),
+        ("cli", "project"),
+        ("cli", "runs"),
+        ("cli", "ui"),
+        ("cli", "utils"),
+        ("config", "utils"),
+        ("console", "utils"),
+        ("core", "cache"),
+        ("core", "config"),
+        ("core", "models"),
+        ("core", "resolution"),
+        ("core", "utils"),
+        ("findings", "models"),
+        ("findings", "utils"),
+        ("graphics", "config"),
+        ("graphics", "core"),
+        ("graphics", "models"),
+        ("graphics", "resolution"),
+        ("graphics", "utils"),
+        ("graphics", "validation"),
+        ("models", "utils"),
+        ("project", "cache"),
+        ("project", "config"),
+        ("project", "core"),
+        ("project", "graphics"),
+        ("project", "models"),
+        ("project", "utils"),
+        ("project", "validation"),
+        ("reporting", "core"),
+        ("reporting", "findings"),
+        ("reporting", "models"),
+        ("reporting", "resolution"),
+        ("reporting", "utils"),
+        ("resolution", "models"),
+        ("resolution", "utils"),
+        ("runs", "cache"),
+        ("runs", "core"),
+        ("runs", "findings"),
+        ("runs", "models"),
+        ("ui", "analyzers"),
+        ("ui", "application"),
+        ("ui", "assets"),
+        ("ui", "config"),
+        ("ui", "core"),
+        ("ui", "models"),
+        ("ui", "project"),
+        ("ui", "runs"),
+        ("ui", "utils"),
+        ("validation", "models"),
+    }
+)
+
+
+def _package_edges() -> set[tuple[str, str]]:
+    """Runtime package-to-package edges, excluding TYPE_CHECKING-only imports."""
+    packages = {path.name for path in SRC_DIR.iterdir() if path.is_dir()}
+    edges: set[tuple[str, str]] = set()
+
+    class _Visitor(ast.NodeVisitor):
+        def __init__(self, path: Path, source: str) -> None:
+            self.path = path
+            self.source = source
+
+        def visit_If(self, node: ast.If) -> None:
+            if isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING":
+                return
+            self.generic_visit(node)
+
+        def visit_Import(self, node: ast.Import) -> None:
+            self._add(node)
+
+        def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+            self._add(node)
+
+        def _add(self, node: ast.Import | ast.ImportFrom) -> None:
+            base_dotted = _module_dotted_name(self.path)
+            for imported in _resolve_imports(node, base_dotted):
+                if not imported.startswith("sattlint."):
+                    continue
+                target = imported[len("sattlint.") :].split(".", 1)[0]
+                if target in packages and target != self.source:
+                    edges.add((self.source, target))
+
+    for path in sorted(SRC_DIR.rglob("*.py")):
+        relative = path.relative_to(SRC_DIR)
+        source = relative.parts[0] if len(relative.parts) > 1 else path.stem
+        _Visitor(path, source).visit(ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))
+    return edges
+
+
+def test_package_dependency_edges_match_the_reviewed_baseline() -> None:
+    actual = _package_edges()
+    added = sorted(actual - _KNOWN_PACKAGE_EDGES)
+    removed = sorted(_KNOWN_PACKAGE_EDGES - actual)
+
+    assert not added and not removed, (
+        "The package dependency graph changed. Review each edge and update the baseline:\n"
+        f"added={added}\nremoved={removed}"
+    )

@@ -16,17 +16,19 @@ from ...config.string_capacities import (
 )
 from ...config.types import ConfigDict
 from ...core.timings import PhaseTiming
+from ...findings.issue import Findings, Issue, ReportIssue, empty_issues, format_report_header
+from ...findings.kinds import FINDING_KINDS, FindingKindMetadata
 from ...models.project_graph import ProjectGraph
 from ...models.severity import Severity
 from ._shared_analysis import (
     AnalysisSharedArtifacts,
     FieldUsageOnlyAnalyzer,
+    ModuleCodeEntry,
     PublishedVariableAnalyzer,
     VariableAnalysisArtifacts,
+    iter_modulecodes_shared,
     published_variable_analyzer,
 )
-from .finding_kinds import FINDING_KINDS, FindingKindMetadata
-from .issue import Findings, Issue, ReportIssue, format_report_header
 
 type AnalyzerScope = Literal["per-target", "per-run"]
 
@@ -44,6 +46,7 @@ __all__ = [
     "FindingKindMetadata",
     "Findings",
     "Issue",
+    "ModuleCodeEntry",
     "ProgramAstBatchLoader",
     "ProgramAstLoader",
     "PublishedVariableAnalyzer",
@@ -55,12 +58,9 @@ __all__ = [
     "build_analysis_context",
     "empty_issues",
     "format_report_header",
+    "iter_modulecodes_shared",
     "published_variable_analyzer",
 ]
-
-
-def empty_issues() -> list[Issue]:
-    return []
 
 
 class TraceRecorder(Protocol):
@@ -229,7 +229,7 @@ class AnalysisContext:
 
     @property
     def unavailable_libraries(self) -> set[str]:
-        return set() if self.graph is None else self.graph.unavailable_libraries
+        return set() if self.graph is None else self.graph.diagnostics.unavailable_libraries
 
 
 def build_analysis_context(
@@ -279,6 +279,9 @@ class AnalyzerSpec:
     name: str
     description: str
     run: Analyzer
+    #: The report cache version marker. A behavior change without a bump would
+    #: replay the cached report the old implementation produced.
+    version: str = ""
     category: str = "correctness"
     enabled: bool = True
     scope: AnalyzerScope = "per-target"

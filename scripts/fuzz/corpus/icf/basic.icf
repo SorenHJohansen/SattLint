@@ -1,0 +1,5 @@
+Unit = Demo
+Program: Demo
+Group = Channels
+Channel1 = 1
+Channel2 = 2

@@ -94,6 +94,8 @@ def test_textual_analyze_target_warning_missing_widget_is_ignored() -> None:
 
             app_instance._refresh_analyze_target_warning()
 
+            assert len(app_instance.query("#analyze-targets-warning")) == 0
+
     asyncio.run(_run())
 
 

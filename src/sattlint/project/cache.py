@@ -49,11 +49,11 @@ def create_analysis_report_cache(
 
 
 def graph_analysis_cache_metadata(graph: ProjectGraph) -> tuple[str, frozenset[Path]] | None:
-    cache_key = graph.analysis_cache_key
+    cache_key = graph.cache_provenance.analysis_cache_key
     if not cache_key:
         return None
 
-    manifest_files = graph.analysis_manifest_files
+    manifest_files = graph.cache_provenance.analysis_manifest_files
     if not manifest_files:
         return None
 

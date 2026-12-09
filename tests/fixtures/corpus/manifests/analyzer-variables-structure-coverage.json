@@ -6,7 +6,6 @@
         "expected_finding_ids": [
             "datatype_duplication",
             "hidden_global_coupling",
-            "high_fan_in_out",
             "unused",
             "never_read"
         ],
@@ -18,13 +17,12 @@
             },
             "summary.json": {
                 "analyzer_key": "variables",
-                "finding_count": 10,
+                "finding_count": 9,
                 "rule_counts": {
                     "datatype_duplication": 1,
                     "unused": 4,
                     "never_read": 3,
-                    "hidden_global_coupling": 1,
-                    "high_fan_in_out": 1
+                    "hidden_global_coupling": 1
                 }
             }
         },

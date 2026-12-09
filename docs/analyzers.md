@@ -65,6 +65,7 @@ analyzer outside the catalog falls back to `warning`.
 | `sfc` | `warning` |
 | `comment-code` | `info` |
 | `alarm-integrity` | `warning` |
+| `library-contracts` | `warning` |
 | `cyclomatic-complexity` | `info` |
 | `same-cycle` | `warning` |
 | `dataflow` | `warning` |
@@ -118,7 +119,8 @@ It reports, among other things:
 - unsafe boolean defaults;
 - globals that could be localized;
 - hidden global coupling;
-- high fan-in or fan-out of a root-level or module-type local variable;
+- high fan-in or fan-out of a root-level variable or a module-type parameter
+  or local variable, at the configured threshold (default 3);
 - duplicated datatypes;
 - Min/Max mapping mismatches;
 - contract mismatches;
@@ -330,10 +332,11 @@ transition can fire before the sequence has an entry step.
 
 A transition that forks back to the step it belongs to is reported even when
 that fork is the canonical way to loop the step. The fork re-enters a step that
-is already active, so its ENTER and EXIT code can run again in the same scan
-and the step never advances to the rest of the sequence. The finding marks a
-loop that the step diagram cannot distinguish from an accidental re-entry, so
-it stays a finding for a deliberate loop as well.
+is already active, so its ENTER and EXIT code can run again in the same scan and
+the sequence never advances past the step. A step whose fork targets itself is
+reported for the same re-entry reason. The finding marks a loop that the step
+diagram cannot distinguish from an accidental re-entry, so it stays a finding
+for a deliberate loop as well.
 
 The dataflow analyzer reads the same shape as a legitimate loop and treats the
 step's ACTIVE code as continuous from one iteration to the next. That is a
@@ -346,6 +349,9 @@ Key: `comment-code`
 
 Reads source files and reports SattLine code hidden inside comments. It is a
 correctness check for code that looks intentional but never executes.
+
+Library definition files (`.l` and `.z`) carry no comments, so the analyzer does
+not scan them.
 
 ## Alarm integrity
 

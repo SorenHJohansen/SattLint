@@ -42,6 +42,7 @@ from ..graphics.graphics_context_helpers import resolve_graphics_companion_path
 from ..graphics.validation import picture_display_asset_probe_paths
 from ..models.project_graph import ProjectGraph, merge_project_basepicture
 from ..utils.casefolding import unit_key
+from ..utils.root_order import ordered_roots
 from .loader_config import build_parser_binding, validate_loader_config
 from .loading_support import (
     _attach_analysis_cache_metadata,
@@ -62,8 +63,7 @@ from .parser_adapter import (
     load_parser_projects,
     read_dependency_names,
 )
-from .root_order import ordered_roots
-from .support import LoadFailureDetail, configured_icf_files, describe_load_failure
+from .support import LoadFailureDetail, configured_icf_files, describe_load_failure, get_analyzed_targets
 
 LoadedProject = tuple[str, BasePicture, ProjectGraph]
 
@@ -808,13 +808,13 @@ def load_project(  # noqa: PLR0915
             with contextlib.suppress(AttributeError):
                 graph.cache_provenance.loaded_from_cache = True
             with contextlib.suppress(AttributeError):
-                graph.load_stage_timings = {}
+                graph.timings.load_stage_timings = {}
             with contextlib.suppress(AttributeError):
-                graph.load_stage_timings_by_program = {}
+                graph.timings.load_stage_timings_by_program = {}
             with contextlib.suppress(AttributeError):
-                graph.graphics_load_timings = {}
+                graph.timings.graphics_load_timings = {}
             with contextlib.suppress(AttributeError):
-                graph.graphics_load_timings_by_program = {}
+                graph.timings.graphics_load_timings_by_program = {}
             _attach_analysis_cache_metadata(
                 graph,
                 cache_key=key,
@@ -875,10 +875,10 @@ def load_project(  # noqa: PLR0915
             raise RuntimeError(f"Target {selected_target!r} was not parsed.")
         error_kwargs: dict[str, object] = {
             "resolved": list(graph.ast_by_name.keys()),
-            "missing": graph.missing,
-            "warnings": graph.warnings,
+            "missing": graph.diagnostics.missing,
+            "warnings": graph.diagnostics.warnings,
             "direct_dependencies": direct_dependencies,
-            "failures": graph.failures,
+            "failures": graph.diagnostics.failures,
         }
         raise target_load_error_factory(selected_target, **error_kwargs)
 
@@ -913,7 +913,7 @@ def load_project(  # noqa: PLR0915
         find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
         resolve_graphics_companion_path_fn=resolve_graphics_companion_path,
     )
-    if graph.unavailable_libraries or getattr(graph, "failures", None):
+    if graph.diagnostics.unavailable_libraries or getattr(graph.diagnostics, "failures", None):
         # A dependency that is absent now can appear as a file later, and the
         # manifest cannot see a file that does not exist yet. Persisting this
         # graph would replay the unresolved or failed result after the cause is
@@ -977,6 +977,13 @@ def load_program_ast(
     *,
     status_update_fn: Callable[[str], None] | None = None,
 ) -> tuple[BasePicture, ProjectGraph]:
+    # Change Review and ICF use this seam, not iter_loaded_projects. Enforce the
+    # same source and project limits here so a reviewed or referenced file
+    # cannot bypass the preflight.
+    _reset_source_size_snapshot()
+    # The configured targets decide which oversized files belong to another
+    # target and therefore only fail that target, matching the loader rule.
+    _enforce_input_limits(cfg, target_name=program_name, target_names=get_analyzed_targets(cfg))
     # The parser's per-file cache verifies every entry against the source bytes,
     # so a program the ICF per-run pass loads again is parsed at most once.
     binding = build_parser_binding(
@@ -1043,6 +1050,12 @@ def load_program_asts(
     if not names:
         return {}, ProjectGraph()
 
+    _reset_source_size_snapshot()
+    # Check each name so an oversized file that belongs to any program in the
+    # batch is fatal, not only the first program's files.
+    for name in names:
+        _enforce_input_limits(cfg, target_name=name, target_names=tuple(names))
+
     cache_dir = cache_module.get_cache_dir_or_none()
     cache = None if cache_dir is None else cache_module.build_ast_cache(cache_dir, cache_module.ASTCache)
     key = cache_module.compute_cache_key(cfg, analysis_target=_program_batch_cache_target(names))
@@ -1055,14 +1068,14 @@ def load_program_asts(
             cached_asts, cached_graph = cast(tuple[dict[str, BasePicture], ProjectGraph], cached_project_tuple)
             with contextlib.suppress(AttributeError):
                 cached_graph.cache_provenance.loaded_from_cache = True
-            for attr in (
-                "load_stage_timings",
-                "load_stage_timings_by_program",
-                "graphics_load_timings",
-                "graphics_load_timings_by_program",
-            ):
-                with contextlib.suppress(AttributeError):
-                    setattr(cached_graph, attr, {})
+            with contextlib.suppress(AttributeError):
+                cached_graph.timings.load_stage_timings = {}
+            with contextlib.suppress(AttributeError):
+                cached_graph.timings.load_stage_timings_by_program = {}
+            with contextlib.suppress(AttributeError):
+                cached_graph.timings.graphics_load_timings = {}
+            with contextlib.suppress(AttributeError):
+                cached_graph.timings.graphics_load_timings_by_program = {}
             _attach_analysis_cache_metadata(
                 cached_graph,
                 cache_key=key,
@@ -1105,7 +1118,7 @@ def load_program_asts(
         resolve_graphics_companion_path_fn=resolve_graphics_companion_path,
         include_icf_inputs=False,
     )
-    if graph.unavailable_libraries or getattr(graph, "failures", None):
+    if graph.diagnostics.unavailable_libraries or getattr(graph.diagnostics, "failures", None):
         # An incomplete batch must not be replayed after the missing dependency
         # appears; the caller still gets this load.
 

@@ -216,7 +216,7 @@ def _run_workspace(manifest: dict[str, object]) -> WorkspaceRun:
         counted, _emitted = report_finding_ids(report)
         counts.update(counted)
 
-    return WorkspaceRun(counts=counts, missing_dependency_count=len(graph.missing))
+    return WorkspaceRun(counts=counts, missing_dependency_count=len(graph.diagnostics.missing))
 
 
 def _declared_counts(

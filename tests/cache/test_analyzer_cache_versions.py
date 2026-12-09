@@ -21,7 +21,6 @@ import hashlib
 from importlib import import_module
 from pathlib import Path
 
-from sattlint import cache as cache_module
 from sattlint.analyzers._registry_spec_templates import default_spec_templates
 
 _ANALYZERS_ROOT = Path(__file__).resolve().parents[2] / "src" / "sattlint" / "analyzers"
@@ -39,7 +38,6 @@ _WIRING_FILES = frozenset(
         "catalog.py",
         "dispatch.py",
         "plugin.py",
-        "framework/finding_kinds.py",
     }
 )
 
@@ -51,69 +49,69 @@ def _is_wiring(path: Path) -> bool:
 
 #: Fingerprint pins: ``analyzer key -> (version marker, implementation digest)``.
 #:
-#: The version marker lives in ``sattlint/cache/__init__.py``. Bump it in the
+#: The version marker lives in the analyzer's own spec template. Bump it in the
 #: same change that edits the analyzer, then replace the digest here with the
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-12-08-concise-fan-in-out",
-        "8771010d9c0f9817008deddbcaf85538333e204fd2bbb7b9775bb39138a7fc21",
+        "2026-12-09-magic-dedup",
+        "5f096d942b6ee5a1ba8b6a7f7babbbe8798008e1dbd640743d22930679622f7c",
     ),
     "comment-code": (
-        "2026-12-08-concise-fan-in-out",
-        "3ffeea01cba9270977b6163a0de30f71e7112111d75e6b74382281e8eaa3b352",
+        "2026-12-09-magic-dedup",
+        "43691216024167354b19e4b3578c50a939f6a08e1fa9ef3ee6d2f2c1815032a7",
     ),
     "cyclomatic-complexity": (
-        "2026-12-08-concise-fan-in-out",
-        "f7655e8dd3f837448ac54239334aff8024cd75f464b70fb196606e14e028ac2a",
+        "2026-12-09-magic-dedup",
+        "0cb9e5b2d62c30088c352c6e9adab6dfd2962d5f06b7d00304cb857ecee17a21",
     ),
     "dataflow": (
-        "2026-12-08-concise-fan-in-out",
-        "c74fd67d94682f8fe3d575c13368ff1f974bc8840673b6686c4fb284e86b5aac",
+        "2026-12-09-magic-dedup",
+        "e4e9c0478ef294162d534f7c4fde44ec53ec3202335c6f4c90d6194393c7de1e",
     ),
     "datatype-fields": (
-        "2026-12-08-concise-fan-in-out",
-        "4c2ead366a9c871557565cd404440682170daca926df267b91e74442b272c40d",
+        "2026-12-09-magic-dedup",
+        "564b7bc9a50f7849b0ec6f26fc80392378a83eabe6d2bb75bf81fac2df69ccc2",
     ),
     "icf": (
-        "2026-12-08-concise-fan-in-out",
-        "da7cbf59a94e5cc66c5b9996065bfbafe414878e376e6108c7f0a34797dcc6aa",
+        "2026-12-09-magic-dedup",
+        "8d71652ef7a66f513bb89af839712ed4098a7a0d3ddbc9d6a7b0df2cb34294f8",
     ),
     "library-contracts": (
-        "2026-12-08-concise-fan-in-out",
-        "f79512737a3d441948fc34b9ddd5c860a5403c641714f4b0eb728882b8adf4e6",
+        "2026-12-09-magic-dedup",
+        "6b6cc72d0e1f703f613b0ab0521bef5675819aa143bd07aae322ca6c2798f3ec",
     ),
     "module-layout": (
-        "2026-12-08-concise-fan-in-out",
-        "db78eb8cc34cbf267bd4884152d0bdab1c74642330ef83bce69bddd9608d522f",
+        "2026-12-09-magic-dedup",
+        "18fd7cf5b4bcc7d07f60b385399255e4f254307dc848d7c49d9b1c174795201b",
     ),
     "moduletype-usage": (
-        "2026-12-08-concise-fan-in-out",
-        "6993e8411c2d17228e68dcf9102fefba9d4f675ff4540b29d05097ea32b7b551",
+        "2026-12-09-magic-dedup",
+        "9dbd0666a728ab1d2dec8edf1476a12e74886ca3f4af0bf7d5f9bdf55de2024d",
     ),
     "picture-display-paths": (
-        "2026-12-08-concise-fan-in-out",
-        "a891586ae07dbf1090c057e5164e1c2e14c3b6722c0ccbf02f6ef4d477b9d905",
+        "2026-12-09-magic-dedup",
+        "b7e9168bf4450ff65d9e1d0432af3f80535094d4f81f03a1d931a833768d1fa2",
     ),
     "same-cycle": (
-        "2026-12-08-concise-fan-in-out",
-        "532a5fd7f8782c78e04cf6213e1339810e595a1a2155ccd79fbac8af1136e344",
+        "2026-12-09-magic-dedup",
+        "698b491057f3ae65c929cc664bf8634e16484b1e5ceef2ce0003b0dc41fdf069",
     ),
     "sfc": (
-        "2026-12-08-concise-fan-in-out",
-        "5312ab7ffbe73e0f3fe4a389057564a766957292f90bd2d4cd93f71533db626a",
+        "2026-12-09-magic-dedup",
+        "8cd5329bf5609685ddcb5ab26f2337de48c0bcbf8419bde4bcce77d99b93db27",
     ),
     "string-capacity": (
-        "2026-12-08-concise-fan-in-out",
-        "916b6330fbb2e8ce902cae53ab2d21f2ef634f55ae14174b9c0604962065d0ec",
+        "2026-12-09-magic-dedup",
+        "7d8fd0972c5610d421f18ed84403a04678d8796807437ce3c08cfe7bc436e5c7",
     ),
     "string-style": (
-        "2026-12-08-concise-fan-in-out",
-        "916b6330fbb2e8ce902cae53ab2d21f2ef634f55ae14174b9c0604962065d0ec",
+        "2026-12-09-magic-dedup",
+        "7d8fd0972c5610d421f18ed84403a04678d8796807437ce3c08cfe7bc436e5c7",
     ),
     "variables": (
-        "2026-12-08-concise-fan-in-out",
-        "568b4478a8c53fc06b091043b101670702061ef993dc6f92d1b9ac3696647644",
+        "2026-12-09-magic-dedup",
+        "03eacdb5c5ab71871f5f78b5f13b53f3ff4f495b2c8371439e871c8f37bca5f5",
     ),
 }
 
@@ -121,6 +119,11 @@ PINS: dict[str, tuple[str, str]] = {
 def _analyzer_module_names() -> dict[str, str]:
     """Map each selectable analyzer key to the module that implements it."""
     return {template.key: template.module for template in default_spec_templates()}
+
+
+def _analyzer_versions() -> dict[str, str]:
+    """Map each selectable analyzer key to its declared report cache version."""
+    return {template.key: template.version for template in default_spec_templates()}
 
 
 def _module_path(module_name: str) -> Path | None:
@@ -205,19 +208,21 @@ def implementation_digest(module_name: str) -> str | None:
 
 def test_every_analyzer_has_a_report_cache_version_and_a_pin() -> None:
     modules = _analyzer_module_names()
-    versions = cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS
+    versions = _analyzer_versions()
 
     assert set(modules) == set(versions), (
-        "Every selectable analyzer needs a report cache version in sattlint/cache/__init__.py and a pin here."
+        "Every selectable analyzer needs a report cache version in its spec template and a pin here."
     )
+    assert all(versions.values()), "Every analyzer's spec template must declare a report cache version."
     assert set(PINS) == set(modules), "Every analyzer needs a fingerprint pin; run this test to see the digest."
 
 
 def test_an_analyzer_change_requires_a_report_cache_version_bump() -> None:
     changed: list[str] = []
+    versions = _analyzer_versions()
     for key, module_name in sorted(_analyzer_module_names().items()):
         pinned = PINS.get(key)
-        version = cache_module._ANALYSIS_REPORT_ANALYZER_VERSIONS.get(key)
+        version = versions.get(key)
         digest = implementation_digest(module_name)
         if pinned is None or digest is None:
             changed.append(f"{key}: no pin or module")
@@ -227,5 +232,5 @@ def test_an_analyzer_change_requires_a_report_cache_version_bump() -> None:
 
     assert not changed, (
         "An analyzer's implementation changed without a report cache version bump. "
-        "Bump its marker in src/sattlint/cache/__init__.py, then pin:\n  " + "\n  ".join(changed)
+        "Bump its marker in src/sattlint/analyzers/_registry_spec_templates.py, then pin:\n  " + "\n  ".join(changed)
     )

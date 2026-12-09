@@ -39,7 +39,10 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   already loaded reuses it.
 - `sattlint analyze --diagnostics {full,summary,none}` controls the detail of the
   human-readable report on stderr, and `--run-id-file PATH` writes the saved run
-  ID after persistence.
+  ID after persistence. A stored failed run publishes its ID the same way, and
+  the file is emptied when no run was stored.
+- The Results run list notices runs saved or deleted by another process while
+  the view is open, without switching views or restarting.
 
 ### Changed
 
@@ -85,6 +88,12 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   `[analysis].magic_number_ignore_below` (default `21`) and any exact integer
   listed in `[analysis].magic_number_allowed_values`. Small counts, indices, and
   offsets no longer need a name; float literals are still reported.
+- A variable declaration reports at most one design finding. Scope minimization
+  takes priority, then hidden global coupling, then high fan-in/out, so the same
+  design problem is not repeated as several findings.
+- `project check` reports a value-validation error, such as an analyzer setting
+  or a byte limit, with exit code `2`; a filesystem or target error remains exit
+  code `1`.
 
 ### Fixed
 
@@ -112,6 +121,8 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 - Long warning labels in Results scroll horizontally instead of being clipped.
 - A private module type reached through a public module type's internals no
   longer aborts the datatype-field analyzer.
+- A Change Review artifact that would reuse an existing report name gets a short
+  unique suffix instead of overwriting the earlier report.
 
 ### Removed
 

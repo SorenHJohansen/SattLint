@@ -21,6 +21,7 @@ from sattlint.config.defaults import (
     VALID_TOP_LEVEL_CONFIG_KEYS,
 )
 from sattlint.config.types import ConfigDict, ConfigMode, ConfigOverrideDict, ConfigPathValue
+from sattlint.utils import env_paths as env_paths_module
 
 
 def _config(
@@ -401,6 +402,7 @@ def test_config_io_helper_guards_cover_windows_path_and_non_table_save(
 
     monkeypatch.setattr(config_paths_module.os, "name", "nt", raising=False)
     monkeypatch.setattr(config_paths_module, "Path", TrackingPath)
+    monkeypatch.setattr(env_paths_module, "Path", TrackingPath)
     monkeypatch.setenv("APPDATA", str(tmp_path / "AppData"))
     assert config_module.get_config_path() == tmp_path / "AppData" / "sattlint" / "config.toml"
     assert TrackingPath.home_calls == 0
