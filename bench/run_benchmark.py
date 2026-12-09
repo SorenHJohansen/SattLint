@@ -11,8 +11,8 @@ gates it against the unsaved warm run instead of leaving the persisted path
 unmeasured.
 
 Ratios, not absolute wall-clock times, are the merge gate on shared CI
-runners. The nightly budget job runs on one fixed runner and compares absolute
-medians with a 25 percent tolerance.
+runners. An optional local absolute comparison against a baseline you pass with
+``--baseline PATH`` remains available for a single fixed machine.
 
 A separate fixture check analyzes the committed branch-heavy performance corpus
 and gates three things: peak RSS against ``--max-rss-mb`` (512 MB by default),
@@ -75,8 +75,6 @@ WARM_MODES: tuple[Mode, ...] = ("cold", "warm")
 PERSISTED_MODES: frozenset[Mode] = frozenset({"saved", "edit"})
 
 BENCH_ROOT = Path(__file__).resolve().parent
-
-DEFAULT_BASELINE = BENCH_ROOT / "baseline.json"
 
 #: Committed branch-heavy project used for the peak-RSS ceiling. The fixture is
 #: small enough to run on every benchmark job, and its latching units reproduce
@@ -162,8 +160,8 @@ RATIO_LIMITS: dict[str, float] = {
     "edit_over_warm": 6.0,
 }
 
-#: Nightly absolute budgets allow this much growth over the checked-in medians
-#: before the fixed-runner job fails.
+#: The optional local absolute budget allows this much growth over the baseline
+#: medians before it fails.
 ABSOLUTE_TOLERANCE = 0.25
 
 
@@ -399,12 +397,21 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Rewrite bench/analyzer_budget.json from this fixture run.",
     )
-    parser.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE, help="Baseline JSON path.")
-    parser.add_argument("--update-baseline", action="store_true", help="Rewrite the baseline with this run's medians.")
+    parser.add_argument(
+        "--baseline",
+        type=Path,
+        default=None,
+        help="Baseline JSON for an optional local absolute comparison.",
+    )
+    parser.add_argument(
+        "--update-baseline",
+        action="store_true",
+        help="Rewrite the explicit --baseline file with this run's medians.",
+    )
     parser.add_argument(
         "--absolute-budget",
         action="store_true",
-        help="Also fail when a median exceeds the baseline median by the tolerance. Nightly only.",
+        help="Also fail when a median exceeds the explicit --baseline median by the tolerance. Local only.",
     )
     parser.add_argument(
         "--allow-baseline-mismatch",
@@ -1218,7 +1225,7 @@ def _absolute_checks(
         raise BenchmarkError(
             "baseline metadata does not match this run: "
             + "; ".join(mismatches)
-            + ". Regenerate bench/baseline.json on this runner with --update-baseline, "
+            + ". Regenerate the baseline with --update-baseline, "
             "or pass --allow-baseline-mismatch for a local check."
         )
     baseline_scenarios = _mapping(baseline.get("scenarios"), "baseline.scenarios")
@@ -1226,9 +1233,7 @@ def _absolute_checks(
     for name, measurement in sorted(measurements.items()):
         raw_scenario = baseline_scenarios.get(name)
         if raw_scenario is None:
-            raise BenchmarkError(
-                f"baseline has no scenario {name!r}; regenerate bench/baseline.json with --update-baseline"
-            )
+            raise BenchmarkError(f"baseline has no scenario {name!r}; regenerate the baseline with --update-baseline")
         scenario = _mapping(raw_scenario, f"baseline.scenarios.{name}")
         medians = _mapping(scenario.get("medians_ms"), f"baseline.scenarios.{name}.medians_ms")
         for mode in ALL_MODES:
@@ -1238,7 +1243,7 @@ def _absolute_checks(
             if isinstance(raw_baseline, bool) or not isinstance(raw_baseline, (int, float)):
                 raise BenchmarkError(
                     f"baseline has no numeric {mode} median for scenario {name!r}; "
-                    "regenerate bench/baseline.json with --update-baseline"
+                    "regenerate the baseline with --update-baseline"
                 )
             limit = float(raw_baseline) * (1.0 + ABSOLUTE_TOLERANCE)
             checks.append(
@@ -1412,14 +1417,26 @@ def _write_json(path: Path, document: Mapping[str, object]) -> None:
     path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
 
 
-def _load_baseline(path: Path) -> Mapping[str, object] | None:
-    if not path.exists():
+def _load_baseline(path: Path | None) -> Mapping[str, object] | None:
+    if path is None or not path.exists():
         return None
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise BenchmarkError(f"cannot read baseline {path}: {error}") from error
     return _mapping(payload, str(path))
+
+
+def _resolve_baseline(args: argparse.Namespace) -> Mapping[str, object] | None:
+    """Load the explicit baseline and reject the absolute modes without one."""
+    baseline = _load_baseline(args.baseline)
+    if args.absolute_budget and args.baseline is None:
+        raise BenchmarkError("--absolute-budget needs an explicit --baseline PATH")
+    if args.absolute_budget and baseline is None:
+        raise BenchmarkError(f"--absolute-budget needs a baseline, but {args.baseline} does not exist")
+    if args.update_baseline and args.baseline is None:
+        raise BenchmarkError("--update-baseline needs an explicit --baseline PATH")
+    return baseline
 
 
 def _print_library_gates(check: LibraryFixtureCheck) -> None:
@@ -1899,9 +1916,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         }
         budget = None if args.update_analyzer_budget else _load_analyzer_budget(ANALYZER_BUDGET_PATH)
         _check_analyzer_coverage(budget)
-        baseline = _load_baseline(args.baseline)
-        if args.absolute_budget and baseline is None:
-            raise BenchmarkError(f"--absolute-budget needs a baseline, but {args.baseline} does not exist")
+        baseline = _resolve_baseline(args)
         if args.update_baseline and args.max_ratio:
             raise BenchmarkError("--update-baseline cannot be combined with --max-ratio")
 

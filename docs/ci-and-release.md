@@ -9,7 +9,7 @@ desktop platforms are Linux and Windows.
 
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
-| `ci.yml` | Pull request, push to `main`, manual, reusable call, nightly schedule | Lint, type-check, covered tests on 3.13, non-UI tests on 3.14, benchmark ratios, fuzz, dependency audit, docs checks, packaging on 3.13 and 3.14. |
+| `ci.yml` | Pull request, push to `main`, manual, reusable call | Lint, type-check, covered tests on 3.13, non-UI tests on 3.14, benchmark ratios, fuzz, dependency audit, docs checks, packaging on 3.13 and 3.14. |
 | `publish.yml` | `v*` tag or manual dispatch | Run the release gate, build with a fixed `SOURCE_DATE_EPOCH`, verify the exact archive contents, install and analyze both the wheel and the sdist in clean environments, checksum the validated files, and publish those files to PyPI. |
 | `scorecard.yml` | Weekly schedule and push to `main` | OpenSSF supply-chain analysis. |
 
@@ -85,9 +85,9 @@ unsaved `cold`, `warm`, and `no_cache` modes pass `--no-save`; the persisted
 stored path that builds the module tree the Results view needs. The
 warm-over-cold limit is tight enough to catch a lost warm target path; the size
 and per-line limits stay loose for shared-runner noise. The job also runs the
-harness self-check, which proves a synthetic ratio regression, a zero-finding
-fixture document, and a missing or mismatched absolute baseline fail the same
-evaluators. It does not apply an absolute wall-clock limit on this runner, so
+harness self-check, which proves each synthetic ratio regression and the fixture
+gates fail their evaluators, and that the optional absolute evaluator rejects a
+missing or mismatched baseline. CI applies no absolute wall-clock limit, so
 shared-runner variance cannot flake the gate.
 
 The same job analyzes the committed branch-heavy performance corpus and gates
@@ -104,13 +104,10 @@ library target can carry a much larger branch frontier than any single program.
 Each run is bounded at 256 MB peak RSS and 30 seconds, which is several times
 the measured 63 MB cold peak and 2 second cold run.
 
-A separate `benchmark-budget` job runs from the nightly schedule on the
-repository's fixed self-hosted Linux x86_64 runner. It compares the medians with
-the committed baseline and fails when one grows by more than 25 percent. It also
-fails when the baseline has no median for a measured scenario or mode, or when
-the baseline metadata no longer matches the runner, interpreter, parser, or
-benchmark config. Refresh the baseline on that runner before relying on the
-budget. See [Development](development.md).
+GitHub-hosted CI gates performance with within-run ratios and the self-check
+only. An absolute comparison is an optional local check: `--absolute-budget`
+needs an explicit `--baseline PATH` recorded on the same fixed machine, and it
+never runs in CI. See [Development](development.md).
 
 ### Fuzz smoke
 
