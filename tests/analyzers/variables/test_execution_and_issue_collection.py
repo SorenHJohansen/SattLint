@@ -782,6 +782,7 @@ def test_variable_issue_collection_direct_global_helpers_cover_remaining_branche
         _analyzed_target_is_library=False,
         _trace=_ignore_call,
         _append_issue=_record_issue,
+        _root_design_signal_ids=set(),
     )
     helper.access_graph = SimpleNamespace(
         events=[
@@ -799,6 +800,7 @@ def test_variable_issue_collection_direct_global_helpers_cover_remaining_branche
     assert "Reader (read)" in (issues[0].role or "")
 
     issues.clear()
+    helper._root_design_signal_ids.clear()
     helper.access_graph = SimpleNamespace(
         events=[
             _access_event(
@@ -818,6 +820,7 @@ def test_variable_issue_collection_direct_global_helpers_cover_remaining_branche
     assert "Reader (read)" in (issues[0].role or "")
 
     issues.clear()
+    helper._root_design_signal_ids.clear()
     helper.access_graph = SimpleNamespace(
         events=[
             _access_event(("ROOT", "SHARED"), ["Root", "ReaderA"], variable_issue_collection_module.AccessKind.READ),
@@ -846,6 +849,7 @@ def test_variable_issue_collection_direct_global_helpers_cover_remaining_branche
     assert "high fan-out with 3 writers" in (issues[0].role or "")
 
     issues.clear()
+    helper._root_design_signal_ids.clear()
     helper.access_graph = SimpleNamespace(
         events=[
             _access_event(("ROOT",), ["Root", "Short"], variable_issue_collection_module.AccessKind.READ),

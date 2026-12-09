@@ -73,7 +73,7 @@ def test_textual_setup_remove_other_lib_dir_presents_menu(monkeypatch: pytest.Mo
 
     assert cfg["other_lib_dirs"] == ["/libs/one", "/libs/three"]
     assert app_instance._dirty is True
-    assert messages == ["Removed extra library folder '/libs/two' from the Setup view."]
+    assert messages == ["Configuration could not be saved. The change stays in memory."]
 
 
 def test_textual_setup_remove_other_lib_dir_ignores_invalid_choice(
@@ -337,7 +337,7 @@ def test_textual_setup_dir_picker_pushes_browser_and_applies_program_dir(
     callback(program_dir)
     assert cfg["program_dir"] == str(program_dir)
     assert app_instance._dirty is True
-    assert messages == ["Updated program_dir from the Setup view."]
+    assert messages == ["Configuration could not be saved. The change stays in memory."]
 
 
 def test_textual_setup_dir_picker_ignores_non_path_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -397,7 +397,7 @@ def test_textual_setup_dir_picker_appends_to_other_lib_dirs(tmp_path: Path, monk
     assert callable(callback)
     callback(extra_dir)
     assert cfg["other_lib_dirs"] == ["/old/lib", str(extra_dir)]
-    assert messages == ["Updated other_lib_dirs from the Setup view."]
+    assert messages == ["Configuration could not be saved. The change stays in memory."]
 
 
 def test_discover_setup_target_candidates_collects_preview_files(tmp_path: Path) -> None:
@@ -425,3 +425,17 @@ def test_discover_setup_target_candidates_collects_preview_files(tmp_path: Path)
     assert [path.name for path in candidates[0].files] == ["TargetA.l", "TargetA.s", "TargetA.x"]
     assert candidates[0].available is True
     assert candidates[1].available is False
+
+
+def test_a_successful_directory_choice_reports_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+    messages: list[str] = []
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(message))
+
+    app_instance._apply_setup_dir_choice("program_dir", tmp_path, label="program_dir", is_list=False)
+
+    assert messages == ["Updated program_dir from the Setup view."]

@@ -1568,7 +1568,12 @@ def _request_results_run_selection(self: _ResultsHost, run_id: str) -> None:
     past. The request is deferred and coalesced instead: only the run the user
     settles on is read and rendered.
     """
-    if not run_id or run_id == getattr(self, "_results_tree_run_id", None):
+    if not run_id:
+        return
+    if run_id == getattr(self, "_results_tree_run_id", None):
+        # The latest request names the rendered run, so a deferred callback
+        # must not load a run the user highlighted in between.
+        self._results_pending_run_id = None
         return
     if run_id == self._results_pending_run_id:
         return

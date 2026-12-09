@@ -91,25 +91,6 @@ def test_global_scope_minimization_is_suppressed_for_library_targets():
 def test_high_fan_in_out_is_reported_for_root_global_shared_across_many_modules():
     shared = Variable(name="SharedValue", datatype=ScalarDatatype.INTEGER)
 
-    writer = SingleModule(
-        header=_hdr("Writer"),
-        moduledef=None,
-        moduleparameters=[],
-        localvariables=[],
-        submodules=[],
-        modulecode=ModuleCode(
-            equationblocks=[
-                Equation(
-                    name="WriteShared",
-                    position=(0.0, 0.0),
-                    size=(1.0, 1.0),
-                    code=[Assignment(target=_varref("SharedValue"), value=1)],
-                )
-            ],
-            sequences=[],
-        ),
-        parametermappings=[],
-    )
     reader_a = SingleModule(
         header=_hdr("ReaderA"),
         moduledef=None,
@@ -171,7 +152,7 @@ def test_high_fan_in_out_is_reported_for_root_global_shared_across_many_modules(
     bp = BasePicture(
         header=_hdr("Root"),
         localvariables=[shared],
-        submodules=[writer, reader_a, reader_b, reader_c],
+        submodules=[reader_a, reader_b, reader_c],
         modulecode=None,
         moduledef=None,
     )
@@ -197,25 +178,6 @@ def test_high_fan_in_out_is_not_reported_below_threshold():
         header=_hdr("Root"),
         localvariables=[shared],
         submodules=[
-            SingleModule(
-                header=_hdr("Writer"),
-                moduledef=None,
-                moduleparameters=[],
-                localvariables=[],
-                submodules=[],
-                modulecode=ModuleCode(
-                    equationblocks=[
-                        Equation(
-                            name="WriteShared",
-                            position=(0.0, 0.0),
-                            size=(1.0, 1.0),
-                            code=[Assignment(target=_varref("SharedValue"), value=1)],
-                        )
-                    ],
-                    sequences=[],
-                ),
-                parametermappings=[],
-            ),
             SingleModule(
                 header=_hdr("ReaderA"),
                 moduledef=None,
@@ -272,25 +234,6 @@ def test_high_fan_in_out_honors_configured_threshold():
         header=_hdr("Root"),
         localvariables=[shared],
         submodules=[
-            SingleModule(
-                header=_hdr("Writer"),
-                moduledef=None,
-                moduleparameters=[],
-                localvariables=[],
-                submodules=[],
-                modulecode=ModuleCode(
-                    equationblocks=[
-                        Equation(
-                            name="WriteShared",
-                            position=(0.0, 0.0),
-                            size=(1.0, 1.0),
-                            code=[Assignment(target=_varref("SharedValue"), value=1)],
-                        )
-                    ],
-                    sequences=[],
-                ),
-                parametermappings=[],
-            ),
             SingleModule(
                 header=_hdr("ReaderA"),
                 moduledef=None,
@@ -815,3 +758,146 @@ def test_analyzer_exposes_the_active_typedef_set() -> None:
     analyzer = VariablesAnalyzer(BasePicture(header=_hdr("Root")))
 
     assert analyzer.analyzing_typedefs == set()
+
+
+def test_a_root_global_reports_one_design_signal() -> None:
+    shared = Variable(name="SharedValue", datatype=ScalarDatatype.INTEGER)
+
+    def _reader(name: str) -> SingleModule:
+        seen = Variable(name=f"Seen{name}", datatype=ScalarDatatype.INTEGER)
+        return SingleModule(
+            header=_hdr(name),
+            moduledef=None,
+            moduleparameters=[],
+            localvariables=[seen],
+            submodules=[],
+            modulecode=ModuleCode(
+                equationblocks=[
+                    Equation(
+                        name=f"Read{name}",
+                        position=(0.0, 0.0),
+                        size=(1.0, 1.0),
+                        code=[Assignment(target=_varref(f"Seen{name}"), value=_varref("SharedValue"))],
+                    )
+                ],
+                sequences=[],
+            ),
+            parametermappings=[],
+        )
+
+    writer = SingleModule(
+        header=_hdr("Writer"),
+        moduledef=None,
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        modulecode=ModuleCode(
+            equationblocks=[
+                Equation(
+                    name="WriteShared",
+                    position=(0.0, 0.0),
+                    size=(1.0, 1.0),
+                    code=[Assignment(target=_varref("SharedValue"), value=1)],
+                )
+            ],
+            sequences=[],
+        ),
+        parametermappings=[],
+    )
+    worker = SingleModule(
+        header=_hdr("Worker"),
+        moduledef=None,
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[writer, _reader("A"), _reader("B"), _reader("C")],
+        modulecode=None,
+        parametermappings=[],
+    )
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[shared],
+        submodules=[worker],
+        modulecode=None,
+        moduledef=None,
+    )
+
+    analyzer = VariablesAnalyzer(bp)
+    analyzer.run()
+
+    kinds = {
+        issue.kind
+        for issue in analyzer.issues
+        if getattr(issue, "variable", None) is shared
+        and issue.kind
+        in {
+            IssueKind.GLOBAL_SCOPE_MINIMIZATION,
+            IssueKind.HIDDEN_GLOBAL_COUPLING,
+            IssueKind.HIGH_FAN_IN_OUT,
+        }
+    }
+    assert kinds == {IssueKind.GLOBAL_SCOPE_MINIMIZATION}
+
+
+def test_a_root_global_with_only_coupling_reports_coupling() -> None:
+    shared = Variable(name="SharedValue", datatype=ScalarDatatype.INTEGER)
+    writer = SingleModule(
+        header=_hdr("Writer"),
+        moduledef=None,
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        modulecode=ModuleCode(
+            equationblocks=[
+                Equation(
+                    name="WriteShared",
+                    position=(0.0, 0.0),
+                    size=(1.0, 1.0),
+                    code=[Assignment(target=_varref("SharedValue"), value=1)],
+                )
+            ],
+            sequences=[],
+        ),
+        parametermappings=[],
+    )
+    reader = SingleModule(
+        header=_hdr("Reader"),
+        moduledef=None,
+        moduleparameters=[],
+        localvariables=[Variable(name="Seen", datatype=ScalarDatatype.INTEGER)],
+        submodules=[],
+        modulecode=ModuleCode(
+            equationblocks=[
+                Equation(
+                    name="ReadShared",
+                    position=(0.0, 0.0),
+                    size=(1.0, 1.0),
+                    code=[Assignment(target=_varref("Seen"), value=_varref("SharedValue"))],
+                )
+            ],
+            sequences=[],
+        ),
+        parametermappings=[],
+    )
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[shared],
+        submodules=[writer, reader],
+        modulecode=None,
+        moduledef=None,
+    )
+
+    analyzer = VariablesAnalyzer(bp)
+    analyzer.run()
+
+    kinds = {
+        issue.kind
+        for issue in analyzer.issues
+        if getattr(issue, "variable", None) is shared
+        and issue.kind
+        in {
+            IssueKind.GLOBAL_SCOPE_MINIMIZATION,
+            IssueKind.HIDDEN_GLOBAL_COUPLING,
+            IssueKind.HIGH_FAN_IN_OUT,
+        }
+    }
+    assert kinds == {IssueKind.HIDDEN_GLOBAL_COUPLING}

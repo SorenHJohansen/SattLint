@@ -14,6 +14,7 @@ from sattlint.graphics.graphics_context_helpers import (
     load_picture_display_source_context,
 )
 from sattlint.graphics.graphics_helpers import attach_graphics_companion
+from sattlint.graphics.validation import GraphicsValidationResult
 from sattlint.models.project_graph import EMPTY_GRAPHICS_ATTACHMENTS, ProjectGraph
 from sattlint.parser_api import GraphicsMessage, GraphicsModel
 
@@ -151,3 +152,25 @@ def test_source_context_returns_none_when_the_body_cannot_be_read(
 
     assert load_picture_display_source_context(source_path) is None
     assert reached == [source_path]
+
+
+def test_picture_display_path_warnings_wraps_an_empty_occurrence_set() -> None:
+    notices = context_helpers_module.picture_display_path_warnings(
+        _base_picture(),
+        (),
+        capacities=STANDARD_STRING_CAPACITIES,
+    )
+
+    assert notices == ()
+
+
+def test_graphics_validation_result_partitions_errors_and_warnings() -> None:
+    result = GraphicsValidationResult(
+        messages=(
+            GraphicsMessage(severity="error", message="bad", line=1, column=1, length=1),
+            GraphicsMessage(severity="warning", message="odd", line=2, column=1, length=1),
+        )
+    )
+
+    assert [message.message for message in result.errors] == ["bad"]
+    assert [message.message for message in result.warnings] == ["odd"]

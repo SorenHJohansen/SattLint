@@ -817,23 +817,23 @@ CACHE_MODEL_VERSION = 2
 #: version 4 lets a compiled runtime picture expand a private dependency type;
 #: version 5 lets runtime picture reconstruction opt out of source-level privacy
 #: when a private type is nested inside a public one.
-CACHE_FOUNDATION_VERSION = 6
+CACHE_FOUNDATION_VERSION = 7
 _ANALYSIS_REPORT_ANALYZER_VERSIONS = {
-    "comment-code": "2026-12-09-access-identity",
-    "cyclomatic-complexity": "2026-12-09-access-identity",
-    "sfc": "2026-12-09-access-identity",
-    "variables": "2026-12-09-access-identity",
-    "datatype-fields": "2026-12-09-access-identity",
-    "moduletype-usage": "2026-12-09-access-identity",
-    "module-layout": "2026-12-09-access-identity",
-    "picture-display-paths": "2026-12-09-access-identity",
-    "icf": "2026-12-09-access-identity",
-    "dataflow": "2026-12-09-access-identity",
-    "same-cycle": "2026-12-09-access-identity",
-    "alarm-integrity": "2026-12-09-access-identity",
-    "library-contracts": "2026-12-09-access-identity",
-    "string-capacity": "2026-12-09-access-identity",
-    "string-style": "2026-12-09-access-identity",
+    "comment-code": "2026-12-09-design-signal",
+    "cyclomatic-complexity": "2026-12-09-design-signal",
+    "sfc": "2026-12-09-design-signal",
+    "variables": "2026-12-09-design-signal",
+    "datatype-fields": "2026-12-09-design-signal",
+    "moduletype-usage": "2026-12-09-design-signal",
+    "module-layout": "2026-12-09-design-signal",
+    "picture-display-paths": "2026-12-09-design-signal",
+    "icf": "2026-12-09-design-signal",
+    "dataflow": "2026-12-09-design-signal",
+    "same-cycle": "2026-12-09-design-signal",
+    "alarm-integrity": "2026-12-09-design-signal",
+    "library-contracts": "2026-12-09-design-signal",
+    "string-capacity": "2026-12-09-design-signal",
+    "string-style": "2026-12-09-design-signal",
 }
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol

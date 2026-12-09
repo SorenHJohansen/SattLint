@@ -343,6 +343,9 @@ class VariablesAnalyzer(
         # the type-definition walk. The span and value identify the literal, so
         # the first (concrete) finding wins.
         self._seen_magic_numbers: set[tuple[int, int, int, int, int | float]] = set()
+        # One design finding per root declaration. Scope minimization is the
+        # strongest signal, then hidden coupling, then fan-in/out.
+        self._root_design_signal_ids: set[int] = set()
         self.usage_tracker = UsageTracker(
             record_access_graph=not self._field_usage_only,
             record_locations=not self._field_usage_only,

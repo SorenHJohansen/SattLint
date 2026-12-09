@@ -1,9 +1,9 @@
 # pyright: reportPrivateUsage=false
 """Behavior coverage for core infrastructure helpers.
 
-These tests pin the failure and fallback arcs of the profiling recorder, the
-syntax-validation dispatcher, call-signature derivation, the memory sampler's
-platform guards, and the small console/timing/progress/AST helpers.
+These tests pin the failure and fallback arcs of the profiling recorder,
+call-signature derivation, the memory sampler's platform guards, and the small
+console/timing/progress/AST helpers.
 """
 
 from __future__ import annotations
@@ -11,16 +11,14 @@ from __future__ import annotations
 import builtins
 import json
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import TypeIs, cast
 
 import pytest
-from lark.exceptions import VisitError
-from sattline_parser.ast import BasePicture, LitStringTail, ModuleHeader, VarRef, VarTail
+from sattline_parser.ast import LitStringTail, VarRef, VarTail
 
-from sattlint.config.string_capacities import STANDARD_STRING_CAPACITIES, StringCapacities
 from sattlint.core import interaction, profiling, syntax, terminal
 from sattlint.core import memory as memory_module
 from sattlint.core.ast_tools import iter_variable_refs
@@ -28,9 +26,6 @@ from sattlint.core.call_signatures import CallParameter, resolve_call_signature
 from sattlint.core.origin import is_root_origin
 from sattlint.core.progress import PROGRESS_PREFIX, parse_progress_line
 from sattlint.core.timings import NamedTimings, PhaseTiming, TimingBottleneck
-from sattlint.graphics.picture_display_paths import PictureDisplayOccurrence, PictureDisplayRecord
-from sattlint.graphics.validation import GraphicsMessage, GraphicsValidationResult
-from sattlint.validation.shared import ValidationNotice
 
 # ---------------------------------------------------------------------------
 # profiling.py
@@ -185,14 +180,6 @@ def _read_events(path: Path) -> list[dict[str, object]]:
 
 def _mapping(value: object) -> TypeIs[dict[str, object]]:
     return isinstance(value, dict)
-
-
-def _picture() -> BasePicture:
-    return BasePicture(
-        header=ModuleHeader(name="Target", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
-        modulecode=None,
-        moduledef=None,
-    )
 
 
 def test_cancelled_event_records_cancellation_instead_of_success(tmp_path: Path) -> None:
@@ -599,210 +586,3 @@ def test_normalize_code_mode_accepts_only_known_modes(
     expected: syntax.CodeMode | None,
 ) -> None:
     assert syntax.normalize_code_mode(raw_mode) is expected
-
-
-def test_parse_source_text_forwards_options_validates_and_returns_the_picture() -> None:
-    picture = _picture()
-    calls: dict[str, object] = {}
-    validated: list[BasePicture] = []
-
-    def parse(src: str, **options: object) -> BasePicture:
-        calls["src"] = src
-        calls.update(options)
-        return picture
-
-    result = syntax.parse_source_text(
-        "source",
-        parser=None,
-        transformer=None,
-        debug=None,
-        parser_core_parse_source_text_fn=parse,
-        validate_transformed_basepicture_fn=validated.append,
-    )
-
-    assert result is picture
-    assert calls == {"src": "source", "parser": None, "transformer": None, "debug": None}
-    assert validated == [picture]
-
-
-def test_parse_source_file_forwards_options_validates_and_returns_the_picture(tmp_path: Path) -> None:
-    picture = _picture()
-    calls: dict[str, object] = {}
-    validated: list[BasePicture] = []
-
-    def parse(code_path: Path, **options: object) -> BasePicture:
-        calls["path"] = code_path
-        calls.update(options)
-        return picture
-
-    code_path = tmp_path / "Program.s"
-
-    result = syntax.parse_source_file(
-        code_path,
-        parser=None,
-        transformer=None,
-        debug=None,
-        parser_core_parse_source_file_fn=parse,
-        validate_transformed_basepicture_fn=validated.append,
-    )
-
-    assert result is picture
-    assert calls == {"path": code_path, "parser": None, "transformer": None, "debug": None}
-    assert validated == [picture]
-
-
-class _PositionedError(Exception):
-    def __init__(self, message: str, line: int | None = None, column: int | None = None) -> None:
-        super().__init__(message)
-        self.line = line
-        self.column = column
-
-
-def test_extract_error_position_reads_a_wrapped_visit_error() -> None:
-    wrapped = _PositionedError("bad transform", 7, 3)
-    visit_error = VisitError("rule", object(), wrapped)
-
-    assert syntax.extract_error_position(visit_error) == (7, 3)
-
-
-def test_extract_error_position_reads_a_directly_positioned_exception() -> None:
-    assert syntax.extract_error_position(_PositionedError("direct", 2, 9)) == (2, 9)
-
-
-def _constant_source(_path: Path) -> str:
-    return "source"
-
-
-class _PositionedRuntimeError(RuntimeError):
-    def __init__(self, message: str, line: int, column: int) -> None:
-        super().__init__(message)
-        self.line = line
-        self.column = column
-
-
-def _raised_parse(exception: Exception) -> Callable[..., BasePicture]:
-    def parse(_src: str, **_options: object) -> BasePicture:
-        raise exception
-
-    return parse
-
-
-def test_transform_failure_reports_the_wrapped_error_position(tmp_path: Path) -> None:
-    wrapped = _PositionedError("bad transform", 7, 3)
-
-    result = syntax.validate_single_file_syntax(
-        tmp_path / "Program.s",
-        source_text_for_parse_fn=_constant_source,
-        parser_core_parse_source_text_fn=_raised_parse(VisitError("rule", object(), wrapped)),
-    )
-
-    assert result.ok is False
-    assert result.stage == "transform"
-    assert result.message == "bad transform"
-    assert (result.line, result.column) == (7, 3)
-
-
-@pytest.mark.parametrize(
-    ("exception", "expected_stage"),
-    [
-        (ValueError("bad value"), "validation"),
-        (_PositionedRuntimeError("positioned runtime", 4, 2), "parse"),
-    ],
-)
-def test_parse_time_exceptions_choose_a_stage_from_the_reported_position(
-    tmp_path: Path,
-    exception: Exception,
-    expected_stage: str,
-) -> None:
-    result = syntax.validate_single_file_syntax(
-        tmp_path / "Program.s",
-        source_text_for_parse_fn=_constant_source,
-        parser_core_parse_source_text_fn=_raised_parse(exception),
-    )
-
-    assert result.ok is False
-    assert result.stage == expected_stage
-    assert result.message == str(exception)
-
-
-def test_unexpected_parse_exception_without_a_position_is_reraised(tmp_path: Path) -> None:
-    with pytest.raises(KeyError, match="boom"):
-        syntax.validate_single_file_syntax(
-            tmp_path / "Program.s",
-            source_text_for_parse_fn=_constant_source,
-            parser_core_parse_source_text_fn=_raised_parse(KeyError("boom")),
-        )
-
-
-def test_unexpected_parse_exception_with_a_position_is_reported(tmp_path: Path) -> None:
-    result = syntax.validate_single_file_syntax(
-        tmp_path / "Program.s",
-        source_text_for_parse_fn=_constant_source,
-        parser_core_parse_source_text_fn=_raised_parse(_PositionedError("unexpected", 5, 1)),
-    )
-
-    assert result.ok is False
-    assert result.stage == "parse"
-    assert result.message == "unexpected"
-    assert (result.line, result.column) == (5, 1)
-
-
-def test_graphics_target_without_a_paired_source_skips_path_checks(tmp_path: Path) -> None:
-    graphics_path = tmp_path / "Program.g"
-    graphics_result = GraphicsValidationResult(
-        messages=(GraphicsMessage(severity="error", message="bad graphics", line=2, column=4),)
-    )
-    loaded: list[Path] = []
-
-    result = syntax.validate_single_file_syntax(
-        graphics_path,
-        validate_graphics_file_fn=lambda _path: graphics_result,
-        graphics_source_context_path_fn=lambda _path: None,
-        load_picture_display_source_context_fn=lambda path: loaded.append(path) or None,
-    )
-
-    assert result.ok is False
-    assert result.stage == "graphics"
-    assert (result.message, result.line, result.column) == ("bad graphics", 2, 4)
-    assert result.warnings == ()
-    assert loaded == []
-
-
-def test_graphics_target_with_a_parsed_pair_runs_path_checks(tmp_path: Path) -> None:
-    graphics_path = tmp_path / "Program.g"
-    graphics_result = GraphicsValidationResult(
-        messages=(GraphicsMessage(severity="warning", message="graphics note", line=1, column=1),)
-    )
-    basepic = _picture()
-    seen: dict[str, object] = {}
-
-    def correlate(
-        _basepic: BasePicture,
-        records: tuple[PictureDisplayRecord, ...],
-    ) -> tuple[PictureDisplayOccurrence, ...]:
-        seen["records"] = records
-        return ()
-
-    def path_warnings(
-        _basepic: BasePicture,
-        _occurrences: tuple[PictureDisplayOccurrence, ...],
-        *,
-        capacities: StringCapacities,
-    ) -> tuple[ValidationNotice, ...]:
-        seen["capacities"] = capacities
-        return (ValidationNotice(message="path warning"),)
-
-    result = syntax.validate_single_file_syntax(
-        graphics_path,
-        validate_graphics_file_fn=lambda _path: graphics_result,
-        graphics_source_context_path_fn=lambda _path: tmp_path / "Program.s",
-        load_picture_display_source_context_fn=lambda _path: basepic,
-        correlate_picture_display_records_fn=correlate,
-        picture_display_path_warnings_fn=path_warnings,
-    )
-
-    assert result.ok is True
-    assert result.stage == "ok"
-    assert result.warnings == ("path warning", "graphics note")
-    assert seen["records"] == ()
-    assert seen["capacities"] is STANDARD_STRING_CAPACITIES

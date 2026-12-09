@@ -175,6 +175,26 @@ def test_textual_app_save_failure_keeps_unsaved_project_changes(monkeypatch: pyt
     assert errors == ["Save failed: App settings could not be saved: read-only configuration"]
 
 
+def test_textual_app_save_failure_reports_a_warning_not_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app()
+    _isolate_settings_side_effects(app_instance, monkeypatch)
+    statuses: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        app_instance,
+        "set_status",
+        lambda message, level="info": statuses.append((str(message), str(level))),
+    )
+    monkeypatch.setattr(
+        config_module,
+        "save_app_settings",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("read-only configuration")),
+    )
+
+    app_instance._mark_settings_changed("updated run history")
+
+    assert statuses == [("App settings could not be saved: read-only configuration", "warning")]
+
+
 def test_textual_app_save_flag_clears_only_after_its_own_success(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = make_textual_app()
     _isolate_settings_side_effects(app_instance, monkeypatch)

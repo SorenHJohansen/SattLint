@@ -208,7 +208,7 @@ class _AnalyzeHost(_QueryHost, Protocol):
         project_path: str | None = None,
         cancellation: AnalysisCancellation | None = None,
     ) -> None: ...
-    def _persist_analyzer_selection(self) -> None: ...
+    def _persist_analyzer_selection(self) -> bool: ...
     def _persist_project(self, *, report_errors: bool = True) -> bool: ...
     def _finish_analysis_run(self, result: object) -> None: ...
     def _request_results_run_selection(self, run_id: str) -> None: ...
@@ -679,32 +679,33 @@ def _clear_selected_analyzers(self: _AnalyzeHost) -> None:
         return
     self._analyze_selected_entry_ids.clear()
     self._refresh_view()
-    self._persist_analyzer_selection()
+    saved = self._persist_analyzer_selection()
     self._refresh_shell_state()
     self._show_analyzer_detail_placeholder()
-    self.set_status("Cleared the analyzer selection.", "info")
+    if saved:
+        self.set_status("Cleared the analyzer selection.", "info")
 
 
-def _persist_analyzer_selection(self: _AnalyzeHost) -> None:
+def _persist_analyzer_selection(self: _AnalyzeHost) -> bool:
     """Write the current analyzer selection to the open configuration.
 
     A routine auto-save stays quiet: it never opens a modal, and on success it
     preserves the previous unsaved flag so an analyzer change cannot clear an
-    unrelated failed setup save.
+    unrelated failed setup save. Returns whether the selection reached disk.
     """
     project = self._project
     if project is None:
-        return
+        return False
     if self._migration_required:
         self._dirty = True
         self.set_status(
             "Configuration uses an older file version. Migrate it before saving the analyzer selection.",
             "warning",
         )
-        return
+        return False
     data = getattr(project, "data", None)
     if not isinstance(data, dict):
-        return
+        return False
     ordered_keys = self._selected_analyzer_keys()
     typed_data = cast(dict[str, object], data)
     typed_data["analyzers"] = list(ordered_keys)
@@ -716,7 +717,7 @@ def _persist_analyzer_selection(self: _AnalyzeHost) -> None:
         # the dirty flag; an unrelated failed setup save stays marked.
         self._dirty = previous_dirty and not was_failed
         self.set_status("Analyzer selection saved.", "success")
-        return
+        return True
     self._analyzer_save_failed = True
     self._dirty = True
     self.set_status(
@@ -724,6 +725,7 @@ def _persist_analyzer_selection(self: _AnalyzeHost) -> None:
         "correct the configuration and change the selection again to retry.",
         "warning",
     )
+    return False
 
 
 def _select_all_analyzers(self: _AnalyzeHost) -> None:
@@ -733,8 +735,10 @@ def _select_all_analyzers(self: _AnalyzeHost) -> None:
         return
     self._analyze_selected_entry_ids.update(entry_ids)
     self._refresh_view()
-    self._persist_analyzer_selection()
+    saved = self._persist_analyzer_selection()
     self._refresh_shell_state()
+    if not saved:
+        return
     count = len(entry_ids)
     label = "analyzer" if count == 1 else "analyzers"
     self.set_status(f"Selected all {count} {label}.", "info")

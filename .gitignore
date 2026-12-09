@@ -22,6 +22,8 @@
 
 # The benchmark unit template is shared source, not a local SattLine file.
 !bench/unit_template.s
+# Synthetic fuzz seeds are reviewed source, not local SattLine files.
+!scripts/fuzz/corpus/**/*.g
 
 # OPC files
 *.icf
@@ -30,6 +32,7 @@
 # The ICF analyzer corpus keeps its channel configuration in the repository.
 !tests/fixtures/corpus/semantic/analyzer/icf/channels/*.icf
 !tests/fixtures/corpus/semantic/analyzer/icf_cases/channels/*.icf
+!scripts/fuzz/corpus/**/*.icf
 
 # Windows NTFS Zone.Identifier markers (browser/download ADS) — never commit
 *:Zone.Identifier
