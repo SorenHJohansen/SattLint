@@ -80,13 +80,15 @@ The bar keeps one row at every supported size. Below 140 columns it uses the
 compact layout, which hides the project and view context and keeps a short
 progress line. From 140 to 169 columns it keeps the project and view context and
 uses a short progress line with the step positions. At 170 columns and wider it
-shows the full progress line with the current target and analyzer names.
+shows the full progress line with the current target and analyzer names when the
+project and view context leave room.
 
 The analysis percentage advances per analyzer step, so it holds at `0%` while
 the first target is loading. The time-left estimate uses the newest stored run
-for the same analyzer selection, then the steps observed in the current run,
-and falls back to the targets that already finished. It covers target loading
-and analysis and handles the configuration-wide analyzers as their own phase.
+with the same analyzer selection when one exists, otherwise the newest
+overlapping run. It then converges on the steps observed in the current run and
+falls back to the targets that already finished. It covers target loading and
+analysis and handles the configuration-wide analyzers as their own phase.
 It reads `estimating…` with the step position until it has something to measure,
 and it can move when analyzers differ in cost. When the estimate rests on
 history or observed steps, the bar also shows the expected finish time.

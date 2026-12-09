@@ -59,7 +59,12 @@ from ..types import JsonObject, JsonValue
 from ..utils.casefolding import casefold_key
 from ..utils.terminal_text import sanitize_terminal_label, sanitize_terminal_text
 from ._app_textual_progress import _format_duration_seconds
-from ._app_textual_settings import _INPUT_LIMIT_KEYS
+from ._app_textual_settings import (
+    _ANALYSIS_BUTTON_PREFIX,
+    _CEILING_BUTTON_PREFIX,
+    _INPUT_LIMIT_KEYS,
+    _TOKENS_BUTTON_ID,
+)
 from ._app_textual_shared import (
     _ANALYZER_LIST_ID_PREFIX,
     NO_PROJECT_NOTICE,
@@ -1909,6 +1914,15 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
         "settings-edit-output-retention",
     ):
         _query_required(self, f"#{btn_id}", Button).disabled = toolbar_disabled or not settings_view
+    # The analysis, layout, unsafe-token, and ceiling editors are built after
+    # the shell composes, so they are matched by id prefix instead of a fixed
+    # list. They all mutate the configuration or the app settings.
+    for button in self.query(Button):
+        button_id = button.id or ""
+        if button_id == _TOKENS_BUTTON_ID or button_id.startswith(_ANALYSIS_BUTTON_PREFIX):
+            button.disabled = toolbar_disabled or not setup_view or interaction_locked
+        elif button_id.startswith(_CEILING_BUTTON_PREFIX):
+            button.disabled = toolbar_disabled or not settings_view
     for capacity_key in STRING_CAPACITY_KEYS:
         with suppress(NoMatches, WrongType):
             self.query_one(f"#setup-edit-capacity-{capacity_key}", Button).disabled = (

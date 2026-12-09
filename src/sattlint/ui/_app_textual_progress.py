@@ -73,7 +73,6 @@ class _AnalysisProgressState:
     step_durations: tuple[_StepDuration, ...] = ()
     #: The steps that finished in the current target, for its own estimate.
     target_step_seconds: tuple[float, ...] = ()
-    load_duration_seconds: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +85,7 @@ class _DurationModel:
     """
 
     analyzer_seconds: tuple[tuple[str, float], ...] = ()
+    project_analyzer_seconds: tuple[tuple[str, float], ...] = ()
     target_seconds: tuple[tuple[str, float], ...] = ()
     median_target_seconds: float | None = None
 
@@ -105,6 +105,11 @@ class _DurationModel:
         if not self.analyzer_seconds:
             return None
         return sum(seconds for _key, seconds in self.analyzer_seconds) / len(self.analyzer_seconds)
+
+    def average_project_analyzer_seconds(self) -> float | None:
+        if not self.project_analyzer_seconds:
+            return self.average_analyzer_seconds()
+        return sum(seconds for _key, seconds in self.project_analyzer_seconds) / len(self.project_analyzer_seconds)
 
 
 class _UpdatableWidget(Protocol):
@@ -208,7 +213,7 @@ def _configuration_wide_eta_seconds(
         return 0.0
     phase_started_at = state.project_wide_started_at or run_started_at
     phase_elapsed = max(0.0, now - phase_started_at)
-    prior_step = duration_model.average_analyzer_seconds() if duration_model is not None else None
+    prior_step = duration_model.average_project_analyzer_seconds() if duration_model is not None else None
     observed = _project_wide_observed_seconds(state)
     if observed:
         per_step = _ema(prior_step if prior_step is not None else observed[0], observed)
@@ -308,7 +313,7 @@ def _target_eta_seconds(
         current_remaining += default_target * future_targets
 
     if state.project_wide_total > 0:
-        prior_wide_step = duration_model.average_analyzer_seconds() if duration_model is not None else None
+        prior_wide_step = duration_model.average_project_analyzer_seconds() if duration_model is not None else None
         if prior_wide_step is not None:
             current_remaining += prior_wide_step * state.project_wide_total
     return max(0.0, current_remaining)
@@ -407,11 +412,15 @@ def _duration_model_from_summaries(
         overlapping[0],
     )
     analyzer_seconds: dict[str, float] = {}
+    project_analyzer_seconds: dict[str, float] = {}
     ordered_sources = [chosen, *(summary for summary in overlapping if summary is not chosen)]
     for summary in ordered_sources:
         for key, duration_ms in summary.timings.analyzer_ms.items():
             if key in wanted and key not in analyzer_seconds:
                 analyzer_seconds[key] = duration_ms / 1000.0
+        for key, duration_ms in summary.timings.project_analyzer_ms.items():
+            if key in wanted and key not in project_analyzer_seconds:
+                project_analyzer_seconds[key] = duration_ms / 1000.0
     target_seconds: dict[str, float] = {}
     for target_name, analysis_ms in chosen.timings.target_total_ms.items():
         load_ms = chosen.timings.target_load_ms.get(target_name, 0.0)
@@ -419,6 +428,7 @@ def _duration_model_from_summaries(
     median_target = float(statistics.median(target_seconds.values())) if target_seconds else None
     return _DurationModel(
         analyzer_seconds=tuple(analyzer_seconds.items()),
+        project_analyzer_seconds=tuple(project_analyzer_seconds.items()),
         target_seconds=tuple(target_seconds.items()),
         median_target_seconds=median_target,
     )
@@ -570,7 +580,6 @@ def _apply_analysis_progress(self: _ProgressHost, event: AnalysisProgressEvent) 
             step_analyzer_key="",
             step_project_wide=False,
             target_step_seconds=(),
-            load_duration_seconds=0.0,
         )
     elif event.phase is ProgressPhase.ANALYZING:
         step_changed = (
@@ -590,9 +599,6 @@ def _apply_analysis_progress(self: _ProgressHost, event: AnalysisProgressEvent) 
             step_durations = (*step_durations, completed_step)
             if not completed_step.project_wide:
                 target_step_seconds = (*target_step_seconds, completed_step.seconds)
-        load_duration_seconds = current.load_duration_seconds
-        if current.phase is ProgressPhase.LOADING and not event.project_wide and current.target_started_at > 0:
-            load_duration_seconds = max(0.0, now - current.target_started_at)
         project_wide_started_at = current.project_wide_started_at
         if event.project_wide and project_wide_started_at <= 0:
             project_wide_started_at = now
@@ -612,7 +618,6 @@ def _apply_analysis_progress(self: _ProgressHost, event: AnalysisProgressEvent) 
             step_project_wide=event.project_wide,
             step_durations=step_durations,
             target_step_seconds=target_step_seconds,
-            load_duration_seconds=load_duration_seconds,
         )
     else:
         completed = current.completed_target_seconds

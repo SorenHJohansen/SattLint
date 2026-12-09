@@ -676,6 +676,7 @@ class RunTimings:
     target_load_ms: NamedTimings = field(default_factory=NamedTimings)
     target_total_ms: NamedTimings = field(default_factory=NamedTimings)
     analyzer_ms: NamedTimings = field(default_factory=NamedTimings)
+    project_analyzer_ms: NamedTimings = field(default_factory=NamedTimings)
     selected_analyzers: tuple[str, ...] = ()
 
     @property
@@ -685,6 +686,7 @@ class RunTimings:
             and not len(self.target_load_ms)
             and not len(self.target_total_ms)
             and not len(self.analyzer_ms)
+            and not len(self.project_analyzer_ms)
             and not self.selected_analyzers
         )
 
@@ -694,6 +696,7 @@ class RunTimings:
         target_load: dict[str, float] = {}
         target_totals: dict[str, float] = {}
         analyzer_durations: dict[str, list[float]] = {}
+        project_analyzer_durations: dict[str, list[float]] = {}
         for target in record.targets:
             if target.load_duration_ms is not None:
                 target_load[target.target_name] = target.load_duration_ms
@@ -705,13 +708,16 @@ class RunTimings:
                     analyzer_durations.setdefault(analyzer.key, []).append(analyzer.duration_ms)
         for analyzer in record.project_analyzers:
             if analyzer.duration_ms is not None:
-                analyzer_durations.setdefault(analyzer.key, []).append(analyzer.duration_ms)
+                project_analyzer_durations.setdefault(analyzer.key, []).append(analyzer.duration_ms)
         return cls(
             total_duration_ms=_record_total_duration_ms(record.started_at, record.finished_at),
             target_load_ms=NamedTimings.of(target_load),
             target_total_ms=NamedTimings.of(target_totals),
             analyzer_ms=NamedTimings.of(
                 {key: float(statistics.median(values)) for key, values in analyzer_durations.items()}
+            ),
+            project_analyzer_ms=NamedTimings.of(
+                {key: float(statistics.median(values)) for key, values in project_analyzer_durations.items()}
             ),
             selected_analyzers=record.selected_analyzers,
         )
@@ -726,6 +732,8 @@ class RunTimings:
             payload["target_total_ms"] = _json_timings(self.target_total_ms)
         if len(self.analyzer_ms):
             payload["analyzer_ms"] = _json_timings(self.analyzer_ms)
+        if len(self.project_analyzer_ms):
+            payload["project_analyzer_ms"] = _json_timings(self.project_analyzer_ms)
         if self.selected_analyzers:
             payload["selected_analyzers"] = list(self.selected_analyzers)
         return payload
@@ -737,6 +745,7 @@ class RunTimings:
             target_load_ms=_named_timings(payload.get("target_load_ms")),
             target_total_ms=_named_timings(payload.get("target_total_ms")),
             analyzer_ms=_named_timings(payload.get("analyzer_ms")),
+            project_analyzer_ms=_named_timings(payload.get("project_analyzer_ms")),
             selected_analyzers=tuple(_text_sequence(payload.get("selected_analyzers"))),
         )
 
@@ -746,9 +755,9 @@ def _record_total_duration_ms(started_at: str, finished_at: str) -> float | None
     try:
         started = datetime.fromisoformat(started_at)
         finished = datetime.fromisoformat(finished_at)
+        return max(0.0, (finished - started).total_seconds() * 1000.0)
     except (TypeError, ValueError):
         return None
-    return max(0.0, (finished - started).total_seconds() * 1000.0)
 
 
 @dataclass(frozen=True, slots=True)

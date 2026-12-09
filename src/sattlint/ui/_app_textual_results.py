@@ -1678,7 +1678,10 @@ def _apply_results_load_result(self: _ResultsHost, result: _ResultsLoadResult) -
             )
         elif summary is None and self._selected_run_record is not None:
             # The failed request did not name a listed run, so the previous
-            # tree still describes the selected run. Keep it in place.
+            # tree still describes the selected run. Keep it in place, and
+            # point Delete back at that displayed run.
+            self._results_selected_run_id = self._selected_run_record.run_id
+            self._results_unreadable_run_id = None
             _restore_results_after_failed_load(self)
         else:
             self._results_selected_run_id = None
@@ -2303,6 +2306,12 @@ def _request_results_run_selection(self: _ResultsHost, run_id: str) -> None:
         # The latest request names the rendered run, so a deferred callback
         # must not load a run the user highlighted in between.
         self._results_pending_run_id = None
+        state = _results_load_state(self)
+        if state.pending_run_id is not None or state.builder is not None:
+            # An asynchronous load or mount for another run is still active.
+            # Re-render the run that is actually displayed so the late result
+            # cannot replace it, and so Delete keeps targeting the shown run.
+            _start_results_run_selection(self, run_id)
         return
     if run_id == self._results_pending_run_id:
         return

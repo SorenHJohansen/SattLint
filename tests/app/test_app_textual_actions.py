@@ -2224,6 +2224,70 @@ def test_textual_analyze_tab_marks_a_running_job() -> None:
     asyncio.run(_run())
 
 
+def test_textual_mutating_setting_buttons_are_disabled_while_busy() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+        prompted: list[object] = []
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            app_instance.action_show_setup()
+            await pilot.pause()
+            app_instance._show_advanced = True
+            app_instance._refresh_view()
+            app_instance._busy = True
+            app_instance._refresh_shell_state()
+            await pilot.pause()
+
+            analysis_buttons = [
+                button for button in app_instance.query(Button) if (button.id or "").startswith("setup-edit-analysis-")
+            ]
+            assert analysis_buttons
+            assert all(button.disabled for button in analysis_buttons)
+
+            app_instance._prompt_analysis_setting = lambda spec: prompted.append(spec)
+            assert app_instance._handle_analysis_setting_button(analysis_buttons[0].id or "") is True
+            assert prompted == []
+
+            app_instance.action_show_settings()
+            await pilot.pause()
+            app_instance._refresh_shell_state()
+            await pilot.pause()
+
+            ceiling_buttons = [
+                button
+                for button in app_instance.query(Button)
+                if (button.id or "").startswith("settings-edit-ceiling-")
+            ]
+            assert ceiling_buttons
+            assert all(button.disabled for button in ceiling_buttons)
+
+    asyncio.run(_run())
+
+
+def test_textual_view_switch_keeps_the_active_job_action_while_busy() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            app_instance._busy = True
+            app_instance._set_active_action("action-analyze")
+
+            app_instance._activate_view("results")
+            await pilot.pause()
+
+            assert app_instance._active_job_action_id == "action-analyze"
+
+            app_instance._busy = False
+            app_instance._activate_view("analyze")
+            await pilot.pause()
+
+            assert app_instance._active_job_action_id is None
+
+    asyncio.run(_run())
+
+
 def test_textual_finish_action_reports_a_cancelled_outcome(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

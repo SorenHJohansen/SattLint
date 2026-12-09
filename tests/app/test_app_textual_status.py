@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from rich.cells import cell_len
 
 from sattlint.application.change_review import (
     ChangeReviewFailure,
@@ -17,6 +18,7 @@ from sattlint.application.change_review import (
 )
 from sattlint.application.update_check import UpdateStatus
 from sattlint.runs import RunRecord, RunSummary
+from sattlint.ui import _app_textual_actions as actions_module
 from sattlint.ui import _app_textual_status as status_module
 from tests.helpers.app_textual_support import (
     isolate_app_config_path,
@@ -118,7 +120,7 @@ def test_results_status_describes_the_selected_run() -> None:
 
     text = app_instance._status_text()
 
-    assert text == "2026-12-09 14:22:00, 0 findings, 2 acknowledged, ok"
+    assert text == "12-09 14:22, 0 findings, 2 acknowledged, ok"
 
 
 def test_results_status_without_a_selected_run() -> None:
@@ -263,5 +265,44 @@ def test_switching_views_repaints_the_status_summary() -> None:
             await pilot.pause()
             summary = str(app_instance.query_one("#status-summary").renderable)
             assert "Settings saved" in summary
+
+    asyncio.run(_run())
+
+
+def test_status_bar_keeps_project_and_view_context_readable(monkeypatch: pytest.MonkeyPatch) -> None:
+    long_name = "very-long-project-folder-name-that-exceeds-the-old-cap"
+
+    def _long_project_name(_project: object) -> str:
+        return long_name
+
+    monkeypatch.setattr(actions_module, "_project_display_name", _long_project_name)
+
+    async def _run() -> None:
+        app_instance = make_textual_app()
+        app_instance._active_view = "results"
+        app_instance._selected_run_record = RunRecord(
+            run_id="run-status",
+            started_at="2026-12-09T14:20:00Z",
+            finished_at="2026-12-09T14:22:00Z",
+            project_tag="Root",
+        )
+        app_instance._results_acknowledged = frozenset()
+
+        async with app_instance.run_test(size=(140, 50)) as pilot:
+            await pilot.pause()
+            app_instance._refresh_summary()
+            await pilot.pause()
+
+            project = app_instance.query_one("#status-project")
+            summary = app_instance.query_one("#status-summary")
+            assert str(project.renderable) == long_name
+            assert cell_len(long_name) <= project.size.width
+            assert cell_len(str(summary.renderable)) <= summary.size.width
+
+            await pilot.resize_terminal(170, 50)
+            await pilot.pause()
+
+            assert cell_len(long_name) <= project.size.width
+            assert cell_len(str(summary.renderable)) <= summary.size.width
 
     asyncio.run(_run())

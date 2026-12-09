@@ -105,8 +105,8 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 - The progress start line no longer disagrees with the per-target and
   configuration-wide live counts.
 - The configuration-wide time estimate no longer includes the time spent on the
-  target loop, and the status bar no longer clips the project, progress, or view
-  context at the supported terminal sizes.
+  target loop, and the status bar keeps one row at the supported widths with the
+  project and view context prioritized over the flexible progress text.
 - Switching back to Results with the same run and module no longer rebuilds the
   findings pane, and module highlighting no longer scans every finding in the
   target.

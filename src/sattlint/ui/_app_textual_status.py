@@ -101,9 +101,14 @@ def _results_status_text(self: _StatusHost) -> str:
         return "No run selected"
     findings = record.finding_count
     acknowledged = len(self._results_acknowledged)
+    timestamp = _format_run_timestamp(record.finished_at)
+    if len(timestamp) >= 16:
+        # The run list already carries the date; the status segment keeps the
+        # shorter day and time form so the view context fits beside progress.
+        timestamp = timestamp[5:16]
     return ", ".join(
         (
-            _format_run_timestamp(record.finished_at),
+            timestamp,
             f"{findings} {_plural(findings, 'finding')}",
             f"{acknowledged} acknowledged",
             record.effective_status,

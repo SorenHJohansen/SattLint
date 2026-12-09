@@ -1661,7 +1661,7 @@
   "tests/app/test_app_textual_actions.py": {
     "any": 0,
     "cast": 5,
-    "object": 96,
+    "object": 97,
     "pyright": 1,
     "type_ignore": 5
   },
@@ -1787,7 +1787,7 @@
   "tests/app/test_app_textual_status.py": {
     "any": 0,
     "cast": 0,
-    "object": 0,
+    "object": 1,
     "pyright": 1,
     "type_ignore": 0
   },

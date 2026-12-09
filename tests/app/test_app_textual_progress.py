@@ -451,6 +451,21 @@ def test_duration_model_accessors_return_none_for_unknown_keys() -> None:
     assert progress_module._DurationModel().average_analyzer_seconds() is None
 
 
+def test_configuration_wide_prior_uses_only_project_analyzer_durations() -> None:
+    summary = _summary_with_timings(
+        "mixed",
+        selected=("fast", "slow"),
+        analyzer_ms={"fast": 1000.0},
+        project_analyzer_ms={"slow": 60_000.0, "unused": 5_000.0},
+    )
+
+    model = progress_module._duration_model_from_summaries((summary,), ("fast", "slow"))
+
+    assert model is not None
+    assert model.average_analyzer_seconds() == 1.0
+    assert model.average_project_analyzer_seconds() == 60.0
+
+
 def test_configuration_wide_eta_is_zero_once_every_step_completed() -> None:
     state = _state(
         phase=ProgressPhase.ANALYZING,
@@ -648,6 +663,7 @@ def _summary_with_timings(
     *,
     selected: tuple[str, ...],
     analyzer_ms: dict[str, float] | None = None,
+    project_analyzer_ms: dict[str, float] | None = None,
     target_load_ms: dict[str, float] | None = None,
     target_total_ms: dict[str, float] | None = None,
 ) -> RunSummary:
@@ -665,6 +681,7 @@ def _summary_with_timings(
             target_load_ms=NamedTimings.of(target_load_ms or {}),
             target_total_ms=NamedTimings.of(target_total_ms or {}),
             analyzer_ms=NamedTimings.of(analyzer_ms or {}),
+            project_analyzer_ms=NamedTimings.of(project_analyzer_ms or {}),
             selected_analyzers=selected,
         ),
     )
@@ -1257,7 +1274,6 @@ def test_target_completion_saves_the_final_step_and_load_duration() -> None:
             assert [step.analyzer_key for step in state.step_durations] == ["variables", "timing"]
             assert all(step.seconds >= 0.0 for step in state.step_durations)
             assert len(state.target_step_seconds) == 2
-            assert state.load_duration_seconds > 0.0
             assert len(state.completed_target_seconds) == 1
 
     asyncio.run(_run())

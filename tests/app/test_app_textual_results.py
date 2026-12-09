@@ -760,6 +760,7 @@ def test_load_failure_keeps_the_previous_tree_and_reports_the_error() -> None:
     host = _tree_render_app(messages)
     previous = _run_record("previous")
     host._selected_run_record = previous
+    host._results_selected_run_id = "broken"
     host._results_tree_render_key = results_module._results_render_key(previous, ())
     tree = host._results_tree_widget
     assert tree is not None
@@ -780,6 +781,7 @@ def test_load_failure_keeps_the_previous_tree_and_reports_the_error() -> None:
     )
 
     assert host._selected_run_record is previous
+    assert host._results_selected_run_id == previous.run_id
     assert [str(node.label) for node in tree.root.children] == ["previous tree content"]
     assert tree.display is True
     assert messages == ["That run could not be loaded."]
@@ -2628,6 +2630,44 @@ def test_request_results_run_selection_clears_pending_when_returning_to_the_rend
     monkeypatch.setattr(results_module, "load_run", lambda _run_id: pytest.fail("a stale run was loaded"))
 
     results_module._apply_pending_results_run_selection(_results_host(host))
+
+
+def test_returning_to_the_rendered_run_cancels_an_in_flight_load(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests: list[results_module._ResultsLoadRequest] = []
+    monkeypatch.setattr(results_module, "_start_results_load_thread", lambda _host, request: requests.append(request))
+    rendered = _run_record("run-a")
+    host = _tree_render_app([])
+    host._results_tree_run_id = "run-a"
+    host._selected_run_record = rendered
+    host._results_selected_run_id = "run-a"
+    host._results_run_summaries = []
+    state = results_module._results_load_state(_results_host(host))
+    state.generation = 5
+    state.pending_run_id = "run-b"
+
+    results_module._request_results_run_selection(_results_host(host), "run-a")
+
+    assert len(requests) == 1
+    assert requests[0].run_id == "run-a"
+    assert state.generation == 6
+    assert state.pending_run_id == "run-a"
+
+    stale = results_module._ResultsLoadRequest(
+        generation=5,
+        run_id="run-b",
+        project_key="",
+        warnings=(),
+        show_empty=False,
+    )
+    results_module._apply_results_load_result(
+        _results_host(host),
+        results_module._ResultsLoadResult(stale, None, None, "stale"),
+    )
+
+    assert host._selected_run_record is rendered
+    assert host._results_selected_run_id == "run-a"
 
 
 def test_apply_pending_results_run_selection_reports_a_missing_run(monkeypatch: pytest.MonkeyPatch) -> None:

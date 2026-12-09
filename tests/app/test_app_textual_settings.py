@@ -583,6 +583,7 @@ def _settings_prompt_host(cfg: dict[str, object] | None = None) -> SimpleNamespa
     host = SimpleNamespace(
         _cfg=cfg if cfg is not None else {"analysis": {}},
         _active_request=None,
+        _busy=False,
         _app_settings_unsaved=False,
         _show_advanced=False,
         _update_status=None,
