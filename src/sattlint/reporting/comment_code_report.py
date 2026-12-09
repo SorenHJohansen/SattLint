@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..analyzers.framework import Issue, empty_issues, format_report_header
+from ..findings import Issue, empty_issues, format_report_header
 
 
 @dataclass(frozen=True)

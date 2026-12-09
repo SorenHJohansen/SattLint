@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from ...models.severity import Severity
+from ..models.severity import Severity
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +103,7 @@ FINDING_KINDS: MappingProxyType[str, FindingKindMetadata] = MappingProxyType(
         "magic_number": FindingKindMetadata("info", "Magic number"),
         "comment_code": FindingKindMetadata("info", "Commented-out code"),
         "module.cyclomatic_complexity": FindingKindMetadata("info", "High cyclomatic complexity"),
-        "step.cyclomatic_complexity": FindingKindMetadata("info", "High step complexity"),
+        "step.cyclomatic_complexity": FindingKindMetadata("info", "Step complexity"),
         "equation.cyclomatic_complexity": FindingKindMetadata("info", "High equation block complexity"),
         "spec.sequence_step_prefix": FindingKindMetadata("info", "Sequence step prefix"),
         "spec.transition_name_missing": FindingKindMetadata("info", "Transition name missing"),

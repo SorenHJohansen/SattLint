@@ -39,7 +39,6 @@ _WIRING_FILES = frozenset(
         "catalog.py",
         "dispatch.py",
         "plugin.py",
-        "framework/finding_kinds.py",
     }
 )
 
@@ -56,64 +55,64 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-12-09-design-signal",
-        "a69dbc79c433fdd3c20c6d59088ae56c8ac3112adcbfefb705bceb0f9cda0586",
+        "2026-12-09-findings-package",
+        "567e63bed664a631c10c662afc371091ee5dd1c33eaa941fdc100e34b9012830",
     ),
     "comment-code": (
-        "2026-12-09-design-signal",
-        "3bedab926f9e49d65d816ad8c9026443be19fbfb2a1ec5733078046d9db01296",
+        "2026-12-09-findings-package",
+        "d88da42e6c2a04a14b19898d13ece3c3eb8093dbacedddbb0c7f08527c7e27ac",
     ),
     "cyclomatic-complexity": (
-        "2026-12-09-design-signal",
-        "b8789a633b336d2617556b7b06134989479379915e21f7d036209c1054f5687e",
+        "2026-12-09-findings-package",
+        "9e70636b0977b12ccabc61b25bfbccc66de4cae8f60a228649e5cea3e407d6b3",
     ),
     "dataflow": (
-        "2026-12-09-design-signal",
-        "6199a3c56d20ae2e371541b0ce6b6141deb98d713c4afbe298d720dc60bf918d",
+        "2026-12-09-findings-package",
+        "7b798ee2f4ef35170c414bea7abf78f5c0423f8e3771320bac7283369b7f8b67",
     ),
     "datatype-fields": (
-        "2026-12-09-design-signal",
-        "3740a0def3b02df91de4dfcff9866135674287350e01c134a355601bc3db5bf1",
+        "2026-12-09-findings-package",
+        "f14b1b5f66e34719cd67909cd01d7284005489827123d5ac087924a687683659",
     ),
     "icf": (
-        "2026-12-09-design-signal",
-        "9e7cba9613bc644978a5780e74dca4be1ef1c81bbbb173cf4644c933bce8fd13",
+        "2026-12-09-findings-package",
+        "9f14e8f8cacd78358dab14d8b8b3c48cedd393fc1d561c6689744d35828d769b",
     ),
     "library-contracts": (
-        "2026-12-09-design-signal",
-        "ac819b79ca836ab1ef454d31d7db8a4d364831082da5b255e98873fc01a85de7",
+        "2026-12-09-findings-package",
+        "0aebe53f6a7b7e8ac4dc6e4de35228ec94a8bd93488335ae119cbd60c9975806",
     ),
     "module-layout": (
-        "2026-12-09-design-signal",
-        "03889380d1684d4eab35183b78b89d89f6af45a64724af07afc314713e304bb5",
+        "2026-12-09-findings-package",
+        "f2e201b2c8a6ae621996557eb907190dbc3dedf7391fd2e940175c8d3c44e8fd",
     ),
     "moduletype-usage": (
-        "2026-12-09-design-signal",
-        "8d56c4d8be1d0fb3b10817383491e96fd728b765e24653557ba532cf3ae1ef2f",
+        "2026-12-09-findings-package",
+        "43a8eaae671bd2d819b2664cd468c2e4f497426a82199a511986de44cdcf5815",
     ),
     "picture-display-paths": (
-        "2026-12-09-design-signal",
-        "37bf7989da1f88e169f819f30e9d7118539404d1b26bca76da7b1330e63cc988",
+        "2026-12-09-findings-package",
+        "7dd6e31c0d99f524d7878ab39d401861fd33c28dbc796ee6ee5dd64a1e0f58a8",
     ),
     "same-cycle": (
-        "2026-12-09-design-signal",
-        "e0c3264dc6a78b8ab9666787b478d3b689bda88de13aa9670cf474bac230a9cd",
+        "2026-12-09-findings-package",
+        "50a27d3e1aa4648412348c9115bbe55ab669229bb869926767ccc8d04fcee674",
     ),
     "sfc": (
-        "2026-12-09-design-signal",
-        "dbfcf0e6d5710a87378fadc5a1d0b92ba3061f3d3c1f0ee287580468cf943485",
+        "2026-12-09-findings-package",
+        "84e456039f20a1e8b02dc67c7a45766a099733f40fe43bad0a7bec4671b60658",
     ),
     "string-capacity": (
-        "2026-12-09-design-signal",
-        "4ac4e44f6e0dea8eb934438389a916f3379c92e2eb4e26d2af88f7eed44d233e",
+        "2026-12-09-findings-package",
+        "e6c51b008661606b5387e793f2879a1c2763c2bedec68a94f1cc6b1ba6fddbdd",
     ),
     "string-style": (
-        "2026-12-09-design-signal",
-        "4ac4e44f6e0dea8eb934438389a916f3379c92e2eb4e26d2af88f7eed44d233e",
+        "2026-12-09-findings-package",
+        "e6c51b008661606b5387e793f2879a1c2763c2bedec68a94f1cc6b1ba6fddbdd",
     ),
     "variables": (
-        "2026-12-09-design-signal",
-        "4f22ff6efe6315bebb79827bbddf57b45b24c2be9a79713bd33690597e1c5de2",
+        "2026-12-09-findings-package",
+        "eedecb5102f743ceb9cb0942bea2ea554032aa1eecc50ca89dc4104f66662af0",
     ),
 }
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from ..application.findings import AnalysisFinding, finding_data_key
+from ..findings.analysis import AnalysisFinding, finding_data_key
 
 
 def finding_acknowledgement_key(

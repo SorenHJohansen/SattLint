@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from ..analyzers.framework import format_report_header
+from ..findings import format_report_header
 
 _AGGREGATED_REASONS = {
     "mixed ICF value prefix letters",

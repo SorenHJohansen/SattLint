@@ -1,4 +1,9 @@
-"""Shared issue model for analyzer findings."""
+"""The neutral issue model shared by analyzers and reporting.
+
+The model lives here rather than under the analyzer layer so reporting and run
+history can consume analyzer output without depending on the analyzers
+themselves. Analyzers re-export these names through ``analyzers.framework``.
+"""
 
 from __future__ import annotations
 
@@ -6,9 +11,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
-from ...models._variable_issues import IssueKind
-from ...models.finding_span import FindingSpan
-from ...models.severity import Severity
+from ..models._variable_issues import IssueKind
+from ..models.finding_span import FindingSpan
+from ..models.severity import Severity
 
 type Findings[T] = list[T]
 
@@ -18,6 +23,10 @@ def format_report_header(report_type: str, target: str, status: str | None = Non
     if status:
         lines.append(f"Status: {status}")
     return lines
+
+
+def empty_issues() -> list[Issue]:
+    return []
 
 
 @runtime_checkable
@@ -77,3 +86,12 @@ class Issue:
     def severity(self) -> Severity | None:
         """A per-finding severity; structure findings take the kind table's."""
         return None
+
+
+__all__ = [
+    "Findings",
+    "Issue",
+    "ReportIssue",
+    "empty_issues",
+    "format_report_header",
+]

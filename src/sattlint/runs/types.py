@@ -17,7 +17,6 @@ from dataclasses import dataclass
 from itertools import chain
 from typing import Literal, NotRequired, TypedDict
 
-from ..application.findings import AnalysisFinding, optional_text
 from ..cache.decoding import (
     as_bool,
     as_int,
@@ -28,6 +27,7 @@ from ..cache.decoding import (
     known_value,
 )
 from ..core.timings import NamedTimings, PhaseTiming
+from ..findings.analysis import AnalysisFinding, optional_text
 from ..types import JsonObject, JsonValue
 from .finding_identity import FindingIdentity, finding_identity_key
 

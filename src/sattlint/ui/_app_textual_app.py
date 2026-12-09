@@ -20,8 +20,8 @@ from textual.events import Resize
 from textual.widgets import Button, Footer, ListView
 
 from ..analyzers.framework import AnalyzerSpec
+from ..application.interaction import MenuInteraction
 from ..application.update_check import UpdateStatus, check_for_update, update_checks_disabled
-from ..cli.interaction import MenuInteraction
 from ..config.types import ConfigDict
 from ..project import SattLintProjectFile
 from ..project.targets import ProjectTargetCandidate

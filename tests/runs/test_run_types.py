@@ -7,8 +7,8 @@ from dataclasses import replace
 
 import pytest
 
-from sattlint.application.findings import AnalysisFinding
 from sattlint.core.timings import PhaseTiming
+from sattlint.findings.analysis import AnalysisFinding
 from sattlint.runs import (
     RunAnalyzerRecord,
     RunFailure,

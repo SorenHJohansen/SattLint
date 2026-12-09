@@ -3,8 +3,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
-from ..analyzers.framework.issue import Findings
 from ..core.timings import PhaseTiming
+from ..findings.issue import Findings
 from ..models._variable_issues import (
     DatatypeDuplicationIssue,
     DatatypeIssue,
