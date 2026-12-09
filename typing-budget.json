@@ -300,13 +300,6 @@
     "pyright": 0,
     "type_ignore": 0
   },
-  "src/sattlint/analyzers/string_contexts.py": {
-    "any": 0,
-    "cast": 0,
-    "object": 1,
-    "pyright": 0,
-    "type_ignore": 0
-  },
   "src/sattlint/analyzers/string_inference.py": {
     "any": 0,
     "cast": 0,
@@ -746,6 +739,34 @@
     "cast": 1,
     "object": 7,
     "pyright": 0,
+    "type_ignore": 0
+  },
+  "src/sattlint/core/string_inference/contexts.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 1,
+    "pyright": 0,
+    "type_ignore": 0
+  },
+  "src/sattlint/core/string_inference/engine.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "src/sattlint/core/string_inference/models.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "src/sattlint/core/string_inference/operations.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
     "type_ignore": 0
   },
   "src/sattlint/core/terminal.py": {
@@ -2128,6 +2149,13 @@
     "type_ignore": 0
   },
   "tests/core/test_semantic_snapshot_coverage.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/core/test_string_inference_package.py": {
     "any": 0,
     "cast": 0,
     "object": 0,

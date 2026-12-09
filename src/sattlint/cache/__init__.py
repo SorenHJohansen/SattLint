@@ -19,10 +19,10 @@ from typing import Protocol, TypedDict, runtime_checkable
 
 from .. import parser_api
 from ..config.defaults import PROJECT_CACHE_CONFIG_KEYS
-from ..config.paths import absolute_env_dir
 from ..types import JsonValue
 from ..utils.casefolding import unit_key
 from ..utils.decoding import as_int, as_mapping, as_object_collection, as_sequence, as_str
+from ..utils.env_paths import absolute_env_dir
 from .classes import AnalysisReportCache, ASTCache
 from .manager import (
     CacheManager,

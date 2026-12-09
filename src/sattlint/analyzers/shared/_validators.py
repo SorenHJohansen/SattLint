@@ -23,13 +23,13 @@ from sattlint.parser_api import (
 )
 
 from ...config.string_capacities import StringCapacities
+from ...core.string_inference import capacity_for_datatype, is_string_datatype
 from ...reporting.variables_report import (
     MinMaxMappingMismatchIssue,
     StringMappingMismatchIssue,
 )
 from ...resolution import AmbiguousRecordError, TypeGraph
 from ...resolution.common import varname_full
-from ._string_capacity import capacity_for_datatype, is_string_datatype
 
 log = logging.getLogger("SattLint")
 

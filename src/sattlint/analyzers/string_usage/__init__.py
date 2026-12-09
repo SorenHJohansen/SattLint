@@ -20,10 +20,14 @@ from typing import TYPE_CHECKING
 from sattlint.parser_api import BasePicture
 
 from ...config.string_capacities import StringCapacities
+from ...core.string_inference import (
+    AnalysisOriginScope,
+    ExactStringInferenceEngine,
+    StringModuleContext,
+    is_in_analyzed_origin,
+)
 from ...resolution import TypeGraph
 from ..framework import AnalysisContext, Issue, SimpleReport
-from ..string_contexts import AnalysisOriginScope, StringModuleContext, is_in_analyzed_origin
-from ..string_inference import ExactStringInferenceEngine
 from ._checks import (
     collect_copy_findings,
     collect_declarations,

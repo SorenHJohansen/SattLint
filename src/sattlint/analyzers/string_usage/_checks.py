@@ -8,18 +8,20 @@ from dataclasses import dataclass
 from sattlint.parser_api import Assignment, CodeItem, FuncCallStmt, ScalarDatatype, SLExpression
 
 from ...config.string_capacities import StringCapacities
-from ...models.finding_span import FindingSpan, span_from_parser
-from ...utils.casefolding import identifier_key
-from .._string_models import StringSlot, StringSlotKey
-from ..shared._string_capacity import capacity_for_datatype, is_string_datatype
-from ..shared.statement_sites import iter_nested_statement_sites
-from ..string_contexts import (
+from ...core.string_inference import (
     StringModuleContext,
+    StringSlot,
+    StringSlotKey,
+    capacity_for_datatype,
     declared_variables,
+    is_string_datatype,
+    iter_nested_statement_sites,
     module_code,
     resolve_string_slot,
     resolve_string_target,
 )
+from ...models.finding_span import FindingSpan, span_from_parser
+from ...utils.casefolding import identifier_key
 from ._literal_flow import LiteralFlowResult
 from ._model import SlotTypes, StringUsageFinding, dedupe_findings, display_path, statement_path
 

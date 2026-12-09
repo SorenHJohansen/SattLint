@@ -297,8 +297,8 @@ _KNOWN_PACKAGE_EDGES = frozenset(
         ("core", "utils"),
         ("findings", "models"),
         ("findings", "utils"),
-        ("graphics", "analyzers"),
         ("graphics", "config"),
+        ("graphics", "core"),
         ("graphics", "models"),
         ("graphics", "resolution"),
         ("graphics", "utils"),
@@ -331,7 +331,6 @@ _KNOWN_PACKAGE_EDGES = frozenset(
         ("ui", "project"),
         ("ui", "runs"),
         ("ui", "utils"),
-        ("utils", "config"),
         ("validation", "models"),
     }
 )

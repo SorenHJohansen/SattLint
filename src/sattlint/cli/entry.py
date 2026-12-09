@@ -88,10 +88,11 @@ class _VersionAction(argparse.Action):
         values: object,
         option_string: str | None = None,
     ) -> None:
+        from ..config.paths import config_path_location  # noqa: PLC0415
         from ..utils.update_cache import cached_update_notice, updates_enabled_in_config  # noqa: PLC0415
 
         print(f"sattlint {self._version}")
-        if updates_enabled_in_config():
+        if updates_enabled_in_config(config_path_location()):
             notice = cached_update_notice()
             if notice is not None:
                 print(sanitize_terminal_text(notice))
@@ -646,9 +647,10 @@ def run_cli(argv: list[str]) -> int:
         for warning in warnings:
             sys.stderr.write(f"{sanitize_terminal_text(warning)}\n")
     if not _quiet_from_args(args) and _format_from_args(args) not in _MACHINE_OUTPUT_FORMATS:
+        from ..config.paths import config_path_location  # noqa: PLC0415
         from ..utils.update_cache import cached_update_notice, updates_enabled_in_config  # noqa: PLC0415
 
-        if updates_enabled_in_config():
+        if updates_enabled_in_config(config_path_location()):
             notice = cached_update_notice()
             if notice is not None:
                 sys.stderr.write(f"{sanitize_terminal_text(notice)}\n")

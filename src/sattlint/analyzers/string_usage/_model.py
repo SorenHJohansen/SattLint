@@ -8,11 +8,14 @@ from dataclasses import dataclass
 from sattlint.parser_api import ModuleTypeDef, ScalarDatatype, resolve_variable_field_datatype
 
 from ...config.string_capacities import StringCapacities
+from ...core.string_inference import (
+    StringModuleContext,
+    StringSlot,
+    capacity_for_datatype,
+    is_string_datatype,
+)
 from ...models.finding_span import FindingSpan
 from ...resolution import AmbiguousRecordError, TypeGraph
-from .._string_models import StringSlot
-from ..shared._string_capacity import capacity_for_datatype, is_string_datatype
-from ..string_contexts import StringModuleContext
 
 
 @dataclass(frozen=True, slots=True)

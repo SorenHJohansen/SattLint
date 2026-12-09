@@ -17,20 +17,21 @@ from dataclasses import dataclass, field, replace
 
 from sattlint.parser_api import Assignment, CodeItem, FuncCall, FuncCallStmt, IfStmt, ModuleCode, SLExpression
 
-from ...models.finding_span import FindingSpan, span_from_parser
-from ...resolution.common import varname_full
-from ...utils.casefolding import identifier_key
-from .._string_models import StringSlot, StringSlotKey
-from ..shared._string_builtins import insert_string_copied_length
-from ..shared._string_capacity import is_string_datatype
-from ..shared.statement_sites import iter_statement_sites
-from ..string_contexts import (
+from ...core.string_inference import (
     StringModuleContext,
+    StringSlot,
+    StringSlotKey,
     declared_variables,
+    insert_string_copied_length,
+    is_string_datatype,
+    iter_statement_sites,
     module_code,
     resolve_string_slot,
     resolve_string_target,
 )
+from ...models.finding_span import FindingSpan, span_from_parser
+from ...resolution.common import varname_full
+from ...utils.casefolding import identifier_key
 from ._model import OverflowFact, SlotTypes, statement_path
 
 __all__ = ["LiteralFlowResult", "analyze_literal_flow"]
