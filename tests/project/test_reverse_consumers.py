@@ -97,6 +97,8 @@ def test_the_consumer_scan_honors_root_shadowing(tmp_path: Path) -> None:
 
 def test_the_consumer_scan_expands_a_home_relative_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
+    # Windows expands ~ from USERPROFILE (and HOMEDRIVE/HOMEPATH), not HOME.
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     libraries = tmp_path / "libraries"
     libraries.mkdir()
     sidecar = libraries / "Consumer.z"
