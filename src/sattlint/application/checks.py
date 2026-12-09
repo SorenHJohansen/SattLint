@@ -275,10 +275,11 @@ class _CompletenessLog:
         self._entries: dict[str, TargetCompleteness] = {}
 
     def record_loaded(self, target_name: str, graph: ProjectGraph) -> _TargetCompletenessRecord:
-        # A graph from an older cache or a test double may predate these fields,
-        # so an absent value counts as "nothing recorded" rather than a crash.
-        suppressed = dict(cast(dict[str, int], getattr(graph.diagnostics, "suppressed_diagnostics", {})))
-        unavailable = tuple(sorted(cast(set[str], getattr(graph.diagnostics, "unavailable_libraries", set[str]()))))
+        # Every graph carries a typed LoadDiagnostics, including one restored
+        # from an older pickle, so the fields are always present.
+        diagnostics = graph.diagnostics
+        suppressed = dict(diagnostics.suppressed_diagnostics)
+        unavailable = tuple(sorted(diagnostics.unavailable_libraries))
         self._entries[unit_key(target_name)] = TargetCompleteness(
             target_name=target_name,
             suppressed_diagnostics=dict(suppressed),

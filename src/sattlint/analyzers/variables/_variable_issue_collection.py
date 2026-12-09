@@ -1017,6 +1017,10 @@ def _add_magic_number_issue(
         return
     if not _should_collect_issue_kind(self, IssueKind.MAGIC_NUMBER):
         return
+    # A diverted walk discards the issues it collects. Recording the literal as
+    # seen would make a later collected walk skip a finding it must report.
+    if getattr(self, "_issue_collection_diversion_depth", 0) > 0:
+        return
     if span is not None:
         literal_key = (span.start, span.end, span.line, span.column, value)
         if literal_key in self._seen_magic_numbers:

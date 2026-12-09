@@ -343,6 +343,9 @@ class VariablesAnalyzer(
         # the type-definition walk. The span and value identify the literal, so
         # the first (concrete) finding wins.
         self._seen_magic_numbers: set[tuple[int, int, int, int, int | float]] = set()
+        # A diverted walk discards its issues, so it must not mark a literal as
+        # seen either; a later collected walk still has to emit the finding.
+        self._issue_collection_diversion_depth: int = 0
         # One design finding per root declaration. Scope minimization is the
         # strongest signal, then hidden coupling, then fan-in/out.
         self._root_design_signal_ids: set[int] = set()
@@ -499,9 +502,11 @@ class VariablesAnalyzer(
         self._param_mapping_issue_indexes = {}
         self.context_builder.issues = temp_issues
         self._suppress_param_mapping_validation_depth += 1
+        self._issue_collection_diversion_depth += 1
         try:
             yield
         finally:
+            self._issue_collection_diversion_depth -= 1
             self._suppress_param_mapping_validation_depth -= 1
             self._issues = diverted_issues
             self._param_mapping_issue_indexes = diverted_indexes

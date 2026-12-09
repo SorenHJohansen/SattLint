@@ -463,7 +463,7 @@
   },
   "src/sattlint/application/checks.py": {
     "any": 3,
-    "cast": 4,
+    "cast": 2,
     "object": 6,
     "pyright": 0,
     "type_ignore": 0

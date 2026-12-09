@@ -1271,6 +1271,30 @@ def test_markdown_neutralizes_inline_html_in_metadata_and_symbols() -> None:
     assert "&lt;script&gt;" in markdown
 
 
+def test_markdown_neutralizes_inline_html_in_statement_context_and_symbol_suffix() -> None:
+    changes = tuple(
+        replace(
+            _change(
+                symbol=f"Demo.Value{index}",
+                kind=ChangeKind.ADDED,
+                draft="<img src=x onerror=alert(1)>",
+                draft_location=SourceLocation(file="<script>alert(1)</script>.x", line=index + 1, column=1),
+            ),
+            detail="Symbol added",
+        )
+        for index in range(20)
+    )
+    context = _change(statement_context="<img src=x onerror=alert(1)>")
+
+    markdown = review_to_markdown(_review(changes=(*changes, context)))
+
+    assert "<img" not in markdown
+    assert "<script" not in markdown
+    assert "*Context: &lt;img src=x onerror=alert(1)&gt;*" in markdown
+    assert "&lt;img src=x onerror=alert(1)&gt;" in markdown
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;.x" in markdown
+
+
 def test_html_report_csp_forbids_base_and_form_targets() -> None:
     html = review_to_html(_review())
 

@@ -6,8 +6,9 @@ migration: a shape asserted here must keep working after the reflective
 traversal layer is removed, and a shape that stops appearing here is a silent
 loss of variable references.
 
-The tests import only the supported doors: the top-level parse entry point and
-``sattline_parser.ast``.
+The tests import only the supported doors: the top-level parse entry point,
+``sattline_parser.ast``, and the one deep discovery rule that
+``sattlint.parser_api`` re-exports.
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ from sattline_parser.ast import (
     VarTail,
     walk,
 )
+from sattline_parser.project.discovery import is_unit_name as discovery_is_unit_name
 
 from sattlint import parser_api
 
@@ -199,6 +201,12 @@ def test_retired_payloads_are_gone_from_the_parser_ast() -> None:
 def test_surface_module_does_not_re_export_retired_payloads() -> None:
     for name in RETIRED_PAYLOAD_NAMES:
         assert not hasattr(parser_api, name), f"{name} is back in sattlint.parser_api"
+
+
+def test_parser_api_unit_name_rule_is_the_discovery_rule() -> None:
+    assert parser_api.is_unit_name is discovery_is_unit_name
+    assert parser_api.is_unit_name("A" * 21)
+    assert not parser_api.is_unit_name("Bad Name")
 
 
 def _declared_parser_requirement() -> str:

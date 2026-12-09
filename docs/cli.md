@@ -149,8 +149,9 @@ both provide are warnings rather than errors, because the loader analyzes the
 unit once from the winning root; the text result then reads `ok (warnings)` and
 the exit code stays `0`. The JSON payload carries `ok`,
 `errors`, `warnings`, `target_count`, `mode`, and `ignored_files`. The command
-exits `0` when the project is valid, `1` when it reports an error, and `2` for a
-missing or unreadable project.
+exits `0` when the project is valid, `1` when a configured root or target is
+unusable, and `2` when the project is missing or unreadable or a value fails
+validation, such as an analyzer setting, a byte limit, or another schema rule.
 
 This is project validation, not source validation: SattLine syntax and
 language rules stay with the parser package.
@@ -856,8 +857,8 @@ occurrence count.
 | Code | Meaning |
 | --- | --- |
 | `0` | Success, or no finding at or above the `--fail-on` threshold. For `review`, every selected target generated artifacts. |
-| `1` | At least one filtered finding is at or above the `--fail-on` threshold. With `--baseline`, at least one added or changed entry is. For `review`, a partial review: some targets generated artifacts and some failed. For `project check` and `project targets`, at least one reported validation error. |
-| `2` | Usage, configuration, project, or target-loading error. A stored run that failed or could not be read is also exit `2`. For `review`, missing input, no selected target, an unusable output directory, or no artifact generated. |
+| `1` | At least one filtered finding is at or above the `--fail-on` threshold. With `--baseline`, at least one added or changed entry is. For `review`, a partial review: some targets generated artifacts and some failed. For `project check` and `project targets`, a filesystem or target error: a missing required root, an unusable target, or a suffix that must be stripped. |
+| `2` | Usage, configuration, project, or target-loading error. A stored run that failed or could not be read is also exit `2`. For `project check`, a missing or unreadable project file and every value-validation error, including an analyzer setting, a byte limit, and another schema rule. For `review`, missing input, no selected target, an unusable output directory, or no artifact generated. |
 | `3` | Internal error. |
 | `130` | Interrupted. |
 | `141` | Broken pipe, such as when a downstream `head` closes the stream. |
