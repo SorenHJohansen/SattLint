@@ -45,7 +45,7 @@ you change dependencies and commit it with the change.
 | `src/sattlint/` | Product source. |
 | `tests/` | Owner suites, regression tests, and fixtures. |
 | `scripts/` | Repository tooling, including the docs checker and fuzzers. |
-| `bench/` | Opt-in performance harness, pinned unit template, absolute baseline, and analyzer budget. |
+| `bench/` | Opt-in performance harness, pinned unit template, and analyzer budget. |
 | `.github/` | Workflows, issue templates, pull request template, and scoped instruction files. |
 | `docs/` | Canonical documentation. |
 | `pyproject.toml` | Package metadata, dependencies, tool configuration. |
@@ -211,6 +211,7 @@ uv run python -m bench.run_benchmark
 uv run python -m bench.run_benchmark --repeats 2 --json-out /tmp/benchmark.json
 uv run python -m bench.run_benchmark --max-rss-mb 256 --max-fixture-seconds 20
 uv run python -m bench.run_benchmark --max-library-rss-mb 192 --max-library-seconds 20
+uv run python -m bench.run_benchmark --absolute-budget --baseline /tmp/benchmark-baseline.json
 uv run python -m bench.run_benchmark --update-analyzer-budget
 uv run python -m bench.run_benchmark --self-check
 ```
@@ -233,41 +234,28 @@ that variation. The limits are the `RATIO_LIMITS` mapping in
 | Saved over unsaved | 3.0 | A stored run rebuilding the graph the fast path avoids. |
 | Edit over warm | 6.0 | A one-unit edit invalidating the whole cache. |
 
-Ratios are recomputed from the current run on every CI run. The checked-in
-baseline at `bench/baseline.json` stores the medians and the run metadata, not
-the ratio limits. Its medians are informational on shared runners; they are the
-gate only in the nightly budget job. A uniform slowdown keeps every ratio
-stable, so the nightly absolute budget is the signal for that case.
+Ratios are recomputed from the current run on every CI run, so CI needs no
+checked-in timing baseline. A uniform slowdown keeps every ratio stable, so
+ratios alone do not catch it; the optional absolute comparison below is the
+local signal for that case.
 
-### Refreshing the baseline
+### Optional absolute comparison
 
-Refresh the baseline only on the nightly runner and only after a deliberate
-performance change, and include the new values in the pull request:
+`--absolute-budget` is an optional local check, not part of CI. It needs an
+explicit `--baseline PATH`, recorded on the same fixed machine, and fails when a
+median grows by more than 25 percent or the baseline metadata no longer matches.
+Write or refresh one on a fixed machine with `--update-baseline --baseline PATH`:
 
 ```bash
-uv run python -m bench.run_benchmark --update-baseline
+uv run python -m bench.run_benchmark --update-baseline --baseline /tmp/benchmark-baseline.json
+uv run python -m bench.run_benchmark --absolute-budget --baseline /tmp/benchmark-baseline.json
 ```
 
-The harness refuses to write a baseline that fails the ratio gate. Commit
-`bench/baseline.json` with the change. The absolute budget fails when a measured
-scenario or mode has no baseline median, or when the baseline's Python version,
-parser version, SattLint version, host shape, or benchmark config disagrees with
-the current run. `--allow-baseline-mismatch` relaxes only the metadata check for
-a local investigation; it never relaxes the ratio gate or a missing mode.
-
-### Nightly absolute budget
-
-A separate nightly job runs on the repository's single self-hosted runner with
-the labels `self-hosted`, `linux`, and `x64`. It compares each measured median
-with the baseline and fails when a median grows by more than 25 percent. It also
-fails when the baseline has no median for a scenario or mode this run measured,
-or when the baseline metadata no longer matches the runner and interpreter.
-Refresh the baseline on that runner after a hardware, interpreter, or dependency
-change, because absolute times are only comparable on identical hardware. The
-ratio gate still runs in the same job, so the nightly result reports both
-signals. The medians in the checked-in baseline were recorded on a development
-machine; run `--update-baseline` once on the benchmark runner and commit the
-result before relying on the nightly budget.
+The harness refuses to write a baseline that fails the ratio gate.
+`--allow-baseline-mismatch` relaxes only the metadata check for a local
+investigation; it never relaxes the ratio gate or a missing mode. Absolute times
+are only comparable on identical hardware, so do not commit these numbers as a
+CI gate.
 
 ## Adding an analyzer
 

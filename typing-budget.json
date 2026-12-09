@@ -2,7 +2,7 @@
   "bench/run_benchmark.py": {
     "any": 0,
     "cast": 13,
-    "object": 48,
+    "object": 49,
     "pyright": 0,
     "type_ignore": 0
   },
