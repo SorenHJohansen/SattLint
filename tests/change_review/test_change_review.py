@@ -927,3 +927,14 @@ def test_lone_cr_block_excerpt_keeps_every_line(tmp_path: Path) -> None:
     assert excerpt is not None
     assert "X = 1;" in excerpt
     assert "Y = 2;" in excerpt
+
+
+def test_artifact_name_avoids_overwriting_an_existing_report(tmp_path: Path) -> None:
+    review = _review_with_timestamp("2026-11-19T10:20:30Z")
+
+    first, _ = write_review_artifact(review, tmp_path)
+    second, _ = write_review_artifact(review, tmp_path)
+
+    assert second != first
+    assert first.exists()
+    assert second.exists()
