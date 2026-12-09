@@ -718,6 +718,29 @@ def test_magic_number_in_a_module_type_is_reported_once_at_the_instance_path() -
     assert magic[0].module_path == ["Root", "Inst0"]
 
 
+def test_magic_number_is_still_collected_after_a_diverted_walk() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[],
+        submodules=[],
+        modulecode=None,
+        moduledef=None,
+    )
+    analyzer = VariablesAnalyzer(bp)
+    literal_span = SourceSpan(start=0, end=0, line=5, column=5)
+
+    with analyzer.divert_issue_collection():
+        issue_collection_module._add_magic_number_issue(analyzer, ["Root"], 42, literal_span)
+
+    assert not [issue for issue in analyzer.issues if issue.kind is IssueKind.MAGIC_NUMBER]
+
+    issue_collection_module._add_magic_number_issue(analyzer, ["Root"], 42, literal_span)
+
+    magic = [issue for issue in analyzer.issues if issue.kind is IssueKind.MAGIC_NUMBER]
+    assert len(magic) == 1
+    assert magic[0].literal_value == 42
+
+
 def test_display_for_prefix_falls_back_when_no_access_starts_with_it() -> None:
     summary = issue_collection_module._RootVariableAccessSummary()
     summary.display_paths[("other",)] = ("Other",)

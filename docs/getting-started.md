@@ -156,10 +156,11 @@ Confirm that the schema, roots, and targets are usable before running:
 sattlint project check
 ```
 
-`project check` exits `0` when the project is valid and `1` when it names a
-target that no configured root provides, a suffix that should be stripped, or a
-required directory that is missing. An optional directory that no analyzer needs
-does not fail the check.
+`project check` exits `0` when the project is valid, `1` when it names a target
+that no configured root provides, a suffix that should be stripped, or a
+required directory that is missing, and `2` when a value fails validation, such
+as an analyzer setting or a byte limit. An optional directory that no analyzer
+needs does not fail the check.
 
 To confirm the analyzer keys you can select:
 

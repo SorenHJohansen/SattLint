@@ -546,6 +546,24 @@ def test_missing_optional_root_is_omitted_from_the_manifest_and_changes_the_key(
     assert before != after
 
 
+def test_single_program_load_skips_an_oversized_other_configured_target(tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    (programs / "Small.s").write_text(_PROGRAM.format(name="Small"), encoding="utf-8")
+    oversized = programs / "Big.s"
+    oversized.write_bytes(b"x" * 4096)
+    cfg = _config(programs, mode="draft", source_byte_limit=1024)
+    cfg["analyzed_programs_and_libraries"] = ["Small", "Big"]
+
+    small_bp, small_graph = load_program_ast(cfg, "Small")
+
+    assert small_graph.program_name_for(small_bp) == "Small"
+    with pytest.raises(ValueError) as excinfo:
+        load_program_ast(cfg, "Big")
+
+    assert str(oversized) in str(excinfo.value)
+
+
 def test_single_program_load_enforces_the_source_limit_before_parsing(tmp_path: Path) -> None:
     programs = tmp_path / "programs"
     programs.mkdir()

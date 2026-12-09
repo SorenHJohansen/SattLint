@@ -83,6 +83,8 @@ class SuppressedDiagnosticOwner:
 
     owner: str
     reason: str
+    # Reserved for a future analyzer-owned code: every current entry delegates
+    # to the parser CLI, so the path stays absent.
     producing_path: str | None = None
 
     @property

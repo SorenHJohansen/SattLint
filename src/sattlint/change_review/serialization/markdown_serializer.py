@@ -144,7 +144,7 @@ def _render_change_entry(review: ChangeReview, change: ChangeChange, number: int
     lines.append(f"**{_kind_label(change.kind.value)}** — {_md_text(change.detail)}")
     if change.statement_context:
         lines.append("")
-        lines.append(f"*Context: {change.statement_context}*")
+        lines.append(f"*Context: {_md_text(change.statement_context)}*")
     if change.containing_symbol:
         lines.append("")
         lines.append(f"*Contained in: `{change.containing_symbol}`*")
@@ -176,9 +176,9 @@ def _render_symbol_changes(changes: list[tuple[int, ChangeChange]]) -> list[str]
     for number, change in changes:
         value = change.draft if change.kind is ChangeKind.ADDED else change.official
         location = change.draft_location if change.kind is ChangeKind.ADDED else change.location
-        suffix = f" — {value}" if value is not None else ""
+        suffix = f" — {_md_text(str(value))}" if value is not None else ""
         if location is not None and location.file is not None and location.line is not None:
-            suffix += f" ({location.file}:{location.line})"
+            suffix += f" ({_md_text(location.file)}:{location.line})"
         lines.append(f"- Change {number}: **{_md_text(change.detail)}** — `{change.symbol}`{suffix}")
     lines.append("")
     return lines

@@ -65,6 +65,22 @@ def test_project_check_reports_an_invalid_analyzer_setting_with_exit_2(
     assert any("analysis.module_grid" in error for error in payload["errors"])
 
 
+def test_project_check_reports_a_value_error_in_text_with_exit_2(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_project(tmp_path, analysis='module_grid = "x"')
+
+    code = run_cli(["project", "check", "--format", "text"])
+
+    assert code == 2
+    out = capsys.readouterr().out
+    assert "Result:  failed" in out
+    assert "analysis.module_grid" in out
+
+
 def test_project_check_still_exits_0_for_a_valid_analyzer_setting(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -63,7 +63,7 @@ from .parser_adapter import (
     load_parser_projects,
     read_dependency_names,
 )
-from .support import LoadFailureDetail, configured_icf_files, describe_load_failure
+from .support import LoadFailureDetail, configured_icf_files, describe_load_failure, get_analyzed_targets
 
 LoadedProject = tuple[str, BasePicture, ProjectGraph]
 
@@ -981,7 +981,9 @@ def load_program_ast(
     # same source and project limits here so a reviewed or referenced file
     # cannot bypass the preflight.
     _reset_source_size_snapshot()
-    _enforce_input_limits(cfg, target_name=program_name, target_names=(program_name,))
+    # The configured targets decide which oversized files belong to another
+    # target and therefore only fail that target, matching the loader rule.
+    _enforce_input_limits(cfg, target_name=program_name, target_names=get_analyzed_targets(cfg))
     # The parser's per-file cache verifies every entry against the source bytes,
     # so a program the ICF per-run pass loads again is parsed at most once.
     binding = build_parser_binding(
