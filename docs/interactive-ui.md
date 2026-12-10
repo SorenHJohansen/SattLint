@@ -42,6 +42,13 @@ Switch views with `Ctrl+1` through `Ctrl+5`, the navigation tabs, or the top bar
 | App Settings | `Ctrl+4` | Edit user-level settings such as run history and run-log retention. |
 | Change Review | `Ctrl+5` | Generate Change Review artifacts. |
 
+While an analysis runs, you can still switch views and open Help. Browsing
+Results, the open configuration, and the app settings stays available, and the
+Results run list and tree controls keep working. Controls that change the
+project, the configuration, or the app settings stay disabled until the run
+ends. The Analyze tab shows a trailing marker while the run is active so you can
+find it again.
+
 The footer shows the active bindings. **Copy log** (`Ctrl+C`) copies the selected
 Run log text, or the whole log when nothing is selected. `Tab` / `Shift+Tab`
 move focus between controls.
@@ -52,24 +59,39 @@ The status bar sits above the footer and has four segments:
 
 - the open project's name, or `No configuration`;
 - live work: during an analysis it shows percentage complete, an estimated
-  time left, the current target and analyzer, and elapsed time; other jobs show
-  their label and elapsed time;
+  time left, the current position, and elapsed time; other jobs show their label
+  and elapsed time;
 - a transient message: confirmations, hints, and recoverable warnings, with an
   info, success, warning, or error marker;
-- project state: the configured target count and whether there are unsaved
-  changes.
+- view context: Analyze shows the selected analyzer count, the target count,
+  and the last run; Results shows the selected run time, finding count,
+  acknowledged count, and run status; Configuration Settings shows the target
+  count, mode, and unsaved changes; App Settings shows the saved state and the
+  last update check; Change Review shows the last outcome and output folder.
 
-The transient message is the same on every view. It stays until it is replaced
-and is never auto-hidden. While a job runs, live work takes the segment and the
-last message returns when the job finishes. Long messages are truncated with an
-ellipsis instead of wrapping into a second row. A failure that needs a decision
-still opens a modal.
+The view context follows the active view instead of repeating one project-wide
+count. The transient message stays until it is replaced and is never
+auto-hidden. While a job runs, live work takes the segment and the last message
+returns when the job finishes. A finished, cancelled, or failed job leaves a
+persistent outcome. Long messages are truncated with an ellipsis instead of
+wrapping into a second row. A failure that needs a decision still opens a modal.
+
+The bar keeps one row at every supported size. Below 140 columns it uses the
+compact layout, which hides the project and view context and keeps a short
+progress line. From 140 to 169 columns it keeps the project and view context and
+uses a short progress line with the step positions. At 170 columns and wider it
+shows the full progress line with the current target and analyzer names when the
+project and view context leave room.
 
 The analysis percentage advances per analyzer step, so it holds at `0%` while
-the first target is loading. The time-left estimate averages the targets that
-already finished and falls back to the fraction of the current target's
-analyzers while the first target is still running. It reads `estimating…` until
-it has something to measure, and it can move when analyzers differ in cost.
+the first target is loading. The time-left estimate uses the newest stored run
+with the same analyzer selection when one exists, otherwise the newest
+overlapping run. It then converges on the steps observed in the current run and
+falls back to the targets that already finished. It covers target loading and
+analysis and handles the configuration-wide analyzers as their own phase.
+It reads `estimating…` with the step position until it has something to measure,
+and it can move when analyzers differ in cost. When the estimate rests on
+history or observed steps, the bar also shows the expected finish time.
 
 ## Analyze view
 
@@ -146,8 +168,11 @@ loaded. Records written by a newer schema stay protected for a newer build.
   for one, with no stored runs they point at the Analyze view, and with no
   selected run they ask for one. A selected run with no findings says so, and a
   selected module with nothing to report says so.
-- Opening a large run shows a loading line in the detail panes until its tree is
-  ready.
+- Opening a large run shows a loading line in the detail panes while the record
+  is read and its tree is built. The rest of the app stays responsive, and
+  selecting another run discards an older load that is still in flight.
+- Selecting a run that is already loaded reuses the prepared tree and findings
+  instead of reading the record again.
 - Modules that own findings are marked in the tree, and single-child chains are
   expanded so a deep path does not need one click per segment.
 - Selecting a module shows its findings without collapsing the tree.

@@ -215,6 +215,7 @@ class _SettingsHost(Protocol):
 
     _cfg: ConfigDict
     _active_request: InteractionRequest | None
+    _busy: bool
     _app_settings_unsaved: bool
     _show_advanced: bool
     _update_status: UpdateStatus | None
@@ -798,6 +799,8 @@ def _prompt_ceiling(self: _SettingsHost, key: str, label: str, default: int) -> 
 
 
 def _handle_analysis_setting_button(self: _SettingsHost, button_id: str) -> bool:
+    if self._busy:
+        return True
     if button_id == _TOKENS_BUTTON_ID:
         if not self._project_loaded() or self._interaction_locked():
             return True

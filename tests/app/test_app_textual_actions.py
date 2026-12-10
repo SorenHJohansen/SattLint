@@ -174,6 +174,8 @@ def test_textual_start_action_reports_type_errors_from_action(monkeypatch: pytes
         "Run selected analyses failed: bad action wiring",
     ]
     assert popups == [("Run selected analyses failed", "Run selected analyses failed: bad action wiring")]
+    assert app_instance._status_message == "Run selected analyses failed after 0:00."
+    assert app_instance._status_message_level == "error"
 
 
 def test_textual_activate_view_leaves_dirty_setup_changes_unsaved(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2043,7 +2045,7 @@ def _click(widget_id: str | None) -> Click:
     return Click(widget, 0, 0, 0, 0, 1, False, False, False)
 
 
-def test_textual_nav_click_ignores_guards_and_unrelated_widgets(
+def test_textual_nav_click_allows_view_switching_while_busy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app_instance = make_textual_app()
@@ -2053,21 +2055,22 @@ def test_textual_nav_click_ignores_guards_and_unrelated_widgets(
     app_instance.on_click(_click(None))
     assert activated == []
 
+    # A running job no longer blocks a tab click; the click activates the view.
     app_instance._busy = True
     app_instance.on_click(_click("nav-tab-setup"))
     app_instance._busy = False
-    assert activated == []
+    assert activated == ["setup"]
 
     app_instance._active_request = app_textual_shared_module.InteractionRequest(kind="confirm", message="Open?")
     app_instance.on_click(_click("nav-tab-setup"))
     app_instance._active_request = None
-    assert activated == []
+    assert activated == ["setup"]
 
     app_instance.on_click(_click("unrelated-widget"))
-    assert activated == []
+    assert activated == ["setup"]
 
     app_instance.on_click(_click("nav-tab-results"))
-    assert activated == ["results"]
+    assert activated == ["setup", "results"]
 
 
 def test_textual_refresh_view_survives_a_missing_analyze_list_actions_row(
@@ -2111,6 +2114,220 @@ def test_analysis_setting_button_dispatch_returns_after_handling(monkeypatch: py
     app_instance.on_button_pressed(Button.Pressed(Button("", id="setup-edit-analysis-cyclomatic_step_threshold")))
 
     assert dispatched == ["setup-edit-analysis-cyclomatic_step_threshold"]
+
+
+# ---------------------------------------------------------------------------
+# Browsing while an action is busy
+# ---------------------------------------------------------------------------
+
+
+def test_textual_views_and_help_open_while_a_job_is_busy() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            app_instance._busy = True
+            app_instance._active_job_label = "Run selected analyzers"
+            app_instance._active_job_started_at = time.monotonic()
+
+            app_instance.action_show_results()
+            await pilot.pause()
+
+            assert app_instance._active_view == "results"
+            assert app_instance._busy is True
+
+            opened: list[str] = []
+            app_instance._open_help_popup = lambda: opened.append("help")  # type: ignore[method-assign]
+            app_instance.action_show_help()
+
+            assert opened == ["help"]
+            assert app_instance._busy is True
+
+    asyncio.run(_run())
+
+
+def test_textual_open_and_new_configuration_stay_blocked_while_busy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    calls: list[str] = []
+    written: list[str] = []
+    monkeypatch.setattr(app_instance, "_open_project_browser", lambda: calls.append("open"))
+    monkeypatch.setattr(app_instance, "_new_project", lambda: calls.append("new"))
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    app_instance._busy = True
+
+    app_instance._handle_toolbar_action("menu-file-open-project")
+    app_instance._handle_toolbar_action("menu-file-new-project")
+
+    assert calls == []
+    assert written == [
+        "Another action is still running. Wait for it to finish first.",
+        "Another action is still running. Wait for it to finish first.",
+    ]
+
+
+def test_textual_results_browsing_stays_available_while_busy() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            app_instance._busy = True
+            app_instance._active_view = "results"
+            app_instance._selected_run_record = RunRecord(
+                run_id="run-busy",
+                started_at="2026-12-09T10:00:00Z",
+                finished_at="2026-12-09T10:01:00Z",
+                project_tag="Root",
+            )
+
+            app_instance._refresh_shell_state()
+            await pilot.pause()
+
+            assert app_instance.query_one("#results-runs-list", ListView).disabled is False
+            assert app_instance.query_one("#results-expand-all", Button).disabled is False
+            assert app_instance.query_one("#results-collapse-all", Button).disabled is False
+            assert app_instance.query_one("#results-delete-run", Button).disabled is True
+
+            app_instance._busy = False
+            app_instance._refresh_shell_state()
+            await pilot.pause()
+
+            assert app_instance.query_one("#results-delete-run", Button).disabled is False
+
+    asyncio.run(_run())
+
+
+def test_textual_analyze_tab_marks_a_running_job() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            app_instance._busy = True
+            app_instance._refresh_view()
+            await pilot.pause()
+
+            analyze_tab = app_instance.query_one("#nav-tab-analyze")
+            assert str(analyze_tab.renderable) == "Analyze *"
+            assert analyze_tab.has_class("nav-tab-running") is True
+
+            app_instance._busy = False
+            app_instance._refresh_view()
+            await pilot.pause()
+
+            assert str(analyze_tab.renderable) == "Analyze"
+            assert analyze_tab.has_class("nav-tab-running") is False
+
+    asyncio.run(_run())
+
+
+def test_textual_mutating_setting_buttons_are_disabled_while_busy() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+        prompted: list[object] = []
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            app_instance.action_show_setup()
+            await pilot.pause()
+            app_instance._show_advanced = True
+            app_instance._refresh_view()
+            app_instance._busy = True
+            app_instance._refresh_shell_state()
+            await pilot.pause()
+
+            analysis_buttons = [
+                button for button in app_instance.query(Button) if (button.id or "").startswith("setup-edit-analysis-")
+            ]
+            assert analysis_buttons
+            assert all(button.disabled for button in analysis_buttons)
+
+            app_instance._prompt_analysis_setting = lambda spec: prompted.append(spec)
+            assert app_instance._handle_analysis_setting_button(analysis_buttons[0].id or "") is True
+            assert prompted == []
+
+            app_instance.action_show_settings()
+            await pilot.pause()
+            app_instance._refresh_shell_state()
+            await pilot.pause()
+
+            ceiling_buttons = [
+                button
+                for button in app_instance.query(Button)
+                if (button.id or "").startswith("settings-edit-ceiling-")
+            ]
+            assert ceiling_buttons
+            assert all(button.disabled for button in ceiling_buttons)
+
+    asyncio.run(_run())
+
+
+def test_textual_view_switch_keeps_the_active_job_action_while_busy() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app()
+
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            app_instance._busy = True
+            app_instance._set_active_action("action-analyze")
+
+            app_instance._activate_view("results")
+            await pilot.pause()
+
+            assert app_instance._active_job_action_id == "action-analyze"
+
+            app_instance._busy = False
+            app_instance._activate_view("analyze")
+            await pilot.pause()
+
+            assert app_instance._active_job_action_id is None
+
+    asyncio.run(_run())
+
+
+def test_textual_finish_action_reports_a_cancelled_outcome(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
+    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
+    monkeypatch.setattr(app_instance, "_reset_analysis_progress", lambda: None)
+    monkeypatch.setattr(app_instance, "_set_active_action", lambda _action_id: None)
+    app_instance._busy = True
+    app_instance._active_job_label = "Run selected analyzers"
+    app_instance._active_job_started_at = time.monotonic() - 5
+    app_instance._cancel_requested = True
+
+    app_instance._finish_action()
+
+    assert app_instance._cancel_requested is False
+    assert app_instance._status_message == "Run selected analyzers cancelled after 0:05."
+    assert app_instance._status_message_level == "info"
+
+
+def test_textual_save_configuration_stays_blocked_while_busy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app()
+    saved: list[object] = []
+    written: list[str] = []
+    monkeypatch.setattr(
+        app_textual_actions_module.config_module,
+        "save_app_settings",
+        lambda *_args, **_kwargs: saved.append("saved"),
+    )
+    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
+    app_instance._busy = True
+    app_instance._active_view = "settings"
+
+    app_instance.action_save_config()
+
+    assert saved == []
+    assert written == ["Another action is still running. Wait for it to finish first."]
 
 
 def test_textual_persist_project_writes_only_project_owned_analysis_keys() -> None:

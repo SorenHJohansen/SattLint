@@ -23,6 +23,7 @@ class _SetupActionHost(Protocol):
 
     _active_request: InteractionRequest | None
     _active_view: str
+    _busy: bool
     _cfg: ConfigDict
     _setup_candidate_index: int
 
@@ -141,7 +142,11 @@ def _remove_other_lib_dir(self: _SetupActionHost) -> None:
 def _activate_view(self: _SetupActionHost, view_name: str) -> None:
     self._active_view = view_name
     self._refresh_view()
-    self._set_active_action(None)
+    # A view switch during a run must not forget the action that is still
+    # running; the Analyze note and the Run log spinner read it.
+    if not self._busy:
+        self._set_active_action(None)
+    self._refresh_summary()
     self._refresh_shell_state()
 
 
