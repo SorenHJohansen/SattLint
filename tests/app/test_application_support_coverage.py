@@ -79,6 +79,33 @@ def test_the_run_record_counts_the_output_it_stores() -> None:
     assert record.targets[0].analyzers[0].key == "variables"
 
 
+def test_the_run_record_keeps_the_recorded_durations() -> None:
+    cfg = ConfigDict(**deepcopy(DEFAULT_CONFIG))
+    cfg["analyzed_programs_and_libraries"] = ["Demo"]
+    analyzer = ChecksAnalyzerResult(
+        key="variables",
+        name="Variable issues",
+        status="completed",
+        duration_ms=1250.0,
+    )
+    target = ChecksTargetResult(
+        target_name="Demo",
+        is_library=False,
+        analyzers=(analyzer,),
+        load_duration_ms=375.0,
+    )
+
+    record = checks_records.build_run_record(
+        ChecksRunResult(output_lines=(), targets=(target,), selected_analyzers=("variables",)),
+        cfg,
+        started_at="2026-12-02T10:00:00Z",
+    )
+
+    assert record.targets[0].load_duration_ms == 375.0
+    assert record.targets[0].analyzers[0].duration_ms == 1250.0
+    assert record.selected_analyzers == ("variables",)
+
+
 def test_a_disabled_history_with_an_invalid_limit_keeps_the_default_retention(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -839,20 +839,31 @@
 
         #status-project {
             width: auto;
+            min-width: 12;
+            max-width: 60;
+            height: 1;
             padding: 0 2;
             color: #16323b;
             text-style: bold;
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
         }
 
         #status-progress {
             width: 1fr;
+            min-width: 0;
+            height: 1;
             padding: 0 2;
             color: #16323b;
             content-align: left middle;
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
         }
 
         #status-message {
             width: 1fr;
+            min-width: 0;
+            height: 1;
             padding: 0 2;
             color: #24505f;
             content-align: left middle;
@@ -874,10 +885,21 @@
 
         #status-summary {
             width: auto;
-            max-width: 45%;
+            min-width: 14;
+            max-width: 50%;
+            height: 1;
             padding: 0 2;
             color: #58787e;
             content-align: right middle;
+            text-wrap: nowrap;
+            text-overflow: ellipsis;
+        }
+
+        /* Narrow terminals keep one row by dropping the fixed project and
+           summary segments; the live progress text stays visible. */
+        #status-bar.compact #status-project,
+        #status-bar.compact #status-summary {
+            display: none;
         }
 
         #menubar {
@@ -907,6 +929,14 @@
         .nav-tab.nav-tab-active {
             background: #f4efde;
             color: #001ba3;
+        }
+
+        .nav-tab.nav-tab-running {
+            color: #ffd166;
+        }
+
+        .nav-tab.nav-tab-active.nav-tab-running {
+            color: #8a5a00;
         }
 
         #menubar-actions {

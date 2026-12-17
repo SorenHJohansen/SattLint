@@ -211,6 +211,7 @@ class _AnalyzeHost(_QueryHost, Protocol):
     def _persist_analyzer_selection(self) -> bool: ...
     def _persist_project(self, *, report_errors: bool = True) -> bool: ...
     def _finish_analysis_run(self, result: object) -> None: ...
+    def _refresh_analysis_duration_model(self) -> None: ...
     def _request_results_run_selection(self, run_id: str) -> None: ...
     def _apply_change_review_outcome(self, outcome: ChangeReviewOutcome) -> None: ...
     def _refresh_change_review_label(self) -> None: ...
@@ -562,6 +563,9 @@ def _run_selected_analyzers(self: _AnalyzeHost) -> None:
         self.set_status("Save the configuration before running analysis.", "warning")
         return
     selected_keys = self._selected_analyzer_keys()
+    # A selection change alters which stored durations are comparable, so the
+    # prior model is refreshed before the first progress event can use it.
+    self._refresh_analysis_duration_model()
     if not selected_keys:
         available = tuple(item.entry_id for item in self._available_analyzer_items())
         self._write_output(no_analyzer_selection_message(available))
@@ -670,6 +674,7 @@ def _finish_analysis_run(self: _AnalyzeHost, result: object) -> None:
     self._write_output("View findings in Results.")
     self.set_status("Analysis finished. View findings in Results.", "success")
     self._invalidate_results_run_cache()
+    self._refresh_analysis_duration_model()
     self._activate_view("results")
     self._request_results_run_selection(run_id)
 

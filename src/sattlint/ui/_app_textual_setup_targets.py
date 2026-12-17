@@ -263,6 +263,11 @@ def on_list_view_highlighted(self: _SetupTargetsHost, event: ListView.Highlighte
 
 
 def on_results_runs_list_highlighted(self: _SetupTargetsHost, event: ListView.Highlighted) -> None:
+    # A refresh can move the highlight while the list is not focused. Only a
+    # focused list reflects the user's choice, so a programmatic highlight must
+    # not start a load or clear the delete-next failure suppression.
+    if not bool(getattr(event.list_view, "has_focus", True)):
+        return
     index = event.list_view.index
     summaries = self._results_run_summaries
     if not isinstance(index, int) or not (0 <= index < len(summaries)):

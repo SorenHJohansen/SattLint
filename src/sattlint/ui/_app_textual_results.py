@@ -4,8 +4,12 @@
 
 from __future__ import annotations
 
+import logging
 import re
+import threading
+import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import CancelledError as _FutureCancelledError
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -65,11 +69,29 @@ if TYPE_CHECKING:
     from textual.widgets._tree import TreeNode as _TreeNode
 
 
+_LOGGER = logging.getLogger(__name__)
+
+
 @dataclass(frozen=True, slots=True)
 class _ModuleSelection:
     target: RunTargetRecord
     path: tuple[str, ...]
     aliases: dict[str, tuple[str, ...]]
+
+
+@dataclass(frozen=True, slots=True)
+class _ReportIdentity:
+    """What the findings pane renders for, so an unchanged render is skipped.
+
+    The acknowledgement revision is bumped only when the acknowledged set
+    really changes, so the pane never hashes the whole set on a plain re-render.
+    """
+
+    run_id: str
+    target_key: str
+    path: tuple[str, ...]
+    show_empty: bool
+    acknowledgement_revision: int
 
 
 #: The data a results tree node carries: the module it opens, or ``None`` for
@@ -156,10 +178,12 @@ _RESULTS_NO_RUNS = "No saved runs for this configuration. Run an analysis from A
 _RESULTS_SELECT_RUN = "Select a run to browse its modules."
 _RESULTS_SELECT_MODULE = "Select a module to inspect its findings."
 _RESULTS_LOADING = "Loading run..."
+_RESULTS_LOADING_MODULES = "Loading modules..."
 _RESULTS_EMPTY_CLASS = "results-empty-state"
-#: A run this large took long enough to render that a loading line is worth
-#: painting first; smaller runs finish inside one frame.
-_RESULTS_LOADING_FINDING_THRESHOLD = 200
+#: Nodes mounted per UI turn while a large run's tree is built.
+_RESULTS_MOUNT_BATCH_NODES = 200
+#: Time budget for one mount batch, so a few expensive labels cannot hold a turn.
+_RESULTS_MOUNT_BATCH_SECONDS = 0.008
 
 
 def _severity_for(finding: AnalysisFinding, analyzer_key: str) -> Severity:
@@ -182,6 +206,38 @@ def _new_results_tree() -> _ResultsTree:
     return tree
 
 
+@dataclass(frozen=True, slots=True)
+class _AnalyzerFindings:
+    """One analyzer's findings for one module path, in the recorded order."""
+
+    analyzer_key: str
+    findings: tuple[AnalysisFinding, ...]
+
+
+#: The navigation node key and the module index key: the analyzed target's
+#: identity plus a normalized module path. Two targets can contain the same
+#: module path, so the target key keeps their findings apart.
+_ModuleNodeKey = tuple[str, tuple[str, ...]]
+
+#: Target and module path pair to the findings under it, grouped by analyzer in
+#: the target's analyzer order. The values reference the run's finding objects,
+#: so the index adds no finding text of its own.
+_ModuleIndex = dict[_ModuleNodeKey, tuple[_AnalyzerFindings, ...]]
+
+
+def _new_module_index() -> _ModuleIndex:
+    return {}
+
+
+def _module_node_key(target_key: str, path: tuple[str, ...]) -> _ModuleNodeKey:
+    """The key the navigation nodes and the module index share for one module.
+
+    ``target_key`` is the analyzed target's identity, the same value the tree
+    nodes use, so two targets with one module path never share an entry.
+    """
+    return target_key, _module_path_key(path)
+
+
 @dataclass(slots=True)
 class _ModuleNavigation:
     """The module tree nodes and the state needed to recolor them.
@@ -189,13 +245,47 @@ class _ModuleNavigation:
     Nodes and labels are keyed by the analyzed target and module path, so two
     targets that both contain a module named ``BasePicture`` keep separate
     entries. ``finding_paths`` stays path-only because it only marks whether a
-    node that already belongs to a target has a finding under it.
+    node that already belongs to a target has a finding under it. ``index``
+    uses the same target and path key for each module's findings and is dropped
+    with the navigation state when the run changes.
     """
 
     first_selection: _ModuleSelection | None = None
-    nodes: dict[tuple[str, tuple[str, ...]], _TreeNode[_ResultsNodeData]] = field(default_factory=_new_navigation_nodes)
-    labels: dict[tuple[str, tuple[str, ...]], str] = field(default_factory=_new_navigation_labels)
+    nodes: dict[_ModuleNodeKey, _TreeNode[_ResultsNodeData]] = field(default_factory=_new_navigation_nodes)
+    labels: dict[_ModuleNodeKey, str] = field(default_factory=_new_navigation_labels)
     finding_paths: set[tuple[str, ...]] = field(default_factory=_new_finding_paths)
+    index: _ModuleIndex = field(default_factory=_new_module_index)
+
+
+@dataclass(slots=True)
+class _PreparedNode:
+    """One tree node prepared off the UI thread.
+
+    Only plain data lives here: a Rich ``Text`` label (not a Textual widget),
+    the module selection the node opens, and its prepared children. The mount
+    step turns these into Textual nodes on the UI thread.
+    """
+
+    label: Text
+    plain_label: str
+    data: _ModuleSelection | None
+    children: list[_PreparedNode]
+    node_key: _ModuleNodeKey | None = None
+    expanded: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedNavigation:
+    """The plain navigation data a worker computes for one run."""
+
+    warnings: tuple[str, ...]
+    acknowledged: frozenset[str]
+    show_empty: bool
+    first_selection: _ModuleSelection | None
+    first_model: _ReportModel | None
+    finding_paths: set[tuple[str, ...]]
+    index: _ModuleIndex
+    top_level: tuple[_PreparedNode, ...]
 
 
 def _format_run_timestamp(iso_text: str) -> str:
@@ -516,18 +606,38 @@ def _module_path_aliases(target: RunTargetRecord, root_name: str) -> dict[str, t
     return {name: next(iter(matches.values())) for name, matches in candidates.items() if len(matches) == 1}
 
 
-def _add_module_children(
-    parent: _TreeNode[_ResultsNodeData],
+def _add_prepared_node(
+    parent: _PreparedNode,
+    *,
+    label: Text,
+    plain_label: str,
+    data: _ModuleSelection | None,
+    node_key: _ModuleNodeKey | None = None,
+    expanded: bool = False,
+) -> _PreparedNode:
+    node = _PreparedNode(
+        label=label,
+        plain_label=plain_label,
+        data=data,
+        children=[],
+        node_key=node_key,
+        expanded=expanded,
+    )
+    parent.children.append(node)
+    return node
+
+
+def _add_prepared_module_children(
+    parent: _PreparedNode,
     children: tuple[RunModuleRecord, ...],
     path: tuple[str, ...],
     target: RunTargetRecord,
     target_key: str,
-    branches: dict[tuple[str, ...], _TreeNode[_ResultsNodeData]],
+    branches: dict[tuple[str, ...], _PreparedNode],
     finding_paths: set[tuple[str, ...]],
     finding_prefixes: set[tuple[str, ...]],
     aliases: dict[str, tuple[str, ...]],
-    navigation: _ModuleNavigation,
-    fully_acknowledged: set[tuple[str, tuple[str, ...]]],
+    fully_acknowledged: set[_ModuleNodeKey],
 ) -> None:
     for child in children:
         child_path = (*path, child.name)
@@ -553,20 +663,21 @@ def _add_module_children(
         if len(merged_paths) > 1:
             label = f"{'.'.join(segment[-1] for segment in merged_paths)}{label.removeprefix(final.name)}"
         child_key = _module_path_key(child_path)
-        node_key = (target_key, child_key)
-        child_node = parent.add(
-            _module_node_label(
+        node_key = _module_node_key(target_key, child_path)
+        child_node = _add_prepared_node(
+            parent,
+            label=_module_node_label(
                 label,
                 has_findings=child_key in finding_paths,
                 fully_acknowledged=node_key in fully_acknowledged,
             ),
+            plain_label=label,
             data=_ModuleSelection(target, child_path, aliases),
+            node_key=node_key,
         )
-        navigation.nodes[node_key] = child_node
-        navigation.labels[node_key] = label
         for merged_path in merged_paths:
             branches[_module_path_key(merged_path)] = child_node
-        _add_module_children(
+        _add_prepared_module_children(
             child_node,
             retained_children,
             child_path,
@@ -576,7 +687,6 @@ def _add_module_children(
             finding_paths,
             finding_prefixes,
             aliases,
-            navigation,
             fully_acknowledged,
         )
 
@@ -710,43 +820,89 @@ def _run_problem_lines(record: RunRecord) -> tuple[str, ...]:
     return tuple(dict.fromkeys(lines))
 
 
-def _add_information_nodes(
-    parent: _TreeNode[_ResultsNodeData],
+def _prepare_information_nodes(
     record: RunRecord,
     warnings: Sequence[str],
-) -> None:
-    """Add run information, run problems, and warnings above the module roots."""
-    information = parent.add(Text("Run information"), data=None)
+) -> tuple[_PreparedNode, ...]:
+    """Prepare the run information, run problems, and warnings nodes."""
+    information = _PreparedNode(
+        label=Text("Run information"),
+        plain_label="Run information",
+        data=None,
+        children=[],
+        expanded=True,
+    )
     for line in _run_information_lines(record):
-        information.add_leaf(Text(sanitize_terminal_label(line)), data=None)
-    information.expand()
+        information.children.append(
+            _PreparedNode(
+                label=Text(sanitize_terminal_label(line)),
+                plain_label=line,
+                data=None,
+                children=[],
+            )
+        )
 
+    top_level: list[_PreparedNode] = [information]
     problems = _run_problem_lines(record)
     if problems:
-        problem_node = parent.add(Text("Run problems"), data=None)
+        problem_node = _PreparedNode(
+            label=Text("Run problems"),
+            plain_label="Run problems",
+            data=None,
+            children=[],
+            expanded=True,
+        )
         for line in problems:
-            problem_node.add_leaf(Text(sanitize_terminal_label(line)), data=None)
-        problem_node.expand()
+            problem_node.children.append(
+                _PreparedNode(
+                    label=Text(sanitize_terminal_label(line)),
+                    plain_label=line,
+                    data=None,
+                    children=[],
+                )
+            )
+        top_level.append(problem_node)
 
     if warnings:
-        warning_node = parent.add(Text("Warnings"), data=None)
+        warning_node = _PreparedNode(
+            label=Text("Warnings"),
+            plain_label="Warnings",
+            data=None,
+            children=[],
+            expanded=True,
+        )
         for line in warnings:
-            warning_node.add_leaf(Text(sanitize_terminal_label(line)), data=None)
-        warning_node.expand()
+            warning_node.children.append(
+                _PreparedNode(
+                    label=Text(sanitize_terminal_label(line)),
+                    plain_label=line,
+                    data=None,
+                    children=[],
+                )
+            )
+        top_level.append(warning_node)
+    return tuple(top_level)
 
 
-def _populate_module_navigation(
-    tree: _ResultsTree,
+def _prepare_module_navigation(
     record: RunRecord,
     *,
     acknowledged: frozenset[str] = frozenset(),
     warnings: Sequence[str] = (),
-) -> _ModuleNavigation:
-    tree.reset("", data=None)
-    tree.show_root = False
-    navigation = _ModuleNavigation()
-    _add_information_nodes(tree.root, record, warnings)
+    show_empty: bool = False,
+) -> _PreparedNavigation:
+    """Prepare the tree nodes and findings model without touching Textual.
+
+    The worker thread calls this with a parsed record. Everything it returns is
+    plain data: Rich labels, module selections, the module index, and the first
+    selection's findings model. The mount step builds the widgets on the UI
+    thread.
+    """
+    top_level: list[_PreparedNode] = list(_prepare_information_nodes(record, warnings))
     fully_acknowledged = _fully_acknowledged_paths(record, acknowledged)
+    index_findings: dict[_ModuleNodeKey, dict[str, list[AnalysisFinding]]] = {}
+    finding_paths_all: set[tuple[str, ...]] = set()
+    first_selection: _ModuleSelection | None = None
     for target in _results_targets(record):
         if not any(analyzer.findings for analyzer in target.analyzers):
             continue
@@ -755,8 +911,8 @@ def _populate_module_navigation(
         root_name = _target_root_name(target)
         aliases = _module_path_aliases(target, root_name)
         selection = _ModuleSelection(target, (root_name,), aliases)
-        if navigation.first_selection is None:
-            navigation.first_selection = selection
+        if first_selection is None:
+            first_selection = selection
         # One root per analyzed target. Two targets can both contain a module
         # named "BasePicture"; the target name keeps them distinct.
         root_label = target.target_name
@@ -765,24 +921,26 @@ def _populate_module_navigation(
             for analyzer in target.analyzers
             for finding in analyzer.findings
         }
-        navigation.finding_paths |= finding_paths
+        finding_paths_all |= finding_paths
         finding_prefixes = {path[:length] for path in finding_paths for length in range(1, len(path) + 1)}
         root_key = (identifier_key(root_name),)
-        root_node_key = (target_key, root_key)
-        root_node = tree.root.add(
-            _module_node_label(
+        root_node_key = _module_node_key(target_key, (root_name,))
+        root_node = _PreparedNode(
+            label=_module_node_label(
                 root_label,
                 has_findings=root_key in finding_paths,
                 fully_acknowledged=root_node_key in fully_acknowledged,
             ),
+            plain_label=root_label,
             data=selection,
+            children=[],
+            node_key=root_node_key,
         )
-        navigation.nodes[root_node_key] = root_node
-        navigation.labels[root_node_key] = root_label
-        branches: dict[tuple[str, ...], _TreeNode[_ResultsNodeData]] = {root_key: root_node}
+        top_level.append(root_node)
+        branches: dict[tuple[str, ...], _PreparedNode] = {root_key: root_node}
 
         if module is not None:
-            _add_module_children(
+            _add_prepared_module_children(
                 root_node,
                 module.children,
                 selection.path,
@@ -792,7 +950,6 @@ def _populate_module_navigation(
                 finding_paths,
                 finding_prefixes,
                 aliases,
-                navigation,
                 fully_acknowledged,
             )
         else:
@@ -804,7 +961,7 @@ def _populate_module_navigation(
                         parent_key = _module_path_key(path[:length])
                         path_children.setdefault(parent_key, {}).setdefault(identifier_key(path[length]), path[length])
 
-            _add_module_children(
+            _add_prepared_module_children(
                 root_node,
                 _fallback_module_children(selection.path, path_children),
                 selection.path,
@@ -814,33 +971,125 @@ def _populate_module_navigation(
                 finding_paths,
                 finding_prefixes,
                 aliases,
-                navigation,
                 fully_acknowledged,
             )
         for analyzer in target.analyzers:
             for finding in analyzer.findings:
                 path = _normalized_finding_path(target, root_name, finding, analyzer, aliases)
+                # The path is already normalized for the tree labels and the
+                # finding nodes, so the index is filled from this same walk
+                # instead of a second scan over the target. The target key keeps
+                # two targets with the same module path apart.
+                index_findings.setdefault(_module_node_key(target_key, path), {}).setdefault(analyzer.key, []).append(
+                    finding
+                )
                 for length in range(2, len(path) + 1):
                     prefix = path[:length]
                     key = _module_path_key(prefix)
                     if key not in branches:
                         parent_key = _module_path_key(prefix[:-1])
-                        node_key = (target_key, key)
-                        node = branches[parent_key].add(
-                            _module_node_label(
+                        node_key = _module_node_key(target_key, prefix)
+                        node = _add_prepared_node(
+                            branches[parent_key],
+                            label=_module_node_label(
                                 prefix[-1],
                                 has_findings=key in finding_paths,
                                 fully_acknowledged=node_key in fully_acknowledged,
                             ),
+                            plain_label=prefix[-1],
                             data=_ModuleSelection(target, prefix, aliases),
+                            node_key=node_key,
                         )
                         branches[key] = node
-                        navigation.nodes[node_key] = node
-                        navigation.labels[node_key] = prefix[-1]
+    # Dict insertion follows the analyzer order of each target, so the grouped
+    # entries stay in analyzer order without a second sort.
+    index = {
+        node_key: tuple(_AnalyzerFindings(analyzer_key, tuple(findings)) for analyzer_key, findings in grouped.items())
+        for node_key, grouped in index_findings.items()
+    }
+    first_model = (
+        None
+        if first_selection is None
+        else _build_report_model(
+            first_selection,
+            show_empty_analyzers=show_empty,
+            acknowledged=acknowledged,
+            index=index,
+        )
+    )
+    return _PreparedNavigation(
+        warnings=tuple(warnings),
+        acknowledged=acknowledged,
+        show_empty=show_empty,
+        first_selection=first_selection,
+        first_model=first_model,
+        finding_paths=finding_paths_all,
+        index=index,
+        top_level=tuple(top_level),
+    )
+
+
+def _flatten_prepared_nodes(nodes: Sequence[_PreparedNode]) -> list[tuple[int, _PreparedNode]]:
+    """Pre-order the prepared nodes with their parent index into the same list."""
+    items: list[tuple[int, _PreparedNode]] = []
+
+    def _walk(node: _PreparedNode, parent_index: int) -> None:
+        index = len(items)
+        items.append((parent_index, node))
+        for child in node.children:
+            _walk(child, index)
+
+    for node in nodes:
+        _walk(node, -1)
+    return items
+
+
+def _mount_prepared_node(
+    parent: _TreeNode[_ResultsNodeData],
+    prepared_node: _PreparedNode,
+    navigation: _ModuleNavigation,
+) -> _TreeNode[_ResultsNodeData]:
+    node = parent.add(prepared_node.label, data=prepared_node.data)
+    if prepared_node.expanded:
+        node.expand()
+    if prepared_node.node_key is not None:
+        navigation.nodes[prepared_node.node_key] = node
+        navigation.labels[prepared_node.node_key] = prepared_node.plain_label
+    return node
+
+
+def _finalize_results_tree(tree: _ResultsTree) -> None:
     _mark_leaf_nodes(tree.root)
     _auto_expand_single_child_chains(tree.root)
     tree.root.expand()
+
+
+def _mount_prepared_navigation(tree: _ResultsTree, prepared: _PreparedNavigation) -> _ModuleNavigation:
+    """Build the Textual tree from prepared data on the UI thread."""
+    tree.reset("", data=None)
+    tree.show_root = False
+    navigation = _ModuleNavigation(
+        first_selection=prepared.first_selection,
+        finding_paths=set(prepared.finding_paths),
+        index=prepared.index,
+    )
+    mounted: list[_TreeNode[_ResultsNodeData]] = []
+    for parent_index, prepared_node in _flatten_prepared_nodes(prepared.top_level):
+        parent = tree.root if parent_index < 0 else mounted[parent_index]
+        mounted.append(_mount_prepared_node(parent, prepared_node, navigation))
+    _finalize_results_tree(tree)
     return navigation
+
+
+def _populate_module_navigation(  # pyright: ignore[reportUnusedFunction]
+    tree: _ResultsTree,
+    record: RunRecord,
+    *,
+    acknowledged: frozenset[str] = frozenset(),
+    warnings: Sequence[str] = (),
+) -> _ModuleNavigation:
+    prepared = _prepare_module_navigation(record, acknowledged=acknowledged, warnings=warnings)
+    return _mount_prepared_navigation(tree, prepared)
 
 
 @dataclass(frozen=True, slots=True)
@@ -954,6 +1203,7 @@ def _build_report_model(
     *,
     show_empty_analyzers: bool,
     acknowledged: frozenset[str] = frozenset(),
+    index: _ModuleIndex | None = None,
 ) -> _ReportModel:
     target = selection.target
     path = _module_path_key(selection.path)
@@ -961,14 +1211,27 @@ def _build_report_model(
     acknowledgement_keys: list[str] = []
     detail_index = 0
     show_empty = show_empty_analyzers
+    # With an index the findings are looked up per analyzer instead of walking
+    # every finding in the target. Without one the scan below stays as the
+    # fallback for direct callers and older navigation state. The target key
+    # keeps the lookup to the selected target's own findings.
+    indexed_by_analyzer: dict[str, tuple[AnalysisFinding, ...]] | None = None
+    if index is not None:
+        node_key = _module_node_key(identifier_key(target.target_name), selection.path)
+        indexed_by_analyzer = {entry.analyzer_key: entry.findings for entry in index.get(node_key, ())}
     for analyzer in target.analyzers:
-        matching_findings: list[AnalysisFinding] = []
-        for finding in analyzer.findings:
-            normalized = _normalized_finding_path(target, selection.path[0], finding, analyzer, selection.aliases)
-            if _module_path_key(normalized) != path:
-                continue
-            matching_findings.append(finding)
-        matching = tuple(matching_findings)
+        matching: tuple[AnalysisFinding, ...]
+        if indexed_by_analyzer is None:
+            matching = tuple(
+                finding
+                for finding in analyzer.findings
+                if _module_path_key(
+                    _normalized_finding_path(target, selection.path[0], finding, analyzer, selection.aliases)
+                )
+                == path
+            )
+        else:
+            matching = indexed_by_analyzer.get(analyzer.key, ())
         if not matching and not (show_empty and len(path) == 1 and not analyzer.findings):
             continue
         if entries:
@@ -1015,11 +1278,13 @@ def _module_findings_report(
     show_empty_analyzers: bool,
     expanded_details: frozenset[int] = frozenset(),
     acknowledged: frozenset[str] = frozenset(),
+    index: _ModuleIndex | None = None,
 ) -> Text:
     model = _build_report_model(
         selection,
         show_empty_analyzers=show_empty_analyzers,
         acknowledged=acknowledged,
+        index=index,
     )
     return model.render(expanded_details)
 
@@ -1039,6 +1304,9 @@ class _FindingsReportImpl(_CompatStatic):
         self._show_empty = False
         self._run_id = ""
         self._acknowledged: frozenset[str] = frozenset()
+        self._index: _ModuleIndex | None = None
+        self._identity: _ReportIdentity | None = None
+        self._acknowledgement_revision = 0
         self._model: _ReportModel | None = None
         self._expanded_details: set[int] = set()
         self._build_count = 0
@@ -1055,18 +1323,62 @@ class _FindingsReportImpl(_CompatStatic):
         show_empty_analyzers: bool,
         run_id: str = "",
         acknowledged: frozenset[str] = frozenset(),
+        index: _ModuleIndex | None = None,
+        prepared_model: _ReportModel | None = None,
     ) -> None:
         self._selection = selection
         self._show_empty = show_empty_analyzers
         self._run_id = run_id
-        self._acknowledged = acknowledged
+        self._index = index
+        self._update_acknowledged(acknowledged)
+        identity = self._current_identity(selection)
+        if identity == self._identity:
+            return
+        self._identity = identity
+        # A new model renumbers the detail toggles, so their old indices are
+        # stale. The skip above keeps them when nothing about the render changed.
         self._expanded_details = set()
-        self._rebuild()
+        if prepared_model is None:
+            self._rebuild()
+            return
+        # The worker built this model off the UI thread; applying it only paints.
+        self._model = prepared_model
+        self._build_count += 1
+        self._refresh_report()
 
     def set_acknowledged(self, acknowledged: frozenset[str], *, run_id: str) -> None:
         self._run_id = run_id
-        self._acknowledged = acknowledged
+        if not self._update_acknowledged(acknowledged):
+            return
+        selection = self._selection
+        if selection is None:
+            return
+        self._identity = self._current_identity(selection)
         self._rebuild()
+
+    def _update_acknowledged(self, acknowledged: frozenset[str]) -> bool:
+        """Record the acknowledged set, bumping the revision only on a change.
+
+        The same object is the common case on a re-render, so the identity
+        check keeps an unchanged render from comparing the whole set.
+        """
+        if acknowledged is self._acknowledged:
+            return False
+        if acknowledged == self._acknowledged:
+            self._acknowledged = acknowledged
+            return False
+        self._acknowledged = acknowledged
+        self._acknowledgement_revision += 1
+        return True
+
+    def _current_identity(self, selection: _ModuleSelection) -> _ReportIdentity:
+        return _ReportIdentity(
+            run_id=self._run_id,
+            target_key=identifier_key(selection.target.target_name),
+            path=selection.path,
+            show_empty=self._show_empty,
+            acknowledgement_revision=self._acknowledgement_revision,
+        )
 
     def _rebuild(self) -> None:
         if self._selection is None:
@@ -1075,6 +1387,7 @@ class _FindingsReportImpl(_CompatStatic):
             self._selection,
             show_empty_analyzers=self._show_empty,
             acknowledged=self._acknowledged,
+            index=self._index,
         )
         self._build_count += 1
         self._refresh_report()
@@ -1125,8 +1438,13 @@ class _ResultsHost(_QueryHost, Protocol):
     _project_scan_errors: tuple[str, ...]
     _limit_notices: tuple[str, ...]
     _unreadable_runs_pruned: bool
+    _results_load_state: _ResultsLoadState
 
     def call_after_refresh(self, callback: Callable[..., object], *args: object) -> bool: ...
+    def call_later(self, callback: Callable[..., object], *args: object, delay: float = 0) -> object: ...
+    def call_from_thread[ReturnT](
+        self, callback: Callable[..., ReturnT], *args: object, **kwargs: object
+    ) -> ReturnT: ...
     def push_screen[ScreenResultT](
         self,
         screen: object,
@@ -1152,6 +1470,342 @@ class _ResultsHost(_QueryHost, Protocol):
     def _invalidate_results_run_cache(self) -> None: ...
 
 
+_RESULTS_LOAD_ERROR = "That run could not be loaded."
+
+
+@dataclass(frozen=True, slots=True)
+class _CachedResultsRun:
+    """The one prepared run kept in memory, so a re-selection never re-parses."""
+
+    record: RunRecord
+    prepared: _PreparedNavigation
+
+
+@dataclass(slots=True)
+class _ResultsLoadState:
+    """The load generation, the in-flight selection, and the one-entry cache."""
+
+    generation: int = 0
+    project_key: str = ""
+    pending_run_id: str | None = None
+    #: A delete-next run whose failed load must clear the selection instead of
+    #: keeping the unreadable run selected. A concurrent refresh for the same
+    #: run must honor this too.
+    suppress_unreadable_run_id: str | None = None
+    cache: _CachedResultsRun | None = None
+    builder: _ResultsTreeBuilder | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _ResultsLoadRequest:
+    generation: int
+    run_id: str
+    project_key: str
+    warnings: tuple[str, ...]
+    show_empty: bool
+    #: A delete-next load clears the selection on failure instead of keeping
+    #: the unreadable run selected for deletion.
+    keep_unreadable_on_failure: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class _ResultsLoadResult:
+    request: _ResultsLoadRequest
+    record: RunRecord | None
+    prepared: _PreparedNavigation | None
+    error: str | None
+
+
+def _results_load_state(self: _ResultsHost) -> _ResultsLoadState:
+    """The load state, created on first use for the shell and test doubles."""
+    existing = cast(object, getattr(self, "_results_load_state", None))
+    if isinstance(existing, _ResultsLoadState):
+        return existing
+    state = _ResultsLoadState()
+    self._results_load_state = state
+    return state
+
+
+def _results_project_key(self: _ResultsHost) -> str:
+    return _project_path_key(self._current_project_path())
+
+
+def _sync_results_project_generation(self: _ResultsHost) -> _ResultsLoadState:
+    """Bump the generation when the open project changes.
+
+    An in-flight load then fails the generation check on apply and its result
+    is dropped instead of replacing the new project's view.
+    """
+    state = _results_load_state(self)
+    key = _results_project_key(self)
+    if state.project_key and key != state.project_key:
+        state.generation += 1
+        state.pending_run_id = None
+        state.suppress_unreadable_run_id = None
+        state.cache = None
+        _cancel_results_tree_builder(self)
+    state.project_key = key
+    return state
+
+
+def _cancel_results_tree_builder(self: _ResultsHost) -> None:
+    """Stop a batched mount so stale nodes cannot reach the new run's tree."""
+    state = _results_load_state(self)
+    builder = state.builder
+    state.builder = None
+    if builder is not None:
+        builder.cancel()
+
+
+def _cancel_results_on_unmount(self: _ResultsHost) -> None:
+    """Discard any in-flight load or batched mount when the shell tears down."""
+    state = _results_load_state(self)
+    state.generation += 1
+    state.pending_run_id = None
+    _cancel_results_tree_builder(self)
+
+
+def _show_results_loading(self: _ResultsHost, text: str = _RESULTS_LOADING) -> None:
+    _set_results_pane_empty_states(
+        self,
+        runs_text="",
+        tree_text=text,
+        findings_text=text,
+        hide_panes=True,
+    )
+
+
+def _restore_results_panes(self: _ResultsHost) -> None:
+    tree = self._results_tree_widget
+    if tree is not None:
+        tree.display = True
+    findings_report = self._results_findings_widget
+    if findings_report is not None:
+        findings_report.display = True
+    _set_results_empty_text(self, "#results-tree-host", "")
+    _set_results_empty_text(self, "#results-findings-host", "")
+
+
+def _restore_results_after_failed_load(self: _ResultsHost) -> None:
+    """Keep the previous tree when a load fails, or show the select-a-run text."""
+    if self._selected_run_record is None:
+        _set_results_pane_empty_states(
+            self,
+            runs_text="",
+            tree_text=_RESULTS_SELECT_RUN,
+            findings_text=_RESULTS_SELECT_MODULE,
+            hide_panes=True,
+        )
+        return
+    _restore_results_panes(self)
+
+
+def _load_results_run(request: _ResultsLoadRequest) -> _ResultsLoadResult:
+    """Read, acknowledge, and prepare one run, off the UI thread."""
+    try:
+        record = load_run(request.run_id)
+        if record is None:
+            return _ResultsLoadResult(request, None, None, _RESULTS_LOAD_ERROR)
+        acknowledged = load_run_acknowledgements(record.run_id)
+        prepared = _prepare_module_navigation(
+            record,
+            acknowledged=acknowledged,
+            warnings=request.warnings,
+            show_empty=request.show_empty,
+        )
+    except Exception:  # a load failure must not kill the worker silently
+        _LOGGER.exception("Could not prepare the selected run %s", request.run_id)
+        return _ResultsLoadResult(request, None, None, _RESULTS_LOAD_ERROR)
+    return _ResultsLoadResult(request, record, prepared, None)
+
+
+def _call_results_on_ui[ReturnT](
+    self: _ResultsHost,
+    callback: Callable[..., ReturnT],
+    *args: object,
+    **kwargs: object,
+) -> None:
+    """Marshal a worker callback onto the UI thread, or drop it after the exit."""
+    if bool(getattr(self, "_quitting", False)):
+        return
+    try:
+        self.call_from_thread(callback, *args, **kwargs)
+    except (_FutureCancelledError, RuntimeError, AttributeError):
+        # The loop stopped between the check above and the marshal. The worker
+        # must not block teardown, so the failure is only logged.
+        _LOGGER.debug("Dropped a Results UI callback from a worker thread", exc_info=True)
+
+
+def _results_load_worker(self: _ResultsHost, request: _ResultsLoadRequest) -> None:
+    result = _load_results_run(request)
+    _call_results_on_ui(self, _apply_results_load_result, self, result)
+
+
+def _start_results_load_thread(self: _ResultsHost, request: _ResultsLoadRequest) -> None:
+    """Start one daemon thread for this request; a newer request supersedes it."""
+    thread = threading.Thread(
+        target=_results_load_worker,
+        args=(self, request),
+        name=f"sattlint-results-load-{request.run_id}",
+        daemon=True,
+    )
+    thread.start()
+
+
+def _apply_results_load_result(self: _ResultsHost, result: _ResultsLoadResult) -> None:
+    """Apply a worker result only when it still matches the pending selection."""
+    state = _results_load_state(self)
+    request = result.request
+    if request.generation != state.generation:
+        return
+    if request.run_id != state.pending_run_id:
+        return
+    if request.project_key != _results_project_key(self):
+        return
+    state.pending_run_id = None
+    if result.record is None or result.prepared is None:
+        summary = next(
+            (item for item in self._results_run_summaries if item.run_id == request.run_id),
+            None,
+        )
+        suppressed = state.suppress_unreadable_run_id == request.run_id
+        if request.keep_unreadable_on_failure and summary is not None and not suppressed:
+            # Keep the listed run selected so it can still be deleted, and make
+            # clear that its tree is not renderable.
+            self._results_selected_run_id = request.run_id
+            self._results_unreadable_run_id = request.run_id
+            self._selected_run_record = _summary_shell_record(summary)
+            _set_results_pane_empty_states(
+                self,
+                runs_text="",
+                tree_text=_RESULTS_SELECT_RUN,
+                findings_text=_RESULTS_SELECT_MODULE,
+                hide_panes=True,
+            )
+        elif summary is None and self._selected_run_record is not None:
+            # The failed request did not name a listed run, so the previous
+            # tree still describes the selected run. Keep it in place, and
+            # point Delete back at that displayed run.
+            self._results_selected_run_id = self._selected_run_record.run_id
+            self._results_unreadable_run_id = None
+            _restore_results_after_failed_load(self)
+        else:
+            self._results_selected_run_id = None
+            self._results_unreadable_run_id = None
+            self._selected_run_record = None
+            _restore_results_after_failed_load(self)
+        self._report_error("Could not load run", result.error or _RESULTS_LOAD_ERROR)
+        self._refresh_results_runs_list(summaries=self._results_run_summaries)
+        return
+    state.suppress_unreadable_run_id = None
+    state.cache = _CachedResultsRun(result.record, result.prepared)
+    _render_prepared_results(self, result.record, result.prepared)
+    self._refresh_results_runs_list(summaries=self._results_run_summaries)
+
+
+def _start_results_run_selection(
+    self: _ResultsHost,
+    run_id: str,
+    *,
+    bump_generation: bool = True,
+    keep_unreadable_on_failure: bool = True,
+) -> None:
+    """Start loading one run now, reusing the cache when it already holds it."""
+    state = _sync_results_project_generation(self)
+    if bump_generation:
+        state.generation += 1
+    _cancel_results_tree_builder(self)
+    state.pending_run_id = run_id
+    self._results_selected_run_id = run_id
+    cached = state.cache
+    if cached is not None and cached.record.run_id == run_id:
+        # The cache fast path keeps a small run from flashing a loading state.
+        state.pending_run_id = None
+        _render_prepared_results(self, cached.record, cached.prepared)
+        return
+    _show_results_loading(self)
+    request = _ResultsLoadRequest(
+        generation=state.generation,
+        run_id=run_id,
+        project_key=state.project_key,
+        warnings=self._results_warning_lines(),
+        show_empty=self._results_show_empty_analyzers(),
+        keep_unreadable_on_failure=keep_unreadable_on_failure,
+    )
+    _start_results_load_thread(self, request)
+
+
+class _ResultsTreeBuilder:
+    """Mount prepared nodes in bounded batches on the UI thread."""
+
+    def __init__(self, host: _ResultsHost, tree: _ResultsTree, prepared: _PreparedNavigation) -> None:
+        self._host = host
+        self._tree = tree
+        self._prepared = prepared
+        self._items = _flatten_prepared_nodes(prepared.top_level)
+        self._mounted: list[_TreeNode[_ResultsNodeData]] = []
+        self._next_index = 0
+        self._navigation = _ModuleNavigation(
+            first_selection=prepared.first_selection,
+            finding_paths=set(prepared.finding_paths),
+            index=prepared.index,
+        )
+        self._cancelled = False
+        self._finished = False
+
+    @property
+    def navigation(self) -> _ModuleNavigation:
+        return self._navigation
+
+    @property
+    def finished(self) -> bool:
+        return self._finished
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+    def start(self) -> None:
+        self._tree.reset("", data=None)
+        self._tree.show_root = False
+        if len(self._items) <= _RESULTS_MOUNT_BATCH_NODES:
+            # Small runs render in one turn, without a visible loading cycle.
+            self.run_batch()
+            return
+        self._update_progress()
+        self._host.call_later(self.run_batch)
+
+    def run_batch(self) -> None:
+        if self._cancelled or self._finished:
+            return
+        started = time.monotonic()
+        end = min(self._next_index + _RESULTS_MOUNT_BATCH_NODES, len(self._items))
+        while self._next_index < end:
+            parent_index, prepared_node = self._items[self._next_index]
+            parent = self._tree.root if parent_index < 0 else self._mounted[parent_index]
+            self._mounted.append(_mount_prepared_node(parent, prepared_node, self._navigation))
+            self._next_index += 1
+            if time.monotonic() - started >= _RESULTS_MOUNT_BATCH_SECONDS:
+                break
+        if self._next_index >= len(self._items):
+            self._finish()
+            return
+        self._update_progress()
+        self._host.call_later(self.run_batch)
+
+    def _update_progress(self) -> None:
+        _set_results_empty_text(
+            self._host,
+            "#results-tree-host",
+            f"{_RESULTS_LOADING_MODULES} ({self._next_index}/{len(self._items)})",
+        )
+
+    def _finish(self) -> None:
+        self._finished = True
+        _set_results_empty_text(self._host, "#results-tree-host", "")
+        _finalize_results_tree(self._tree)
+        _finish_prepared_mount(self._host, self._navigation, self._prepared)
+
+
 def on_tree_node_selected(self: _ResultsHost, event: _TreeBase.NodeSelected[_ResultsNodeData]) -> None:
     data = event.node.data
     if isinstance(data, _ModuleSelection):
@@ -1164,18 +1818,26 @@ def on_tree_node_highlighted(self: _ResultsHost, event: _TreeBase.NodeHighlighte
         _select_results_module(self, data)
 
 
-def _select_results_module(self: _ResultsHost, selection: _ModuleSelection) -> None:
+def _select_results_module(
+    self: _ResultsHost,
+    selection: _ModuleSelection,
+    *,
+    prepared_model: _ReportModel | None = None,
+) -> None:
     current = self._selected_results_module
     if current is not None and current.target is selection.target and current.path == selection.path:
         return
     self._selected_results_module = selection
     findings_report = self._results_findings_widget
     if findings_report is not None:
+        navigation = self._results_navigation
         findings_report.set_selection(
             selection,
             show_empty_analyzers=self._results_show_empty_analyzers(),
             run_id=self._results_tree_run_id or "",
             acknowledged=self._results_acknowledged,
+            index=None if navigation is None else navigation.index,
+            prepared_model=prepared_model,
         )
 
 
@@ -1313,6 +1975,9 @@ def _results_run_summaries(self: _ResultsHost) -> tuple[RunSummary, ...]:
 def _invalidate_results_run_cache(self: _ResultsHost) -> None:
     self._results_run_summaries_cache_epoch = getattr(self, "_results_run_summaries_cache_epoch", 0) + 1
     self._results_run_summaries_cache_key = None
+    # The prepared record cache is keyed by run id, so a saved or deleted run
+    # must not be served from it after the history changes.
+    _results_load_state(self).cache = None
 
 
 def _set_results_empty_text(self: _ResultsHost, selector: str, text: str) -> None:
@@ -1365,6 +2030,11 @@ def _show_results_no_runs(self: _ResultsHost) -> None:
 
 def _show_results_no_project_state(self: _ResultsHost) -> None:
     """Replace any stale run empty state with the no-project guidance."""
+    state = _results_load_state(self)
+    state.generation += 1
+    state.pending_run_id = None
+    state.cache = None
+    _cancel_results_tree_builder(self)
     _set_results_pane_empty_states(
         self,
         runs_text="",
@@ -1460,6 +2130,9 @@ def _refresh_results_runs_list(
             list_view.call_after_refresh(_apply_results_list_index, list_view, highlight_index)
     elif highlight_index is not None:
         list_view.index = highlight_index
+        # A rebuild from an earlier refresh may still have a queued index
+        # callback. Schedule this index too so the newest selection wins.
+        list_view.call_after_refresh(_apply_results_list_index, list_view, highlight_index)
 
 
 def _summary_shell_record(summary: RunSummary) -> RunRecord:
@@ -1501,10 +2174,12 @@ def _render_selected_run(self: _ResultsHost) -> None:
     self._render_results_tree(record)
 
 
-def _render_results_tree(self: _ResultsHost, record: RunRecord) -> None:
-    self._selected_run_record = record
-    self._results_selected_run_id = record.run_id
-    self._results_unreadable_run_id = None
+def _results_render_key(record: RunRecord, warnings: Sequence[str]) -> str:
+    return f"{record.run_id}:{hash(tuple(warnings))}"
+
+
+def _ensure_results_panes(self: _ResultsHost) -> tuple[_ResultsTree, _FindingsReport]:
+    """Create and mount the Results tree and findings pane once."""
     tree = self._results_tree_widget
     if tree is None:
         tree = _new_results_tree()
@@ -1523,41 +2198,104 @@ def _render_results_tree(self: _ResultsHost, record: RunRecord) -> None:
         )
         _query_required(self, "#results-findings-host", _VerticalBase).mount(findings_report)
         self._results_findings_widget = findings_report
+    return tree, findings_report
+
+
+def _finish_prepared_mount(
+    self: _ResultsHost,
+    navigation: _ModuleNavigation,
+    prepared: _PreparedNavigation,
+) -> None:
+    """Apply the finished mount: navigation state, selection, findings model."""
+    state = _results_load_state(self)
+    state.builder = None
+    self._results_navigation = navigation
+    findings_report = self._results_findings_widget
+    if prepared.first_selection is not None:
+        # The worker built the first model for the show-empty value at request
+        # time; reuse it only while that value still matches the view.
+        prepared_model = prepared.first_model if prepared.show_empty == self._results_show_empty_analyzers() else None
+        _select_results_module(self, prepared.first_selection, prepared_model=prepared_model)
+    elif findings_report is not None:
+        findings_report.update(_NO_FINDINGS_IN_RUN)
+    self._refresh_shell_state()
+
+
+def _start_results_tree_mount(self: _ResultsHost, tree: _ResultsTree, prepared: _PreparedNavigation) -> None:
+    """Mount a prepared tree, synchronously for small runs or in batches."""
+    _cancel_results_tree_builder(self)
+    self._results_navigation = None
+    builder = _ResultsTreeBuilder(self, tree, prepared)
+    _results_load_state(self).builder = builder
+    builder.start()
+
+
+def _apply_current_results_selection(self: _ResultsHost) -> None:
+    """Repaint the current selection from the existing navigation index."""
+    selection = self._selected_results_module
+    findings_report = self._results_findings_widget
+    if selection is not None and findings_report is not None:
+        navigation = self._results_navigation
+        findings_report.set_selection(
+            selection,
+            show_empty_analyzers=self._results_show_empty_analyzers(),
+            run_id=self._results_tree_run_id or "",
+            acknowledged=self._results_acknowledged,
+            index=None if navigation is None else navigation.index,
+        )
+    self._refresh_shell_state()
+
+
+def _render_prepared_results(
+    self: _ResultsHost,
+    record: RunRecord,
+    prepared: _PreparedNavigation,
+) -> None:
+    """Show panes for a loaded run and mount its prepared navigation data."""
+    self._selected_run_record = record
+    self._results_selected_run_id = record.run_id
+    self._results_unreadable_run_id = None
+    tree, findings_report = _ensure_results_panes(self)
     # A selected run replaces the placeholder text in both detail panes.
     _set_results_empty_text(self, "#results-tree-host", "")
     _set_results_empty_text(self, "#results-findings-host", "")
     tree.display = True
     findings_report.display = True
-    warnings = self._results_warning_lines()
     # The render key is the per-run cache: a refresh that keeps the same run
-    # and warnings reuses the mounted nodes instead of rebuilding the tree and
-    # rediscovering the first selection.
-    render_key = f"{record.run_id}:{hash(warnings)}"
-    if getattr(self, "_results_tree_render_key", None) != render_key:
-        acknowledged = load_run_acknowledgements(record.run_id)
-        navigation = _populate_module_navigation(
-            tree,
-            record,
-            acknowledged=acknowledged,
-            warnings=warnings,
-        )
-        self._results_navigation = navigation
+    # and warnings reuses the mounted nodes instead of rebuilding the tree.
+    render_key = _results_render_key(record, prepared.warnings)
+    if self._results_tree_render_key != render_key:
         self._results_tree_render_key = render_key
         self._results_tree_run_id = record.run_id
-        self._results_acknowledged = acknowledged
+        self._results_acknowledged = prepared.acknowledged
         self._selected_results_module = None
-        if navigation.first_selection is not None:
-            _select_results_module(self, navigation.first_selection)
-        else:
-            findings_report.update(_NO_FINDINGS_IN_RUN)
-    elif self._selected_results_module is not None:
-        findings_report.set_selection(
-            self._selected_results_module,
-            show_empty_analyzers=self._results_show_empty_analyzers(),
-            run_id=record.run_id,
-            acknowledged=self._results_acknowledged,
-        )
-    self._refresh_shell_state()
+        _start_results_tree_mount(self, tree, prepared)
+        return
+    _apply_current_results_selection(self)
+
+
+def _render_results_tree(self: _ResultsHost, record: RunRecord) -> None:
+    """Render a run already in memory, reusing the mounted tree when unchanged."""
+    self._selected_run_record = record
+    self._results_selected_run_id = record.run_id
+    self._results_unreadable_run_id = None
+    warnings = self._results_warning_lines()
+    if self._results_tree_render_key == _results_render_key(record, warnings):
+        tree, findings_report = _ensure_results_panes(self)
+        _set_results_empty_text(self, "#results-tree-host", "")
+        _set_results_empty_text(self, "#results-findings-host", "")
+        tree.display = True
+        findings_report.display = True
+        _apply_current_results_selection(self)
+        return
+    prepared = _prepare_module_navigation(
+        record,
+        acknowledged=load_run_acknowledgements(record.run_id),
+        warnings=warnings,
+        show_empty=self._results_show_empty_analyzers(),
+    )
+    _results_load_state(self).cache = _CachedResultsRun(record, prepared)
+    _render_prepared_results(self, record, prepared)
 
 
 def _request_results_run_selection(self: _ResultsHost, run_id: str) -> None:
@@ -1566,38 +2304,35 @@ def _request_results_run_selection(self: _ResultsHost, run_id: str) -> None:
     A highlight used to read the run from disk and rebuild the tree inline, so
     holding an arrow key down through a long list paid for every run on the way
     past. The request is deferred and coalesced instead: only the run the user
-    settles on is read and rendered.
+    settles on is read and rendered. Each accepted request bumps the generation,
+    so a load already in flight for an earlier run is dropped when it returns.
     """
     if not run_id:
         return
+    state = _results_load_state(self)
+    # An explicit selection is not the delete-next flow, so a corrupt record
+    # can again stay selected for deletion.
+    state.suppress_unreadable_run_id = None
     if run_id == getattr(self, "_results_tree_run_id", None):
         # The latest request names the rendered run, so a deferred callback
         # must not load a run the user highlighted in between.
         self._results_pending_run_id = None
+        state = _results_load_state(self)
+        if state.pending_run_id is not None or state.builder is not None:
+            # An asynchronous load or mount for another run is still active.
+            # Re-render the run that is actually displayed so the late result
+            # cannot replace it, and so Delete keeps targeting the shown run.
+            _start_results_run_selection(self, run_id)
         return
     if run_id == self._results_pending_run_id:
         return
+    state = _results_load_state(self)
+    if run_id == state.pending_run_id:
+        return
+    _cancel_results_tree_builder(self)
+    state.generation += 1
     self._results_pending_run_id = run_id
     self.call_after_refresh(self._apply_pending_results_run_selection)
-
-
-def _render_loaded_results_record(self: _ResultsHost, record: RunRecord) -> None:
-    """Render a loaded run, painting a loading line first when it is large."""
-    self._selected_run_record = record
-    if record.occurrence_count >= _RESULTS_LOADING_FINDING_THRESHOLD:
-        # A large tree takes long enough to build that the old run or the
-        # placeholder would stay on screen without explanation. Paint a
-        # loading line, then render on the next refresh.
-        _set_results_pane_empty_states(
-            self,
-            runs_text="",
-            tree_text=_RESULTS_LOADING,
-            findings_text=_RESULTS_LOADING,
-            hide_panes=True,
-        )
-        self.call_after_refresh(self._render_selected_run)
-        return
-    self._render_selected_run()
 
 
 def _apply_pending_results_run_selection(self: _ResultsHost) -> None:
@@ -1605,13 +2340,7 @@ def _apply_pending_results_run_selection(self: _ResultsHost) -> None:
     self._results_pending_run_id = None
     if run_id is None or run_id == getattr(self, "_results_tree_run_id", None):
         return
-    self._results_selected_run_id = run_id
-    record = load_run(run_id)
-    if record is None:
-        self._report_error("Could not load run", "That run could not be loaded.")
-        return
-    _render_loaded_results_record(self, record)
-    self._refresh_results_runs_list()
+    _start_results_run_selection(self, run_id, bump_generation=False)
 
 
 def _results_show_empty_analyzers(self: _ResultsHost) -> bool:
@@ -1662,9 +2391,14 @@ def _walk_tree_nodes(
 
 def _refresh_results_view(self: _ResultsHost) -> None:
     self._prune_unreadable_runs_once()
+    state = _sync_results_project_generation(self)
     self._refresh_results_runs_list()
     summaries = self._results_run_summaries
     if not summaries:
+        state.generation += 1
+        state.pending_run_id = None
+        state.cache = None
+        _cancel_results_tree_builder(self)
         self._selected_run_record = None
         self._selected_results_module = None
         self._results_selected_run_id = None
@@ -1679,16 +2413,9 @@ def _refresh_results_view(self: _ResultsHost) -> None:
     current_id = None if selected_record is None else selected_record.run_id
     if current_id is None or not any(summary.run_id == current_id for summary in summaries):
         summary = summaries[0]
-        self._results_selected_run_id = summary.run_id
-        record = load_run(summary.run_id)
-        if record is None:
-            # Keep the listed run selected so it can still be deleted, and
-            # record that its tree must not be rendered.
-            self._results_unreadable_run_id = summary.run_id
-            self._selected_run_record = _summary_shell_record(summary)
-            self._report_error("Could not load run", "That run could not be loaded.")
+        if state.pending_run_id == summary.run_id:
             return
-        _render_loaded_results_record(self, record)
+        _start_results_run_selection(self, summary.run_id)
         return
     self._render_selected_run()
 
@@ -1705,6 +2432,10 @@ def _apply_deleted_run(self: _ResultsHost, run_id: str) -> None:
     deleted_index = next((index for index, summary in enumerate(summaries) if summary.run_id == run_id), len(summaries))
     remaining = [summary for summary in summaries if summary.run_id != run_id]
     self._results_run_summaries = remaining
+    state = _results_load_state(self)
+    state.generation += 1
+    state.pending_run_id = None
+    _cancel_results_tree_builder(self)
     self._selected_results_module = None
     self._results_tree_run_id = None
     self._results_tree_render_key = None
@@ -1714,29 +2445,18 @@ def _apply_deleted_run(self: _ResultsHost, run_id: str) -> None:
     if not remaining:
         self._selected_run_record = None
         self._results_selected_run_id = None
+        state.suppress_unreadable_run_id = None
         self._refresh_results_runs_list(summaries=remaining)
         _show_results_no_runs(self)
         self._refresh_shell_state()
         return
     next_summary = remaining[min(deleted_index, len(remaining) - 1)]
-    record = load_run(next_summary.run_id)
-    if record is None:
-        self._selected_run_record = None
-        self._refresh_results_runs_list(summaries=remaining)
-        self._report_error("Could not load run", "That run could not be loaded.")
-        _set_results_pane_empty_states(
-            self,
-            runs_text="",
-            tree_text=_RESULTS_SELECT_RUN,
-            findings_text=_RESULTS_SELECT_MODULE,
-            hide_panes=True,
-        )
-        self._refresh_shell_state()
-        return
-    self._selected_run_record = record
-    self._refresh_results_runs_list(summaries=remaining)
-    _render_loaded_results_record(self, record)
+    self._selected_run_record = None
+    # The run list highlights the in-flight selection once the next record loads.
+    state.pending_run_id = next_summary.run_id
+    state.suppress_unreadable_run_id = next_summary.run_id
     self._refresh_shell_state()
+    _start_results_run_selection(self, next_summary.run_id, keep_unreadable_on_failure=False)
 
 
 def _delete_selected_run(self: _ResultsHost) -> None:
@@ -1781,6 +2501,7 @@ class _TextualResultsMixin:
     """Provides the Results view: run selection and the results tree."""
 
     on_ready = _mount_results_empty_states
+    on_unmount = _cancel_results_on_unmount
     _show_results_no_project_state = _show_results_no_project_state
     on_tree_node_selected = on_tree_node_selected
     on_tree_node_highlighted = on_tree_node_highlighted

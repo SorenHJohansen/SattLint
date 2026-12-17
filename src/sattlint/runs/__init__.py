@@ -56,6 +56,7 @@ from .types import (
     RunStatus,
     RunSummary,
     RunTargetRecord,
+    RunTimings,
     SkippedRun,
 )
 
@@ -89,6 +90,7 @@ __all__ = [
     "RunStatus",
     "RunSummary",
     "RunTargetRecord",
+    "RunTimings",
     "SkippedRun",
     "baseline_fails",
     "delete_run",

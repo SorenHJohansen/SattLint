@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import pytest
 
-from sattlint.core.timings import PhaseTiming
+from sattlint.core.timings import NamedTimings, PhaseTiming
 from sattlint.findings.analysis import AnalysisFinding
 from sattlint.runs import (
     RunAnalyzerRecord,
@@ -16,6 +16,7 @@ from sattlint.runs import (
     RunRecord,
     RunSummary,
     RunTargetRecord,
+    RunTimings,
 )
 from sattlint.types import JsonValue
 
@@ -220,3 +221,72 @@ def test_project_analyzer_findings_collapse_into_one_identity() -> None:
     assert record.occurrence_count == 2
     assert record.finding_count == 1
     assert record.issue_count == 2
+
+
+def test_run_timings_summarize_the_durations_a_record_carries() -> None:
+    def analyzer(key: str, duration_ms: float) -> RunAnalyzerRecord:
+        return RunAnalyzerRecord(key=key, name=key, status="completed", duration_ms=duration_ms)
+
+    record = replace(
+        _record(),
+        selected_analyzers=("variables", "timing"),
+        targets=(
+            RunTargetRecord(
+                target_name="TargetA",
+                load_duration_ms=100.0,
+                analyzers=(analyzer("variables", 100.0), analyzer("timing", 250.0)),
+            ),
+            RunTargetRecord(
+                target_name="TargetB",
+                load_duration_ms=300.0,
+                analyzers=(analyzer("variables", 300.0),),
+            ),
+        ),
+        project_analyzers=(analyzer("variables", 500.0),),
+    )
+
+    timings = RunTimings.from_record(record)
+
+    assert timings.total_duration_ms == 300_000.0
+    assert timings.target_load_ms == {"TargetA": 100.0, "TargetB": 300.0}
+    assert timings.target_total_ms == {"TargetA": 350.0, "TargetB": 300.0}
+    # The per-key value is the median across the targets that ran the key.
+    assert timings.analyzer_ms == {"variables": 200.0, "timing": 250.0}
+    assert timings.project_analyzer_ms == {"variables": 500.0}
+    assert timings.selected_analyzers == ("variables", "timing")
+    assert RunSummary.from_record(record).timings == timings
+
+
+def test_run_timings_ignore_unparseable_timestamps_and_empty_durations() -> None:
+    timings = RunTimings.from_record(replace(_record(), started_at="not a timestamp"))
+
+    assert timings.total_duration_ms is None
+    assert timings.is_empty is True
+    assert timings.selected_analyzers == ()
+
+
+def test_run_timings_ignore_mixed_naive_and_aware_timestamps() -> None:
+    timings = RunTimings.from_record(
+        replace(
+            _record(),
+            started_at="2026-09-06T10:00:00",
+            finished_at="2026-09-06T10:05:00Z",
+        )
+    )
+
+    assert timings.total_duration_ms is None
+
+
+def test_a_timings_block_omits_the_values_it_does_not_carry() -> None:
+    timings = RunTimings(target_load_ms=NamedTimings.of({"TargetA": 125.0}))
+
+    assert timings.to_dict() == {"target_load_ms": {"TargetA": 125.0}}
+    assert RunTimings().to_dict() == {}
+    assert RunTimings().is_empty is True
+
+
+def test_a_timings_block_keeps_project_analyzer_durations_separate() -> None:
+    timings = RunTimings(project_analyzer_ms=NamedTimings.of({"slow": 500.0}))
+
+    assert timings.to_dict() == {"project_analyzer_ms": {"slow": 500.0}}
+    assert RunTimings.from_dict(timings.to_dict()) == timings

@@ -23,6 +23,7 @@ from textual.screen import Screen
 from textual.widgets import ListView
 
 from sattlint import ui as app_textual
+from sattlint.runs import RunSummary
 from sattlint.ui import _app_textual_setup_actions as setup_actions_module
 from sattlint.ui import _app_textual_setup_display as setup_display_module
 from sattlint.ui import _app_textual_setup_targets as setup_targets_module
@@ -751,6 +752,71 @@ def test_results_highlight_ignores_out_of_range_rows(
     setup_targets_module.on_results_runs_list_highlighted(
         app_instance,
         cast(ListView.Highlighted, SimpleNamespace(list_view=SimpleNamespace(index=index))),
+    )
+
+    assert requested == []
+
+
+def test_results_highlight_ignores_an_unfocused_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app(project=False)
+    app_instance._results_run_summaries = [
+        RunSummary(
+            run_id="r1",
+            started_at="s",
+            finished_at="f",
+            project_tag="Root",
+            target_count=0,
+            analyzer_count=0,
+            issue_count=0,
+            cancelled=False,
+        )
+    ]
+    requested: list[str] = []
+    monkeypatch.setattr(
+        app_instance,
+        "_request_results_run_selection",
+        lambda run_id: requested.append(run_id),
+    )
+
+    setup_targets_module.on_results_runs_list_highlighted(
+        app_instance,
+        cast(
+            ListView.Highlighted,
+            SimpleNamespace(list_view=SimpleNamespace(index=0, has_focus=False)),
+        ),
+    )
+
+    assert requested == []
+
+
+def test_results_highlight_ignores_the_rendered_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    app_instance = make_textual_app(project=False)
+    app_instance._results_run_summaries = [
+        RunSummary(
+            run_id="r1",
+            started_at="s",
+            finished_at="f",
+            project_tag="Root",
+            target_count=0,
+            analyzer_count=0,
+            issue_count=0,
+            cancelled=False,
+        )
+    ]
+    app_instance._results_tree_run_id = "r1"
+    requested: list[str] = []
+    monkeypatch.setattr(
+        app_instance,
+        "_request_results_run_selection",
+        lambda run_id: requested.append(run_id),
+    )
+
+    setup_targets_module.on_results_runs_list_highlighted(
+        app_instance,
+        cast(
+            ListView.Highlighted,
+            SimpleNamespace(list_view=SimpleNamespace(index=0, has_focus=True)),
+        ),
     )
 
     assert requested == []

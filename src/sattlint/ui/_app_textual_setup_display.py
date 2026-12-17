@@ -43,16 +43,9 @@ class _SetupDisplayHost(Protocol):
     _project_scan_errors: tuple[str, ...]
     _cancel_requested: bool
 
-    @property
-    def _dirty(self) -> bool: ...
-
-    @_dirty.setter
-    def _dirty(self, value: bool) -> None: ...
-
     def _setup_candidates(self) -> tuple[_SetupTargetCandidate, ...]: ...
     def _configured_target_names(self) -> tuple[str, ...]: ...
     def _output_retention_lines(self) -> int: ...
-    def _project_loaded(self) -> bool: ...
     def _setup_has_targets(self) -> bool: ...
     def _ordered_selected_analyze_entry_ids(self) -> Sequence[str]: ...
 
@@ -141,21 +134,6 @@ def _summary_text(self: _SetupDisplayHost) -> str:
     return "\n".join(configured_targets)
 
 
-def _status_text(self: _SetupDisplayHost) -> str:
-    parts: list[str] = []
-    if not self._project_loaded():
-        parts.append("No configuration open")
-    else:
-        target_count = len(self._configured_target_names())
-        if target_count == 1:
-            parts.append("1 target configured")
-        else:
-            parts.append(f"{target_count} targets configured")
-    if bool(getattr(self, "_dirty", False)):
-        parts.append("Unsaved changes")
-    return "   ·   ".join(parts)
-
-
 def _active_job_text(self: _SetupDisplayHost) -> str | None:
     if not self._busy:
         return None
@@ -239,6 +217,5 @@ __all__ = [
     "_setup_path_text",
     "_setup_toggle_text",
     "_setup_value_text",
-    "_status_text",
     "_summary_text",
 ]
