@@ -228,6 +228,14 @@ def _build_analyze_parser(subparsers: _SubParserAction) -> None:
         metavar="PATH",
         help="Write the saved run id to PATH after the run is stored, so a caller need not read the output file.",
     )
+    parser.add_argument(
+        "--include-parser-diagnostics",
+        action="store_true",
+        help=(
+            "Include the sites of parser diagnostics accepted without a finding in parser_diagnostics. "
+            "Default output omits them."
+        ),
+    )
     _add_output_args(parser, formats=("json", "ndjson", "sarif", "text"))
 
 
@@ -281,6 +289,27 @@ def _build_findings_parser(subparsers: _SubParserAction) -> None:
         help="Filter by finding kind or its documented label; repeatable. An unknown value exits 2.",
     )
     parser.add_argument(
+        "--exclude-kind",
+        action="append",
+        default=[],
+        metavar="KIND",
+        help="Exclude a finding kind or its documented label; repeatable. An unknown value exits 2.",
+    )
+    parser.add_argument(
+        "--min-severity",
+        choices=("error", "warning", "info"),
+        default=None,
+        metavar="SEVERITY",
+        help="Keep only findings at or above this severity: error, warning, or info.",
+    )
+    parser.add_argument(
+        "--fields",
+        action="append",
+        default=[],
+        metavar="FIELD",
+        help=("Limit finding JSON to these fields; repeatable or comma-separated. Applies to json and ndjson output."),
+    )
+    parser.add_argument(
         "--group-by",
         choices=("none", "module", "analyzer", "target", "kind"),
         default="none",
@@ -292,6 +321,62 @@ def _build_findings_parser(subparsers: _SubParserAction) -> None:
     _add_output_args(parser, formats=("json", "ndjson", "sarif", "text"))
 
 
+def _add_inspect_target_args(parser: argparse.ArgumentParser) -> None:
+    _add_project_arg(parser)
+    parser.add_argument(
+        "--target",
+        required=True,
+        metavar="NAME",
+        help="Configured target to inspect.",
+    )
+    parser.add_argument("--refresh-ast", action="store_true", help="Rebuild the target's parsed project graph.")
+    _add_output_args(parser, formats=("json", "ndjson", "text"))
+
+
+def _add_inspect_limit_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--limit", type=_non_negative_int, metavar="N", help="Return at most N records.")
+
+
+def _add_inspect_module_filter_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--module",
+        action="append",
+        default=[],
+        metavar="PREFIX",
+        help="Only include records at or below this module path prefix; repeatable.",
+    )
+
+
+def _build_inspect_parser(subparsers: _SubParserAction) -> None:
+    inspect_parser = subparsers.add_parser("inspect", help="Query project facts without running analyzers.")
+    inspect_sub = inspect_parser.add_subparsers(dest="inspect_command", required=True)
+
+    symbol = inspect_sub.add_parser("symbol", help="Find symbol definitions by name.")
+    _add_inspect_target_args(symbol)
+    symbol.add_argument("--name", required=True, metavar="QUERY", help="Symbol name or path suffix.")
+    _add_inspect_limit_arg(symbol)
+
+    references = inspect_sub.add_parser("references", help="Find references to a symbol.")
+    _add_inspect_target_args(references)
+    references.add_argument("--name", required=True, metavar="QUERY", help="Symbol name or path suffix.")
+    _add_inspect_limit_arg(references)
+
+    calls = inspect_sub.add_parser("calls", help="List builtin or procedure call signatures.")
+    _add_inspect_target_args(calls)
+    calls.add_argument("--name", default="", metavar="NAME", help="Call name; omit to list all calls.")
+    _add_inspect_limit_arg(calls)
+
+    modules = inspect_sub.add_parser("modules", help="List module instances and nested modules.")
+    _add_inspect_target_args(modules)
+    _add_inspect_module_filter_arg(modules)
+    _add_inspect_limit_arg(modules)
+
+    mappings = inspect_sub.add_parser("mappings", help="List parameter mappings.")
+    _add_inspect_target_args(mappings)
+    _add_inspect_module_filter_arg(mappings)
+    _add_inspect_limit_arg(mappings)
+
+
 def _build_show_parser(subparsers: _SubParserAction) -> None:
     parser = subparsers.add_parser("show", help="Show one finding by its stable ID.")
     parser.add_argument("finding_id", metavar="FINDING_ID")
@@ -301,6 +386,13 @@ def _build_show_parser(subparsers: _SubParserAction) -> None:
         default="latest",
         metavar="ID",
         help="Run ID, unique prefix, or 'latest'. 'latest' resolves within the project.",
+    )
+    parser.add_argument(
+        "--context",
+        type=_non_negative_int,
+        metavar="N",
+        default=None,
+        help="Show N source lines before and after the finding line. Read-only; requires a source location.",
     )
     _add_output_args(parser, formats=("json", "markdown", "text"))
 
@@ -415,6 +507,7 @@ def build_cli_parser(*, version: str = __version__) -> argparse.ArgumentParser:
     _build_project_parser(subparsers)
     _build_analyzers_parser(subparsers)
     _build_analyze_parser(subparsers)
+    _build_inspect_parser(subparsers)
     _build_review_parser(subparsers)
     _build_findings_parser(subparsers)
     _build_show_parser(subparsers)
@@ -430,6 +523,7 @@ def _handlers() -> dict[str, AppCommandFn]:
         "project": _dispatch_project,
         "analyzers": _dispatch_analyzers,
         "analyze": commands.command_analyze,
+        "inspect": commands.command_inspect,
         "review": commands.command_review,
         "findings": commands.command_findings,
         "show": commands.command_show,
@@ -502,7 +596,7 @@ def _requested_format(argv: list[str]) -> str:
 _FILTER_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "analyze": ("analyzer", "target", "module"),
     "review": ("target",),
-    "findings": ("analyzer", "target", "module", "kind"),
+    "findings": ("analyzer", "target", "module", "kind", "exclude_kind", "fields"),
 }
 
 
@@ -517,8 +611,9 @@ def _validate_args(args: argparse.Namespace) -> None:
     for attribute in _FILTER_ARGUMENTS.get(command, ()):
         values = cast(list[str], getattr(args, attribute))
         if any(not value.strip() for value in values):
+            flag = "--" + attribute.replace("_", "-")
             raise _UsageError(
-                f"--{attribute} must not be empty.",
+                f"{flag} must not be empty.",
                 code="usage_error",
                 exit_code=EXIT_USAGE_ERROR,
             )
@@ -528,6 +623,27 @@ def _validate_args(args: argparse.Namespace) -> None:
             code="usage_error",
             exit_code=EXIT_USAGE_ERROR,
         )
+    if command == "inspect":
+        target = str(getattr(args, "target", ""))
+        if not target.strip():
+            raise _UsageError(
+                "--target must not be empty.",
+                code="usage_error",
+                exit_code=EXIT_USAGE_ERROR,
+            )
+        if args.inspect_command in {"symbol", "references"} and not str(getattr(args, "name", "")).strip():
+            raise _UsageError(
+                "--name must not be empty.",
+                code="usage_error",
+                exit_code=EXIT_USAGE_ERROR,
+            )
+        for value in cast(list[str], getattr(args, "module", [])):
+            if not value.strip():
+                raise _UsageError(
+                    "--module must not be empty.",
+                    code="usage_error",
+                    exit_code=EXIT_USAGE_ERROR,
+                )
     project = getattr(args, "project", None)
     if project is not None and not str(project).strip():
         raise _UsageError(

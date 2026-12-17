@@ -23,6 +23,7 @@ code.
 | Upgrade a version 1 project | `sattlint project migrate` | [Project migrate](docs/cli.md#sattlint-project-migrate) |
 | List selectable analyzers | `sattlint analyzers list` | [Analyzers list](docs/cli.md#sattlint-analyzers-list) |
 | Run analyzers | `sattlint analyze` | [Analyze](docs/cli.md#sattlint-analyze) |
+| Query target structure without analyzing | `sattlint inspect` | [Inspect](docs/cli.md#sattlint-inspect) |
 | Query a stored run | `sattlint findings` | [Findings](docs/cli.md#sattlint-findings) |
 | Open one finding | `sattlint show` | [Show](docs/cli.md#sattlint-show) |
 | List or inspect runs | `sattlint runs list`, `sattlint runs show` | [Runs](docs/cli.md#sattlint-runs) |

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from ..core.timings import NamedTimings, PhaseTiming, TimingBottleneck
+from ..models.load_diagnostics import SuppressedParserDiagnostic
 from ..project.support import LoadFailureDetail, LoadFailureKind
 from ..runs import RunModuleRecord
 from .findings import AnalysisFinding
@@ -81,14 +82,19 @@ def _empty_diagnostic_counts() -> dict[str, int]:
     return {}
 
 
+def _empty_suppressed_details() -> tuple[SuppressedParserDiagnostic, ...]:
+    return ()
+
+
 @dataclass(frozen=True, slots=True)
 class TargetCompleteness:
     """What a target's parser load reported that the analyzers never saw.
 
     ``suppressed_diagnostics`` counts, per parser diagnostic name, the reports
-    SattLint accepted instead of failing the load. ``unavailable_libraries``
-    names dependencies the graph could not resolve. Both are empty for a target
-    the parser fully understood.
+    SattLint accepted instead of failing the load. ``suppressed_diagnostic_details``
+    keeps their sites for the opt-in parser-diagnostics report.
+    ``unavailable_libraries`` names dependencies the graph could not resolve.
+    Both are empty for a target the parser fully understood.
     """
 
     target_name: str
@@ -97,6 +103,9 @@ class TargetCompleteness:
     #: True when the target's analyzer reports came from the analysis cache, so
     #: this run did not parse the target again and the counts may be absent.
     from_cache: bool = False
+    suppressed_diagnostic_details: tuple[SuppressedParserDiagnostic, ...] = field(
+        default_factory=_empty_suppressed_details
+    )
 
 
 @dataclass(frozen=True, slots=True)

@@ -20,6 +20,7 @@ is the full reference, including selection rules and output contracts.
 | `sattlint project migrate` | Upgrade a version 1 project file to version 2. |
 | `sattlint analyzers list` | List selectable analyzers with keys, categories, and metadata. |
 | `sattlint analyze` | Run analyzers and report findings. |
+| `sattlint inspect` | Query module instances, mappings, symbols, references, and calls without running analyzers. |
 | `sattlint review` | Generate HTML Change Review reports. |
 | `sattlint findings` | Query findings from a stored run. |
 | `sattlint show` | Show one finding by its stable ID. |
@@ -246,6 +247,7 @@ Runs the selected analyzers against the project targets.
 | `--progress` | Emit machine-readable progress records on stderr while the run is in progress. |
 | `--diagnostics {full,summary,none}` | Detail of the human-readable report on stderr; default `full`. |
 | `--run-id-file PATH` | Write the saved run ID to `PATH` after the run is stored. |
+| `--include-parser-diagnostics` | Include accepted parser diagnostic sites in a top-level `parser_diagnostics` array and the text report. |
 | `--format {json,ndjson,sarif,text}` | Output format; default `text`. |
 | `--output PATH` | Write output to a file instead of stdout. |
 | `--quiet` | Suppress progress and diagnostics on stderr. |
@@ -404,6 +406,77 @@ A failed target produced no findings, and the text summary says so. An empty
 finding list is not a clean result when a target failed or a diagnostic was
 suppressed.
 
+With `--include-parser-diagnostics`, the JSON and NDJSON documents add a
+top-level `parser_diagnostics` array and the text report lists each accepted
+site. Each entry carries `target`, `program`, `code`, `file`, `library`, `line`,
+`column`, and `message`. Details are kept in the target completeness cache, so a
+warm run reports them too. Without the flag the document shape is unchanged.
+The flag is not accepted with `--format sarif`, which stays findings-only.
+
+```bash
+sattlint analyze --project app.slproj --include-parser-diagnostics --format json
+```
+
+## `sattlint inspect`
+
+Queries one configured target without running analyzers or storing a run. The
+command family reads the loaded project view and the same semantic snapshot the
+analyzers use. `modules` and `mappings` walk the target's invocation tree,
+including nested single modules, frame modules, and module-type instances.
+
+| Option | Effect |
+| --- | --- |
+| `--project PATH` | Project file or directory. |
+| `--target NAME` | Configured target to inspect; required and case-insensitive. |
+| `--refresh-ast` | Rebuild the target's parsed project graph. |
+| `--format {json,ndjson,text}` | Output format; default `text`. |
+| `--output PATH` | Write output to a file instead of stdout. |
+| `--quiet` | Suppress progress and diagnostics on stderr. |
+
+Subcommands:
+
+| Subcommand | Options | Records |
+| --- | --- | --- |
+| `inspect symbol` | `--name QUERY`, `--limit N` | Symbol definitions matching the name or path suffix. |
+| `inspect references` | `--name QUERY`, `--limit N` | References to the matching symbol. |
+| `inspect calls` | `--name NAME`, `--limit N` | Builtin and procedure call sites with their resolved parameters. |
+| `inspect modules` | `--module PREFIX`, `--limit N` | Module instances and nested single or frame modules with parameter mappings. |
+| `inspect mappings` | `--module PREFIX`, `--limit N` | Parameter mappings flattened from the same module tree. |
+
+Rules:
+
+- `symbol` and `references` exit `2` with `symbol_not_found` when the name
+  matches no definition. A definition with no references returns an empty
+  record list.
+- `calls` accepts an omitted or empty `--name` to list every resolved call.
+- `--module` is repeatable and matches a module path prefix case-insensitively;
+  `/` is treated like `.` and a `.*` suffix is removed. A value that names no
+  segment, such as `.`, exits `2` with `invalid_filter`.
+- `--limit` applies after filtering. `0` returns no records.
+- JSON carries `schema_version`, `command`, `project`, `target`, `count`, and
+  `records`; `query` or `module_filter` appears when relevant. NDJSON writes an
+  `envelope` record followed by one `record` record per item.
+- A load failure exits `2` with `target_load_failed`; an unconfigured target
+  exits `2` with `unknown_target`.
+
+Module records carry `module_path`, `instance_name`, `kind`
+(`moduletype_instance`, `single_module`, or `frame_module`), `moduletype_name`,
+`moduletype_origin_file`, `moduletype_origin_library`, `source_file`, `line`,
+`column`, and nested `mappings`. Mapping records carry `module_path`,
+`instance_name`, `moduletype_name`, `target`, `source`, `source_kind`
+(`variable`, `literal`, `global`, or `unknown`), `source_literal`, `is_global`,
+`is_duration`, `declared_datatype`, `source_datatype`, `target_direction`
+(`input`, `output`, `inout`, or `unknown`), `source_file`, `line`, and
+`column`.
+
+```bash
+sattlint inspect modules --project app.slproj --target Demo --format json
+sattlint inspect mappings --project app.slproj --target Demo --module Demo.Pump --format json
+sattlint inspect symbol --project app.slproj --target Demo --name Outlet03 --format json
+sattlint inspect references --project app.slproj --target Demo --name Outlet03 --format json
+sattlint inspect calls --project app.slproj --target Demo --name Timer --format json
+```
+
 ## `sattlint review`
 
 Generates Change Review artifacts without the interactive UI. It reuses the
@@ -479,6 +552,9 @@ Reads findings from a stored run without analyzing again.
 | `--module PREFIX` | Filter by target or module path prefix; repeatable. |
 | `--exact-module` | Require an exact module path match. |
 | `--kind KIND` | Filter by finding kind or its documented label; repeatable. |
+| `--exclude-kind KIND` | Exclude a finding kind or its documented label; repeatable. |
+| `--min-severity SEVERITY` | Keep findings at or above `error`, `warning`, or `info`. |
+| `--fields FIELD` | Limit finding JSON to these fields; repeatable or comma-separated. |
 | `--group-by {none,module,analyzer,target,kind}` | Also return grouped counts; default `none`. |
 | `--limit N` | Return at most N findings after filtering. |
 | `--format {json,ndjson,sarif,text}` | Output format; default `text`. |
@@ -498,6 +574,23 @@ Rules:
 - `--kind` accepts either the kind key (for example `unused`) or its documented
   label (for example `Unused variable`). An unknown value exits `2`; it never
   returns an empty result with exit `0`.
+- `--exclude-kind` accepts the same keys and labels and validates them the same
+  way. Exclusions apply after the include filters, so excluding a kind that is
+  also included yields no findings.
+- `--min-severity` keeps findings at or above the named severity: `error` keeps
+  only errors, `warning` keeps errors and warnings, and `info` keeps all
+  severities. Without it there is no severity floor.
+- `--fields` accepts serialized finding field names such as `id`, `kind`,
+  `severity`, `module`, or `data`; repeated flags and comma-separated values
+  both work. Unknown or empty field names exit `2`. It applies to `json` and
+  `ndjson` output and is a usage error with `text` or `sarif`: in JSON the
+  finding objects and the NDJSON `finding` records keep only the selected
+  fields while the envelope, summary, groups, and `record_type` stay intact.
+- The JSON `filters` object adds `exclude_kind`, `min_severity`, and `fields`
+  only when those options are used, so default query documents keep their
+  existing shape.
+- `--exclude-kind` accepts every kind named in the run even when the registry
+  does not define that kind.
 - The summary counts both findings and occurrences, and reports `by_severity`.
   Repeated identical findings collapse into one entry with an occurrence count.
 - `--limit` applies after filtering and before grouping.
@@ -532,6 +625,8 @@ sattlint findings --run 2026-11-26T10-00-00 --format json
 sattlint findings --module Demo.Pump --group-by module --format json
 sattlint findings --group-by target --format text
 sattlint findings --kind "Unused variable" --format json
+sattlint findings --exclude-kind "Magic number" --min-severity warning --format json
+sattlint findings --fields id,kind,severity,module --format json
 ```
 
 `--quiet` drops the progress and diagnostic lines on stderr, including the
@@ -548,6 +643,7 @@ Shows one finding, including its location and context, by its stable ID.
 | `FINDING_ID` | Stable finding ID from `analyze` or `findings`. |
 | `--project PATH` | Project file or directory that scopes the run lookup. |
 | `--run ID` | Run ID, unique prefix, or `latest`; default `latest`. |
+| `--context N` | Show N source lines before and after the finding line range. |
 | `--format {json,markdown,text}` | Output format; default `text`. |
 | `--output PATH` | Write output to a file instead of stdout. |
 | `--quiet` | Suppress progress and diagnostics on stderr. |
@@ -560,6 +656,18 @@ Text output adds a `Severity:` line and `File:`, `Line:`, and `Column:` lines
 when the finding records them. Markdown output adds `Severity` and `Location`
 bullets. A location the analyzer does not know is omitted rather than shown as
 zero.
+
+`--context N` is read-only and reads the finding's source file through the
+parser's source doors, which accept plain Windows-1252, byte-coded, and
+marker-compressed SattLine text; compressed files use decoded display lines
+when they keep the same line structure. JSON adds a `context` object with
+`file`, `start_line`, `end_line`, `target_line`, `target_end_line`, and `lines`,
+where each line carries `line`, `text`, and `is_target`. Text adds a `Context:`
+section and Markdown adds a `## Context` code block, with `>` marking the target
+lines; terminal and Markdown output sanitize control characters while JSON keeps
+the source text unchanged. Without the flag the output is unchanged. A finding
+without a source location, an unreadable file, or a line outside the file exits
+`2` with `source_unavailable`.
 
 A missing finding, an ambiguous run identifier, an unscoped `latest`, or a
 newest run that failed is an error with exit code `2`.
@@ -783,6 +891,13 @@ one.
   `added`, `moved`, `changed`, `stale`, and `unchanged` counts, and an `entries`
   array for every non-unchanged entry. A moved record adds `previous_file` and
   `previous_line`; a changed record adds `previous_severity`.
+- An `analyze --include-parser-diagnostics` document adds a
+  `parser_diagnostics` array with `target`, `program`, `code`, `file`,
+  `library`, `line`, `column`, and `message` per accepted diagnostic.
+- An `inspect` document carries `schema_version`, `command`, `project`,
+  `target`, `count`, and `records`, with `query` or `module_filter` when
+  relevant. Its NDJSON form writes an `envelope` record followed by one
+  `record` record per item.
 - A `baseline update` document carries `path`, `entry_count`, `generated_by`,
   `created`, and `added` and `pruned` when a previous baseline existed.
 - A `baseline diff` document carries `path`, the resolved `run`, and a

@@ -33,6 +33,24 @@ def _count_map_factory() -> dict[str, int]:
     return {}
 
 
+@dataclass(frozen=True, slots=True)
+class SuppressedParserDiagnostic:
+    """One parser diagnostic SattLint accepted without turning into a finding.
+
+    The record keeps the parser's public diagnostic name and the program it
+    came from, so an opt-in report can show the site without reclassifying the
+    diagnostic as an analyzer finding.
+    """
+
+    code: str
+    message: str
+    program: str
+    file: str | None = None
+    library: str | None = None
+    line: int | None = None
+    column: int | None = None
+
+
 @dataclass
 class LoadDiagnostics:
     """Everything a load reported about what it could not fully process."""
@@ -49,6 +67,12 @@ class LoadDiagnostics:
     suppressed_diagnostics: dict[str, int] = field(default_factory=_count_map_factory)
     #: Parser diagnostics found on the target program itself, by name.
     root_diagnostics: dict[str, int] = field(default_factory=_count_map_factory)
+    #: Detailed records for the suppressed diagnostics, in load order.
+    suppressed_diagnostic_details: tuple[SuppressedParserDiagnostic, ...] = ()
+
+    def record_suppressed_diagnostic(self, diagnostic: SuppressedParserDiagnostic) -> None:
+        """Keep one suppressed diagnostic beside its counted code."""
+        self.suppressed_diagnostic_details = (*self.suppressed_diagnostic_details, diagnostic)
 
     def record_failure(self, failure: ProjectFailure) -> None:
         """Record one failure's human message and typed entry together."""
@@ -67,4 +91,4 @@ class LoadDiagnostics:
         self.failures.setdefault(unit_key(failure.name), failure)
 
 
-__all__ = ["LoadDiagnostics"]
+__all__ = ["LoadDiagnostics", "SuppressedParserDiagnostic"]

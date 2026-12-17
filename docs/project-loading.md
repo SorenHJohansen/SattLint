@@ -125,7 +125,8 @@ reaching into the parsed index:
 - `library_dependencies` and `source_dependencies`;
 - `source_files` and `source_file_libraries`;
 - `diagnostics` (`LoadDiagnostics`): `missing`, `warnings`, typed `failures`,
-  `unavailable_libraries`, `suppressed_diagnostics`, and `root_diagnostics`;
+  `unavailable_libraries`, `suppressed_diagnostics`,
+  `suppressed_diagnostic_details`, and `root_diagnostics`;
 - `timings` (`LoadTimings`): per-stage and per-program load durations, and the
   graphics phase durations;
 - `cache_provenance` (`CacheProvenance`): the analysis cache key, the files the
@@ -168,8 +169,11 @@ targets exits `2` with a failed-attempt record rather than stored findings.
 Parser diagnostics that belong to the parser's own validation surface are not
 copied into the analysis result. They are translated into SattLint policy only
 where SattLint has a decision to make, and the diagnostics the load accepted
-anyway are counted as `suppressed_diagnostics` so completeness can report them.
-Structural findings that SattLint can prove are left to the owning analyzer.
+anyway are counted as `suppressed_diagnostics` and kept with their program,
+file, line, column, and message as `suppressed_diagnostic_details` so
+completeness can report them or `analyze --include-parser-diagnostics` can
+surface them. Structural findings that SattLint can prove are left to the owning
+analyzer.
 
 ## Program batches for ICF
 

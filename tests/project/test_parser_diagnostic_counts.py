@@ -11,11 +11,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from sattline_parser import Diagnostic, DiagnosticCode, parse_source_text
+from sattline_parser import Diagnostic, DiagnosticCode, SourceSpan, parse_source_text
 from sattline_parser.models.ast_model import BasePicture
 from sattline_parser.project import SattLineProgram, SattLineProject
 
 from sattlint.core.syntax import CodeMode
+from sattlint.models.load_diagnostics import SuppressedParserDiagnostic
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.project.parser_adapter import (
     _SUPPRESSED_DIAGNOSTIC_CODES,
@@ -116,6 +117,36 @@ def test_suppressed_diagnostics_are_counted_per_code_without_failing_the_load() 
     assert graph.diagnostics.failures == {}
     assert graph.diagnostics.suppressed_diagnostics == {"UNDEFINED_VARIABLE": 2, "UNKNOWN_DATATYPE_NAME": 1}
     assert graph.diagnostics.root_diagnostics == {}
+
+
+def test_suppressed_diagnostics_keep_their_program_and_span_details() -> None:
+    program_dir = Path("/tmp/base/prg")
+    span = SourceSpan(start=10, end=14, line=3, column=4)
+    root = _program(
+        "A",
+        source_path=program_dir / "A.s",
+        diagnostics=(Diagnostic(DiagnosticCode.PARAMETER_MAPPING_TARGET_UNKNOWN, "unknown mapping target 'x'", span),),
+    )
+    graph = ProjectGraph()
+
+    convert_project_into_graph(
+        SattLineProject.from_programs({"A": root}),
+        graph,
+        binding=_binding(program_dir),
+        root_name="A",
+    )
+
+    assert graph.diagnostics.suppressed_diagnostic_details == (
+        SuppressedParserDiagnostic(
+            code="PARAMETER_MAPPING_TARGET_UNKNOWN",
+            message="unknown mapping target 'x'",
+            program="A",
+            file=str(program_dir / "A.s"),
+            library="prg",
+            line=3,
+            column=4,
+        ),
+    )
 
 
 def test_a_dependency_diagnostic_is_reported_as_a_notice_when_not_suppressed() -> None:

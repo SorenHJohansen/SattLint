@@ -121,6 +121,8 @@ The application layer is the seam shared by both surfaces:
 - `application/checks_results.py` defines typed target and run results.
 - `application/findings.py` normalizes heterogeneous report issues into the
   single finding model.
+- `application/inspect.py` loads one target for read-only module, mapping, and
+  semantic snapshot queries behind the `inspect` command.
 - `application/checks_records.py` converts a result into a stored run record.
 - `application/change_review.py` binds Change Review generation to the
   configured project for the UI.

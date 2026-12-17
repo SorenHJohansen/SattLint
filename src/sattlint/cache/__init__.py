@@ -78,13 +78,14 @@ class ManifestDocument(TypedDict):
 
 
 CACHE_VERSION = (
-    20  # Bump when cached AST semantics, manifest entries, or attached graphics companion record shapes change.
+    21  # Bump when cached AST semantics, diagnostics detail, manifest entries, or companion record shapes change.
 )
 # Bumped to 9 with the blank-root fix: an entry built when an empty program_dir
 # searched the process working directory must not be replayed.
 # Bumped to 10 when the file snapshot moved into a signed manifest beside the
 # payload: an entry without one cannot be proven current before it is unpickled.
-ANALYSIS_REPORT_CACHE_VERSION = 10
+# Bumped to 11 when the target completeness cache record gained parser diagnostic details.
+ANALYSIS_REPORT_CACHE_VERSION = 11
 #: A parsed project graph is tens to hundreds of megabytes and every distinct
 #: directory setting and target produces its own entry, so abandoned
 #: configurations would otherwise accumulate without limit. The least recently

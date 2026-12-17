@@ -142,6 +142,7 @@ def test_a_graph_pickled_with_flat_load_state_restores_into_the_owned_values() -
     assert restored.diagnostics.failures == {"A": ProjectFailure(name="A", message="failed")}
     assert restored.diagnostics.unavailable_libraries == {"MISSINGLIB"}
     assert restored.diagnostics.suppressed_diagnostics == {"UNKNOWN_DATATYPE_NAME": 2}
+    assert restored.diagnostics.suppressed_diagnostic_details == ()
     assert restored.diagnostics.root_diagnostics == {"DUPLICATE_VARIABLE_NAME": 1}
     assert restored.cache_provenance.analysis_cache_key == "project-key"
     assert restored.cache_provenance.analysis_manifest_files == frozenset({Path("programs/Target.s")})

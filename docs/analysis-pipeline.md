@@ -80,7 +80,10 @@ of a partial document. The failure report is capped at 12 entries per list, and
 an unreadable file is reported as a read failure rather than a parse failure.
 Every run result also carries per-target completeness: which targets were
 analyzed, which targets were reported from cache, which failed, which parser
-diagnostics were suppressed, and which libraries were unavailable.
+diagnostics were suppressed, and which libraries were unavailable. The
+suppressed diagnostics keep their program, file, line, column, and message so
+`analyze --include-parser-diagnostics` can report the sites without changing
+the default finding document.
 
 The loop releases each target graph before loading the next one so two complete
 projects are not held at the same time.

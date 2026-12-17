@@ -19,6 +19,7 @@ from sattlint.application.checks import (
     TargetCompleteness,
 )
 from sattlint.cli.entry import run_cli
+from sattlint.models.load_diagnostics import SuppressedParserDiagnostic
 
 _CAPACITIES = {"identstring": 15, "tagstring": 30, "string": 40, "linestring": 80, "maxstring": 140}
 
@@ -148,6 +149,158 @@ def test_an_undeclared_variable_leaves_the_exit_code_with_the_findings(
 
     assert payload["summary"]["completeness"]["suppressed_parser_diagnostics"] == {"UNDEFINED_VARIABLE": 1}
     assert code == 1
+
+
+def test_include_parser_diagnostics_adds_site_records_only_when_requested(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    programs = tmp_path / "programs"
+    _write_program(programs, "Undef", undeclared=True)
+    project = _write_project(tmp_path, targets=["Undef"])
+
+    code, out, _err = _analyze(capsys, project, "--no-cache")
+    default_payload = json.loads(out)
+    assert code == 0
+    assert "parser_diagnostics" not in default_payload
+
+    code, out, _err = _analyze(capsys, project, "--no-cache", "--include-parser-diagnostics")
+    payload = json.loads(out)
+    assert code == 0
+    assert payload["parser_diagnostics"] == [
+        {
+            "target": "Undef",
+            "program": "Undef",
+            "code": "UNDEFINED_VARIABLE",
+            "file": str(programs / "Undef.s"),
+            "library": "programs",
+            "line": 15,
+            "column": 7,
+            "message": "Assignment to undefined variable 'vMissing'",
+        }
+    ]
+
+    code, out, _err = _analyze(
+        capsys,
+        project,
+        "--no-cache",
+        "--include-parser-diagnostics",
+        output_format="text",
+    )
+    assert code == 0
+    assert "Parser diagnostics accepted without a finding (1):" in out
+    assert "[Undef] Undef" in out
+    assert "undefined name - Assignment to undefined variable 'vMissing'" in out
+
+
+def test_include_parser_diagnostics_is_empty_when_the_target_is_clean(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    programs = tmp_path / "programs"
+    _write_program(programs, "Healthy")
+    project = _write_project(tmp_path, targets=["Healthy"])
+
+    code, out, _err = _analyze(capsys, project, "--no-cache", "--include-parser-diagnostics")
+    payload = json.loads(out)
+
+    assert code == 0
+    assert payload["parser_diagnostics"] == []
+
+    code, out, _err = _analyze(
+        capsys,
+        project,
+        "--no-cache",
+        "--include-parser-diagnostics",
+        output_format="text",
+    )
+    assert code == 0
+    assert "Parser diagnostics accepted without a finding" not in out
+
+
+def test_include_parser_diagnostics_rejects_sarif_output(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    programs = tmp_path / "programs"
+    _write_program(programs, "Undef", undeclared=True)
+    project = _write_project(tmp_path, targets=["Undef"])
+
+    code = run_cli(
+        [
+            "analyze",
+            "--project",
+            str(project),
+            "--format",
+            "sarif",
+            "--include-parser-diagnostics",
+        ]
+    )
+
+    assert code == 2
+    payload = json.loads(capsys.readouterr().err)
+    assert payload["error"]["code"] == "usage_error"
+
+
+def test_include_parser_diagnostics_details_survive_a_warm_run(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    programs = tmp_path / "programs"
+    _write_program(programs, "Undef", undeclared=True)
+    project = _write_project(tmp_path, targets=["Undef"])
+
+    cold_code, cold_out, _err = _analyze(capsys, project, "--include-parser-diagnostics")
+    warm_code, warm_out, _err = _analyze(capsys, project, "--include-parser-diagnostics")
+    cold = json.loads(cold_out)
+    warm = json.loads(warm_out)
+
+    assert cold_code == warm_code == 0
+    assert warm["summary"]["completeness"]["analyzed_from_cache"] == ["Undef"]
+    assert warm["parser_diagnostics"] == cold["parser_diagnostics"]
+    assert warm["parser_diagnostics"]
+
+
+def test_include_parser_diagnostics_text_omits_a_missing_location(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "programs").mkdir()
+    project = _write_project(tmp_path, targets=["Demo"])
+    detail = SuppressedParserDiagnostic(
+        code="UNDEFINED_VARIABLE",
+        message="Reference to undefined variable 'vMissing'",
+        program="Demo",
+    )
+    result = ChecksRunResult(
+        output_lines=(),
+        targets=(
+            ChecksTargetResult(
+                target_name="Demo",
+                is_library=False,
+                analyzers=(ChecksAnalyzerResult(key="variables", name="Variable issues", status="completed"),),
+            ),
+        ),
+        selected_analyzers=("variables",),
+        completeness=(
+            TargetCompleteness(
+                target_name="Demo",
+                suppressed_diagnostics={"UNDEFINED_VARIABLE": 1},
+                suppressed_diagnostic_details=(detail,),
+            ),
+        ),
+    )
+
+    def _fake_collect(*_args: object, **_kwargs: object) -> ChecksRunResult:
+        return result
+
+    monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fake_collect)
+
+    code, out, _err = _analyze(
+        capsys,
+        project,
+        "--include-parser-diagnostics",
+        output_format="text",
+    )
+
+    assert code == 0
+    assert "Parser diagnostics accepted without a finding (1):" in out
+    assert "  - [Demo] Demo: undefined name - Reference to undefined variable 'vMissing'" in out
 
 
 def test_a_healthy_project_has_zero_counts_and_no_text_section(

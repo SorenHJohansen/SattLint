@@ -496,6 +496,13 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "src/sattlint/application/inspect.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 1,
+    "pyright": 0,
+    "type_ignore": 0
+  },
   "src/sattlint/application/output.py": {
     "any": 0,
     "cast": 0,
@@ -580,6 +587,20 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "src/sattlint/cli/_findings.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 4,
+    "pyright": 0,
+    "type_ignore": 0
+  },
+  "src/sattlint/cli/_inspect.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 2,
+    "pyright": 0,
+    "type_ignore": 0
+  },
   "src/sattlint/cli/_output.py": {
     "any": 0,
     "cast": 0,
@@ -596,7 +617,7 @@
   },
   "src/sattlint/cli/_project.py": {
     "any": 0,
-    "cast": 2,
+    "cast": 3,
     "object": 1,
     "pyright": 0,
     "type_ignore": 0
@@ -604,13 +625,13 @@
   "src/sattlint/cli/commands.py": {
     "any": 0,
     "cast": 4,
-    "object": 12,
+    "object": 14,
     "pyright": 0,
     "type_ignore": 0
   },
   "src/sattlint/cli/entry.py": {
     "any": 0,
-    "cast": 2,
+    "cast": 3,
     "object": 1,
     "pyright": 0,
     "type_ignore": 0
@@ -1584,7 +1605,7 @@
   "tests/app/test_analysis_completeness.py": {
     "any": 0,
     "cast": 0,
-    "object": 2,
+    "object": 4,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1859,6 +1880,13 @@
     "cast": 0,
     "object": 41,
     "pyright": 0,
+    "type_ignore": 0
+  },
+  "tests/app/test_cli_inspect.py": {
+    "any": 1,
+    "cast": 2,
+    "object": 0,
+    "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_cli_light_startup.py": {
