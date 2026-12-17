@@ -26,7 +26,20 @@ def _resolve(path_text: str, program_dir: Path):
 
 
 def _picture_display_graphics_text(path_text: str) -> str:
-    return f"5\n1\n1\n1\n2\n1\n0 {path_text}\n1\nT\n0\n\n"
+    return (
+        '" Syntax version 2.23 "\n'
+        " 5\n"
+        " None  True  0.00000E+00 0.00000E+00\n"
+        "  1.00000E+00 1.00000E+00\n"
+        " 0\n"
+        " 2\n"
+        " None 0  None 0     1\n"
+        f"1 0 {path_text}\n"
+        " 0\n"
+        " None  True\n"
+        "t\n"
+        "           0\n"
+    )
 
 
 def _assert_silent_skip(path_text: str, program_dir: Path) -> None:

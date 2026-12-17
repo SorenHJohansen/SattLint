@@ -12,8 +12,8 @@
                 "missing_dependencies": [],
                 "finding_count": 12,
                 "rule_counts": {
-                    "semantic.never-read-write": 2,
-                    "semantic.unused-variable": 10
+                    "semantic.never-read-write": 1,
+                    "semantic.unused-variable": 11
                 }
             }
         },

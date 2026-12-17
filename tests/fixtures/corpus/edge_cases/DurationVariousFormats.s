@@ -24,9 +24,9 @@ LOCALVARIABLES
    D08: duration  := "5d5h3m6.5s";
    D09: duration  := "1h30m";
    D10: duration  := "2h15m30s";
-   D11: duration  := "12.345";
+   D11: duration  := "12.345s";
    D12: duration  := "0";
-   D13: duration  := "3600";
+   D13: duration  := "3600s";
 
 ModuleDef
 ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )

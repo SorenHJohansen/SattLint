@@ -968,7 +968,7 @@
   "src/sattlint/ui/_app_textual_actions.py": {
     "any": 0,
     "cast": 0,
-    "object": 34,
+    "object": 36,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1738,7 +1738,7 @@
   "tests/app/test_app_textual_setup.py": {
     "any": 0,
     "cast": 0,
-    "object": 32,
+    "object": 33,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1780,7 +1780,7 @@
   "tests/app/test_app_textual_startup.py": {
     "any": 0,
     "cast": 1,
-    "object": 17,
+    "object": 19,
     "pyright": 1,
     "type_ignore": 0
   },

@@ -42,7 +42,7 @@ BOTTOM_LEFT = ((0.0, 0.0), (1.0, 1.0))
 
 def _header(
     name: str,
-    coords: tuple[float, float, float, float, float] = (0.0, 0.0, 0.0, 1.0, 1.0),
+    coords: tuple[float, float, float, float, float] | None = (0.0, 0.0, 0.0, 1.0, 1.0),
     *,
     tails: tuple[Tail, ...] = (),
     line: int | None = None,
@@ -189,6 +189,12 @@ def test_invocation_uses_the_parent_grid() -> None:
     picture = _picture(grid=0.01, submodules=[_child("Child", (0.03, 0.0, 0.0, 0.03, 0.03))])
 
     assert diagnose_module_layout(picture) == ()
+
+
+def test_invocation_without_coordinates_has_no_static_placement() -> None:
+    child = SingleModule(header=_header("Child", None), moduledef=_module_def())
+
+    assert diagnose_module_layout(_picture(submodules=[child])) == ()
 
 
 def test_invocation_with_tails_is_not_judged_from_its_literal_values() -> None:

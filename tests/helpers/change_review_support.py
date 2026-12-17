@@ -230,7 +230,7 @@ BasePicture Invocation
 TYPEDEFINITIONS
    RecType = RECORD DateCode_ 1
       Flag "state flag": boolean OpSave := True;
-   ENDDEF
+   ENDDEF (*RecType*);
 TYPEDEFINITIONS
    HolderType = MODULEDEFINITION DateCode_ 2
    LOCALVARIABLES

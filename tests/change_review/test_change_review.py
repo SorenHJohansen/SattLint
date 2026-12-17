@@ -178,7 +178,7 @@ def test_html_groups_record_and_module_type_changes_by_sattline_section(tmp_path
 def test_html_shows_changes_to_record_valued_fields(tmp_path: Path, adding: bool) -> None:
     source = RECORD_FIELD_PROGRAM.replace(
         "   RecType = RECORD",
-        "   InnerType = RECORD DateCode_ 1\n      Active: boolean;\n   ENDDEF\n   RecType = RECORD",
+        "   InnerType = RECORD DateCode_ 1\n      Active: boolean;\n   ENDDEF (*InnerType*);\n   RecType = RECORD",
     )
     with_field = source.replace("boolean OpSave := True;", "boolean OpSave := True;\n      Extra: InnerType;")
     official, draft = (source, with_field) if adding else (with_field, source)
