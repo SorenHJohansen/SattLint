@@ -818,8 +818,9 @@ CACHE_MODEL_VERSION = 3
 #: version 3 keeps every same-named module-type definition visible to resolution;
 #: version 4 lets a compiled runtime picture expand a private dependency type;
 #: version 5 lets runtime picture reconstruction opt out of source-level privacy
-#: when a private type is nested inside a public one.
-CACHE_FOUNDATION_VERSION = 7
+#: when a private type is nested inside a public one; version 8 resolves quoted
+#: identifier segments through the parser's segment model.
+CACHE_FOUNDATION_VERSION = 8
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol
 # objects from a different parse than the one the analyzers hold, so identity-based lookups

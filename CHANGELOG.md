@@ -47,6 +47,12 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 ### Changed
 
 - Upgraded `sattline-parser` to `2026.12.0`.
+- Change Review now compares modules with the parser's semantic fingerprints and
+  field roles, preserves the written order of sequences and equations, and uses
+  parser identifier segments for quoted names.
+- Graphical companion validation includes bindings from modelled records, warns
+  when literals are unparsed or bindings sit outside modelled records, and
+  resolves sibling navigation through the parser's path grammar.
 - Graphical companion reads for variable usage now come from the parser's
   authoritative record reader; variables referenced only inside unmodelled raw
   graphics subrecords are no longer treated as reads.
@@ -101,6 +107,8 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Fixed
 
+- Quoted identifier segments containing periods stay one segment during
+  reference resolution instead of being split on the period.
 - Module layout analysis skips a module invocation that omits graphical
   coordinates instead of failing on it.
 - Clearing the analyzer selection no longer erases the Run log.

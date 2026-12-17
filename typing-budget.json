@@ -555,7 +555,7 @@
   "src/sattlint/change_review/_ast_normalize.py": {
     "any": 0,
     "cast": 0,
-    "object": 2,
+    "object": 3,
     "pyright": 0,
     "type_ignore": 0
   },

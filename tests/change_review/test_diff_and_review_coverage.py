@@ -59,6 +59,7 @@ from sattlint.change_review.semantic_diff import (
     ChangeChange,
     _align_replacement_run,
     _block_identity,
+    _classify_statement_change,
     _connection_text,
     _DefinitionDiff,
     _dependency_display_name,
@@ -70,7 +71,7 @@ from sattlint.change_review.source import SourceTextProvider, source_key
 from sattlint.change_review.structure import group_changes
 from sattlint.core._semantic_snapshot import SemanticSnapshot, SymbolDefinition
 from sattlint.models.project_graph import ProjectGraph
-from sattlint.parser_api import BasePicture, ModuleHeader, SourceSpan
+from sattlint.parser_api import BasePicture, ExpressionKind, ModuleHeader, SourceSpan, StatementKind
 from sattlint.resolution import CanonicalSymbolTable, TypeGraph
 from tests.helpers.change_review_support import (
     CONNECTION_PROGRAM,
@@ -1146,3 +1147,57 @@ def test_review_change_without_a_context_is_kept_unchanged(tmp_path: Path):
 
     assert review.changes[0] == change
     assert review.changes[0].semantic_context is None
+
+
+def test_statement_classification_uses_parser_statement_and_expression_kinds() -> None:
+    assignment = StatementModel(
+        key=("equation", "Main", 0),
+        node_type="statement",
+        fingerprint=(),
+        span=None,
+        source_file=None,
+        statement_kind=StatementKind.ASSIGNMENT,
+    )
+    call = StatementModel(
+        key=("equation", "Main", 0),
+        node_type="statement",
+        fingerprint=(),
+        span=None,
+        source_file=None,
+        statement_kind=StatementKind.FUNC_CALL_STMT,
+    )
+    compared = StatementModel(
+        key=("equation", "Main", 0),
+        node_type="statement",
+        fingerprint=(),
+        span=None,
+        source_file=None,
+        statement_kind=StatementKind.ASSIGNMENT,
+        expression_kind=ExpressionKind.COMPARE,
+    )
+    boolean = StatementModel(
+        key=("equation", "Main", 0),
+        node_type="statement",
+        fingerprint=(),
+        span=None,
+        source_file=None,
+        statement_kind=StatementKind.ASSIGNMENT,
+        expression_kind=ExpressionKind.BOOL_OP,
+    )
+
+    assert _classify_statement_change(assignment, call) is ChangeKind.STATEMENT_CHANGED
+    assert _classify_statement_change(compared, boolean) is ChangeKind.STATEMENT_CHANGED
+
+
+def test_unchanged_module_type_instance_has_no_changes(tmp_path: Path) -> None:
+    official, draft, _cfg = load_pair(tmp_path, FUNCTION_BLOCK_OFFICIAL, FUNCTION_BLOCK_OFFICIAL)
+
+    assert compute_semantic_diff(official, draft) == []
+
+
+def test_manual_versions_without_fingerprints_skip_equal_modules() -> None:
+    module = _module_model()
+    official = _version(label="official", modules=(module,))
+    draft = _version(label="draft", modules=(module,))
+
+    assert compute_semantic_diff(official, draft) == []

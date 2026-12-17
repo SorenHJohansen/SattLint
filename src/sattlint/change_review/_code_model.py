@@ -24,6 +24,8 @@ from sattlint.parser_api import (
     BasePicture,
     CodeComment,
     CodeItem,
+    Equation,
+    ExpressionKind,
     FrameModule,
     ModuleCode,
     ModuleTypeDef,
@@ -39,9 +41,16 @@ from sattlint.parser_api import (
     SingleModule,
     SLExpression,
     SourceSpan,
+    StatementKind,
     Variable,
     VarRef,
+    expression_kind,
+    parse_identifier_segments,
+    statement_kind,
     walk,
+)
+from sattlint.parser_api import (
+    Sequence as ParserSequence,
 )
 
 from ..core._semantic_helpers import source_file_key
@@ -91,6 +100,8 @@ class StatementModel:
     referenced_keys: tuple[_DefinitionKey, ...] = ()
     produced_keys: tuple[_DefinitionKey, ...] = ()
     source_library: str | None = None
+    statement_kind: StatementKind | None = None
+    expression_kind: ExpressionKind | None = None
 
 
 @dataclass(frozen=True)
@@ -301,17 +312,24 @@ def _iter_sfc_items(path: _StatementKey, items: list[SFCBodyItem] | None) -> Ite
         # Fork suffixes carry no reviewable code; comments were skipped above.
 
 
+def _module_code_items(module_code: ModuleCode) -> tuple[ParserSequence | Equation, ...]:
+    if module_code.items is not None:
+        return tuple(module_code.items)
+    return (*(module_code.sequences or ()), *(module_code.equationblocks or ()))
+
+
 def _iter_code_statements(module_code: ModuleCode | None) -> Iterator[_ReviewedCodeEntry]:
     if module_code is None:
         return
-    for seq in module_code.sequences or []:
-        prefix = ("sequence", seq.name or "")
-        yield from _iter_sfc_items(prefix, seq.code or [])
-    for equation in module_code.equationblocks or []:
-        prefix = ("equation", equation.name or "")
-        statements = [statement for statement in equation.code or [] if not isinstance(statement, CodeComment)]
-        for index, statement in enumerate(statements):
-            yield ((*prefix, index), statement, "statement", None)
+    for item in _module_code_items(module_code):
+        if isinstance(item, Equation):
+            prefix = ("equation", item.name or "")
+            statements = [statement for statement in item.code or [] if not isinstance(statement, CodeComment)]
+            for index, statement in enumerate(statements):
+                yield ((*prefix, index), statement, "statement", None)
+        else:
+            prefix = ("sequence", item.name or "")
+            yield from _iter_sfc_items(prefix, item.code or [])
 
 
 def _collect_sequence_structure(
@@ -423,6 +441,10 @@ def _node_scope_keys(
     return scope_keys
 
 
+def _var_ref_segments(ref: VarRef) -> tuple[str, ...]:
+    return tuple(segment.spelling for segment in parse_identifier_segments(ref.name) if segment.spelling)
+
+
 def _resolve_var_ref(
     ref: VarRef,
     *,
@@ -441,7 +463,7 @@ def _resolve_var_ref(
         return frozenset()
     name = getattr(ref, "name", None)
     if isinstance(name, str):
-        segments = [identifier_key(segment) for segment in name.split(".") if segment]
+        segments = [identifier_key(segment) for segment in _var_ref_segments(ref)]
         if segments and segments[0] in scope_keys:
             base = scope_keys[segments[0]]
             return frozenset({(*base, *segments[1:])})
@@ -501,6 +523,20 @@ def _collect_connections(
     return tuple(connections)
 
 
+def _node_statement_kind(node: _ReviewedCodeNode) -> StatementKind | None:
+    try:
+        return statement_kind(node)
+    except TypeError:
+        return None
+
+
+def _node_expression_kind(node: _ReviewedCodeNode) -> ExpressionKind | None:
+    try:
+        return expression_kind(node)
+    except TypeError:
+        return None
+
+
 def _collect_statements(
     code_node: ModuleCode | None,
     *,
@@ -551,6 +587,8 @@ def _collect_statements(
                 referenced_keys=tuple(sorted(referenced_keys)),
                 produced_keys=tuple(sorted(produced_keys)),
                 source_library=source_library,
+                statement_kind=_node_statement_kind(node),
+                expression_kind=_node_expression_kind(node),
             )
         )
         if source_file is not None:

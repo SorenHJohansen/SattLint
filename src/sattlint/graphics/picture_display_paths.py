@@ -6,7 +6,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sattlint.parser_api import BasePicture
+from sattlint.parser_api import (
+    BasePicture,
+    GraphicsModulePathError,
+    GraphicsModulePathStatus,
+)
 
 from ..config.string_capacities import StringCapacities
 from ..core.string_inference import ExactStringInferenceEngine
@@ -310,6 +314,28 @@ def resolve_picture_display_path(
     return resolution
 
 
+def _parser_navigation_path(
+    runtime_tree: RuntimeTree,
+    start_path: tuple[str, ...],
+    raw_path: str,
+) -> tuple[str, ...] | None:
+    relative_start = start_path[1:] if start_path and unit_equal(start_path[0], runtime_tree.root.name) else start_path
+    try:
+        resolution = runtime_tree.navigation.resolve(raw_path, start=relative_start)
+    except GraphicsModulePathError:
+        return None
+    if resolution.status is not GraphicsModulePathStatus.RESOLVED or resolution.resolved_path is None:
+        return None
+    resolved_path = tuple(str(segment) for segment in resolution.resolved_path)
+    for index in range(1, len(resolved_path)):
+        path_key = tuple(unit_key(segment) for segment in resolved_path[:index])
+        parent = runtime_tree.nodes_by_path[path_key]
+        matching = [child for child in parent.children if unit_equal(child.name, resolved_path[index])]
+        if len(matching) != 1:
+            return None
+    return resolved_path
+
+
 def _resolve_picture_display_path_from_current(
     runtime_tree: RuntimeTree,
     current: RuntimeModuleNode,
@@ -321,6 +347,15 @@ def _resolve_picture_display_path_from_current(
     parent_step_adjustment: int,
     used_suffix_recovery: bool,
 ) -> PictureDisplayPathResolution:
+    if parent_step_adjustment == 0 and not used_suffix_recovery and any(char in raw_path for char in "<>"):
+        parser_path = _parser_navigation_path(runtime_tree, current.path, raw_path)
+        if parser_path is not None:
+            return PictureDisplayPathResolution(
+                path_text=path_text,
+                program_name=program_name,
+                declaring_module_path=declaring_module_path,
+                resolved_module_path=parser_path,
+            )
     parent_steps = 0
     while raw_path.startswith("-"):
         parent_steps += 1

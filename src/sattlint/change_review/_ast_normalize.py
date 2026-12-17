@@ -16,16 +16,17 @@ from __future__ import annotations
 from dataclasses import Field, fields, is_dataclass
 from enum import Enum
 
+from sattlint.parser_api import FieldRole, field_role
+
 from ..cache.decoding import as_object_dict, as_object_set, as_sequence
 
 #: One span-normalized node of a fingerprint: a primitive leaf, ``None`` for a
 #: field a shape could not resolve, or a nested tuple.
 type AstFragment = str | int | float | bool | tuple[AstFragment, ...] | None
 
-#: Fields the parser does not mark as layout, but Change Review treats as
-#: presentation-only. Comment streams are the product policy; ``span`` and
-#: ``declaration_span`` cover SattLint's own models, which do not carry parser
-#: metadata. Every other field is semantic unless the parser marks it layout.
+#: Fields SattLint's own dataclasses (and their test doubles) treat as
+#: presentation-only. Parser model dataclasses use the parser's field-role
+#: registry instead, so a new parser field cannot silently join the diff.
 _SATTLINT_IGNORED_FIELDS = frozenset(
     {
         "trailing_comments",
@@ -36,8 +37,13 @@ _SATTLINT_IGNORED_FIELDS = frozenset(
 )
 
 
-def _field_is_ignored(field: Field[object]) -> bool:
-    return bool(field.metadata.get("layout")) or field.name in _SATTLINT_IGNORED_FIELDS
+def _field_is_ignored(owner: type[object], field: Field[object]) -> bool:
+    if field.metadata.get("layout"):
+        return True
+    try:
+        return field_role(owner, field.name) is FieldRole.PRESENTATION
+    except (AttributeError, TypeError, ValueError):
+        return field.name in _SATTLINT_IGNORED_FIELDS
 
 
 def normalize_ast_value(value: object) -> AstFragment:
@@ -76,7 +82,7 @@ def normalize_ast_value(value: object) -> AstFragment:
             sorted(
                 (field.name, normalize_ast_value(getattr(value, field.name)))
                 for field in fields(value)
-                if not _field_is_ignored(field)
+                if not _field_is_ignored(type(value), field)
             )
         )
         return ("dc", type(value).__name__, normalized_fields)

@@ -345,7 +345,7 @@ a fragment no longer appears on a coverage pragma line.
 | `reporting/variables_report.py` | 421 | The unknown-parameter-target kind is retired data: preserved for stored runs, deliberately omitted from the summary. The existing contract test asserts no section is shown. | 1 |
 | `__main__.py` | 5 | `python -m sattlint` entry guard; a subprocess test proves the exit path but the parent coverage run cannot record it. | 7 |
 | `core/_semantic_snapshot.py` | 224 | This lookup seam always receives a source path; the guard exists to narrow the Optional return. | 3 |
-| `core/_semantic_index_reference_support.py` | 166 | Definition keys come from the same occurrence's padded segment list, so a miss cannot occur. | 3 |
+| `core/_semantic_index_reference_support.py` | 173 | Definition keys come from the same occurrence's padded segment list, so a miss cannot occur. | 3 |
 | `analyzers/dataflow/_dataflow_conditions.py` | 164, 196, 226, 315 | Defensive fallbacks for a compare operator, UNKNOWN literal, raw float, and a ternary-parts disagreement that no producer creates. | 4 |
 | `analyzers/dataflow/_dataflow_condition_facts.py` | 36, 68 | Produced compare facts use only `==` and `<>`. | 4 |
 | `analyzers/dataflow/_dataflow_issue_reporting.py` | 144 | Every grouped entry is created with one of its three lists populated. | 4 |
@@ -359,7 +359,7 @@ a fragment no longer appears on a coverage pragma line.
 | `analyzers/_dependency_usage_scope_support.py` | 130 | A parameter mapping always names a target. | 5 |
 | `analyzers/_registry_dispatch.py` | 70, 71 | Registry wrapper exercised through the registry entry point. | 5 |
 | `core/string_inference/engine.py` | 459, 483, 839, 1033 | Literal bindings always carry a target name, contexts are built from module code, unary operators are `+` or `-`, and callers pass a resolved target name. The guards narrow the Optional and enum types for the checker. | 5 |
-| `change_review/semantic_diff.py` | 339, 341, 349, 766, 794, 976 | Shapes are always tuples; connection and module unions guarantee one side; add/remove arms already returned. | 6 |
+| `change_review/semantic_diff.py` | 339, 341, 349, 778, 806, 988 | Shapes are always tuples; connection and module unions guarantee one side; add/remove arms already returned. | 6 |
 | `change_review/review.py` | 106, 324, 329 | Earlier guards bound the span; one coalesced location and one block always exist. | 6 |
 | `change_review/source.py` | 216 | `split_source_lines` always yields at least one line. | 6 |
 | `change_review/impact.py` | 275, 280, 302, 338 | Touch-index identities and block maps come from one version; a context always names a containing object. | 6 |
