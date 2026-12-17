@@ -46,6 +46,10 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Changed
 
+- Upgraded `sattline-parser` to `2026.12.0`.
+- Graphical companion reads for variable usage now come from the parser's
+  authoritative record reader; variables referenced only inside unmodelled raw
+  graphics subrecords are no longer treated as reads.
 - The Analyze view saves the analyzer selection as it changes. The Save selection
   button is gone.
 - An empty `analyzers` list selects no analyzers, and a newly created
@@ -97,6 +101,8 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Fixed
 
+- Module layout analysis skips a module invocation that omits graphical
+  coordinates instead of failing on it.
 - Clearing the analyzer selection no longer erases the Run log.
 - Starting an analysis appends to the Run log instead of clearing it; **Clear log**
   is the only action that removes its text.

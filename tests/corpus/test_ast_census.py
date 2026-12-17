@@ -70,6 +70,7 @@ AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
         "trailing_comments",
         "datecode",
         "is_frame_module",
+        "sections",
     ),
     "BinOp": (
         "left",
@@ -124,6 +125,7 @@ AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
     "Equation": (
         "kind",
         "name",
+        "description",
         "position",
         "size",
         "code",
@@ -145,6 +147,7 @@ AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
         "modulecode",
         "parametermappings",
         "trailing_comments",
+        "sections",
     ),
     "FuncCall": (
         "name",
@@ -165,6 +168,17 @@ AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
         "raw_text",
         "value",
         "span",
+        "stored_value",
+        "declared_length",
+        "separator",
+        "payload",
+        "payload_bytes",
+        "effective_text",
+        "expected_datatype",
+        "parsed_value",
+        "conversion",
+        "normalized_payload",
+        "position_map",
     ),
     "IfStmt": (
         "branches",
@@ -198,6 +212,7 @@ AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
         "span",
     ),
     "ModuleCode": (
+        "items",
         "sequences",
         "equationblocks",
     ),
@@ -248,6 +263,7 @@ AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
         "declaration_span",
         "description_comments",
         "trailing_comments",
+        "sections",
     ),
     "ModuleTypeInstance": (
         "header",
@@ -325,8 +341,10 @@ AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
     "Sequence": (
         "name",
         "type",
+        "description",
         "position",
         "size",
+        "seq_options",
         "seqcontrol",
         "seqtimer",
         "code",
@@ -343,6 +361,7 @@ AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
         "modulecode",
         "parametermappings",
         "trailing_comments",
+        "sections",
     ),
     "SourceSpan": (
         "start",
@@ -370,6 +389,7 @@ AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
         "name",
         "state",
         "span",
+        "segments",
     ),
     "VarTail": (
         "direction",
@@ -409,6 +429,12 @@ REVIEWED_UNUSED_FIELDS: dict[str, str] = {
     "DataType.datecode": "declaration identity; datatype analysis keys by name",
     "Equation.layer_info": "layer metadata; analysis reads name, position, size, and code",
     "FrameModule.datecode": "unit identity; loaded programs are keyed by name, not datecode",
+    "GraphicsBinding.declared_length": "wire length metadata; analysis reads raw_text and value",
+    "GraphicsBinding.effective_text": "native-prefix metadata; analysis reads the complete raw_text",
+    "GraphicsBinding.expected_datatype": "wire datatype provenance; analysis reads the typed value and raw_text",
+    "GraphicsBinding.parsed_value": "wire parsed mirror; analysis reads the normalized value field",
+    "GraphicsBinding.normalized_payload": "wire payload mirror; analysis reads the normalized raw_text",
+    "GraphicsBinding.position_map": "multiline payload map; analysis reads the binding span",
     "ModuleArguments.zoom_limits": "graphics view metadata; module layout reads the module box",
     "ModuleArguments.zoomable": "graphics view metadata; module layout reads the module box",
     "ModuleDef.zoom_limits": "graphics view metadata; module layout reads the module box",
@@ -421,6 +447,7 @@ REVIEWED_UNUSED_FIELDS: dict[str, str] = {
     "ModuleTypeDef.datecode": "declaration identity; module type analysis keys by name",
     "ModuleTypeDef.groupconn_global": "graphics group connector metadata; layout reads the module box",
     "Sequence.seqcontrol": "sequence header flag; analysis reads name, position, size, and body",
+    "Sequence.seq_options": "written option spellings; the derived flags cover the option facts",
     "Sequence.seqtimer": "sequence header flag; analysis reads name, position, size, and body",
     "Sequence.layer_info": "layer metadata; analysis reads name, position, size, and body",
     "SingleModule.datecode": "invocation identity; analysis reads the header and mappings",
@@ -433,7 +460,7 @@ SRC_DIR = Path(__file__).resolve().parents[2] / "src" / "sattlint"
 #: The pinned node and field totals, so a change of either is visible in the
 #: failure message even when a field is renamed on the same node.
 PINNED_NODE_COUNT = 54
-PINNED_FIELD_COUNT = 251
+PINNED_FIELD_COUNT = 271
 
 
 def _public_ast_dataclasses() -> dict[str, type[_DataclassNode]]:

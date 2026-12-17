@@ -25,7 +25,9 @@ def test_every_parser_module_container_with_submodules_is_known() -> None:
 
     # BasePicture and ModuleTypeDef pass their ``submodules`` into the walk;
     # SingleModule and FrameModule are recursed by the walk itself.
-    assert containers == {"BasePicture", "SingleModule", "FrameModule", "ModuleTypeDef"}
+    # ModuleSection is the parser's ordered section view; SattLint reads the
+    # flattened module fields that list every child exactly once.
+    assert containers == {"BasePicture", "SingleModule", "FrameModule", "ModuleTypeDef", "ModuleSection"}
 
     nested_union = NestedModule.__value__
     assert set(get_args(nested_union)) == {ast.SingleModule, ast.FrameModule, ast.ModuleTypeInstance}

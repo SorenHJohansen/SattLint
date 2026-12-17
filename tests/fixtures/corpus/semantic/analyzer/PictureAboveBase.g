@@ -5,7 +5,7 @@
   1.00000E+00 1.00000E+00
  0
  2
- Var 0 0 Placeholder  Lit 0 0 0     0
+ Var 0 11 Placeholder  Lit 0 2 -1     1
 1 0 -Test
  0
  None  True

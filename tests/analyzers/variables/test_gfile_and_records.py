@@ -142,8 +142,25 @@ def test_gfile_var_and_expr_reads_count_as_used_for_unused_analysis():
     usage_by_name = {variable.name: analyzer._get_usage(variable) for variable in bp.localvariables}
     unused = {issue.variable.name for issue in issues if isinstance(issue, UnusedIssue)}
 
-    assert unused == set()
-    assert all(usage.read for usage in usage_by_name.values())
+    # The parser's authoritative reader only binds fields in records it models.
+    # Variables written inside unmodelled raw subrecords are not reads.
+    raw_subrecord_only = {
+        "areacolorvar",
+        "barvariable",
+        "controlscalevar",
+        "enablejourvar",
+        "helplinevar",
+        "maxlimitvar",
+        "maxscalevar",
+        "maxvar",
+        "minlimitvar",
+        "minscalevar",
+        "minvar",
+        "resetvar",
+        "unitvar",
+    }
+    assert unused == raw_subrecord_only
+    assert all(usage.read for name, usage in usage_by_name.items() if name not in raw_subrecord_only)
 
 
 def test_nested_gfile_bindings_count_as_used_end_to_end(tmp_path: Path):
@@ -167,10 +184,15 @@ ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )
 ENDDEF (*BasePicture*);
 """
     graphics = """" Syntax version 2.23, date: 2026-05-26-00:00:00.000 N "
-
- 1
- Var  True  10 NestedOnly
- Var  True   6 Shared
+ 5
+ None  True  0.00000E+00 0.00000E+00
+  1.00000E+00 1.00000E+00
+ 0
+ 2
+ Var 0 10 NestedOnly  Var 0 6 Shared     0
+ 0
+ None  True
+t
            0
 """
 

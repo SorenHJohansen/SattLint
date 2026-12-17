@@ -210,7 +210,10 @@ class _LayoutCollector:
         if _any_dynamic_tail(header.invoke_coord_tails):
             return
 
-        x, y, _, width, height = header.invoke_coord
+        invoke_coord = header.invoke_coord
+        if invoke_coord is None:
+            return
+        x, y, _, width, height = invoke_coord
         line = header.declaration_span.line if header.declaration_span is not None else None
         data: dict[str, object] = {
             "position": [x, y],

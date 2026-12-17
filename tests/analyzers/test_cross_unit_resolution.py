@@ -162,9 +162,11 @@ def test_two_roots_declaring_one_name_report_ambiguity() -> None:
     assert "LibB.s" in message
 
     scoped = scoped_analysis_basepicture(loaded.base_picture, graph=loaded.graph)
+    # The parser's ordered resolver reads dependency roots in reverse
+    # declaration order, so the second library root is visited first.
     assert [(moduletype.origin_lib, moduletype.origin_file) for moduletype in scoped.moduletype_defs] == [
-        ("libs_first", "LibA.s"),
         ("libs_second", "LibB.s"),
+        ("libs_first", "LibA.s"),
     ]
 
 
