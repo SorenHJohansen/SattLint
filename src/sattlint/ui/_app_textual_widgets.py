@@ -90,6 +90,20 @@ def _configuration_file_sort_key(path: Path) -> str:
     return casefold_key(label)
 
 
+def _saved_configuration_paths(projects_dir: Path) -> tuple[Path, ...]:
+    """Return the saved configuration files in display order."""
+    try:
+        entries = tuple(projects_dir.iterdir())
+    except OSError:
+        return ()
+    return tuple(
+        sorted(
+            (path for path in entries if path.is_file() and path.suffix.upper() == _SLPROJ_SUFFIX_KEY),
+            key=_configuration_file_sort_key,
+        )
+    )
+
+
 @dataclass(frozen=True)
 class _AstRefreshModalResult:
     ok: bool
@@ -713,14 +727,7 @@ class _ProjectPickerScreenImpl(_ModalScreenBase[Path | tuple[str, Path] | None])
         self._refresh_list()
 
     def _refresh_list(self) -> None:
-        try:
-            entries = tuple(self._projects_dir.iterdir())
-        except OSError:
-            entries = ()
-        self._project_paths = sorted(
-            (path for path in entries if path.is_file() and path.suffix.upper() == _SLPROJ_SUFFIX_KEY),
-            key=_configuration_file_sort_key,
-        )
+        self._project_paths = list(_saved_configuration_paths(self._projects_dir))
         list_view = _require_widget(self, "#project-picker-list", _ListViewBase)
         list_view.clear()
         for index, path in enumerate(self._project_paths):

@@ -137,8 +137,10 @@ way on another machine or checkout, even when the path values are absolute.
 - `project show`, `analyze`, `findings`, and `show` share this rule. The query
   commands cannot resolve `latest` without a project, so they require either a
   discoverable project or an explicit `--project`.
-- The interactive shell does not auto-discover a project; open or create one
-  from **Open Configuration** or **New Configuration** in the top bar.
+- The interactive shell does not auto-discover a project from the working
+  directory. It opens the only saved configuration in the managed folder at
+  startup; with none or several, open or create one from **Open Configuration**
+  or **New Configuration** in the top bar.
 
 ## String capacities
 

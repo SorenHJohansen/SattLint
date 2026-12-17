@@ -301,7 +301,7 @@ def test_textual_menu_file_actions_respect_the_busy_guard(monkeypatch: pytest.Mo
     opened: list[str] = []
     messages: list[str] = []
     app_instance._busy = True
-    monkeypatch.setattr(app_instance, "_open_project_browser", lambda: opened.append("open"))
+    monkeypatch.setattr(app_instance, "_open_project_browser", lambda **_kwargs: opened.append("open"))
     monkeypatch.setattr(app_instance, "_new_project", lambda: opened.append("new"))
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(str(text)))
 

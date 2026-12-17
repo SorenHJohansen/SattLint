@@ -12,9 +12,11 @@ the same application layer, so they produce the same findings and run records.
 
 ## Startup
 
-The shell always starts with no configuration loaded.
+If the managed configuration folder holds exactly one saved `.slproj`, the shell
+opens that configuration automatically at startup. Otherwise it starts with no
+configuration loaded.
 
-- **Open Configuration** opens an existing `.slproj` from the managed folder. It is disabled while the managed folder has no saved configuration.
+- **Open Configuration** opens an existing `.slproj` from the managed folder. When the folder holds exactly one saved configuration, it opens directly instead of showing the picker. It is disabled while the managed folder has no saved configuration.
 - **New Configuration** creates a `.slproj` in the managed configuration folder. Enter only the name; the folder and `.slproj` suffix are fixed.
 - Opening a version 1 configuration asks to migrate it and writes a `.v1.bak` backup.
   Declining keeps it readable but blocks saving until it is migrated.

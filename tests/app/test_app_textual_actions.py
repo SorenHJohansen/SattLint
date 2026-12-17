@@ -1546,7 +1546,7 @@ def test_textual_delete_configuration_cancel_keeps_the_file(
     opened: list[str] = []
     monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
     monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": written.append(str(message)))
-    monkeypatch.setattr(app_instance, "_open_project_browser", lambda: opened.append("open"))
+    monkeypatch.setattr(app_instance, "_open_project_browser", lambda **_kwargs: opened.append("open"))
     captured: dict[str, object] = {}
     monkeypatch.setattr(
         app_instance,
@@ -1579,7 +1579,7 @@ def test_textual_delete_open_configuration_clears_the_project(
         monkeypatch.setattr(app_instance, name, lambda: None)
     monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
     monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": written.append(str(message)))
-    monkeypatch.setattr(app_instance, "_open_project_browser", lambda: opened.append("open"))
+    monkeypatch.setattr(app_instance, "_open_project_browser", lambda **_kwargs: opened.append("open"))
     captured: dict[str, object] = {}
     monkeypatch.setattr(
         app_instance,
@@ -1613,7 +1613,7 @@ def test_textual_delete_other_configuration_keeps_the_open_project(
     opened: list[str] = []
     monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
     monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": written.append(str(message)))
-    monkeypatch.setattr(app_instance, "_open_project_browser", lambda: opened.append("open"))
+    monkeypatch.setattr(app_instance, "_open_project_browser", lambda **_kwargs: opened.append("open"))
     captured: dict[str, object] = {}
     monkeypatch.setattr(
         app_instance,
@@ -1639,7 +1639,7 @@ def test_textual_delete_configuration_reports_a_failed_unlink(monkeypatch: pytes
     reports: list[tuple[str, str]] = []
     opened: list[str] = []
     monkeypatch.setattr(app_instance, "_report_error", lambda title, message: reports.append((title, message)))
-    monkeypatch.setattr(app_instance, "_open_project_browser", lambda: opened.append("open"))
+    monkeypatch.setattr(app_instance, "_open_project_browser", lambda **_kwargs: opened.append("open"))
     captured: dict[str, object] = {}
     monkeypatch.setattr(
         app_instance,
@@ -1657,6 +1657,52 @@ def test_textual_delete_configuration_reports_a_failed_unlink(monkeypatch: pytes
     assert reports[0][0] == "Failed to delete configuration"
     assert reports[0][1].startswith("Failed to delete configuration:")
     assert opened == []
+
+
+def test_textual_deleting_two_configurations_reopens_a_working_picker(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The reopened picker must still deliver its delete request.
+
+    The picker is reopened from the delete confirmation, so the new screen's
+    dismissal callback must not be bound to the interaction pane that asked
+    for it, which is removed while the confirmation resolves.
+    """
+
+    async def _run() -> None:
+        projects_dir = tmp_path / "managed"
+        projects_dir.mkdir()
+        for name in ("Alpha", "Beta"):
+            (projects_dir / f"{name}.slproj").write_text("{}", encoding="utf-8")
+        monkeypatch.setattr(app_textual_actions_module.config_module, "get_projects_dir", lambda: projects_dir)
+        app_instance = make_textual_app(project=False)
+
+        async def _settle() -> None:
+            for _ in range(4):
+                await pilot.pause()
+
+        async with app_instance.run_test() as pilot:
+            app_instance._open_project_browser()
+            await _settle()
+            assert isinstance(app_instance.screen, app_textual_widgets_module._ProjectPickerScreen)
+
+            await pilot.click("#project-picker-delete")
+            await _settle()
+            await pilot.click("#yes")
+            await _settle()
+
+            assert (projects_dir / "Alpha.slproj").exists() is False
+            assert isinstance(app_instance.screen, app_textual_widgets_module._ProjectPickerScreen)
+
+            await pilot.click("#project-picker-delete")
+            await _settle()
+            await pilot.click("#yes")
+            await _settle()
+
+            assert (projects_dir / "Beta.slproj").exists() is False
+            assert list(projects_dir.iterdir()) == []
+
+    asyncio.run(_run())
 
 
 def test_textual_has_saved_configurations_returns_false_on_os_error(
