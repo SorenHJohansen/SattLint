@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from sattlint.parser_api import Variable
+from sattlint.parser_api import Variable, parse_identifier_segments
 
 from ..utils.casefolding import identifier_key
 
@@ -89,8 +89,9 @@ class ScopeContext:
         if cached is not None:
             return cached
 
-        base = identifier_key(var_ref.split(".", 1)[0])
-        field_path = var_ref.split(".", 1)[1] if "." in var_ref else ""
+        ref_segments = tuple(segment.spelling for segment in parse_identifier_segments(var_ref) if segment.spelling)
+        base = identifier_key(ref_segments[0]) if ref_segments else ""
+        field_path = ".".join(ref_segments[1:])
 
         # Resolve parameter aliases first (field-aware).
         if base in self.param_mappings:
@@ -115,7 +116,7 @@ class ScopeContext:
 
         # Allow absolute module-path references such as BasePicture.Parent.Child.Param
         # to resolve against the nearest matching ancestor scope.
-        reference_segments = [segment for segment in var_ref.split(".") if segment]
+        reference_segments = list(ref_segments)
         if len(reference_segments) > 1:
             ancestor: ScopeContext | None = self
             while ancestor is not None:

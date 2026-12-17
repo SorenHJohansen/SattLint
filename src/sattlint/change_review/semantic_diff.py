@@ -595,6 +595,18 @@ def _classify_statement_change(official_statement: StatementModel, draft_stateme
         return ChangeKind.STATEMENT_CHANGED
     if official_statement.node_type == "transition" or draft_statement.node_type == "transition":
         return ChangeKind.TRANSITION_CHANGED
+    if (
+        official_statement.statement_kind is not None
+        and draft_statement.statement_kind is not None
+        and official_statement.statement_kind is not draft_statement.statement_kind
+    ):
+        return ChangeKind.STATEMENT_CHANGED
+    if (
+        official_statement.expression_kind is not None
+        and draft_statement.expression_kind is not None
+        and official_statement.expression_kind is not draft_statement.expression_kind
+    ):
+        return ChangeKind.STATEMENT_CHANGED
     official_shape = statement_shape(official_statement.fingerprint)
     draft_shape = statement_shape(draft_statement.fingerprint)
     if official_shape == draft_shape:
@@ -993,7 +1005,23 @@ def compute_semantic_diff(
             and (official_module.graph_objects or draft_module.graph_objects)
         ):
             changes.extend(_diff_graph_objects(official_module, draft_module, snippet_fn))
-        if normalize_ast_value(official_module) == normalize_ast_value(draft_module):
+        # The parser's module snapshots describe an instance node separately
+        # from the module-type definition whose code SattLint attributes to
+        # that instance, so MT modules keep the statement-level comparison.
+        is_moduletype_instance = official_module.kind == "MT" or draft_module.kind == "MT"
+        official_fingerprint = None if is_moduletype_instance else official.module_fingerprints.get(module_key)
+        draft_fingerprint = None if is_moduletype_instance else draft.module_fingerprints.get(module_key)
+        if (
+            official_fingerprint is not None
+            and draft_fingerprint is not None
+            and official_fingerprint == draft_fingerprint
+        ):
+            continue
+        if (
+            official_fingerprint is None
+            and draft_fingerprint is None
+            and normalize_ast_value(official_module) == normalize_ast_value(draft_module)
+        ):
             continue
         changes.extend(
             _diff_module_statement_lists(

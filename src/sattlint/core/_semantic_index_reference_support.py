@@ -15,6 +15,7 @@ from sattlint.parser_api import (
     SingleModule,
     SourceSpan,
     Variable,
+    parse_identifier_segments,
 )
 
 from ..resolution import CanonicalPath, ContextBuilder, decorate_segment
@@ -129,11 +130,17 @@ class SemanticIndexReferenceSupportMixin:
             if variable_filter is not None and not variable_filter(resolved_var):
                 continue
 
-            reference_segments = tuple(segment for segment in full_name.split(".") if segment)
+            reference_segments = tuple(
+                segment.spelling for segment in parse_identifier_segments(full_name) if segment.spelling
+            )
             if not reference_segments:
                 continue
 
-            resolved_segments = [segment for segment in field_path.split(".") if segment] if field_path else []
+            resolved_segments = (
+                [segment.spelling for segment in parse_identifier_segments(field_path) if segment.spelling]
+                if field_path
+                else []
+            )
             definition_keys = [CanonicalPath((*declaration_path, resolved_var.name)).key()]
             for index in range(1, min(len(reference_segments), len(resolved_segments) + 1)):
                 definition_keys.append(

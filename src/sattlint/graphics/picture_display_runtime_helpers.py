@@ -7,7 +7,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sattlint.parser_api import BasePicture, ModuleTypeDef
+from sattlint.parser_api import (
+    BasePicture,
+    GraphicsModuleEnvironment,
+    GraphicsModuleNode,
+    ModuleTypeDef,
+)
 
 from ..utils.casefolding import unit_equal, unit_key
 
@@ -45,6 +50,7 @@ class RuntimeTree:
     nodes_by_path: dict[_PathKey, RuntimeModuleNode]
     parents_by_path: dict[_PathKey, RuntimeModuleNode]
     suffix_buckets: dict[_PathKey, tuple[RuntimeModuleNode, ...]]
+    navigation: GraphicsModuleEnvironment
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +144,13 @@ def _path_key(path: tuple[str, ...]) -> _PathKey:
     return tuple(unit_key(segment) for segment in path)
 
 
+def _graphics_module_node(node: RuntimeModuleNode) -> GraphicsModuleNode:
+    return GraphicsModuleNode(
+        name=node.name,
+        children=tuple(_graphics_module_node(child) for child in node.children),
+    )
+
+
 def _index_runtime_tree(root: RuntimeModuleNode) -> RuntimeTree:
     nodes_by_path: dict[_PathKey, RuntimeModuleNode] = {}
     parents_by_path: dict[_PathKey, RuntimeModuleNode] = {}
@@ -162,6 +175,7 @@ def _index_runtime_tree(root: RuntimeModuleNode) -> RuntimeTree:
             suffix: tuple(sorted(nodes, key=lambda node: (len(node.path), _path_key(node.path))))
             for suffix, nodes in suffix_buckets.items()
         },
+        navigation=GraphicsModuleEnvironment(root=_graphics_module_node(root)),
     )
 
 

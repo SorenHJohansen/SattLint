@@ -9,12 +9,14 @@ PictureDisplay asset verification.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, TypedDict, TypeIs
 
 from sattlint.parser_api import (
     GraphicsBinding,
+    GraphicsFieldBinding,
     GraphicsMessage,
     GraphicsModel,
     GraphicsPathRow,
@@ -52,6 +54,7 @@ class GraphicsValidationResult:
     bindings: tuple[GraphicsBinding, ...] = ()
     composite_records: tuple[GraphicsCompositeRecord, ...] = ()
     picture_display_records: tuple[PictureDisplayRecord, ...] = ()
+    uncertain_bindings: tuple[GraphicsBinding, ...] = ()
 
     @property
     def errors(self) -> tuple[GraphicsMessage, ...]:
@@ -257,7 +260,149 @@ def _graphics_binding(binding: GraphicsBinding) -> GraphicsBinding:
     raw_name = value.get("var_name")
     if not raw_name:
         return binding
-    return replace(binding, value=VarRef(name=raw_name, span=value.get("span") or binding.span))
+    span = value.get("span")
+    if span is None and binding.position_map is not None:
+        span = binding.position_map.span(0, len(raw_name))
+    if span is None:
+        span = binding.span
+    return replace(binding, value=VarRef(name=raw_name, span=span))
+
+
+def _binding_from_field(field: GraphicsFieldBinding) -> GraphicsBinding | None:
+    """Project one parser record-field binding onto the public binding shape."""
+    if field.kind == "none":
+        return None
+    normalized = field.normalized_payload if field.normalized_payload is not None else (field.payload or "")
+    display_payload = normalized.rstrip()
+    if not display_payload:
+        return None
+    span = field.position_map.span(0, len(display_payload)) if field.position_map is not None else field.span
+    value = {"var_name": display_payload, "span": span} if field.kind == "var" else field.parsed_value
+    return GraphicsBinding(
+        kind=field.kind,
+        raw_text=display_payload,
+        value=value,
+        span=span,
+        stored_value=field.stored_value,
+        declared_length=field.declared_length,
+        separator=field.separator,
+        payload=field.payload,
+        payload_bytes=field.payload_bytes,
+        effective_text=field.effective_text,
+        expected_datatype=field.expected_datatype,
+        parsed_value=field.parsed_value,
+        conversion=field.conversion or "none",
+        normalized_payload=field.normalized_payload,
+        position_map=field.position_map,
+    )
+
+
+def _iter_record_bindings(model: GraphicsModel) -> Iterator[GraphicsFieldBinding]:
+    """Yield every binding field inside the records the parser models."""
+    for history in model.history_graphs:
+        yield history.enable
+        for curve in history.curves:
+            yield curve.variable
+            yield curve.journal_node
+            yield curve.journal_name
+            yield curve.journal_tag
+            yield from curve.colour_bindings
+    for bar in model.bar_graphs:
+        yield bar.enable
+    for selector in model.string_selectors:
+        yield selector.enable
+        yield selector.integer_selector
+        yield selector.display_colour_binding
+    for display in model.picture_display_records:
+        for binding in (
+            display.enable,
+            display.integer_index_binding,
+            display.display_colour_binding,
+            display.zoom_binding,
+        ):
+            if binding is not None:
+                yield binding
+        table = display.picture_table
+        if table is None:
+            continue
+        for entry in table.entries:
+            if entry.target.binding is not None:
+                yield entry.target.binding
+        if table.default_picture.binding is not None:
+            yield table.default_picture.binding
+
+
+def _binding_key(binding: GraphicsBinding) -> tuple[str, int | None, int | None, str]:
+    span = binding.span
+    return (
+        binding.kind,
+        span.start if span is not None else None,
+        span.end if span is not None else None,
+        binding.raw_text,
+    )
+
+
+def _collect_bindings(model: GraphicsModel) -> tuple[tuple[GraphicsBinding, ...], tuple[GraphicsBinding, ...]]:
+    authoritative: list[GraphicsBinding] = []
+    seen: set[tuple[str, int | None, int | None, str]] = set()
+    for binding in model.bindings:
+        key = _binding_key(binding)
+        if key in seen:
+            continue
+        seen.add(key)
+        authoritative.append(binding)
+    for field in _iter_record_bindings(model):
+        binding = _binding_from_field(field)
+        if binding is None:
+            continue
+        key = _binding_key(binding)
+        if key in seen:
+            continue
+        seen.add(key)
+        authoritative.append(binding)
+    uncertain: list[GraphicsBinding] = []
+    for binding in model.inspection_bindings:
+        key = _binding_key(binding)
+        if key in seen:
+            continue
+        seen.add(key)
+        uncertain.append(binding)
+    return tuple(authoritative), tuple(uncertain)
+
+
+def _binding_messages(
+    bindings: tuple[GraphicsBinding, ...], uncertain: tuple[GraphicsBinding, ...]
+) -> list[GraphicsMessage]:
+    messages: list[GraphicsMessage] = []
+    for binding in bindings:
+        if binding.kind != "lit" or binding.expected_datatype is None or binding.parsed_value is not None:
+            continue
+        span = binding.span
+        messages.append(
+            GraphicsMessage(
+                severity="warning",
+                message=f"Graphics literal {binding.raw_text!r} could not be parsed as {binding.expected_datatype}",
+                line=span.line if span is not None else 1,
+                column=span.column if span is not None else 1,
+                length=len(binding.raw_text),
+            )
+        )
+    if uncertain:
+        first = uncertain[0]
+        span = first.span
+        messages.append(
+            GraphicsMessage(
+                severity="warning",
+                message=(
+                    f"Graphics companion contains {len(uncertain)} binding(s) outside modelled records; "
+                    "they were not verified"
+                ),
+                line=span.line if span is not None else 1,
+                column=span.column if span is not None else 1,
+                length=1,
+            )
+        )
+    return messages
 
 
 def _composite_record(record: ParserGraphicsCompositeRecord) -> GraphicsCompositeRecord:
@@ -299,11 +444,17 @@ def validate_graphics_model(model: GraphicsModel, file_path: Path) -> GraphicsVa
             if asset_message is not None:
                 messages.append(asset_message)
 
+    authoritative, uncertain = _collect_bindings(model)
+    normalized_bindings = tuple(_graphics_binding(binding) for binding in authoritative)
+    normalized_uncertain = tuple(_graphics_binding(binding) for binding in uncertain)
+    messages.extend(_binding_messages(normalized_bindings, normalized_uncertain))
+
     return GraphicsValidationResult(
         messages=tuple(messages),
-        bindings=tuple(_graphics_binding(binding) for binding in model.bindings),
+        bindings=normalized_bindings,
         composite_records=tuple(_composite_record(record) for record in model.composite_records),
         picture_display_records=picture_display_records,
+        uncertain_bindings=normalized_uncertain,
     )
 
 

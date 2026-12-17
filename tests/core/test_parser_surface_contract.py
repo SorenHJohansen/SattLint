@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 import sattline_parser
+import sattline_parser.project as parser_project
 from sattline_parser import ast as parser_ast
 from sattline_parser import parse_source_text
 from sattline_parser.ast import (
@@ -233,3 +234,18 @@ def test_declared_parser_requirement_is_pinned_exactly() -> None:
     pinned = requirement.split("==", 1)[1].strip()
     assert pinned
     assert not any(operator in pinned for operator in "<>=!,"), requirement
+
+
+def test_semantic_and_graphics_surface_reexports_parser_objects() -> None:
+    assert parser_api.ExpressionKind is sattline_parser.ExpressionKind
+    assert parser_api.FieldRole is sattline_parser.FieldRole
+    assert parser_api.StatementKind is sattline_parser.StatementKind
+    assert parser_api.expression_kind is sattline_parser.expression_kind
+    assert parser_api.field_role is sattline_parser.field_role
+    assert parser_api.semantic_diff is sattline_parser.semantic_diff
+    assert parser_api.semantic_fingerprint is sattline_parser.semantic_fingerprint
+    assert parser_api.statement_kind is sattline_parser.statement_kind
+    assert parser_api.GraphicsFieldBinding is parser_project.GraphicsFieldBinding
+    assert parser_api.GraphicsModuleEnvironment is parser_project.GraphicsModuleEnvironment
+    assert parser_api.GraphicsModulePath is parser_project.GraphicsModulePath
+    assert parser_api.parse_identifier_segments is parser_ast.parse_identifier_segments

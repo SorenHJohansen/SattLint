@@ -11,10 +11,10 @@ analyzers run and no diagnostics are collected.
 from __future__ import annotations
 
 import gc
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from sattlint.parser_api import BasePicture, ModuleHeader
+from sattlint.parser_api import BasePicture, ModuleHeader, module_fingerprints
 
 from ..config.types import ConfigDict
 from ..core._semantic_snapshot import SemanticSnapshot
@@ -23,8 +23,13 @@ from ..core.syntax import CodeMode, code_ext, normalize_code_mode
 from ..models.project_graph import ProjectGraph, merge_project_basepicture
 from ..project import loading as project_loading
 from ..resolution import CanonicalSymbolTable, TypeGraph
+from ..utils.casefolding import identifier_key
 from ._code_model import CodeModel, build_code_model
 from .source import SourceKey, source_key
+
+
+def _module_fingerprints_factory() -> dict[tuple[str, ...], bytes]:
+    return {}
 
 
 @dataclass(frozen=True)
@@ -38,6 +43,7 @@ class VersionSnapshot:
     workspace_root: Path
     source_files: dict[SourceKey, Path]
     total_source_size: int
+    module_fingerprints: dict[tuple[str, ...], bytes] = field(default_factory=_module_fingerprints_factory)
 
 
 def _resolve_entry_path(
@@ -103,6 +109,10 @@ def load_version_snapshot(
         include_dependency_modules=False,
         build_reference_index=False,
     )
+    fingerprints = {
+        tuple(identifier_key(segment) for segment in path): fingerprint
+        for path, fingerprint in module_fingerprints(merged_bp).items()
+    }
     code_model = build_code_model(snapshot, include_dependency_modules=False)
     snapshot = _release_ast(snapshot)
     gc.collect()
@@ -125,4 +135,5 @@ def load_version_snapshot(
         workspace_root=workspace_root,
         source_files=source_files,
         total_source_size=total_size,
+        module_fingerprints=fingerprints,
     )

@@ -261,3 +261,34 @@ def test_module_outside_the_runtime_tree_reports_a_missing_parent() -> None:
     assert result.ok is False
     assert result.failure_reason == "missing_parent"
     assert result.detail == "could not resolve parent of 'Root.Ghost'"
+
+
+def test_sibling_navigation_steps_resolve_through_parser_environment() -> None:
+    base_picture = _picture([module("A"), module("B")])
+
+    forward = _resolve(">B", base_picture, ("Root", "A"))
+    backward = _resolve("<A", base_picture, ("Root", "B"))
+
+    assert forward.ok is True
+    assert forward.resolved_module_path == ("Root", "B")
+    assert backward.ok is True
+    assert backward.resolved_module_path == ("Root", "A")
+
+
+def test_sibling_navigation_failure_falls_back_to_the_existing_failure() -> None:
+    base_picture = _picture([module("A"), module("B")])
+
+    missing = _resolve(">Missing", base_picture, ("Root", "A"))
+    malformed = _resolve(">A.B", base_picture, ("Root", "A"))
+
+    assert missing.ok is False
+    assert missing.failure_reason == "missing_named_child"
+    assert malformed.ok is False
+
+
+def test_sibling_navigation_with_duplicate_names_falls_back() -> None:
+    base_picture = _picture([module("A"), module("B"), module("B")])
+
+    resolution = _resolve(">B", base_picture, ("Root", "A"))
+
+    assert resolution.ok is False
