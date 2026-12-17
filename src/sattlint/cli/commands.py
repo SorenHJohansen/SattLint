@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, TypedDict, cast
 
 from ..__version__ import __version__
 from ..application.checks_results import ReportDetail
-from ..application.findings import format_source_location, kind_human_label, optional_text
+from ..application.findings import Severity, format_source_location, kind_human_label, optional_text
 from ..cache.decoding import as_mapping, as_object_mapping, as_sequence
 from ..config.analysis import limit_override_notices
 from ..config.string_capacities import STRING_CAPACITY_KEYS
@@ -58,16 +58,20 @@ from ..runs import (
     utc_now_iso,
 )
 from ..runs.paths import same_project_path as _same_project_path
-from ..utils.terminal_text import sanitize_terminal_label
+from ..utils.terminal_text import sanitize_terminal_label, sanitize_terminal_text
 from ._findings import (
     FindingFilters,
     FlatFinding,
+    build_source_context,
     filter_findings,
     finding_payload,
     finding_summary,
     flat_findings,
     group_findings,
+    normalize_finding_fields,
     normalize_finding_filters,
+    project_finding_payload,
+    projected_findings_payload,
     resolve_run,
     run_payload,
     validate_module_filters,
@@ -99,13 +103,20 @@ from ._payloads import (
     FindingsPayload,
     FindingsSummary,
     GroupBy,
+    ParserDiagnosticPayload,
     ProjectInfo,
     ProjectShowPayload,
     RunAnalyzerPayload,
     ShowPayload,
     TargetLoadFailurePayload,
 )
-from ._project import drain_config_warnings, effective_project_config, project_payload, resolve_project_file
+from ._project import (
+    apply_target_filter,
+    drain_config_warnings,
+    effective_project_config,
+    project_payload,
+    resolve_project_file,
+)
 from ._sarif import build_sarif
 
 if TYPE_CHECKING:
@@ -268,6 +279,7 @@ class _AnalyzeOptions:
     baseline: Path | None
     report_detail: ReportDetail
     run_id_file: Path | None
+    include_parser_diagnostics: bool
 
 
 def _output_options(args: argparse.Namespace) -> _OutputOptions:
@@ -358,6 +370,7 @@ def _emit_findings(
     payload: Mapping[str, object],
     findings: Iterable[FlatFinding],
     text_lines: Iterable[str],
+    finding_fields: tuple[str, ...] = (),
 ) -> None:
     if options.output_format == "json":
         emit_json(payload, output=options.output)
@@ -374,8 +387,14 @@ def _emit_findings(
     elif options.output_format == "ndjson":
         envelope = {"record_type": "envelope", **payload}
         envelope.pop("findings", None)
-        finding_records = ({"record_type": "finding", **finding_payload(finding)} for finding in findings)
-        emit_ndjson(chain((envelope,), finding_records), output=options.output)
+
+        def _finding_records() -> Iterable[Mapping[str, object]]:
+            for finding in findings:
+                record = finding_payload(finding)
+                body = project_finding_payload(record, finding_fields) if finding_fields else record
+                yield {"record_type": "finding", **body}
+
+        emit_ndjson(chain((envelope,), _finding_records()), output=options.output)
     else:
         emit_text(text_lines, output=options.output)
 
@@ -395,6 +414,7 @@ def _analyze_options(args: argparse.Namespace) -> _AnalyzeOptions:
         baseline=output_path(args.baseline),
         report_detail=cast(ReportDetail, str(args.diagnostics)),
         run_id_file=output_path(args.run_id_file),
+        include_parser_diagnostics=bool(args.include_parser_diagnostics),
     )
 
 
@@ -800,31 +820,6 @@ def _selection_requires_targets(keys: Iterable[str]) -> bool:
     return any(scopes.get(key, "per-target") == "per-target" for key in keys)
 
 
-def _apply_target_filter(cfg: ConfigDict, requested: tuple[str, ...]) -> ConfigDict:
-    if not requested:
-        return cfg
-    configured = [str(value) for value in cfg.get("analyzed_programs_and_libraries", [])]
-    by_key = {value.casefold(): value for value in configured}
-    selected: list[str] = []
-    missing: list[str] = []
-    for value in requested:
-        match = by_key.get(value.casefold())
-        if match is None:
-            missing.append(value)
-        elif match not in selected:
-            selected.append(match)
-    if missing:
-        raise CliError(
-            f"Unknown target(s): {', '.join(missing)}",
-            code="unknown_target",
-            exit_code=2,
-            details={"configured": configured},
-        )
-    filtered = dict(cfg)
-    filtered["analyzed_programs_and_libraries"] = selected
-    return cast(ConfigDict, filtered)
-
-
 def _require_configured_targets(cfg: ConfigDict) -> None:
     configured = [str(value).strip() for value in cfg.get("analyzed_programs_and_libraries", [])]
     if not any(configured):
@@ -996,6 +991,26 @@ def _bounded_failures(failures: tuple[TargetLoadFailure, ...]) -> list[TargetLoa
 def _first_line(message: str) -> str:
     lines = message.splitlines()
     return lines[0] if lines else ""
+
+
+def _parser_diagnostics_payload(result: ChecksRunResult) -> list[ParserDiagnosticPayload]:
+    """Detailed sites for parser diagnostics accepted without a finding."""
+    payload: list[ParserDiagnosticPayload] = []
+    for entry in result.completeness:
+        for detail in entry.suppressed_diagnostic_details:
+            payload.append(
+                {
+                    "target": entry.target_name,
+                    "program": detail.program,
+                    "code": detail.code,
+                    "file": detail.file,
+                    "library": detail.library,
+                    "line": detail.line,
+                    "column": detail.column,
+                    "message": detail.message,
+                }
+            )
+    return payload
 
 
 def _completeness_payload(result: ChecksRunResult) -> CompletenessPayload:
@@ -1336,6 +1351,13 @@ def _load_analyze_baseline(path: Path | None, project_root: Path) -> tuple[Path 
 
 def command_analyze(args: argparse.Namespace) -> int:
     options = _analyze_options(args)
+    if options.include_parser_diagnostics and options.output.output_format == "sarif":
+        raise CliError(
+            "--include-parser-diagnostics applies to json, ndjson, and text output.",
+            code="usage_error",
+            exit_code=2,
+            details={"format": options.output.output_format},
+        )
     # The file describes this command's run only. Clear an earlier id before a
     # failure can leave the caller selecting a run that this invocation did not
     # produce.
@@ -1343,7 +1365,7 @@ def command_analyze(args: argparse.Namespace) -> int:
     project = _resolve_project(options.project)
     _drain_quiet_warnings(options.output)
     baseline_path, baseline = _load_analyze_baseline(options.baseline, project.root)
-    cfg = _apply_target_filter(effective_project_config(project, quiet=options.output.quiet), options.targets)
+    cfg = apply_target_filter(effective_project_config(project, quiet=options.output.quiet), options.targets)
     keys = _resolve_analyzer_keys(options.analyzers or project.analyzers)
     if _selection_requires_targets(keys):
         _require_configured_targets(cfg)
@@ -1403,6 +1425,8 @@ def command_analyze(args: argparse.Namespace) -> int:
         payload["failures"] = _bounded_failures(partial_failures)
         payload["failed_targets"] = len(partial_failures)
     _attach_baseline(payload, baseline_path, baseline_diff)
+    if options.include_parser_diagnostics:
+        payload["parser_diagnostics"] = _parser_diagnostics_payload(result)
     _emit_findings(options.output, payload=payload, findings=findings, text_lines=_analyze_text(payload))
     return _analyze_exit_code(
         findings=findings,
@@ -1429,7 +1453,7 @@ def command_review(args: argparse.Namespace) -> int:
     options = _output_options(args)
     project = _resolve_project(args.project)
     _drain_quiet_warnings(options)
-    cfg = _apply_target_filter(
+    cfg = apply_target_filter(
         effective_project_config(project, quiet=options.quiet),
         tuple(str(value) for value in args.target),
     )
@@ -1614,6 +1638,20 @@ def _analyze_text(payload: AnalyzePayload) -> list[str]:
     completeness = summary.get("completeness")
     if completeness is not None:
         lines.extend(_completeness_text(completeness))
+    parser_diagnostics = payload.get("parser_diagnostics")
+    if parser_diagnostics:
+        lines.append(f"Parser diagnostics accepted without a finding ({len(parser_diagnostics)}):")
+        for diagnostic in parser_diagnostics:
+            location = format_source_location(
+                file=diagnostic["file"],
+                line=diagnostic["line"],
+                column=diagnostic["column"],
+                end_line=None,
+            )
+            prefix = f"  - [{_label(diagnostic['target'])}] {_label(diagnostic['program'])}"
+            if location:
+                prefix = f"{prefix}  {_label(location)}"
+            lines.append(f"{prefix}: {_diagnostic_label(diagnostic['code'])} - {_label(diagnostic['message'])}")
     baseline_block = payload.get("baseline")
     if baseline_block is not None:
         lines.append(_baseline_counts_text(baseline_block))
@@ -1824,16 +1862,32 @@ def command_findings(args: argparse.Namespace) -> int:
     _drain_quiet_warnings(options)
     record = _resolve_query_run(selector, project_path)
     flattened = flat_findings(record)
+    record_kinds = tuple(finding.finding.kind for finding in flattened)
     kinds = normalize_finding_filters(
         (str(value) for value in args.kind),
-        record_kinds=(finding.finding.kind for finding in flattened),
+        record_kinds=record_kinds,
     )
+    exclude_kinds = normalize_finding_filters(
+        (str(value) for value in args.exclude_kind),
+        record_kinds=record_kinds,
+    )
+    fields = normalize_finding_fields(str(value) for value in args.fields)
+    if fields and options.output_format not in {"json", "ndjson"}:
+        raise CliError(
+            "--fields applies only to json and ndjson output.",
+            code="usage_error",
+            exit_code=2,
+            details={"format": options.output_format},
+        )
+    min_severity = cast(Severity | None, args.min_severity)
     filters = FindingFilters(
         targets=tuple(str(value) for value in args.target),
         analyzers=requested_analyzers,
         modules=tuple(str(value) for value in args.module),
         exact_module=bool(args.exact_module),
         kinds=kinds,
+        exclude_kinds=exclude_kinds,
+        min_severity=min_severity,
     )
     findings = filter_findings(flattened, filters)
     matched = len(findings)
@@ -1843,24 +1897,38 @@ def command_findings(args: argparse.Namespace) -> int:
     group_by = cast(GroupBy, str(args.group_by))
     groups: list[FindingGroup] = group_findings(findings, group_by)
     summary: FindingsSummary = {**finding_summary(findings), "matched": matched}
+    filters_payload: FindingsFilters = {
+        "target": list(filters.targets),
+        "analyzer": list(filters.analyzers),
+        "module": list(filters.modules),
+        "exact_module": filters.exact_module,
+        "kind": list(filters.kinds),
+        "group_by": group_by,
+        "limit": limit,
+    }
+    if filters.exclude_kinds:
+        filters_payload["exclude_kind"] = list(filters.exclude_kinds)
+    if filters.min_severity is not None:
+        filters_payload["min_severity"] = filters.min_severity
+    if fields:
+        filters_payload["fields"] = list(fields)
     payload: FindingsPayload = {
         "schema_version": SCHEMA_VERSION,
         "command": "findings",
         "run": run_payload(record, project_path=project_path),
-        "filters": FindingsFilters(
-            target=list(filters.targets),
-            analyzer=list(filters.analyzers),
-            module=list(filters.modules),
-            exact_module=filters.exact_module,
-            kind=list(filters.kinds),
-            group_by=group_by,
-            limit=limit,
-        ),
+        "filters": filters_payload,
         "summary": summary,
         "groups": groups,
         "findings": [finding_payload(finding) for finding in findings],
     }
-    _emit_findings(options, payload=payload, findings=findings, text_lines=_findings_text(payload))
+    document_payload: Mapping[str, object] = projected_findings_payload(payload, fields) if fields else payload
+    _emit_findings(
+        options,
+        payload=document_payload,
+        findings=findings,
+        text_lines=_findings_text(payload),
+        finding_fields=fields,
+    )
     return 0
 
 
@@ -1922,6 +1990,8 @@ def command_show(args: argparse.Namespace) -> int:
         "run": run_payload(record, project_path=project_path),
         "finding": finding_payload(match),
     }
+    if args.context is not None:
+        payload["context"] = build_source_context(match, int(args.context))
     if options.output_format == "markdown":
         emit_text(_finding_markdown(payload), output=options.output)
     else:
@@ -1959,6 +2029,13 @@ def _finding_text(payload: ShowPayload) -> list[str]:
         lines.append(f"Explanation: {_label(finding['explanation'])}")
     if finding["suggestion"]:
         lines.append(f"Suggestion: {_label(finding['suggestion'])}")
+    context = payload.get("context")
+    if context is not None:
+        lines.append("Context:")
+        for entry in context["lines"]:
+            marker = ">" if entry["is_target"] else " "
+            source_text = sanitize_terminal_text(entry["text"], keep_tabs=True)
+            lines.append(f"  {marker} {entry['line']:>5} | {source_text}")
     return lines
 
 
@@ -1988,6 +2065,14 @@ def _finding_markdown(payload: ShowPayload) -> list[str]:
         lines.extend(["", "## Why it matters", "", _label(finding["explanation"])])
     if finding["suggestion"]:
         lines.extend(["", "## Suggested fix", "", _label(finding["suggestion"])])
+    context = payload.get("context")
+    if context is not None:
+        lines.extend(["", "## Context", "", "```text"])
+        for entry in context["lines"]:
+            marker = ">" if entry["is_target"] else " "
+            source_text = sanitize_terminal_text(entry["text"], keep_tabs=True)
+            lines.append(f"{marker} {entry['line']:>5} | {source_text}")
+        lines.append("```")
     return lines
 
 
@@ -2142,6 +2227,13 @@ def _run_failure_payload(failure: RunFailure) -> _RunFailurePayload:
         "line": failure.line,
         "column": failure.column,
     }
+
+
+def command_inspect(args: argparse.Namespace) -> int:
+    """Dispatch a read-only project query to the inspect command module."""
+    from ._inspect import run_inspect  # noqa: PLC0415
+
+    return run_inspect(args)
 
 
 def command_runs_list(args: argparse.Namespace) -> int:
@@ -2348,6 +2440,7 @@ __all__ = [
     "command_baseline_diff",
     "command_baseline_update",
     "command_findings",
+    "command_inspect",
     "command_project_check",
     "command_project_init",
     "command_project_migrate",

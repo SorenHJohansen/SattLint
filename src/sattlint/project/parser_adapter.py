@@ -57,6 +57,7 @@ from sattlint.parser_api import read_dependency_names as parser_read_dependency_
 from ..config.string_capacities import STANDARD_STRING_CAPACITIES, StringCapacities
 from ..core.syntax import CodeMode
 from ..graphics.graphics_helpers import attach_graphics_companion
+from ..models.load_diagnostics import SuppressedParserDiagnostic
 from ..models.project_graph import ProjectFailure, ProjectGraph
 from ..utils.casefolding import unit_equal, unit_key
 from ..validation.policy import error_for, notice_for
@@ -565,6 +566,7 @@ def _apply_diagnostics(
     for diagnostic in program.diagnostics:
         if diagnostic.code in _SUPPRESSED_DIAGNOSTIC_CODES:
             _count_diagnostic(graph.diagnostics.suppressed_diagnostics, diagnostic.code)
+            _record_suppressed_detail(graph, program, diagnostic)
             continue
         notice = notice_for(diagnostic)
         if diagnostic.code is DiagnosticCode.DATECODE_CONFLICT:
@@ -589,6 +591,27 @@ def _count_diagnostic(counts: dict[str, int], code: DiagnosticCode) -> None:
     """
     key = code.name
     counts[key] = counts.get(key, 0) + 1
+
+
+def _record_suppressed_detail(
+    graph: ProjectGraph,
+    program: SattLineProgram,
+    diagnostic: Diagnostic,
+) -> None:
+    """Keep the site of one suppressed diagnostic for the opt-in report."""
+    source_path = program.source_path
+    span = diagnostic.span
+    graph.diagnostics.record_suppressed_diagnostic(
+        SuppressedParserDiagnostic(
+            code=diagnostic.code.name,
+            message=diagnostic.message,
+            program=program.name,
+            file=None if source_path is None else str(source_path),
+            library=program.library or (None if source_path is None else source_path.parent.name),
+            line=None if span is None else span.line,
+            column=None if span is None else span.column,
+        )
+    )
 
 
 def _graph_has_name(graph: ProjectGraph, name: str, indexed_names: set[str]) -> bool:

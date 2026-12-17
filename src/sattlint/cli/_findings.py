@@ -6,6 +6,7 @@ import hashlib
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from ..application.findings import (
     AnalysisFinding,
@@ -16,16 +17,56 @@ from ..application.findings import (
     finding_kind_for_label,
     known_finding_kinds,
 )
+from ..parser_api import (
+    is_compressed,
+    load_source_text,
+    source_text_for_parse,
+    split_source_lines,
+)
 from ..runs import RunRecord, SkippedRun, list_runs, load_run, scan_runs
 from ..runs.finding_identity import FindingIdentity, finding_context, finding_identity_key, finding_site
 from ..runs.paths import same_project_path as _same_project_path
 from ..utils.casefolding import identifier_key
 from ._output import CliError
-from ._payloads import FindingGroup, FindingPayload, FindingSummary, GroupBy, RunPayload
+from ._payloads import (
+    FindingGroup,
+    FindingPayload,
+    FindingsPayload,
+    FindingSummary,
+    GroupBy,
+    RunPayload,
+    SourceContextLinePayload,
+    SourceContextPayload,
+)
 
 _PROJECT_ANALYZER_TARGET = ""
 
 _SEVERITY_ORDER: tuple[Severity, ...] = ("error", "warning", "info")
+_SEVERITY_RANK: dict[Severity, int] = {"info": 0, "warning": 1, "error": 2}
+
+#: The serialized field order of a finding payload.
+FINDING_FIELD_NAMES: tuple[str, ...] = (
+    "id",
+    "target",
+    "analyzer",
+    "analyzer_name",
+    "kind",
+    "severity",
+    "rule_id",
+    "module_path",
+    "module",
+    "site",
+    "context",
+    "message",
+    "explanation",
+    "suggestion",
+    "file",
+    "line",
+    "column",
+    "end_line",
+    "occurrence_count",
+    "data",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +202,8 @@ class FindingFilters:
     modules: tuple[str, ...] = ()
     exact_module: bool = False
     kinds: tuple[str, ...] = ()
+    exclude_kinds: tuple[str, ...] = ()
+    min_severity: Severity | None = None
 
 
 def _normalized_filter_values(
@@ -201,6 +244,132 @@ def normalize_finding_filters(
     """
     kind_index = {kind.casefold(): kind for kind in (*known_finding_kinds(), *record_kinds)}
     return _normalized_filter_values(kinds, accepted=kind_index, label="finding kind")
+
+
+def normalize_finding_fields(values: Iterable[str]) -> tuple[str, ...]:
+    """Resolve finding payload field names and reject an unknown field.
+
+    Values may repeat a flag or use comma-separated names. The result keeps the
+    serialized field order so filtered output is deterministic.
+    """
+    accepted = {identifier_key(name): name for name in FINDING_FIELD_NAMES}
+    selected: set[str] = set()
+    for raw in values:
+        for piece in raw.split(","):
+            text = piece.strip()
+            if not text:
+                raise CliError(
+                    "Finding field name must not be empty.",
+                    code="invalid_filter",
+                    exit_code=2,
+                    details={"filter": "field"},
+                )
+            name = accepted.get(identifier_key(text))
+            if name is None:
+                raise CliError(
+                    f"Unknown finding field {text!r}. Available fields: {', '.join(FINDING_FIELD_NAMES)}.",
+                    code="invalid_filter",
+                    exit_code=2,
+                    details={"filter": "field", "value": text, "available": list(FINDING_FIELD_NAMES)},
+                )
+            selected.add(identifier_key(name))
+    return tuple(name for name in FINDING_FIELD_NAMES if identifier_key(name) in selected)
+
+
+def project_finding_payload(payload: FindingPayload, fields: tuple[str, ...]) -> dict[str, object]:
+    """Keep only the selected serialized fields of one finding payload."""
+    selected = set(fields)
+    projected: dict[str, object] = {}
+    for key, value in payload.items():
+        if key in selected:
+            projected[key] = value
+    return projected
+
+
+def projected_findings_payload(payload: FindingsPayload, fields: tuple[str, ...]) -> dict[str, object]:
+    """Project each finding in a document while leaving the envelope intact."""
+    projected: dict[str, object] = dict(payload)
+    projected["findings"] = [project_finding_payload(item, fields) for item in payload["findings"]]
+    return projected
+
+
+def _display_lines(text: str) -> tuple[str, ...]:
+    """Split parse text into display lines without a trailing sentinel line."""
+    lines = split_source_lines(text)
+    if lines and lines[-1] == "":
+        return lines[:-1]
+    return lines
+
+
+def _source_display_lines(path: Path) -> tuple[str, ...]:
+    """Read SattLine display lines through the parser's source doors.
+
+    Plain and byte-coded sources keep their parse lines. Marker-compressed
+    sources use the decoded text when it keeps the same line structure, so the
+    line numbers still match parser spans and analyzer findings.
+    """
+    parse_text = source_text_for_parse(path)
+    parse_lines = _display_lines(parse_text)
+    if not is_compressed(parse_text):
+        return parse_lines
+    try:
+        decoded = load_source_text(path)
+    except (OSError, ValueError):
+        return parse_lines
+    decoded_lines = _display_lines(decoded)
+    if len(decoded_lines) != len(parse_lines):
+        return parse_lines
+    return decoded_lines
+
+
+def build_source_context(finding: FlatFinding, radius: int) -> SourceContextPayload:
+    """Read bounded source lines around a finding without touching the file."""
+    file = finding.finding.file
+    line = finding.finding.line
+    if not file or line is None:
+        raise CliError(
+            f"Finding {finding.id} has no source location to show context for.",
+            code="source_unavailable",
+            exit_code=2,
+            details={"finding_id": finding.id},
+        )
+    try:
+        source_lines = list(_source_display_lines(Path(file)))
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise CliError(
+            f"Could not read source file {file} for context: {exc}",
+            code="source_unavailable",
+            exit_code=2,
+            details={"finding_id": finding.id, "file": file},
+        ) from exc
+    if line < 1 or line > len(source_lines):
+        raise CliError(
+            f"Source line {line} is outside {file} ({len(source_lines)} line(s)).",
+            code="source_unavailable",
+            exit_code=2,
+            details={"finding_id": finding.id, "file": file, "line": line, "line_count": len(source_lines)},
+        )
+    raw_end = finding.finding.end_line
+    target_end_line = line if raw_end is None or raw_end < line else raw_end
+    target_end_line = min(target_end_line, len(source_lines))
+    start_line = max(1, line - radius)
+    end_line = min(len(source_lines), target_end_line + radius)
+    context_lines: list[SourceContextLinePayload] = [
+        {
+            "line": number,
+            "text": source_lines[number - 1],
+            "is_target": line <= number <= target_end_line,
+        }
+        for number in range(start_line, end_line + 1)
+    ]
+    return {
+        "file": file,
+        "start_line": start_line,
+        "end_line": end_line,
+        "target_line": line,
+        "target_end_line": target_end_line,
+        "lines": context_lines,
+    }
 
 
 def _module_path_key(value: str) -> str:
@@ -308,13 +477,19 @@ def filter_findings(findings: Iterable[FlatFinding], filters: FindingFilters) ->
     targets = {identifier_key(value) for value in filters.targets}
     analyzers = set(canonicalize_analyzer_keys(list(filters.analyzers)))
     kinds = {value.casefold() for value in filters.kinds}
+    excluded_kinds = {value.casefold() for value in filters.exclude_kinds}
     selected: list[FlatFinding] = []
     for finding in findings:
         if targets and identifier_key(finding.target) not in targets:
             continue
         if analyzers and finding.analyzer_key not in analyzers:
             continue
-        if kinds and finding.finding.kind.casefold() not in kinds:
+        kind_key = finding.finding.kind.casefold()
+        if kinds and kind_key not in kinds:
+            continue
+        if excluded_kinds and kind_key in excluded_kinds:
+            continue
+        if filters.min_severity is not None and _SEVERITY_RANK[finding.severity] < _SEVERITY_RANK[filters.min_severity]:
             continue
         if not _matches_module(finding.target, finding.module, filters.modules, exact=filters.exact_module):
             continue
@@ -532,15 +707,20 @@ def finding_summary(findings: Iterable[FlatFinding]) -> FindingSummary:
 
 
 __all__ = [
+    "FINDING_FIELD_NAMES",
     "FindingFilters",
     "FlatFinding",
     "analyzer_default_severity",
+    "build_source_context",
     "effective_finding_severity",
     "filter_findings",
     "finding_payload",
     "finding_summary",
     "flat_findings",
     "group_findings",
+    "normalize_finding_fields",
+    "project_finding_payload",
+    "projected_findings_payload",
     "resolve_run",
     "run_payload",
     "validate_module_filters",

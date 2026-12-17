@@ -8,7 +8,24 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ## [Unreleased]
 
+## [2026.12.2] - 2026-12-17
+
 ### Added
+
+- `sattlint inspect` adds read-only queries for one configured target:
+  `inspect symbol`, `inspect references`, and `inspect calls` use the semantic
+  snapshot, while `inspect modules` and `inspect mappings` report module
+  instances, nested modules, parameter mapping sources, resolved datatypes, and
+  target directions. Output is json, ndjson, or text.
+- `sattlint analyze --include-parser-diagnostics` reports the sites of parser
+  diagnostics accepted without a finding in a top-level `parser_diagnostics`
+  array and in the text report. The sites are kept for warm runs from the
+  completeness cache; default output stays unchanged.
+- `sattlint findings` adds `--exclude-kind`, `--min-severity`, and `--fields`.
+  The filters and field projection keep strict validation, and default query
+  documents keep their existing shape.
+- `sattlint show --context N` prints bounded surrounding source lines for a
+  finding in JSON, text, and Markdown without touching the source file.
 
 - The Analyze view shows the focused analyzer's name, key, category, description,
   and what it finds in a read-only detail area above the Run log. The area

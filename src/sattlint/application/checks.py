@@ -27,6 +27,7 @@ from ..core import profiling as profiling_module
 from ..core.debug import debug_enabled
 from ..core.progress import AnalysisProgressEvent, ProgressCallback, ProgressPhase
 from ..core.terminal import flush_stdout
+from ..models.load_diagnostics import SuppressedParserDiagnostic
 from ..models.project_graph import ProjectGraph
 from ..project import cache as report_cache_module
 from ..project import loading as project_loading_module
@@ -217,6 +218,7 @@ class _TargetCompletenessRecord:
 
     suppressed_diagnostics: dict[str, int]
     unavailable_libraries: tuple[str, ...]
+    suppressed_diagnostic_details: tuple[SuppressedParserDiagnostic, ...] = ()
 
 
 def _completeness_cache_key(
@@ -279,15 +281,18 @@ class _CompletenessLog:
         # from an older pickle, so the fields are always present.
         diagnostics = graph.diagnostics
         suppressed = dict(diagnostics.suppressed_diagnostics)
+        details = tuple(diagnostics.suppressed_diagnostic_details)
         unavailable = tuple(sorted(diagnostics.unavailable_libraries))
         self._entries[unit_key(target_name)] = TargetCompleteness(
             target_name=target_name,
             suppressed_diagnostics=dict(suppressed),
             unavailable_libraries=unavailable,
+            suppressed_diagnostic_details=details,
         )
         return _TargetCompletenessRecord(
             suppressed_diagnostics=dict(suppressed),
             unavailable_libraries=unavailable,
+            suppressed_diagnostic_details=details,
         )
 
     def record_from_cache(self, target_name: str, record: _TargetCompletenessRecord | None) -> None:
@@ -296,6 +301,7 @@ class _CompletenessLog:
             suppressed_diagnostics={} if record is None else dict(record.suppressed_diagnostics),
             unavailable_libraries=() if record is None else record.unavailable_libraries,
             from_cache=True,
+            suppressed_diagnostic_details=() if record is None else record.suppressed_diagnostic_details,
         )
 
     def snapshot(self) -> tuple[TargetCompleteness, ...]:

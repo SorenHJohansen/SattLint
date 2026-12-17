@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
 from ..analyzers.registry import AnalyzerMetadataDict
-from ..types import JsonObject
+from ..types import JsonObject, JsonValue
 
 if TYPE_CHECKING:
     from ..application.findings import Severity
@@ -103,6 +103,21 @@ class FindingPayload(TypedDict):
     end_line: int | None
     occurrence_count: int
     data: JsonObject
+
+
+class SourceContextLinePayload(TypedDict):
+    line: int
+    text: str
+    is_target: bool
+
+
+class SourceContextPayload(TypedDict):
+    file: str
+    start_line: int
+    end_line: int
+    target_line: int
+    target_end_line: int
+    lines: list[SourceContextLinePayload]
 
 
 class RunPayload(TypedDict):
@@ -240,6 +255,17 @@ class BaselineDiffPayload(TypedDict):
     baseline: BaselineBlockPayload
 
 
+class ParserDiagnosticPayload(TypedDict):
+    target: str
+    program: str
+    code: str
+    file: str | None
+    library: str | None
+    line: int | None
+    column: int | None
+    message: str
+
+
 class AnalyzePayload(TypedDict):
     schema_version: int
     command: str
@@ -256,6 +282,8 @@ class AnalyzePayload(TypedDict):
     failed_targets: NotRequired[int]
     # Present only when the run was compared with a baseline.
     baseline: NotRequired[BaselineBlockPayload]
+    # Present only when --include-parser-diagnostics was requested.
+    parser_diagnostics: NotRequired[list[ParserDiagnosticPayload]]
 
 
 class RunAnalyzerPayload(TypedDict):
@@ -281,6 +309,10 @@ class FindingsFilters(TypedDict):
     kind: list[str]
     group_by: GroupBy
     limit: int | None
+    # Present only when the corresponding filter was requested.
+    exclude_kind: NotRequired[list[str]]
+    min_severity: NotRequired[Severity]
+    fields: NotRequired[list[str]]
 
 
 class FindingsPayload(TypedDict):
@@ -298,6 +330,95 @@ class ShowPayload(TypedDict):
     command: str
     run: RunPayload
     finding: FindingPayload
+    # Present only when --context N was requested.
+    context: NotRequired[SourceContextPayload]
+
+
+type InspectModuleKind = Literal["single_module", "frame_module", "moduletype_instance"]
+type InspectMappingDirection = Literal["input", "output", "inout", "unknown"]
+type InspectMappingSourceKind = Literal["variable", "literal", "global", "unknown"]
+
+
+class InspectMappingPayload(TypedDict):
+    module_path: list[str]
+    instance_name: str
+    moduletype_name: str | None
+    source_file: str | None
+    target: str
+    source: str | None
+    source_kind: InspectMappingSourceKind
+    source_literal: JsonValue
+    is_global: bool
+    is_duration: bool
+    declared_datatype: str | None
+    source_datatype: str | None
+    target_direction: InspectMappingDirection
+    line: int | None
+    column: int | None
+
+
+class InspectModulePayload(TypedDict):
+    module_path: list[str]
+    instance_name: str
+    kind: InspectModuleKind
+    moduletype_name: str | None
+    moduletype_origin_file: str | None
+    moduletype_origin_library: str | None
+    source_file: str | None
+    line: int | None
+    column: int | None
+    mappings: list[InspectMappingPayload]
+
+
+class InspectSymbolPayload(TypedDict):
+    canonical_path: str
+    kind: str
+    datatype: str | None
+    declaration_module_path: list[str]
+    display_module_path: list[str]
+    field_path: str | None
+    source_file: str | None
+    source_library: str | None
+    line: int | None
+    column: int | None
+    initializer: str | None
+    modifiers: list[str]
+
+
+class InspectReferencePayload(TypedDict):
+    canonical_path: str
+    source_file: str | None
+    source_library: str | None
+    line: int
+    column: int
+    length: int
+    text: str
+
+
+class InspectCallParameterPayload(TypedDict):
+    name: str
+    datatype: str
+    direction: str
+
+
+class InspectCallPayload(TypedDict):
+    name: str
+    call_kind: str
+    module_path: list[str]
+    source_file: str | None
+    source_library: str | None
+    parameters: list[InspectCallParameterPayload]
+
+
+class InspectPayload[RecordT](TypedDict):
+    schema_version: int
+    command: str
+    project: str
+    target: str
+    query: NotRequired[str]
+    module_filter: NotRequired[list[str]]
+    count: int
+    records: list[RecordT]
 
 
 __all__ = [
@@ -324,11 +445,24 @@ __all__ = [
     "FindingsPayload",
     "FindingsSummary",
     "GroupBy",
+    "InspectCallParameterPayload",
+    "InspectCallPayload",
+    "InspectMappingDirection",
+    "InspectMappingPayload",
+    "InspectMappingSourceKind",
+    "InspectModuleKind",
+    "InspectModulePayload",
+    "InspectPayload",
+    "InspectReferencePayload",
+    "InspectSymbolPayload",
+    "ParserDiagnosticPayload",
     "ProjectInfo",
     "ProjectPaths",
     "ProjectShowPayload",
     "RunAnalyzerPayload",
     "RunPayload",
     "ShowPayload",
+    "SourceContextLinePayload",
+    "SourceContextPayload",
     "TargetLoadFailurePayload",
 ]

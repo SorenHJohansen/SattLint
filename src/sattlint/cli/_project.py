@@ -102,6 +102,32 @@ def effective_project_config(project: SattLintProjectFile, *, quiet: bool = Fals
     return project.to_default_merged_config_dict(_load_user_config(quiet=quiet))
 
 
+def apply_target_filter(cfg: ConfigDict, requested: tuple[str, ...]) -> ConfigDict:
+    """Keep only configured targets named on the command line."""
+    if not requested:
+        return cfg
+    configured = [str(value) for value in cfg.get("analyzed_programs_and_libraries", [])]
+    by_key = {value.casefold(): value for value in configured}
+    selected: list[str] = []
+    missing: list[str] = []
+    for value in requested:
+        match = by_key.get(value.casefold())
+        if match is None:
+            missing.append(value)
+        elif match not in selected:
+            selected.append(match)
+    if missing:
+        raise CliError(
+            f"Unknown target(s): {', '.join(missing)}",
+            code="unknown_target",
+            exit_code=2,
+            details={"configured": configured},
+        )
+    filtered = dict(cfg)
+    filtered["analyzed_programs_and_libraries"] = selected
+    return cast(ConfigDict, filtered)
+
+
 def project_paths(cfg: ConfigDict) -> ProjectPaths:
     return {
         "program_dir": str(cfg.get("program_dir") or ""),
@@ -138,6 +164,7 @@ def project_payload(project: SattLintProjectFile, *, quiet: bool = False) -> Pro
 
 
 __all__ = [
+    "apply_target_filter",
     "drain_config_warnings",
     "effective_project_config",
     "project_paths",
