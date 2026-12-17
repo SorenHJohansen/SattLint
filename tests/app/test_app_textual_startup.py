@@ -19,11 +19,13 @@ from sattlint.cli import interaction as cli_interaction
 from sattlint.cli import startup as app
 from sattlint.cli.interaction import MenuInteraction
 from sattlint.config.types import ConfigDict
+from sattlint.project.io import init_project, save_project
 from sattlint.ui import _app_textual_app as app_textual_module
 from sattlint.ui import _app_textual_shared as app_textual_shared_module
 from tests.helpers.app_textual_support import (
     isolate_app_config_path,
     isolate_textual_projects,
+    make_textual_app,
     typed_cfg,
 )
 
@@ -490,3 +492,114 @@ def test_textual_pause_requests_are_noop() -> None:
     asyncio.run(bridge.pause_async())
 
     assert seen_kinds == []
+
+
+def test_textual_startup_auto_opens_the_only_saved_configuration(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    projects_dir = tmp_path / "only-saved"
+    projects_dir.mkdir()
+    project = init_project(projects_dir / "Solo.slproj")
+    monkeypatch.setattr("sattlint.config.paths.get_projects_dir", lambda: projects_dir)
+
+    async def _run() -> None:
+        app_instance = make_textual_app(project=False)
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            await pilot.pause()
+
+            assert app_instance._project_path == project.path
+            assert app_instance._status_message == f"Opened configuration: {project.path.name}"
+
+    asyncio.run(_run())
+
+
+def test_textual_startup_auto_open_refreshes_the_ast_cache_when_targets_exist(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    projects_dir = tmp_path / "target-saved"
+    projects_dir.mkdir()
+    project = init_project(projects_dir / "Targets.slproj")
+    project.data["analyzed_programs_and_libraries"] = ["TargetA"]
+    save_project(project.path, project.data)
+    monkeypatch.setattr("sattlint.config.paths.get_projects_dir", lambda: projects_dir)
+    refreshed: list[object] = []
+
+    def _ensure_ast_cache(cfg: ConfigDict, *, emit_output_fn: object | None = None) -> bool:
+        refreshed.append(cfg)
+        return True
+
+    async def _run() -> None:
+        app_instance = make_textual_app(project=False, ensure_ast_cache_fn=_ensure_ast_cache)
+        async with app_instance.run_test() as pilot:
+            for _ in range(10):
+                await pilot.pause()
+                if not app_instance._ast_refresh_pending:
+                    break
+
+            assert app_instance._project_path == project.path
+            assert refreshed == [app_instance._cfg]
+            assert app_instance._ast_refresh_pending is False
+
+    asyncio.run(_run())
+
+
+def test_textual_startup_waits_when_several_configurations_exist(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    projects_dir = tmp_path / "several-saved"
+    projects_dir.mkdir()
+    init_project(projects_dir / "Alpha.slproj")
+    init_project(projects_dir / "Beta.slproj")
+    monkeypatch.setattr("sattlint.config.paths.get_projects_dir", lambda: projects_dir)
+
+    async def _run() -> None:
+        app_instance = make_textual_app(project=False)
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            assert app_instance._project is None
+            output_text = getattr(app_instance.query_one("#output"), "text", "")
+            assert "Welcome to SattLint." in output_text
+
+    asyncio.run(_run())
+
+
+def test_textual_startup_falls_back_when_the_only_configuration_is_unreadable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    projects_dir = tmp_path / "broken-saved"
+    projects_dir.mkdir()
+    (projects_dir / "Broken.slproj").write_text("", encoding="utf-8")
+    monkeypatch.setattr("sattlint.config.paths.get_projects_dir", lambda: projects_dir)
+
+    async def _run() -> None:
+        app_instance = make_textual_app(project=False)
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            assert app_instance._project is None
+            output_text = getattr(app_instance.query_one("#output"), "text", "")
+            assert "Welcome to SattLint." in output_text
+
+    asyncio.run(_run())
+
+
+def test_textual_startup_continues_when_the_configuration_folder_is_unreadable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _unreadable() -> Path:
+        raise OSError("unreadable")
+
+    monkeypatch.setattr("sattlint.config.paths.get_projects_dir", _unreadable)
+
+    async def _run() -> None:
+        app_instance = make_textual_app(project=False)
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+
+            assert app_instance._project is None
+            output_text = getattr(app_instance.query_one("#output"), "text", "")
+            assert "Welcome to SattLint." in output_text
+
+    asyncio.run(_run())

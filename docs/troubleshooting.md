@@ -220,8 +220,9 @@ produced the ID, or use `latest`.
 ### A view says no configuration is open
 
 Create a configuration with **New Configuration**, or open a saved one with
-**Open Configuration**, in the top bar. The shell does not auto-discover a
-configuration.
+**Open Configuration**, in the top bar. The shell opens the only saved
+configuration automatically at startup and does not auto-discover a
+configuration from the working directory.
 
 ### Changes are not saved
 

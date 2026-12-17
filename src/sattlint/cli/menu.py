@@ -18,9 +18,9 @@ _HELP_TEXT = """--- Help ---
 SattLint analyzes configured programs and libraries together with their
 dependencies.
 
-SattLint starts with no configuration loaded. Use Open Configuration in the top
-bar to open an existing configuration, or New Configuration to create one,
-before analyzing.
+SattLint opens the only saved configuration automatically on startup. With none
+or several saved configurations, use Open Configuration in the top bar to open
+an existing configuration, or New Configuration to create one, before analyzing.
 
 Recommended first run:
 1. Use New Configuration (or Open Configuration) to create or open a configuration.

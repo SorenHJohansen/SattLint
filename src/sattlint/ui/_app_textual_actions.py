@@ -85,6 +85,7 @@ from ._app_textual_widgets import (
     _InteractionPane,
     _NumberPromptScreen,
     _ProjectPickerScreen,
+    _saved_configuration_paths,
 )
 
 if TYPE_CHECKING:
@@ -279,6 +280,7 @@ class _ActionsHost(_QueryHost, Protocol):
     def query[WidgetT: Widget](self, selector: type[WidgetT]) -> Iterable[WidgetT]: ...
 
     def call_after_refresh(self, callback: Callable[..., object], *args: object) -> bool: ...
+    def call_next(self, callback: Callable[..., object], *args: object) -> None: ...
     def call_from_thread[ReturnT](
         self, callback: Callable[..., ReturnT], *args: object, **kwargs: object
     ) -> ReturnT: ...
@@ -401,7 +403,9 @@ class _ActionsHost(_QueryHost, Protocol):
     def _apply_loaded_project(self, project: SattLintProjectFile) -> None: ...
     def _start_project_ast_refresh(self) -> None: ...
     def _finish_project_ast_refresh(self, result: _AstRefreshModalResult | None) -> None: ...
-    def _open_project_browser(self) -> None: ...
+    def _open_project_browser(self, *, auto_open_single: bool = True) -> None: ...
+    def _load_configuration_path(self, path: Path) -> bool: ...
+    def _auto_open_only_configuration(self) -> bool: ...
     def _confirm_delete_configuration(self, path: Path) -> None: ...
     def _new_project(self) -> None: ...
     def _persist_project(self, *, report_errors: bool = True) -> bool: ...
@@ -671,16 +675,31 @@ def _resolve_request(self: _ActionsHost, request: InteractionRequest, response: 
         pane.remove()
     self._refresh_shell_state()
     self._complete_request(request, response)
-    if request_callback is not None and not request.cancelled:
-        request_callback(response)
-    pending = _pending_interaction_queue(self)
-    if pending:
-        next_request, next_callback = pending.popleft()
-        self.present_request(next_request, next_callback)
-    elif self._active_request is None and previous_focus is not None and bool(previous_focus.is_mounted):
-        # Only take focus back when no other request or callback took the
-        # screen; restoring it would otherwise steal focus from the new pane.
-        self.call_after_refresh(previous_focus.focus)
+
+    def _resume_after_resolution() -> None:
+        if request_callback is not None and not request.cancelled:
+            request_callback(response)
+        pending = _pending_interaction_queue(self)
+        if pending:
+            next_request, next_callback = pending.popleft()
+            self.present_request(next_request, next_callback)
+        elif self._active_request is None and previous_focus is not None and bool(previous_focus.is_mounted):
+            # Only take focus back when no other request or callback took the
+            # screen; restoring it would otherwise steal focus from the new pane.
+            self.call_after_refresh(previous_focus.focus)
+
+    # A request callback commonly opens another screen. Running it inside the
+    # interaction pane's message handler registers that screen's dismissal
+    # callback on the pane, which this resolution is removing, so the callback
+    # would never run. Hand the work back to the app's message loop so the
+    # newly opened screen keeps a live requester.
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        # No running app to defer to (direct calls in tests): run inline.
+        _resume_after_resolution()
+    else:
+        self.call_next(_resume_after_resolution)
 
 
 def _project_display_name(project: SattLintProjectFile) -> str:
@@ -1554,7 +1573,40 @@ def _finish_project_ast_refresh(self: _ActionsHost, result: _AstRefreshModalResu
     self.call_after_refresh(self._focus_startup_control)
 
 
-def _open_project_browser(self: _ActionsHost) -> None:
+def _load_configuration_path(self: _ActionsHost, path: Path) -> bool:
+    try:
+        project = _load_project_fn(path)
+    except (ValueError, OSError) as exc:
+        self._report_error("Failed to load configuration", f"Failed to load configuration: {exc}")
+        return False
+    self._load_project_object(project)
+    self.set_status(f"Opened configuration: {path.name}", "success")
+    return True
+
+
+def _auto_open_only_configuration(self: _ActionsHost) -> bool:
+    """Open the sole saved configuration at startup, if there is exactly one."""
+    if self._project is not None:
+        return False
+    try:
+        projects_dir = config_module.get_projects_dir()
+    except OSError as exc:
+        _LOGGER.warning("Could not read the configuration folder: %s", exc)
+        return False
+    saved = _saved_configuration_paths(projects_dir)
+    if len(saved) != 1:
+        return False
+    try:
+        project = _load_project_fn(saved[0])
+    except (ValueError, OSError) as exc:
+        _LOGGER.warning("Could not open the only saved configuration: %s", exc)
+        return False
+    self._load_project_object(project)
+    self.set_status(f"Opened configuration: {saved[0].name}", "success")
+    return True
+
+
+def _open_project_browser(self: _ActionsHost, *, auto_open_single: bool = True) -> None:
     managed_projects_dir = _managed_projects_dir_or_report(self)
     if managed_projects_dir is None:
         return
@@ -1562,15 +1614,15 @@ def _open_project_browser(self: _ActionsHost) -> None:
     if not projects_dir.is_dir():
         projects_dir = Path.cwd().resolve()
 
+    if auto_open_single:
+        saved = _saved_configuration_paths(projects_dir)
+        if len(saved) == 1:
+            self._load_configuration_path(saved[0])
+            return
+
     def _on_project_result(result: Path | tuple[str, Path] | None) -> None:
         if isinstance(result, Path):
-            try:
-                project = _load_project_fn(result)
-            except (ValueError, OSError) as exc:
-                self._report_error("Failed to load configuration", f"Failed to load configuration: {exc}")
-                return
-            self._load_project_object(project)
-            self.set_status(f"Opened configuration: {result.name}", "success")
+            self._load_configuration_path(result)
             return
         if _is_delete_request(result):
             self._confirm_delete_configuration(result[1])
@@ -1604,7 +1656,7 @@ def _confirm_delete_configuration(self: _ActionsHost, path: Path) -> None:
             self._refresh_view()
             self._refresh_shell_state()
         self.set_status(f"Deleted configuration: {path.name}", "success")
-        self._open_project_browser()
+        self._open_project_browser(auto_open_single=False)
 
     self.present_request(
         InteractionRequest(
@@ -2060,7 +2112,9 @@ if TYPE_CHECKING:
         def _load_project_object(self, project: SattLintProjectFile) -> None: ...
         def _start_project_ast_refresh(self) -> None: ...
         def _finish_project_ast_refresh(self, result: _AstRefreshModalResult | None) -> None: ...
-        def _open_project_browser(self) -> None: ...
+        def _open_project_browser(self, *, auto_open_single: bool = True) -> None: ...
+        def _load_configuration_path(self, path: Path) -> bool: ...
+        def _auto_open_only_configuration(self) -> bool: ...
         def _confirm_delete_configuration(self, path: Path) -> None: ...
         def _new_project(self) -> None: ...
         def _persist_project(self, *, report_errors: bool = True) -> bool: ...
@@ -2139,6 +2193,8 @@ else:
         _start_project_ast_refresh = _start_project_ast_refresh
         _finish_project_ast_refresh = _finish_project_ast_refresh
         _open_project_browser = _open_project_browser
+        _load_configuration_path = _load_configuration_path
+        _auto_open_only_configuration = _auto_open_only_configuration
         _confirm_delete_configuration = _confirm_delete_configuration
         _new_project = _new_project
         _persist_project = _persist_project

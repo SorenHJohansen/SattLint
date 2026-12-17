@@ -515,13 +515,16 @@ class SattLintTextualAppImpl(
         self._refresh_view()
         self._refresh_shell_state()
         self._clear_session_output()
-        self._write_output(
-            "Welcome to SattLint.\n\n"
-            "No configuration is open yet. Use Open Configuration or New Configuration in the top bar "
-            "to load or create a configuration, then configure its setup and run analyses."
-        )
+        opened_only_configuration = self._auto_open_only_configuration()
+        if not opened_only_configuration:
+            self._write_output(
+                "Welcome to SattLint.\n\n"
+                "No configuration is open yet. Use Open Configuration or New Configuration in the top bar "
+                "to load or create a configuration, then configure its setup and run analyses."
+            )
         self._refresh_settings_width_class(self.size.width)
-        self._focus_startup_control()
+        if not opened_only_configuration:
+            self._focus_startup_control()
         if not update_checks_disabled():
             self._start_update_check()
 

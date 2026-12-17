@@ -211,8 +211,10 @@ Finding IDs are stable for the same finding across runs.
 sattlint
 ```
 
-The shell starts with no configuration loaded. Use **New Configuration** to
-create one, or **Open Configuration** to open a saved `.slproj`, then:
+The shell opens the only saved configuration automatically. With none or
+several saved configurations, it starts with no configuration loaded: use
+**New Configuration** to create one, or **Open Configuration** to open a saved
+`.slproj` (which opens directly when only one exists), then:
 
 1. Open **Configuration Settings** (`Ctrl+3`) to review targets, directories,
    and mode.

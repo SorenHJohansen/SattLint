@@ -1196,9 +1196,12 @@ def test_textual_setup_prompt_rejects_a_folder_that_does_not_exist(monkeypatch: 
     assert errors == [("Invalid folder", "'/definitely/missing/folder' is not an existing folder.")]
 
 
-def test_textual_open_configuration_menu_pushes_project_picker(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_textual_open_configuration_menu_pushes_project_picker(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    projects_dir = tmp_path / "pickable-projects"
+    projects_dir.mkdir()
+    for name in ("Alpha", "Beta"):
+        (projects_dir / f"{name}.slproj").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(app_textual_actions_module.config_module, "get_projects_dir", lambda: projects_dir)
     app_instance = make_textual_app()
     pushed: list[object] = []
     monkeypatch.setattr(app_instance, "push_screen", lambda screen, callback=None: pushed.append(screen))
@@ -1206,6 +1209,26 @@ def test_textual_open_configuration_menu_pushes_project_picker(
     app_instance.on_button_pressed(Button.Pressed(Button("", id="menu-file-open-project")))
     assert len(pushed) == 1
     assert type(pushed[0]).__name__ == "_ProjectPickerScreenImpl"
+
+
+def test_textual_open_configuration_auto_opens_the_only_saved_configuration(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    projects_dir = tmp_path / "single-project"
+    projects_dir.mkdir()
+    project = init_project(projects_dir / "Solo.slproj")
+    monkeypatch.setattr(app_textual_actions_module.config_module, "get_projects_dir", lambda: projects_dir)
+    app_instance = make_textual_app()
+    loaded: list[object] = []
+    monkeypatch.setattr(app_instance, "_load_project_object", lambda value: loaded.append(value))
+    monkeypatch.setattr(
+        app_instance, "push_screen", lambda *_args, **_kwargs: pytest.fail("the picker should be skipped")
+    )
+
+    app_instance._open_project_browser()
+
+    assert [getattr(value, "path", None) for value in loaded] == [project.path]
+    assert app_instance._status_message == f"Opened configuration: {project.path.name}"
 
 
 def test_textual_setup_analysis_settings_and_advanced_toggle() -> None:
