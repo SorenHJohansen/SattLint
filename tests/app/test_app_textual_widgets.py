@@ -416,7 +416,12 @@ def test_textual_dialog_close_restores_the_previous_focus() -> None:
 
             assert app_instance._active_request is not None
             app_instance._resolve_request(app_instance._active_request, True)
-            await pilot.pause()
+            # Resolution defers the callback and focus restore through the app
+            # message loop, so poll until the deferred focus lands.
+            for _ in range(10):
+                await pilot.pause()
+                if app_instance.focused is not None and app_instance.focused.id == "analyze-section-analyzers":
+                    break
 
             assert app_instance._active_request is None
             assert app_instance.focused is not None
