@@ -317,7 +317,7 @@
   "src/sattlint/analyzers/variables/__init__.py": {
     "any": 2,
     "cast": 0,
-    "object": 2,
+    "object": 3,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -386,8 +386,8 @@
   },
   "src/sattlint/analyzers/variables/_variables_effect_sources.py": {
     "any": 0,
-    "cast": 0,
-    "object": 3,
+    "cast": 1,
+    "object": 6,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1535,7 +1535,7 @@
   "tests/analyzers/variables/test_variables_effect_flow.py": {
     "any": 0,
     "cast": 0,
-    "object": 4,
+    "object": 6,
     "pyright": 1,
     "type_ignore": 0
   },

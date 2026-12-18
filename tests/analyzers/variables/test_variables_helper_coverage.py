@@ -401,6 +401,12 @@ def test_ordered_alias_links_settles_each_hop_before_its_parent() -> None:
 
     assert list(mapping_refs_module.ordered_alias_links([outer, inner])) == [inner, outer]
     assert list(mapping_refs_module.ordered_alias_links([inner, outer])) == [inner, outer]
+    assert list(mapping_refs_module.ordered_alias_links([outer, outer, inner])) == [inner, outer]
+    assert list(mapping_refs_module.ordered_alias_links([outer, (root, middle, "Left"), inner])) == [
+        inner,
+        outer,
+        (root, middle, "Left"),
+    ]
 
 
 def test_alias_back_propagation_reaches_the_root_whatever_the_link_order() -> None:

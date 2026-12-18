@@ -54,6 +54,7 @@ from ._datatype_leaf_index import LeafPathIndex
 from ._usage_tracker import UsageTracker
 from ._variable_issue_collection import VariablesIssueCollectionMixin
 from ._variable_traversal import VariablesTraversalMixin
+from ._variable_traversal_walk import _current_statement_text
 from ._variables_access import VariablesAccessMixin
 from ._variables_analyzer_facade import VariablesAnalyzerFacadeMixin
 from ._variables_contracts import TypedefUsageKey, VariablesContractsMixin
@@ -319,6 +320,14 @@ class VariablesAnalyzer(
         identifier_key("sortedeventtype"),
     }
 
+    @property
+    def _current_stmt_text(self) -> str:
+        return _current_statement_text(self)
+
+    @_current_stmt_text.setter
+    def _current_stmt_text(self, value: str) -> None:
+        self._current_stmt_text_cache = value
+
     def _resolve_variable_artifacts(
         self,
         shared_artifacts: AnalysisSharedArtifacts | None,
@@ -354,7 +363,8 @@ class VariablesAnalyzer(
             record_locations=not self._field_usage_only,
         )
         self._site_stack: list[str] = []
-        self._current_stmt_text: str = ""
+        self._current_stmt_text_cache: str | None = ""
+        self._current_stmt_obj: object = None
         selected_kinds = getattr(self, "_selected_issue_kinds", None)
         self._secure_candidate_facts: SecureCandidateFacts | None = (
             SecureCandidateFacts() if selected_kinds is None or IssueKind.SECURE_CANDIDATE in selected_kinds else None

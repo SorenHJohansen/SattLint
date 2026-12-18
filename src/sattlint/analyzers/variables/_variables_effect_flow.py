@@ -105,6 +105,37 @@ class EffectFlowTracker:
         self._canonical_path: CanonicalPathFn = canonical_path_fn
         self._record_access: RecordAccessFn = record_access_fn
         self._control_sources: list[set[EffectKey]] = []
+        # Folded declaration paths repeat for every reference in the same
+        # instance scope. Cache the folded segment tuple per path list object
+        # and revalidate identity so an id cannot be reused by a new list.
+        self._folded_path_cache: dict[int, tuple[list[str], tuple[str, ...]]] = {}
+        # Effective output keys form a monotone reverse reachability closure
+        # over edges that only grow during one run. Keep reverse adjacency and
+        # extend the closure incrementally instead of rebuilding it for every
+        # module type whose code is collected.
+        self._incoming_edges: dict[EffectKey, set[EffectKey]] = defaultdict(set)
+        self._edge_log: list[tuple[EffectKey, EffectKey]] = []
+        self._processed_edge_count = 0
+        self._effective_output_cache: set[EffectKey] = set()
+        for source_key, target_keys in effect_flow_edges.items():
+            for target_key in target_keys:
+                self._incoming_edges[target_key].add(source_key)
+                self._edge_log.append((source_key, target_key))
+
+    def reset_effective_output_cache(self) -> None:
+        """Clear the monotone closure after the owning analyzer resets its edges."""
+        self._incoming_edges.clear()
+        self._edge_log.clear()
+        self._processed_edge_count = 0
+        self._effective_output_cache.clear()
+
+    def _folded_path_segments(self, decl_module_path: list[str]) -> tuple[str, ...]:
+        cached = self._folded_path_cache.get(id(decl_module_path))
+        if cached is not None and cached[0] is decl_module_path:
+            return cached[1]
+        folded = tuple(identifier_key(segment) for segment in decl_module_path)
+        self._folded_path_cache[id(decl_module_path)] = (decl_module_path, folded)
+        return folded
 
     def effect_key_for_variable(
         self,
@@ -112,10 +143,10 @@ class EffectFlowTracker:
         decl_module_path: list[str],
     ) -> tuple[str, ...]:
         """Get the canonical effect key for a variable declaration."""
-        display_segments = (*decl_module_path, variable.name)
-        key = tuple(identifier_key(segment) for segment in display_segments)
-        if self.enabled:
-            self._effect_flow_display_names.setdefault(key, ".".join(display_segments))
+        folded_path = self._folded_path_segments(decl_module_path)
+        key = (*folded_path, identifier_key(variable.name))
+        if self.enabled and key not in self._effect_flow_display_names:
+            self._effect_flow_display_names[key] = ".".join((*decl_module_path, variable.name))
         return key
 
     def resolve_effect_key(
@@ -223,7 +254,12 @@ class EffectFlowTracker:
         """Record a flow edge from source to target key."""
         if not self.enabled or source_key is None or target_key is None:
             return
-        self._effect_flow_edges[source_key].add(target_key)
+        targets = self._effect_flow_edges[source_key]
+        if target_key in targets:
+            return
+        targets.add(target_key)
+        self._incoming_edges[target_key].add(source_key)
+        self._edge_log.append((source_key, target_key))
 
     @contextmanager
     def conditional_effects(
@@ -393,21 +429,29 @@ class EffectFlowTracker:
         if not self.enabled or not sink_keys:
             return set()
 
-        incoming_edges: dict[tuple[str, ...], set[tuple[str, ...]]] = defaultdict(set)
-        for source_key, target_keys in self._effect_flow_edges.items():
-            for target_key in target_keys:
-                incoming_edges[target_key].add(source_key)
+        effective_keys = self._effective_output_cache
+        pending: list[EffectKey] = []
+        for sink_key in sink_keys:
+            if sink_key not in effective_keys:
+                effective_keys.add(sink_key)
+                pending.append(sink_key)
 
-        effective_keys = set(sink_keys)
-        pending = list(sink_keys)
+        if self._processed_edge_count < len(self._edge_log):
+            new_edges = self._edge_log[self._processed_edge_count :]
+            self._processed_edge_count = len(self._edge_log)
+            for source_key, target_key in new_edges:
+                if target_key in effective_keys and source_key not in effective_keys:
+                    effective_keys.add(source_key)
+                    pending.append(source_key)
+
         while pending:
             target_key = pending.pop()
-            for source_key in incoming_edges.get(target_key, set()):
+            for source_key in self._incoming_edges.get(target_key, ()):
                 if source_key in effective_keys:
                     continue
                 effective_keys.add(source_key)
                 pending.append(source_key)
-        return effective_keys
+        return set(effective_keys)
 
     def _mark_nearest_declaration_usage(
         self,

@@ -36,9 +36,18 @@ def ordered_alias_links(links: Sequence[AliasLink]) -> Iterator[AliasLink]:
     recursive mappings finite.
     """
 
-    indexed = list(enumerate(links))
+    indexed: list[AliasLink] = []
     by_parent: dict[int, list[AliasLink]] = {}
-    for _index, link in indexed:
+    seen_links: set[tuple[int, int, str]] = set()
+    for link in links:
+        # Repeated instances of one module type build the same declaration
+        # link over and over. Copying its usage once is enough; duplicates only
+        # repeat the whole usage merge.
+        link_key = (id(link[0]), id(link[1]), link[2])
+        if link_key in seen_links:
+            continue
+        seen_links.add(link_key)
+        indexed.append(link)
         by_parent.setdefault(id(link[0]), []).append(link)
 
     settled: set[int] = set()
@@ -57,7 +66,7 @@ def ordered_alias_links(links: Sequence[AliasLink]) -> Iterator[AliasLink]:
             visiting.discard(variable_id)
         settled.add(variable_id)
 
-    for _index, link in indexed:
+    for link in indexed:
         yield from _settle(link[0])
 
 
