@@ -404,6 +404,28 @@ Read them with `plugin_settings(context, "my-package")`. The table is validated
 as JSON-compatible data and is part of the analyzer settings fingerprint in the
 report cache key.
 
+### Plugin management
+
+The Textual Plugins view and the supporting `sattlint.plugins` package manage
+external plugin distributions in the active Python environment. The lifecycle
+has four separate concepts:
+
+- **Installation:** which plugin distributions exist in the interpreter
+  environment. Managed through the Plugins view or an installer directly.
+- **Activation:** which installed distributions are enabled and load
+  successfully. Disabled distributions are recorded in user-level
+  `plugins.json` next to `config.toml`, never in `.slproj`.
+- **Selection:** which analyzers the open configuration selects in `analyzers`.
+- **Configuration:** values under `[analysis.plugin_settings.<namespace>]`.
+
+A project file never installs, activates, removes, or loads a plugin. The
+manager refuses system and externally managed Python environments, protects
+SattLint and its runtime dependency closure from dependency changes, verifies
+new installations in a short-lived subprocess, and requires a restart after
+environment or activation changes. Installation and verification are not a
+security sandbox: plugins are third-party Python code and may execute during
+installation and loading. See [Interactive UI](interactive-ui.md#plugins-view).
+
 #### In-process analyzer registration
 
 `register_analyzer` also remains available for tests and embedding. That path

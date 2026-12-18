@@ -803,6 +803,176 @@
             align: right middle;
         }
 
+        #plugins-browser {
+            width: 100%;
+            height: 1fr;
+            margin-top: 1;
+            padding: 0;
+        }
+
+        #plugins-list-section {
+            width: 2fr;
+            height: 1fr;
+        }
+
+        #plugins-detail-section {
+            width: 3fr;
+            height: 1fr;
+            margin-left: 1;
+            padding: 0 1;
+            background: #b9d9df;
+            border: tall #0077b3;
+            overflow-y: auto;
+        }
+
+        #plugins-actions,
+        #plugins-item-actions,
+        #plugins-environment-actions {
+            height: auto;
+            layout: horizontal;
+            margin-bottom: 1;
+        }
+
+        #plugins-actions Button.raised-button,
+        #plugins-item-actions Button.raised-button,
+        #plugins-environment-actions Button.raised-button {
+            width: auto;
+            margin-right: 1;
+            text-wrap: nowrap;
+        }
+
+        #plugins-list-title {
+            text-style: bold;
+            margin-bottom: 1;
+        }
+
+        #plugins-empty {
+            color: #58787e;
+            margin-bottom: 1;
+        }
+
+        #plugins-listview {
+            height: 1fr;
+            background: #b9d9df;
+            color: #001ba3;
+            border: tall #0077b3;
+        }
+
+        #plugins-listview > ListItem {
+            background: transparent;
+            color: #001ba3;
+        }
+
+        #plugins-listview > ListItem.-highlight {
+            background: #0077b3;
+            color: #fbfbee;
+        }
+
+        #plugins-detail-scroll {
+            height: 1fr;
+            min-height: 4;
+            overflow-y: auto;
+        }
+
+        #plugins-detail,
+        #plugins-environment {
+            width: 100%;
+            height: auto;
+            color: #001ba3;
+            background: transparent;
+        }
+
+        #plugins-environment {
+            margin-top: 1;
+            padding-top: 1;
+            border-top: solid #58787e;
+        }
+
+        #plugins-restart-banner {
+            height: auto;
+            padding: 1 2;
+            background: #ffd166;
+            color: #4a2d00;
+            text-style: bold;
+        }
+
+        #plugin-install-dialog,
+        #plugin-remove-dialog {
+            width: 90%;
+            max-width: 110;
+            height: auto;
+            max-height: 90%;
+            margin: 1 2;
+            padding: 1 2;
+            background: #f4efde;
+            border: tall #0077b3;
+            overflow-y: auto;
+        }
+
+        #plugin-install-title {
+            text-style: bold;
+            color: #16323b;
+        }
+
+        #plugin-source-choices {
+            height: auto;
+            layout: horizontal;
+            margin: 1 0;
+        }
+
+        #plugin-source-choices Button.source-choice {
+            width: auto;
+            margin-right: 1;
+            text-wrap: nowrap;
+        }
+
+        #plugin-source-choices Button.source-choice-selected {
+            background: #0077b3;
+            color: #fbfbee;
+        }
+
+        #plugin-source-row {
+            height: auto;
+            layout: horizontal;
+            margin: 0 0 1 0;
+        }
+
+        #plugin-source-value {
+            width: 1fr;
+        }
+
+        #plugin-preview-scroll,
+        #plugin-install-log-scroll {
+            height: auto;
+            max-height: 12;
+            margin: 1 0;
+            overflow-y: auto;
+        }
+
+        #plugin-preview,
+        #plugin-install-status,
+        #plugin-remove-detail {
+            width: 100%;
+            height: auto;
+            color: #001ba3;
+            background: #e6decb;
+            padding: 0 1;
+        }
+
+        #plugin-install-actions,
+        #plugin-remove-actions {
+            height: auto;
+            layout: horizontal;
+            margin-top: 1;
+        }
+
+        #plugin-install-actions Button.raised-button,
+        #plugin-remove-actions Button.raised-button {
+            width: auto;
+            margin-right: 1;
+            text-wrap: nowrap;
+        }
+
         .is-hidden {
             display: none;
         }

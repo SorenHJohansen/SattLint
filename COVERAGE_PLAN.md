@@ -368,6 +368,7 @@ a fragment no longer appears on a coverage pragma line.
 | `cache/__init__.py` | `Windows has no user ids` | Windows has no user ids, so the fallback names the default writer for the cache key path. | post-8 |
 | `ui/_app_textual_actions.py` | `runtime-only fallback` | Runtime-only fallback in the action worker; a handler failure is reported through the UI. | post-8 |
 | `ui/_app_textual_widgets.py` | `only reached on an unsupported Textual install` | Private Textual import guard; it only runs on a Textual version outside the pinned `>=8.2.7,<9` range. | post-8 |
+| `plugins/verification.py` | `module execution entry point` | Module execution entry guard for `python -m sattlint.plugins.verification`. | post-8 |
 
 Resolved after Wave 8:
 
