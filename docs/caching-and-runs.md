@@ -109,6 +109,13 @@ re-resolves and re-indexes the project without re-parsing unchanged files.
   Windows that field is the creation instant, so nothing a write does is visible
   in the stats; the memo is disabled there and every read hashes the files
   again.
+- A report write verifies the snapshot captured before the analyzer ran. On
+  POSIX, one snapshot per target is reused across its analyzers while the
+  recorded stats still match, so unchanged files are not hashed once per
+  analyzer. A stat mismatch refuses the write, and platforms without an
+  observable status-change instant always verify the file digests again.
+- Presentation and completeness entries are rewritten only when the current
+  entry does not already hold the same value.
 - The signing key lives one level above the cache root, so copying or clearing
   the cache tree does not copy the key along with the data.
 - A missing key means a payload cannot be verified and is treated as a miss.

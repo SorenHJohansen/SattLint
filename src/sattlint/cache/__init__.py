@@ -45,14 +45,17 @@ __all__ = [
     "CacheableReport",
     "ManifestDocument",
     "ManifestEntry",
+    "ManifestSnapshot",
     "build_analysis_report_cache",
     "build_ast_cache",
     "cache_dir_location",
     "cacheable_report_payload",
+    "capture_manifest_snapshot",
     "compute_analysis_report_cache_key",
     "get_cache_dir",
     "get_cache_dir_or_none",
     "get_cache_manager",
+    "manifest_snapshot_still_current",
     "payloads_over_budget",
     "snapshot_manifest",
 ]
@@ -63,6 +66,27 @@ type ManifestEntry = tuple[int, int, str]
 
 #: One manifest maps every tracked source path to its recorded revision.
 type CacheManifest = dict[str, ManifestEntry]
+
+#: Whether the status-change instant is usable to prove a snapshot unchanged
+#: without re-hashing every file. Like the manifest verdict memo, this is true
+#: only on POSIX: Windows keeps the creation instant in ``st_ctime_ns``.
+_MANIFEST_SNAPSHOT_STATS_ARE_SOUND = os.name == "posix"
+
+
+@dataclass(frozen=True, slots=True)
+class ManifestSnapshot:
+    """A file manifest paired with the cheap stats captured beside it.
+
+    The manifest is the durable form written to disk. ``stats`` is the in-process
+    proof captured by the same scan, so a save can confirm the files still match
+    the bytes the expensive work read without hashing them twice. It is never
+    serialized. ``ctime_ns`` is checked only where it observes a status change;
+    elsewhere the save falls back to hashing the manifest again.
+    """
+
+    manifest: CacheManifest
+    #: ``(path, mtime_ns, size, ctime_ns)`` for every manifest entry.
+    stats: tuple[tuple[str, int, int, int], ...]
 
 
 class ManifestDocument(TypedDict):
@@ -280,6 +304,22 @@ def _read_regular_entry(path: Path, *, read_limit: int, size_limit: int = MAX_CA
     return data
 
 
+def _regular_cache_entry_is_available(path: Path, *, size_limit: int = MAX_CACHE_ENTRY_BYTES) -> bool:
+    """Whether *path* is a regular, non-link cache file within the read ceiling.
+
+    This is a cheap preflight check only. The keyed reader still opens and
+    verifies the bytes it uses; checking availability lets a batch caller refuse
+    a missing entry before paying any unpickle cost for its siblings.
+    """
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    if _is_symlink_or_reparse_point(info) or not stat.S_ISREG(info.st_mode):
+        return False
+    return 0 < info.st_size <= size_limit
+
+
 def _manifest_has_expected_shape(path: Path) -> bool:
     """Whether *path* holds a manifest header this module could have written.
 
@@ -395,8 +435,15 @@ def _manifest_document(loaded: object) -> ManifestDocument | None:
     return ManifestDocument(cache_key=cache_key, files=files)
 
 
-def _snapshot_manifest(files: Iterable[Path]) -> CacheManifest | None:
+def capture_manifest_snapshot(files: Iterable[Path]) -> ManifestSnapshot | None:
+    """Capture one manifest and its stat proof in a single pass over *files*.
+
+    The proof lets a later save confirm the same bytes without re-hashing every
+    file on a platform where the status-change instant observes writes. An empty
+    file set is not a cache entry at all.
+    """
     manifest: CacheManifest = {}
+    stats: list[tuple[str, int, int, int]] = []
     for path in files:
         stat_result = _safe_stat(path)
         if stat_result is None:
@@ -404,10 +451,36 @@ def _snapshot_manifest(files: Iterable[Path]) -> CacheManifest | None:
         digest = _source_digest(path)
         if digest is None:
             return None
-        manifest[str(path)] = (stat_result.st_mtime_ns, stat_result.st_size, digest)
-    # Nothing to validate against means nothing can ever go stale, so an empty
-    # file set is not a cache entry at all.
-    return manifest or None
+        path_str = str(path)
+        manifest[path_str] = (stat_result.st_mtime_ns, stat_result.st_size, digest)
+        stats.append((path_str, stat_result.st_mtime_ns, stat_result.st_size, stat_result.st_ctime_ns))
+    if not manifest:
+        return None
+    return ManifestSnapshot(manifest=manifest, stats=tuple(stats))
+
+
+def manifest_snapshot_still_current(snapshot: ManifestSnapshot) -> bool:
+    """Whether *snapshot* still describes the files on disk.
+
+    The recorded modification instant and size must match every entry, and on a
+    platform with an observable status-change instant the status-change instant
+    must match too so a same-size edit with a restored modification instant is
+    still noticed.
+    """
+    if len(snapshot.stats) != len(snapshot.manifest):
+        return False
+    for path_str, mtime_ns, size, ctime_ns in snapshot.stats:
+        info = _safe_stat(Path(path_str))
+        if info is None or info.st_mtime_ns != mtime_ns or info.st_size != size:
+            return False
+        if _MANIFEST_SNAPSHOT_STATS_ARE_SOUND and info.st_ctime_ns != ctime_ns:
+            return False
+    return True
+
+
+def _snapshot_manifest(files: Iterable[Path]) -> CacheManifest | None:
+    snapshot = capture_manifest_snapshot(files)
+    return None if snapshot is None else snapshot.manifest
 
 
 def snapshot_manifest(files: Iterable[Path]) -> CacheManifest | None:

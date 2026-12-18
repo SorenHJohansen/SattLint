@@ -98,6 +98,15 @@ class _ReportCacheStub:
     def load(self, key: str) -> object | None:
         return self.payloads.get(key)
 
+    def load_many_if_current(self, keys: list[str]) -> dict[str, object] | None:
+        loaded: dict[str, object] = {}
+        for key in keys:
+            payload = self.load(key)
+            if payload is None:
+                return None
+            loaded[key] = payload
+        return loaded
+
     def clear(self, key: str) -> None:
         self.cleared.append(key)
 

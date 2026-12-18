@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 import pickle
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -122,6 +122,10 @@ class ASTCache:
     def __init__(self, cache_dir: Path):
         self.cache_dir = cache_dir
         self.cache_dir.mkdir(parents=True, exist_ok=True)
+        # The manifest a validated load just proved, kept only long enough for
+        # the caller to read its file list without opening and verifying the
+        # same signed document a second time.
+        self._verified_manifest: tuple[str, cache_module.CacheManifest] | None = None
         self._startup_prune_result = self.prune_startup_entries()
 
     def _path(self, key: str) -> Path:
@@ -170,7 +174,8 @@ class ASTCache:
         return manifest is not None and cache_module._validate_manifest(manifest)
 
     def manifest_paths(self, key: str) -> frozenset[Path]:
-        manifest = self.load_manifest(key)
+        verified = self._verified_manifest
+        manifest = verified[1] if verified is not None and verified[0] == key else self.load_manifest(key)
         if manifest is None:
             return frozenset()
         return frozenset(Path(path_str) for path_str in manifest)
@@ -233,6 +238,8 @@ class ASTCache:
         # paired with the previous payload instead of blessing a stale one.
         cache_module._save_pickle_payload(self._path(key), payload)
         cache_module._save_manifest_payload(self._manifest_path(key), manifest, cache_key=key)
+        if self._verified_manifest is not None and self._verified_manifest[0] == key:
+            self._verified_manifest = None
         self._prune_after_save()
 
     def _prune_after_save(self) -> None:
@@ -251,14 +258,18 @@ class ASTCache:
     def load_validated(self, key: str) -> object | None:
         manifest = self.load_manifest(key)
         if manifest is None:
+            self._verified_manifest = None
             return None
 
         # Validate the file snapshot before unpickling: a stale entry must not
         # pay the deserialization cost only to be thrown away.
         if not cache_module._validate_manifest(manifest):
+            self._verified_manifest = None
             return None
 
-        return self.load(key)
+        payload = self.load(key)
+        self._verified_manifest = (key, manifest) if payload is not None else None
+        return payload
 
     def prune_startup_entries(self) -> cache_module.CachePruneResult:
         removed_payloads = 0
@@ -327,6 +338,8 @@ class ASTCache:
         # best-effort and must not raise into the caller's action.
         cache_module._remove_file(self._path(key))
         cache_module._remove_file(self._manifest_path(key))
+        if self._verified_manifest is not None and self._verified_manifest[0] == key:
+            self._verified_manifest = None
 
 
 class AnalysisReportCache:
@@ -411,6 +424,19 @@ class AnalysisReportCache:
             self._manifest_verdicts[identity] = _ManifestVerdict(stats=stats or (), valid=valid)
         return valid
 
+    def _load_validated_payload(self, key: str, manifest: cache_module.CacheManifest) -> object | None:
+        """The payload for *key* when it belongs to *manifest*, else ``None``."""
+        payload = cache_module._load_pickle_payload(self._path(key))
+        payload_map = cache_module._as_mapping(payload)
+        if (
+            payload_map is None
+            or payload_map.get("version") != cache_module.ANALYSIS_REPORT_CACHE_VERSION
+            or payload_map.get("cache_key") != key
+            or payload_map.get("files") != manifest
+        ):
+            return None
+        return payload
+
     def load(self, key: str) -> object | None:
         """The stored payload for *key*, or ``None`` unless it is provably current.
 
@@ -423,16 +449,51 @@ class AnalysisReportCache:
         if manifest is None or not self._manifest_is_current(manifest, memoize=True):
             return None
 
-        payload = cache_module._load_pickle_payload(self._path(key))
-        payload_map = cache_module._as_mapping(payload)
-        if (
-            payload_map is None
-            or payload_map.get("version") != cache_module.ANALYSIS_REPORT_CACHE_VERSION
-            or payload_map.get("cache_key") != key
-            or payload_map.get("files") != manifest
-        ):
-            return None
-        return payload
+        return self._load_validated_payload(key, manifest)
+
+    def load_many_if_current(self, keys: Sequence[str]) -> dict[str, object] | None:
+        """Load every key only when all of them are present and current.
+
+        Every manifest is read and proven, and every payload file is checked for
+        availability, before any payload is deserialized. A missing or stale
+        entry therefore costs no unpickle for its siblings, while the returned
+        payloads still pass the same manifest, key, version, and snapshot
+        checks as :meth:`load`.
+        """
+        if not keys:
+            return {}
+        manifests: list[tuple[str, cache_module.CacheManifest]] = []
+        for key in keys:
+            manifest = cache_module._load_manifest_payload(self._manifest_path(key), cache_key=key)
+            if manifest is None or not self._manifest_is_current(manifest, memoize=True):
+                return None
+            if not cache_module._regular_cache_entry_is_available(self._path(key)):
+                return None
+            manifests.append((key, manifest))
+        payloads: dict[str, object] = {}
+        for key, manifest in manifests:
+            payload = self._load_validated_payload(key, manifest)
+            if payload is None:
+                return None
+            payloads[key] = payload
+        return payloads
+
+    @staticmethod
+    def _snapshot_is_current(
+        snapshot: cache_module.CacheManifest | cache_module.ManifestSnapshot,
+    ) -> tuple[cache_module.CacheManifest, bool]:
+        """The manifest and whether it is proven current without re-hashing.
+
+        A plain manifest carries no captured stats, so it is validated by
+        hashing every file as before. A captured snapshot is proven by its
+        recorded stats on a platform where the status-change instant observes
+        writes; every other platform falls back to hashing the manifest.
+        """
+        if isinstance(snapshot, cache_module.ManifestSnapshot):
+            if _MANIFEST_VERDICT_MEMO_IS_SOUND and cache_module.manifest_snapshot_still_current(snapshot):
+                return snapshot.manifest, True
+            return snapshot.manifest, False
+        return snapshot, False
 
     def save(
         self,
@@ -441,7 +502,7 @@ class AnalysisReportCache:
         report: object,
         files: Iterable[Path],
         presented: bool = False,
-        snapshot: cache_module.CacheManifest | None = None,
+        snapshot: cache_module.CacheManifest | cache_module.ManifestSnapshot | None = None,
     ) -> bool:
         """Store *report* with the snapshot that proves it current.
 
@@ -449,16 +510,30 @@ class AnalysisReportCache:
         after that snapshot makes this report describe an older revision, so
         pairing it with the new bytes would replay stale findings until the next
         edit; the write is refused instead. Without a snapshot the manifest is
-        taken now.
+        taken now. A :class:`ManifestSnapshot` carries the stated proof captured
+        with the manifest, so an unchanged tree is not hashed twice; a plain
+        manifest and every platform without an observable status-change instant
+        still verify the bytes before writing.
         """
         if snapshot is None:
-            manifest = cache_module._snapshot_manifest(files)
-            if manifest is None:
+            captured = cache_module.capture_manifest_snapshot(files)
+            if captured is None:
                 return False
+            manifest = captured.manifest
         else:
-            if not cache_module._validate_manifest(snapshot):
-                return False
-            manifest = snapshot
+            manifest, proven = self._snapshot_is_current(snapshot)
+            if not proven:
+                # The captured stats moved while the work ran: the files no
+                # longer describe the manifest, so refuse the write instead of
+                # blessing an older result with newer bytes.
+                if (
+                    isinstance(snapshot, cache_module.ManifestSnapshot)
+                    and _MANIFEST_VERDICT_MEMO_IS_SOUND
+                    and not cache_module.manifest_snapshot_still_current(snapshot)
+                ):
+                    return False
+                if not cache_module._validate_manifest(manifest):
+                    return False
 
         payload: dict[str, object] = {
             "version": cache_module.ANALYSIS_REPORT_CACHE_VERSION,
@@ -481,6 +556,32 @@ class AnalysisReportCache:
             # cannot prove. That is a miss, not a corrupt hit.
             return False
         return True
+
+    def save_if_changed(
+        self,
+        key: str,
+        *,
+        report: object,
+        files: Iterable[Path],
+        presented: bool = False,
+        snapshot: cache_module.CacheManifest | cache_module.ManifestSnapshot | None = None,
+    ) -> bool:
+        """Store *report* unless the proven-current entry already holds it.
+
+        Metadata entries such as a target presentation or completeness record
+        are rewritten on every full-path run. When the existing entry is current
+        and already stores the same value, skipping the write avoids another
+        snapshot hash and atomic replace.
+        """
+        existing = self.load(key)
+        existing_map = cache_module._as_mapping(existing)
+        if (
+            existing_map is not None
+            and existing_map.get("report") == report
+            and bool(existing_map.get("presented")) == presented
+        ):
+            return True
+        return self.save(key, report=report, files=files, presented=presented, snapshot=snapshot)
 
     def validate(self, payload: object, *, fast: bool = False) -> bool:
         payload_map = cache_module._as_mapping(payload)

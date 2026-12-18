@@ -246,8 +246,18 @@ def _save_completeness_record(
     if metadata is None:
         return
     project_key, manifest_files = metadata
+    key = _completeness_cache_key(report_cache_key, project_key)
+    save_if_changed = getattr(report_cache, "save_if_changed", None)
+    if callable(save_if_changed):
+        save_if_changed(
+            key,
+            report=record,
+            files=manifest_files,
+            presented=True,
+        )
+        return
     report_cache.save(
-        _completeness_cache_key(report_cache_key, project_key),
+        key,
         report=record,
         files=manifest_files,
         presented=True,
@@ -339,6 +349,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
     use_cache: bool = True,
     refresh_ast: bool = False,
     persist_run: bool = False,
+    build_module_tree: bool = False,
     project_path: str = "",
     iter_loaded_projects_fn: Callable[..., Iterator[LoadedProject]] | None = None,
     get_enabled_analyzers_fn: Callable[[], list[Any]] | None = None,
@@ -480,7 +491,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
         profiler=profiler,
         target_is_library_fn=resolved_target_is_library,
         emit_line=emit_line,
-        build_module_tree=persist_run,
+        build_module_tree=build_module_tree,
         progress=progress,
         report_detail=report_detail,
     )
@@ -500,12 +511,13 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
             for probe_name in probes:
                 # A cached target's graph is never loaded, so its counts come
                 # from the entry the cold run stored beside those reports.
+                probe = probes[probe_name]
                 completeness_log.record_from_cache(
                     probe_name,
                     _load_completeness_record(
                         report_cache,
                         report_cache_key=report_cache_key,
-                        project_key=project_application.cache_key_for_target(cfg, probe_name),
+                        project_key=probe.project_key or project_application.cache_key_for_target(cfg, probe_name),
                     ),
                 )
             with project_loading_module.parser_discovery_session(
@@ -579,7 +591,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
             project_path=project_path,
         )
         if stored is not None:
-            result = replace(result, run_id=stored.run_id)
+            result = replace(result, run_id=stored.run_id, stored_record=stored)
     return result
 
 
@@ -590,6 +602,7 @@ def run_checks_result(
     use_cache: bool = True,
     refresh_ast: bool = False,
     persist_run: bool = True,
+    build_module_tree: bool = False,
     project_path: str = "",
     iter_loaded_projects_fn: Callable[..., Iterator[LoadedProject]] | None = None,
     get_enabled_analyzers_fn: Callable[[], list[Any]] | None = None,
@@ -605,6 +618,7 @@ def run_checks_result(
         use_cache=use_cache,
         refresh_ast=refresh_ast,
         persist_run=persist_run,
+        build_module_tree=build_module_tree,
         project_path=project_path,
         iter_loaded_projects_fn=iter_loaded_projects_fn,
         get_enabled_analyzers_fn=get_enabled_analyzers_fn,
@@ -621,6 +635,7 @@ def run_checks(
     *,
     use_cache: bool = True,
     refresh_ast: bool = False,
+    build_module_tree: bool = False,
     project_path: str = "",
     iter_loaded_projects_fn: Callable[..., Iterator[LoadedProject]] | None = None,
     get_enabled_analyzers_fn: Callable[[], list[Any]] | None = None,
@@ -636,6 +651,7 @@ def run_checks(
         use_cache=use_cache,
         refresh_ast=refresh_ast,
         persist_run=True,
+        build_module_tree=build_module_tree,
         project_path=project_path,
         iter_loaded_projects_fn=iter_loaded_projects_fn,
         get_enabled_analyzers_fn=get_enabled_analyzers_fn,

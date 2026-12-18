@@ -132,6 +132,7 @@ def collect_checks_result(
     use_cache: bool = True,
     refresh_ast: bool = False,
     persist_run: bool = True,
+    build_module_tree: bool = False,
     project_path: str = "",
     emit_output: Callable[[str], None] | None = None,
     progress: ProgressCallback | None = None,
@@ -150,6 +151,7 @@ def collect_checks_result(
         use_cache=use_cache,
         refresh_ast=refresh_ast,
         persist_run=persist_run,
+        build_module_tree=build_module_tree,
         project_path=project_path,
         emit_output=emit_output,
         progress=progress,
@@ -280,6 +282,7 @@ class _AnalyzeOptions:
     report_detail: ReportDetail
     run_id_file: Path | None
     include_parser_diagnostics: bool
+    result_only: bool
 
 
 def _output_options(args: argparse.Namespace) -> _OutputOptions:
@@ -415,6 +418,7 @@ def _analyze_options(args: argparse.Namespace) -> _AnalyzeOptions:
         report_detail=cast(ReportDetail, str(args.diagnostics)),
         run_id_file=output_path(args.run_id_file),
         include_parser_diagnostics=bool(args.include_parser_diagnostics),
+        result_only=bool(getattr(args, "internal_result_only", False)),
     )
 
 
@@ -1201,6 +1205,8 @@ def stderr_progress_writer() -> ProgressCallback:
 
 
 def _result_record(result: ChecksRunResult, cfg: ConfigDict, *, project_path: str) -> RunRecord:
+    if result.stored_record is not None and result.stored_record.project_path == project_path:
+        return result.stored_record
     record = build_run_record(result, cfg, project_path=project_path)
     if result.run_id:
         record = replace(record, run_id=result.run_id)
@@ -1393,6 +1399,27 @@ def command_analyze(args: argparse.Namespace) -> int:
         _write_diagnostics(result, options)
         return 130
     partial_failures = _admit_run_result(result, cfg, options, project_path=project_path, keys=keys)
+    if options.result_only:
+        # The interactive child stores its run and publishes the id; it reads
+        # the serialized document only to recover per-target failures from a
+        # partial exit.
+        _write_diagnostics(result, options)
+        if not partial_failures:
+            return 0
+        envelope_common: dict[str, object] = {
+            "schema_version": SCHEMA_VERSION,
+            "command": "analyze",
+            "run_id": result.run_id,
+            "cancelled": result.cancelled,
+            "status": RUN_STATUS_FAILED if result.failures else RUN_STATUS_OK,
+            "failures": _bounded_failures(partial_failures),
+            "failed_targets": len(partial_failures),
+        }
+        if options.output.output_format == "ndjson":
+            emit_ndjson(iter(({"record_type": "envelope", **envelope_common},)), output=options.output.output)
+        else:
+            emit_json(envelope_common, output=options.output.output)
+        return 2
     _write_diagnostics(result, options)
     record = _result_record(result, cfg, project_path=project_path)
     all_findings = flat_findings(record)

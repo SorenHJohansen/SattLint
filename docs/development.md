@@ -159,9 +159,8 @@ Every repetition gets a fresh `HOME` and fresh XDG cache, config, data, and
 state directories, so the user's configuration and cache never participate. The
 unsaved `cold`, `warm`, and `no_cache` modes pass `--no-save`. The persisted
 `saved` and `edit` modes omit it on purpose: they measure the default path that
-stores the run record and the navigation tree the Results view needs. `saved`
-is primed once and then measured, and `edit` is the warm stored run after one
-generated unit changes.
+stores the run record and its history sidecars. `saved` is primed once and then
+measured, and `edit` is the warm stored run after one generated unit changes.
 Each subprocess has a timeout (180 seconds by default), and the generated
 project is removed after a passing run. The generator pins one minimal unit
 template in `bench/unit_template.s`; project size and lines per unit come from

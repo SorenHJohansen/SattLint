@@ -228,6 +228,7 @@ def _build_analyze_parser(subparsers: _SubParserAction) -> None:
         metavar="PATH",
         help="Write the saved run id to PATH after the run is stored, so a caller need not read the output file.",
     )
+    parser.add_argument("--internal-result-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--include-parser-diagnostics",
         action="store_true",

@@ -135,6 +135,7 @@ def _analyze_command(
         "--progress",
         "--diagnostics",
         "summary",
+        "--internal-result-only",
     ]
     if run_id_path is not None:
         command.extend(("--run-id-file", str(run_id_path)))

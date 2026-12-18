@@ -478,7 +478,7 @@
   "src/sattlint/application/checks_execution.py": {
     "any": 0,
     "cast": 2,
-    "object": 10,
+    "object": 11,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -541,7 +541,7 @@
   "src/sattlint/cache/classes.py": {
     "any": 0,
     "cast": 0,
-    "object": 10,
+    "object": 14,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -625,7 +625,7 @@
   "src/sattlint/cli/commands.py": {
     "any": 0,
     "cast": 4,
-    "object": 14,
+    "object": 15,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1822,7 +1822,7 @@
   "tests/app/test_application_checks_coverage.py": {
     "any": 0,
     "cast": 9,
-    "object": 21,
+    "object": 23,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1931,6 +1931,13 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/app/test_warm_probe_optimizations.py": {
+    "any": 0,
+    "cast": 7,
+    "object": 15,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/app/test_warm_target_cache.py": {
     "any": 0,
     "cast": 3,
@@ -2019,6 +2026,13 @@
     "any": 0,
     "cast": 0,
     "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/cache/test_warm_cache_optimizations.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 6,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2502,6 +2516,13 @@
     "any": 0,
     "cast": 0,
     "object": 15,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/runs/test_warm_run_store_optimizations.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 3,
     "pyright": 1,
     "type_ignore": 0
   },
