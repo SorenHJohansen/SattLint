@@ -8,7 +8,19 @@ from collections.abc import Callable
 from types import SimpleNamespace
 
 import pytest
-from sattline_parser.ast import BinOp, FuncCall, MappingSource
+from sattline_parser.ast import (
+    Assignment,
+    BinOp,
+    BoolOp,
+    Compare,
+    FuncCall,
+    LitStringTail,
+    MappingSource,
+    NotOp,
+    TernaryOp,
+    UnaryOp,
+    VarTail,
+)
 from sattline_parser.models.ast_model import (
     ParameterMapping,
     ScalarDatatype,
@@ -229,6 +241,49 @@ def test_effect_source_helpers_cover_fallback_and_signature_paths(monkeypatch: p
     assert unknown_sources == expected
     assert signed_sources == expected
     assert expression_sources == expected
+
+
+def test_effect_source_helpers_cover_every_expression_node_shape() -> None:
+    context = scope_context(env={})
+
+    def _resolve(reference: str, _context: object) -> tuple[str, ...]:
+        return (reference.upper(),)
+
+    def _collect(expression: object) -> set[tuple[str, ...]]:
+        return effect_sources_module.collect_expression_effect_sources(
+            expression,
+            context,
+            resolve_effect_key=_resolve,
+        )
+
+    assert _collect(BoolOp("OR", (_varref("Source"), True))) == {("SOURCE",)}
+    assert _collect(NotOp(_varref("Source"))) == {("SOURCE",)}
+    assert _collect(Compare(left=_varref("Source"), op="<", right=_varref("Other"))) == {
+        ("SOURCE",),
+        ("OTHER",),
+    }
+    assert _collect(UnaryOp(op="-", operand=_varref("Source"))) == {("SOURCE",)}
+    assert _collect(
+        TernaryOp(
+            branches=((_varref("Cond"), _varref("Then")), (_varref("ElsifCond"), _varref("Elsif"))),
+            else_expr=_varref("Else"),
+        )
+    ) == {("COND",), ("THEN",), ("ELSIFCOND",), ("ELSIF",), ("ELSE",)}
+    assert _collect(
+        TernaryOp(
+            branches=((_varref("Cond"), _varref("Then")),),
+            else_expr=None,
+        )
+    ) == {("COND",), ("THEN",)}
+    assert _collect([_varref("Source"), (_varref("Other"),)]) == {("SOURCE",), ("OTHER",)}
+    assert _collect(VarTail(direction="in", value="Source")) == set()
+    assert _collect(LitStringTail(keyword="LitString", text="Source")) == set()
+    assert _collect(3) == set()
+    # An unmodelled node keeps the generic walk fallback.
+    assert _collect(Assignment(target=_varref("Target"), value=_varref("Value"))) == {
+        ("TARGET",),
+        ("VALUE",),
+    }
 
 
 def test_effect_source_helpers_cover_guard_returns_and_missing_resolution(monkeypatch: pytest.MonkeyPatch) -> None:

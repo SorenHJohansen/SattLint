@@ -1,10 +1,22 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from sattlint.parser_api import Variable, parse_identifier_segments
 
 from ..utils.casefolding import identifier_key
+
+
+@lru_cache(maxsize=65536)
+def _reference_segments(var_ref: str) -> tuple[str, ...]:
+    """Return the non-empty spelling segments of a reference, parsed once.
+
+    Every scope context resolves the same reference strings during a target
+    traversal, so the parser's quoted-segment parsing result is reused across
+    contexts instead of parsing the same spelling again in every scope.
+    """
+    return tuple(segment.spelling for segment in parse_identifier_segments(var_ref) if segment.spelling)
 
 
 def _resolve_cache_factory() -> dict[str, tuple[Variable | None, str, list[str], list[str]]]:
@@ -89,7 +101,7 @@ class ScopeContext:
         if cached is not None:
             return cached
 
-        ref_segments = tuple(segment.spelling for segment in parse_identifier_segments(var_ref) if segment.spelling)
+        ref_segments = _reference_segments(var_ref)
         base = identifier_key(ref_segments[0]) if ref_segments else ""
         field_path = ".".join(ref_segments[1:])
 

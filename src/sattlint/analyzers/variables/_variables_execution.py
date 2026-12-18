@@ -242,7 +242,7 @@ def _run_timed_phase(self: VariablesAnalyzer, phase: str, callback: Callable[[],
 _mapping_target_name = mapping_target_name
 
 
-def _reset_analysis_state(self: VariablesAnalyzer) -> None:
+def _reset_analysis_state(self: VariablesAnalyzer) -> None:  # noqa: PLR0915
     def _clear_or_set(attr_name: str, default: object) -> None:
         current = getattr(self, attr_name, None)
         clear_method = getattr(current, "clear", None)
@@ -287,6 +287,9 @@ def _reset_analysis_state(self: VariablesAnalyzer) -> None:
     _clear_or_set("param_writes_by_typedef", {})
     _clear_or_set("_alias_links", [])
     _clear_or_set("_effect_flow_edges", defaultdict[tuple[str, ...], set[tuple[str, ...]]](set))
+    effect_flow_tracker = getattr(self, "_effect_flow_tracker", None)
+    if effect_flow_tracker is not None:
+        effect_flow_tracker.reset_effective_output_cache()
     _clear_or_set("_effect_flow_display_names", {})
     _clear_or_set("_external_effect_sinks", set[tuple[str, ...]]())
     _clear_or_set("_effective_output_keys", set[tuple[str, ...]]())
@@ -897,6 +900,10 @@ def _apply_alias_back_propagation(self: VariablesAnalyzer) -> None:
     for parent_var, child_var, field_prefix in ordered_alias_links(self._alias_links):
         parent_usage = self._get_usage(parent_var)
         child_usage = self._get_usage(child_var)
+        merge_alias_usage = getattr(parent_usage, "merge_alias_usage", None)
+        if callable(merge_alias_usage):
+            merge_alias_usage(child_usage, field_prefix)
+            continue
         ui_read_locations = {tuple(location) for location in child_usage.ui_usage_locations}
 
         for field_path, locations in (child_usage.field_reads or {}).items():

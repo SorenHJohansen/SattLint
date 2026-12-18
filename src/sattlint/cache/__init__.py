@@ -104,8 +104,10 @@ _PICKLE_HMAC_KEY_NAME = ".sattlint-cache-key"
 _PICKLE_HMAC_KEY_DIR_NAME = "signing"
 _PICKLE_HMAC_SIZE = 32
 #: A single cache entry larger than this is refused instead of read into memory.
-#: An AST graph, a report, and a manifest are all far below it.
-MAX_CACHE_ENTRY_BYTES = 64 * 1024 * 1024
+#: Project graphs are larger than their source tree, and the default source
+#: project budget is 512 MiB, so the entry ceiling matches it instead of
+#: rejecting large but valid warm graphs. A manifest is far below the ceiling.
+MAX_CACHE_ENTRY_BYTES = 512 * 1024 * 1024
 #: The descriptor flags every cache entry open uses. ``O_NONBLOCK`` makes the
 #: open return instead of waiting, so a FIFO entry is refused by the
 #: regular-file check instead of blocking the process. ``O_NOFOLLOW`` is absent
@@ -697,6 +699,11 @@ def _save_pickle_payload(path: Path, payload: object) -> None:
         raise OSError(f"Could not create the cache signing key for {path}")
 
     pickled_payload = pickle.dumps(payload, protocol=pickle.HIGHEST_PROTOCOL)
+    envelope_bytes = len(_PICKLE_CACHE_MAGIC) + _SIGNATURE_HEX_LENGTH + 1
+    if envelope_bytes + len(pickled_payload) > MAX_CACHE_ENTRY_BYTES:
+        # An entry above the read ceiling could never be loaded, so writing it
+        # would only cost time and disk space.
+        raise OSError(f"cache entry for {path} exceeds the {MAX_CACHE_ENTRY_BYTES}-byte read ceiling")
     signature = hmac.new(key, pickled_payload, hashlib.sha256).hexdigest().encode("ascii")
     temp_path = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
 
@@ -820,8 +827,9 @@ CACHE_MODEL_VERSION = 3
 #: version 4 lets a compiled runtime picture expand a private dependency type;
 #: version 5 lets runtime picture reconstruction opt out of source-level privacy
 #: when a private type is nested inside a public one; version 8 resolves quoted
-#: identifier segments through the parser's segment model.
-CACHE_FOUNDATION_VERSION = 8
+#: identifier segments through the parser's segment model; version 9 caches
+#: parsed identifier reference segments per scope lookup.
+CACHE_FOUNDATION_VERSION = 9
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol
 # objects from a different parse than the one the analyzers hold, so identity-based lookups

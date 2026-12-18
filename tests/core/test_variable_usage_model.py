@@ -71,3 +71,146 @@ def test_distinct_counts_collapse_repeated_locations_across_access_kinds() -> No
     usage.mark_field_written("Value", ["Root", "Writer"])
 
     assert usage.distinct_writer_count == 1
+
+
+def test_merge_alias_usage_copies_field_and_whole_locations_with_prefix() -> None:
+    child = VariableUsage()
+    child.mark_field_read("Value", ["Root", "Panel"], ui=True)
+    child.mark_field_read("Value", ["Root", "Logic"])
+    child.field_reads["Empty"] = []
+    child.mark_field_written("Status", ["Root", "Writer"])
+    child.field_writes["Empty"] = []
+    child.mark_ui_read(["Root", "Display"])
+    child.mark_read(["Root", "Logic"])
+    child.mark_written(["Root", "Writer"])
+
+    parent = VariableUsage()
+    parent.mark_field_read("Value", ["Root", "Existing"])
+    parent.mark_field_written("Status", ["Root", "Existing"])
+
+    parent.merge_alias_usage(child, "Alias")
+
+    assert parent.read is True
+    assert parent.written is True
+    assert parent.ui_read is True
+    assert parent.non_ui_read is True
+    assert parent.field_reads == {
+        "Value": [["Root", "Existing"]],
+        "Alias.Value": [
+            ["Root", "Panel"],
+            ["Root", "Logic"],
+        ],
+        "Alias": [["Root", "Display"], ["Root", "Logic"]],
+    }
+    assert parent.field_writes == {
+        "Status": [["Root", "Existing"]],
+        "Alias.Status": [["Root", "Writer"]],
+        "Alias": [["Root", "Writer"]],
+    }
+    assert parent.ui_usage_locations == [["Root", "Panel"], ["Root", "Display"]]
+    assert parent.usage_locations == []
+
+
+def test_merge_alias_usage_direct_prefix_keeps_whole_locations_and_merges_empty_fields() -> None:
+    child = VariableUsage()
+    child.mark_field_read("Value", ["Root", "Panel"])
+    child.field_reads["Empty"] = []
+    child.mark_field_written("Status", ["Root", "Writer"])
+    child.field_writes["Empty"] = []
+    child.mark_read(["Root", "Logic"])
+    child.mark_ui_read(["Root", "Display"])
+    child.mark_written(["Root", "Writer"])
+
+    parent = VariableUsage()
+    parent.merge_alias_usage(child, "Alias")
+    parent.merge_alias_usage(child, "Alias")
+
+    assert parent.field_reads["Alias"] == [
+        ["Root", "Logic"],
+        ["Root", "Display"],
+        ["Root", "Logic"],
+        ["Root", "Display"],
+    ]
+    assert parent.field_reads["Alias.Value"] == [["Root", "Panel"], ["Root", "Panel"]]
+    assert parent.field_writes["Alias"] == [["Root", "Writer"], ["Root", "Writer"]]
+    assert parent.field_writes["Alias.Status"] == [["Root", "Writer"], ["Root", "Writer"]]
+    assert parent.usage_locations == []
+    assert parent.ui_usage_locations == [["Root", "Display"], ["Root", "Display"]]
+
+
+def test_merge_alias_usage_without_prefix_marks_whole_reads_and_writes() -> None:
+    child = VariableUsage()
+    child.mark_field_read("Value", [])
+    child.field_reads["Empty"] = []
+    child.field_writes["Empty"] = []
+    child.mark_ui_read(["Root", "Display"])
+    child.mark_read(["Root", "Logic"])
+    child.mark_written(["Root", "Writer"])
+
+    parent = VariableUsage()
+    parent.merge_alias_usage(child, "")
+
+    assert parent.whole_read is True
+    assert parent.whole_write is True
+    assert parent.ui_read is True
+    assert parent.non_ui_read is True
+    assert parent.usage_locations == [
+        (["Root", "Display"], AccessKind.READ),
+        (["Root", "Logic"], AccessKind.READ),
+        (["Root", "Writer"], AccessKind.WRITE),
+    ]
+    assert parent.ui_usage_locations == [["Root", "Display"]]
+
+
+def test_merge_alias_usage_without_location_recording_skips_ui_locations() -> None:
+    child = VariableUsage()
+    child.mark_field_read("Value", ["Root", "Panel"], ui=True)
+    child.mark_field_written("Value", ["Root", "Writer"])
+    child.mark_ui_read(["Root", "Display"])
+    child.mark_written(["Root", "Writer"])
+
+    parent = VariableUsage(record_locations=False)
+    parent.merge_alias_usage(child, "Alias")
+
+    assert parent.ui_read is True
+    assert parent.field_reads["Alias.Value"] == [["Root", "Panel"]]
+    assert parent.field_writes["Alias.Value"] == [["Root", "Writer"]]
+    assert parent.usage_locations == []
+    assert parent.ui_usage_locations == []
+
+    direct_parent = VariableUsage(record_locations=False)
+    direct_parent.merge_alias_usage(child, "")
+
+    assert direct_parent.ui_usage_locations == []
+    assert direct_parent.read is True
+    assert direct_parent.whole_read is True
+    assert direct_parent.whole_write is True
+    assert direct_parent.usage_locations == []
+
+
+def test_merge_alias_usage_handles_field_only_and_whole_access_halves() -> None:
+    field_only = VariableUsage()
+    field_only.mark_field_read("Value", ["Root", "Panel"])
+    field_only.mark_field_written("Status", ["Root", "Writer"])
+
+    parent = VariableUsage()
+    parent.merge_alias_usage(field_only, "")
+    assert parent.field_reads == {"Value": [["Root", "Panel"]]}
+    assert parent.field_writes == {"Status": [["Root", "Writer"]]}
+    assert parent.usage_locations == []
+    assert parent.read is True
+    assert parent.written is True
+
+    reads_only = VariableUsage()
+    reads_only.mark_read(["Root", "Logic"])
+    with_prefix = VariableUsage()
+    with_prefix.merge_alias_usage(reads_only, "Alias")
+    assert with_prefix.field_reads == {"Alias": [["Root", "Logic"]]}
+    assert with_prefix.field_writes == {}
+
+    writes_only = VariableUsage()
+    writes_only.mark_written(["Root", "Writer"])
+    writes_parent = VariableUsage()
+    writes_parent.merge_alias_usage(writes_only, "Alias")
+    assert writes_parent.field_reads == {}
+    assert writes_parent.field_writes == {"Alias": [["Root", "Writer"]]}
