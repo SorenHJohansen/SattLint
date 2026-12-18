@@ -63,9 +63,9 @@ def _companion_is_file(path: Path, base: Path) -> bool:
         return False
 
 
-def _body_mode(code_suffix: str, mode: LoadMode) -> LoadMode:
+def _body_mode(suffix: str, mode: LoadMode) -> LoadMode:
     """The artifact family a body suffix selects, falling back to the requested mode."""
-    lowered = code_suffix.lower()
+    lowered = suffix.lower()
     if lowered == ".x":
         return LoadMode.OFFICIAL
     if lowered == ".s":
