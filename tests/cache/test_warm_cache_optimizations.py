@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from sattlint import cache as cache_module
-from sattlint.cache import AnalysisReportCache, ManifestSnapshot
+from sattlint.cache import AnalysisReportCache, ManifestSnapshot, manifest_snapshot_still_current
 from sattlint.cache import classes as cache_classes
 from sattlint.cache.classes import ASTCache
 from sattlint.models.cache_provenance import CacheProvenance
@@ -39,6 +39,8 @@ def test_load_many_checks_every_entry_before_unpickling_any(tmp_path: Path, monk
 
     monkeypatch.setattr(cache_module, "_load_pickle_payload", counting_load)
 
+    assert cache.load_many_if_current([]) == {}
+
     loaded = cache.load_many_if_current(["first", "second"])
     assert loaded is not None
     assert isinstance(loaded["first"], dict) and loaded["first"]["report"] == {"report": "first"}
@@ -61,6 +63,36 @@ def test_load_many_checks_every_entry_before_unpickling_any(tmp_path: Path, monk
     unpickled.clear()
     assert cache.load_many_if_current(["first", "second"]) is None
     assert unpickled == []
+
+
+def test_load_many_declines_when_a_validated_payload_becomes_unreadable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _source(tmp_path)
+    cache = AnalysisReportCache(tmp_path / "caches")
+    assert cache.save("first", report={"report": "first"}, files=[source]) is True
+    monkeypatch.setattr(cache, "_load_validated_payload", lambda _key, _manifest: None)
+
+    assert cache.load_many_if_current(["first"]) is None
+
+
+def test_regular_cache_entry_availability_rejects_directories_and_links(tmp_path: Path) -> None:
+    directory = tmp_path / "entry.pickle"
+    directory.mkdir()
+
+    assert cache_module._regular_cache_entry_is_available(directory) is False
+
+
+def test_manifest_snapshot_is_stale_when_its_stats_do_not_match_the_manifest(
+    tmp_path: Path,
+) -> None:
+    source = _source(tmp_path)
+    manifest = cache_module._snapshot_manifest([source])
+    assert manifest is not None
+    snapshot = ManifestSnapshot(manifest=manifest, stats=())
+
+    assert manifest_snapshot_still_current(snapshot) is False
 
 
 def test_a_captured_snapshot_saves_without_hashing_the_files_again(
@@ -242,3 +274,5 @@ def test_an_ast_cache_manifest_paths_reads_the_validated_manifest_once(
     assert cache.load_validated("key") is not None
     assert cache.manifest_paths("key") == frozenset({source})
     assert reads == 1
+    cache.clear("key")
+    assert cache._verified_manifest is None

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 from sattlint.models.usage import AccessKind, VariableUsage
 
 
@@ -55,6 +57,19 @@ def test_ui_field_read_without_location_recording_skips_the_ui_list() -> None:
     assert usage.non_ui_read is False
     assert usage.ui_usage_locations == []
     assert usage.field_reads == {"Value": [["Root", "Display"]]}
+
+
+def test_whole_ui_read_without_location_recording_skips_both_location_lists() -> None:
+    usage = VariableUsage(record_locations=False)
+
+    usage.mark_read(["Root", "Display"], ui=True)
+
+    assert usage.read is True
+    assert usage.whole_read is True
+    assert usage.ui_read is True
+    assert usage.non_ui_read is False
+    assert usage.ui_usage_locations == []
+    assert usage.usage_locations == []
 
 
 def test_distinct_counts_collapse_repeated_locations_across_access_kinds() -> None:
@@ -186,6 +201,27 @@ def test_merge_alias_usage_without_location_recording_skips_ui_locations() -> No
     assert direct_parent.whole_read is True
     assert direct_parent.whole_write is True
     assert direct_parent.usage_locations == []
+
+
+def test_merge_alias_usage_keeps_empty_field_paths_and_ignores_unknown_access_kinds() -> None:
+    child = VariableUsage()
+    child.field_reads[""] = [["Root", "Read"]]
+    child.field_writes[""] = [["Root", "Write"]]
+    child.usage_locations = [(["Root", "Ignored"], cast(AccessKind, "unknown"))]
+
+    parent = VariableUsage()
+    parent.merge_alias_usage(child, "Alias")
+
+    assert parent.field_reads == {"Alias": [["Root", "Read"]]}
+    assert parent.field_writes == {"Alias": [["Root", "Write"]]}
+    assert parent.read is True
+    assert parent.written is True
+    assert parent.usage_locations == []
+
+    direct = VariableUsage()
+    direct.merge_alias_usage(child, "")
+    assert direct.field_reads == {"": [["Root", "Read"]]}
+    assert direct.field_writes == {"": [["Root", "Write"]]}
 
 
 def test_merge_alias_usage_handles_field_only_and_whole_access_halves() -> None:

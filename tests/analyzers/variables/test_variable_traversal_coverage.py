@@ -1042,6 +1042,14 @@ def test_set_current_statement_falls_back_to_an_empty_text_when_formatting_fails
     assert analyzer._current_stmt_text == ""
 
 
+def test_current_statement_text_is_empty_when_no_statement_is_current() -> None:
+    analyzer = _analyzer()
+    analyzer._current_stmt_obj = None
+    analyzer._current_stmt_text_cache = None
+
+    assert analyzer._current_stmt_text == ""
+
+
 def _step(
     name: str,
     *,
