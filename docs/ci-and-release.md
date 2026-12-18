@@ -82,7 +82,7 @@ units over 50, per-line cost, saved over unsaved, and edit over warm. The
 harness measures four scenarios: `small`, `large`, `dense`, and `edit`. The
 unsaved `cold`, `warm`, and `no_cache` modes pass `--no-save`; the persisted
 `saved` and `edit` modes deliberately omit it, because they measure the default
-stored path that builds the module tree the Results view needs. The
+stored path that persists the run record and history sidecars. The
 warm-over-cold limit is tight enough to catch a lost warm target path; the size
 and per-line limits stay loose for shared-runner noise. The job also runs the
 harness self-check, which proves each synthetic ratio regression and the fixture

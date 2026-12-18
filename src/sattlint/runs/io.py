@@ -121,14 +121,18 @@ def _next_sequence(runs_dir: Path) -> int:
     """
     highest = 0
     sidecar_ids: set[str] = set()
-    for path in runs_dir.glob(f"*{_SUMMARY_SUFFIX}"):
-        run_id = path.name[: -len(_SUMMARY_SUFFIX)]
-        summary = _read_summary_sidecar(runs_dir, run_id)
-        if summary is not None:
-            sidecar_ids.add(run_id)
-            highest = max(highest, summary.sequence)
-    for path in runs_dir.glob(f"*{_RUN_JSON_SUFFIX}"):
-        run_id = path.name[: -len(_RUN_JSON_SUFFIX)]
+    record_paths: list[tuple[Path, str]] = []
+    for path in runs_dir.iterdir():
+        name = path.name
+        if name.endswith(_SUMMARY_SUFFIX):
+            run_id = name[: -len(_SUMMARY_SUFFIX)]
+            summary = _read_summary_sidecar(runs_dir, run_id)
+            if summary is not None:
+                sidecar_ids.add(run_id)
+                highest = max(highest, summary.sequence)
+        elif name.endswith(_RUN_JSON_SUFFIX):
+            record_paths.append((path, name[: -len(_RUN_JSON_SUFFIX)]))
+    for path, run_id in record_paths:
         if run_id in sidecar_ids:
             continue
         record = _read_run_file(path, run_id)
@@ -228,17 +232,20 @@ def _fewest_dropped_findings_that_fit(record: RunRecord, reported: int) -> int |
     return low
 
 
-def _bound_run_record(record: RunRecord) -> RunRecord:
-    """Trim findings only when the stored record exceeds the size cap.
+def _bound_run_record(record: RunRecord) -> tuple[RunRecord, str]:
+    """Trim findings when needed and return the record with its serialized text.
 
     Module trees, session output, and timings are never written, so findings
     are the only content that can grow a record. Everything else that remains
     is display data, which makes findings the last thing to shorten. A
     shortened record always says so through ``truncated`` and
-    ``truncation_note``; an oversized record is never stored silently.
+    ``truncation_note``; an oversized record is never stored silently. The
+    serialized text produced for the size check is returned so the writer does
+    not serialize the same record a second time.
     """
-    if _serialized_size(record) <= RUN_RECORD_MAX_BYTES:
-        return record
+    text = _serialized_text(record.to_dict())
+    if len(text.encode("utf-8")) <= RUN_RECORD_MAX_BYTES:
+        return record, text
 
     reported_findings = _count_findings(record)
     bounded = record
@@ -249,15 +256,17 @@ def _bound_run_record(record: RunRecord) -> RunRecord:
             reported_findings if dropped is None else dropped,
             reported_findings,
         )
-        if _serialized_size(bounded) <= RUN_RECORD_MAX_BYTES:
-            return bounded
+        text = _serialized_text(bounded.to_dict())
+        if len(text.encode("utf-8")) <= RUN_RECORD_MAX_BYTES:
+            return bounded, text
 
     oversize_note = f"The stored record still exceeds {RUN_RECORD_MAX_BYTES} bytes after findings were truncated."
-    return replace(
+    bounded = replace(
         bounded,
         truncated=True,
         truncation_note=_join_truncation_notes(bounded.truncation_note, [oversize_note]),
     )
+    return bounded, _serialized_text(bounded.to_dict())
 
 
 def save_run(record: RunRecord, *, runs_dir: Path | None = None) -> RunRecord:
@@ -279,9 +288,8 @@ def save_run(record: RunRecord, *, runs_dir: Path | None = None) -> RunRecord:
     # backwards clock step must not make a new run look older than the runs
     # already on disk.
     stored_record = replace(stored_record, sequence=_next_sequence(resolved_runs_dir))
-    stored_record = _bound_run_record(stored_record)
-    payload = stored_record.to_dict()
-    _atomic_write_json(_run_path(resolved_runs_dir, stored_record.run_id), payload)
+    stored_record, serialized_text = _bound_run_record(stored_record)
+    _atomic_write_text(_run_path(resolved_runs_dir, stored_record.run_id), serialized_text)
 
     _write_summary(resolved_runs_dir, RunSummary.from_record(stored_record))
     return stored_record
@@ -328,13 +336,17 @@ def _prune_runs_beyond_limit(runs_dir: Path, *, limit: int) -> int:
     return removed
 
 
-def _remove_orphan_sidecars(runs_dir: Path) -> None:
+def _remove_orphan_sidecars(runs_dir: Path, *, known_run_ids: set[str] | None = None) -> None:
     if not runs_dir.exists():
         return
+    if known_run_ids is None:
+        known_run_ids = {
+            path.name[: -len(_RUN_JSON_SUFFIX)] for path in runs_dir.iterdir() if path.name.endswith(_RUN_JSON_SUFFIX)
+        }
     for suffix in (_SUMMARY_SUFFIX, _ACKNOWLEDGED_SUFFIX):
         for sidecar_path in runs_dir.glob(f"*{suffix}"):
             run_id = sidecar_path.name[: -len(suffix)]
-            if _run_path(runs_dir, run_id).exists():
+            if run_id in known_run_ids:
                 continue
             _remove_file(sidecar_path)
 
@@ -410,9 +422,11 @@ def prune_unreadable_runs(
     readable: list[tuple[tuple[int, int, str], str, str]] = []
     unreadable: list[str] = []
     protected: list[str] = []
+    known_run_ids: set[str] = set()
     backfilled = 0
     for path in resolved_runs_dir.glob(f"*{_RUN_JSON_SUFFIX}"):
         run_id = path.name[: -len(_RUN_JSON_SUFFIX)]
+        known_run_ids.add(run_id)
         # A current-schema sidecar is written atomically beside a record that
         # saved successfully, so it is enough to prove the run is readable.
         # Parsing the record here made cleanup proportional to every stored
@@ -462,7 +476,7 @@ def prune_unreadable_runs(
                 removed_ids.append(run_id)
                 over_limit_removed += 1
 
-    _remove_orphan_sidecars(resolved_runs_dir)
+    _remove_orphan_sidecars(resolved_runs_dir, known_run_ids=known_run_ids)
     return PruneReport(
         removed=len(removed_ids),
         unreadable=unreadable_removed,
@@ -666,8 +680,6 @@ def _read_summary_sidecar(runs_dir: Path, run_id: str) -> RunSummary | None:
     proportional to all stored finding text.
     """
     path = _summary_path(runs_dir, run_id)
-    if not path.exists():
-        return None
     try:
         with path.open("r", encoding="utf-8") as handle:
             payload = json.load(handle)
@@ -691,13 +703,8 @@ def _read_summary_sidecar(runs_dir: Path, run_id: str) -> RunSummary | None:
         return None
 
 
-def _atomic_write_json(path: Path, payload: object) -> None:
-    """Write JSON through a unique temp file and an atomic replace.
-
-    A crash mid-write then leaves the previous record (or no record) instead of
-    a truncated one that no pruner can recognise. Run history holds source
-    paths and finding text, so the record is owner-only.
-    """
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write serialized JSON text atomically to an owner-only temp file."""
     temp_path = path.with_name(f"{path.name}.{os.getpid()}.{uuid4().hex}.tmp")
     try:
         fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -705,7 +712,7 @@ def _atomic_write_json(path: Path, payload: object) -> None:
         # cap measures, including on Windows where text mode would otherwise
         # translate every newline to CRLF and grow the file past the cap.
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(_serialized_text(payload))
+            handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temp_path, path)
@@ -713,6 +720,16 @@ def _atomic_write_json(path: Path, payload: object) -> None:
         with contextlib.suppress(OSError):
             temp_path.unlink()
         raise
+
+
+def _atomic_write_json(path: Path, payload: object) -> None:
+    """Write JSON through a unique temp file and an atomic replace.
+
+    A crash mid-write then leaves the previous record (or no record) instead of
+    a truncated one that no pruner can recognise. Run history holds source
+    paths and finding text, so the record is owner-only.
+    """
+    _atomic_write_text(path, _serialized_text(payload))
 
 
 def _write_summary(runs_dir: Path, summary: RunSummary) -> bool:

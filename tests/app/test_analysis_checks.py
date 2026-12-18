@@ -1044,7 +1044,7 @@ def test_run_checks_passes_analysis_settings_to_the_report_cache_key(monkeypatch
     assert captured == [{"fan_in_out_threshold": 7}]
 
 
-def test_module_tree_is_built_only_for_a_run_that_gets_persisted(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_module_tree_is_built_only_when_explicitly_requested(monkeypatch: pytest.MonkeyPatch) -> None:
     built: list[str] = []
 
     def fake_snapshot(_bp: object, _graph: object, _target: str) -> SimpleNamespace:
@@ -1054,7 +1054,7 @@ def test_module_tree_is_built_only_for_a_run_that_gets_persisted(monkeypatch: py
     monkeypatch.setattr(checks_execution, "snapshot_module_tree", fake_snapshot)
     monkeypatch.setattr(checks_records, "get_runs_dir_or_none", lambda: None)
 
-    def run(persist: bool) -> None:
+    def run(persist: bool, *, build_tree: bool) -> None:
         checks_application.collect_run_checks_result(
             ConfigDict(**deepcopy(DEFAULT_CONFIG)),
             ["state-inference"],
@@ -1081,12 +1081,17 @@ def test_module_tree_is_built_only_for_a_run_that_gets_persisted(monkeypatch: py
             target_is_library_fn=lambda *_args, **_kwargs: False,
             self_check_fn=lambda _cfg: True,
             persist_run=persist,
+            build_module_tree=build_tree,
         )
 
-    run(False)
+    run(False, build_tree=False)
     assert built == []
 
-    run(True)
+    # Persisting a run no longer implies building a module tree.
+    run(True, build_tree=False)
+    assert built == []
+
+    run(False, build_tree=True)
     assert built == ["TargetA"]
 
 

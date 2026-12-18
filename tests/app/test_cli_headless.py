@@ -10,7 +10,9 @@ import os
 import sys
 from collections.abc import Callable, Iterator, Mapping
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 from sattline_parser.models.ast_model import BasePicture
@@ -936,6 +938,84 @@ def test_analyze_summary_diagnostics_keeps_every_finding_in_text_output(
     assert "Findings: 2" in out
     assert "Demo.A:" in out
     assert "Demo.B:" in out
+
+
+def test_internal_result_only_skips_building_and_writing_the_finding_document(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "programs").mkdir()
+    project = _write_project(tmp_path)
+    result = _checks_result(_finding(module_path=("Demo", "A")))
+    monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fake_collect(result))
+
+    def fail_flat_findings(_record: RunRecord) -> NoReturn:
+        raise AssertionError("result-only output must not flatten findings")
+
+    monkeypatch.setattr(commands_module, "flat_findings", fail_flat_findings)
+    run_id_file = tmp_path / "run.id"
+    output_file = tmp_path / "result.ndjson"
+
+    code = run_cli(
+        [
+            "analyze",
+            "--project",
+            str(project),
+            "--format",
+            "ndjson",
+            "--output",
+            str(output_file),
+            "--run-id-file",
+            str(run_id_file),
+            "--internal-result-only",
+        ],
+    )
+
+    assert code == 0
+    assert run_id_file.read_text(encoding="utf-8").strip() == "run-analyze"
+    assert not output_file.exists()
+    assert capsys.readouterr().out == ""
+
+
+def test_internal_result_only_writes_only_the_partial_failure_envelope(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "programs").mkdir()
+    project = _write_project(tmp_path, targets=["Demo", "Other"])
+    partial = replace(
+        _checks_result(_finding(module_path=("Demo", "A"))),
+        failures=(TargetLoadFailure(target_name="Bad", message="Bad could not be loaded", kind="load"),),
+    )
+    monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fake_collect(partial))
+
+    def fail_flat_findings(_record: RunRecord) -> NoReturn:
+        raise AssertionError("result-only output must not flatten findings")
+
+    monkeypatch.setattr(commands_module, "flat_findings", fail_flat_findings)
+    output_file = tmp_path / "result.ndjson"
+
+    code = run_cli(
+        [
+            "analyze",
+            "--project",
+            str(project),
+            "--format",
+            "ndjson",
+            "--output",
+            str(output_file),
+            "--internal-result-only",
+        ],
+    )
+
+    assert code == 2
+    assert capsys.readouterr().out == ""
+    envelope = json.loads(output_file.read_text(encoding="utf-8").splitlines()[0])
+    assert envelope["record_type"] == "envelope"
+    assert envelope["failures"][0]["target"] == "Bad"
+    assert envelope["failed_targets"] == 1
 
 
 def test_analyze_writes_the_run_id_file_after_persistence(
