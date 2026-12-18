@@ -1437,7 +1437,7 @@
   "tests/analyzers/variables/test_fixture_coverage.py": {
     "any": 0,
     "cast": 0,
-    "object": 6,
+    "object": 10,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1591,7 +1591,7 @@
   "tests/analyzers/variables/test_variables_submodule_helpers.py": {
     "any": 0,
     "cast": 1,
-    "object": 50,
+    "object": 56,
     "pyright": 1,
     "type_ignore": 0
   },
