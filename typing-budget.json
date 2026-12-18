@@ -874,6 +874,34 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "src/sattlint/plugins/installer.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 5,
+    "pyright": 0,
+    "type_ignore": 0
+  },
+  "src/sattlint/plugins/inventory.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 3,
+    "pyright": 0,
+    "type_ignore": 0
+  },
+  "src/sattlint/plugins/state.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 10,
+    "pyright": 0,
+    "type_ignore": 0
+  },
+  "src/sattlint/plugins/verification.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 4,
+    "pyright": 0,
+    "type_ignore": 0
+  },
   "src/sattlint/project/cache.py": {
     "any": 0,
     "cast": 2,
@@ -1010,9 +1038,16 @@
   "src/sattlint/ui/_app_textual_app.py": {
     "any": 0,
     "cast": 0,
-    "object": 3,
+    "object": 6,
     "pyright": 1,
     "type_ignore": 0
+  },
+  "src/sattlint/ui/_app_textual_plugins.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 9,
+    "pyright": 1,
+    "type_ignore": 1
   },
   "src/sattlint/ui/_app_textual_progress.py": {
     "any": 0,
@@ -1749,6 +1784,13 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/app/test_app_textual_plugins.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 21,
+    "pyright": 1,
+    "type_ignore": 7
+  },
   "tests/app/test_app_textual_progress.py": {
     "any": 1,
     "cast": 0,
@@ -1815,7 +1857,7 @@
   "tests/app/test_app_textual_snapshots.py": {
     "any": 1,
     "cast": 0,
-    "object": 7,
+    "object": 8,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2393,6 +2435,13 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "tests/helpers/plugin_distribution.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 2,
+    "type_ignore": 0
+  },
   "tests/helpers/project_loading.py": {
     "any": 0,
     "cast": 1,
@@ -2420,6 +2469,34 @@
     "object": 11,
     "pyright": 0,
     "type_ignore": 0
+  },
+  "tests/plugins/test_plugin_installer.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 12,
+    "pyright": 1,
+    "type_ignore": 1
+  },
+  "tests/plugins/test_plugin_inventory_state.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 1,
+    "pyright": 0,
+    "type_ignore": 1
+  },
+  "tests/plugins/test_plugin_registry_management.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 1,
+    "pyright": 2,
+    "type_ignore": 0
+  },
+  "tests/plugins/test_plugin_verification_service.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 6,
+    "pyright": 1,
+    "type_ignore": 1
   },
   "tests/project/test_ast_cache_guard.py": {
     "any": 0,

@@ -23,10 +23,10 @@ from sattlint.analyzers.framework import (
 )
 from sattlint.analyzers.plugin import (
     ANALYZER_ENTRY_POINT_GROUP,
-    AnalyzerPluginError,
     clear_registered_plugin_analyzers,
     get_registered_plugin_analyzers,
     iter_shared_modulecodes,
+    peek_plugin_runtime_snapshot,
     plugin_settings,
     register_analyzer,
     shared_artifact,
@@ -132,17 +132,19 @@ def test_entry_point_discovery_runs_once_until_state_is_cleared(monkeypatch: pyt
         ("tests.helpers.analyzer_plugin_fixture:register_that_raises", "failed to register analyzers"),
     ],
 )
-def test_broken_entry_point_fails_explicitly(
+def test_broken_entry_point_is_recorded_without_blocking_discovery(
     monkeypatch: pytest.MonkeyPatch,
     value: str,
     message: str,
 ) -> None:
     _install_entry_points(monkeypatch, _entry_point(value))
 
-    with pytest.raises(AnalyzerPluginError, match=message):
-        get_registered_plugin_analyzers()
-    with pytest.raises(AnalyzerPluginError, match=message):
-        get_registered_plugin_analyzers()
+    assert get_registered_plugin_analyzers() == ()
+    snapshot = peek_plugin_runtime_snapshot()
+    assert len(snapshot.failures) == 1
+    assert message in snapshot.failures[0].message
+    assert get_registered_plugin_analyzers() == ()
+    assert len(peek_plugin_runtime_snapshot().failures) == 1
 
 
 def test_entry_point_discovery_surfaces_metadata_failures(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -152,8 +154,11 @@ def test_entry_point_discovery_surfaces_metadata_failures(monkeypatch: pytest.Mo
 
     monkeypatch.setattr(plugin_module, "entry_points", _raise_metadata_error)
 
-    with pytest.raises(AnalyzerPluginError, match="Could not read analyzer plugin entry points: RuntimeError"):
-        get_registered_plugin_analyzers()
+    assert get_registered_plugin_analyzers() == ()
+    failures = peek_plugin_runtime_snapshot().failures
+    assert len(failures) == 1
+    assert "Could not read analyzer plugin entry points: RuntimeError" in failures[0].message
+    assert registry_module.get_default_analyzer_catalog().analyzers
 
 
 def test_register_analyzer_validates_plugin_contract() -> None:

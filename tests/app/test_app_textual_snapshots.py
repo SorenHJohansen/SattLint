@@ -165,3 +165,61 @@ def test_busy_configuration_settings_large_window(
         _start_busy_job(app, started_at=fixed - 30)
 
     assert snap_compare(app, press=["ctrl+3"], terminal_size=_LARGE_SIZE, run_before=_start)
+
+
+def test_plugins_view_quarter_screen(
+    snap_compare: Callable[..., bool],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sattlint.ui._app_textual_plugins as plugins_ui  # noqa: PLC0415
+    from sattlint.plugins.models import (  # noqa: PLC0415
+        PluginAnalyzerInfo,
+        PluginEntryPointInfo,
+        PluginEnvironment,
+        PluginRecord,
+        PluginSource,
+    )
+
+    monkeypatch.setattr(
+        plugins_ui,
+        "detect_environment",
+        lambda: PluginEnvironment(
+            executable="/venv/bin/python",
+            python_version="3.13.1",
+            site_packages="/venv/lib/python3.13/site-packages",
+            environment_type="virtual environment",
+            install_supported=True,
+        ),
+    )
+    record = PluginRecord(
+        distribution="Fixture-Plugin",
+        distribution_key="fixture-plugin",
+        version="1.2.0",
+        summary="Fixture analyzers.",
+        location="/venv/lib/python3.13/site-packages",
+        editable=False,
+        source=PluginSource(kind="package-index", value="fixture-plugin"),
+        entry_points=(PluginEntryPointInfo(name="checks", value="fixture:register"),),
+        analyzers=(
+            PluginAnalyzerInfo(
+                key="fixture-check",
+                name="Fixture check",
+                category="heuristic",
+                description="Checks fixture conventions.",
+                scope="per-target",
+                version="1.2.0",
+                settings_namespaces=("fixture-plugin",),
+            ),
+        ),
+        settings_namespaces=("fixture-plugin",),
+        status="active",
+        enabled=True,
+        loaded=True,
+    )
+
+    def _inventory(**_kwargs: object) -> tuple[PluginRecord, ...]:
+        return (record,)
+
+    monkeypatch.setattr(plugins_ui, "build_inventory", _inventory)
+    app = support.make_textual_app()
+    assert snap_compare(app, press=["ctrl+6"], terminal_size=_MINIMUM_SIZE)

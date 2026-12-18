@@ -14,7 +14,7 @@ historical keys that were never given a curated label unchanged.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -178,6 +178,12 @@ def clear_registered_finding_kinds() -> None:
     _PLUGIN_FINDING_KINDS.clear()
 
 
+def unregister_finding_kinds(kinds: Iterable[str]) -> None:
+    """Remove plugin-contributed finding kinds, used to roll back a failed plugin."""
+    for kind in kinds:
+        _PLUGIN_FINDING_KINDS.pop(kind, None)
+
+
 __all__ = [
     "FINDING_KINDS",
     "FindingKindMetadata",
@@ -185,4 +191,5 @@ __all__ = [
     "finding_kind_metadata",
     "finding_kinds",
     "register_finding_kinds",
+    "unregister_finding_kinds",
 ]

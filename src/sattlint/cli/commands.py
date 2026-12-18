@@ -802,8 +802,14 @@ def _resolve_analyzer_keys(requested: tuple[str, ...]) -> list[str]:
     known = set(get_selectable_analyzer_keys())
     unknown = [key for key in canonical if key not in known]
     if unknown:
+        from ..plugins.inventory import explain_missing_analyzers  # noqa: PLC0415
+
+        explanations = explain_missing_analyzers(unknown)
+        message = f"Unknown analyzer key(s): {', '.join(unknown)}"
+        if explanations:
+            message = f"{message}. {' '.join(explanations)}"
         raise CliError(
-            f"Unknown analyzer key(s): {', '.join(unknown)}",
+            message,
             code="unknown_analyzer",
             exit_code=2,
             details={"available": sorted(known)},

@@ -695,7 +695,7 @@ def _emit_usage_error(error: _UsageError, output_format: str) -> None:
     )
 
 
-def run_cli(argv: list[str]) -> int:
+def run_cli(argv: list[str]) -> int:  # noqa: PLR0915 - CLI boundary
     parser = build_cli_parser()
     try:
         args = parser.parse_args(argv)
@@ -719,6 +719,9 @@ def run_cli(argv: list[str]) -> int:
         _emit_usage_error(exc, _format_from_args(args))
         return exc.exit_code
 
+    from ..plugins.state import configure_registry_disabled_plugins  # noqa: PLC0415
+
+    configure_registry_disabled_plugins()
     handler = _handlers().get(args.command)
     if handler is None:
         emit_error(

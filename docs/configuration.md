@@ -214,6 +214,10 @@ Rules:
   unchanged. This includes `[analysis.plugin_settings]`, whose tables are
   validated as JSON-compatible data and read by plugin analyzers with
   `plugin_settings(context, namespace)`.
+- Disabled plugin distributions live in the user-level `plugins.json` state
+  file, not in `config.toml` or `.slproj`. Plugin management through the UI
+  requires a virtual environment, pipx, or uv tool installation and never
+  modifies a system or PEP 668 externally managed interpreter.
 - The byte limits and the ICF file limit are not part of the project cache key.
   They decide whether a load or an ICF read is refused, not what a parsed graph
   contains.

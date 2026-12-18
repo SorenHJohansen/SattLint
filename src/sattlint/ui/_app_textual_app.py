@@ -34,6 +34,7 @@ from ._app_textual_actions import (
     _TextualActionsMixin,
 )
 from ._app_textual_analyze import _TextualAnalyzeMixin
+from ._app_textual_plugins import _TextualPluginsMixin
 from ._app_textual_progress import _AnalysisProgressState, _TextualProgressMixin
 from ._app_textual_results import _TextualResultsMixin
 from ._app_textual_settings import _TextualSettingsMixin
@@ -91,6 +92,12 @@ _DEFAULT_VIEW_REGISTRY: dict[str, _ShellViewState] = {
         description="Generate HTML Change Review reports for the open configuration.",
         note="Choose the output folder for each review before it is written.",
     ),
+    "plugins": _ShellViewState(
+        action_id="action-plugins",
+        title="Plugins",
+        description="Manage external analyzer plugins installed in the active Python environment.",
+        note="",
+    ),
 }
 
 #: Below this width the status bar hides the project and summary segments and
@@ -111,6 +118,7 @@ class SattLintTextualAppImpl(
     _TextualStatusMixin,
     _TextualSettingsMixin,
     _TextualResultsMixin,
+    _TextualPluginsMixin,
     App[None],
 ):
     """Owns the main Textual shell by composing the setup, actions, analyze, settings, and results mixins."""
@@ -240,6 +248,16 @@ class SattLintTextualAppImpl(
         self._status_progress_rendered: str | None = None
         self._status_compact = True
         self._status_medium = False
+        self._plugins_records: tuple[object, ...] = ()
+        self._plugins_selected_key: str | None = None
+        self._plugins_expanded = True
+        self._plugins_restart_required = False
+        self._plugins_pending_restart_keys: set[str] = set()
+        self._plugins_pending_removed: list[object] = []
+        self._plugins_update_versions: dict[str, str] = {}
+        self._plugins_operation_running = False
+        self._plugins_environment: object | None = None
+        self._plugins_inventory_loaded = False
 
     def compose(self) -> ComposeResult:  # noqa: PLR0915
         with Vertical(id="top-bar"):
@@ -250,7 +268,9 @@ class SattLintTextualAppImpl(
                 yield _CompatStatic("Configuration Settings", id="nav-tab-setup", classes="nav-tab")
                 yield _CompatStatic("App Settings", id="nav-tab-settings", classes="nav-tab")
                 yield _CompatStatic("Change Review", id="nav-tab-output", classes="nav-tab")
+                yield _CompatStatic("Plugins", id="nav-tab-plugins", classes="nav-tab")
         with Vertical(id="content-host"):
+            yield _CompatStatic("", id="plugins-restart-banner", classes="is-hidden")
             with Vertical(id="workspace-host", classes="analyze-split"):  # noqa: SIM117
                 with Vertical(id="view-pane"):
                     yield _CompatStatic("", id="view-title")
@@ -501,6 +521,61 @@ class SattLintTextualAppImpl(
                                         id="output-generate-change-review",
                                         classes="raised-button settings-row-button",
                                     )
+                    with Horizontal(id="plugins-browser", classes="is-hidden"):
+                        with Vertical(id="plugins-list-section"):
+                            with Horizontal(id="plugins-actions"):
+                                yield Button(
+                                    "Install plugin...",
+                                    id="plugins-install",
+                                    classes="raised-button settings-row-button",
+                                )
+                                yield Button(
+                                    "Refresh inventory",
+                                    id="plugins-refresh",
+                                    classes="raised-button settings-row-button",
+                                )
+                                yield Button(
+                                    "Check for updates",
+                                    id="plugins-check-updates",
+                                    classes="raised-button settings-row-button",
+                                )
+                            yield _CompatStatic("Installed plugins", id="plugins-list-title")
+                            yield _CompatStatic("No plugins installed", id="plugins-empty")
+                            yield ListView(id="plugins-listview")
+                        with Vertical(id="plugins-detail-section"):
+                            with Horizontal(id="plugins-item-actions"):
+                                yield Button(
+                                    "Expand details",
+                                    id="plugins-toggle-details",
+                                    classes="raised-button settings-row-button",
+                                )
+                                yield Button(
+                                    "Update",
+                                    id="plugins-update",
+                                    classes="raised-button settings-row-button",
+                                    disabled=True,
+                                )
+                                yield Button(
+                                    "Disable",
+                                    id="plugins-disable",
+                                    classes="raised-button settings-row-button",
+                                    disabled=True,
+                                )
+                                yield Button(
+                                    "Remove",
+                                    id="plugins-remove",
+                                    classes="raised-button settings-row-button",
+                                    disabled=True,
+                                )
+                            with VerticalScroll(id="plugins-detail-scroll"):
+                                yield _CompatStatic("", id="plugins-detail")
+                            yield _CompatStatic("", id="plugins-environment")
+                            with Horizontal(id="plugins-environment-actions"):
+                                yield Button(
+                                    "Copy environment path",
+                                    id="plugins-copy-environment",
+                                    classes="raised-button settings-row-button",
+                                )
             with Vertical(id="interaction-host"):
                 pass
         with Horizontal(id="status-bar"):
@@ -592,6 +667,9 @@ def run_textual_shell(
     set_textual_menu_interaction_fn: Callable[[MenuInteraction | None], None] | None = None,
     clear_textual_menu_interaction_fn: Callable[[], None] | None = None,
 ) -> None:
+    from ..plugins.state import configure_registry_disabled_plugins  # noqa: PLC0415
+
+    configure_registry_disabled_plugins()
     textual_app = SattLintTextualApp(
         cfg=cfg,
         summarize_targets_fn=summarize_targets_fn,
