@@ -9,7 +9,7 @@ layered refactor.
 from __future__ import annotations
 
 import io
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import redirect_stdout
 from dataclasses import dataclass, replace
 from typing import Any, cast
@@ -37,6 +37,7 @@ from . import checks_execution, checks_records
 from . import output as output_module
 from . import project as project_application
 from .checks_execution import (
+    PRESENTATION_ENTRY_KEY,
     TargetExecution,
     emit_analyzer_detail,
     partition_analyzers,
@@ -204,6 +205,18 @@ def _iter_per_run_analyzer_results(
 #: The key space is the analyzer key space, so the reserved name is not a
 #: selectable analyzer and can never collide with a real report.
 _COMPLETENESS_ENTRY_KEY = "@target-completeness"
+
+
+def _active_report_versions(enabled_analyzers: Iterable[AnalyzerSpec]) -> dict[str, str | None]:
+    """Version markers for every active report family, including reserved entries.
+
+    A report family absent from this mapping belongs to an analyzer that is no
+    longer installed or enabled, so cache maintenance can remove its entries.
+    """
+    versions: dict[str, str | None] = {spec.key: getattr(spec, "version", None) for spec in enabled_analyzers}
+    versions[_COMPLETENESS_ENTRY_KEY] = None
+    versions[PRESENTATION_ENTRY_KEY] = None
+    return versions
 
 
 @dataclass(frozen=True, slots=True)
@@ -382,12 +395,13 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
 
     analysis_settings = cfg.get("analysis")
 
+    enabled_analyzers = list(cast(list[AnalyzerSpec], resolved_enabled_analyzers()))
     analyzers = list(
         cast(
             list[AnalyzerSpec],
             analysis_dispatch_module.get_cli_dispatch_analyzers(
                 selected_keys=selected_keys,
-                get_enabled_analyzers_fn=resolved_enabled_analyzers,
+                get_enabled_analyzers_fn=lambda: enabled_analyzers,
             ),
         )
     )
@@ -397,7 +411,10 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
     # pseudo-entry such as target completeness names no spec, so it keeps the
     # stable key it had before analyzer versions moved into the spec. Spec-like
     # test doubles may not declare a version, so a missing one reads as absent.
-    analyzer_versions: dict[str, str | None] = {spec.key: getattr(spec, "version", None) for spec in analyzers}
+    # All enabled analyzers and reserved metadata entries stay in the active
+    # map so cache maintenance only removes report families that became
+    # unreachable.
+    analyzer_versions = _active_report_versions(enabled_analyzers)
 
     def report_cache_key(project_key: str, analyzer_key: str) -> str:
         return compute_analysis_report_cache_key(
@@ -446,16 +463,17 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
                 project_wide_total=len(per_run_analyzers),
             )
         )
-    report_cache: AnalysisReportCache | None = None
-    if per_target_analyzers:
-        report_cache = report_cache_module.create_analysis_report_cache(
-            cfg,
-            use_cache=use_cache,
-            debug_enabled_fn=debug_enabled,
-            analysis_report_cache_cls=AnalysisReportCache,
-            get_cache_dir_fn=get_cache_dir_or_none,
-            analyzer_versions=analyzer_versions,
-        )
+    # A per-run-only selection uses no stored analyzer report, but constructing
+    # the report cache still prunes entries left by analyzers that are no longer
+    # active.
+    report_cache = report_cache_module.create_analysis_report_cache(
+        cfg,
+        use_cache=use_cache,
+        debug_enabled_fn=debug_enabled,
+        analysis_report_cache_cls=AnalysisReportCache,
+        get_cache_dir_fn=get_cache_dir_or_none,
+        analyzer_versions=analyzer_versions,
+    )
     profiler = profiling_module.create_profiler()
     # A per-run-only selection has no per-target analyzer, so loading the
     # project would pay the full parse cost for nothing.

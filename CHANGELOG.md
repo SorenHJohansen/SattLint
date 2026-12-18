@@ -8,6 +8,13 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ## [Unreleased]
 
+### Changed
+
+- Graph and analyzer report caches prune entries from older cache generations,
+  old key formats, and retired analyzer versions automatically after upgrades.
+  Existing cache entries are rebuilt once on the first run after upgrading, and
+  obsolete entries no longer need manual deletion.
+
 ## [2026.12.2] - 2026-12-17
 
 ### Added

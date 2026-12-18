@@ -47,9 +47,7 @@ def create_analysis_report_cache(
         # An unusable cache location must degrade to "no cache", not abort the analysis.
         log.debug("Analysis report cache unavailable: the cache directory cannot be used")
     elif analyzer_versions:
-        prune_stale = getattr(report_cache, "prune_stale_analyzers", None)
-        if callable(prune_stale):
-            prune_stale(analyzer_versions)
+        report_cache.prune_stale_analyzers(analyzer_versions)
     return report_cache
 
 

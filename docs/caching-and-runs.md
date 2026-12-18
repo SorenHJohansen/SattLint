@@ -79,9 +79,10 @@ The analysis report cache stores one analyzer report per target and analyzer.
   validated before the report is used.
 - The cache is stored under a directory named for the report schema,
   key-schema, cached-model, resolution-foundation, analyzer-scope, and parser
-  versions. Entries from another generation are pruned instead of read, and an
-  analyzer whose version marker changed has its old reports pruned once no
-  process has written them recently.
+  versions. Entries from another generation are pruned instead of read. Once
+  no process has written them recently, old reports are also pruned when their
+  analyzer version changed or their analyzer is no longer enabled, while
+  reserved target metadata entries stay active.
 
 The semantic foundation is not persisted. It holds references to parser objects
 from one specific parse, so restoring it from disk would create identity
@@ -168,10 +169,11 @@ The cache manager can:
 A startup prune removes entries that are structurally invalid or unreachable
 by the current build. A graph-cache key carries a token for the current cache
 generation, and a report key carries the analyzer family and version; entries
-from an older generation or analyzer version are removed once no process has
-written them for an hour. Legacy graph keys and report generation directories
-are removed the same way. It does not delete a valid entry just because it is
-old; freshness is decided by the manifest.
+for an older generation, a changed analyzer version, or an analyzer family that
+is no longer enabled are removed once no process has written them for an hour.
+Reserved report metadata entries stay active. Legacy graph keys and report
+generation directories are removed the same way. It does not delete a valid
+entry just because it is old; freshness is decided by the manifest.
 
 The AST cache also enforces a payload budget after every save. Once the payload
 family exceeds 4 GiB, the least recently used entries are removed, and entries

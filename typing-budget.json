@@ -470,7 +470,7 @@
   },
   "src/sattlint/application/checks.py": {
     "any": 3,
-    "cast": 2,
+    "cast": 3,
     "object": 6,
     "pyright": 0,
     "type_ignore": 0
@@ -1604,8 +1604,8 @@
   },
   "tests/app/test_analysis_checks.py": {
     "any": 0,
-    "cast": 1,
-    "object": 44,
+    "cast": 2,
+    "object": 46,
     "pyright": 1,
     "type_ignore": 0
   },
