@@ -11,6 +11,9 @@ import pytest
 
 from sattlint import cache as cache_module
 from sattlint.cache.classes import AnalysisReportCache, ASTCache
+from sattlint.config import DEFAULT_CONFIG
+from sattlint.config.types import ConfigDict
+from sattlint.project.cache import create_analysis_report_cache
 
 
 def _write_payload(cache_dir: Path, stem: str, size: int = 16) -> tuple[Path, Path]:
@@ -24,6 +27,12 @@ def _write_payload(cache_dir: Path, stem: str, size: int = 16) -> tuple[Path, Pa
 def _age(path: Path, *, days: float) -> None:
     timestamp = time.time() - days * 24 * 60 * 60
     os.utime(path, (timestamp, timestamp))
+
+
+def _age_hours(*paths: Path, hours: float = 2) -> None:
+    timestamp = time.time() - hours * 60 * 60
+    for path in paths:
+        os.utime(path, (timestamp, timestamp))
 
 
 def test_entries_used_recently_survive_the_budget(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -91,3 +100,181 @@ def test_the_current_generation_is_kept(tmp_path: Path) -> None:
     AnalysisReportCache(tmp_path)
 
     assert kept.exists()
+
+
+def test_an_unreachable_graph_generation_is_pruned_once_quiet(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "mod.sl"
+    source.write_text("x := 1;", encoding="utf-8")
+    cache_dir = tmp_path / "caches"
+    cache = ASTCache(cache_dir)
+    foundation = cache_module.CACHE_FOUNDATION_VERSION
+    monkeypatch.setattr(cache_module, "CACHE_FOUNDATION_VERSION", foundation + 1)
+    old_key = cache_module.compute_cache_key({})
+    cache.save(old_key, project={"generation": "old"}, files=[source])
+    monkeypatch.setattr(cache_module, "CACHE_FOUNDATION_VERSION", foundation)
+    current_key = cache_module.compute_cache_key({})
+    cache.save(current_key, project={"generation": "current"}, files=[source])
+    old_payload = cache.cache_dir / f"{old_key}.pickle"
+    old_manifest = cache.cache_dir / f"{old_key}.manifest.json"
+    _age_hours(old_payload, old_manifest)
+
+    rebuilt = ASTCache(cache_dir)
+
+    result = rebuilt.drain_startup_prune_result()
+    assert result.ast_payload_entries == 1
+    assert result.ast_manifest_entries == 1
+    assert not old_payload.exists()
+    assert not old_manifest.exists()
+    assert (cache.cache_dir / f"{current_key}.pickle").exists()
+
+
+def test_a_recent_unreachable_graph_generation_is_kept_until_quiet(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "mod.sl"
+    source.write_text("x := 1;", encoding="utf-8")
+    cache_dir = tmp_path / "caches"
+    cache = ASTCache(cache_dir)
+    foundation = cache_module.CACHE_FOUNDATION_VERSION
+    monkeypatch.setattr(cache_module, "CACHE_FOUNDATION_VERSION", foundation + 1)
+    old_key = cache_module.compute_cache_key({})
+    cache.save(old_key, project={"generation": "old"}, files=[source])
+    monkeypatch.setattr(cache_module, "CACHE_FOUNDATION_VERSION", foundation)
+    old_payload = cache.cache_dir / f"{old_key}.pickle"
+    old_manifest = cache.cache_dir / f"{old_key}.manifest.json"
+
+    rebuilt = ASTCache(cache_dir)
+
+    assert old_payload.exists()
+    assert rebuilt.drain_startup_prune_result().ast_payload_entries == 0
+    _age_hours(old_payload, old_manifest)
+    result = rebuilt.prune_startup_entries()
+    assert result.ast_payload_entries == 1
+    assert result.ast_manifest_entries == 1
+    assert not old_payload.exists()
+
+
+def test_legacy_graph_keys_are_pruned_and_custom_keys_are_kept(tmp_path: Path) -> None:
+    source = tmp_path / "mod.sl"
+    source.write_text("x := 1;", encoding="utf-8")
+    cache_dir = tmp_path / "caches"
+    cache = ASTCache(cache_dir)
+    legacy_key = "a" * 64
+    custom_key = "key"
+    cache.save(legacy_key, project={"generation": "legacy"}, files=[source])
+    cache.save(custom_key, project={"generation": "custom"}, files=[source])
+    legacy_payload = cache.cache_dir / f"{legacy_key}.pickle"
+    legacy_manifest = cache.cache_dir / f"{legacy_key}.manifest.json"
+    _age_hours(legacy_payload, legacy_manifest)
+
+    rebuilt = ASTCache(cache_dir)
+
+    result = rebuilt.drain_startup_prune_result()
+    assert result.ast_payload_entries == 1
+    assert result.ast_manifest_entries == 1
+    assert not legacy_payload.exists()
+    assert (cache.cache_dir / f"{custom_key}.pickle").exists()
+
+
+def test_stale_analyzer_versions_are_pruned_after_the_grace_period(tmp_path: Path) -> None:
+    source = tmp_path / "mod.sl"
+    source.write_text("x := 1;", encoding="utf-8")
+    cache = AnalysisReportCache(tmp_path / "caches")
+    stale_key = cache_module.compute_analysis_report_cache_key("project-key", "variables", analyzer_version="v1")
+    current_key = cache_module.compute_analysis_report_cache_key("project-key", "variables", analyzer_version="v2")
+    unrelated_key = cache_module.compute_analysis_report_cache_key("project-key", "same-cycle", analyzer_version="v1")
+    custom_key = "custom-key"
+    for key in (stale_key, current_key, unrelated_key, custom_key):
+        assert cache.save(key, report={"report": key}, files=[source]) is True
+    (cache.cache_dir / "notes.txt").write_text("not a cache entry", encoding="utf-8")
+    stale_payload = cache.cache_dir / f"{stale_key}.pickle"
+    stale_manifest = cache.cache_dir / f"{stale_key}.manifest.json"
+    _age_hours(stale_payload, stale_manifest)
+
+    removed = cache.prune_stale_analyzers({"variables": "v2"})
+
+    assert removed == 2
+    assert not stale_payload.exists()
+    assert not stale_manifest.exists()
+    assert (cache.cache_dir / f"{current_key}.pickle").exists()
+    assert (cache.cache_dir / f"{unrelated_key}.pickle").exists()
+    assert (cache.cache_dir / f"{custom_key}.pickle").exists()
+
+
+def test_a_recent_stale_analyzer_entry_is_kept_until_quiet(tmp_path: Path) -> None:
+    source = tmp_path / "mod.sl"
+    source.write_text("x := 1;", encoding="utf-8")
+    cache = AnalysisReportCache(tmp_path / "caches")
+    stale_key = cache_module.compute_analysis_report_cache_key("project-key", "variables", analyzer_version="v1")
+    assert cache.save(stale_key, report={"report": "old"}, files=[source]) is True
+
+    assert cache.prune_stale_analyzers({"variables": "v2"}) == 0
+    assert (cache.cache_dir / f"{stale_key}.pickle").exists()
+
+
+def test_a_stale_analyzer_entry_with_only_a_payload_is_pruned(tmp_path: Path) -> None:
+    source = tmp_path / "mod.sl"
+    source.write_text("x := 1;", encoding="utf-8")
+    cache = AnalysisReportCache(tmp_path / "caches")
+    stale_key = cache_module.compute_analysis_report_cache_key("project-key", "variables", analyzer_version="v1")
+    assert cache.save(stale_key, report={"report": "old"}, files=[source]) is True
+    payload = cache.cache_dir / f"{stale_key}.pickle"
+    manifest = cache.cache_dir / f"{stale_key}.manifest.json"
+    _age_hours(payload)
+    manifest.unlink()
+
+    assert cache.prune_stale_analyzers({"variables": "v2"}) == 1
+    assert not payload.exists()
+
+
+def test_creating_the_report_cache_prunes_stale_analyzer_versions(tmp_path: Path) -> None:
+    source = tmp_path / "mod.sl"
+    source.write_text("x := 1;", encoding="utf-8")
+    cache_dir = tmp_path / "caches"
+    cache = AnalysisReportCache(cache_dir)
+    stale_key = cache_module.compute_analysis_report_cache_key("project-key", "variables", analyzer_version="v1")
+    assert cache.save(stale_key, report={"report": "old"}, files=[source]) is True
+    payload = cache.cache_dir / f"{stale_key}.pickle"
+    manifest = cache.cache_dir / f"{stale_key}.manifest.json"
+    _age_hours(payload, manifest)
+
+    created = create_analysis_report_cache(
+        ConfigDict(**DEFAULT_CONFIG),
+        use_cache=True,
+        debug_enabled_fn=lambda _cfg: False,
+        analysis_report_cache_cls=AnalysisReportCache,
+        get_cache_dir_fn=lambda: cache_dir,
+        analyzer_versions={"variables": "v2"},
+    )
+
+    assert created is not None
+    assert not payload.exists()
+    assert not manifest.exists()
+
+
+def test_creating_the_report_cache_without_active_versions_leaves_entries(tmp_path: Path) -> None:
+    source = tmp_path / "mod.sl"
+    source.write_text("x := 1;", encoding="utf-8")
+    cache_dir = tmp_path / "caches"
+    cache = AnalysisReportCache(cache_dir)
+    stale_key = cache_module.compute_analysis_report_cache_key("project-key", "variables", analyzer_version="v1")
+    assert cache.save(stale_key, report={"report": "old"}, files=[source]) is True
+    payload = cache.cache_dir / f"{stale_key}.pickle"
+    manifest = cache.cache_dir / f"{stale_key}.manifest.json"
+    _age_hours(payload, manifest)
+
+    created = create_analysis_report_cache(
+        ConfigDict(**DEFAULT_CONFIG),
+        use_cache=True,
+        debug_enabled_fn=lambda _cfg: False,
+        analysis_report_cache_cls=AnalysisReportCache,
+        get_cache_dir_fn=lambda: cache_dir,
+    )
+
+    assert created is not None
+    assert payload.exists()
+    assert manifest.exists()

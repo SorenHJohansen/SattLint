@@ -6,13 +6,12 @@ from __future__ import annotations
 import os
 import pickle
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
 from .. import cache as cache_module
-from ..parser_api import PARSER_VERSION
 
 #: How many manifest verdicts one cache instance remembers. A run has one
 #: manifest per project target, so a small bound covers it while a long-lived
@@ -116,6 +115,22 @@ def _newest_generation_write(path: Path) -> float | None:
     except OSError:
         return None
     return newest
+
+
+def _cache_files_are_quiet(paths: Sequence[Path], cutoff: float) -> bool:
+    """Whether every existing path was last written before *cutoff*.
+
+    A missing path is skipped: a live writer may have already replaced or
+    removed one half of a pair, and the pruner can still clean what remains.
+    """
+    for path in paths:
+        try:
+            modified = path.stat().st_mtime
+        except OSError:
+            continue
+        if modified >= cutoff:
+            return False
+    return True
 
 
 class ASTCache:
@@ -275,15 +290,23 @@ class ASTCache:
         removed_payloads = 0
         removed_manifests = 0
         payload_stems: set[str] = set()
+        quiet_cutoff = time.time() - _FOREIGN_GENERATION_GRACE_SECONDS
 
         for payload_path in self.cache_dir.glob("*.pickle"):
-            payload_stems.add(payload_path.stem)
-            manifest_path = self._manifest_path(payload_path.stem)
+            key = payload_path.stem
+            payload_stems.add(key)
+            manifest_path = self._manifest_path(key)
             # Construction runs on every invocation, so this pass only checks
             # that a manifest is present and shaped like one of ours. Verifying
             # every signature and snapshot here made starting a run read the
             # whole cache; the keyed read is where a manifest is trusted.
             manifest_valid = cache_module._manifest_has_expected_shape(manifest_path)
+            if (
+                manifest_valid
+                and cache_module._graph_cache_key_is_unreachable(key)
+                and _cache_files_are_quiet((payload_path, manifest_path), quiet_cutoff)
+            ):
+                manifest_valid = False
 
             if manifest_valid:
                 continue
@@ -345,7 +368,7 @@ class ASTCache:
 class AnalysisReportCache:
     def __init__(self, cache_dir: Path):
         self._root_dir = cache_dir / "analysis_reports"
-        self.cache_dir = self._root_dir / f"v{cache_module.ANALYSIS_REPORT_CACHE_VERSION}-p{PARSER_VERSION}"
+        self.cache_dir = self._root_dir / cache_module.analysis_report_cache_generation()
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         # Every analyzer of a target sees the same file snapshot, and proving a
         # large project unchanged costs about a second. The verdict is reused
@@ -392,6 +415,46 @@ class AnalysisReportCache:
 
     def _manifest_path(self, key: str) -> Path:
         return self.cache_dir / f"{key}.manifest.json"
+
+    def prune_stale_analyzers(self, analyzer_versions: Mapping[str, str | None]) -> int:
+        """Remove entries for analyzer versions other than the active ones.
+
+        The caller supplies the version marker of every analyzer in the current
+        installation, so an upgraded analyzer's old reports are recognised as
+        unreachable even though their keys are opaque hashes. Only entries
+        written before another build may still be reading them are removed.
+        """
+        active_families: dict[str, str] = {}
+        for analyzer_key, analyzer_version in analyzer_versions.items():
+            family, version = cache_module._analysis_report_family_tokens(analyzer_key, analyzer_version)
+            active_families[family] = version
+        stale_keys: set[str] = set()
+        for path in self.cache_dir.iterdir():
+            name = path.name
+            if name.endswith(".pickle"):
+                key = name[: -len(".pickle")]
+            elif name.endswith(".manifest.json"):
+                key = name[: -len(".manifest.json")]
+            else:
+                continue
+            tokens = cache_module._analysis_report_cache_key_tokens(key)
+            if tokens is None:
+                continue
+            family, version = tokens
+            active_version = active_families.get(family)
+            if active_version is None or active_version == version:
+                continue
+            stale_keys.add(key)
+        cutoff = time.time() - _FOREIGN_GENERATION_GRACE_SECONDS
+        removed = 0
+        for key in stale_keys:
+            paths = (self._path(key), self._manifest_path(key))
+            if not _cache_files_are_quiet(paths, cutoff):
+                continue
+            for path in paths:
+                if cache_module._remove_file(path):
+                    removed += 1
+        return removed
 
     def _manifest_is_current(self, files: object, *, memoize: bool) -> bool:
         """Whether *files* still describes the bytes on disk.

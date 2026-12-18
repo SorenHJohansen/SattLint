@@ -9,6 +9,7 @@ import io
 import json
 import os
 import pickle
+import re
 import secrets
 import stat
 import uuid
@@ -46,6 +47,7 @@ __all__ = [
     "ManifestDocument",
     "ManifestEntry",
     "ManifestSnapshot",
+    "analysis_report_cache_generation",
     "build_analysis_report_cache",
     "build_ast_cache",
     "cache_dir_location",
@@ -880,7 +882,8 @@ def _normalize_cache_dir(cache_dir: Path) -> Path:
 # own; bump this tag only when the key's inputs or their encoding change.
 # Version 2 adds the project's [string_capacities] table to the key.
 # Version 3 adds the cached model version and the signed manifest.
-CACHE_KEY_SCHEMA_VERSION = 3
+# Version 4 adds generation and analyzer-version tokens so stale entries can be pruned automatically.
+CACHE_KEY_SCHEMA_VERSION = 4
 #: The shape of the project and AST model a cache entry holds. A pickle is decoded
 #: against the classes loaded now, so an entry written by a build with a different
 #: model shape must miss even when the key schema is unchanged. Bump this when a
@@ -912,6 +915,83 @@ CACHE_FOUNDATION_VERSION = 10
 
 _SINGLE_PATH_CONFIG_KEYS = frozenset({"program_dir", "ABB_lib_dir", "icf_dir"})
 _PATH_LIST_CONFIG_KEYS = frozenset({"other_lib_dirs"})
+
+#: The analyzer scope generation folded into report keys. Bump when the report
+#: input view changes without changing the cached model shape.
+ANALYSIS_SCOPE_VERSION = 3
+_GRAPH_KEY_PREFIX = "g1"
+_ANALYSIS_REPORT_KEY_PREFIX = "r1"
+_KEY_TOKEN_LENGTH = 16
+_CACHE_KEY_DIGEST_LENGTH = 64
+_GRAPH_KEY_PATTERN = re.compile(
+    rf"^{_GRAPH_KEY_PREFIX}\.([0-9a-f]{{{_KEY_TOKEN_LENGTH}}})\.([0-9a-f]{{{_CACHE_KEY_DIGEST_LENGTH}}})$"
+)
+_LEGACY_GRAPH_KEY_PATTERN = re.compile(rf"^[0-9a-f]{{{_CACHE_KEY_DIGEST_LENGTH}}}$")
+_ANALYSIS_REPORT_KEY_PATTERN = re.compile(
+    rf"^{_ANALYSIS_REPORT_KEY_PREFIX}\.([0-9a-f]{{{_KEY_TOKEN_LENGTH}}})"
+    rf"\.([0-9a-f]{{{_KEY_TOKEN_LENGTH}}})\.([0-9a-f]{{{_CACHE_KEY_DIGEST_LENGTH}}})$"
+)
+
+
+def _key_token(value: str) -> str:
+    """A short stable token used for grouping cache entries by generation."""
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:_KEY_TOKEN_LENGTH]
+
+
+def _graph_cache_generation() -> str:
+    return _key_token(
+        ":".join(
+            (
+                str(CACHE_VERSION),
+                str(CACHE_KEY_SCHEMA_VERSION),
+                str(CACHE_MODEL_VERSION),
+                str(CACHE_FOUNDATION_VERSION),
+                parser_api.PARSER_VERSION,
+            )
+        )
+    )
+
+
+def analysis_report_cache_generation() -> str:
+    """The directory name for the active analysis-report generation."""
+    return (
+        f"v{ANALYSIS_REPORT_CACHE_VERSION}"
+        f"-s{CACHE_KEY_SCHEMA_VERSION}"
+        f"-m{CACHE_MODEL_VERSION}"
+        f"-f{CACHE_FOUNDATION_VERSION}"
+        f"-a{ANALYSIS_SCOPE_VERSION}"
+        f"-p{parser_api.PARSER_VERSION}"
+    )
+
+
+def _graph_cache_key_generation(key: str) -> str | None:
+    match = _GRAPH_KEY_PATTERN.fullmatch(key)
+    return None if match is None else match.group(1)
+
+
+def _graph_cache_key_is_unreachable(key: str) -> bool:
+    """Whether a graph-cache key cannot be read by this build.
+
+    Structured keys carry the generation that wrote them; a plain 64-digit key
+    is a legacy entry from before the token was added.
+    """
+    generation = _graph_cache_key_generation(key)
+    if generation is not None:
+        return generation != _graph_cache_generation()
+    return _LEGACY_GRAPH_KEY_PATTERN.fullmatch(key) is not None
+
+
+def _analysis_report_cache_key_tokens(key: str) -> tuple[str, str] | None:
+    """The analyzer-family and version tokens of a structured report key."""
+    match = _ANALYSIS_REPORT_KEY_PATTERN.fullmatch(key)
+    if match is None:
+        return None
+    return match.group(1), match.group(2)
+
+
+def _analysis_report_family_tokens(analyzer_key: str, analyzer_version: str | None) -> tuple[str, str]:
+    """The family and version tokens a report key carries for one analyzer."""
+    return _key_token(analyzer_key), _key_token(analyzer_version or "")
 
 
 def _canonical_cache_path(raw_value: object) -> str:
@@ -992,7 +1072,7 @@ def compute_cache_key(cfg: Mapping[str, object], *, analysis_target: str | None 
         else:
             payload[key] = _canonical_cache_value(raw_value)
     payload["root_state"] = _root_state_fingerprint(cfg)
-    return _cache_key_digest(payload)
+    return f"{_GRAPH_KEY_PREFIX}.{_graph_cache_generation()}.{_cache_key_digest(payload)}"
 
 
 def _root_state_fingerprint(cfg: Mapping[str, object]) -> list[list[JsonValue]]:
@@ -1042,10 +1122,11 @@ def compute_analysis_report_cache_key(
         # reused. Generation 3 also covers the presented-cache switch to the
         # scoped picture, so an entry written against the full project view is
         # never replayed.
-        "analysis_scope": 3,
+        "analysis_scope": ANALYSIS_SCOPE_VERSION,
         "settings": _analysis_settings_fingerprint(analysis_settings),
     }
-    return _cache_key_digest(payload)
+    family, version = _analysis_report_family_tokens(analyzer_key, analyzer_version)
+    return f"{_ANALYSIS_REPORT_KEY_PREFIX}.{family}.{version}.{_cache_key_digest(payload)}"
 
 
 def _analysis_settings_fingerprint(analysis_settings: object) -> str:

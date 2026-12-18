@@ -61,7 +61,10 @@ from typing import Literal, cast
 
 import sattlint
 from sattlint.analyzers.registry import get_selectable_analyzer_keys
-from sattlint.cache import ANALYSIS_REPORT_CACHE_VERSION, MAX_CACHE_ENTRY_BYTES
+from sattlint.cache import (
+    MAX_CACHE_ENTRY_BYTES,
+    analysis_report_cache_generation,
+)
 from sattlint.parser_api import PARSER_VERSION
 
 from .generate_project import (
@@ -910,7 +913,7 @@ def _cache_stats(env: Mapping[str, str]) -> CacheStats:
     cache_root = Path(env["XDG_CACHE_HOME"]) / "sattlint"
     ast_payloads = sorted(cache_root.glob("*.pickle")) if cache_root.is_dir() else []
     ast_sizes = [path.stat().st_size for path in ast_payloads]
-    active_report_root = cache_root / "analysis_reports" / f"v{ANALYSIS_REPORT_CACHE_VERSION}-p{PARSER_VERSION}"
+    active_report_root = cache_root / "analysis_reports" / analysis_report_cache_generation()
     report_payloads = sorted(active_report_root.glob("*.pickle")) if active_report_root.is_dir() else []
     report_sizes = [path.stat().st_size for path in report_payloads]
     manifests = sorted(cache_root.glob("*.manifest.json")) if cache_root.is_dir() else []
