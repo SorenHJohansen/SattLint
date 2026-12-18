@@ -2281,6 +2281,13 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "tests/graphics/test_graphics_helpers_coverage.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 2,
+    "pyright": 0,
+    "type_ignore": 0
+  },
   "tests/graphics/test_picture_display_paths.py": {
     "any": 0,
     "cast": 0,
@@ -2355,6 +2362,13 @@
     "any": 0,
     "cast": 0,
     "object": 2,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/project/test_combined_consumer_loading.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 10,
     "pyright": 1,
     "type_ignore": 0
   },
