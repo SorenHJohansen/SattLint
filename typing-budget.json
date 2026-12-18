@@ -2,7 +2,7 @@
   "bench/run_benchmark.py": {
     "any": 0,
     "cast": 13,
-    "object": 49,
+    "object": 51,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1546,6 +1546,13 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "tests/analyzers/variables/test_variables_effect_flow_performance.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 1,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/analyzers/variables/test_variables_execution.py": {
     "any": 1,
     "cast": 0,
@@ -1938,6 +1945,27 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/bench/test_benchmark_harness.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 2,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/bench/test_cache_states.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 4,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/bench/test_parametric_pipeline.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/cache/test_analyzer_cache_versions.py": {
     "any": 0,
     "cast": 0,
@@ -2011,6 +2039,13 @@
   "tests/cache/test_cache_snapshot_races.py": {
     "any": 0,
     "cast": 0,
+    "object": 5,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/cache/test_large_cache_entry.py": {
+    "any": 0,
+    "cast": 2,
     "object": 5,
     "pyright": 1,
     "type_ignore": 0
