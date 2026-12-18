@@ -125,6 +125,10 @@ def _build_default_analyzer_catalog(plugin_generation: int) -> AnalyzerCatalog:
 
 
 def get_default_analyzer_catalog() -> AnalyzerCatalog:
+    # Discover installed entry-point plugins before reading the cache
+    # generation, so the first catalogue build already includes them and the
+    # generation key matches the registry state it was built from.
+    get_registered_plugin_analyzers()
     return _build_default_analyzer_catalog(get_plugin_registry_generation())
 
 

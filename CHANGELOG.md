@@ -8,6 +8,14 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ## [Unreleased]
 
+### Added
+
+- Analyzer plugins are discovered from the `sattlint.analyzers` entry point
+  group and join the built-in analyzer registry, catalogue, execution loop,
+  report cache, finding model, and shared analysis artifacts. Plugin analyzers
+  declare their own version, category, scope, and per-kind severity and label
+  metadata, and can read namespace settings from `[analysis.plugin_settings]`.
+
 ### Changed
 
 - Graph and analyzer report caches prune entries from older cache generations,

@@ -329,6 +329,19 @@ def limit_override_notices(config: Mapping[str, object] | None) -> tuple[str, ..
     return tuple(notices)
 
 
+def all_plugin_settings(config: Mapping[str, object] | None) -> dict[str, dict[str, object]]:
+    """Return every configured plugin settings namespace, validated to tables."""
+    raw_table = _analysis_section(config).get("plugin_settings")
+    if not is_str_keyed_dict(raw_table):
+        return {}
+    return {namespace: dict(table) for namespace, table in raw_table.items() if is_str_keyed_dict(table)}
+
+
+def plugin_settings(config: Mapping[str, object] | None, namespace: str) -> dict[str, object]:
+    """Return one plugin's ``[analysis.plugin_settings.<namespace>]`` table."""
+    return dict(all_plugin_settings(config).get(namespace, {}))
+
+
 def effective_analysis_settings(config: Mapping[str, object] | None) -> dict[str, object]:
     """Every analysis setting the analyzers actually use, defaults included.
 
@@ -352,6 +365,7 @@ def effective_analysis_settings(config: Mapping[str, object] | None) -> dict[str
         "icf_project_byte_limit": icf_project_byte_limit(config),
         "icf_file_limit": icf_file_limit(config),
         **byte_limit_ceilings(config),
+        "plugin_settings": all_plugin_settings(config),
     }
 
 
@@ -376,6 +390,7 @@ __all__ = [
     "DEFAULT_SOURCE_BYTE_LIMIT",
     "DEFAULT_SOURCE_BYTE_LIMIT_CEILING",
     "DEFAULT_UNSAFE_DEFAULT_TOKENS",
+    "all_plugin_settings",
     "byte_limit_ceilings",
     "cyclomatic_equation_block_threshold",
     "cyclomatic_module_threshold",
@@ -396,6 +411,7 @@ __all__ = [
     "magic_number_ignore_below",
     "module_grid",
     "module_grid_tolerance",
+    "plugin_settings",
     "project_byte_limit",
     "project_byte_limit_ceiling",
     "project_byte_limit_requested",

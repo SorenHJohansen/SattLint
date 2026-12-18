@@ -68,8 +68,10 @@ The analysis report cache stores one analyzer report per target and analyzer.
   the project cache key: they bound input size, not the parsed project graph.
 - The analyzer version marker changes when that analyzer's behavior changes, so
   an upgrade does not replay an old report. A test pins a digest of each
-  analyzer's implementation, so editing one without bumping its marker fails
-  the suite instead of shipping a stale cache.
+  built-in analyzer's implementation, so editing one without bumping its marker
+  fails the suite instead of shipping a stale cache. Plugin analyzers declare
+  their own version marker through `register_analyzer`, which is part of their
+  report cache key.
 - The key also carries a resolution foundation version, because symbol tables,
   the type graph, scope lookup, and the module-type index decide what a finding
   means without changing the shape of a cached record. A test pins a digest of
