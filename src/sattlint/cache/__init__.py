@@ -103,6 +103,14 @@ class ManifestDocument(TypedDict):
     files: Mapping[str, ManifestEntry]
 
 
+@dataclass(frozen=True, slots=True)
+class AnalysisReportKeyTokens:
+    """The analyzer family and version tokens embedded in a report cache key."""
+
+    family: str
+    version: str
+
+
 CACHE_VERSION = (
     21  # Bump when cached AST semantics, diagnostics detail, manifest entries, or companion record shapes change.
 )
@@ -981,17 +989,15 @@ def _graph_cache_key_is_unreachable(key: str) -> bool:
     return _LEGACY_GRAPH_KEY_PATTERN.fullmatch(key) is not None
 
 
-def _analysis_report_cache_key_tokens(key: str) -> tuple[str, str] | None:
+def _analysis_report_cache_key_tokens(key: str) -> AnalysisReportKeyTokens | None:
     """The analyzer-family and version tokens of a structured report key."""
     match = _ANALYSIS_REPORT_KEY_PATTERN.fullmatch(key)
-    if match is None:
-        return None
-    return match.group(1), match.group(2)
+    return None if match is None else AnalysisReportKeyTokens(match.group(1), match.group(2))
 
 
-def _analysis_report_family_tokens(analyzer_key: str, analyzer_version: str | None) -> tuple[str, str]:
+def _analysis_report_family_tokens(analyzer_key: str, analyzer_version: str | None) -> AnalysisReportKeyTokens:
     """The family and version tokens a report key carries for one analyzer."""
-    return _key_token(analyzer_key), _key_token(analyzer_version or "")
+    return AnalysisReportKeyTokens(_key_token(analyzer_key), _key_token(analyzer_version or ""))
 
 
 def _canonical_cache_path(raw_value: object) -> str:
@@ -1125,8 +1131,8 @@ def compute_analysis_report_cache_key(
         "analysis_scope": ANALYSIS_SCOPE_VERSION,
         "settings": _analysis_settings_fingerprint(analysis_settings),
     }
-    family, version = _analysis_report_family_tokens(analyzer_key, analyzer_version)
-    return f"{_ANALYSIS_REPORT_KEY_PREFIX}.{family}.{version}.{_cache_key_digest(payload)}"
+    tokens = _analysis_report_family_tokens(analyzer_key, analyzer_version)
+    return f"{_ANALYSIS_REPORT_KEY_PREFIX}.{tokens.family}.{tokens.version}.{_cache_key_digest(payload)}"
 
 
 def _analysis_settings_fingerprint(analysis_settings: object) -> str:

@@ -417,19 +417,25 @@ class AnalysisReportCache:
         return self.cache_dir / f"{key}.manifest.json"
 
     def prune_stale_analyzers(self, analyzer_versions: Mapping[str, str | None]) -> int:
-        """Remove entries for analyzer versions other than the active ones.
+        """Remove entries for unreachable analyzer families or versions.
 
-        The caller supplies the version marker of every analyzer in the current
-        installation, so an upgraded analyzer's old reports are recognised as
-        unreachable even though their keys are opaque hashes. Only entries
-        written before another build may still be reading them are removed.
+        The caller supplies every active report family, including reserved
+        metadata entries, with its version marker. A structured report key whose
+        family is absent, or whose version token differs, belongs to an analyzer
+        that is no longer enabled or whose behavior changed. Only entries written
+        before another build may still be reading them are removed. The pass is
+        best effort: an unavailable cache directory removes nothing.
         """
         active_families: dict[str, str] = {}
         for analyzer_key, analyzer_version in analyzer_versions.items():
-            family, version = cache_module._analysis_report_family_tokens(analyzer_key, analyzer_version)
-            active_families[family] = version
+            tokens = cache_module._analysis_report_family_tokens(analyzer_key, analyzer_version)
+            active_families[tokens.family] = tokens.version
+        try:
+            entries = tuple(self.cache_dir.iterdir())
+        except OSError:
+            return 0
         stale_keys: set[str] = set()
-        for path in self.cache_dir.iterdir():
+        for path in entries:
             name = path.name
             if name.endswith(".pickle"):
                 key = name[: -len(".pickle")]
@@ -440,9 +446,7 @@ class AnalysisReportCache:
             tokens = cache_module._analysis_report_cache_key_tokens(key)
             if tokens is None:
                 continue
-            family, version = tokens
-            active_version = active_families.get(family)
-            if active_version is None or active_version == version:
+            if active_families.get(tokens.family) == tokens.version:
                 continue
             stale_keys.add(key)
         cutoff = time.time() - _FOREIGN_GENERATION_GRACE_SECONDS

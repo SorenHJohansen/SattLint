@@ -44,6 +44,7 @@ from .checks_results import ChecksAnalyzerResult, ChecksTargetResult, ReportDeta
 from .findings import FindingSourceIndex, build_source_index, extract_report_findings, locate_findings
 
 __all__ = [
+    "PRESENTATION_ENTRY_KEY",
     "AnalyzerExecution",
     "CachedTargetProbe",
     "TargetExecution",
@@ -465,14 +466,14 @@ class _TargetPresentation:
 #: Reserved report-cache entry that carries a target's presentation. The key
 #: space is the analyzer key space, so the reserved name is not a selectable
 #: analyzer and can never collide with a real report.
-_PRESENTATION_ENTRY_KEY = "@target-presentation"
+PRESENTATION_ENTRY_KEY = "@target-presentation"
 
 
 def _presentation_cache_key(
     report_cache_key: Callable[[str, str], str],
     project_key: str,
 ) -> str:
-    return report_cache_key(project_key, _PRESENTATION_ENTRY_KEY)
+    return report_cache_key(project_key, PRESENTATION_ENTRY_KEY)
 
 
 def _save_target_presentation(
