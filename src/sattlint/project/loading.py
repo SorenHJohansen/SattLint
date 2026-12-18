@@ -21,7 +21,6 @@ from sattlint.parser_api import (
     ProjectLoadError,
     ProjectLookup,
     code_ext_candidates,
-    resolve_distribution_companion_path,
 )
 
 from .. import cache as cache_module
@@ -38,19 +37,25 @@ from ..core.debug import debug_enabled, log_load_failure
 from ..core.memory import MemoryReleaseSampler
 from ..core.progress import AnalysisProgressEvent, ProgressCallback, ProgressPhase
 from ..core.syntax import CodeMode, normalize_code_mode
-from ..graphics.graphics_context_helpers import resolve_graphics_companion_path
+from ..graphics.graphics_context_helpers import (
+    CompanionLookup,
+    resolve_distribution_companion_path,
+    resolve_graphics_companion_path,
+)
 from ..graphics.validation import picture_display_asset_probe_paths
 from ..models.project_graph import ProjectGraph, merge_project_basepicture
 from ..utils.casefolding import unit_key
 from ..utils.root_order import ordered_roots
 from .loader_config import build_parser_binding, validate_loader_config
 from .loading_support import (
+    ReverseConsumerDiscovery,
     _attach_analysis_cache_metadata,
     _collect_analysis_timings,
     _emit_debug_load_summary,
     _include_reverse_library_consumers,
     _iter_workspace_reverse_library_consumer_dependency_files,
     _with_status_line,
+    discover_reverse_library_consumers,
     log,
     record_project_load_failure,
 )
@@ -60,6 +65,7 @@ from .parser_adapter import (
     convert_project_into_graph,
     find_dependency_path,
     load_parser_project,
+    load_parser_project_batch,
     load_parser_projects,
     read_dependency_names,
 )
@@ -612,25 +618,35 @@ def cache_manifest_files(
     graph: ProjectGraph,
     *,
     find_dependency_path_fn: Callable[[str], Path | None],
-    resolve_graphics_companion_path_fn: Callable[..., Path | None],
-    resolve_distribution_companion_path_fn: Callable[..., Path | None] = resolve_distribution_companion_path,
+    resolve_graphics_companion_path_fn: Callable[..., Path | None] | None = None,
+    resolve_distribution_companion_path_fn: Callable[..., Path | None] | None = None,
     include_icf_inputs: bool = True,
+    workspace_dependency_files: Sequence[Path] | None = None,
 ) -> set[Path]:
     manifest_files: set[Path] = set(graph.source_files)
     # One resolved mode for both companion families: an absent mode takes the
     # configured default instead of a different default per resolver.
     mode = normalize_code_mode(cfg.get("mode")) or CodeMode.OFFICIAL
     parser_mode = LoadMode(mode.value)
+    companion_lookup = CompanionLookup()
 
     for source_path in tuple(manifest_files):
-        companion_path = resolve_graphics_companion_path_fn(source_path, mode=mode)
+        companion_path = (
+            resolve_graphics_companion_path(source_path, mode=mode, lookup=companion_lookup)
+            if resolve_graphics_companion_path_fn is None
+            else resolve_graphics_companion_path_fn(source_path, mode=mode)
+        )
         if companion_path is not None and companion_path != source_path:
             manifest_files.add(companion_path)
 
         # A distribution companion is a second artifact beside the same body.
         # Editing it changes what the parser sees, so it belongs in the
         # manifest even though SattLint never analyzes its contents.
-        distribution_path = resolve_distribution_companion_path_fn(source_path, mode=parser_mode)
+        distribution_path = (
+            resolve_distribution_companion_path(source_path, mode=parser_mode, lookup=companion_lookup)
+            if resolve_distribution_companion_path_fn is None
+            else resolve_distribution_companion_path_fn(source_path, mode=parser_mode)
+        )
         if distribution_path is not None:
             manifest_files.add(distribution_path)
 
@@ -645,8 +661,12 @@ def cache_manifest_files(
     # not only the ones the loaded programs own. A unit that imports the target
     # can appear that way without changing the loaded source list or the
     # target's own sidecar, so the sidecars the scan reads also key the entry.
-    for _candidate, deps_path in _iter_workspace_reverse_library_consumer_dependency_files(cfg):
-        manifest_files.add(deps_path)
+    if workspace_dependency_files is None:
+        manifest_files.update(
+            deps_path for _candidate, deps_path in _iter_workspace_reverse_library_consumer_dependency_files(cfg)
+        )
+    else:
+        manifest_files.update(workspace_dependency_files)
 
     # A PictureDisplay asset warning depends on files the scan probes beside the
     # program. Recording what was probed makes that warning go stale when an
@@ -687,8 +707,42 @@ def _load_parser_graph(
     validate: LoadValidation = LoadValidation.INVOKED,
     index_program_view: bool = True,
     extra_roots: Sequence[str] = (),
+    reverse_consumers: Sequence[str] = (),
 ) -> ProjectGraph:
     graph = ProjectGraph()
+    if reverse_consumers:
+        batch = load_parser_project_batch(binding, target_name, reverse_consumers, validate=validate)
+        if batch.target_project is None:
+            raise batch.target_error or ProjectLoadError(target_name, "target was not loaded")
+        convert_project_into_graph(
+            batch.target_project,
+            graph,
+            binding=binding,
+            root_name=target_name,
+            lib_names=lib_names,
+            index_program_view=index_program_view,
+        )
+        # A target that failed its root validation leaves no root in the graph;
+        # the caller reports that target failure and no consumer may be added.
+        if graph.program_for(target_name) is None:
+            return graph
+        for consumer_name, result in batch.consumer_results:
+            if result.project is None:
+                record_project_load_failure(
+                    graph,
+                    consumer_name,
+                    result.error or ProjectLoadError(consumer_name, "target was not loaded"),
+                )
+                continue
+            convert_project_into_graph(
+                result.project,
+                graph,
+                binding=binding,
+                root_name=consumer_name,
+                lib_names=lib_names,
+                index_program_view=index_program_view,
+            )
+        return graph
     project = load_parser_project(binding, [target_name, *extra_roots], validate=validate)
     convert_project_into_graph(
         project,
@@ -711,6 +765,15 @@ def _visit_targets_into_graph(
 ) -> None:
     if not targets:
         return
+    failures = getattr(graph.diagnostics, "failures", {})
+    pending = [
+        (name, requester_dir)
+        for name, requester_dir in targets
+        if graph.program_for(name) is None and unit_key(name) not in failures
+    ]
+    if not pending:
+        return
+    targets = pending
     names = [name for name, _ in targets]
     # One batched parser load for every reverse-library consumer: the union
     # closure is parsed once instead of once per consumer, so shared dependency
@@ -855,17 +918,40 @@ def load_project(  # noqa: PLR0915
     if session_lookup is not None:
         binding = replace(binding, _lookup=session_lookup)
     lib_names: dict[str, str] = {}
-    # Captured immediately before the parser reads any source byte. The AST
-    # save refuses to bless this graph when a manifest file was touched since
-    # then, because that parse may have read the older bytes.
+    # Captured before the discovery scan and parser read any source file. The
+    # AST save refuses to bless this graph when a manifest file was touched
+    # since then, because that parse may have read the older bytes.
     parse_started_ns = time.time_ns()
-    graph = _load_parser_graph(
-        binding,
-        selected_target,
-        lib_names=lib_names,
-        validate=LoadValidation.NONE if ast_only else LoadValidation.INVOKED,
-        index_program_view=not ast_only,
-    )
+    reverse_discovery: ReverseConsumerDiscovery | None = None
+    reverse_consumers: tuple[str, ...] = ()
+    if not ast_only:
+        reverse_discovery = discover_reverse_library_consumers(
+            cfg,
+            selected_target=selected_target,
+            find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
+            read_dependency_names_fn=lambda deps_path: (
+                list(read_dependency_names(deps_path)) if deps_path is not None else []
+            ),
+            require_analyzed_targets_fn=require_analyzed_targets_fn,
+        )
+        reverse_consumers = tuple(name for name, _directory in reverse_discovery.load_targets)
+    if reverse_consumers:
+        graph = _load_parser_graph(
+            binding,
+            selected_target,
+            lib_names=lib_names,
+            validate=LoadValidation.NONE if ast_only else LoadValidation.INVOKED,
+            index_program_view=not ast_only,
+            reverse_consumers=reverse_consumers,
+        )
+    else:
+        graph = _load_parser_graph(
+            binding,
+            selected_target,
+            lib_names=lib_names,
+            validate=LoadValidation.NONE if ast_only else LoadValidation.INVOKED,
+            index_program_view=not ast_only,
+        )
     root_bp = graph.program_for(selected_target)
     deps_path = find_dependency_path(binding, selected_target)
     direct_dependencies = list(read_dependency_names(deps_path)) if deps_path is not None else []
@@ -904,6 +990,7 @@ def load_project(  # noqa: PLR0915
         ),
         visit_targets_fn=lambda targets: _visit_targets_into_graph(binding, graph, targets, lib_names=lib_names),
         require_analyzed_targets_fn=require_analyzed_targets_fn,
+        discovery=reverse_discovery,
     )
 
     project_bp = build_project_view(root_bp, graph)
@@ -911,7 +998,9 @@ def load_project(  # noqa: PLR0915
         cfg,
         graph,
         find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
-        resolve_graphics_companion_path_fn=resolve_graphics_companion_path,
+        workspace_dependency_files=(
+            reverse_discovery.workspace_dependency_files if reverse_discovery is not None else None
+        ),
     )
     if graph.diagnostics.unavailable_libraries or getattr(graph.diagnostics, "failures", None):
         # A dependency that is absent now can appear as a file later, and the
@@ -1115,7 +1204,6 @@ def load_program_asts(
         cfg,
         graph,
         find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
-        resolve_graphics_companion_path_fn=resolve_graphics_companion_path,
         include_icf_inputs=False,
     )
     if graph.diagnostics.unavailable_libraries or getattr(graph.diagnostics, "failures", None):

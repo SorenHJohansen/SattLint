@@ -5,10 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from sattline_parser.models.ast_model import BasePicture, ModuleDef, ModuleHeader
+from sattline_parser.models.ast_model import BasePicture, GraphObject, ModuleDef, ModuleHeader
 
 from sattlint.config.string_capacities import STANDARD_STRING_CAPACITIES
 from sattlint.graphics import graphics_context_helpers as context_helpers_module
+from sattlint.graphics import graphics_helpers as graphics_helpers_module
 from sattlint.graphics.graphics_context_helpers import (
     graphics_source_context_path,
     load_picture_display_source_context,
@@ -16,7 +17,12 @@ from sattlint.graphics.graphics_context_helpers import (
 from sattlint.graphics.graphics_helpers import attach_graphics_companion
 from sattlint.graphics.validation import GraphicsValidationResult
 from sattlint.models.project_graph import EMPTY_GRAPHICS_ATTACHMENTS, ProjectGraph
-from sattlint.parser_api import GraphicsMessage, GraphicsModel
+from sattlint.parser_api import (
+    GraphicsCompositeRecord,
+    GraphicsMessage,
+    GraphicsModel,
+    GraphicsPictureDisplayRecord,
+)
 
 FIXTURE_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "sample_sattline_files"
 
@@ -174,3 +180,39 @@ def test_graphics_validation_result_partitions_errors_and_warnings() -> None:
 
     assert [message.message for message in result.errors] == ["bad"]
     assert [message.message for message in result.warnings] == ["odd"]
+
+
+def test_attachment_collects_placeholders_once_for_both_correlations(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    def counting_collect(_base_picture: BasePicture, *, graph: object) -> tuple[object, ...]:
+        del graph
+        calls.append("collect")
+        return ()
+
+    monkeypatch.setattr(graphics_helpers_module, "collect_concrete_composite_placeholders", counting_collect)
+    base_picture = BasePicture(
+        header=_header("Root"),
+        name="Root",
+        moduledef=ModuleDef(graph_objects=[GraphObject("CompositeObject")]),
+    )
+    model = GraphicsModel(
+        composite_records=(GraphicsCompositeRecord(record_index=1, family_code="5", start_line=1, end_line=2),),
+        picture_display_records=(GraphicsPictureDisplayRecord(record_index=2, start_line=3, end_line=4, path_rows=()),),
+    )
+    graph = ProjectGraph()
+
+    attachments = attach_graphics_companion(
+        base_picture,
+        graphics=model,
+        companion_path=Path("/workspace/Root.g"),
+        code_path=Path("/workspace/Root.s"),
+        graph=graph,
+        owner_name="Root",
+        capacities=STANDARD_STRING_CAPACITIES,
+    )
+
+    assert calls == ["collect"]
+    assert attachments.composite_occurrences == ()
+    assert attachments.picture_display_occurrences == ()
+    assert graph.diagnostics.warnings == []

@@ -5,6 +5,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from pathlib import Path
 
 from lark.exceptions import VisitError
@@ -143,25 +144,65 @@ def _iter_workspace_reverse_library_consumer_dependency_files(
         yield deps_path.stem, deps_path
 
 
-def _include_reverse_library_consumers(
+@dataclass(frozen=True, slots=True)
+class ReverseConsumerDiscovery:
+    """Reverse-library consumer scan shared by loading and the cache manifest.
+
+    ``targets`` stays in breadth-first discovery order because it is the visit
+    order callers and tests observe. ``load_targets`` orders consumers with an
+    earlier consumer's dependency consumer first, so converting each consumer's
+    project keeps a dependency root's full validation rather than indexing it
+    as a lesser dependency of another consumer. ``workspace_dependency_files``
+    records every sidecar the scan read, so manifest construction does not
+    scan the roots again.
+    """
+
+    targets: tuple[tuple[str, Path | None], ...]
+    load_targets: tuple[tuple[str, Path | None], ...]
+    workspace_dependency_files: tuple[Path, ...]
+    warnings: tuple[tuple[str, str], ...]
+
+
+def _consumer_load_order(
+    ordered_targets: list[tuple[str, Path | None]],
+    dependencies: dict[str, set[str]],
+) -> list[tuple[str, Path | None]]:
+    """Put a consumer's dependency consumers first while keeping scan order as the tie-break."""
+    by_key: dict[str, tuple[str, Path | None]] = {
+        unit_key(name): (name, directory) for name, directory in ordered_targets
+    }
+    keys = [unit_key(name) for name, _directory in ordered_targets]
+    remaining = set(keys)
+    ordered: list[tuple[str, Path | None]] = []
+    while remaining:
+        progressed: set[str] = set()
+        for key in keys:
+            if key not in remaining:
+                continue
+            if dependencies.get(key, set()) & (remaining - {key}):
+                continue
+            ordered.append(by_key[key])
+            progressed.add(key)
+        if not progressed:
+            ordered.extend(by_key[key] for key in keys if key in remaining)
+            break
+        remaining.difference_update(progressed)
+    return ordered
+
+
+def discover_reverse_library_consumers(
     cfg: ConfigDict,
     *,
     selected_target: str,
-    root_bp: BasePicture,
-    graph: ProjectGraph,
     find_dependency_path_fn: Callable[[str], Path | None],
     read_dependency_names_fn: Callable[[Path | None], list[str]],
-    visit_targets_fn: Callable[[list[tuple[str, Path | None]]], None],
     require_analyzed_targets_fn: Callable[[ConfigDict], list[str]],
-) -> None:
-    # A dependant that references the selected target is a real use whether the
-    # target is called a program or a library. The old program/library gate
-    # depended on where the file lived (``program_dir``), so a library stored
-    # beside its programs had no consumers loaded and its types looked unused.
-    del root_bp
+) -> ReverseConsumerDiscovery:
+    """Scan the workspace once for the transitive reverse consumers of a target."""
     selected_key = unit_key(selected_target)
     # unit key -> (directory that holds its sidecar, configured spelling, dependencies)
     candidates: dict[str, tuple[Path, str, set[str]]] = {}
+    warnings: list[tuple[str, str]] = []
 
     def _remember(target_name: str, deps_path: Path | None, dependencies: list[str]) -> None:
         if deps_path is None:
@@ -186,11 +227,7 @@ def _include_reverse_library_consumers(
         try:
             return read_dependency_names_fn(deps_path)
         except (OSError, UnicodeError) as exc:
-            record_project_warning(
-                graph,
-                candidate,
-                f"dependency sidecar {deps_path} could not be read: {exc}",
-            )
+            warnings.append((candidate, f"dependency sidecar {deps_path} could not be read: {exc}"))
             return None
 
     for candidate in require_analyzed_targets_fn(cfg):
@@ -202,7 +239,9 @@ def _include_reverse_library_consumers(
             continue
         _remember(candidate, deps_path, dependencies)
 
+    workspace_dependency_files: list[Path] = []
     for candidate, deps_path in _iter_workspace_reverse_library_consumer_dependency_files(cfg):
+        workspace_dependency_files.append(deps_path)
         dependencies = _read_candidate_dependencies(candidate, deps_path)
         if dependencies is None:
             continue
@@ -230,12 +269,46 @@ def _include_reverse_library_consumers(
             ordered_consumers.append(consumer)
             pending_keys.append(consumer)
 
+    targets = tuple((candidates[key][1], candidates[key][0]) for key in ordered_consumers)
+    dependencies_by_key = {key: candidates[key][2] for key in ordered_consumers}
+    return ReverseConsumerDiscovery(
+        targets=targets,
+        load_targets=tuple(_consumer_load_order(list(targets), dependencies_by_key)),
+        workspace_dependency_files=tuple(workspace_dependency_files),
+        warnings=tuple(warnings),
+    )
+
+
+def _include_reverse_library_consumers(
+    cfg: ConfigDict,
+    *,
+    selected_target: str,
+    root_bp: BasePicture,
+    graph: ProjectGraph,
+    find_dependency_path_fn: Callable[[str], Path | None],
+    read_dependency_names_fn: Callable[[Path | None], list[str]],
+    visit_targets_fn: Callable[[list[tuple[str, Path | None]]], None],
+    require_analyzed_targets_fn: Callable[[ConfigDict], list[str]],
+    discovery: ReverseConsumerDiscovery | None = None,
+) -> None:
+    # A dependant that references the selected target is a real use whether the
+    # target is called a program or a library. The old program/library gate
+    # depended on where the file lived (``program_dir``), so a library stored
+    # beside its programs had no consumers loaded and its types looked unused.
+    del root_bp
+    resolved = discovery or discover_reverse_library_consumers(
+        cfg,
+        selected_target=selected_target,
+        find_dependency_path_fn=find_dependency_path_fn,
+        read_dependency_names_fn=read_dependency_names_fn,
+        require_analyzed_targets_fn=require_analyzed_targets_fn,
+    )
+    for candidate, message in resolved.warnings:
+        record_project_warning(graph, candidate, message)
     # Load and convert every reverse consumer in one batched parser load so
     # their shared dependency closure is parsed once instead of once per
     # consumer; each consumer is still validated as its own root target.
-    pending_targets: list[tuple[str, Path | None]] = [
-        (candidates[key][1], candidates[key][0]) for key in ordered_consumers
-    ]
+    pending_targets = list(resolved.targets)
     if pending_targets:
         visit_targets_fn(pending_targets)
 
