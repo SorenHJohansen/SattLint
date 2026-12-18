@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import cache
+from functools import lru_cache
 from typing import Literal
 
 from ..utils.casefolding import identifier_key
 
 
-@cache
+@lru_cache(maxsize=65536)
 def _key_for_segments(segments: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(identifier_key(segment) for segment in segments)
 

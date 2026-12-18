@@ -901,8 +901,10 @@ CACHE_MODEL_VERSION = 3
 #: version 5 lets runtime picture reconstruction opt out of source-level privacy
 #: when a private type is nested inside a public one; version 8 resolves quoted
 #: identifier segments through the parser's segment model; version 9 caches
-#: parsed identifier reference segments per scope lookup.
-CACHE_FOUNDATION_VERSION = 9
+#: parsed identifier reference segments per scope lookup; version 10 caches
+#: scope path tuples, nearest declarations, typedef static envs, and bounds the
+#: canonical-path key cache.
+CACHE_FOUNDATION_VERSION = 10
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol
 # objects from a different parse than the one the analyzers hold, so identity-based lookups

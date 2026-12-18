@@ -32,6 +32,7 @@ from ._variables_mapping_refs import var_ref_text as _var_ref_text
 
 _COPY_BUILTINS = frozenset({identifier_key("copyvariable"), identifier_key("copyvarnosort")})
 _INIT_VARIABLE = identifier_key("initvariable")
+_EFFECT_KEY_CACHE_LIMIT = 32768
 
 type EffectKey = tuple[str, ...]
 type LookupGlobalVariableFn = Callable[[str], Variable | None]
@@ -109,6 +110,7 @@ class EffectFlowTracker:
         # instance scope. Cache the folded segment tuple per path list object
         # and revalidate identity so an id cannot be reused by a new list.
         self._folded_path_cache: dict[int, tuple[list[str], tuple[str, ...]]] = {}
+        self._resolved_effect_key_cache: dict[tuple[int, str], tuple[ScopeContext, EffectKey | None]] = {}
         # Effective output keys form a monotone reverse reachability closure
         # over edges that only grow during one run. Keep reverse adjacency and
         # extend the closure incrementally instead of rebuilding it for every
@@ -128,10 +130,12 @@ class EffectFlowTracker:
         self._edge_log.clear()
         self._processed_edge_count = 0
         self._effective_output_cache.clear()
+        self._folded_path_cache.clear()
+        self._resolved_effect_key_cache.clear()
 
     def _folded_path_segments(self, decl_module_path: list[str]) -> tuple[str, ...]:
         cached = self._folded_path_cache.get(id(decl_module_path))
-        if cached is not None and cached[0] is decl_module_path:
+        if cached is not None:
             return cached[1]
         folded = tuple(identifier_key(segment) for segment in decl_module_path)
         self._folded_path_cache[id(decl_module_path)] = (decl_module_path, folded)
@@ -155,15 +159,25 @@ class EffectFlowTracker:
         context: ScopeContext,
     ) -> tuple[str, ...] | None:
         """Resolve an effect key from a variable reference and context."""
-        base_name = varname_base(full_ref)
-        if base_name:
-            local_var = context.env.get(identifier_key(base_name))
+        cache_key = (id(context), full_ref)
+        cached = self._resolved_effect_key_cache.get(cache_key)
+        if cached is not None:
+            return cached[1]
+
+        base_text = full_ref.partition(".")[0]
+        result: EffectKey | None = None
+        if base_text:
+            local_var = context.env.get(identifier_key(base_text))
             if local_var is not None:
-                return self._declaration_effect_key(local_var, context)
-        variable, _field_path, decl_module_path, _decl_display = context.resolve_variable(full_ref)
-        if variable is None:
-            return None
-        return self.effect_key_for_variable(variable, decl_module_path)
+                result = self._declaration_effect_key(local_var, context)
+        if result is None:
+            variable, _field_path, decl_module_path, _decl_display = context.resolve_variable(full_ref)
+            if variable is not None:
+                result = self.effect_key_for_variable(variable, decl_module_path)
+        if len(self._resolved_effect_key_cache) >= _EFFECT_KEY_CACHE_LIMIT:
+            self._resolved_effect_key_cache.clear()
+        self._resolved_effect_key_cache[cache_key] = (context, result)
+        return result
 
     def _declaration_effect_key(self, variable: Variable, context: ScopeContext) -> EffectKey:
         owner = context
@@ -268,14 +282,18 @@ class EffectFlowTracker:
         if not self.enabled:
             yield
             return
-        self._control_sources.append(self.collect_expression_effect_sources(conditions, context))
+        sources = self.collect_expression_effect_sources(conditions, context)
+        if not sources:
+            yield
+            return
+        self._control_sources.append(sources)
         try:
             yield
         finally:
             self._control_sources.pop()
 
     def record_controlled_write(self, full_ref: str, context: ScopeContext) -> None:
-        if not self.enabled:
+        if not self.enabled or not self._control_sources:
             return
         target = self.resolve_effect_key(full_ref, context)
         for sources in self._control_sources:

@@ -35,6 +35,14 @@ from tests.helpers.variable_test_support import (
 from tests.helpers.variable_test_support import ns as _ns
 
 
+def _ignore_call(*_args: object, **_kwargs: object) -> None:
+    return None
+
+
+def _always_root_origin(*_args: object, **_kwargs: object) -> bool:
+    return True
+
+
 def test_variables_execution_collect_typedef_issues_covers_branchy_typedef_roles():
     display_param = Variable(name="DisplayParam", datatype=ScalarDatatype.INTEGER)
     effect_param = Variable(name="EffectParam", datatype=ScalarDatatype.INTEGER)
@@ -219,3 +227,81 @@ def test_misc_issues_fixture_contains_expected_issue_kinds():
 
     assert magic_number > 0
     assert "Shadowed" in read_only_non_const
+
+
+def test_collect_typedef_issues_computes_effective_output_keys_once() -> None:
+    first = ModuleTypeDef(
+        name="FirstType",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+    )
+    second = ModuleTypeDef(
+        name="SecondType",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+    )
+    compute_calls = 0
+
+    def _compute() -> set[str]:
+        nonlocal compute_calls
+        compute_calls += 1
+        return set()
+
+    helper = _ns(
+        bp=BasePicture(
+            header=_hdr("Root"),
+            datatype_defs=[],
+            moduletype_defs=[first, second],
+            localvariables=[],
+            submodules=[],
+            modulecode=None,
+            moduledef=None,
+        ),
+        _limit_to_module_path=None,
+        _selected_issue_kinds=None,
+        _analyze_typedef=_ignore_call,
+        _compute_effective_output_keys=_compute,
+        _is_from_root_origin=_always_root_origin,
+        _collect_issues_from_module=_ignore_call,
+    )
+
+    variables_execution_module._collect_typedef_issues(helper)
+
+    assert compute_calls == 1
+
+
+def test_collect_typedef_issues_skips_split_without_root_moduletypes() -> None:
+    compute_calls = 0
+
+    def _compute() -> set[str]:
+        nonlocal compute_calls
+        compute_calls += 1
+        return set()
+
+    helper = _ns(
+        bp=BasePicture(
+            header=_hdr("Root"),
+            datatype_defs=[],
+            moduletype_defs=[],
+            localvariables=[],
+            submodules=[],
+            modulecode=None,
+            moduledef=None,
+        ),
+        _limit_to_module_path=None,
+        _selected_issue_kinds=None,
+        _analyze_typedef=_ignore_call,
+        _compute_effective_output_keys=_compute,
+        _is_from_root_origin=_always_root_origin,
+        _collect_issues_from_module=_ignore_call,
+    )
+
+    variables_execution_module._collect_typedef_issues(helper)
+
+    assert compute_calls == 0

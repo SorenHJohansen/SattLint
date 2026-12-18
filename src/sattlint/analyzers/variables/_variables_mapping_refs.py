@@ -9,6 +9,25 @@ from sattlint.parser_api import ParameterMapping, Variable, VarRef
 type AliasLink = tuple[Variable, Variable, str]
 
 
+class AliasLinks(list[AliasLink]):
+    """Alias link list that stores each declaration link once per run."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._seen: set[tuple[int, int, str]] = set()
+
+    def append(self, link: AliasLink) -> None:
+        key = (id(link[0]), id(link[1]), link[2])
+        if key in self._seen:
+            return
+        self._seen.add(key)
+        super().append(link)
+
+    def clear(self) -> None:
+        super().clear()
+        self._seen.clear()
+
+
 def var_ref_text(value: object) -> str | None:
     if isinstance(value, VarRef):
         return value.name or None
@@ -72,6 +91,7 @@ def ordered_alias_links(links: Sequence[AliasLink]) -> Iterator[AliasLink]:
 
 __all__ = [
     "AliasLink",
+    "AliasLinks",
     "mapping_source_ref",
     "mapping_target_ref",
     "ordered_alias_links",
