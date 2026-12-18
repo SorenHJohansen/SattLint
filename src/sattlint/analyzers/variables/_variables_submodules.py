@@ -122,10 +122,12 @@ def _walk_singlemodule_subtree(
         identifier_key(variable.name) for variable in (child.moduleparameters or []) if self.get_usage(variable).written
     }
 
-    for mapping in child.parametermappings or []:
-        full_source_name = _mapping_source_full_ref(mapping)
+    mapping_entries = [
+        (mapping, _mapping_source_full_ref(mapping), mapping_target_name(mapping))
+        for mapping in child.parametermappings or []
+    ]
+    for mapping, full_source_name, target_name in mapping_entries:
         source_name = varname_base(full_source_name) if full_source_name is not None else None
-        target_name = mapping_target_name(mapping)
         resolve_variable = getattr(parent_context, "resolve_variable", None)
 
         if full_source_name is None:
@@ -138,7 +140,7 @@ def _walk_singlemodule_subtree(
                 mapping_name = source_field_prefix or ""
                 self.alias_links.append((source_var, target_var, mapping_name))
 
-    for mapping in child.parametermappings or []:
+    for mapping, _full_source_name, _target_name in mapping_entries:
         _propagate_mapping_to_parent(
             self,
             _mapping_propagation(
@@ -208,21 +210,34 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
     moduletype: ModuleTypeDef | None = None
 
     if not external:
-        try:
-            moduletype = resolve_moduletype_def_strict(
-                self.bp,
-                child.moduletype_name,
-                current_library=parent_context.current_library,
-                current_file=getattr(parent_context, "current_file", None),
-                unavailable_libraries=self.unavailable_libraries,
-                moduletype_index=getattr(self, "typedef_index", None),
-                library_dependencies=getattr(self, "library_dependencies", None),
-                source_dependencies=getattr(self, "source_dependencies", None),
-                respect_privacy=False,
-            )
-        except ValueError:
-            moduletype = None
-            external = True
+        resolution_cache = self.moduletype_resolution_cache
+        current_file = getattr(parent_context, "current_file", None)
+        resolution_key = (
+            identifier_key(child.moduletype_name),
+            identifier_key(parent_context.current_library) if parent_context.current_library else "",
+            identifier_key(current_file) if current_file else "",
+        )
+        if resolution_key in resolution_cache:
+            moduletype = resolution_cache[resolution_key]
+            if moduletype is None:
+                external = True
+        else:
+            try:
+                moduletype = resolve_moduletype_def_strict(
+                    self.bp,
+                    child.moduletype_name,
+                    current_library=parent_context.current_library,
+                    current_file=current_file,
+                    unavailable_libraries=self.unavailable_libraries,
+                    moduletype_index=getattr(self, "typedef_index", None),
+                    library_dependencies=getattr(self, "library_dependencies", None),
+                    source_dependencies=getattr(self, "source_dependencies", None),
+                    respect_privacy=False,
+                )
+            except ValueError:
+                moduletype = None
+                external = True
+            resolution_cache[resolution_key] = moduletype
 
     reads: set[str] | None = None
     ui_reads: set[str] | None = None
@@ -240,6 +255,10 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
             moduletype = None
             external = True
 
+    mapping_entries = [
+        (mapping, _mapping_source_full_ref(mapping), mapping_target_name(mapping))
+        for mapping in child.parametermappings or []
+    ]
     if moduletype:
         mt_key = typedef_usage_key(moduletype)
         typedef_context = self.context_builder.build_for_typedef(
@@ -273,10 +292,8 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
         else:
             self.analyze_typedef_with_context(moduletype, typedef_context, path=child_path)
 
-        for mapping in child.parametermappings or []:
-            full_source_name = _mapping_source_full_ref(mapping)
+        for mapping, full_source_name, target_name in mapping_entries:
             source_name = varname_base(full_source_name) if full_source_name is not None else None
-            target_name = mapping_target_name(mapping)
             resolve_variable = getattr(parent_context, "resolve_variable", None)
 
             if full_source_name is None:
@@ -296,9 +313,7 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
         non_ui_reads = self.param_non_ui_reads_by_typedef.get(mt_key, set())
         writes = self.param_writes_by_typedef.get(mt_key, set())
 
-    for mapping in child.parametermappings or []:
-        full_source_name = _mapping_source_full_ref(mapping)
-        target_name = mapping_target_name(mapping)
+    for mapping, full_source_name, target_name in mapping_entries:
         if external or dependency_owned_moduletype:
             _record_out_of_origin_consumer_actual(self, mapping, parent_context, parent_context.env)
         mapping_reads = reads

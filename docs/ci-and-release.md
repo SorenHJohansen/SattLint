@@ -77,18 +77,21 @@ Runs on Python 3.13 and 3.14. Each job:
 
 Runs the deterministic `bench/` harness on the shared Linux runner for every
 pull request and `main` push. The merge gate is ratio-based: the limits are the
-`RATIO_LIMITS` mapping in `bench/run_benchmark.py`, covering warm over cold, 200
-units over 50, per-line cost, saved over unsaved, and edit over warm. The
-harness measures four scenarios: `small`, `large`, `dense`, and `edit`. The
-unsaved `cold`, `warm`, and `no_cache` modes pass `--no-save`; the persisted
-`saved` and `edit` modes deliberately omit it, because they measure the default
-stored path that builds the module tree the Results view needs. The
-warm-over-cold limit is tight enough to catch a lost warm target path; the size
-and per-line limits stay loose for shared-runner noise. The job also runs the
-harness self-check, which proves each synthetic ratio regression and the fixture
-gates fail their evaluators, and that the optional absolute evaluator rejects a
-missing or mismatched baseline. CI applies no absolute wall-clock limit, so
-shared-runner variance cannot flake the gate.
+`RATIO_LIMITS` mapping in `bench/run_benchmark.py`, covering warm over cold,
+saved over unsaved, parser-cache-warm refresh over cold, graph-warm with reports
+bypassed over cold, target-count scaling, per-line cost, and one-unit edit over
+warm. The harness measures five scenarios: `small`, `large`, `dense`, `closure`,
+and `edit`. The unsaved `cold`, `warm`, `no_cache`, and `refresh_ast` modes pass
+`--no-save`; the persisted `saved` and `edit` modes deliberately omit it,
+because they measure the default stored path that persists the run record and
+history sidecars. Ratios pair samples from the same repetition and take the
+median of those ratios instead of dividing samples from different iterations.
+Each measured scenario records wall time, peak RSS, structural counts, and cache
+entries and payload bytes. The job also runs the harness self-check, which
+proves each synthetic ratio regression, the cache-state command flags, the
+fixture gates, the large-fixture evaluator, and the optional absolute evaluator
+reject failures. CI applies no absolute wall-clock limit, so shared-runner
+variance cannot flake the gate.
 
 The same job analyzes the committed branch-heavy performance corpus and gates
 peak RSS, wall time, and each analyzer's share of analyzer time. The fixture
@@ -96,13 +99,19 @@ contains sequential branch, SFC, and record-field latch units, so a
 path-frontier regression fails the RSS or wall-time ceiling, and one analyzer
 that becomes slow while the rest stay flat fails its share of
 `bench/analyzer_budget.json`. The analyzer registry, the generated benchmark
-list, the fixture project, and the budget must name the same set, so a new
+list, the fixture projects, and the budget must name the same set, so a new
 analyzer cannot silently stay outside the gate.
 
 It also analyzes the committed library-only project cold and warm, because a
 library target can carry a much larger branch frontier than any single program.
 Each run is bounded at 256 MB peak RSS and 30 seconds, which is several times
 the measured 63 MB cold peak and 2 second cold run.
+
+The generated large fixture is opt-in with `--large-fixture` and is not run in
+default CI. It crosses the old 64 MiB cached-graph ceiling with thousands of
+definitions, contexts, and mappings; see
+[Development](development.md#large-opt-in-fixture) for the local and nightly
+command and its measured calibration.
 
 GitHub-hosted CI gates performance with within-run ratios and the self-check
 only. An absolute comparison is an optional local check: `--absolute-budget`

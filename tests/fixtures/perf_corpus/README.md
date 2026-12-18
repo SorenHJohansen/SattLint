@@ -2,8 +2,10 @@
 
 Synthetic SattLine project for wall-clock and resident-memory measurements. It
 is checked in so a measurement starts from identical source and needs no
-generation step. The pytest suite does not parametrize over this tree; focused
-regression tests load the latching units directly.
+generation step. The pytest suite does not parametrize over this tree; the
+benchmark harness measures the checked-in projects directly, and the generated
+parametric closure fixture lives under `bench/generate_project.py` with tests
+under `tests/bench/`.
 
 ## Shape
 
@@ -77,7 +79,32 @@ wall time for each measured run.
 `--no-save` keeps the run out of run history. Use `--format json` instead of
 `--quiet` when you need the finding breakdown.
 
-The six program targets report a small number of findings. The latching units
-are also correctness targets: the focused fixture test asserts that a real latch
-survives the frontier cap. Finding counts are not pinned elsewhere, because
-analyzer behavior is allowed to change.
+The six program targets report a small number of findings. The benchmark's
+fixture correctness gate pins per-kind finding floors for both committed
+projects, so an analyzer that stops reporting on the branch-heavy shapes fails
+the benchmark before ratios are considered. Finding counts are not pinned
+elsewhere, because analyzer behavior is allowed to change.
+
+## Benchmark modes and generated shapes
+
+`python -m bench.run_benchmark` also measures generated projects with explicit
+cache states: `cold`, report-warm `warm`, graph-warm `no_cache`, parser-warm
+graph rebuild `refresh_ast`, persisted `saved`, and one-unit `edit`. The default
+scenarios include a parametric layered closure project with repeated module-type
+instances, nested types, and repeated plus field-prefixed parameter mappings.
+Result JSON records structural counts, per-mode peak RSS, and cache entries and
+payload bytes. Use `--update-analyzer-budget` after intentionally retiming the
+checked-in fixture or changing analyzer performance shares.
+
+The opt-in large fixture is generated at runtime and is not part of the default
+CI run:
+
+```bash
+python -m bench.run_benchmark --large-fixture --repeats 1 --json-out /tmp/benchmark-large.json
+```
+
+Its default shape produces 1,200 module-type definitions (2,400 record and
+module type definitions), 2,800 concrete contexts, 8,400 mapping links, and a
+cached graph payload above the old 64 MiB ceiling. The gate records structure,
+peak RSS, wall time, cache payload size, and cache entries per mode with
+generous ceilings.

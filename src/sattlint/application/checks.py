@@ -9,7 +9,7 @@ layered refactor.
 from __future__ import annotations
 
 import io
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import redirect_stdout
 from dataclasses import dataclass, replace
 from typing import Any, cast
@@ -37,6 +37,7 @@ from . import checks_execution, checks_records
 from . import output as output_module
 from . import project as project_application
 from .checks_execution import (
+    PRESENTATION_ENTRY_KEY,
     TargetExecution,
     emit_analyzer_detail,
     partition_analyzers,
@@ -206,6 +207,18 @@ def _iter_per_run_analyzer_results(
 _COMPLETENESS_ENTRY_KEY = "@target-completeness"
 
 
+def _active_report_versions(enabled_analyzers: Iterable[AnalyzerSpec]) -> dict[str, str | None]:
+    """Version markers for every active report family, including reserved entries.
+
+    A report family absent from this mapping belongs to an analyzer that is no
+    longer installed or enabled, so cache maintenance can remove its entries.
+    """
+    versions: dict[str, str | None] = {spec.key: getattr(spec, "version", None) for spec in enabled_analyzers}
+    versions[_COMPLETENESS_ENTRY_KEY] = None
+    versions[PRESENTATION_ENTRY_KEY] = None
+    return versions
+
+
 @dataclass(frozen=True, slots=True)
 class _TargetCompletenessRecord:
     """The parser-diagnostic counts one target's load produced.
@@ -246,8 +259,18 @@ def _save_completeness_record(
     if metadata is None:
         return
     project_key, manifest_files = metadata
+    key = _completeness_cache_key(report_cache_key, project_key)
+    save_if_changed = getattr(report_cache, "save_if_changed", None)
+    if callable(save_if_changed):
+        save_if_changed(
+            key,
+            report=record,
+            files=manifest_files,
+            presented=True,
+        )
+        return
     report_cache.save(
-        _completeness_cache_key(report_cache_key, project_key),
+        key,
         report=record,
         files=manifest_files,
         presented=True,
@@ -339,6 +362,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
     use_cache: bool = True,
     refresh_ast: bool = False,
     persist_run: bool = False,
+    build_module_tree: bool = False,
     project_path: str = "",
     iter_loaded_projects_fn: Callable[..., Iterator[LoadedProject]] | None = None,
     get_enabled_analyzers_fn: Callable[[], list[Any]] | None = None,
@@ -371,12 +395,13 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
 
     analysis_settings = cfg.get("analysis")
 
+    enabled_analyzers = list(cast(list[AnalyzerSpec], resolved_enabled_analyzers()))
     analyzers = list(
         cast(
             list[AnalyzerSpec],
             analysis_dispatch_module.get_cli_dispatch_analyzers(
                 selected_keys=selected_keys,
-                get_enabled_analyzers_fn=resolved_enabled_analyzers,
+                get_enabled_analyzers_fn=lambda: enabled_analyzers,
             ),
         )
     )
@@ -386,7 +411,10 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
     # pseudo-entry such as target completeness names no spec, so it keeps the
     # stable key it had before analyzer versions moved into the spec. Spec-like
     # test doubles may not declare a version, so a missing one reads as absent.
-    analyzer_versions: dict[str, str | None] = {spec.key: getattr(spec, "version", None) for spec in analyzers}
+    # All enabled analyzers and reserved metadata entries stay in the active
+    # map so cache maintenance only removes report families that became
+    # unreachable.
+    analyzer_versions = _active_report_versions(enabled_analyzers)
 
     def report_cache_key(project_key: str, analyzer_key: str) -> str:
         return compute_analysis_report_cache_key(
@@ -435,15 +463,17 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
                 project_wide_total=len(per_run_analyzers),
             )
         )
-    report_cache: AnalysisReportCache | None = None
-    if per_target_analyzers:
-        report_cache = report_cache_module.create_analysis_report_cache(
-            cfg,
-            use_cache=use_cache,
-            debug_enabled_fn=debug_enabled,
-            analysis_report_cache_cls=AnalysisReportCache,
-            get_cache_dir_fn=get_cache_dir_or_none,
-        )
+    # A per-run-only selection uses no stored analyzer report, but constructing
+    # the report cache still prunes entries left by analyzers that are no longer
+    # active.
+    report_cache = report_cache_module.create_analysis_report_cache(
+        cfg,
+        use_cache=use_cache,
+        debug_enabled_fn=debug_enabled,
+        analysis_report_cache_cls=AnalysisReportCache,
+        get_cache_dir_fn=get_cache_dir_or_none,
+        analyzer_versions=analyzer_versions,
+    )
     profiler = profiling_module.create_profiler()
     # A per-run-only selection has no per-target analyzer, so loading the
     # project would pay the full parse cost for nothing.
@@ -480,7 +510,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
         profiler=profiler,
         target_is_library_fn=resolved_target_is_library,
         emit_line=emit_line,
-        build_module_tree=persist_run,
+        build_module_tree=build_module_tree,
         progress=progress,
         report_detail=report_detail,
     )
@@ -500,12 +530,13 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
             for probe_name in probes:
                 # A cached target's graph is never loaded, so its counts come
                 # from the entry the cold run stored beside those reports.
+                probe = probes[probe_name]
                 completeness_log.record_from_cache(
                     probe_name,
                     _load_completeness_record(
                         report_cache,
                         report_cache_key=report_cache_key,
-                        project_key=project_application.cache_key_for_target(cfg, probe_name),
+                        project_key=probe.project_key or project_application.cache_key_for_target(cfg, probe_name),
                     ),
                 )
             with project_loading_module.parser_discovery_session(
@@ -579,7 +610,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
             project_path=project_path,
         )
         if stored is not None:
-            result = replace(result, run_id=stored.run_id)
+            result = replace(result, run_id=stored.run_id, stored_record=stored)
     return result
 
 
@@ -590,6 +621,7 @@ def run_checks_result(
     use_cache: bool = True,
     refresh_ast: bool = False,
     persist_run: bool = True,
+    build_module_tree: bool = False,
     project_path: str = "",
     iter_loaded_projects_fn: Callable[..., Iterator[LoadedProject]] | None = None,
     get_enabled_analyzers_fn: Callable[[], list[Any]] | None = None,
@@ -605,6 +637,7 @@ def run_checks_result(
         use_cache=use_cache,
         refresh_ast=refresh_ast,
         persist_run=persist_run,
+        build_module_tree=build_module_tree,
         project_path=project_path,
         iter_loaded_projects_fn=iter_loaded_projects_fn,
         get_enabled_analyzers_fn=get_enabled_analyzers_fn,
@@ -621,6 +654,7 @@ def run_checks(
     *,
     use_cache: bool = True,
     refresh_ast: bool = False,
+    build_module_tree: bool = False,
     project_path: str = "",
     iter_loaded_projects_fn: Callable[..., Iterator[LoadedProject]] | None = None,
     get_enabled_analyzers_fn: Callable[[], list[Any]] | None = None,
@@ -636,6 +670,7 @@ def run_checks(
         use_cache=use_cache,
         refresh_ast=refresh_ast,
         persist_run=True,
+        build_module_tree=build_module_tree,
         project_path=project_path,
         iter_loaded_projects_fn=iter_loaded_projects_fn,
         get_enabled_analyzers_fn=get_enabled_analyzers_fn,

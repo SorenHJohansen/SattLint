@@ -1,10 +1,22 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from sattlint.parser_api import Variable, parse_identifier_segments
 
 from ..utils.casefolding import identifier_key
+
+
+@lru_cache(maxsize=65536)
+def _reference_segments(var_ref: str) -> tuple[str, ...]:
+    """Return the non-empty spelling segments of a reference, parsed once.
+
+    Every scope context resolves the same reference strings during a target
+    traversal, so the parser's quoted-segment parsing result is reused across
+    contexts instead of parsing the same spelling again in every scope.
+    """
+    return tuple(segment.spelling for segment in parse_identifier_segments(var_ref) if segment.spelling)
 
 
 def _resolve_cache_factory() -> dict[str, tuple[Variable | None, str, list[str], list[str]]]:
@@ -17,6 +29,10 @@ def _moduleparameter_keys_factory() -> frozenset[str]:
 
 def _symbol_key_set_factory() -> set[tuple[str, ...]]:
     return set()
+
+
+def nearest_declaration_cache_factory() -> dict[str, tuple[Variable, list[str], list[str]] | None]:
+    return {}
 
 
 def _module_path_prefix_matches(reference_segments: list[str], module_path: list[str]) -> bool:
@@ -40,15 +56,22 @@ def find_nearest_declaration(
     reference actually names.
     """
     key = identifier_key(base_name)
+    cache = context.nearest_declaration_cache
+    if key in cache:
+        return cache[key]
+
     current: ScopeContext | None = context
+    result: tuple[Variable, list[str], list[str]] | None = None
     while current is not None:
         variable = current.env.get(key)
         if variable is not None:
             module_path = list(getattr(current, "module_path", []))
             display_path = list(getattr(current, "display_module_path", module_path))
-            return variable, module_path, display_path
+            result = (variable, module_path, display_path)
+            break
         current = getattr(current, "parent_context", None)
-    return None
+    cache[key] = result
+    return result
 
 
 @dataclass
@@ -73,6 +96,18 @@ class ScopeContext:
         init=False,
         repr=False,
     )
+    #: Cached folded path tuple shared by access events in this scope.
+    module_path_tuple: tuple[str, ...] = field(init=False, repr=False)
+    display_module_path_tuple: tuple[str, ...] = field(init=False, repr=False)
+    nearest_declaration_cache: dict[str, tuple[Variable, list[str], list[str]] | None] = field(
+        default_factory=nearest_declaration_cache_factory,
+        init=False,
+        repr=False,
+    )
+
+    def __post_init__(self) -> None:
+        self.module_path_tuple = tuple(self.module_path)
+        self.display_module_path_tuple = tuple(self.display_module_path)
 
     def resolve_variable(self, var_ref: str) -> tuple[Variable | None, str, list[str], list[str]]:
         """
@@ -89,7 +124,7 @@ class ScopeContext:
         if cached is not None:
             return cached
 
-        ref_segments = tuple(segment.spelling for segment in parse_identifier_segments(var_ref) if segment.spelling)
+        ref_segments = _reference_segments(var_ref)
         base = identifier_key(ref_segments[0]) if ref_segments else ""
         field_path = ".".join(ref_segments[1:])
 

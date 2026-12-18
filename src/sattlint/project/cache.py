@@ -9,7 +9,7 @@ and stay independent of CLI/output concerns.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import cast
 
@@ -28,6 +28,7 @@ def create_analysis_report_cache(
     debug_enabled_fn: Callable[[ConfigDict], bool],
     analysis_report_cache_cls: type[AnalysisReportCache],
     get_cache_dir_fn: Callable[[], Path | None],
+    analyzer_versions: Mapping[str, str | None] | None = None,
 ) -> AnalysisReportCache | None:
     if not use_cache:
         if log.isEnabledFor(logging.DEBUG):
@@ -45,6 +46,8 @@ def create_analysis_report_cache(
     if report_cache is None:
         # An unusable cache location must degrade to "no cache", not abort the analysis.
         log.debug("Analysis report cache unavailable: the cache directory cannot be used")
+    elif analyzer_versions:
+        report_cache.prune_stale_analyzers(analyzer_versions)
     return report_cache
 
 
@@ -58,6 +61,31 @@ def graph_analysis_cache_metadata(graph: ProjectGraph) -> tuple[str, frozenset[P
         return None
 
     return cache_key, manifest_files
+
+
+class ManifestSnapshotCache:
+    """One captured snapshot per target, proven again before every save.
+
+    Every analyzer of a target sees the same manifest files. Capturing the file
+    digests once per target and checking the cheap stat proof before each save
+    keeps the same strict edit protection while avoiding a full re-hash for every
+    analyzer. Once the proof moves, later saves for that target are refused
+    rather than pairing an older graph with newer bytes.
+    """
+
+    def __init__(self) -> None:
+        self._snapshots: dict[frozenset[Path], cache_module.ManifestSnapshot | None] = {}
+
+    def snapshot_for(self, files: Iterable[Path]) -> cache_module.ManifestSnapshot | None:
+        key = frozenset(files)
+        if key in self._snapshots:
+            existing = self._snapshots[key]
+            if existing is not None and cache_module.manifest_snapshot_still_current(existing):
+                return existing
+            return None
+        captured = cache_module.capture_manifest_snapshot(key)
+        self._snapshots[key] = captured
+        return captured
 
 
 def _load_current_report(report_cache: AnalysisReportCache, cache_key: str) -> Mapping[str, object] | None:
@@ -75,6 +103,8 @@ def run_with_analysis_report_cache[ReportT](
     analyzer_cache_key: str,
     run_fn: Callable[[], ReportT],
     compute_analysis_report_cache_key_fn: Callable[[str, str], str],
+    snapshot_cache: ManifestSnapshotCache | None = None,
+    on_cache_hit: Callable[[bool], None] | None = None,
 ) -> ReportT:
     metadata = graph_analysis_cache_metadata(graph)
     if report_cache is None or metadata is None:
@@ -88,6 +118,8 @@ def run_with_analysis_report_cache[ReportT](
     if cached_map is not None and "report" in cached_map:
         if log.isEnabledFor(logging.DEBUG):
             log.debug("Analysis report cache hit: %s", analyzer_cache_key)
+        if on_cache_hit is not None:
+            on_cache_hit(cached_map.get("presented") is True)
         return cast(ReportT, cached_map["report"])
 
     if log.isEnabledFor(logging.DEBUG):
@@ -98,7 +130,11 @@ def run_with_analysis_report_cache[ReportT](
     # describes the older bytes, and every later warm run would replay it. The
     # cache refuses the write when any digest moved, so a failed capture means
     # there is nothing to prove and the entry is not written at all.
-    snapshot = cache_module.snapshot_manifest(manifest_files)
+    snapshot = (
+        snapshot_cache.snapshot_for(manifest_files)
+        if snapshot_cache is not None
+        else cache_module.capture_manifest_snapshot(manifest_files)
+    )
     report = run_fn()
     if snapshot is not None:
         report_cache.save(

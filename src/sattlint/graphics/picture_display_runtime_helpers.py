@@ -34,6 +34,10 @@ class _CompositePlaceholder:
     resolution_parent_step_adjustment: int | None = None
 
 
+#: Public name for one correlated composite placeholder used by both correlation passes.
+type CompositePlaceholder = _CompositePlaceholder
+
+
 @dataclass(frozen=True, slots=True)
 class RuntimeModuleNode:
     name: str

@@ -387,12 +387,12 @@ def test_reduced_mode_reuses_published_variables_analyzer_and_keeps_findings():
     assert isinstance(published, VariablesAnalyzer)
     assert published.field_usage_only is False
 
-    reduced = analyze_datatype_fields(bp, analysis_context=context)
-    full = analyze_datatype_fields(bp)
+    reused = analyze_datatype_fields(bp, analysis_context=context)
+    standalone = analyze_datatype_fields(bp)
 
     assert shared.variable_analyzer is published
-    assert reduced.accesses_by_definition_key == {}
-    assert full.accesses_by_definition_key != {}
+    assert reused.accesses_by_definition_key == {}
+    assert standalone.accesses_by_definition_key == {}
 
     def issue_key(report: VariablesReport) -> set[tuple[object, ...]]:
         keys: set[tuple[object, ...]] = set()
@@ -402,7 +402,7 @@ def test_reduced_mode_reuses_published_variables_analyzer_and_keeps_findings():
             keys.add((issue.kind, tuple(issue.module_path or ()), field_path, variable_name))
         return keys
 
-    assert issue_key(reduced) == issue_key(full)
+    assert issue_key(reused) == issue_key(standalone)
 
 
 def test_published_analyzer_without_the_field_usage_flag_is_treated_as_full():
@@ -419,7 +419,7 @@ def test_published_analyzer_without_the_field_usage_flag_is_treated_as_full():
     assert _unused_field_names(report) == {"B"}
 
 
-def test_published_field_usage_only_analyzer_runs_the_full_walk():
+def test_published_field_usage_only_analyzer_stays_in_reduced_mode():
     bp = _picture_with_unused_field()
     shared = AnalysisSharedArtifacts()
     shared.variable_analyzer = SimpleNamespace(
@@ -431,8 +431,56 @@ def test_published_field_usage_only_analyzer_runs_the_full_walk():
 
     report = analyze_datatype_fields(bp, analysis_context=context)
 
-    assert report.accesses_by_definition_key != {}
+    assert report.accesses_by_definition_key == {}
     assert _unused_field_names(report) == {"B"}
+
+
+def test_published_analyzer_from_another_picture_is_not_reused_as_evidence():
+    bp = _picture_with_unused_field()
+    other_bp = _picture_with_unused_field()
+    shared = AnalysisSharedArtifacts()
+    context = AnalysisContext(base_picture=other_bp, shared_artifacts=shared)
+    analyze_variables(other_bp, analysis_context=context)
+    published = shared.variable_analyzer
+    assert isinstance(published, VariablesAnalyzer)
+
+    report = analyze_datatype_fields(bp, analysis_context=AnalysisContext(base_picture=bp, shared_artifacts=shared))
+
+    assert shared.variable_analyzer is published
+    assert report.accesses_by_definition_key == {}
+    assert _unused_field_names(report) == {"B"}
+
+
+def test_published_analyzer_without_field_evidence_falls_back_to_reduced_walk():
+    bp = _picture_with_unused_field()
+    shared = AnalysisSharedArtifacts()
+    context = AnalysisContext(base_picture=bp, shared_artifacts=shared)
+    analyze_variables(bp, analysis_context=context, selected_issue_kinds={IssueKind.UNUSED})
+    published = shared.variable_analyzer
+    assert isinstance(published, VariablesAnalyzer)
+    assert published.can_reuse_datatype_field_evidence is False
+
+    report = analyze_datatype_fields(bp, analysis_context=context)
+
+    assert shared.variable_analyzer is published
+    assert report.accesses_by_definition_key == {}
+    assert _unused_field_names(report) == {"B"}
+
+
+def test_repeated_datatype_field_run_reuses_published_reduced_analyzer():
+    bp = _picture_with_unused_field()
+    shared = AnalysisSharedArtifacts()
+    context = AnalysisContext(base_picture=bp, shared_artifacts=shared)
+
+    first = analyze_datatype_fields(bp, analysis_context=context)
+    published = shared.variable_analyzer
+    assert isinstance(published, VariablesAnalyzer)
+    assert published.can_reuse_datatype_field_evidence is True
+    second = analyze_datatype_fields(bp, analysis_context=context)
+
+    assert shared.variable_analyzer is published
+    assert _unused_field_names(first) == _unused_field_names(second) == {"B"}
+    assert second.phase_timings[0].phase == "datatype-field-scan"
 
 
 def test_field_usage_only_rejects_non_field_issue_kinds():

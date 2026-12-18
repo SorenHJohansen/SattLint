@@ -15,7 +15,8 @@ from typing import Any
 from sattlint.parser_api import BasePicture
 
 from ...reporting.variables_report import DATATYPE_FIELD_ANALYSIS_KINDS, VariablesReport
-from ..framework import AnalysisContext, FieldUsageOnlyAnalyzer, published_variable_analyzer
+from ..framework import AnalysisContext, published_variable_analyzer
+from ..variables import VariablesAnalyzer
 from ..variables import analyze_variables as _analyze_variables_impl
 
 __all__ = ["analyze_datatype_fields", "run"]
@@ -43,9 +44,16 @@ def analyze_datatype_fields(
     """
     shared_artifacts = analysis_context.shared_artifacts if analysis_context is not None else None
     published = published_variable_analyzer(None if shared_artifacts is None else shared_artifacts.variable_analyzer)
-    reuse_full_variables = published is not None and not (
-        isinstance(published, FieldUsageOnlyAnalyzer) and published.field_usage_only
-    )
+    if (
+        isinstance(published, VariablesAnalyzer)
+        and published.bp is base_picture
+        and published.can_reuse_datatype_field_evidence
+    ):
+        return published.collect_datatype_field_report()
+    reuse_published_slot = published is not None and not bool(getattr(published, "field_usage_only", False))
+    # Field findings need usage flags and field paths, not the access graph,
+    # per-access locations, or effect-flow edges. Run the source traversal in
+    # reduced mode on every path that has to walk code.
     return _analyze_variables_impl(
         base_picture,
         analysis_context=analysis_context,
@@ -56,8 +64,8 @@ def analyze_datatype_fields(
         selected_issue_kinds=frozenset(DATATYPE_FIELD_ANALYSIS_KINDS),
         config=config,
         status_update_fn=status_update_fn,
-        field_usage_only=reuse_full_variables,
-        publish_shared_artifacts=not reuse_full_variables,
+        field_usage_only=True,
+        publish_shared_artifacts=not reuse_published_slot,
     )
 
 

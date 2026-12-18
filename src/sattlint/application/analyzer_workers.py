@@ -89,6 +89,9 @@ class AnalyzerRun:
     report_cache_key: Callable[[str, str], str]
     specs: Mapping[str, AnalyzerSpec]
     report_detail: ReportDetail = "full"
+    #: Shared per-target snapshot proof so each analyzer does not re-hash the
+    #: same file manifest before running.
+    snapshot_cache: report_cache_module.ManifestSnapshotCache | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,16 +131,27 @@ def analyze_job(run: AnalyzerRun, key: str) -> AnalyzerJobResult:
     """
     spec = run.specs[key]
     started_at = perf_counter()
+    presented_cache_hit = False
+
+    def _record_presented_cache_hit(presented: bool) -> None:
+        nonlocal presented_cache_hit
+        presented_cache_hit = presented
+
     report = report_cache_module.run_with_analysis_report_cache(
         run.graph,
         report_cache=run.report_cache,
         analyzer_cache_key=spec.key,
         run_fn=lambda: analysis_dispatch_module.run_registry_analyzer(spec, run.context),
         compute_analysis_report_cache_key_fn=run.report_cache_key,
+        snapshot_cache=run.snapshot_cache,
+        on_cache_hit=_record_presented_cache_hit,
     )
     duration_ms = round((perf_counter() - started_at) * 1000, 3)
 
-    _rewrite_typedef_issue_paths(report, run.context.base_picture)
+    # A presented cache hit already stores the instance-path rewrite. Legacy
+    # entries and fresh reports still need the local rewrite.
+    if not presented_cache_hit:
+        _rewrite_typedef_issue_paths(report, run.context.base_picture)
     phase_timings_ms = profiling_module.normalize_phase_timings_ms(getattr(report, "phase_timings", None))
     report = normalize_report_target_name(report, run.target_name)
     summary_text = report.summary() if run.report_detail == "full" else None

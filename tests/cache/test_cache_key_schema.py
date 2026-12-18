@@ -81,6 +81,21 @@ def test_cache_key_schema_version_is_explicit() -> None:
     assert cache_module.CACHE_KEY_SCHEMA_VERSION >= 1
 
 
+def test_cache_keys_carry_generation_and_analyzer_tokens() -> None:
+    graph_key = cache_module.compute_cache_key({})
+    report_key = cache_module.compute_analysis_report_cache_key(
+        "project-key",
+        "variables",
+        analyzer_version="v1",
+    )
+
+    assert graph_key.startswith("g1.")
+    assert report_key.startswith("r1.")
+    assert cache_module.analysis_report_cache_generation().startswith(
+        f"v{cache_module.ANALYSIS_REPORT_CACHE_VERSION}-s{cache_module.CACHE_KEY_SCHEMA_VERSION}"
+    )
+
+
 def test_cache_key_ignores_the_configured_target_list(tmp_path: Path) -> None:
     """A target's parsed graph does not depend on the other selected targets.
 

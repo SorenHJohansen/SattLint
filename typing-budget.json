@@ -2,7 +2,7 @@
   "bench/run_benchmark.py": {
     "any": 0,
     "cast": 13,
-    "object": 49,
+    "object": 51,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -317,7 +317,7 @@
   "src/sattlint/analyzers/variables/__init__.py": {
     "any": 2,
     "cast": 0,
-    "object": 2,
+    "object": 3,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -386,8 +386,8 @@
   },
   "src/sattlint/analyzers/variables/_variables_effect_sources.py": {
     "any": 0,
-    "cast": 0,
-    "object": 3,
+    "cast": 1,
+    "object": 6,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -470,7 +470,7 @@
   },
   "src/sattlint/application/checks.py": {
     "any": 3,
-    "cast": 2,
+    "cast": 3,
     "object": 6,
     "pyright": 0,
     "type_ignore": 0
@@ -478,7 +478,7 @@
   "src/sattlint/application/checks_execution.py": {
     "any": 0,
     "cast": 2,
-    "object": 10,
+    "object": 11,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -541,7 +541,7 @@
   "src/sattlint/cache/classes.py": {
     "any": 0,
     "cast": 0,
-    "object": 10,
+    "object": 14,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -625,7 +625,7 @@
   "src/sattlint/cli/commands.py": {
     "any": 0,
     "cast": 4,
-    "object": 14,
+    "object": 15,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1437,7 +1437,7 @@
   "tests/analyzers/variables/test_fixture_coverage.py": {
     "any": 0,
     "cast": 0,
-    "object": 6,
+    "object": 10,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1535,7 +1535,7 @@
   "tests/analyzers/variables/test_variables_effect_flow.py": {
     "any": 0,
     "cast": 0,
-    "object": 4,
+    "object": 6,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1544,6 +1544,13 @@
     "cast": 1,
     "object": 0,
     "pyright": 0,
+    "type_ignore": 0
+  },
+  "tests/analyzers/variables/test_variables_effect_flow_performance.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 5,
+    "pyright": 1,
     "type_ignore": 0
   },
   "tests/analyzers/variables/test_variables_execution.py": {
@@ -1591,14 +1598,14 @@
   "tests/analyzers/variables/test_variables_submodule_helpers.py": {
     "any": 0,
     "cast": 1,
-    "object": 50,
+    "object": 56,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_analysis_checks.py": {
     "any": 0,
-    "cast": 1,
-    "object": 44,
+    "cast": 2,
+    "object": 46,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1822,7 +1829,7 @@
   "tests/app/test_application_checks_coverage.py": {
     "any": 0,
     "cast": 9,
-    "object": 21,
+    "object": 23,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1931,10 +1938,38 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/app/test_warm_probe_optimizations.py": {
+    "any": 0,
+    "cast": 10,
+    "object": 18,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/app/test_warm_target_cache.py": {
     "any": 0,
     "cast": 3,
     "object": 6,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/bench/test_benchmark_harness.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 2,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/bench/test_cache_states.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 4,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/bench/test_parametric_pipeline.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2015,10 +2050,24 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/cache/test_large_cache_entry.py": {
+    "any": 0,
+    "cast": 2,
+    "object": 5,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/cache/test_report_cache_payload.py": {
     "any": 0,
     "cast": 0,
     "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/cache/test_warm_cache_optimizations.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 6,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2225,6 +2274,13 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/core/test_variable_usage_model.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 0,
+    "pyright": 0,
+    "type_ignore": 0
+  },
   "tests/corpus/finding_support.py": {
     "any": 0,
     "cast": 0,
@@ -2264,6 +2320,20 @@
     "any": 0,
     "cast": 0,
     "object": 14,
+    "pyright": 0,
+    "type_ignore": 0
+  },
+  "tests/graphics/test_graphics_companion_paths.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/graphics/test_graphics_helpers_coverage.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 2,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -2341,6 +2411,13 @@
     "any": 0,
     "cast": 0,
     "object": 2,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/project/test_combined_consumer_loading.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 10,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2502,6 +2579,13 @@
     "any": 0,
     "cast": 0,
     "object": 15,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/runs/test_warm_run_store_optimizations.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 3,
     "pyright": 1,
     "type_ignore": 0
   },

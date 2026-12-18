@@ -119,6 +119,7 @@ def test_frame_module_subtree_walks_code_in_the_frame_scope(monkeypatch: pytest.
         walk_moduledef=_walk_moduledef,
         walk_module_code=_walk_module_code,
         contexts_by_module_path={},
+        moduletype_resolution_cache={},
     )
     monkeypatch.setattr(variables_submodules_module, "_walk_submodules", _walk_submodules)
 
@@ -215,6 +216,7 @@ def test_dependency_mapping_distinguishes_program_and_library_targets(monkeypatc
         analyze_typedef_with_context=_ignore_call,
         alias_links=[],
         contexts_by_module_path={},
+        moduletype_resolution_cache={},
     )
     monkeypatch.setattr(variables_submodules_module, "resolve_moduletype_def_strict", _resolve_dependency)
     monkeypatch.setattr(variables_submodules_module, "_propagate_mapping_to_parent", _record_propagation)
@@ -372,6 +374,7 @@ def test_missing_typedef_and_singlemodule_branch_gaps(monkeypatch: pytest.Monkey
         analyze_typedef_with_context=_ignore_call,
         alias_links=[],
         contexts_by_module_path={},
+        moduletype_resolution_cache={},
     )
     monkeypatch.setattr(variables_submodules_module, "resolve_moduletype_def_strict", _raise_missing_typedef)
     monkeypatch.setattr(variables_submodules_module, "_propagate_mapping_to_parent", _record_propagation)
@@ -415,6 +418,7 @@ def test_missing_typedef_and_singlemodule_branch_gaps(monkeypatch: pytest.Monkey
         alias_links=alias_links,
         check_param_mappings_for_single=_ignore_call,
         contexts_by_module_path={},
+        moduletype_resolution_cache={},
     )
     monkeypatch.setattr(variables_submodules_module, "_walk_submodules", _ignore_call)
     monkeypatch.setattr(variables_submodules_module, "_propagate_mapping_to_parent", _ignore_call)
@@ -490,6 +494,7 @@ def test_internal_typedef_and_frame_duplication_branch_gaps(monkeypatch: pytest.
         analyze_typedef_with_context=_ignore_call,
         alias_links=[],
         contexts_by_module_path={},
+        moduletype_resolution_cache={},
     )
     monkeypatch.setattr(variables_submodules_module, "resolve_moduletype_def_strict", _resolve_internal)
 
@@ -553,3 +558,78 @@ def test_internal_typedef_and_frame_duplication_branch_gaps(monkeypatch: pytest.
 
     assert internal_helper.alias_links == []
     assert frame_issues == []
+
+
+def test_missing_typedef_resolution_is_cached_for_the_next_instance(monkeypatch: pytest.MonkeyPatch) -> None:
+    propagate_calls: list[str | None] = []
+    resolve_calls: list[str] = []
+
+    def _no_external_type(name: str) -> bool:
+        return False
+
+    def _empty_env(*_args: object, **_kwargs: object) -> object:
+        return _ns(env={})
+
+    def _raise_missing_typedef(*_args: object, **kwargs: object) -> ModuleTypeDef:
+        resolve_calls.append(str(kwargs.get("moduletype_name", "")))
+        raise ValueError("missing")
+
+    def _record_propagation(_helper: object, request: MappingPropagation) -> None:
+        propagate_calls.append(request.external_typename)
+
+    helper = _ns(
+        is_external_typename=_no_external_type,
+        bp=_ns(),
+        unavailable_libraries=set(),
+        analyzed_target_is_library=False,
+        include_dependency_moduletype_usage=False,
+        is_from_root_origin=_root_origin,
+        check_param_mappings_for_type_instance=_ignore_call,
+        context_builder=_ns(build_for_typedef=_empty_env),
+        param_reads_by_typedef={},
+        param_ui_reads_by_typedef={},
+        param_non_ui_reads_by_typedef={},
+        param_writes_by_typedef={},
+        analyzing_typedefs=set(),
+        analyze_typedef_with_context=_ignore_call,
+        alias_links=[],
+        contexts_by_module_path={},
+        moduletype_resolution_cache={},
+    )
+    monkeypatch.setattr(variables_submodules_module, "resolve_moduletype_def_strict", _raise_missing_typedef)
+    monkeypatch.setattr(variables_submodules_module, "_propagate_mapping_to_parent", _record_propagation)
+
+    child = ModuleTypeInstance(
+        header=ModuleHeader(name="Ext", invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0)),
+        moduletype_name="MissingType",
+        parametermappings=[
+            ParameterMapping(
+                target=VarRef(name="signal"),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=False,
+                source=VarRef(name="ProgramVar"),
+                source_literal=None,
+            )
+        ],
+    )
+    parent_context = _ns(current_library="ProjectLib", current_file="Root.s", env={})
+    variables_submodules_module._walk_moduletype_instance_subtree(
+        helper,
+        child,
+        parent_context,
+        ["Root"],
+        ["Root", "Ext"],
+        ["Root", "Ext"],
+    )
+    variables_submodules_module._walk_moduletype_instance_subtree(
+        helper,
+        child,
+        parent_context,
+        ["Root"],
+        ["Root", "Ext"],
+        ["Root", "Ext"],
+    )
+
+    assert len(resolve_calls) == 1
+    assert propagate_calls == ["MissingType", "MissingType"]

@@ -104,13 +104,15 @@ When the selected target is a library, SattLint loads the units that consume the
 library and indexes them too. This makes workspace-wide checks such as
 module-type usage and datatype-field usage able to see real consumers.
 
-The loader batches the reverse consumers into one parser load so a shared
-dependency closure is parsed once. If the batch cannot load because one
-consumer is broken, the loader retries each consumer individually and records
-the failures without discarding the consumers that do load.
+The loader resolves the target and its reverse consumers in one shared parser
+pass, so overlapping dependency closure units are parsed, assembled, and
+indexed once. Each consumer keeps its own failure result: a broken, missing, or
+cyclic consumer is recorded without discarding the target or the consumers that
+do load. A target failure remains all or nothing and converts no consumer.
 
-Reverse consumers are loaded with strict validation disabled. They are context
-for the selected library, not the subject of the run.
+Reverse consumers are loaded and validated as their own root targets, matching
+a direct load of each consumer. They are context for the selected library, not
+the subject of the run.
 
 ## What the graph contains
 

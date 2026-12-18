@@ -3,8 +3,21 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from typing import cast
 
-from sattlint.parser_api import FuncCall, VarRef, walk
+from sattlint.parser_api import (
+    BinOp,
+    BoolOp,
+    Compare,
+    FuncCall,
+    LitStringTail,
+    NotOp,
+    TernaryOp,
+    UnaryOp,
+    VarRef,
+    VarTail,
+    walk,
+)
 from sattlint.resolution.scope import ScopeContext
 
 from ...core.call_signatures import resolve_call_signature
@@ -86,25 +99,105 @@ def collect_function_input_effect_keys(
     return signature_sources
 
 
-def collect_expression_effect_sources(
+def _collect_reference_sources(
     obj: object,
     context: ScopeContext,
     *,
     resolve_effect_key: ResolveEffectKey,
-) -> set[EffectKey]:
-    """Recursively collect effect keys from an expression tree."""
-    sources: set[EffectKey] = set()
+    sources: set[EffectKey],
+) -> None:
+    """Collect every VarRef effect source under an expression node.
 
-    if obj is None:
-        return sources
+    This mirrors the generic AST walk's VarRef nodes for the typed expression
+    nodes the traversal produces, avoiding the reflection walk per expression.
+    """
+    if obj is None or isinstance(obj, (str, int, float, bool, LitStringTail, VarTail)):
+        return
+
+    if isinstance(obj, VarRef):
+        full_ref = obj.name
+        if full_ref:
+            key = resolve_effect_key(full_ref, context)
+            if key is not None:
+                sources.add(key)
+        return
 
     if isinstance(obj, FuncCall):
-        return collect_function_input_effect_keys(
-            obj.name,
-            list(obj.args),
+        for arg in obj.args:
+            _collect_reference_sources(
+                arg,
+                context,
+                resolve_effect_key=resolve_effect_key,
+                sources=sources,
+            )
+        return
+
+    if isinstance(obj, BinOp | Compare):
+        _collect_reference_sources(
+            obj.left,
             context,
             resolve_effect_key=resolve_effect_key,
+            sources=sources,
         )
+        _collect_reference_sources(
+            obj.right,
+            context,
+            resolve_effect_key=resolve_effect_key,
+            sources=sources,
+        )
+        return
+
+    if isinstance(obj, BoolOp):
+        for operand in obj.operands:
+            _collect_reference_sources(
+                operand,
+                context,
+                resolve_effect_key=resolve_effect_key,
+                sources=sources,
+            )
+        return
+
+    if isinstance(obj, NotOp | UnaryOp):
+        _collect_reference_sources(
+            obj.operand,
+            context,
+            resolve_effect_key=resolve_effect_key,
+            sources=sources,
+        )
+        return
+
+    if isinstance(obj, TernaryOp):
+        for condition, then_expr in obj.branches:
+            _collect_reference_sources(
+                condition,
+                context,
+                resolve_effect_key=resolve_effect_key,
+                sources=sources,
+            )
+            _collect_reference_sources(
+                then_expr,
+                context,
+                resolve_effect_key=resolve_effect_key,
+                sources=sources,
+            )
+        if obj.else_expr is not None:
+            _collect_reference_sources(
+                obj.else_expr,
+                context,
+                resolve_effect_key=resolve_effect_key,
+                sources=sources,
+            )
+        return
+
+    if isinstance(obj, list | tuple):
+        for item in cast(list[object] | tuple[object, ...], obj):
+            _collect_reference_sources(
+                item,
+                context,
+                resolve_effect_key=resolve_effect_key,
+                sources=sources,
+            )
+        return
 
     for event in walk(obj):
         node = event.node
@@ -117,4 +210,30 @@ def collect_expression_effect_sources(
         if key is not None:
             sources.add(key)
 
+
+def collect_expression_effect_sources(
+    obj: object,
+    context: ScopeContext,
+    *,
+    resolve_effect_key: ResolveEffectKey,
+) -> set[EffectKey]:
+    """Recursively collect effect keys from an expression tree."""
+    if obj is None:
+        return set()
+
+    if isinstance(obj, FuncCall):
+        return collect_function_input_effect_keys(
+            obj.name,
+            list(obj.args),
+            context,
+            resolve_effect_key=resolve_effect_key,
+        )
+
+    sources: set[EffectKey] = set()
+    _collect_reference_sources(
+        obj,
+        context,
+        resolve_effect_key=resolve_effect_key,
+        sources=sources,
+    )
     return sources

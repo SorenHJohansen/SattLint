@@ -98,6 +98,15 @@ class _ReportCacheStub:
     def load(self, key: str) -> object | None:
         return self.payloads.get(key)
 
+    def load_many_if_current(self, keys: list[str]) -> dict[str, object] | None:
+        loaded: dict[str, object] = {}
+        for key in keys:
+            payload = self.load(key)
+            if payload is None:
+                return None
+            loaded[key] = payload
+        return loaded
+
     def clear(self, key: str) -> None:
         self.cleared.append(key)
 
@@ -246,6 +255,20 @@ def test_a_finding_without_a_module_path_is_not_rewritten() -> None:
     report = SimpleNamespace(issues=[SimpleNamespace(module_path=None)], hits=())
 
     assert checks_execution._report_needs_instance_path_rewrite(report) is False
+
+
+def test_a_finding_with_a_plain_module_path_is_not_rewritten() -> None:
+    report = SimpleNamespace(issues=[SimpleNamespace(module_path=["Root", "Worker"])], hits=())
+
+    assert checks_execution._report_needs_instance_path_rewrite(report) is False
+
+
+def test_probe_module_tree_rejects_empty_payloads_and_reads_a_presentation() -> None:
+    module = RunModuleRecord(name="Root")
+
+    assert checks_execution._probe_module_tree(None) is None
+    assert checks_execution._probe_module_tree({"other": 1}) is None
+    assert checks_execution._probe_module_tree({"report": _TargetPresentation(module=module)}) is module
 
 
 @pytest.mark.parametrize(
