@@ -27,6 +27,7 @@ from sattlint.graphics.picture_display_paths import correlate_picture_display_re
 from sattlint.graphics.picture_display_runtime import (
     build_runtime_tree,
     collect_concrete_composite_placeholders,
+    correlate_composite_records,
     find_node,
 )
 from sattlint.graphics.picture_display_runtime_helpers import (
@@ -34,7 +35,7 @@ from sattlint.graphics.picture_display_runtime_helpers import (
     _file_stem_key,
     _is_local_moduletype_def,
 )
-from sattlint.graphics.validation import PictureDisplayRecord
+from sattlint.graphics.validation import GraphicsCompositeRecord, PictureDisplayRecord
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.utils.casefolding import unit_key
 
@@ -255,3 +256,28 @@ def test_file_stem_key_falls_back_to_text_when_the_path_cannot_be_parsed(
     monkeypatch.setattr(runtime_helpers_module, "Path", _ExplodingPath)
 
     assert _file_stem_key("RootLib.s") == unit_key("RootLib")
+
+
+def test_both_correlations_accept_precomputed_placeholders() -> None:
+    base_picture = _local_template_picture([GraphObject("CompositeObject")])
+    placeholders = collect_concrete_composite_placeholders(base_picture, graph=None)
+    picture_record = _record(1)
+    composite_record = GraphicsCompositeRecord(
+        record_index=1,
+        record_start_line=1,
+        record_end_line=2,
+        family_code="5",
+    )
+
+    assert correlate_picture_display_records(
+        base_picture,
+        (picture_record,),
+        placeholders=placeholders,
+    ) == correlate_picture_display_records(base_picture, (picture_record,))
+    assert correlate_composite_records(
+        base_picture,
+        (composite_record,),
+        placeholders=placeholders,
+    ) == correlate_composite_records(base_picture, (composite_record,))
+    assert correlate_picture_display_records(base_picture, (picture_record,), placeholders=()) == ()
+    assert correlate_composite_records(base_picture, (composite_record,), placeholders=()) == ()

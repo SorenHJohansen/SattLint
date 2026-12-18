@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -28,6 +28,7 @@ from .picture_display_runtime import (
     find_suffix_nodes,
     suffix_candidates_are_ambiguous,
 )
+from .picture_display_runtime_helpers import CompositePlaceholder
 from .validation import (
     PictureDisplayPathRow,
     PictureDisplayRecord,
@@ -88,11 +89,12 @@ def correlate_picture_display_records(
     records: tuple[PictureDisplayRecord, ...],
     *,
     graph: ProjectGraph | None = None,
+    placeholders: Sequence[CompositePlaceholder] | None = None,
 ) -> tuple[PictureDisplayOccurrence, ...]:
-    placeholders = {
-        placeholder.record_index: placeholder
-        for placeholder in collect_concrete_composite_placeholders(base_picture, graph=graph)
-    }
+    resolved_placeholders = (
+        collect_concrete_composite_placeholders(base_picture, graph=graph) if placeholders is None else placeholders
+    )
+    placeholders_by_index = {placeholder.record_index: placeholder for placeholder in resolved_placeholders}
     return tuple(
         PictureDisplayOccurrence(
             program_name=base_picture.header.name,
@@ -103,7 +105,7 @@ def correlate_picture_display_records(
             resolution_parent_step_adjustment=placeholder.resolution_parent_step_adjustment,
         )
         for record in records
-        if (placeholder := placeholders.get(record.record_index)) is not None
+        if (placeholder := placeholders_by_index.get(record.record_index)) is not None
     )
 
 
