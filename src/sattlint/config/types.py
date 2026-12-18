@@ -67,6 +67,7 @@ class AnalysisConfig(TypedDict):
     icf_byte_limit_ceiling: int
     icf_project_byte_limit_ceiling: int
     icf_file_limit_ceiling: int
+    plugin_settings: dict[str, object]
 
 
 class AnalysisConfigOverride(TypedDict, total=False):
@@ -89,6 +90,7 @@ class AnalysisConfigOverride(TypedDict, total=False):
     icf_byte_limit_ceiling: int
     icf_project_byte_limit_ceiling: int
     icf_file_limit_ceiling: int
+    plugin_settings: dict[str, object]
 
 
 class ConfigDict(TypedDict):

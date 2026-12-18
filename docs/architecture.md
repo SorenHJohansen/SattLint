@@ -136,10 +136,17 @@ The application layer is the seam shared by both surfaces:
 
 An analyzer is a `run(context) -> Report` callable described by `AnalyzerSpec`:
 key, name, description, category, scope, enabled, contributes, default
-severity, and the kind keys it can emit. The registry in
-`src/sattlint/analyzers/registry/` builds the catalog once from static spec
-templates; CLI, UI, reporting, and run history read that catalog rather than
-keeping their own list.
+severity, version, and the kind keys it can emit. The registry in
+`src/sattlint/analyzers/registry/` builds the catalog once from the built-in
+spec templates plus the analyzers discovered from installed
+`sattlint.analyzers` entry points and in-process registrations; CLI, UI,
+reporting, and run history read that catalog rather than keeping their own list.
+
+Plugin analyzers take the same execution path as built-in analyzers. They use
+the same `AnalysisSharedArtifacts` holder for one target, including the
+variable-analysis foundation, module-code index, and named shared artifacts, so
+work derived from the parsed project is built once and reused across built-in
+and plugin analyzers.
 
 Selection is exact: the analyzers that run are the ones selected. Execution
 order is the declared order, except that the `variables` and `datatype-fields`
@@ -160,10 +167,11 @@ Framework structure issues and the variable issue records both implement the
 protocol, so the findings layer consumes either without probing private fields.
 
 Severity and human labels have one source: `FINDING_KINDS` in
-`src/sattlint/findings/kinds.py`. A kind without an entry
-falls back to `AnalyzerSpec.default_severity`, and a kind without a curated
-label is humanized from its key. Severity is keyed by kind, not by analyzer
-category, because one analyzer can report both proven defects and advice.
+`src/sattlint/findings/kinds.py` together with metadata registered by plugin
+analyzers. A kind without an entry falls back to `AnalyzerSpec.default_severity`,
+and a kind without a curated label is humanized from its key. Severity is keyed
+by kind, not by analyzer category, because one analyzer can report both proven
+defects and advice.
 
 ## Findings boundary
 

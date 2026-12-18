@@ -32,7 +32,7 @@ from sattlint.analyzers.plugin import (
 from sattlint.analyzers.reset_contamination import ResetContaminationAnalyzer
 from sattlint.analyzers.shared.variable_utils import VariablesConstMixin
 from sattlint.analyzers.variables import VariablesAnalyzer
-from sattlint.analyzers.variables import _build_variable_analysis_artifacts as _build_foundation
+from sattlint.analyzers.variables import build_variable_analysis_artifacts as _build_foundation
 from sattlint.analyzers.variables._variable_issue_collection import VariablesIssueCollectionMixin
 from sattlint.analyzers.variables._variable_traversal import VariablesTraversalMixin
 from sattlint.analyzers.variables._variables_access import VariablesAccessMixin
@@ -359,6 +359,7 @@ def _clean_plugin_registry():
 def test_register_analyzer_builds_context_spec_with_contributes() -> None:
     @register_analyzer(
         key="my-plugin",
+        version="test-1",
         contributes="my-plugin-artifacts",
         name="My Plugin",
         description="A plugin analyzer",
@@ -380,7 +381,7 @@ def test_register_analyzer_builds_context_spec_with_contributes() -> None:
 
 
 def test_register_analyzer_defaults_and_casefold_key() -> None:
-    @register_analyzer(key="My-Upper")
+    @register_analyzer(key="My-Upper", version="test-1")
     def run(context: AnalysisContext) -> SimpleReport:
         return SimpleReport(name="x")
 
@@ -393,7 +394,7 @@ def test_register_analyzer_defaults_and_casefold_key() -> None:
     # a different case is a duplicate key, not a silent replacement.
     with pytest.raises(ValueError, match="already registered"):
 
-        @register_analyzer(key="my-upper")
+        @register_analyzer(key="my-upper", version="test-1")
         def run2(context: AnalysisContext) -> SimpleReport:
             return SimpleReport(name="y")
 
@@ -402,7 +403,7 @@ def test_register_analyzer_defaults_and_casefold_key() -> None:
 
 
 def test_disabled_plugin_is_not_selectable() -> None:
-    @register_analyzer(key="disabled-plugin", enabled=False)
+    @register_analyzer(key="disabled-plugin", version="test-1", enabled=False)
     def run(context: AnalysisContext) -> SimpleReport:
         return SimpleReport(name="disabled-plugin")
 
@@ -411,11 +412,11 @@ def test_disabled_plugin_is_not_selectable() -> None:
 
 
 def test_plugin_order_is_independent_of_registration_order() -> None:
-    @register_analyzer(key="zeta-plugin")
+    @register_analyzer(key="zeta-plugin", version="test-1")
     def zeta(context: AnalysisContext) -> SimpleReport:
         return SimpleReport(name="zeta")
 
-    @register_analyzer(key="alpha-plugin")
+    @register_analyzer(key="alpha-plugin", version="test-1")
     def alpha(context: AnalysisContext) -> SimpleReport:
         return SimpleReport(name="alpha")
 
@@ -425,7 +426,7 @@ def test_plugin_order_is_independent_of_registration_order() -> None:
 def test_register_analyzer_rejects_a_builtin_key() -> None:
     with pytest.raises(ValueError, match="reserved by a built-in analyzer"):
 
-        @register_analyzer(key="variables")
+        @register_analyzer(key="variables", version="test-1")
         def run(context: AnalysisContext) -> SimpleReport:
             return SimpleReport(name="shadow")
 
@@ -437,7 +438,7 @@ def test_register_analyzer_rejects_a_builtin_key() -> None:
 def test_plugin_registered_after_catalog_build_reaches_the_catalog() -> None:
     before = registry_module.get_default_analyzer_catalog()
 
-    @register_analyzer(key="late-plugin")
+    @register_analyzer(key="late-plugin", version="test-1")
     def run(context: AnalysisContext) -> SimpleReport:
         return SimpleReport(name="late")
 
@@ -449,7 +450,7 @@ def test_plugin_registered_after_catalog_build_reaches_the_catalog() -> None:
 
 
 def test_clear_registered_plugin_analyzers_resets_registry() -> None:
-    @register_analyzer(key="tmp-plugin")
+    @register_analyzer(key="tmp-plugin", version="test-1")
     def run(context: AnalysisContext) -> SimpleReport:
         return SimpleReport(name="x")
 
@@ -459,7 +460,7 @@ def test_clear_registered_plugin_analyzers_resets_registry() -> None:
 
 
 def test_plugin_analyzers_merged_into_default_analyzers() -> None:
-    @register_analyzer(key="merged-plugin")
+    @register_analyzer(key="merged-plugin", version="test-1")
     def run(context: AnalysisContext) -> SimpleReport:
         return SimpleReport(name="x")
 
@@ -470,7 +471,7 @@ def test_plugin_analyzers_merged_into_default_analyzers() -> None:
 def test_plugin_analyzer_runs_with_full_context_and_shared_artifacts() -> None:
     context_sa: list[AnalysisSharedArtifacts | None] = []
 
-    @register_analyzer(key="context-consumer")
+    @register_analyzer(key="context-consumer", version="test-1")
     def run(context: AnalysisContext) -> SimpleReport:
         context_sa.append(context.shared_artifacts)
         return SimpleReport(name="context-consumer")

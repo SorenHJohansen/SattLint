@@ -25,11 +25,13 @@ from ._shared_analysis import (
     FieldUsageOnlyAnalyzer,
     ModuleCodeEntry,
     PublishedVariableAnalyzer,
+    SharedArtifactKey,
     VariableAnalysisArtifacts,
     iter_modulecodes_shared,
     published_variable_analyzer,
 )
 
+type AnalyzerCategory = Literal["correctness", "heuristic", "style"]
 type AnalyzerScope = Literal["per-target", "per-run"]
 
 __all__ = [
@@ -38,6 +40,7 @@ __all__ = [
     "AnalysisResult",
     "AnalysisSharedArtifacts",
     "Analyzer",
+    "AnalyzerCategory",
     "AnalyzerLifecycleMixin",
     "AnalyzerScope",
     "AnalyzerSpec",
@@ -52,6 +55,7 @@ __all__ = [
     "PublishedVariableAnalyzer",
     "Report",
     "ReportIssue",
+    "SharedArtifactKey",
     "SimpleReport",
     "TraceRecorder",
     "VariableAnalysisArtifacts",
@@ -282,7 +286,7 @@ class AnalyzerSpec:
     #: The report cache version marker. A behavior change without a bump would
     #: replay the cached report the old implementation produced.
     version: str = ""
-    category: str = "correctness"
+    category: AnalyzerCategory = "correctness"
     enabled: bool = True
     scope: AnalyzerScope = "per-target"
     # Phase G: optional discoverability label for the shared artifact this analyzer writes

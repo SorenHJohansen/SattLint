@@ -90,6 +90,7 @@ __all__ = [
     "TraceRecorder",
     "VariablesAnalyzer",
     "analyze_variables",
+    "build_variable_analysis_artifacts",
     "filter_variable_report",
     "run",
 ]
@@ -112,7 +113,7 @@ def _collect_module_vars_for_artifacts(module: object, any_var_index: dict[str, 
         return
 
 
-def _build_variable_analysis_artifacts(base_picture: BasePicture) -> VariableAnalysisArtifacts:
+def build_variable_analysis_artifacts(base_picture: BasePicture) -> VariableAnalysisArtifacts:
     dependency_library_display_names: dict[str, str] = {}
 
     root_origin_lib = getattr(base_picture, "origin_lib", None)
@@ -341,10 +342,10 @@ class VariablesAnalyzer(
         shared_artifacts: AnalysisSharedArtifacts | None,
     ) -> VariableAnalysisArtifacts:
         if shared_artifacts is None:
-            variable_artifacts = _build_variable_analysis_artifacts(self.bp)
+            variable_artifacts = build_variable_analysis_artifacts(self.bp)
             return variable_artifacts
 
-        variable_artifacts = shared_artifacts.ensure_foundation(lambda: _build_variable_analysis_artifacts(self.bp))
+        variable_artifacts = shared_artifacts.ensure_foundation(lambda: build_variable_analysis_artifacts(self.bp))
         return variable_artifacts
 
     @property
