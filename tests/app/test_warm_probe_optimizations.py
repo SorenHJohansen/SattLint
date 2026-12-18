@@ -79,6 +79,7 @@ def _probe(
     cache: _RecordingBatchCache,
     specs: list[SimpleNamespace],
     build_module_tree: bool = False,
+    report_detail: str = "full",
 ) -> object:
     return checks_execution._probe_target(
         _cfg(),
@@ -90,6 +91,7 @@ def _probe(
         project_cache_key_fn=_project_key,
         source_index=_empty_source_index(),
         build_module_tree=build_module_tree,
+        report_detail=cast("checks_execution.ReportDetail", report_detail),
     )
 
 
@@ -143,6 +145,54 @@ def test_probe_batches_report_and_presentation_availability_without_individual_l
     assert result.module is module
     assert cache.batch_keys == [["project:variables", "project:@target-presentation"]]
     assert cache.load_keys == []
+
+
+def _stub_probe_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        checks_execution.project_loading_module,
+        "validate_target_inputs",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        checks_execution.project_loading_module,
+        "target_is_library_by_name",
+        lambda *_args, **_kwargs: False,
+    )
+
+
+def test_probe_declines_when_the_presentation_entry_has_no_tree(monkeypatch: pytest.MonkeyPatch) -> None:
+    _stub_probe_preflight(monkeypatch)
+    cache = _RecordingBatchCache(
+        {
+            "project:variables": {"report": _report()},
+            "project:@target-presentation": {"report": object()},
+        }
+    )
+
+    assert _probe(cache=cache, specs=[_spec()], build_module_tree=True) is None
+
+
+def test_probe_declines_when_a_batched_payload_lacks_its_report(monkeypatch: pytest.MonkeyPatch) -> None:
+    _stub_probe_preflight(monkeypatch)
+    cache = _RecordingBatchCache({"project:variables": {"presented": True}})
+
+    assert _probe(cache=cache, specs=[_spec()]) is None
+
+
+def test_probe_declines_a_full_report_without_a_summary(monkeypatch: pytest.MonkeyPatch) -> None:
+    _stub_probe_preflight(monkeypatch)
+    cache = _RecordingBatchCache({"project:variables": {"report": SimpleNamespace(issues=[], hits=[])}})
+
+    assert _probe(cache=cache, specs=[_spec()]) is None
+
+
+def test_probe_declines_a_concise_report_without_a_callable_summary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _stub_probe_preflight(monkeypatch)
+    cache = _RecordingBatchCache({"project:variables": {"report": SimpleNamespace(issues=[], hits=[], summary=5)}})
+
+    assert _probe(cache=cache, specs=[_spec()], report_detail="summary") is None
 
 
 def test_a_presented_report_does_not_scan_its_issue_paths_for_rewrite(
@@ -302,6 +352,72 @@ def test_unchanged_completeness_and_presentation_entries_are_not_rewritten(
     assert writes == 2
     checks_execution._save_target_presentation(graph, execution=execution, module_tree=module)
     assert writes == 2
+
+
+def test_legacy_metadata_caches_fall_back_to_the_plain_save_entry(tmp_path: Path) -> None:
+    source = tmp_path / "TargetA.s"
+    source.write_text("x := 1;", encoding="utf-8")
+    graph = ProjectGraph(
+        cache_provenance=CacheProvenance(
+            analysis_cache_key="project-key",
+            analysis_manifest_files=frozenset({source}),
+        )
+    )
+    saved: list[tuple[str, object, bool]] = []
+
+    class LegacyCache:
+        def save(self, key: str, *, report: object, files: object, presented: bool) -> bool:
+            del files
+            saved.append((key, report, presented))
+            return True
+
+    record = checks_application._TargetCompletenessRecord(
+        suppressed_diagnostics={"UNDEFINED_VARIABLE": 1},
+        unavailable_libraries=(),
+    )
+    checks_application._save_completeness_record(
+        cast(AnalysisReportCache, LegacyCache()),
+        report_cache_key=_cache_key,
+        graph=graph,
+        record=record,
+    )
+    assert saved[-1] == ("project-key:@target-completeness", record, True)
+
+    execution_without_cache = TargetExecution(
+        cfg=_cfg(),
+        analyzers=(),
+        per_target_analyzers=(),
+        report_cache=None,
+        report_cache_key=_cache_key,
+        profiler=profiling_module.create_profiler(),
+        target_is_library_fn=lambda _cfg, _bp, _graph: False,
+        emit_line=lambda _line: None,
+    )
+    checks_execution._save_target_presentation(
+        graph,
+        execution=execution_without_cache,
+        module_tree=RunModuleRecord(name="TargetA"),
+    )
+    assert len(saved) == 1
+
+    legacy = LegacyCache()
+    execution_with_legacy_cache = TargetExecution(
+        cfg=_cfg(),
+        analyzers=(),
+        per_target_analyzers=(),
+        report_cache=cast(AnalysisReportCache, legacy),
+        report_cache_key=_cache_key,
+        profiler=profiling_module.create_profiler(),
+        target_is_library_fn=lambda _cfg, _bp, _graph: False,
+        emit_line=lambda _line: None,
+    )
+    checks_execution._save_target_presentation(
+        graph,
+        execution=execution_with_legacy_cache,
+        module_tree=RunModuleRecord(name="TargetA"),
+    )
+    assert saved[-1][0] == "project-key:@target-presentation"
+    assert saved[-1][2] is True
 
 
 def test_the_cli_reuses_the_record_the_persisted_run_already_built(

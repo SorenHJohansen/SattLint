@@ -129,6 +129,7 @@ def _run(
     use_cache: bool = True,
     refresh_ast: bool = False,
     persist_run: bool = False,
+    build_module_tree: bool = False,
 ) -> checks_application.ChecksRunResult:
     return checks_application.collect_run_checks_result(
         cfg,
@@ -136,6 +137,7 @@ def _run(
         use_cache=use_cache,
         refresh_ast=refresh_ast,
         persist_run=persist_run,
+        build_module_tree=build_module_tree,
         self_check_fn=lambda _cfg: True,
         emit_output=None,
     )
@@ -212,7 +214,7 @@ def test_persisted_warm_run_reuses_reports_and_module_tree(
     generated = generate_project(tmp_path / "project", units=2, lines_per_unit=40)
     cfg = _config(generated.project_file)
 
-    first = _run(cfg, persist_run=True)
+    first = _run(cfg, persist_run=True, build_module_tree=True)
     first_snapshot = _snapshot(first)
     first_trees = {target.target_name: target.module for target in first.targets if not target.is_pseudo}
     assert all(tree is not None for tree in first_trees.values())
@@ -221,7 +223,7 @@ def test_persisted_warm_run_reuses_reports_and_module_tree(
     assert len(spies.executed) == 2
 
     spies.clear()
-    warm = _run(cfg, persist_run=True)
+    warm = _run(cfg, persist_run=True, build_module_tree=True)
     assert _snapshot(warm) == first_snapshot
     assert {target.target_name: target.module for target in warm.targets if not target.is_pseudo} == first_trees
     assert spies.parser_calls == []

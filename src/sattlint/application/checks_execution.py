@@ -872,18 +872,17 @@ def probe_cached_targets(
     target_list = list(target_names)
     files_by_target, source_files = _configured_source_files(cfg)
     base_source_index = build_source_index(unit_file=None, source_files=source_files)
-    project_keys: dict[str, str] = {}
-
-    def project_key_for_target(key_cfg: ConfigDict, target_name: str) -> str:
-        key = project_keys.get(target_name)
-        if key is None:
-            key = project_cache_key_fn(key_cfg, target_name)
-            project_keys[target_name] = key
-        return key
 
     probes: dict[str, CachedTargetProbe] = {}
     for target_name in target_list:
         started_at = perf_counter()
+        target_project_key = ""
+
+        def project_key_for_target(key_cfg: ConfigDict, name: str) -> str:
+            nonlocal target_project_key
+            target_project_key = project_cache_key_fn(key_cfg, name)
+            return target_project_key
+
         result = _probe_target(
             cfg,
             target_name,
@@ -904,7 +903,7 @@ def probe_cached_targets(
         probes[target_name] = CachedTargetProbe(
             result=result,
             load_duration_ms=round((perf_counter() - started_at) * 1000, 3),
-            project_key=project_keys.get(target_name, ""),
+            project_key=target_project_key,
         )
     return probes
 

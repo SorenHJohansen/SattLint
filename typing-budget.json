@@ -1549,7 +1549,7 @@
   "tests/analyzers/variables/test_variables_effect_flow_performance.py": {
     "any": 0,
     "cast": 1,
-    "object": 1,
+    "object": 5,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1940,8 +1940,8 @@
   },
   "tests/app/test_warm_probe_optimizations.py": {
     "any": 0,
-    "cast": 7,
-    "object": 15,
+    "cast": 10,
+    "object": 18,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2274,6 +2274,13 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/core/test_variable_usage_model.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 0,
+    "pyright": 0,
+    "type_ignore": 0
+  },
   "tests/corpus/finding_support.py": {
     "any": 0,
     "cast": 0,
@@ -2314,6 +2321,13 @@
     "cast": 0,
     "object": 14,
     "pyright": 0,
+    "type_ignore": 0
+  },
+  "tests/graphics/test_graphics_companion_paths.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
     "type_ignore": 0
   },
   "tests/graphics/test_graphics_helpers_coverage.py": {

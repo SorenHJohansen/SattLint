@@ -1018,6 +1018,41 @@ def test_internal_result_only_writes_only_the_partial_failure_envelope(
     assert envelope["failed_targets"] == 1
 
 
+def test_internal_result_only_writes_a_json_envelope_for_partial_failures(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "programs").mkdir()
+    project = _write_project(tmp_path, targets=["Demo", "Other"])
+    partial = replace(
+        _checks_result(_finding(module_path=("Demo", "A"))),
+        failures=(TargetLoadFailure(target_name="Bad", message="Bad could not be loaded", kind="load"),),
+    )
+    monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fake_collect(partial))
+    output_file = tmp_path / "result.json"
+
+    code = run_cli(
+        [
+            "analyze",
+            "--project",
+            str(project),
+            "--format",
+            "json",
+            "--output",
+            str(output_file),
+            "--internal-result-only",
+        ],
+    )
+
+    assert code == 2
+    assert capsys.readouterr().out == ""
+    envelope = json.loads(output_file.read_text(encoding="utf-8"))
+    assert envelope["command"] == "analyze"
+    assert envelope["failed_targets"] == 1
+    assert envelope["failures"][0]["target"] == "Bad"
+
+
 def test_analyze_writes_the_run_id_file_after_persistence(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

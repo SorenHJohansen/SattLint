@@ -127,6 +127,14 @@ def test_duplicate_alias_links_merge_each_variable_once() -> None:
     class _Usage:
         def __init__(self) -> None:
             self.merges: list[str] = []
+            self.read = True
+            self.written = False
+            self.ui_read = False
+            self.non_ui_read = False
+            self.field_reads: dict[str, list[object]] = {}
+            self.field_writes: dict[str, list[object]] = {}
+            self.usage_locations: list[object] = []
+            self.ui_usage_locations: list[object] = []
 
         def merge_alias_usage(self, child: object, prefix: str) -> None:
             del child
