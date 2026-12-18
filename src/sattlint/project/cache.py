@@ -28,6 +28,7 @@ def create_analysis_report_cache(
     debug_enabled_fn: Callable[[ConfigDict], bool],
     analysis_report_cache_cls: type[AnalysisReportCache],
     get_cache_dir_fn: Callable[[], Path | None],
+    analyzer_versions: Mapping[str, str | None] | None = None,
 ) -> AnalysisReportCache | None:
     if not use_cache:
         if log.isEnabledFor(logging.DEBUG):
@@ -45,6 +46,10 @@ def create_analysis_report_cache(
     if report_cache is None:
         # An unusable cache location must degrade to "no cache", not abort the analysis.
         log.debug("Analysis report cache unavailable: the cache directory cannot be used")
+    elif analyzer_versions:
+        prune_stale = getattr(report_cache, "prune_stale_analyzers", None)
+        if callable(prune_stale):
+            prune_stale(analyzer_versions)
     return report_cache
 
 

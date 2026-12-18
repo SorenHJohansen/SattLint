@@ -9,8 +9,7 @@ import pytest
 
 from bench import generate_project as generator
 from bench import run_benchmark as benchmark
-from sattlint.cache import ANALYSIS_REPORT_CACHE_VERSION
-from sattlint.parser_api import PARSER_VERSION
+from sattlint.cache import analysis_report_cache_generation
 
 
 def _measurement(
@@ -184,7 +183,7 @@ def test_cache_stats_counts_only_the_active_report_generation(tmp_path: Path) ->
     cache_root.mkdir(parents=True)
     (cache_root / "graph.pickle").write_bytes(b"g" * 10)
     (cache_root / "graph.manifest.json").write_text("{}", encoding="utf-8")
-    active = cache_root / "analysis_reports" / f"v{ANALYSIS_REPORT_CACHE_VERSION}-p{PARSER_VERSION}"
+    active = cache_root / "analysis_reports" / analysis_report_cache_generation()
     active.mkdir(parents=True)
     (active / "report.pickle").write_bytes(b"r" * 5)
     (active / "report.manifest.json").write_text("{}", encoding="utf-8")

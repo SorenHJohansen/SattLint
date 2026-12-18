@@ -454,6 +454,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
             debug_enabled_fn=debug_enabled,
             analysis_report_cache_cls=AnalysisReportCache,
             get_cache_dir_fn=get_cache_dir_or_none,
+            analyzer_versions=analyzer_versions,
         )
     profiler = profiling_module.create_profiler()
     # A per-run-only selection has no per-target analyzer, so loading the
