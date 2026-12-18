@@ -10,6 +10,7 @@ from sattline_parser.models.ast_model import (
     BasePicture,
     DataType,
     Equation,
+    FrameModule,
     ModuleCode,
     ModuleHeader,
     ModuleTypeDef,
@@ -1203,3 +1204,82 @@ def test_variable_issue_collection_global_scope_and_magic_number_gates(
     assert state.issues[0].kind is IssueKind.MAGIC_NUMBER
     assert state.issues[0].literal_value == 42
     assert state.issues[0].site == "Root > Worker"
+
+
+def test_repeated_moduletype_aliases_are_stored_once_without_changing_issues() -> None:
+    shared = Variable(name="Shared", datatype=ScalarDatatype.REAL)
+    param = Variable(name="Input", datatype=ScalarDatatype.REAL)
+    local = Variable(name="Observed", datatype=ScalarDatatype.REAL)
+
+    def _build_picture(instance_count: int) -> BasePicture:
+        moduletype = ModuleTypeDef(
+            name="WorkerType",
+            moduleparameters=[param],
+            localvariables=[local],
+            submodules=[],
+            moduledef=None,
+            modulecode=ModuleCode(
+                equationblocks=[
+                    Equation(
+                        name="Main",
+                        position=(0.0, 0.0),
+                        size=(1.0, 1.0),
+                        code=[Assignment(target=_varref("Observed"), value=_varref("Input"))],
+                    )
+                ]
+            ),
+        )
+        instances: list[SingleModule | FrameModule | ModuleTypeInstance] = [
+            ModuleTypeInstance(
+                header=_hdr(f"Worker{index}"),
+                moduletype_name="WorkerType",
+                parametermappings=[
+                    ParameterMapping(
+                        target=_varref("Input"),
+                        source_type=MappingSource.VARIABLE,
+                        is_duration=False,
+                        is_source_global=False,
+                        source=_varref("Shared"),
+                        source_literal=None,
+                    )
+                ],
+            )
+            for index in range(instance_count)
+        ]
+        return BasePicture(
+            header=_hdr("Root"),
+            datatype_defs=[],
+            moduletype_defs=[moduletype],
+            localvariables=[shared],
+            submodules=instances,
+            modulecode=None,
+            moduledef=None,
+        )
+
+    def _issue_keys(analyzer: VariablesAnalyzer) -> set[tuple[str, tuple[str, ...], str, str]]:
+        keys: set[tuple[str, tuple[str, ...], str, str]] = set()
+        for issue in analyzer.issues:
+            variable = getattr(issue, "variable", None)
+            variable_name = str(getattr(variable, "name", "")) if variable is not None else ""
+            keys.add(
+                (
+                    str(issue.kind.value),
+                    tuple(str(segment) for segment in issue.module_path or ()),
+                    variable_name,
+                    str(getattr(issue, "field_path", "") or ""),
+                )
+            )
+        return keys
+
+    single = VariablesAnalyzer(_build_picture(1))
+    single_issues = single.run()
+    repeated = VariablesAnalyzer(_build_picture(2))
+    repeated_issues = repeated.run()
+
+    assert len(single.alias_links) == 1
+    assert len(repeated.alias_links) == 1
+    assert {key for key in _issue_keys(single) if key[1] == ("Root", "TypeDef:WorkerType")} == {
+        key for key in _issue_keys(repeated) if key[1] == ("Root", "TypeDef:WorkerType")
+    }
+    assert single_issues and repeated_issues
+    assert repeated.get_usage(shared).read is True

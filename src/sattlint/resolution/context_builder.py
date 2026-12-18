@@ -83,8 +83,27 @@ class ContextBuilder:
         self.global_lookup_fn = global_lookup_fn
         self.root_library = root_library if root_library is not None else getattr(base_picture, "origin_lib", None)
         self._typedef_context_cache: dict[tuple[object, ...], _TypedefContextTemplate] = {}
+        self._typedef_static_env_cache: dict[int, tuple[ModuleTypeDef, dict[str, Variable], frozenset[str]]] = {}
+        self._typedef_mapping_signature_cache: dict[int, tuple[ModuleTypeInstance, tuple[tuple[str, ...], ...]]] = {}
+
+    def _typedef_static_env(self, moduletype: ModuleTypeDef) -> tuple[dict[str, Variable], frozenset[str]]:
+        cached = self._typedef_static_env_cache.get(id(moduletype))
+        if cached is not None:
+            return cached[1], cached[2]
+        params = list(moduletype.moduleparameters or [])
+        env: dict[str, Variable] = {}
+        for variable in params:
+            env[identifier_key(variable.name)] = variable
+        for variable in moduletype.localvariables or []:
+            env[identifier_key(variable.name)] = variable
+        parameter_keys = frozenset(identifier_key(variable.name) for variable in params)
+        self._typedef_static_env_cache[id(moduletype)] = (moduletype, env, parameter_keys)
+        return env, parameter_keys
 
     def _typedef_mapping_signature(self, instance: ModuleTypeInstance) -> tuple[tuple[str, ...], ...]:
+        cached = self._typedef_mapping_signature_cache.get(id(instance))
+        if cached is not None:
+            return cached[1]
         signature: list[tuple[str, ...]] = []
         for parameter_mapping in instance.parametermappings or []:
             signature.append(
@@ -99,7 +118,9 @@ class ContextBuilder:
                     else casefold_key(str(parameter_mapping.source_literal)),
                 )
             )
-        return tuple(signature)
+        result = tuple(signature)
+        self._typedef_mapping_signature_cache[id(instance)] = (instance, result)
+        return result
 
     def _typedef_context_cache_key(
         self,
@@ -264,16 +285,7 @@ class ContextBuilder:
         instance: ModuleTypeInstance,
         parent_context: ScopeContext | None,
     ) -> _TypedefContextTemplate:
-        env: dict[str, Variable] = {}
-        params = list(moduletype.moduleparameters or [])
-        locals_ = list(moduletype.localvariables or [])
-
-        param_keys = {identifier_key(variable.name): variable for variable in params}
-
-        for variable in params:
-            env[identifier_key(variable.name)] = variable
-        for variable in locals_:
-            env[identifier_key(variable.name)] = variable
+        env, parameter_keys = self._typedef_static_env(moduletype)
 
         param_mappings: dict[str, tuple[Variable, str, list[str], list[str]]] = {}
         for parameter_mapping in instance.parametermappings or []:
@@ -282,7 +294,7 @@ class ContextBuilder:
                 continue
             target_key = identifier_key(target_name)
 
-            if target_key not in param_keys:
+            if target_key not in parameter_keys:
                 continue
 
             if parameter_mapping.is_source_global:
@@ -308,7 +320,7 @@ class ContextBuilder:
 
         return _TypedefContextTemplate(
             env=env,
-            moduleparameter_keys=frozenset(param_keys.keys()),
+            moduleparameter_keys=parameter_keys,
             param_mappings=param_mappings,
         )
 

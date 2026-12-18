@@ -658,3 +658,23 @@ def test_find_all_aliases_upstream_deduplicates_and_handles_empty_prefixes() -> 
         (child, "B"),
         (root, "A.B"),
     ]
+
+
+def test_scope_context_caches_path_tuples_and_nearest_declaration_lookups() -> None:
+    shared = _var("Shared")
+    context = _scope(
+        env={identifier_key("Shared"): shared},
+        module_path=["Root", "Child"],
+        display_module_path=["Root<BP>", "Child<SM>"],
+    )
+
+    assert context.module_path_tuple == ("Root", "Child")
+    assert context.display_module_path_tuple == ("Root<BP>", "Child<SM>")
+
+    first = find_nearest_declaration(context, "Shared")
+    second = find_nearest_declaration(context, "shared")
+    assert first == (shared, ["Root", "Child"], ["Root<BP>", "Child<SM>"])
+    assert second is first
+
+    assert find_nearest_declaration(context, "Missing") is None
+    assert find_nearest_declaration(context, "missing") is None

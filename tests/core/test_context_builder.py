@@ -621,3 +621,71 @@ def test_build_for_typedef_skips_mappings_the_template_cannot_resolve() -> None:
     assert list(context.param_mappings) == [identifier_key("Input")]
     assert context.param_mappings[identifier_key("Input")][0] is outer
     assert issues == []
+
+
+def test_typedef_context_shares_static_env_across_parent_scopes() -> None:
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[],
+        localvariables=[],
+        submodules=[],
+        modulecode=None,
+        moduledef=None,
+    )
+    builder, issues = _builder(base_picture)
+    parent_a = ScopeContext(
+        env={},
+        param_mappings={},
+        module_path=["Root", "A"],
+        display_module_path=["Root<BP>", "A<SM>"],
+    )
+    parent_b = ScopeContext(
+        env={},
+        param_mappings={},
+        module_path=["Root", "B"],
+        display_module_path=["Root<BP>", "B<SM>"],
+    )
+    moduletype = ModuleTypeDef(
+        name="WorkerType",
+        moduleparameters=[Variable(name="Input", datatype=ScalarDatatype.INTEGER)],
+        localvariables=[Variable(name="Buffer", datatype=ScalarDatatype.INTEGER)],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+    )
+    instance = ModuleTypeInstance(
+        header=_hdr("Worker"),
+        moduletype_name="WorkerType",
+        parametermappings=[
+            ParameterMapping(
+                target=VarRef(name="Input"),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=False,
+                source=VarRef(name="Outer"),
+                source_literal=None,
+            )
+        ],
+    )
+
+    first = builder.build_for_typedef(
+        moduletype,
+        instance,
+        parent_context=parent_a,
+        module_path=["Root", "A", "Worker"],
+        display_module_path=["Root<BP>", "A<SM>", "Worker<MT:WorkerType>"],
+    )
+    second = builder.build_for_typedef(
+        moduletype,
+        instance,
+        parent_context=parent_b,
+        module_path=["Root", "B", "Worker"],
+        display_module_path=["Root<BP>", "B<SM>", "Worker<MT:WorkerType>"],
+    )
+
+    assert first.env is second.env
+    assert first.param_mappings == {}
+    assert second.param_mappings == {}
+    assert first.module_path_tuple == ("Root", "A", "Worker")
+    assert issues == []
