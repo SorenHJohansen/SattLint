@@ -451,13 +451,13 @@ def test_analyze_sfc_covers_selected_collectors_and_reachability_messages(monkey
 
 def test_analyze_sfc_reuses_variable_artifacts_when_available(monkeypatch: pytest.MonkeyPatch) -> None:
     build_calls: list[str] = []
-    original_builder = variables_module._build_variable_analysis_artifacts
+    original_builder = variables_module.build_variable_analysis_artifacts
 
     def _recording_builder(base_picture: BasePicture) -> variables_module.VariableAnalysisArtifacts:
         build_calls.append(base_picture.header.name)
         return original_builder(base_picture)
 
-    monkeypatch.setattr(variables_module, "_build_variable_analysis_artifacts", _recording_builder)
+    monkeypatch.setattr(variables_module, "build_variable_analysis_artifacts", _recording_builder)
 
     bp = BasePicture(
         header=_hdr("Root"),

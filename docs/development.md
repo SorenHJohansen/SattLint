@@ -319,20 +319,104 @@ The template's `version` is part of the report cache key. Bump it in the same
 change that alters the analyzer's findings; the analyzer cache-version test
 fails when the implementation digest moves without a version change.
 
-### In-process analyzer registration
+### Analyzer plugins
 
-`register_analyzer` is a developer API for tests and embedding, not an
-installation mechanism. SattLint does not scan installed distributions for
-analyzers, read an entry-point group, or accept a configuration key that loads
-one. Installing a package that calls `register_analyzer` therefore does not
-activate anything: the import that calls it must run in the same process before
-the analyzer catalog is first built.
+Codebase-specific analyzers live in a separate installed Python distribution.
+SattLint discovers that distribution through the `sattlint.analyzers` entry
+point group and merges its analyzers into the same registry, catalogue,
+execution loop, report cache, finding model, and shared analysis artifacts as
+the built-in analyzers.
+
+Register one callable that declares every analyzer in the plugin:
+
+```python
+from sattlint.analyzers.plugin import (
+    FindingKindMetadata,
+    register_analyzer,
+    shared_artifact,
+    shared_variable_analysis,
+)
+
+
+def register() -> None:
+    @register_analyzer(
+        key="my-check",
+        version="1.2.0",
+        name="My check",
+        description="Checks a codebase convention.",
+        category="heuristic",
+        scope="per-target",
+        kinds=("my-check.violation",),
+        kind_metadata={"my-check.violation": FindingKindMetadata("warning", "Convention violation")},
+    )
+    def my_check(context):
+        artifacts = shared_variable_analysis(context)
+        ...
+        return report
+```
+
+Expose it from the plugin package's `pyproject.toml`:
+
+```toml
+[project.entry-points."sattlint.analyzers"]
+my-check = "my_package:register"
+```
+
+Contract:
+
+- the entry point must point to a zero-argument callable that registers one or
+  more analyzers before it returns;
+- every analyzer must declare a non-empty report cache `version`, and that
+  version changes when the analyzer's findings change;
+- `category` is `correctness`, `heuristic`, or `style`; `scope` is `per-target`
+  or `per-run`;
+- the key must not collide with a built-in analyzer or another plugin analyzer;
+- kinds named in `kind_metadata` must also appear in `kinds`; plugin kinds and
+  labels must not collide with built-in or other plugin kinds, and a plugin
+  finds its per-kind severity and label through the same finding-kind table as
+  built-in analyzers;
+- entry points are discovered once per process, in entry point name order, and
+  a broken entry point fails explicitly instead of being skipped;
+- plugin analyzers run in every process that needs the catalogue, including the
+  interactive shell's analysis child process, because discovery happens in the
+  registry rather than in a wrapper;
+- selection stays explicit through `--analyzer` or the project `analyzers`
+  list, and `sattlint analyzers list` shows installed plugin analyzers.
+
+Plugin analyzers use the same per-target shared data as built-in analyzers.
+`shared_variable_analysis(context)` returns the memoized variable-analysis
+foundation that the `variables` analyzer builds.
+`shared_published_variable_analyzer(context)` returns the fully-run variable
+analyzer when one has published usage facts for the target.
+`iter_shared_modulecodes` walks the shared module-code index.
+`shared_artifact(context, key, build_fn)` memoizes one named artifact on the
+target's shared holder for reuse across built-in and plugin analyzers. Each
+value is scoped to one target and never persisted.
+
+Plugin settings live under a plugin-named namespace in the configuration:
+
+```toml
+[analysis.plugin_settings.my-package]
+max_nesting = 3
+```
+
+Read them with `plugin_settings(context, "my-package")`. The table is validated
+as JSON-compatible data and is part of the analyzer settings fingerprint in the
+report cache key.
+
+#### In-process analyzer registration
+
+`register_analyzer` also remains available for tests and embedding. That path
+must call the decorator in the process that runs the analysis, before the
+catalogue is first built; importing a package is not enough unless it is
+registered through an entry point. In-process registrations enter the same
+registry and follow the same analyzer contract as plugins.
 
 ```python
 from sattlint.analyzers.plugin import register_analyzer
 
 
-@register_analyzer(key="my-check", name="My check")
+@register_analyzer(key="my-check", version="1")
 def my_check(context):
     ...
     return report
@@ -343,10 +427,9 @@ Rules:
 - the runnable receives the full analysis context;
 - the key must not collide with a built-in analyzer or an existing
   registration;
-- registration must happen before the catalog is first built;
 - the catalog is updated when the registration changes;
-- registered analyzers are sorted by canonical key so the analyzer order never
-  depends on import order;
+- registered analyzers are sorted by canonical key so analyzer order never
+  depends on import or discovery order;
 - a registered report uses the same issue and finding model as a built-in
   analyzer.
 

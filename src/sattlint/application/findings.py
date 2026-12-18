@@ -24,7 +24,7 @@ from ..findings.analysis import (
     sanitize_data_value,
 )
 from ..findings.issue import ReportIssue
-from ..findings.kinds import FINDING_KINDS
+from ..findings.kinds import finding_kind_metadata, finding_kinds
 from ..models._variable_issues import (
     DECLARATION_ROLE_LOCAL_VARIABLE,
     DECLARATION_ROLE_MODULE_PARAMETER,
@@ -354,7 +354,7 @@ def _issue_location(item: ReportIssue) -> _IssueLocation:
 
 def finding_severity(kind: str) -> Severity | None:
     """The curated severity for a finding kind, or ``None`` when it is unknown."""
-    metadata = FINDING_KINDS.get(kind)
+    metadata = finding_kind_metadata(kind)
     return None if metadata is None else metadata.severity
 
 
@@ -440,8 +440,8 @@ def extract_report_findings(report: object, *, default_name: str) -> tuple[Analy
 
 
 def known_finding_kinds() -> frozenset[str]:
-    """Every finding kind the curated metadata names."""
-    return frozenset(FINDING_KINDS)
+    """Every finding kind the curated metadata names, including plugin kinds."""
+    return frozenset(finding_kinds())
 
 
 def finding_kind_for_label(label: str) -> str | None:
@@ -455,10 +455,11 @@ def finding_kind_for_label(label: str) -> str | None:
     if not text:
         return None
     folded = text.casefold()
-    for kind in FINDING_KINDS:
+    kinds = finding_kinds()
+    for kind in kinds:
         if kind.casefold() == folded:
             return kind
-    for kind, metadata in FINDING_KINDS.items():
+    for kind, metadata in kinds.items():
         if metadata.label is not None and metadata.label.casefold() == folded:
             return kind
     return None
@@ -467,10 +468,11 @@ def finding_kind_for_label(label: str) -> str | None:
 def kind_human_label(kind: str) -> str:
     """Return a short human-readable label for an issue kind.
 
-    Uses a curated map for the known kinds; anything else is humanized by
-    dropping the ``analyzer.`` prefix, splitting underscores, and title-casing.
+    Uses a curated map for the known kinds, including plugin-contributed kinds;
+    anything else is humanized by dropping the ``analyzer.`` prefix, splitting
+    underscores, and title-casing.
     """
-    metadata = FINDING_KINDS.get(kind)
+    metadata = finding_kind_metadata(kind)
     if metadata is not None and metadata.label is not None:
         return metadata.label
     text = kind.split(".", 1)[-1]

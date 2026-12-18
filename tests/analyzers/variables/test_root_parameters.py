@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from sattline_parser import parse_source_text
 
-from sattlint.analyzers.variables import VariablesAnalyzer, _build_variable_analysis_artifacts
+from sattlint.analyzers.variables import VariablesAnalyzer, build_variable_analysis_artifacts
 from sattlint.utils.casefolding import identifier_key
 
 SOURCE = """
@@ -38,7 +38,7 @@ def test_root_parameter_self_assignment_is_a_write() -> None:
 def test_root_parameters_are_in_the_variable_artifacts() -> None:
     base_picture = parse_source_text(SOURCE)
 
-    artifacts = _build_variable_analysis_artifacts(base_picture)
+    artifacts = build_variable_analysis_artifacts(base_picture)
 
     assert identifier_key("Param") in artifacts.root_env
     assert identifier_key("Param") in artifacts.any_var_index
