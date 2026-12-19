@@ -331,7 +331,6 @@ class _ActionsHost(_QueryHost, Protocol):
     def _plugins_update_action(self) -> None: ...
     def _plugins_disable_action(self) -> None: ...
     def _plugins_remove_action(self) -> None: ...
-    def _plugins_copy_environment_action(self) -> None: ...
     def _plugins_refresh_view(self) -> None: ...
     def _plugins_refresh_buttons(self) -> None: ...
     def _run_generate_change_review(self) -> None: ...
@@ -1317,7 +1316,7 @@ def _refresh_view(self: _ActionsHost) -> None:  # noqa: PLR0915
     settings_browser = _query_required(self, "#settings-browser", Horizontal)
     results_browser = _query_required(self, "#results-browser", Horizontal)
     output_browser = _query_required(self, "#output-browser", Horizontal)
-    plugins_browser = _query_required(self, "#plugins-browser", Horizontal)
+    plugins_browser = _query_required(self, "#plugins-browser", Vertical)
 
     view = self._view_state(self._active_view)
     analyze_view = self._active_view == "analyze"
@@ -2070,7 +2069,6 @@ def on_button_pressed(self: _ActionsHost, event: Button.Pressed) -> None:
         "plugins-update": self._plugins_update_action,
         "plugins-disable": self._plugins_disable_action,
         "plugins-remove": self._plugins_remove_action,
-        "plugins-copy-environment": self._plugins_copy_environment_action,
         "setup-edit-program-dir": lambda: self._open_dir_picker("program_dir", label="program_dir"),
         "setup-edit-abb-dir": lambda: self._open_dir_picker("ABB_lib_dir", label="ABB_lib_dir"),
         "setup-edit-other-lib-dirs": lambda: self._open_dir_picker(

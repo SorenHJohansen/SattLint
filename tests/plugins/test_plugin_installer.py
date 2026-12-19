@@ -22,6 +22,7 @@ from sattlint.plugins.installer import (
     build_preview_from_uv_output,
     compare_versions,
     install_plugin,
+    normalize_git_source,
     remove_plugin,
     requirement_distribution_name,
     resolve_install,
@@ -55,11 +56,16 @@ def test_validate_install_request_accepts_every_source(tmp_path: Path) -> None:
 
     package = validate_install_request("package-index", " my-plugin>=1.0 ")
     git = validate_install_request("git", "git+https://example.test/repo@v1")
+    web_git = validate_install_request("git", "https://github.com/owner/repo@v1")
+    scp_git = validate_install_request("git", "git@github.com:owner/repo.git")
     validated_wheel = validate_install_request("wheel", str(wheel))
     directory = validate_install_request("local-directory", str(source_dir), editable=True)
 
     assert package.value == "my-plugin>=1.0"
     assert git.kind == "git"
+    assert git.value == "git+https://example.test/repo@v1"
+    assert web_git.value == "git+https://github.com/owner/repo@v1"
+    assert scp_git.value == "git+ssh://git@github.com/owner/repo.git"
     assert validated_wheel.value == str(wheel.resolve())
     assert directory.editable is True
     assert directory.value == str(source_dir.resolve())
@@ -71,7 +77,8 @@ def test_validate_install_request_accepts_every_source(tmp_path: Path) -> None:
         ("package-index", " ", False, "Enter a package"),
         ("package-index", "--index-url http://x", False, "valid Python package"),
         ("package-index", "pkg", True, "Editable installation applies only"),
-        ("git", "https://example.test/repo", False, "starting with git+"),
+        ("git", "ftp://example.test/repo", False, "Enter a Git URL"),
+        ("git", "git+https://example.test/repo\nbad", False, "Enter a Git URL"),
         ("git", "git+https://example.test/repo", True, "Editable installation applies only"),
         ("wheel", "/missing.whl", False, "not an existing .whl file"),
         ("local-directory", "", True, "Enter a package"),
@@ -92,6 +99,17 @@ def test_validate_install_request_rejects_bad_sources(
         value = str(tmp_path / "missing")
     with pytest.raises(PluginOperationError, match=message):
         validate_install_request(cast(PluginSourceKind, kind), value, editable=editable)
+
+
+def test_normalize_git_source_recognizes_url_forms() -> None:
+    assert normalize_git_source(" git+https://host/repo@main ") == "git+https://host/repo@main"
+    assert normalize_git_source("http://host/repo") == "git+http://host/repo"
+    assert normalize_git_source("ssh://git@host/repo") == "git+ssh://git@host/repo"
+    assert normalize_git_source("git://host/repo") == "git+git://host/repo"
+    assert normalize_git_source("git@host:owner/repo") == "git+ssh://git@host/owner/repo"
+    assert normalize_git_source("git@host") is None
+    assert normalize_git_source("git@host:") is None
+    assert normalize_git_source("ftp://host/repo") is None
 
 
 def test_requirement_and_version_helpers() -> None:
@@ -230,6 +248,81 @@ def test_uv_preview_falls_back_to_first_plan_line_and_rejects_empty() -> None:
     assert preview.distribution == "first-package"
     with pytest.raises(PluginOperationError, match="no installation plan"):
         build_preview_from_uv_output("nothing", PluginInstallRequest(kind="package-index", value="pkg"))
+
+
+def test_uv_preview_selects_git_target_after_dependencies() -> None:
+    output = "\n".join(
+        [
+            "Resolved packages",
+            " + attrs==26.1.0",
+            " + zeta-plugin @ git+file:///tmp/plugin@abc123",
+        ]
+    )
+    preview = build_preview_from_uv_output(
+        output,
+        PluginInstallRequest(kind="git", value="git+file:///tmp/plugin@v1"),
+        installed_versions={},
+        protected_names=frozenset({"sattlint"}),
+    )
+    assert preview.distribution == "zeta-plugin"
+    assert preview.install == ("attrs==26.1.0",)
+    assert preview.version == ""
+
+
+def test_uv_preview_selects_local_directory_target_by_file_url() -> None:
+    preview = build_preview_from_uv_output(
+        " + plugin-dep==1.0.0\n + zeta-plugin @ file:///tmp/plugin",
+        PluginInstallRequest(kind="local-directory", value="/tmp/plugin"),
+        installed_versions={},
+        protected_names=frozenset(),
+    )
+    assert preview.distribution == "zeta-plugin"
+    assert preview.install == ("plugin-dep==1.0.0",)
+
+
+def test_uv_preview_git_reference_fallback_prefers_direct_reference() -> None:
+    preview = build_preview_from_uv_output(
+        " + attrs==26.1.0\n + other-plugin @ git+https://example.test/other",
+        PluginInstallRequest(kind="git", value="git+https://example.test/requested"),
+        installed_versions={},
+        protected_names=frozenset(),
+    )
+    assert preview.distribution == "other-plugin"
+
+
+def test_git_pip_report_selects_requested_url_after_dependencies() -> None:
+    report = {
+        "install": [
+            {
+                "metadata": {"name": "first", "version": "1.0.0"},
+                "download_info": {"url": ""},
+            },
+            {
+                "metadata": {"name": "attrs", "version": "26.1.0"},
+                "download_info": {"url": "https://files.example.test/attrs.whl"},
+            },
+            {
+                "metadata": {"name": "zeta-plugin", "version": "1.0.0", "requires_dist": []},
+                "download_info": {"url": "file:///tmp/plugin"},
+            },
+        ]
+    }
+    preview = build_preview_from_pip_report(
+        report,
+        PluginInstallRequest(kind="git", value="git+file:///tmp/plugin@v1"),
+        installed_versions={},
+        protected_names=frozenset({"sattlint"}),
+    )
+    assert preview.distribution == "zeta-plugin"
+    assert preview.install == ("first==1.0.0", "attrs==26.1.0")
+
+
+def test_source_reference_matcher_rejects_empty_and_package_references() -> None:
+    package_request = PluginInstallRequest(kind="package-index", value="pkg")
+    git_request = PluginInstallRequest(kind="git", value="git+https://example.test/repo")
+    assert installer_module._source_reference_matches(git_request, "") is False
+    assert installer_module._source_reference_matches(git_request, "https://example.test/other") is False
+    assert installer_module._source_reference_matches(package_request, "https://example.test/pkg") is False
 
 
 def test_resolve_install_refuses_disabled_environment_and_protected_request(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -616,3 +709,23 @@ def test_process_runner_handles_no_stdout_preexisting_cancel_and_slow_exit(
     timed = installer_module._run_process_command(["x"])
     assert timed.returncode == -9
     assert terminate_calls
+
+
+def test_directory_distribution_name_reads_pyproject(tmp_path: Path) -> None:
+    source = tmp_path / "plugin-source"
+    source.mkdir()
+    (source / "pyproject.toml").write_text('[project]\nname = "My-Analyzers"\n', encoding="utf-8")
+    assert installer_module.directory_distribution_name(source) == "My-Analyzers"
+
+    (source / "pyproject.toml").write_text("[project]\ndependencies = []\n", encoding="utf-8")
+    with pytest.raises(PluginOperationError, match=r"does not declare \[project\].name"):
+        installer_module.directory_distribution_name(source)
+
+    (source / "pyproject.toml").write_text("[build-system]\nrequires = []\n", encoding="utf-8")
+    with pytest.raises(PluginOperationError, match=r"does not declare \[project\].name"):
+        installer_module.directory_distribution_name(source)
+
+    missing = tmp_path / "missing"
+    missing.mkdir()
+    with pytest.raises(PluginOperationError, match=r"no readable pyproject\.toml"):
+        installer_module.directory_distribution_name(missing)

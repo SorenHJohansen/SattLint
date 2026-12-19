@@ -1045,9 +1045,9 @@
   "src/sattlint/ui/_app_textual_plugins.py": {
     "any": 0,
     "cast": 0,
-    "object": 9,
+    "object": 10,
     "pyright": 1,
-    "type_ignore": 1
+    "type_ignore": 0
   },
   "src/sattlint/ui/_app_textual_progress.py": {
     "any": 0,
@@ -1787,9 +1787,9 @@
   "tests/app/test_app_textual_plugins.py": {
     "any": 0,
     "cast": 0,
-    "object": 21,
+    "object": 40,
     "pyright": 1,
-    "type_ignore": 7
+    "type_ignore": 4
   },
   "tests/app/test_app_textual_progress.py": {
     "any": 1,
@@ -1857,7 +1857,7 @@
   "tests/app/test_app_textual_snapshots.py": {
     "any": 1,
     "cast": 0,
-    "object": 8,
+    "object": 11,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2494,7 +2494,7 @@
   "tests/plugins/test_plugin_verification_service.py": {
     "any": 0,
     "cast": 0,
-    "object": 6,
+    "object": 14,
     "pyright": 1,
     "type_ignore": 1
   },

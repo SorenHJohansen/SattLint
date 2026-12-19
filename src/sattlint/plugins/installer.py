@@ -9,9 +9,11 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 from ..analyzers import plugin as plugin_api
 from ..application.cancellation import process_group_spawn_kwargs, terminate_process_tree
@@ -28,7 +30,7 @@ from .models import (
 
 _REQUIREMENT_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 _VERSION_PART = re.compile(r"\d+|[A-Za-z]+")
-_UV_PLAN_LINE = re.compile(r"^\s*[+~]\s*([A-Za-z0-9_.-]+)==([^\s]+)")
+_UV_PLAN_LINE = re.compile(r"^\s*[+~]\s*(?P<name>[A-Za-z0-9_.-]+)(?:==(?P<version>\S+)| @ (?P<reference>\S+))")
 
 
 class PluginOperationError(RuntimeError):
@@ -105,6 +107,39 @@ def _installed_versions() -> dict[str, str]:
     return versions
 
 
+def directory_distribution_name(source_dir: str | Path) -> str:
+    """Read the distribution name from a project directory's pyproject.toml."""
+    directory = Path(source_dir).expanduser()
+    pyproject = directory / "pyproject.toml"
+    try:
+        data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
+        raise PluginOperationError(
+            f"Project directory {directory.name!r} has no readable pyproject.toml: {type(exc).__name__}: {exc}"
+        ) from exc
+    project = data.get("project")
+    if as_mapping(project):
+        name = project.get("name")
+        if isinstance(name, str) and name.strip():
+            return name.strip()
+    raise PluginOperationError(f"pyproject.toml in {directory.name!r} does not declare [project].name.")
+
+
+def normalize_git_source(value: str) -> str | None:
+    """Return a pip Git requirement for a Git URL, or ``None`` when it is not one."""
+    text = value.strip()
+    lowered = text.casefold()
+    if lowered.startswith("git+"):
+        return "git+" + text[4:]
+    if lowered.startswith(("https://", "http://", "ssh://", "git://")):
+        return f"git+{text}"
+    if text.startswith("git@") and ":" in text and "://" not in text:
+        host, _, path = text.partition(":")
+        if host and path:
+            return f"git+ssh://{host}/{path}"
+    return None
+
+
 def validate_install_request(kind: PluginSourceKind, value: str, *, editable: bool = False) -> PluginInstallRequest:
     """Validate a source request before any installer command is built."""
     text = value.strip()
@@ -117,11 +152,14 @@ def validate_install_request(kind: PluginSourceKind, value: str, *, editable: bo
             raise PluginOperationError("Editable installation applies only to a local source directory.")
         return PluginInstallRequest(kind=kind, value=text)
     if kind == "git":
-        if not text.casefold().startswith("git+"):
-            raise PluginOperationError("Enter a Git URL starting with git+, for example git+https://host/repo@tag.")
         if editable:
             raise PluginOperationError("Editable installation applies only to a local source directory.")
-        return PluginInstallRequest(kind=kind, value=text)
+        normalized = normalize_git_source(text)
+        if normalized is None or "\n" in normalized or "\r" in normalized:
+            raise PluginOperationError(
+                "Enter a Git URL such as https://github.com/owner/repo or git+https://host/repo@tag."
+            )
+        return PluginInstallRequest(kind=kind, value=normalized)
     if kind == "wheel":
         path = Path(text).expanduser()
         if not path.is_file() or path.suffix.casefold() != ".whl":
@@ -240,6 +278,32 @@ def _entry_metadata(entry: object) -> tuple[str, str, tuple[str, ...]] | None:
     return (name, version, requires)
 
 
+def _source_reference_matches(request: PluginInstallRequest, reference: str) -> bool:
+    """Whether an installer reference points at the requested source."""
+    if not reference:
+        return False
+    ref_folded = reference.casefold()
+    body = request.value
+    if request.kind == "git":
+        body = body.removeprefix("git+")
+        at = body.rfind("@")
+        if at > body.rfind("/"):
+            body = body[:at]
+        if ref_folded.startswith((body.casefold(), f"git+{body}".casefold())):
+            return True
+        if urlparse(body).scheme != "file":
+            return False
+        target_path = Path(unquote(urlparse(body).path))
+    elif request.kind in {"local-directory", "wheel"}:
+        target_path = Path(request.value)
+    else:
+        return False
+    parsed = urlparse(reference)
+    if parsed.scheme != "file":
+        return False
+    return Path(unquote(parsed.path)).resolve() == target_path.resolve()
+
+
 def _target_name_from_report(
     entries: list[tuple[object, str, str, tuple[str, ...]]],
     request: PluginInstallRequest,
@@ -252,6 +316,14 @@ def _target_name_from_report(
         requested_key = plugin_api.normalize_distribution_name(requested_name)
         for _raw, name, _version, _requires in entries:
             if plugin_api.normalize_distribution_name(name) == requested_key:
+                return name
+    else:
+        for raw, name, _version, _requires in entries:
+            download = raw.get("download_info") if as_mapping(raw) else None
+            if not as_mapping(download):
+                continue
+            url = download.get("url")
+            if isinstance(url, str) and _source_reference_matches(request, url):
                 return name
     return entries[0][1]
 
@@ -363,6 +435,37 @@ def build_preview_from_pip_report(
     )
 
 
+def _uv_plan_entries(output: str) -> list[tuple[str, str, str]]:
+    entries: list[tuple[str, str, str]] = []
+    for line in output.splitlines():
+        match = _UV_PLAN_LINE.match(line)
+        if match is not None:
+            entries.append(
+                (
+                    match.group("name"),
+                    match.group("version") or "",
+                    match.group("reference") or "",
+                )
+            )
+    return entries
+
+
+def _target_name_from_uv_entries(entries: list[tuple[str, str, str]], request: PluginInstallRequest) -> str:
+    if request.kind == "package-index":
+        requested = plugin_api.normalize_distribution_name(requirement_distribution_name(request.value))
+        for name, _version, _reference in entries:
+            if plugin_api.normalize_distribution_name(name) == requested:
+                return name
+        return entries[0][0]
+    for name, _version, reference in entries:
+        if reference and _source_reference_matches(request, reference):
+            return name
+    for name, _version, reference in entries:
+        if reference:
+            return name
+    return entries[0][0]
+
+
 def build_preview_from_uv_output(
     output: str,
     request: PluginInstallRequest,
@@ -371,24 +474,15 @@ def build_preview_from_uv_output(
     protected_names: frozenset[str] | None = None,
 ) -> ResolutionPreview:
     """Build a resolution preview from ``uv pip install --dry-run`` output."""
-    changes: list[tuple[str, str]] = []
-    for line in output.splitlines():
-        match = _UV_PLAN_LINE.match(line)
-        if match is not None:
-            changes.append((match.group(1), match.group(2)))
-    if not changes:
+    entries = _uv_plan_entries(output)
+    if not entries:
         raise PluginOperationError("Dependency resolution produced no installation plan.", output=output)
-    target_name = changes[0][0]
-    if request.kind == "package-index":
-        requested = plugin_api.normalize_distribution_name(requirement_distribution_name(request.value))
-        for name, _version in changes:
-            if plugin_api.normalize_distribution_name(name) == requested:
-                target_name = name
-                break
+    target_name = _target_name_from_uv_entries(entries, request)
     target_key = plugin_api.normalize_distribution_name(target_name)
     target_version = next(
-        version for name, version in changes if plugin_api.normalize_distribution_name(name) == target_key
+        version for name, version, _reference in entries if plugin_api.normalize_distribution_name(name) == target_key
     )
+    changes = [(name, version) for name, version, _reference in entries]
     versions = _installed_versions() if installed_versions is None else installed_versions
     protected = sattlint_protected_distributions() if protected_names is None else protected_names
     return _build_preview(
@@ -505,6 +599,7 @@ def install_plugin(
             cancelled=True,
             output=result.output,
             error="Installation was cancelled. Check the plugin list for any partial changes.",
+            changed_environment=True,
         )
     if result.returncode != 0:
         return PluginOperationResult(
@@ -512,6 +607,7 @@ def install_plugin(
             cancelled=False,
             output=result.output,
             error=result.output or f"Installer exited with {result.returncode}.",
+            changed_environment=True,
         )
     return PluginOperationResult(ok=True, cancelled=False, output=result.output, changed_environment=True)
 
@@ -583,7 +679,9 @@ __all__ = [
     "build_preview_from_pip_report",
     "build_preview_from_uv_output",
     "compare_versions",
+    "directory_distribution_name",
     "install_plugin",
+    "normalize_git_source",
     "remove_plugin",
     "requirement_distribution_name",
     "requirement_name_key",

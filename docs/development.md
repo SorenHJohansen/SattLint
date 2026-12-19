@@ -411,7 +411,8 @@ external plugin distributions in the active Python environment. The lifecycle
 has four separate concepts:
 
 - **Installation:** which plugin distributions exist in the interpreter
-  environment. Managed through the Plugins view or an installer directly.
+  environment. Managed through the Plugins view from a local source directory
+  or Git repository URL, or through an installer directly.
 - **Activation:** which installed distributions are enabled and load
   successfully. Disabled distributions are recorded in user-level
   `plugins.json` next to `config.toml`, never in `.slproj`.

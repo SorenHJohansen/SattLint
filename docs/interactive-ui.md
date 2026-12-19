@@ -325,15 +325,14 @@ listed as removable plugins.
   editable state, contributed analyzers, cache versions, settings namespaces,
   and whether each analyzer is selected in the open configuration.
 - **Expand details** and **Collapse details** toggle the compact row detail.
-- **Install plugin...** opens the install modal. Choose Package index, Git URL,
-  Wheel file, or Local directory. Local directories can use an editable
-  development install. **Resolve preview** shows the distribution, version,
-  dependencies that would be installed, upgraded, or downgraded, satisfied
-  dependencies, conflicts, and blocked reasons before anything changes.
-  Install is enabled only after confirmation that the third-party code may
-  execute with your permissions. Editable installs are marked in the list.
+- **Install plugin...** opens the install popup. Enter the analyzer source
+  directory containing `pyproject.toml` (or click **Browse folder**), or enter
+  a Git repository URL such as `https://github.com/owner/repo` or
+  `git+https://host/repo@tag`, then click **Install**. The source is installed
+  into the active Python environment. Invalid sources are rejected before
+  installation, the operation reports its progress, and a centered success or
+  failure screen shows the result and any installer output.
 - **Update** appears for package-index plugins with an available newer version.
-  Update uses the same preview and dependency-protection rules as installation.
   Git, local, and editable installs do not receive automatic update status.
 - **Disable** and **Enable** change activation in user-level plugin state, not
   in the `.slproj`. **Remove** uninstalls only that distribution, refuses when
@@ -342,10 +341,10 @@ listed as removable plugins.
   the currently open configuration. Other project files must be updated
   separately.
 - **Refresh inventory** rereads installed distributions and registry state.
-  **Check for updates** checks package-index plugins explicitly. **Copy
-  environment path** copies the active interpreter path. The footer always
-  shows the interpreter, Python version, site-packages location, and environment
-  type.
+  **Check for updates** checks package-index plugins explicitly. The footer
+  always shows the active interpreter, Python version, site-packages location,
+  and environment type so you can identify the environment receiving plugin
+  changes.
 - Installing or removing modifies the environment with `uv pip` when available,
   otherwise `<sys.executable> -m pip`. System, base, and externally managed
   (PEP 668) interpreters are refused. Installing and verification run in child

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import subprocess
 from collections.abc import Iterator
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -27,6 +28,7 @@ from sattlint.plugins.models import (
     PluginVerificationResult,
     ResolutionPreview,
 )
+from sattlint.plugins.service import InstallOutcome
 from sattlint.plugins.verification import (
     main,
     parse_verification_output,
@@ -224,25 +226,6 @@ def test_verification_main_usage_and_result(
     assert json.loads(capsys.readouterr().out)["errors"] == ["broken"]
 
 
-def test_service_preview_install_validates_and_delegates(monkeypatch: pytest.MonkeyPatch) -> None:
-    preview = ResolutionPreview(
-        distribution="pkg", version="1.0", source=PluginSource(kind="package-index", value="pkg")
-    )
-    captured: list[tuple[str, str, bool]] = []
-
-    def _resolve(request: PluginInstallRequest, environment: object, **kwargs: object) -> ResolutionPreview:
-        del environment, kwargs
-        captured.append((request.kind, request.value, request.editable))
-        return preview
-
-    monkeypatch.setattr(installer_module, "resolve_install", _resolve)
-    assert service_module.preview_install("package-index", "pkg", editable=False) is preview
-    assert captured == [("package-index", "pkg", False)]
-
-    with pytest.raises(installer_module.PluginOperationError):
-        service_module.preview_install("package-index", "--bad")
-
-
 def test_service_install_records_managed_installation(monkeypatch: pytest.MonkeyPatch) -> None:
     verified = PluginVerificationResult(
         ok=True,
@@ -259,6 +242,15 @@ def test_service_install_records_managed_installation(monkeypatch: pytest.Monkey
         ),
     )
     calls: list[str] = []
+    monkeypatch.setattr(
+        installer_module,
+        "resolve_install",
+        lambda request, *a, **k: ResolutionPreview(
+            distribution="Fixture-Plugin",
+            version="1.0.0",
+            source=request.as_source(),
+        ),
+    )
     monkeypatch.setattr(
         installer_module,
         "install_plugin",
@@ -298,6 +290,208 @@ def test_service_install_records_managed_installation(monkeypatch: pytest.Monkey
     )
     assert failed.result.ok is False
     assert failed.verification is None
+
+
+def test_service_install_reports_resolution_failure_and_blocks_protected_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    request = PluginInstallRequest(kind="package-index", value="fixture-plugin")
+
+    def _resolution_failed(*args: object, **kwargs: object) -> ResolutionPreview:
+        del args, kwargs
+        raise installer_module.PluginOperationError("resolution failed", output="resolver log")
+
+    monkeypatch.setattr(installer_module, "resolve_install", _resolution_failed)
+    failed = service_module.install_plugin_request(request, "Fixture-Plugin", environment=_env())
+    assert failed.result.ok is False
+    assert failed.result.error == "resolution failed"
+    assert failed.result.output == "resolver log"
+
+    monkeypatch.setattr(
+        installer_module,
+        "resolve_install",
+        lambda *args, **kwargs: ResolutionPreview(
+            distribution="Fixture-Plugin",
+            version="1.0.0",
+            source=request.as_source(),
+            blocked_reasons=("protected dependency change",),
+        ),
+    )
+    installed: list[object] = []
+    monkeypatch.setattr(
+        installer_module,
+        "install_plugin",
+        lambda *args, **kwargs: installed.append(args) or PluginOperationResult(True, False, "ok"),
+    )
+    blocked = service_module.install_plugin_request(request, "Fixture-Plugin", environment=_env())
+    assert blocked.result.ok is False
+    assert blocked.result.error == "protected dependency change"
+    assert installed == []
+
+
+def test_service_blocks_protected_local_and_update_installs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    source = tmp_path / "plugin-source"
+    source.mkdir()
+    (source / "pyproject.toml").write_text('[project]\nname = "sattlint"\n', encoding="utf-8")
+    installed: list[object] = []
+
+    def _blocked(request: PluginInstallRequest, *args: object, **kwargs: object) -> ResolutionPreview:
+        del args, kwargs
+        return ResolutionPreview(
+            distribution=request.value,
+            version="",
+            source=request.as_source(),
+            blocked_reasons=("Cannot replace SattLint runtime dependency.",),
+        )
+
+    monkeypatch.setattr(installer_module, "resolve_install", _blocked)
+    monkeypatch.setattr(
+        installer_module,
+        "install_plugin",
+        lambda *args, **kwargs: installed.append(args) or PluginOperationResult(True, False, "ok"),
+    )
+    local = service_module.install_directory_plugin(source, environment=_env())
+    assert local.result.ok is False
+    assert "Cannot replace SattLint" in local.result.error
+
+    record = PluginRecord(
+        distribution="Fixture-Plugin",
+        distribution_key="fixture-plugin",
+        version="1.0.0",
+        summary="",
+        location="",
+        editable=False,
+        source=PluginSource(kind="package-index", value="fixture-plugin"),
+        entry_points=(),
+        analyzers=(),
+        settings_namespaces=(),
+        status="update-available",
+        enabled=True,
+        loaded=True,
+    )
+    update = service_module.update_plugin(record, environment=_env())
+    assert update.result.ok is False
+    assert "Cannot replace SattLint" in update.result.error
+    assert installed == []
+
+
+def test_service_install_directory_reports_validation_failure(tmp_path: Path) -> None:
+    failed = service_module.install_directory_plugin(tmp_path, environment=_env())
+    assert failed.result.ok is False
+    assert "not a Python source directory" in failed.result.error
+
+
+def test_service_install_plugin_request_uses_provided_preview(monkeypatch: pytest.MonkeyPatch) -> None:
+    preview = ResolutionPreview(
+        distribution="Fixture-Plugin",
+        version="1.0.0",
+        source=PluginSource(kind="git", value="git+https://example.test/repo"),
+    )
+    request = PluginInstallRequest(kind="git", value="git+https://example.test/repo")
+    monkeypatch.setattr(
+        installer_module,
+        "resolve_install",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("preview should be reused")),
+    )
+    monkeypatch.setattr(
+        installer_module,
+        "install_plugin",
+        lambda *args, **kwargs: PluginOperationResult(True, False, "ok", changed_environment=True),
+    )
+    monkeypatch.setattr(
+        verification_module,
+        "verify_installed_distribution",
+        lambda name, **kwargs: PluginVerificationResult(ok=True),
+    )
+    outcome = service_module.install_plugin_request(request, "Fixture-Plugin", preview=preview, environment=_env())
+    assert outcome.result.ok is True
+    assert outcome.distribution_key == "fixture-plugin"
+
+
+def test_service_install_git_plugin_resolves_name_and_handles_failures(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, str]] = []
+    preview = ResolutionPreview(
+        distribution="Git-Plugin",
+        version="1.0.0",
+        source=PluginSource(kind="git", value="git+https://github.com/owner/repo"),
+    )
+    outcome = InstallOutcome(
+        result=PluginOperationResult(True, False, "ok", changed_environment=True),
+        verification=None,
+        distribution_key="git-plugin",
+    )
+
+    def _resolve(request: PluginInstallRequest, **kwargs: object) -> ResolutionPreview:
+        del kwargs
+        calls.append(("resolve", request.value))
+        return preview
+
+    def _install(request: PluginInstallRequest, name: str, **kwargs: object) -> InstallOutcome:
+        del kwargs
+        calls.append(("install", f"{request.value}|{name}"))
+        return outcome
+
+    monkeypatch.setattr(installer_module, "resolve_install", _resolve)
+    monkeypatch.setattr(service_module, "install_plugin_request", _install)
+    assert service_module.install_git_plugin("https://github.com/owner/repo", environment=_env()) is outcome
+    assert calls == [
+        ("resolve", "git+https://github.com/owner/repo"),
+        ("install", "git+https://github.com/owner/repo|Git-Plugin"),
+    ]
+
+    blocked = ResolutionPreview(
+        distribution="Bad-Plugin",
+        version="1.0.0",
+        source=preview.source,
+        blocked_reasons=("blocked dependency",),
+    )
+    monkeypatch.setattr(installer_module, "resolve_install", lambda *args, **kwargs: blocked)
+    refused = service_module.install_git_plugin("git+https://github.com/owner/repo", environment=_env())
+    assert refused.result.ok is False
+    assert refused.result.error == "blocked dependency"
+    assert refused.distribution_key == "bad-plugin"
+
+    def _cancelled(*args: object, **kwargs: object) -> ResolutionPreview:
+        del args, kwargs
+        raise installer_module.PluginOperationError("cancelled resolution", cancelled=True, output="partial log")
+
+    monkeypatch.setattr(installer_module, "resolve_install", _cancelled)
+    failed = service_module.install_git_plugin("git+https://github.com/owner/repo", environment=_env())
+    assert failed.result.ok is False
+    assert failed.result.cancelled is True
+    assert failed.result.output == "partial log"
+    assert failed.result.error == "cancelled resolution"
+
+    invalid = service_module.install_git_plugin("ftp://invalid.test/repo", environment=_env())
+    assert invalid.result.ok is False
+    assert "Git URL" in invalid.result.error
+
+
+def test_service_install_plugin_source_dispatches_by_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, str]] = []
+    outcome = InstallOutcome(
+        result=PluginOperationResult(True, False, "ok", changed_environment=True),
+        verification=None,
+        distribution_key="fixture-plugin",
+    )
+    monkeypatch.setattr(
+        service_module,
+        "install_git_plugin",
+        lambda source, **kwargs: calls.append(("git", source)) or outcome,
+    )
+    monkeypatch.setattr(
+        service_module,
+        "install_directory_plugin",
+        lambda source, **kwargs: calls.append(("directory", source)) or outcome,
+    )
+    assert service_module.install_plugin_source("https://github.com/owner/repo", environment=_env()) is outcome
+    assert service_module.install_plugin_source("git@github.com:owner/repo.git", environment=_env()) is outcome
+    assert service_module.install_plugin_source(" /work/plugin ", environment=_env()) is outcome
+    assert calls == [
+        ("git", "https://github.com/owner/repo"),
+        ("git", "git@github.com:owner/repo.git"),
+        ("directory", "/work/plugin"),
+    ]
 
 
 def test_service_update_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -484,3 +678,25 @@ def test_cli_missing_plugin_analyzer_explains_plugin_state(monkeypatch: pytest.M
     with pytest.raises(CliError) as excinfo:
         commands_module._resolve_analyzer_keys(("missing-key",))
     assert "belongs to plugin 'x', which is disabled" in excinfo.value.message
+
+
+def test_service_install_directory_plugin_reads_pyproject_name(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    source = tmp_path / "plugin-source"
+    source.mkdir()
+    (source / "pyproject.toml").write_text('[project]\nname = "Fixture-Plugin"\n', encoding="utf-8")
+    captured: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        service_module,
+        "install_plugin_request",
+        lambda request, name, **kwargs: (
+            captured.append((request.value, name))
+            or InstallOutcome(
+                result=PluginOperationResult(True, False, "ok", changed_environment=True),
+                verification=None,
+                distribution_key="fixture-plugin",
+            )
+        ),
+    )
+    outcome = service_module.install_directory_plugin(source, environment=_env(), cancellation=None, emit=None)
+    assert outcome.result.ok is True
+    assert captured == [(str(source.resolve()), "Fixture-Plugin")]
