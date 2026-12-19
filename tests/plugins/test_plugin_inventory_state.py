@@ -282,7 +282,7 @@ def test_detect_environment_variants(
     assert bool(environment.refusal_reason) is not supported
 
 
-def test_detect_environment_refuses_externally_managed_virtualenv(tmp_path: Path) -> None:
+def test_detect_environment_allows_a_virtualenv_with_a_marked_base_stdlib(tmp_path: Path) -> None:
     (tmp_path / "EXTERNALLY-MANAGED").write_text("", encoding="utf-8")
 
     environment = detect_environment(
@@ -292,16 +292,17 @@ def test_detect_environment_refuses_externally_managed_virtualenv(tmp_path: Path
         python_version="3.13.0",
     )
 
-    assert environment.install_supported is False
-    assert (
-        "externally managed"
-        in detect_environment(
-            prefix=tmp_path / "venv",
-            base_prefix=tmp_path / "base",
-            stdlib_dir=tmp_path,
-        ).refusal_reason.lower()
-    )
+    assert environment.install_supported is True
+    assert environment.refusal_reason == ""
     assert environment.python_version == "3.13.0"
+
+    system = detect_environment(
+        prefix=tmp_path / "system",
+        base_prefix=tmp_path / "system",
+        stdlib_dir=tmp_path,
+    )
+    assert system.install_supported is False
+    assert "externally managed" in system.refusal_reason.lower()
 
 
 def test_inventory_groups_entry_points_and_resolves_statuses(

@@ -521,61 +521,56 @@ class SattLintTextualAppImpl(
                                         id="output-generate-change-review",
                                         classes="raised-button settings-row-button",
                                     )
-                    with Horizontal(id="plugins-browser", classes="is-hidden"):
-                        with Vertical(id="plugins-list-section"):
-                            with Horizontal(id="plugins-actions"):
-                                yield Button(
-                                    "Install plugin...",
-                                    id="plugins-install",
-                                    classes="raised-button settings-row-button",
-                                )
-                                yield Button(
-                                    "Refresh inventory",
-                                    id="plugins-refresh",
-                                    classes="raised-button settings-row-button",
-                                )
-                                yield Button(
-                                    "Check for updates",
-                                    id="plugins-check-updates",
-                                    classes="raised-button settings-row-button",
-                                )
-                            yield _CompatStatic("Installed plugins", id="plugins-list-title")
-                            yield _CompatStatic("No plugins installed", id="plugins-empty")
-                            yield ListView(id="plugins-listview")
-                        with Vertical(id="plugins-detail-section"):
-                            with Horizontal(id="plugins-item-actions"):
-                                yield Button(
-                                    "Expand details",
-                                    id="plugins-toggle-details",
-                                    classes="raised-button settings-row-button",
-                                )
-                                yield Button(
-                                    "Update",
-                                    id="plugins-update",
-                                    classes="raised-button settings-row-button",
-                                    disabled=True,
-                                )
-                                yield Button(
-                                    "Disable",
-                                    id="plugins-disable",
-                                    classes="raised-button settings-row-button",
-                                    disabled=True,
-                                )
-                                yield Button(
-                                    "Remove",
-                                    id="plugins-remove",
-                                    classes="raised-button settings-row-button",
-                                    disabled=True,
-                                )
-                            with VerticalScroll(id="plugins-detail-scroll"):
-                                yield _CompatStatic("", id="plugins-detail")
-                            yield _CompatStatic("", id="plugins-environment")
-                            with Horizontal(id="plugins-environment-actions"):
-                                yield Button(
-                                    "Copy environment path",
-                                    id="plugins-copy-environment",
-                                    classes="raised-button settings-row-button",
-                                )
+                    with Vertical(id="plugins-browser", classes="is-hidden"):
+                        with Horizontal(id="plugins-toolbar"):
+                            yield Button(
+                                "Install plugin...",
+                                id="plugins-install",
+                                classes="raised-button settings-row-button",
+                            )
+                            yield Button(
+                                "Refresh inventory",
+                                id="plugins-refresh",
+                                classes="raised-button settings-row-button",
+                            )
+                            yield Button(
+                                "Check for updates",
+                                id="plugins-check-updates",
+                                classes="raised-button settings-row-button",
+                            )
+                            yield Button(
+                                "Expand details",
+                                id="plugins-toggle-details",
+                                classes="raised-button settings-row-button",
+                            )
+                            yield Button(
+                                "Update",
+                                id="plugins-update",
+                                classes="raised-button settings-row-button",
+                                disabled=True,
+                            )
+                            yield Button(
+                                "Disable",
+                                id="plugins-disable",
+                                classes="raised-button settings-row-button",
+                                disabled=True,
+                            )
+                            yield Button(
+                                "Remove",
+                                id="plugins-remove",
+                                classes="raised-button settings-row-button",
+                                disabled=True,
+                            )
+                        with Horizontal(id="plugins-panels"):
+                            with Vertical(id="plugins-list-section"):
+                                yield _CompatStatic("Installed plugins", id="plugins-list-title")
+                                yield _CompatStatic("No plugins installed", id="plugins-empty")
+                                yield ListView(id="plugins-listview")
+                            with Vertical(id="plugins-detail-section"):
+                                yield _CompatStatic("Plugin details", id="plugins-detail-title")
+                                with VerticalScroll(id="plugins-detail-scroll"):
+                                    yield _CompatStatic("", id="plugins-detail")
+                        yield _CompatStatic("", id="plugins-environment")
             with Vertical(id="interaction-host"):
                 pass
         with Horizontal(id="status-bar"):

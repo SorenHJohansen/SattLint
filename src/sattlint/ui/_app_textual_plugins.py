@@ -22,11 +22,8 @@ from ..plugins.environment import detect_environment
 from ..plugins.inventory import build_inventory
 from ..plugins.models import (
     PluginEnvironment,
-    PluginInstallRequest,
     PluginOperationResult,
     PluginRecord,
-    PluginSourceKind,
-    ResolutionPreview,
 )
 from ..plugins.service import InstallOutcome
 from ..project import SattLintProjectFile
@@ -38,12 +35,6 @@ if TYPE_CHECKING:
     from textual.widget import Widget
 
 
-_SOURCE_LABELS: tuple[tuple[PluginSourceKind, str], ...] = (
-    ("package-index", "Package index"),
-    ("git", "Git URL"),
-    ("wheel", "Wheel file"),
-    ("local-directory", "Local directory"),
-)
 _STATUS_LABELS: dict[str, str] = {
     "active": "Active",
     "disabled": "Disabled",
@@ -56,9 +47,12 @@ _STATUS_LABELS: dict[str, str] = {
 
 @dataclass(frozen=True, slots=True)
 class _PluginInstallModalResult:
-    outcome: InstallOutcome
-    request: PluginInstallRequest
-    preview: ResolutionPreview
+    ok: bool
+    title: str
+    message: str
+    output: str = ""
+    outcome: InstallOutcome | None = None
+    environment_changed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,59 +61,22 @@ class _PluginRemoveChoice:
     remove_settings_namespaces: bool
 
 
-def preview_plugin_install(
-    kind: PluginSourceKind,
-    value: str,
-    *,
-    editable: bool,
-    cancellation: threading.Event | None = None,
-    emit: Callable[[str], None] | None = None,
-) -> ResolutionPreview:
-    return service.preview_install(
-        kind,
-        value,
-        editable=editable,
-        cancellation=cancellation,
-        emit=emit,
-    )
-
-
-def install_plugin_from_request(
-    request: PluginInstallRequest,
-    distribution_name: str,
+def install_plugin_source(
+    source: str,
     *,
     cancellation: threading.Event | None = None,
     emit: Callable[[str], None] | None = None,
 ) -> InstallOutcome:
-    return service.install_plugin_request(
-        request,
-        distribution_name,
-        cancellation=cancellation,
-        emit=emit,
-    )
+    return service.install_plugin_source(source, cancellation=cancellation, emit=emit)
 
 
-def render_resolution_preview(preview: ResolutionPreview) -> str:
-    lines = [
-        f"Distribution: {preview.distribution} {preview.version}".strip(),
-        f"Source: {preview.source.kind} {preview.source.value}".strip(),
-    ]
-    sections = (
-        ("Required dependencies", preview.required_dependencies),
-        ("Already satisfied", preview.satisfied_dependencies),
-        ("Would install", preview.install),
-        ("Would upgrade", preview.upgrade),
-        ("Would downgrade", preview.downgrade),
-        ("Conflicts", preview.conflicts),
-        ("Blocked", preview.blocked_reasons),
-    )
-    for label, entries in sections:
-        if entries:
-            lines.append(f"{label}:")
-            lines.extend(f"  {entry}" for entry in entries)
-    if preview.source.editable:
-        lines.append("Editable installation: yes")
-    return "\n".join(lines)
+def update_plugin_record(
+    record: PluginRecord,
+    *,
+    cancellation: threading.Event | None = None,
+    emit: Callable[[str], None] | None = None,
+) -> InstallOutcome:
+    return service.update_plugin(record, cancellation=cancellation, emit=emit)
 
 
 def _status_label(status: str) -> str:
@@ -127,105 +84,76 @@ def _status_label(status: str) -> str:
 
 
 class _PluginInstallModal(ModalScreen[_PluginInstallModalResult | None]):
-    """Install or update one plugin, resolving dependencies before changing the environment."""
+    """Install a plugin from a source folder or Git URL, or update a package-index plugin."""
 
     BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "cancel", "Cancel")]
 
     if TYPE_CHECKING:
         app: App[object]
 
-    def __init__(
-        self,
-        *,
-        mode: str = "install",
-        initial_kind: PluginSourceKind = "package-index",
-        initial_value: str = "",
-        record: PluginRecord | None = None,
-    ) -> None:
+    def __init__(self, *, mode: str = "install", record: PluginRecord | None = None) -> None:
         super().__init__()
         self._mode = mode
         self._record = record
-        self._source_kind: PluginSourceKind = initial_kind
-        self._initial_value = initial_value
+        self._install_source = ""
         self._busy = False
         self._cancellation: threading.Event | None = None
-        self._preview: ResolutionPreview | None = None
-        self._outcome: InstallOutcome | None = None
-        self._dismiss_result: _PluginInstallModalResult | None = None
         self._status_lines: list[str] = []
-        self._thread: threading.Thread | None = None
 
     def compose(self) -> ComposeResult:
         title = "Update plugin" if self._mode == "update" else "Install plugin"
         with Vertical(id="plugin-install-dialog"):
             yield _CompatStatic(title, id="plugin-install-title")
-            if self._record is not None:
-                yield _CompatStatic(
-                    f"Current version: {self._record.version}. Updating {self._record.distribution}.",
-                    id="plugin-install-update-note",
-                )
-            with Horizontal(id="plugin-source-choices"):
-                for kind, label in _SOURCE_LABELS:
-                    yield Button(
-                        label,
-                        id=f"plugin-source-{kind}",
-                        classes="raised-button source-choice",
-                        disabled=self._mode == "update" and kind != "package-index",
+            with Vertical(id="plugin-install-body"):
+                if self._mode == "update" and self._record is not None:
+                    yield _CompatStatic(
+                        f"Update {self._record.distribution} from version {self._record.version} "
+                        "using the package index.",
+                        id="plugin-install-description",
                     )
-            with Horizontal(id="plugin-source-row"):
-                yield Input(value=self._initial_value, id="plugin-source-value", placeholder="Package or Git URL")
-                yield Button("Browse", id="plugin-install-browse", classes="raised-button dialog-button")
-            yield Checkbox("Editable development installation", id="plugin-source-editable")
-            yield Button("Resolve preview", id="plugin-resolve", classes="raised-button dialog-button")
-            with VerticalScroll(id="plugin-preview-scroll"):
-                yield _CompatStatic("", id="plugin-preview")
-            yield Checkbox(
-                "I understand this is third-party Python code that may execute during installation and loading, "
-                "runs with my permissions, and verification does not sandbox it.",
-                id="plugin-confirm",
-            )
-            with VerticalScroll(id="plugin-install-log-scroll"):
-                yield _CompatStatic("", id="plugin-install-status")
-            with Horizontal(id="plugin-install-actions"):
-                yield Button(
-                    "Install", id="plugin-install-confirm", classes="raised-button dialog-button", disabled=True
+                else:
+                    yield _CompatStatic(
+                        "Choose a plugin source folder containing pyproject.toml, or enter a Git repository URL.",
+                        id="plugin-install-description",
+                    )
+                    with Horizontal(id="plugin-install-source-row"):
+                        yield Input(
+                            placeholder="Folder path or Git URL",
+                            id="plugin-install-source",
+                        )
+                        yield Button("Browse folder", id="plugin-install-browse", classes="raised-button")
+                with Horizontal(id="plugin-install-actions"):
+                    if self._mode == "install":
+                        yield Button(
+                            "Install",
+                            id="plugin-install-confirm",
+                            classes="raised-button plugin-primary-button",
+                            disabled=True,
+                        )
+                    else:
+                        yield Button(
+                            "Update",
+                            id="plugin-install-confirm",
+                            classes="raised-button plugin-primary-button",
+                            disabled=True,
+                        )
+                    yield Button("Cancel", id="plugin-install-cancel", classes="raised-button dialog-button")
+                yield _CompatStatic(
+                    "Third-party code runs with your permissions. Verification is not a sandbox.",
+                    id="plugin-install-note",
                 )
-                yield Button("Copy error", id="plugin-copy-error", classes="raised-button dialog-button")
-                yield Button("Cancel", id="plugin-install-cancel", classes="raised-button dialog-button")
+                with VerticalScroll(id="plugin-install-log-scroll"):
+                    yield _CompatStatic("", id="plugin-install-status")
 
     def on_mount(self) -> None:
-        self._sync_source_controls()
-        self.query_one("#plugin-source-value", Input).focus()
+        self._set_busy(False)
+        if self._mode == "install":
+            self._source_input().focus()
+        else:
+            self.query_one("#plugin-install-confirm", Button).focus()
 
-    def _input(self) -> Input:
-        widget = self.query_one("#plugin-source-value", Input)
-        return widget
-
-    def _confirm_checkbox(self) -> Checkbox:
-        return self.query_one("#plugin-confirm", Checkbox)
-
-    def _editable_checkbox(self) -> Checkbox:
-        return self.query_one("#plugin-source-editable", Checkbox)
-
-    def _sync_source_controls(self) -> None:
-        for kind, _label in _SOURCE_LABELS:
-            button = self.query_one(f"#plugin-source-{kind}", Button)
-            button.set_class(kind == self._source_kind, "source-choice-selected")
-        editable = self._source_kind == "local-directory" and self._mode != "update"
-        editable_checkbox = self._editable_checkbox()
-        editable_checkbox.disabled = not editable
-        if not editable:
-            editable_checkbox.value = False
-        self._query_input_placeholder()
-
-    def _query_input_placeholder(self) -> None:
-        placeholders = {
-            "package-index": "Distribution name or constraint",
-            "git": "git+https://host/repo@tag",
-            "wheel": "Path to .whl file",
-            "local-directory": "Path to source directory",
-        }
-        self._input().placeholder = placeholders[self._source_kind]
+    def _source_input(self) -> Input:
+        return self.query_one("#plugin-install-source", Input)
 
     def _call_on_ui[ReturnT](self, callback: Callable[..., ReturnT], *args: object, **kwargs: object) -> None:
         try:
@@ -236,196 +164,212 @@ class _PluginInstallModal(ModalScreen[_PluginInstallModalResult | None]):
     def _append_status(self, line: str) -> None:
         if line:
             self._status_lines.append(line)
-            self.query_one("#plugin-install-status", _CompatStatic).update("\n".join(self._status_lines))
-
-    def _show_error(self, text: str) -> None:
-        self._status_lines.append(text)
-        self.query_one("#plugin-install-status", _CompatStatic).update("\n".join(self._status_lines))
+            self.query_one("#plugin-install-status", _CompatStatic).update("\n".join(self._status_lines[-5:]))
 
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
-        self.query_one("#plugin-resolve", Button).disabled = busy
-        self.query_one("#plugin-install-confirm", Button).disabled = (
-            busy or self._preview is None or not self._preview.can_install or not self._confirm_checkbox().value
-        )
-        for kind, _label in _SOURCE_LABELS:
-            self.query_one(f"#plugin-source-{kind}", Button).disabled = busy or (
-                self._mode == "update" and kind != "package-index"
-            )
-        self.query_one("#plugin-source-value", Input).disabled = busy
-        self.query_one("#plugin-install-browse", Button).disabled = busy
-        self._editable_checkbox().disabled = busy or self._source_kind != "local-directory"
-        self._confirm_checkbox().disabled = busy or self._preview is None
-
-    def _on_source_selected(self, kind: PluginSourceKind) -> None:
-        if self._busy or self._mode == "update":
-            return
-        self._source_kind = kind
-        self._sync_source_controls()
-
-    def _start_resolve(self) -> None:
-        if self._busy:
-            return
-        value = self._input().value
-        editable = self._source_kind == "local-directory" and self._editable_checkbox().value
-        self._preview = None
-        self._status_lines = []
-        self._append_status("Resolving dependencies...")
-        self._cancellation = threading.Event()
-        self._set_busy(True)
-        cancellation = self._cancellation
-        self._thread = threading.Thread(
-            target=self._resolve_worker,
-            args=(self._source_kind, value, editable, cancellation),
-            daemon=True,
-        )
-        self._thread.start()
-
-    def _resolve_worker(
-        self,
-        kind: PluginSourceKind,
-        value: str,
-        editable: bool,
-        cancellation: threading.Event,
-    ) -> None:
-        try:
-            preview = preview_plugin_install(
-                kind,
-                value,
-                editable=editable,
-                cancellation=cancellation,
-                emit=lambda line: self._call_on_ui(self._append_status, line),
-            )
-        except Exception as exc:  # noqa: BLE001 - modal reports install errors instead of crashing
-            self._call_on_ui(self._resolve_failed, exc)
-            return
-        self._call_on_ui(self._resolve_finished, preview)
-
-    def _resolve_failed(self, exc: Exception) -> None:
-        self._set_busy(False)
-        self._show_error(f"Resolution failed: {exc}")
-
-    def _resolve_finished(self, preview: ResolutionPreview) -> None:
-        self._preview = preview
-        self.query_one("#plugin-preview", _CompatStatic).update(render_resolution_preview(preview))
-        self._set_busy(False)
-        if preview.can_install:
-            self._append_status("Resolution complete. Review the preview, confirm trust, then install.")
+        confirm = self.query_one("#plugin-install-confirm", Button)
+        if self._mode == "install":
+            source = self._source_input()
+            confirm.disabled = busy or not source.value.strip()
+            source.disabled = busy
+            self.query_one("#plugin-install-browse", Button).disabled = busy
         else:
-            self._append_status("Resolution refused. This plugin cannot be installed safely.")
+            confirm.disabled = busy
 
-    def _start_install(self) -> None:
-        if self._busy or self._preview is None or not self._preview.can_install or not self._confirm_checkbox().value:
-            return
-        try:
-            request = installer.validate_install_request(
-                self._source_kind,
-                self._input().value,
-                editable=self._source_kind == "local-directory" and self._editable_checkbox().value,
-            )
-        except installer.PluginOperationError as exc:
-            self._show_error(str(exc))
-            return
-        self._append_status("Installing plugin...")
-        self._cancellation = threading.Event()
-        self._set_busy(True)
-        cancellation = self._cancellation
-        preview = self._preview
-        self._thread = threading.Thread(
-            target=self._install_worker,
-            args=(request, preview, cancellation),
-            daemon=True,
-        )
-        self._thread.start()
+    def on_input_changed(self, event: Input.Changed) -> None:
+        del event
+        self._set_busy(self._busy)
 
-    def _install_worker(
-        self,
-        request: PluginInstallRequest,
-        preview: ResolutionPreview,
-        cancellation: threading.Event,
-    ) -> None:
-        try:
-            outcome = install_plugin_from_request(
-                request,
-                preview.distribution,
-                cancellation=cancellation,
-                emit=lambda line: self._call_on_ui(self._append_status, line),
-            )
-        except Exception as exc:  # noqa: BLE001 - modal keeps installer failures visible
-            self._call_on_ui(self._install_exception, exc)
-            return
-        self._call_on_ui(self._install_finished, outcome, request, preview)
-
-    def _install_exception(self, exc: Exception) -> None:
-        self._set_busy(False)
-        self._show_error(f"Installation failed: {exc}")
-
-    def _install_finished(
-        self,
-        outcome: InstallOutcome,
-        request: PluginInstallRequest,
-        preview: ResolutionPreview,
-    ) -> None:
-        self._set_busy(False)
-        result_payload = _PluginInstallModalResult(outcome=outcome, request=request, preview=preview)
-        if not outcome.result.ok:
-            self._show_error(outcome.result.error or "Installation failed.")
-            return
-        verification = outcome.verification
-        if verification is not None and not verification.ok:
-            self._dismiss_result = result_payload
-            self._outcome = outcome
-            self._show_error("Plugin installed, but verification failed:\n" + "\n".join(verification.errors))
-            self.query_one("#plugin-install-confirm", Button).disabled = True
-            self.query_one("#plugin-install-cancel", Button).label = "Close"
-            return
-        self._dismiss_result = result_payload
-        self.dismiss(result_payload)
-
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        button_id = event.button.id or ""
-        if button_id.startswith("plugin-source-"):
-            self._on_source_selected(button_id.removeprefix("plugin-source-"))  # type: ignore[arg-type]
-            return
-        if button_id == "plugin-install-browse":
-            self._open_browser()
-            return
-        if button_id == "plugin-resolve":
-            self._start_resolve()
-            return
-        if button_id == "plugin-install-confirm":
-            self._start_install()
-            return
-        if button_id == "plugin-install-cancel":
-            self.action_cancel()
-            return
-        if button_id == "plugin-copy-error":
-            self.app.copy_to_clipboard("\n".join(self._status_lines))
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        del event
+        self._start_operation()
 
     def _open_browser(self) -> None:
-        if self._source_kind == "wheel":
-            screen = _FileBrowserScreen(start_paths=[Path.home()], file_suffix=".whl")
-        elif self._source_kind == "local-directory":
-            screen = _FileBrowserScreen(start_paths=[Path.home()], directory_only=True)
-        else:
+        if self._busy or self._mode != "install":
             return
+        screen = _FileBrowserScreen(start_paths=[Path.home()], directory_only=True)
 
         def _selected(result: Path | str | None) -> None:
-            if isinstance(result, Path):
-                self._input().value = str(result)
+            if not isinstance(result, Path):
+                return
+            try:
+                installer.validate_install_request("local-directory", str(result))
+            except installer.PluginOperationError as exc:
+                self._source_input().value = ""
+                self._append_status(str(exc))
+                self._set_busy(False)
+                return
+            self._source_input().value = str(result)
+            self._set_busy(False)
+            self.query_one("#plugin-install-confirm", Button).focus()
 
         self.app.push_screen(screen, _selected)
 
-    def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
-        if event.checkbox.id == "plugin-confirm":
-            self._set_busy(self._busy)
+    def _start_operation(self) -> None:
+        if self._busy:
+            return
+        record = self._record
+        self._status_lines = []
+        if self._mode == "install":
+            source = self._source_input().value.strip()
+            if not source:
+                return
+            self._install_source = source
+            self._append_status("Installing plugin...")
+        else:
+            if record is None:
+                return
+            self._append_status(f"Updating {record.distribution}...")
+        cancellation = threading.Event()
+        self._cancellation = cancellation
+        self._set_busy(True)
+        threading.Thread(target=self._operation_worker, args=(cancellation,), daemon=True).start()
+
+    def _failure_title(self, *, cancelled: bool) -> str:
+        verb = "Update" if self._mode == "update" else "Installation"
+        if cancelled:
+            return f"{verb} cancelled"
+        return f"{verb} failed"
+
+    def _exception_result(self, exc: Exception) -> _PluginInstallModalResult:
+        cancelled = isinstance(exc, installer.PluginOperationError) and exc.cancelled
+        if isinstance(exc, installer.PluginOperationError):
+            message = str(exc)
+            output = "\n".join(part for part in ("\n".join(self._status_lines), exc.output) if part)
+        else:
+            verb = "Update" if self._mode == "update" else "Installation"
+            message = f"{verb} failed: {type(exc).__name__}: {exc}"
+            output = "\n".join(self._status_lines)
+        return _PluginInstallModalResult(
+            ok=False,
+            title=self._failure_title(cancelled=cancelled),
+            message=message,
+            output=output,
+            environment_changed=cancelled,
+        )
+
+    def _operation_worker(self, cancellation: threading.Event) -> None:
+        try:
+            if self._mode == "install" and self._install_source:
+                outcome = install_plugin_source(
+                    self._install_source,
+                    cancellation=cancellation,
+                    emit=lambda line: self._call_on_ui(self._append_status, line),
+                )
+            elif self._record is not None:
+                outcome = update_plugin_record(
+                    self._record,
+                    cancellation=cancellation,
+                    emit=lambda line: self._call_on_ui(self._append_status, line),
+                )
+            else:
+                raise RuntimeError("No plugin source selected.")
+        except Exception as exc:  # noqa: BLE001 - the failure screen reports the error
+            self._call_on_ui(self._finish_operation, self._exception_result(exc))
+            return
+        base = "Plugin updated" if self._mode == "update" else "Plugin installed"
+        if not outcome.result.ok:
+            cancelled = outcome.result.cancelled
+            result = _PluginInstallModalResult(
+                ok=False,
+                title=self._failure_title(cancelled=cancelled),
+                message=outcome.result.error or "The installer did not complete.",
+                output=outcome.result.output,
+                outcome=outcome,
+                environment_changed=outcome.result.changed_environment,
+            )
+        elif outcome.verification is not None and not outcome.verification.ok:
+            result = _PluginInstallModalResult(
+                ok=False,
+                title="Update verification failed" if self._mode == "update" else "Plugin verification failed",
+                message="Installed, but verification failed: " + "; ".join(outcome.verification.errors),
+                output=outcome.result.output,
+                outcome=outcome,
+                environment_changed=True,
+            )
+        else:
+            analyzers = outcome.verification.analyzers if outcome.verification is not None else ()
+            analyzer_text = (
+                " Contributed analyzers: " + ", ".join(analyzer.key for analyzer in analyzers) + "."
+                if analyzers
+                else ""
+            )
+            result = _PluginInstallModalResult(
+                ok=True,
+                title=base,
+                message=f"{base}.{analyzer_text} Restart SattLint before running another analysis.",
+                output=outcome.result.output,
+                outcome=outcome,
+                environment_changed=True,
+            )
+        self._call_on_ui(self._finish_operation, result)
+
+    def _finish_operation(self, result: _PluginInstallModalResult) -> None:
+        self._set_busy(False)
+        self.dismiss(result)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        button_id = event.button.id or ""
+        if button_id == "plugin-install-browse":
+            self._open_browser()
+        elif button_id == "plugin-install-confirm":
+            self._start_operation()
+        elif button_id == "plugin-install-cancel":
+            self.action_cancel()
 
     def action_cancel(self) -> None:
         if self._busy:
             if self._cancellation is not None:
                 self._cancellation.set()
             return
-        self.dismiss(self._dismiss_result)
+        self.dismiss(None)
+
+
+class _PluginResultModal(ModalScreen[None]):
+    """Success or failure screen after a plugin operation."""
+
+    BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "cancel", "Close")]
+
+    if TYPE_CHECKING:
+        app: App[object]
+
+    def __init__(self, *, title: str, ok: bool, message: str, output: str = "") -> None:
+        super().__init__()
+        self._title = title
+        self._ok = ok
+        self._message = message
+        self._output = output
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="plugin-result-dialog"):
+            yield _CompatStatic(
+                self._title,
+                id="plugin-result-title",
+                classes="success" if self._ok else "failure",
+            )
+            with VerticalScroll(id="plugin-result-body"):
+                yield _CompatStatic(self._message, id="plugin-result-message")
+                if self._output:
+                    yield _CompatStatic("Installer output", classes="plugin-section-label")
+                    yield _CompatStatic(self._output, id="plugin-result-output")
+            with Horizontal(id="plugin-result-actions"):
+                if self._output:
+                    yield Button("Copy output", id="plugin-result-copy", classes="raised-button dialog-button")
+                yield Button("Close", id="plugin-result-close", classes="raised-button plugin-primary-button")
+
+    def on_mount(self) -> None:
+        self.query_one("#plugin-result-close", Button).focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        button_id = event.button.id or ""
+        if button_id == "plugin-result-copy":
+            self.app.copy_to_clipboard(self._message + ("\n" + self._output if self._output else ""))
+        elif button_id == "plugin-result-close":
+            self.dismiss(None)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
 
 
 class _PluginRemoveModal(ModalScreen[_PluginRemoveChoice | None]):
@@ -464,19 +408,21 @@ class _PluginRemoveModal(ModalScreen[_PluginRemoveChoice | None]):
             detail_lines.append("Installed dependents: " + ", ".join(self._dependent_distributions))
         detail_lines.append("Other configuration files that reference its analyzers must be updated separately.")
         with Vertical(id="plugin-remove-dialog"):
-            yield _CompatStatic("\n".join(detail_lines), id="plugin-remove-detail")
-            if self._selected_analyzer_keys:
-                yield Checkbox(
-                    "Remove these analyzer keys from the currently open configuration.",
-                    id="plugin-remove-analyzer-keys",
-                )
-            if self._owned_settings_namespaces:
-                yield Checkbox(
-                    "Remove the plugin settings namespace from the currently open configuration.",
-                    id="plugin-remove-settings",
-                )
+            yield _CompatStatic("Remove plugin", id="plugin-remove-title")
+            with VerticalScroll(id="plugin-remove-body"):
+                yield _CompatStatic("\n".join(detail_lines), id="plugin-remove-detail")
+                if self._selected_analyzer_keys:
+                    yield Checkbox(
+                        "Remove these analyzer keys from the currently open configuration.",
+                        id="plugin-remove-analyzer-keys",
+                    )
+                if self._owned_settings_namespaces:
+                    yield Checkbox(
+                        "Remove the plugin settings namespace from the currently open configuration.",
+                        id="plugin-remove-settings",
+                    )
             with Horizontal(id="plugin-remove-actions"):
-                yield Button("Remove", id="plugin-remove-confirm", classes="raised-button dialog-button")
+                yield Button("Remove", id="plugin-remove-confirm", classes="raised-button plugin-primary-button")
                 yield Button("Cancel", id="plugin-remove-cancel", classes="raised-button dialog-button")
 
     def _checked(self, selector: str) -> bool:
@@ -527,7 +473,6 @@ class _PluginsHost(_QueryHost, Protocol):
     def push_screen[ResultT](
         self, screen: ModalScreen[ResultT], callback: Callable[[ResultT | None], None] | None = None
     ) -> None: ...
-    def copy_to_clipboard(self, text: str) -> None: ...
     def set_status(self, message: str, level: str = "info") -> None: ...
     def _report_error(self, title: str, message: str) -> None: ...
     def _persist_project(self) -> bool: ...
@@ -587,7 +532,9 @@ def _plugins_detail_text(record: PluginRecord | None, *, selected_keys: set[str]
             lines.extend(
                 [
                     f"  {analyzer.key} - {analyzer.name}",
-                    f"    Category: {analyzer.category}  Scope: {analyzer.scope}  Version: {analyzer.version}",
+                    f"    Category: {analyzer.category}",
+                    f"    Scope: {analyzer.scope}",
+                    f"    Report cache version: {analyzer.version}",
                     f"    Selected in open configuration: {selected}",
                     f"    Description: {analyzer.description or '(none)'}",
                 ]
@@ -665,8 +612,6 @@ def _plugins_refresh_view(self: _PluginsHost) -> None:
     toggle.label = "Collapse details" if self._plugins_expanded else "Expand details"
     for button_id in ("plugins-install", "plugins-refresh", "plugins-check-updates"):
         self.query_one(f"#{button_id}", Button).disabled = self._busy or self._plugins_operation_running
-    copy_button = self.query_one("#plugins-copy-environment", Button)
-    copy_button.disabled = False
     _plugins_refresh_buttons(self)
     banner = self.query_one("#plugins-restart-banner", _CompatStatic)
     banner.set_class(not self._plugins_restart_required, "is-hidden")
@@ -758,12 +703,7 @@ def _plugins_update_action(self: _PluginsHost) -> None:
         _plugins_install_finished(self, result)
 
     self.push_screen(
-        _PluginInstallModal(
-            mode="update",
-            initial_kind="package-index",
-            initial_value=selected.distribution,
-            record=selected,
-        ),
+        _PluginInstallModal(mode="update", record=selected),
         _finished,
     )
 
@@ -771,26 +711,25 @@ def _plugins_update_action(self: _PluginsHost) -> None:
 def _plugins_install_finished(self: _PluginsHost, result: _PluginInstallModalResult | None) -> None:
     if result is None:
         return
-    key = result.outcome.distribution_key
-    outcome = result.outcome
-    if not outcome.result.ok:
-        self.set_status(outcome.result.error or "Plugin installation failed.", "error")
-        return
-    self._plugins_pending_restart_keys.add(key)
-    self._plugins_restart_required = True
-    self._plugins_update_versions.pop(key, None)
-    if outcome.verification is not None and not outcome.verification.ok:
-        self.set_status(
-            f"Installed {result.preview.distribution}, but verification failed. Restart SattLint before analysis.",
-            "error",
+    if result.outcome is not None:
+        if result.environment_changed:
+            key = result.outcome.distribution_key
+            self._plugins_pending_restart_keys.add(key)
+            self._plugins_restart_required = True
+            self._plugins_update_versions.pop(key, None)
+        _plugins_refresh_view(self)
+        self._refresh_shell_state()
+    cancelled = result.outcome is not None and result.outcome.result.cancelled
+    level = "success" if result.ok else ("warning" if cancelled else "error")
+    self.set_status(result.message, level)
+    self.push_screen(
+        _PluginResultModal(
+            title=result.title,
+            ok=result.ok,
+            message=result.message,
+            output=result.output,
         )
-    else:
-        self.set_status(
-            f"Installed {result.preview.distribution}. Restart SattLint before running another analysis.",
-            "success",
-        )
-    _plugins_refresh_view(self)
-    self._refresh_shell_state()
+    )
 
 
 def _plugins_refresh_action(self: _PluginsHost) -> None:
@@ -968,14 +907,6 @@ def _plugins_remove_settings_from_project(self: _PluginsHost, record: PluginReco
         self.set_status("Plugin removed, but plugin settings could not be saved.", "warning")
 
 
-def _plugins_copy_environment_action(self: _PluginsHost) -> None:
-    environment = self._plugins_environment
-    if environment is None:
-        return
-    self.copy_to_clipboard(environment.executable)
-    self.set_status("Copied the Python environment path.", "info")
-
-
 def action_show_plugins(self: _PluginsHost) -> None:
     self._activate_view("plugins")
 
@@ -985,9 +916,9 @@ __all__ = [
     "_PluginInstallModalResult",
     "_PluginRemoveChoice",
     "_PluginRemoveModal",
+    "_PluginResultModal",
     "_TextualPluginsMixin",
     "_plugins_check_updates_action",
-    "_plugins_copy_environment_action",
     "_plugins_disable_action",
     "_plugins_install_action",
     "_plugins_refresh_buttons",
@@ -998,9 +929,8 @@ __all__ = [
     "_plugins_toggle_details",
     "_plugins_update_action",
     "action_show_plugins",
-    "install_plugin_from_request",
-    "preview_plugin_install",
-    "render_resolution_preview",
+    "install_plugin_source",
+    "update_plugin_record",
 ]
 
 
@@ -1018,7 +948,6 @@ if TYPE_CHECKING:
         def _plugins_check_updates_action(self) -> None: ...
         def _plugins_disable_action(self) -> None: ...
         def _plugins_remove_action(self) -> None: ...
-        def _plugins_copy_environment_action(self) -> None: ...
 else:
 
     class _TextualPluginsMixin:
@@ -1033,4 +962,3 @@ else:
         _plugins_check_updates_action = _plugins_check_updates_action
         _plugins_disable_action = _plugins_disable_action
         _plugins_remove_action = _plugins_remove_action
-        _plugins_copy_environment_action = _plugins_copy_environment_action

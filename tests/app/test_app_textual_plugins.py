@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -18,7 +19,6 @@ from sattlint.plugins.models import (
     PluginRecord,
     PluginSource,
     PluginVerificationResult,
-    ResolutionPreview,
 )
 from sattlint.plugins.service import InstallOutcome, UpdateCheckOutcome
 from tests.helpers import app_textual_support as support
@@ -74,21 +74,6 @@ def _environment(supported: bool = True) -> PluginEnvironment:
     )
 
 
-def _preview(*, can_install: bool = True) -> ResolutionPreview:
-    return ResolutionPreview(
-        distribution="Fixture-Plugin",
-        version="2.0.0",
-        source=PluginSource(kind="package-index", value="fixture-plugin>=2"),
-        required_dependencies=("dep>=1",),
-        satisfied_dependencies=("ready==1.0",),
-        install=("dep==1.0",),
-        upgrade=("other: 1.0 -> 1.1",),
-        downgrade=("older: 1.1 -> 1.0",),
-        conflicts=() if can_install else ("conflict",),
-        blocked_reasons=() if can_install else ("blocked reason",),
-    )
-
-
 def _outcome(*, ok: bool = True, verified: bool = True, key: str = "fixture-plugin") -> InstallOutcome:
     verification = (
         PluginVerificationResult(
@@ -112,20 +97,39 @@ def _outcome(*, ok: bool = True, verified: bool = True, key: str = "fixture-plug
     )
 
 
+class _WorkerInstallModal(plugins_ui._PluginInstallModal):
+    def __init__(self, *, mode: str = "install", record: PluginRecord | None = None) -> None:
+        super().__init__(mode=mode, record=record)
+        self.results: list[plugins_ui._PluginInstallModalResult] = []
+
+    def _call_on_ui[ReturnT](self, callback: Callable[..., ReturnT], *args: object, **kwargs: object) -> None:
+        callback(*args, **kwargs)
+
+    def _finish_operation(self, result: plugins_ui._PluginInstallModalResult) -> None:
+        self.results.append(result)
+
+
+def _record_without_extras() -> PluginRecord:
+    base = _record()
+    return plugins_ui.PluginRecord(
+        distribution=base.distribution,
+        distribution_key=base.distribution_key,
+        version=base.version,
+        summary="",
+        location="",
+        editable=False,
+        source=base.source,
+        entry_points=(),
+        analyzers=(),
+        settings_namespaces=(),
+        status="failed",
+        enabled=True,
+        loaded=False,
+        failure="broken entry",
+    )
+
+
 def test_plugin_rendering_helpers() -> None:
-    preview = plugins_ui.render_resolution_preview(_preview())
-    assert "Distribution: Fixture-Plugin 2.0.0" in preview
-    assert "Required dependencies:" in preview
-    assert "Already satisfied:" in preview
-    assert "Would install:" in preview
-    assert "Would upgrade:" in preview
-    assert "Would downgrade:" in preview
-    assert "Editable installation" not in preview
-
-    blocked = plugins_ui.render_resolution_preview(_preview(can_install=False))
-    assert "Conflicts:" in blocked
-    assert "Blocked:" in blocked
-
     record = _record()
     collapsed = plugins_ui._plugins_detail_text(
         record,
@@ -143,6 +147,11 @@ def test_plugin_rendering_helpers() -> None:
     assert "Python environment: virtual environment" in environment_text
     assert "Plugin changes disabled" in environment_text
     assert "Fixture-Plugin 1.0.0 [Active]" in plugins_ui._plugins_row_text(record)
+    assert "Contributed analyzers: not verified yet." in plugins_ui._plugins_detail_text(
+        _record_without_extras(),
+        selected_keys=set(),
+        expanded=True,
+    )
 
 
 def test_plugin_mixin_row_detail_and_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -169,9 +178,6 @@ def test_plugin_mixin_row_detail_and_refresh(monkeypatch: pytest.MonkeyPatch) ->
             app_instance._plugins_select_index(None)
             app_instance._plugins_select_index(99)
             app_instance._plugins_select_index(0)
-            app_instance._plugins_copy_environment_action()
-            await pilot.pause()
-            assert "Copied the Python environment path" in app_instance._status_message
 
     asyncio.run(_run())
 
@@ -189,27 +195,39 @@ def test_plugin_mixin_empty_state_and_environment_actions(monkeypatch: pytest.Mo
             app_instance._plugins_refresh_action()
             await pilot.pause()
             assert "Plugin inventory refreshed" in app_instance._status_message
-            app_instance._plugins_copy_environment_action()
-            await pilot.pause()
-            app_instance._plugins_environment = None
-            app_instance._plugins_copy_environment_action()
 
     asyncio.run(_run())
 
 
-def test_plugin_mixin_install_finished_sets_restart_state(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_plugin_mixin_install_finished_sets_restart_state(monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: PLR0915
+    inventory_calls = 0
+
+    def _inventory(**_kwargs: object) -> tuple[PluginRecord, ...]:
+        nonlocal inventory_calls
+        inventory_calls += 1
+        return (_record(),)
+
     async def _run() -> None:
         monkeypatch.setattr(plugins_ui, "detect_environment", lambda: _environment())
-        records = (_record(status="installed"),)
-        monkeypatch.setattr(plugins_ui, "build_inventory", lambda **kwargs: records)
+        monkeypatch.setattr(plugins_ui, "build_inventory", _inventory)
         app_instance = support.make_textual_app()
+        pushed: list[object] = []
+
+        def _push(screen: object, callback: Callable[[object], None] | None = None) -> None:
+            del callback
+            pushed.append(screen)
+
+        monkeypatch.setattr(app_instance, "push_screen", _push)
         async with app_instance.run_test(size=support.MINIMUM_TERMINAL_SIZE) as pilot:
             await pilot.press("ctrl+6")
             await pilot.pause()
             result = plugins_ui._PluginInstallModalResult(
+                ok=True,
+                title="Plugin installed",
+                message="Plugin installed. Restart SattLint before running another analysis.",
+                output="installed",
                 outcome=_outcome(),
-                request=plugins_ui.PluginInstallRequest(kind="package-index", value="fixture-plugin"),
-                preview=_preview(),
+                environment_changed=True,
             )
             plugins_ui._plugins_install_finished(app_instance, result)
             await pilot.pause()
@@ -218,25 +236,69 @@ def test_plugin_mixin_install_finished_sets_restart_state(monkeypatch: pytest.Mo
             banner = support.query_any_screen(app_instance, "#plugins-restart-banner")
             assert not banner.has_class("is-hidden")
             assert "Plugins changed" in str(banner.renderable)
+            assert isinstance(pushed[-1], plugins_ui._PluginResultModal)
+            assert pushed[-1]._ok is True
+            assert "Restart SattLint" in pushed[-1]._message
 
             plugins_ui._plugins_install_finished(app_instance, None)
+            fresh_calls = inventory_calls
             failed = plugins_ui._PluginInstallModalResult(
-                outcome=_outcome(ok=False),
-                request=result.request,
-                preview=result.preview,
+                ok=False,
+                title="Installation failed",
+                message="installer failed",
+                output="log",
+                environment_changed=False,
             )
             plugins_ui._plugins_install_finished(app_instance, failed)
             await pilot.pause()
             assert "installer failed" in app_instance._status_message
+            assert app_instance._status_message_level == "error"
+            assert pushed[-1]._ok is False
+            assert inventory_calls == fresh_calls
+
+            failed_outcome = plugins_ui._PluginInstallModalResult(
+                ok=False,
+                title="Installation failed",
+                message="attempt failed",
+                output="log",
+                outcome=_outcome(ok=False),
+                environment_changed=False,
+            )
+            plugins_ui._plugins_install_finished(app_instance, failed_outcome)
+            await pilot.pause()
+            assert inventory_calls > fresh_calls
+            fresh_calls = inventory_calls
+            cancelled_outcome = InstallOutcome(
+                result=PluginOperationResult(False, True, "partial", error="cancelled"),
+                verification=None,
+                distribution_key="fixture-plugin",
+            )
+            cancelled = plugins_ui._PluginInstallModalResult(
+                ok=False,
+                title="Installation cancelled",
+                message="cancelled",
+                output="partial",
+                outcome=cancelled_outcome,
+                environment_changed=True,
+            )
+            plugins_ui._plugins_install_finished(app_instance, cancelled)
+            await pilot.pause()
+            assert inventory_calls > fresh_calls
+            assert app_instance._status_message_level == "warning"
+            assert isinstance(pushed[-1], plugins_ui._PluginResultModal)
+            assert pushed[-1]._title == "Installation cancelled"
 
             verification_failed = plugins_ui._PluginInstallModalResult(
+                ok=False,
+                title="Plugin verification failed",
+                message="verification failed",
                 outcome=_outcome(verified=False),
-                request=result.request,
-                preview=result.preview,
+                environment_changed=True,
             )
             plugins_ui._plugins_install_finished(app_instance, verification_failed)
             await pilot.pause()
-            assert "verification failed" in app_instance._status_message
+            assert isinstance(pushed[-1], plugins_ui._PluginResultModal)
+            assert pushed[-1]._ok is False
 
     asyncio.run(_run())
 
@@ -257,7 +319,7 @@ def test_plugin_mixin_disable_enable_and_remove_cleanup(monkeypatch: pytest.Monk
             "remove_plugin_record",
             lambda record: PluginOperationResult(True, False, "removed", changed_environment=True),
         )
-        monkeypatch.setattr(plugins_ui.installer, "reverse_dependencies", lambda name: ())
+        monkeypatch.setattr(plugins_ui.installer, "reverse_dependencies", lambda name, requirements=None: ())
         app_instance = support.make_textual_app()
         app_instance._project.data["analyzers"] = ["fixture-check", "variables"]
         app_instance._project.data["analysis"]["plugin_settings"] = {"fixture-plugin": {"x": 1}}
@@ -327,103 +389,150 @@ def test_plugin_mixin_busy_guards_and_remove_reverse_dependency(monkeypatch: pyt
     asyncio.run(_run())
 
 
-def test_plugin_install_modal_flows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(plugins_ui, "preview_plugin_install", lambda *a, **k: _preview())
-    monkeypatch.setattr(plugins_ui, "install_plugin_from_request", lambda *a, **k: _outcome())
-    results: list[object] = []
+def test_plugin_install_modal_successful_source_flows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:  # noqa: PLR0915
+    seen: list[str] = []
+
+    def _install(source: str, **kwargs: object) -> InstallOutcome:
+        del kwargs
+        seen.append(source)
+        return _outcome()
+
+    monkeypatch.setattr(plugins_ui, "install_plugin_source", _install)
 
     async def _run() -> None:
         app_instance = support.make_textual_app()
+        results: list[object] = []
+        directory_source = str(tmp_path / "fixture-1.0.0")
+        git_source = "https://github.com/example/analyzers@v1"
         async with app_instance.run_test(size=support.MINIMUM_TERMINAL_SIZE) as pilot:
-            modal = plugins_ui._PluginInstallModal(initial_kind="package-index", initial_value="fixture-plugin")
+            modal = plugins_ui._PluginInstallModal()
             app_instance.push_screen(modal, callback=results.append)
             await pilot.pause()
-            modal.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-source-git")))
-            assert modal._source_kind == "git"
-            modal.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-source-wheel")))
-            assert modal._source_kind == "wheel"
-            modal.on_button_pressed(
-                plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-source-local-directory"))
-            )
-            assert modal._source_kind == "local-directory"
-            modal.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-source-package-index")))
-            modal._editable_checkbox().value = True
-            modal._confirm_checkbox().value = True
-            modal._set_busy(False)
-            assert modal.query_one("#plugin-confirm", plugins_ui.Checkbox).value is True
-            modal._resolve_worker("package-index", "fixture-plugin", False, __import__("threading").Event())
+            assert modal.query_one("#plugin-install-confirm", plugins_ui.Button).disabled is True
+            modal._start_operation()  # no source selected
+            modal.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-install-confirm")))
+            assert results == []
+
+            modal._source_input().value = directory_source
             await pilot.pause()
-            assert modal._preview is not None
-            assert modal.query_one("#plugin-resolve", plugins_ui.Button).disabled is False
-            modal._install_worker(
-                plugins_ui.PluginInstallRequest(kind="package-index", value="fixture-plugin"),
-                _preview(),
-                __import__("threading").Event(),
-            )
+            assert modal.query_one("#plugin-install-confirm", plugins_ui.Button).disabled is False
+            modal.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-install-cancel")))
             await pilot.pause()
+            assert modal not in app_instance.screen_stack
+
+            # A fresh modal installs a local source through Enter on the input.
+            modal2 = plugins_ui._PluginInstallModal()
+            results2: list[object] = []
+            app_instance.push_screen(modal2, callback=results2.append)
             await pilot.pause()
-            assert results
-            assert modal._dismiss_result is not None
+            modal2._source_input().value = directory_source
+            await pilot.pause()
+            await pilot.press("enter")
+            for _ in range(40):
+                await pilot.pause()
+                if results2:
+                    break
+            assert results2
+            result = results2[0]
+            assert isinstance(result, plugins_ui._PluginInstallModalResult)
+            assert result.ok is True
+            assert result.environment_changed is True
+            assert "Contributed analyzers: fixture-check. Restart SattLint" in result.message
+
+            # A fresh modal installs a Git URL through the Install button.
+            modal3 = plugins_ui._PluginInstallModal()
+            results3: list[object] = []
+            app_instance.push_screen(modal3, callback=results3.append)
+            await pilot.pause()
+            modal3._source_input().value = git_source
+            await pilot.pause()
+            modal3.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-install-confirm")))
+            for _ in range(40):
+                await pilot.pause()
+                if results3:
+                    break
+            assert results3
+            assert isinstance(results3[0], plugins_ui._PluginInstallModalResult)
+            assert results3[0].ok is True
+            assert seen == [directory_source, git_source]
 
     asyncio.run(_run())
 
 
-def test_plugin_install_modal_failure_cancel_copy_and_browser(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(plugins_ui, "preview_plugin_install", lambda *a, **k: _preview())
-    monkeypatch.setattr(plugins_ui, "install_plugin_from_request", lambda *a, **k: _outcome(ok=False))
+def test_plugin_install_modal_failure_cancel_and_browser(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:  # noqa: PLR0915
+    source_dir = tmp_path / "source-plugin"
+    source_dir.mkdir()
+    (source_dir / "pyproject.toml").write_text('[project]\nname = "Fixture-Plugin"\n', encoding="utf-8")
+    invalid_dir = tmp_path / "invalid"
+    invalid_dir.mkdir()
 
-    async def _run() -> None:
+    async def _run() -> None:  # noqa: PLR0915
         app_instance = support.make_textual_app()
+        results: list[object] = []
         async with app_instance.run_test(size=support.MINIMUM_TERMINAL_SIZE) as pilot:
-            modal = plugins_ui._PluginInstallModal(mode="update", record=_record(), initial_value="Fixture-Plugin")
-            callback_results: list[object] = []
-            app_instance.push_screen(modal, callback=callback_results.append)
+            modal = plugins_ui._PluginInstallModal()
+            app_instance.push_screen(modal, callback=results.append)
             await pilot.pause()
-            modal.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-source-git")))
-            assert modal._source_kind == "package-index"
-            modal._source_kind = "local-directory"
-            modal._sync_source_controls()
-            modal._input().value = "bad"
-            pushed_screens: list[object] = []
+            pushed_screens: list[tuple[object, Callable[[object], None] | None]] = []
 
-            def _capture_push(screen: object, callback: object = None) -> None:
+            def _capture_push(screen: object, callback: Callable[[object], None] | None = None) -> None:
                 pushed_screens.append((screen, callback))
 
             monkeypatch.setattr(app_instance, "push_screen", _capture_push)
             modal.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-install-browse")))
-            modal._source_kind = "wheel"
-            modal.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-install-browse")))
-            modal._source_kind = "git"
-            modal.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-install-browse")))
-            assert len(pushed_screens) == 2
-            _screen, callback = pushed_screens[0]  # type: ignore[misc]
-            callback(Path("/tmp/plugin"))  # type: ignore[operator]
-            assert modal._input().value == "/tmp/plugin"
-            callback(None)  # type: ignore[operator]
-            modal.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-copy-error")))
-            modal._resolve_failed(RuntimeError("resolve failed"))
-            assert "resolve failed" in modal._status_lines[-1]
-            modal._install_exception(RuntimeError("install crash"))
-            assert "install crash" in modal._status_lines[-1]
-            modal._preview = _preview()
-            modal._confirm_checkbox().value = True
-            modal._install_finished(
-                _outcome(ok=False), plugins_ui.PluginInstallRequest(kind="package-index", value="x"), _preview()
-            )
-            assert "installer failed" in modal._status_lines[-1]
-            modal._install_finished(
-                _outcome(verified=False), plugins_ui.PluginInstallRequest(kind="package-index", value="x"), _preview()
-            )
-            assert modal._dismiss_result is not None
-            assert "verification failed" in modal._status_lines[-1]
+            assert len(pushed_screens) == 1
+            _screen, callback = pushed_screens[0]
+            assert callback is not None
+            callback(invalid_dir)
+            assert modal._source_input().value == ""
+            assert "not a Python source directory" in modal._status_lines[-1]
+            callback(source_dir)
+            assert modal._source_input().value == str(source_dir)
+            callback(None)
+
+            # Busy browse is ignored and cancel requests cancellation.
             modal._busy = True
-            modal._cancellation = __import__("threading").Event()
+            modal._open_browser()
+            modal._cancellation = None
             modal.action_cancel()
-            assert modal._cancellation.is_set()
+            cancellation = threading.Event()
+            modal._cancellation = cancellation
+            modal.action_cancel()
+            assert cancellation.is_set()
+            modal.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="no-such-button")))
+            modal._mode = "update"
             modal._busy = False
-            modal.action_cancel()
+            modal._open_browser()
+            assert len(pushed_screens) == 1
+            modal._mode = "install"
+            modal._set_busy(False)
+            modal._open_browser()
+            assert len(pushed_screens) == 2
+
+            # Installer failure result.
+            def _failure(source: str, **kwargs: object) -> InstallOutcome:
+                del source, kwargs
+                return InstallOutcome(
+                    result=PluginOperationResult(False, False, "log", error="bad source"),
+                    verification=None,
+                    distribution_key="fixture-plugin",
+                )
+
+            monkeypatch.setattr(plugins_ui, "install_plugin_source", _failure)
+            modal._append_status("line")
+            modal._append_status("")
+            for index in range(6):
+                modal._append_status(f"line-{index}")
+            modal._install_source = str(source_dir)
+            modal._operation_worker(threading.Event())
             await pilot.pause()
-            assert callback_results
+            result = results[-1]
+            assert isinstance(result, plugins_ui._PluginInstallModalResult)
+            assert result.ok is False
+            assert result.title == "Installation failed"
+            assert result.message == "bad source"
+            assert result.environment_changed is False
+            assert result.output == "log"
 
     asyncio.run(_run())
 
@@ -543,7 +652,7 @@ def test_plugin_mixin_remove_action_and_operation_thread(monkeypatch: pytest.Mon
     async def _run() -> None:
         monkeypatch.setattr(plugins_ui, "detect_environment", lambda: _environment())
         monkeypatch.setattr(plugins_ui, "build_inventory", lambda **kwargs: (_record(),))
-        monkeypatch.setattr(plugins_ui.installer, "reverse_dependencies", lambda name: ())
+        monkeypatch.setattr(plugins_ui.installer, "reverse_dependencies", lambda name, requirements=None: ())
         monkeypatch.setattr(
             plugins_ui.service,
             "remove_plugin_record",
@@ -643,133 +752,226 @@ def test_plugin_mixin_cleanup_without_project_and_persist_failures() -> None:
     asyncio.run(_run())
 
 
-def test_plugin_modal_helpers_and_thread_starts(monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: PLR0915
-    seen: list[str] = []
-    monkeypatch.setattr(plugins_ui.service, "preview_install", lambda *a, **k: seen.append("preview") or _preview())
+def test_plugin_modal_wrappers_and_result_modal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:  # noqa: PLR0915
+    captured: list[tuple[str, object]] = []
     monkeypatch.setattr(
         plugins_ui.service,
-        "install_plugin_request",
-        lambda *a, **k: seen.append("install") or _outcome(),
+        "install_plugin_source",
+        lambda source, **kwargs: captured.append(("install", source)) or _outcome(),
     )
-    plugins_ui.preview_plugin_install("package-index", "x", editable=True)
-    plugins_ui.install_plugin_from_request(
-        plugins_ui.PluginInstallRequest(kind="package-index", value="x"),
-        "Fixture-Plugin",
+    monkeypatch.setattr(
+        plugins_ui.service,
+        "update_plugin",
+        lambda record, **kwargs: captured.append(("update", record)) or _outcome(),
     )
-    assert seen == ["preview", "install"]
-    editable_preview = _preview()
-    editable_preview = plugins_ui.ResolutionPreview(
-        distribution=editable_preview.distribution,
-        version=editable_preview.version,
-        source=PluginSource(kind="local-directory", value="/tmp/src", editable=True),
-    )
-    assert "Editable installation: yes" in plugins_ui.render_resolution_preview(editable_preview)
-    assert "Contributed analyzers: not verified yet." in plugins_ui._plugins_detail_text(
-        _record_without_extras(),
-        selected_keys=set(),
-        expanded=True,
-    )
+    source = tmp_path / "fixture-source"
+    plugins_ui.install_plugin_source(str(source), cancellation=threading.Event())
+    plugins_ui.update_plugin_record(_record(), cancellation=threading.Event())
+    assert captured[0] == ("install", str(source))
+    assert captured[1][0] == "update"
 
     async def _run() -> None:  # noqa: PLR0915
-        monkeypatch.setattr(plugins_ui, "preview_plugin_install", lambda *a, **k: _preview())
-        monkeypatch.setattr(plugins_ui, "install_plugin_from_request", lambda *a, **k: _outcome())
         app_instance = support.make_textual_app()
         async with app_instance.run_test(size=support.MINIMUM_TERMINAL_SIZE) as pilot:
-            modal = plugins_ui._PluginInstallModal(initial_value="fixture-plugin")
-            app_instance.push_screen(modal)
-            await pilot.pause()
-            modal._append_status("")
-            modal._busy = True
-            modal._start_resolve()
-            modal._busy = False
-            modal._cancellation = None
-            modal._busy = True
-            modal.action_cancel()
-            modal._busy = False
-            modal._start_resolve()
-            for _ in range(40):
-                await pilot.pause()
-                if not modal._busy:
-                    break
-            assert modal._preview is not None
-            modal._confirm_checkbox().value = True
-            modal._set_busy(False)
-            modal._start_install()
-            for _ in range(40):
-                await pilot.pause()
-                if modal._dismiss_result is not None:
-                    break
-            assert modal._dismiss_result is not None
-
-            modal2 = plugins_ui._PluginInstallModal(initial_value="fixture-plugin")
-            app_instance.push_screen(modal2)
-            await pilot.pause()
-            modal2._preview = _preview(can_install=False)
-            modal2._resolve_finished(modal2._preview)
-            assert "Resolution refused" in modal2._status_lines[-1]
-            modal2._preview = _preview()
-            modal2._input().value = ""
-            modal2._confirm_checkbox().value = True
-            modal2._start_install()
-            assert "Resolution refused" in "\n".join(modal2._status_lines)
-            modal2.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-resolve")))
-            modal2.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-install-cancel")))
-            await pilot.pause()
-
-            def _raising_preview(*args: object, **kwargs: object) -> ResolutionPreview:
-                raise plugins_ui.installer.PluginOperationError("preview broke")
-
-            monkeypatch.setattr(plugins_ui, "preview_plugin_install", _raising_preview)
-            modal3 = plugins_ui._PluginInstallModal(initial_value="x")
-            app_instance.push_screen(modal3)
-            await pilot.pause()
-            modal3._resolve_worker("package-index", "x", False, __import__("threading").Event())
-            await pilot.pause()
-            assert "Resolution failed" in modal3._status_lines[-1]
-
-            def _raising_install(*args: object, **kwargs: object) -> InstallOutcome:
-                raise plugins_ui.installer.PluginOperationError("install broke")
-
-            monkeypatch.setattr(plugins_ui, "install_plugin_from_request", _raising_install)
-            modal3._install_worker(
-                plugins_ui.PluginInstallRequest(kind="package-index", value="x"),
-                _preview(),
-                __import__("threading").Event(),
+            results: list[object] = []
+            modal = plugins_ui._PluginResultModal(
+                title="Plugin installed",
+                ok=True,
+                message="Plugin installed.",
+                output="installer output",
             )
+            app_instance.push_screen(modal, callback=results.append)
             await pilot.pause()
-            assert "Installation failed" in modal3._status_lines[-1]
+            modal.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-result-copy")))
+            modal.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-result-close")))
+            await pilot.pause()
+            assert results == [None]
 
-            # Confirmation events and remaining button handlers.
-            modal3._confirm_checkbox().value = True
-            modal3._start_install()
-            modal3._start_resolve()
-            modal3.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-resolve")))
-            modal3.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-install-confirm")))
-            modal3.on_checkbox_changed(plugins_ui.Checkbox.Changed(modal3._confirm_checkbox(), True))
-            modal3.on_checkbox_changed(plugins_ui.Checkbox.Changed(plugins_ui.Checkbox("x", id="other"), True))
-            modal3.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="no-such-button")))
+            failure = plugins_ui._PluginResultModal(
+                title="Installation failed",
+                ok=False,
+                message="bad source",
+            )
+            failure_results: list[object] = []
+            app_instance.push_screen(failure, callback=failure_results.append)
+            await pilot.pause()
+            failure.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="no-such")))
+            failure.action_cancel()
+            await pilot.pause()
+            assert failure_results == [None]
+
+            # Update modal completes through the worker.
+            update_results: list[object] = []
+            update_modal = plugins_ui._PluginInstallModal(mode="update", record=_record())
+            app_instance.push_screen(update_modal, callback=update_results.append)
+            await pilot.pause()
+            assert update_modal.query_one("#plugin-install-confirm", plugins_ui.Button).disabled is False
+            update_modal._start_operation()
+            for _ in range(40):
+                await pilot.pause()
+                if update_results:
+                    break
+            assert update_results
+            assert isinstance(update_results[0], plugins_ui._PluginInstallModalResult)
+            assert update_results[0].title == "Plugin updated"
+            assert "Plugin updated." in update_results[0].message
+
+        # Installer exceptions and verification failures produce result payloads.
+        modal3 = _WorkerInstallModal()
+        modal3._install_source = str(source)
+
+        def _raises(*args: object, **kwargs: object) -> InstallOutcome:
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(plugins_ui, "install_plugin_source", _raises)
+        modal3._operation_worker(threading.Event())
+        assert modal3.results[-1].title == "Installation failed"
+        assert "RuntimeError: boom" in modal3.results[-1].message
+        modal3._mode = "install"
+        modal3._install_source = ""
+        modal3._record = None
+        modal3._operation_worker(threading.Event())
+        assert "No plugin source selected" in modal3.results[-1].message
+        modal3._install_source = str(source)
+
+        def _platform_error(*args: object, **kwargs: object) -> InstallOutcome:
+            raise plugins_ui.installer.PluginOperationError("bad metadata", output="detail")
+
+        monkeypatch.setattr(plugins_ui, "install_plugin_source", _platform_error)
+        modal3._operation_worker(threading.Event())
+        assert modal3.results[-1].title == "Installation failed"
+        assert modal3.results[-1].message == "bad metadata"
+        assert modal3.results[-1].output == "detail"
+        assert modal3.results[-1].environment_changed is False
+
+        def _cancelled_error(*args: object, **kwargs: object) -> InstallOutcome:
+            raise plugins_ui.installer.PluginOperationError("cancelled", cancelled=True)
+
+        monkeypatch.setattr(plugins_ui, "install_plugin_source", _cancelled_error)
+        modal3._operation_worker(threading.Event())
+        assert modal3.results[-1].title == "Installation cancelled"
+        assert modal3.results[-1].environment_changed is True
+
+        monkeypatch.setattr(
+            plugins_ui,
+            "install_plugin_source",
+            lambda *args, **kwargs: InstallOutcome(
+                result=PluginOperationResult(True, False, "ok", changed_environment=True),
+                verification=None,
+                distribution_key="fixture-plugin",
+            ),
+        )
+        modal3._operation_worker(threading.Event())
+        assert modal3.results[-1].ok is True
+        assert modal3.results[-1].message == "Plugin installed. Restart SattLint before running another analysis."
+
+        monkeypatch.setattr(
+            plugins_ui,
+            "install_plugin_source",
+            lambda *args, **kwargs: _outcome(verified=False),
+        )
+        modal3._operation_worker(threading.Event())
+        assert modal3.results[-1].ok is False
+        assert modal3.results[-1].title == "Plugin verification failed"
+        assert modal3.results[-1].environment_changed is True
+
+        cancelled_install = InstallOutcome(
+            result=PluginOperationResult(
+                False, True, "partial log", error="Installation was cancelled.", changed_environment=True
+            ),
+            verification=None,
+            distribution_key="fixture-plugin",
+        )
+        monkeypatch.setattr(plugins_ui, "install_plugin_source", lambda *args, **kwargs: cancelled_install)
+        modal3._operation_worker(threading.Event())
+        assert modal3.results[-1].title == "Installation cancelled"
+        assert modal3.results[-1].environment_changed is True
+        assert modal3.results[-1].output == "partial log"
+
+        # Update worker error, failure, cancellation, and verification branches.
+        update_check = _WorkerInstallModal(mode="update", record=_record())
+        monkeypatch.setattr(plugins_ui, "update_plugin_record", _raises)
+        update_check._operation_worker(threading.Event())
+        assert update_check.results[-1].title == "Update failed"
+        monkeypatch.setattr(
+            plugins_ui,
+            "update_plugin_record",
+            lambda *args, **kwargs: InstallOutcome(
+                result=PluginOperationResult(False, False, "log", error="bad update"),
+                verification=None,
+                distribution_key="fixture-plugin",
+            ),
+        )
+        update_check._operation_worker(threading.Event())
+        assert update_check.results[-1].title == "Update failed"
+        assert update_check.results[-1].message == "bad update"
+        cancelled_update = InstallOutcome(
+            result=PluginOperationResult(
+                False, True, "partial", error="Update was cancelled.", changed_environment=True
+            ),
+            verification=None,
+            distribution_key="fixture-plugin",
+        )
+        monkeypatch.setattr(plugins_ui, "update_plugin_record", lambda *args, **kwargs: cancelled_update)
+        update_check._operation_worker(threading.Event())
+        assert update_check.results[-1].title == "Update cancelled"
+        assert update_check.results[-1].environment_changed is True
+        monkeypatch.setattr(
+            plugins_ui,
+            "update_plugin_record",
+            lambda *args, **kwargs: _outcome(verified=False),
+        )
+        update_check._operation_worker(threading.Event())
+        assert update_check.results[-1].title == "Update verification failed"
+        assert update_check.results[-1].environment_changed is True
 
     asyncio.run(_run())
 
 
-def _record_without_extras() -> PluginRecord:
-    base = _record()
-    return plugins_ui.PluginRecord(
-        distribution=base.distribution,
-        distribution_key=base.distribution_key,
-        version=base.version,
-        summary="",
-        location="",
-        editable=False,
-        source=base.source,
-        entry_points=(),
-        analyzers=(),
-        settings_namespaces=(),
-        status="failed",
-        enabled=True,
-        loaded=False,
-        failure="broken entry",
-    )
+def test_plugin_modal_start_guards_and_cancel(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    async def _run() -> None:
+        app_instance = support.make_textual_app()
+        async with app_instance.run_test(size=support.MINIMUM_TERMINAL_SIZE) as pilot:
+            modal = plugins_ui._PluginInstallModal()
+            results: list[object] = []
+            app_instance.push_screen(modal, callback=results.append)
+            await pilot.pause()
+            modal._busy = True
+            modal._start_operation()
+            modal._cancellation = None
+            modal.action_cancel()
+            cancellation = threading.Event()
+            modal._cancellation = cancellation
+            modal.action_cancel()
+            assert cancellation.is_set()
+            modal._busy = False
+            modal._mode = "update"
+            modal._record = None
+            modal._start_operation()
+            modal._busy = True
+            modal._start_operation()
+            modal._busy = False
+            modal._mode = "install"
+            modal._source_input().value = ""
+            modal._start_operation()
+            source = tmp_path / "x"
+            modal._source_input().value = str(source)
+
+            def _immediate(value: str, **kwargs: object) -> InstallOutcome:
+                del kwargs
+                assert value == str(source)
+                return _outcome()
+
+            monkeypatch.setattr(plugins_ui, "install_plugin_source", _immediate)
+            modal._start_operation()
+            for _ in range(40):
+                await pilot.pause()
+                if results:
+                    break
+            assert results
+            assert modal not in app_instance.screen_stack
+
+    asyncio.run(_run())
 
 
 def test_plugin_mixin_remaining_action_branches(monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: PLR0915
@@ -833,11 +1035,6 @@ def test_plugin_mixin_remaining_action_branches(monkeypatch: pytest.MonkeyPatch)
             assert app_instance._error_modal_active is True
 
             # Update modal callback invocation.
-            monkeypatch.setattr(
-                plugins_ui.service,
-                "update_request_for",
-                lambda record: plugins_ui.PluginInstallRequest(kind="package-index", value="x"),
-            )
             app_instance._plugins_update_action()
             assert pushed
             callback = pushed[-1][1]
@@ -845,7 +1042,7 @@ def test_plugin_mixin_remaining_action_branches(monkeypatch: pytest.MonkeyPatch)
             callback(None)
 
             # Remove action passes owned namespaces and invokes callback.
-            monkeypatch.setattr(plugins_ui.installer, "reverse_dependencies", lambda name: ())
+            monkeypatch.setattr(plugins_ui.installer, "reverse_dependencies", lambda name, requirements=None: ())
             app_instance._plugins_remove_action()
             remove_modal = pushed[-1][0]
             assert isinstance(remove_modal, plugins_ui._PluginRemoveModal)

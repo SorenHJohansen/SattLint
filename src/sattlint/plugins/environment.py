@@ -39,7 +39,11 @@ def detect_environment(
     site = str(site_packages if site_packages is not None else (sysconfig.get_path("purelib") or ""))
     environment = os.environ if env is None else env
     in_virtualenv = prefix_path != base_path
-    externally_managed = (stdlib_path / "EXTERNALLY-MANAGED").is_file()
+    # PEP 668 protects the system interpreter, not a virtual environment
+    # created from it. A venv shares the base stdlib path where distributions
+    # such as Arch and Debian place EXTERNALLY-MANAGED, so only inspect the
+    # marker for a non-virtual system interpreter.
+    externally_managed = not in_virtualenv and (stdlib_path / "EXTERNALLY-MANAGED").is_file()
     prefix_text = prefix_path.as_posix()
     if not in_virtualenv:
         environment_type = "system"
@@ -49,13 +53,8 @@ def detect_environment(
         environment_type = "uv tool"
     else:
         environment_type = "virtual environment"
-    install_supported = in_virtualenv and not externally_managed
-    if not in_virtualenv:
-        refusal = _SYSTEM_REFUSAL
-    elif externally_managed:
-        refusal = _EXTERNALLY_MANAGED_REFUSAL
-    else:
-        refusal = ""
+    install_supported = in_virtualenv
+    refusal = "" if in_virtualenv else _EXTERNALLY_MANAGED_REFUSAL if externally_managed else _SYSTEM_REFUSAL
     return PluginEnvironment(
         executable=resolved_executable,
         python_version=platform.python_version() if python_version is None else python_version,

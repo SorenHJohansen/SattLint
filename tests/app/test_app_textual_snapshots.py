@@ -223,3 +223,48 @@ def test_plugins_view_quarter_screen(
     monkeypatch.setattr(plugins_ui, "build_inventory", _inventory)
     app = support.make_textual_app()
     assert snap_compare(app, press=["ctrl+6"], terminal_size=_MINIMUM_SIZE)
+
+
+def test_plugin_install_modal_quarter_screen(snap_compare: Callable[..., bool]) -> None:
+    import sattlint.ui._app_textual_plugins as plugins_ui  # noqa: PLC0415
+
+    app = support.make_textual_app()
+    modal = plugins_ui._PluginInstallModal()
+
+    def _open_modal(_pilot: object) -> None:
+        app.push_screen(modal)
+
+    assert snap_compare(app, press=["ctrl+6"], terminal_size=_MINIMUM_SIZE, run_before=_open_modal)
+
+
+def test_plugin_result_modal_success_quarter_screen(snap_compare: Callable[..., bool]) -> None:
+    import sattlint.ui._app_textual_plugins as plugins_ui  # noqa: PLC0415
+
+    app = support.make_textual_app()
+    modal = plugins_ui._PluginResultModal(
+        title="Plugin installed",
+        ok=True,
+        message="Plugin installed. Contributed analyzers: fixture-check. Restart SattLint before running another analysis.",
+        output="Installed Fixture-Plugin 1.2.0",
+    )
+
+    def _open_modal(_pilot: object) -> None:
+        app.push_screen(modal)
+
+    assert snap_compare(app, press=["ctrl+6"], terminal_size=_MINIMUM_SIZE, run_before=_open_modal)
+
+
+def test_plugin_result_modal_failure_quarter_screen(snap_compare: Callable[..., bool]) -> None:
+    import sattlint.ui._app_textual_plugins as plugins_ui  # noqa: PLC0415
+
+    app = support.make_textual_app()
+    modal = plugins_ui._PluginResultModal(
+        title="Installation failed",
+        ok=False,
+        message="The source is not a Python project directory with pyproject.toml.",
+    )
+
+    def _open_modal(_pilot: object) -> None:
+        app.push_screen(modal)
+
+    assert snap_compare(app, press=["ctrl+6"], terminal_size=_MINIMUM_SIZE, run_before=_open_modal)
