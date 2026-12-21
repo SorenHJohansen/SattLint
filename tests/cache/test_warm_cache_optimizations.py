@@ -98,6 +98,8 @@ def test_manifest_snapshot_is_stale_when_its_stats_do_not_match_the_manifest(
 def test_a_captured_snapshot_saves_without_hashing_the_files_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(cache_classes, "_MANIFEST_VERDICT_MEMO_IS_SOUND", True)
+    monkeypatch.setattr(cache_module, "_MANIFEST_SNAPSHOT_STATS_ARE_SOUND", True)
     source = _source(tmp_path)
     cache = AnalysisReportCache(tmp_path / "caches")
     snapshot = cache_module.capture_manifest_snapshot([source])
@@ -178,8 +180,9 @@ def test_a_target_snapshot_cache_recaptures_only_after_a_change(
     assert captures == 1
 
     # Once the proof moves during the target, later saves receive no snapshot
-    # instead of blessing the older graph with the newer bytes.
-    source.write_text("y := 2;", encoding="utf-8")
+    # instead of blessing the older graph with the newer bytes. The size change
+    # makes the proof move even on filesystems with coarse modification stamps.
+    source.write_text("changed := 2;", encoding="utf-8")
     assert snapshots.snapshot_for([source]) is None
     assert captures == 1
 
@@ -187,6 +190,8 @@ def test_a_target_snapshot_cache_recaptures_only_after_a_change(
 def test_one_target_hashes_its_manifest_once_for_every_analyzer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(cache_classes, "_MANIFEST_VERDICT_MEMO_IS_SOUND", True)
+    monkeypatch.setattr(cache_module, "_MANIFEST_SNAPSHOT_STATS_ARE_SOUND", True)
     source = _source(tmp_path)
     graph = ProjectGraph(
         cache_provenance=CacheProvenance(

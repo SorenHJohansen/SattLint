@@ -38,7 +38,7 @@ def _spec(key: str = "variables") -> SimpleNamespace:
 
 
 def _cache_key(project_key: str, analyzer_key: str) -> str:
-    return f"{project_key}:{analyzer_key}"
+    return f"{project_key}.{analyzer_key}"
 
 
 def _project_key(_cfg: ConfigDict, _target_name: str) -> str:
@@ -108,7 +108,7 @@ def test_probe_declines_an_unknown_classification_before_touching_the_cache(
         "target_is_library_by_name",
         lambda *_args, **_kwargs: None,
     )
-    cache = _RecordingBatchCache({"project:variables": {"report": _report()}})
+    cache = _RecordingBatchCache({"project.variables": {"report": _report()}})
 
     assert _probe(cache=cache, specs=[_spec()]) is None
     assert cache.batch_keys == []
@@ -121,8 +121,8 @@ def test_probe_batches_report_and_presentation_availability_without_individual_l
     module = RunModuleRecord(name="Root")
     cache = _RecordingBatchCache(
         {
-            "project:variables": {"report": _report()},
-            "project:@target-presentation": {"report": _TargetPresentation(module=module)},
+            "project.variables": {"report": _report()},
+            "project.@target-presentation": {"report": _TargetPresentation(module=module)},
         }
     )
     monkeypatch.setattr(
@@ -143,7 +143,7 @@ def test_probe_batches_report_and_presentation_availability_without_individual_l
 
     assert result is not None
     assert result.module is module
-    assert cache.batch_keys == [["project:variables", "project:@target-presentation"]]
+    assert cache.batch_keys == [["project.variables", "project.@target-presentation"]]
     assert cache.load_keys == []
 
 
@@ -164,8 +164,8 @@ def test_probe_declines_when_the_presentation_entry_has_no_tree(monkeypatch: pyt
     _stub_probe_preflight(monkeypatch)
     cache = _RecordingBatchCache(
         {
-            "project:variables": {"report": _report()},
-            "project:@target-presentation": {"report": object()},
+            "project.variables": {"report": _report()},
+            "project.@target-presentation": {"report": object()},
         }
     )
 
@@ -174,14 +174,14 @@ def test_probe_declines_when_the_presentation_entry_has_no_tree(monkeypatch: pyt
 
 def test_probe_declines_when_a_batched_payload_lacks_its_report(monkeypatch: pytest.MonkeyPatch) -> None:
     _stub_probe_preflight(monkeypatch)
-    cache = _RecordingBatchCache({"project:variables": {"presented": True}})
+    cache = _RecordingBatchCache({"project.variables": {"presented": True}})
 
     assert _probe(cache=cache, specs=[_spec()]) is None
 
 
 def test_probe_declines_a_full_report_without_a_summary(monkeypatch: pytest.MonkeyPatch) -> None:
     _stub_probe_preflight(monkeypatch)
-    cache = _RecordingBatchCache({"project:variables": {"report": SimpleNamespace(issues=[], hits=[])}})
+    cache = _RecordingBatchCache({"project.variables": {"report": SimpleNamespace(issues=[], hits=[])}})
 
     assert _probe(cache=cache, specs=[_spec()]) is None
 
@@ -190,7 +190,7 @@ def test_probe_declines_a_concise_report_without_a_callable_summary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _stub_probe_preflight(monkeypatch)
-    cache = _RecordingBatchCache({"project:variables": {"report": SimpleNamespace(issues=[], hits=[], summary=5)}})
+    cache = _RecordingBatchCache({"project.variables": {"report": SimpleNamespace(issues=[], hits=[], summary=5)}})
 
     assert _probe(cache=cache, specs=[_spec()], report_detail="summary") is None
 
@@ -198,7 +198,7 @@ def test_probe_declines_a_concise_report_without_a_callable_summary(
 def test_a_presented_report_does_not_scan_its_issue_paths_for_rewrite(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    cache = _RecordingBatchCache({"project:variables": {"report": _report(), "presented": True}})
+    cache = _RecordingBatchCache({"project.variables": {"report": _report(), "presented": True}})
     monkeypatch.setattr(
         checks_execution.project_loading_module,
         "validate_target_inputs",
@@ -381,7 +381,7 @@ def test_legacy_metadata_caches_fall_back_to_the_plain_save_entry(tmp_path: Path
         graph=graph,
         record=record,
     )
-    assert saved[-1] == ("project-key:@target-completeness", record, True)
+    assert saved[-1] == ("project-key.@target-completeness", record, True)
 
     execution_without_cache = TargetExecution(
         cfg=_cfg(),
@@ -416,7 +416,7 @@ def test_legacy_metadata_caches_fall_back_to_the_plain_save_entry(tmp_path: Path
         execution=execution_with_legacy_cache,
         module_tree=RunModuleRecord(name="TargetA"),
     )
-    assert saved[-1][0] == "project-key:@target-presentation"
+    assert saved[-1][0] == "project-key.@target-presentation"
     assert saved[-1][2] is True
 
 
