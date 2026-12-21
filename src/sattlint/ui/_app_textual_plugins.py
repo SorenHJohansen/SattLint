@@ -1,5 +1,5 @@
 # pyright: reportPrivateUsage=false, reportUnnecessaryIsInstance=false
-"""Plugins view, installation modals, and environment management actions."""
+"""Plugins view, installation modals, and plugin management actions."""
 
 from __future__ import annotations
 
@@ -18,10 +18,8 @@ from textual.widgets import Button, Checkbox, Input, ListItem, ListView
 
 from ..config.types import ConfigDict
 from ..plugins import installer, service
-from ..plugins.environment import detect_environment
 from ..plugins.inventory import build_inventory
 from ..plugins.models import (
-    PluginEnvironment,
     PluginOperationResult,
     PluginRecord,
 )
@@ -70,87 +68,52 @@ def install_plugin_source(
     return service.install_plugin_source(source, cancellation=cancellation, emit=emit)
 
 
-def update_plugin_record(
-    record: PluginRecord,
-    *,
-    cancellation: threading.Event | None = None,
-    emit: Callable[[str], None] | None = None,
-) -> InstallOutcome:
-    return service.update_plugin(record, cancellation=cancellation, emit=emit)
-
-
 def _status_label(status: str) -> str:
     return _STATUS_LABELS.get(status, status)
 
 
 class _PluginInstallModal(ModalScreen[_PluginInstallModalResult | None]):
-    """Install a plugin from a source folder or Git URL, or update a package-index plugin."""
+    """Install a plugin from a source folder or Git URL."""
 
     BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "cancel", "Cancel")]
 
     if TYPE_CHECKING:
         app: App[object]
 
-    def __init__(self, *, mode: str = "install", record: PluginRecord | None = None) -> None:
+    def __init__(self) -> None:
         super().__init__()
-        self._mode = mode
-        self._record = record
         self._install_source = ""
         self._busy = False
         self._cancellation: threading.Event | None = None
         self._status_lines: list[str] = []
 
     def compose(self) -> ComposeResult:
-        title = "Update plugin" if self._mode == "update" else "Install plugin"
         with Vertical(id="plugin-install-dialog"):
-            yield _CompatStatic(title, id="plugin-install-title")
+            yield _CompatStatic("Install plugin", id="plugin-install-title")
             with Vertical(id="plugin-install-body"):
-                if self._mode == "update" and self._record is not None:
-                    yield _CompatStatic(
-                        f"Update {self._record.distribution} from version {self._record.version} "
-                        "using the package index.",
-                        id="plugin-install-description",
-                    )
-                else:
-                    yield _CompatStatic(
-                        "Choose a plugin source folder containing pyproject.toml, or enter a Git repository URL.",
-                        id="plugin-install-description",
-                    )
-                    with Horizontal(id="plugin-install-source-row"):
-                        yield Input(
-                            placeholder="Folder path or Git URL",
-                            id="plugin-install-source",
-                        )
-                        yield Button("Browse folder", id="plugin-install-browse", classes="raised-button")
-                with Horizontal(id="plugin-install-actions"):
-                    if self._mode == "install":
-                        yield Button(
-                            "Install",
-                            id="plugin-install-confirm",
-                            classes="raised-button plugin-primary-button",
-                            disabled=True,
-                        )
-                    else:
-                        yield Button(
-                            "Update",
-                            id="plugin-install-confirm",
-                            classes="raised-button plugin-primary-button",
-                            disabled=True,
-                        )
-                    yield Button("Cancel", id="plugin-install-cancel", classes="raised-button dialog-button")
                 yield _CompatStatic(
-                    "Third-party code runs with your permissions. Verification is not a sandbox.",
-                    id="plugin-install-note",
+                    "Choose a plugin source folder containing pyproject.toml, or enter a Git repository URL.",
+                    id="plugin-install-description",
                 )
+                yield Input(
+                    placeholder="Folder path or Git URL",
+                    id="plugin-install-source",
+                )
+                with Horizontal(id="plugin-install-actions"):
+                    yield Button("Browse folder", id="plugin-install-browse", classes="raised-button dialog-button")
+                    yield Button(
+                        "Install",
+                        id="plugin-install-confirm",
+                        classes="raised-button plugin-primary-button",
+                        disabled=True,
+                    )
+                    yield Button("Cancel", id="plugin-install-cancel", classes="raised-button dialog-button")
                 with VerticalScroll(id="plugin-install-log-scroll"):
                     yield _CompatStatic("", id="plugin-install-status")
 
     def on_mount(self) -> None:
         self._set_busy(False)
-        if self._mode == "install":
-            self._source_input().focus()
-        else:
-            self.query_one("#plugin-install-confirm", Button).focus()
+        self._source_input().focus()
 
     def _source_input(self) -> Input:
         return self.query_one("#plugin-install-source", Input)
@@ -169,13 +132,10 @@ class _PluginInstallModal(ModalScreen[_PluginInstallModalResult | None]):
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
         confirm = self.query_one("#plugin-install-confirm", Button)
-        if self._mode == "install":
-            source = self._source_input()
-            confirm.disabled = busy or not source.value.strip()
-            source.disabled = busy
-            self.query_one("#plugin-install-browse", Button).disabled = busy
-        else:
-            confirm.disabled = busy
+        source = self._source_input()
+        confirm.disabled = busy or not source.value.strip()
+        source.disabled = busy
+        self.query_one("#plugin-install-browse", Button).disabled = busy
 
     def on_input_changed(self, event: Input.Changed) -> None:
         del event
@@ -186,7 +146,7 @@ class _PluginInstallModal(ModalScreen[_PluginInstallModalResult | None]):
         self._start_operation()
 
     def _open_browser(self) -> None:
-        if self._busy or self._mode != "install":
+        if self._busy:
             return
         screen = _FileBrowserScreen(start_paths=[Path.home()], directory_only=True)
 
@@ -209,28 +169,21 @@ class _PluginInstallModal(ModalScreen[_PluginInstallModalResult | None]):
     def _start_operation(self) -> None:
         if self._busy:
             return
-        record = self._record
         self._status_lines = []
-        if self._mode == "install":
-            source = self._source_input().value.strip()
-            if not source:
-                return
-            self._install_source = source
-            self._append_status("Installing plugin...")
-        else:
-            if record is None:
-                return
-            self._append_status(f"Updating {record.distribution}...")
+        source = self._source_input().value.strip()
+        if not source:
+            return
+        self._install_source = source
+        self._append_status("Installing plugin...")
         cancellation = threading.Event()
         self._cancellation = cancellation
         self._set_busy(True)
         threading.Thread(target=self._operation_worker, args=(cancellation,), daemon=True).start()
 
     def _failure_title(self, *, cancelled: bool) -> str:
-        verb = "Update" if self._mode == "update" else "Installation"
         if cancelled:
-            return f"{verb} cancelled"
-        return f"{verb} failed"
+            return "Installation cancelled"
+        return "Installation failed"
 
     def _exception_result(self, exc: Exception) -> _PluginInstallModalResult:
         cancelled = isinstance(exc, installer.PluginOperationError) and exc.cancelled
@@ -238,8 +191,7 @@ class _PluginInstallModal(ModalScreen[_PluginInstallModalResult | None]):
             message = str(exc)
             output = "\n".join(part for part in ("\n".join(self._status_lines), exc.output) if part)
         else:
-            verb = "Update" if self._mode == "update" else "Installation"
-            message = f"{verb} failed: {type(exc).__name__}: {exc}"
+            message = f"Installation failed: {type(exc).__name__}: {exc}"
             output = "\n".join(self._status_lines)
         return _PluginInstallModalResult(
             ok=False,
@@ -251,15 +203,9 @@ class _PluginInstallModal(ModalScreen[_PluginInstallModalResult | None]):
 
     def _operation_worker(self, cancellation: threading.Event) -> None:
         try:
-            if self._mode == "install" and self._install_source:
+            if self._install_source:
                 outcome = install_plugin_source(
                     self._install_source,
-                    cancellation=cancellation,
-                    emit=lambda line: self._call_on_ui(self._append_status, line),
-                )
-            elif self._record is not None:
-                outcome = update_plugin_record(
-                    self._record,
                     cancellation=cancellation,
                     emit=lambda line: self._call_on_ui(self._append_status, line),
                 )
@@ -268,7 +214,7 @@ class _PluginInstallModal(ModalScreen[_PluginInstallModalResult | None]):
         except Exception as exc:  # noqa: BLE001 - the failure screen reports the error
             self._call_on_ui(self._finish_operation, self._exception_result(exc))
             return
-        base = "Plugin updated" if self._mode == "update" else "Plugin installed"
+        base = "Plugin installed"
         if not outcome.result.ok:
             cancelled = outcome.result.cancelled
             result = _PluginInstallModalResult(
@@ -282,7 +228,7 @@ class _PluginInstallModal(ModalScreen[_PluginInstallModalResult | None]):
         elif outcome.verification is not None and not outcome.verification.ok:
             result = _PluginInstallModalResult(
                 ok=False,
-                title="Update verification failed" if self._mode == "update" else "Plugin verification failed",
+                title="Plugin verification failed",
                 message="Installed, but verification failed: " + "; ".join(outcome.verification.errors),
                 output=outcome.result.output,
                 outcome=outcome,
@@ -455,13 +401,10 @@ class _PluginsHost(_QueryHost, Protocol):
     _active_view: str
     _plugins_records: tuple[PluginRecord, ...]
     _plugins_selected_key: str | None
-    _plugins_expanded: bool
     _plugins_restart_required: bool
     _plugins_pending_restart_keys: set[str]
     _plugins_pending_removed: list[PluginRecord]
-    _plugins_update_versions: dict[str, str]
     _plugins_operation_running: bool
-    _plugins_environment: PluginEnvironment | None
     _analyze_selected_entry_ids: set[str]
 
     def query_one[WidgetT: Widget](self, selector: str, expect_type: type[WidgetT]) -> WidgetT: ...
@@ -499,64 +442,17 @@ def _plugins_row_text(record: PluginRecord) -> str:
     )
 
 
-def _plugins_detail_text(record: PluginRecord | None, *, selected_keys: set[str], expanded: bool) -> str:
+def _plugins_detail_text(record: PluginRecord | None) -> str:
     if record is None:
         return "Select a plugin to see its details."
     source_line = f"Source: {record.source.kind} {record.source.value}".strip()
-    if not expanded:
-        return "\n".join(
-            [
-                f"{record.distribution} {record.version}",
-                f"Status: {_status_label(record.status)}",
-                source_line,
-                "Select Expand details to see distribution metadata and contributed analyzers.",
-            ]
-        )
-    lines = [
-        f"{record.distribution} {record.version}",
-        f"Status: {_status_label(record.status)}",
-        f"Description: {record.summary or '(none)'}",
-        source_line,
-        f"Editable: {'yes' if record.editable else 'no'}",
-        f"Installation location: {record.location or '(unknown)'}",
-    ]
-    if record.failure:
-        lines.append(f"Failure: {record.failure}")
-    if record.entry_points:
-        lines.append("Entry points:")
-        lines.extend(f"  {entry.name} = {entry.value}" for entry in record.entry_points)
-    if record.analyzers:
-        lines.append("Contributed analyzers:")
-        for analyzer in record.analyzers:
-            selected = "yes" if analyzer.key.casefold() in selected_keys else "no"
-            lines.extend(
-                [
-                    f"  {analyzer.key} - {analyzer.name}",
-                    f"    Category: {analyzer.category}",
-                    f"    Scope: {analyzer.scope}",
-                    f"    Report cache version: {analyzer.version}",
-                    f"    Selected in open configuration: {selected}",
-                    f"    Description: {analyzer.description or '(none)'}",
-                ]
-            )
-    else:
-        lines.append("Contributed analyzers: not verified yet.")
-    if record.settings_namespaces:
-        lines.append("Plugin settings namespaces:")
-        lines.extend(f"  [analysis.plugin_settings.{namespace}]" for namespace in record.settings_namespaces)
-    return "\n".join(lines)
-
-
-def _plugins_environment_text(environment: PluginEnvironment) -> str:
-    lines = [
-        f"Python environment: {environment.environment_type}",
-        f"Executable: {environment.executable}",
-        f"Python version: {environment.python_version}",
-        f"Site-packages: {environment.site_packages}",
-    ]
-    if not environment.install_supported:
-        lines.append(f"Plugin changes disabled: {environment.refusal_reason}")
-    return "\n".join(lines)
+    return "\n".join(
+        [
+            f"{record.distribution} {record.version}",
+            f"Status: {_status_label(record.status)}",
+            source_line,
+        ]
+    )
 
 
 def _plugins_owned_settings_namespaces(self: _PluginsHost, record: PluginRecord) -> tuple[str, ...]:
@@ -582,10 +478,7 @@ def _plugins_selected_analyzer_keys(self: _PluginsHost, record: PluginRecord) ->
 
 
 def _plugins_refresh_view(self: _PluginsHost) -> None:
-    environment = detect_environment()
-    self._plugins_environment = environment
     records = build_inventory(
-        update_versions=self._plugins_update_versions,
         pending_restart_keys=self._plugins_pending_restart_keys,
         pending_removal=self._plugins_pending_removed,
     )
@@ -604,13 +497,8 @@ def _plugins_refresh_view(self: _PluginsHost) -> None:
     empty.set_class(bool(records), "is-hidden")
     empty.update("No plugins installed")
     detail = _query_required(self, "#plugins-detail", _CompatStatic)
-    selected = _plugins_selected_record(self)
-    selected_keys = {key.casefold() for key in (self._project.analyzers if self._project is not None else ())}
-    detail.update(_plugins_detail_text(selected, selected_keys=selected_keys, expanded=self._plugins_expanded))
-    _query_required(self, "#plugins-environment", _CompatStatic).update(_plugins_environment_text(environment))
-    toggle = self.query_one("#plugins-toggle-details", Button)
-    toggle.label = "Collapse details" if self._plugins_expanded else "Expand details"
-    for button_id in ("plugins-install", "plugins-refresh", "plugins-check-updates"):
+    detail.update(_plugins_detail_text(_plugins_selected_record(self)))
+    for button_id in ("plugins-install", "plugins-refresh"):
         self.query_one(f"#{button_id}", Button).disabled = self._busy or self._plugins_operation_running
     _plugins_refresh_buttons(self)
     banner = self.query_one("#plugins-restart-banner", _CompatStatic)
@@ -622,12 +510,8 @@ def _plugins_refresh_view(self: _PluginsHost) -> None:
 def _plugins_refresh_buttons(self: _PluginsHost) -> None:
     selected = _plugins_selected_record(self)
     disabled_reason = self._busy or self._plugins_operation_running or self._active_request is not None
-    for button_id in ("plugins-toggle-details",):
-        self.query_one(f"#{button_id}", Button).disabled = selected is None
-    update_button = self.query_one("#plugins-update", Button)
     disable_button = self.query_one("#plugins-disable", Button)
     remove_button = self.query_one("#plugins-remove", Button)
-    update_button.disabled = disabled_reason or selected is None or selected.update_version == ""
     disable_button.disabled = disabled_reason or selected is None
     remove_button.disabled = disabled_reason or selected is None
     disable_button.label = "Enable" if selected is not None and not selected.enabled else "Disable"
@@ -645,15 +529,7 @@ def _plugins_select_index(self: _PluginsHost, index: int | None) -> None:
 
 def _plugins_refresh_detail(self: _PluginsHost) -> None:
     selected = _plugins_selected_record(self)
-    selected_keys = {key.casefold() for key in (self._project.analyzers if self._project is not None else ())}
-    self.query_one("#plugins-detail", _CompatStatic).update(
-        _plugins_detail_text(selected, selected_keys=selected_keys, expanded=self._plugins_expanded)
-    )
-
-
-def _plugins_toggle_details(self: _PluginsHost) -> None:
-    self._plugins_expanded = not self._plugins_expanded
-    _plugins_refresh_view(self)
+    self.query_one("#plugins-detail", _CompatStatic).update(_plugins_detail_text(selected))
 
 
 def _plugins_start_operation(self: _PluginsHost, work: Callable[[], None]) -> None:
@@ -687,27 +563,6 @@ def _plugins_install_action(self: _PluginsHost) -> None:
     self.push_screen(_PluginInstallModal(), _finished)
 
 
-def _plugins_update_action(self: _PluginsHost) -> None:
-    selected = _plugins_selected_record(self)
-    if selected is None:
-        return
-    if self._busy or self._plugins_operation_running or self._active_request is not None:
-        self.set_status("Finish the current operation before updating a plugin.", "warning")
-        return
-    request = service.update_request_for(selected)
-    if request is None:
-        self.set_status(f"Plugin {selected.distribution!r} cannot be updated automatically.", "warning")
-        return
-
-    def _finished(result: _PluginInstallModalResult | None) -> None:
-        _plugins_install_finished(self, result)
-
-    self.push_screen(
-        _PluginInstallModal(mode="update", record=selected),
-        _finished,
-    )
-
-
 def _plugins_install_finished(self: _PluginsHost, result: _PluginInstallModalResult | None) -> None:
     if result is None:
         return
@@ -716,7 +571,6 @@ def _plugins_install_finished(self: _PluginsHost, result: _PluginInstallModalRes
             key = result.outcome.distribution_key
             self._plugins_pending_restart_keys.add(key)
             self._plugins_restart_required = True
-            self._plugins_update_versions.pop(key, None)
         _plugins_refresh_view(self)
         self._refresh_shell_state()
     cancelled = result.outcome is not None and result.outcome.result.cancelled
@@ -737,34 +591,6 @@ def _plugins_refresh_action(self: _PluginsHost) -> None:
         return
     _plugins_refresh_view(self)
     self.set_status("Plugin inventory refreshed.", "info")
-
-
-def _plugins_check_updates_action(self: _PluginsHost) -> None:
-    if self._busy or self._plugins_operation_running or self._active_request is not None:
-        self.set_status("Finish the current operation before checking for plugin updates.", "warning")
-        return
-    records = self._plugins_records
-
-    def _run() -> None:
-        outcome = service.check_updates(records)
-        self._call_on_ui(_plugins_updates_finished, self, outcome)
-
-    self._plugins_operation_running = True
-    _plugins_refresh_view(self)
-    threading.Thread(target=_run, daemon=True).start()
-
-
-def _plugins_updates_finished(self: _PluginsHost, outcome: service.UpdateCheckOutcome) -> None:
-    self._plugins_operation_running = False
-    self._plugins_update_versions = outcome.as_mapping()
-    if outcome.errors:
-        self.set_status(f"Plugin update check finished with {len(outcome.errors)} error(s).", "warning")
-    elif outcome.updates:
-        self.set_status(f"Found {len(outcome.updates)} plugin update(s).", "success")
-    else:
-        self.set_status("All package-index plugins are up to date.", "info")
-    _plugins_refresh_view(self)
-    self._refresh_shell_state()
 
 
 def _plugins_disable_action(self: _PluginsHost) -> None:
@@ -918,7 +744,6 @@ __all__ = [
     "_PluginRemoveModal",
     "_PluginResultModal",
     "_TextualPluginsMixin",
-    "_plugins_check_updates_action",
     "_plugins_disable_action",
     "_plugins_install_action",
     "_plugins_refresh_buttons",
@@ -926,11 +751,8 @@ __all__ = [
     "_plugins_refresh_view",
     "_plugins_remove_action",
     "_plugins_select_index",
-    "_plugins_toggle_details",
-    "_plugins_update_action",
     "action_show_plugins",
     "install_plugin_source",
-    "update_plugin_record",
 ]
 
 
@@ -941,11 +763,8 @@ if TYPE_CHECKING:
         def _plugins_refresh_view(self) -> None: ...
         def _plugins_refresh_buttons(self) -> None: ...
         def _plugins_select_index(self, index: int | None) -> None: ...
-        def _plugins_toggle_details(self) -> None: ...
         def _plugins_install_action(self) -> None: ...
-        def _plugins_update_action(self) -> None: ...
         def _plugins_refresh_action(self) -> None: ...
-        def _plugins_check_updates_action(self) -> None: ...
         def _plugins_disable_action(self) -> None: ...
         def _plugins_remove_action(self) -> None: ...
 else:
@@ -955,10 +774,7 @@ else:
         _plugins_refresh_view = _plugins_refresh_view
         _plugins_refresh_buttons = _plugins_refresh_buttons
         _plugins_select_index = _plugins_select_index
-        _plugins_toggle_details = _plugins_toggle_details
         _plugins_install_action = _plugins_install_action
-        _plugins_update_action = _plugins_update_action
         _plugins_refresh_action = _plugins_refresh_action
-        _plugins_check_updates_action = _plugins_check_updates_action
         _plugins_disable_action = _plugins_disable_action
         _plugins_remove_action = _plugins_remove_action

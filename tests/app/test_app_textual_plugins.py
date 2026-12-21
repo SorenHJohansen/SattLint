@@ -9,18 +9,18 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from textual.css.query import NoMatches
 
 import sattlint.ui._app_textual_plugins as plugins_ui
 from sattlint.plugins.models import (
     PluginAnalyzerInfo,
     PluginEntryPointInfo,
-    PluginEnvironment,
     PluginOperationResult,
     PluginRecord,
     PluginSource,
     PluginVerificationResult,
 )
-from sattlint.plugins.service import InstallOutcome, UpdateCheckOutcome
+from sattlint.plugins.service import InstallOutcome
 from tests.helpers import app_textual_support as support
 from tests.helpers.app_textual_support import isolate_app_config_path, isolate_textual_projects
 
@@ -33,7 +33,6 @@ def _record(
     distribution: str = "Fixture-Plugin",
     status: str = "active",
     enabled: bool = True,
-    update_version: str = "",
 ) -> PluginRecord:
     return PluginRecord(
         distribution=distribution,
@@ -59,18 +58,6 @@ def _record(
         status=status,  # type: ignore[arg-type]
         enabled=enabled,
         loaded=status == "active",
-        update_version=update_version,
-    )
-
-
-def _environment(supported: bool = True) -> PluginEnvironment:
-    return PluginEnvironment(
-        executable="/venv/bin/python",
-        python_version="3.13.1",
-        site_packages="/venv/lib/python3.13/site-packages",
-        environment_type="virtual environment",
-        install_supported=supported,
-        refusal_reason="" if supported else "system interpreter",
     )
 
 
@@ -98,8 +85,8 @@ def _outcome(*, ok: bool = True, verified: bool = True, key: str = "fixture-plug
 
 
 class _WorkerInstallModal(plugins_ui._PluginInstallModal):
-    def __init__(self, *, mode: str = "install", record: PluginRecord | None = None) -> None:
-        super().__init__(mode=mode, record=record)
+    def __init__(self) -> None:
+        super().__init__()
         self.results: list[plugins_ui._PluginInstallModalResult] = []
 
     def _call_on_ui[ReturnT](self, callback: Callable[..., ReturnT], *args: object, **kwargs: object) -> None:
@@ -131,32 +118,18 @@ def _record_without_extras() -> PluginRecord:
 
 def test_plugin_rendering_helpers() -> None:
     record = _record()
-    collapsed = plugins_ui._plugins_detail_text(
-        record,
-        selected_keys={"fixture-check"},
-        expanded=False,
-    )
-    assert "Expand details" in collapsed
-    expanded = plugins_ui._plugins_detail_text(record, selected_keys={"fixture-check"}, expanded=True)
-    assert "Entry points:" in expanded
-    assert "Fixture check" in expanded
-    assert "Selected in open configuration: yes" in expanded
-    assert "[analysis.plugin_settings.fixture-plugin]" in expanded
-    assert plugins_ui._plugins_detail_text(None, selected_keys=set(), expanded=True).startswith("Select a plugin")
-    environment_text = plugins_ui._plugins_environment_text(_environment(supported=False))
-    assert "Python environment: virtual environment" in environment_text
-    assert "Plugin changes disabled" in environment_text
+    detail = plugins_ui._plugins_detail_text(record)
+    assert "Fixture-Plugin 1.0.0" in detail
+    assert "Status: Active" in detail
+    assert "Source: package-index Fixture-Plugin" in detail
+    assert "Expand details" not in detail
+    assert plugins_ui._plugins_detail_text(None).startswith("Select a plugin")
     assert "Fixture-Plugin 1.0.0 [Active]" in plugins_ui._plugins_row_text(record)
-    assert "Contributed analyzers: not verified yet." in plugins_ui._plugins_detail_text(
-        _record_without_extras(),
-        selected_keys=set(),
-        expanded=True,
-    )
+    assert "Status: Failed" in plugins_ui._plugins_detail_text(_record_without_extras())
 
 
 def test_plugin_mixin_row_detail_and_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _run() -> None:
-        monkeypatch.setattr(plugins_ui, "detect_environment", lambda: _environment())
         records = (_record(),)
         monkeypatch.setattr(plugins_ui, "build_inventory", lambda **kwargs: records)
         app_instance = support.make_textual_app()
@@ -167,13 +140,16 @@ def test_plugin_mixin_row_detail_and_refresh(monkeypatch: pytest.MonkeyPatch) ->
             assert app_instance._plugins_selected_key == "fixture-plugin"
             detail = support.query_any_screen(app_instance, "#plugins-detail")
             assert "Fixture-Plugin" in str(detail.renderable)
-            env_widget = support.query_any_screen(app_instance, "#plugins-environment")
-            assert "/venv/bin/python" in str(env_widget.renderable)
+            assert "Expand details" not in str(detail.renderable)
             assert support.query_any_screen(app_instance, "#plugins-empty").has_class("is-hidden")
-
-            app_instance._plugins_toggle_details()
-            await pilot.pause()
-            assert "Select Expand details" in str(support.query_any_screen(app_instance, "#plugins-detail").renderable)
+            for removed_id in (
+                "plugins-environment",
+                "plugins-toggle-details",
+                "plugins-check-updates",
+                "plugins-update",
+            ):
+                with pytest.raises(NoMatches):
+                    app_instance.query_one(f"#{removed_id}")
 
             app_instance._plugins_select_index(None)
             app_instance._plugins_select_index(99)
@@ -182,9 +158,8 @@ def test_plugin_mixin_row_detail_and_refresh(monkeypatch: pytest.MonkeyPatch) ->
     asyncio.run(_run())
 
 
-def test_plugin_mixin_empty_state_and_environment_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_plugin_mixin_empty_state_and_refresh_action(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _run() -> None:
-        monkeypatch.setattr(plugins_ui, "detect_environment", lambda: _environment())
         monkeypatch.setattr(plugins_ui, "build_inventory", lambda **kwargs: ())
         app_instance = support.make_textual_app()
         async with app_instance.run_test(size=support.MINIMUM_TERMINAL_SIZE) as pilot:
@@ -208,7 +183,6 @@ def test_plugin_mixin_install_finished_sets_restart_state(monkeypatch: pytest.Mo
         return (_record(),)
 
     async def _run() -> None:
-        monkeypatch.setattr(plugins_ui, "detect_environment", lambda: _environment())
         monkeypatch.setattr(plugins_ui, "build_inventory", _inventory)
         app_instance = support.make_textual_app()
         pushed: list[object] = []
@@ -305,7 +279,6 @@ def test_plugin_mixin_install_finished_sets_restart_state(monkeypatch: pytest.Mo
 
 def test_plugin_mixin_disable_enable_and_remove_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _run() -> None:
-        monkeypatch.setattr(plugins_ui, "detect_environment", lambda: _environment())
         records = (_record(),)
         monkeypatch.setattr(plugins_ui, "build_inventory", lambda **kwargs: records)
         state_calls: list[tuple[str, bool]] = []
@@ -366,7 +339,6 @@ def test_plugin_mixin_disable_enable_and_remove_cleanup(monkeypatch: pytest.Monk
 
 def test_plugin_mixin_busy_guards_and_remove_reverse_dependency(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _run() -> None:
-        monkeypatch.setattr(plugins_ui, "detect_environment", lambda: _environment())
         monkeypatch.setattr(plugins_ui, "build_inventory", lambda **kwargs: (_record(),))
         monkeypatch.setattr(plugins_ui.installer, "reverse_dependencies", lambda name: ("other-plugin",))
         app_instance = support.make_textual_app()
@@ -379,8 +351,6 @@ def test_plugin_mixin_busy_guards_and_remove_reverse_dependency(monkeypatch: pyt
             assert any("required by: other-plugin" in line for line in app_instance._session_output_lines)
             app_instance._busy = True
             app_instance._plugins_install_action()
-            app_instance._plugins_update_action()
-            app_instance._plugins_check_updates_action()
             app_instance._plugins_disable_action()
             app_instance._plugins_remove_action()
             await pilot.pause()
@@ -399,7 +369,7 @@ def test_plugin_install_modal_successful_source_flows(monkeypatch: pytest.Monkey
 
     monkeypatch.setattr(plugins_ui, "install_plugin_source", _install)
 
-    async def _run() -> None:
+    async def _run() -> None:  # noqa: PLR0915
         app_instance = support.make_textual_app()
         results: list[object] = []
         directory_source = str(tmp_path / "fixture-1.0.0")
@@ -409,6 +379,9 @@ def test_plugin_install_modal_successful_source_flows(monkeypatch: pytest.Monkey
             app_instance.push_screen(modal, callback=results.append)
             await pilot.pause()
             assert modal.query_one("#plugin-install-confirm", plugins_ui.Button).disabled is True
+            actions = modal.query_one("#plugin-install-actions", plugins_ui.Horizontal)
+            assert actions.query_one("#plugin-install-browse", plugins_ui.Button) in list(actions.children)
+            assert modal.query_one("#plugin-install-source", plugins_ui.Input).styles.background.hex == "#F4EFDE"
             modal._start_operation()  # no source selected
             modal.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-install-confirm")))
             assert results == []
@@ -466,7 +439,7 @@ def test_plugin_install_modal_failure_cancel_and_browser(monkeypatch: pytest.Mon
     invalid_dir = tmp_path / "invalid"
     invalid_dir.mkdir()
 
-    async def _run() -> None:  # noqa: PLR0915
+    async def _run() -> None:
         app_instance = support.make_textual_app()
         results: list[object] = []
         async with app_instance.run_test(size=support.MINIMUM_TERMINAL_SIZE) as pilot:
@@ -500,11 +473,7 @@ def test_plugin_install_modal_failure_cancel_and_browser(monkeypatch: pytest.Mon
             modal.action_cancel()
             assert cancellation.is_set()
             modal.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="no-such-button")))
-            modal._mode = "update"
             modal._busy = False
-            modal._open_browser()
-            assert len(pushed_screens) == 1
-            modal._mode = "install"
             modal._set_busy(False)
             modal._open_browser()
             assert len(pushed_screens) == 2
@@ -582,20 +551,9 @@ def test_plugin_remove_modal_choices() -> None:
     asyncio.run(_run())
 
 
-def test_plugin_mixin_install_update_and_check_update_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_plugin_mixin_install_action_pushes_modal(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _run() -> None:
-        monkeypatch.setattr(plugins_ui, "detect_environment", lambda: _environment())
-        record = _record(update_version="2.0.0")
-
-        def _inventory(**_kwargs: object) -> tuple[PluginRecord, ...]:
-            return (record,)
-
-        monkeypatch.setattr(plugins_ui, "build_inventory", _inventory)
-        monkeypatch.setattr(
-            plugins_ui.service,
-            "check_updates",
-            lambda records: UpdateCheckOutcome(updates=(("fixture-plugin", "2.0.0"),), errors=()),
-        )
+        monkeypatch.setattr(plugins_ui, "build_inventory", lambda **kwargs: (_record(),))
         app_instance = support.make_textual_app()
         pushed: list[object] = []
         callbacks: list[Callable[[object], None]] = []
@@ -610,47 +568,16 @@ def test_plugin_mixin_install_update_and_check_update_threads(monkeypatch: pytes
             await pilot.press("ctrl+6")
             await pilot.pause()
             app_instance._plugins_install_action()
-            app_instance._plugins_update_action()
             await pilot.pause()
-            assert len(pushed) == 2
+            assert len(pushed) == 1
             assert isinstance(pushed[0], plugins_ui._PluginInstallModal)
-            assert isinstance(pushed[1], plugins_ui._PluginInstallModal)
             callbacks[0](None)
-            app_instance._plugins_check_updates_action()
-            await pilot.pause()
-            plugins_ui._plugins_updates_finished(app_instance, UpdateCheckOutcome(updates=(), errors=("boom",)))
-            plugins_ui._plugins_updates_finished(
-                app_instance, UpdateCheckOutcome(updates=(("fixture-plugin", "2.0.0"),))
-            )
-            plugins_ui._plugins_updates_finished(app_instance, UpdateCheckOutcome())
-
-            # Update action on a record with an unsupported source.
-            git_record = _record()
-            git_record = plugins_ui.PluginRecord(
-                distribution=git_record.distribution,
-                distribution_key=git_record.distribution_key,
-                version=git_record.version,
-                summary=git_record.summary,
-                location=git_record.location,
-                editable=False,
-                source=PluginSource(kind="git", value="git+https://example.test/repo"),
-                entry_points=git_record.entry_points,
-                analyzers=git_record.analyzers,
-                settings_namespaces=git_record.settings_namespaces,
-                status="active",
-                enabled=True,
-                loaded=True,
-            )
-            app_instance._plugins_records = (git_record,)
-            app_instance._plugins_update_action()
-            assert "cannot be updated automatically" in app_instance._status_message
 
     asyncio.run(_run())
 
 
 def test_plugin_mixin_remove_action_and_operation_thread(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _run() -> None:
-        monkeypatch.setattr(plugins_ui, "detect_environment", lambda: _environment())
         monkeypatch.setattr(plugins_ui, "build_inventory", lambda **kwargs: (_record(),))
         monkeypatch.setattr(plugins_ui.installer, "reverse_dependencies", lambda name, requirements=None: ())
         monkeypatch.setattr(
@@ -688,7 +615,6 @@ def test_plugin_mixin_remove_action_and_operation_thread(monkeypatch: pytest.Mon
 
 def test_plugin_mixin_busy_and_cancel_edge_cases(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _run() -> None:
-        monkeypatch.setattr(plugins_ui, "detect_environment", lambda: _environment())
         monkeypatch.setattr(plugins_ui, "build_inventory", lambda **kwargs: (_record(),))
         app_instance = support.make_textual_app()
         async with app_instance.run_test(size=support.MINIMUM_TERMINAL_SIZE) as pilot:
@@ -717,9 +643,7 @@ def test_plugin_mixin_busy_and_cancel_edge_cases(monkeypatch: pytest.MonkeyPatch
             app_instance._plugins_operation_running = True
             app_instance._plugins_disable_action()
             app_instance._plugins_install_action()
-            app_instance._plugins_update_action()
             app_instance._plugins_remove_action()
-            app_instance._plugins_check_updates_action()
             assert app_instance._plugins_operation_running is True
 
     asyncio.run(_run())
@@ -759,16 +683,9 @@ def test_plugin_modal_wrappers_and_result_modal(monkeypatch: pytest.MonkeyPatch,
         "install_plugin_source",
         lambda source, **kwargs: captured.append(("install", source)) or _outcome(),
     )
-    monkeypatch.setattr(
-        plugins_ui.service,
-        "update_plugin",
-        lambda record, **kwargs: captured.append(("update", record)) or _outcome(),
-    )
     source = tmp_path / "fixture-source"
     plugins_ui.install_plugin_source(str(source), cancellation=threading.Event())
-    plugins_ui.update_plugin_record(_record(), cancellation=threading.Event())
-    assert captured[0] == ("install", str(source))
-    assert captured[1][0] == "update"
+    assert captured == [("install", str(source))]
 
     async def _run() -> None:  # noqa: PLR0915
         app_instance = support.make_textual_app()
@@ -800,21 +717,20 @@ def test_plugin_modal_wrappers_and_result_modal(monkeypatch: pytest.MonkeyPatch,
             await pilot.pause()
             assert failure_results == [None]
 
-            # Update modal completes through the worker.
-            update_results: list[object] = []
-            update_modal = plugins_ui._PluginInstallModal(mode="update", record=_record())
-            app_instance.push_screen(update_modal, callback=update_results.append)
+            long_output = "\n".join(f"output line {index}" for index in range(40))
+            scrolling = plugins_ui._PluginResultModal(
+                title="Plugin installed",
+                ok=True,
+                message="Plugin installed.",
+                output=long_output,
+            )
+            app_instance.push_screen(scrolling)
             await pilot.pause()
-            assert update_modal.query_one("#plugin-install-confirm", plugins_ui.Button).disabled is False
-            update_modal._start_operation()
-            for _ in range(40):
-                await pilot.pause()
-                if update_results:
-                    break
-            assert update_results
-            assert isinstance(update_results[0], plugins_ui._PluginInstallModalResult)
-            assert update_results[0].title == "Plugin updated"
-            assert "Plugin updated." in update_results[0].message
+            body = scrolling.query_one("#plugin-result-body", plugins_ui.VerticalScroll)
+            close = scrolling.query_one("#plugin-result-close", plugins_ui.Button)
+            assert body.max_scroll_y > 0
+            assert body.styles.scrollbar_background.hex == "#F4EFDE"
+            assert close.region.bottom <= scrolling.size.height
 
         # Installer exceptions and verification failures produce result payloads.
         modal3 = _WorkerInstallModal()
@@ -827,9 +743,7 @@ def test_plugin_modal_wrappers_and_result_modal(monkeypatch: pytest.MonkeyPatch,
         modal3._operation_worker(threading.Event())
         assert modal3.results[-1].title == "Installation failed"
         assert "RuntimeError: boom" in modal3.results[-1].message
-        modal3._mode = "install"
         modal3._install_source = ""
-        modal3._record = None
         modal3._operation_worker(threading.Event())
         assert "No plugin source selected" in modal3.results[-1].message
         modal3._install_source = str(source)
@@ -888,43 +802,6 @@ def test_plugin_modal_wrappers_and_result_modal(monkeypatch: pytest.MonkeyPatch,
         assert modal3.results[-1].environment_changed is True
         assert modal3.results[-1].output == "partial log"
 
-        # Update worker error, failure, cancellation, and verification branches.
-        update_check = _WorkerInstallModal(mode="update", record=_record())
-        monkeypatch.setattr(plugins_ui, "update_plugin_record", _raises)
-        update_check._operation_worker(threading.Event())
-        assert update_check.results[-1].title == "Update failed"
-        monkeypatch.setattr(
-            plugins_ui,
-            "update_plugin_record",
-            lambda *args, **kwargs: InstallOutcome(
-                result=PluginOperationResult(False, False, "log", error="bad update"),
-                verification=None,
-                distribution_key="fixture-plugin",
-            ),
-        )
-        update_check._operation_worker(threading.Event())
-        assert update_check.results[-1].title == "Update failed"
-        assert update_check.results[-1].message == "bad update"
-        cancelled_update = InstallOutcome(
-            result=PluginOperationResult(
-                False, True, "partial", error="Update was cancelled.", changed_environment=True
-            ),
-            verification=None,
-            distribution_key="fixture-plugin",
-        )
-        monkeypatch.setattr(plugins_ui, "update_plugin_record", lambda *args, **kwargs: cancelled_update)
-        update_check._operation_worker(threading.Event())
-        assert update_check.results[-1].title == "Update cancelled"
-        assert update_check.results[-1].environment_changed is True
-        monkeypatch.setattr(
-            plugins_ui,
-            "update_plugin_record",
-            lambda *args, **kwargs: _outcome(verified=False),
-        )
-        update_check._operation_worker(threading.Event())
-        assert update_check.results[-1].title == "Update verification failed"
-        assert update_check.results[-1].environment_changed is True
-
     asyncio.run(_run())
 
 
@@ -945,13 +822,9 @@ def test_plugin_modal_start_guards_and_cancel(monkeypatch: pytest.MonkeyPatch, t
             modal.action_cancel()
             assert cancellation.is_set()
             modal._busy = False
-            modal._mode = "update"
-            modal._record = None
-            modal._start_operation()
             modal._busy = True
             modal._start_operation()
             modal._busy = False
-            modal._mode = "install"
             modal._source_input().value = ""
             modal._start_operation()
             source = tmp_path / "x"
@@ -976,7 +849,6 @@ def test_plugin_modal_start_guards_and_cancel(monkeypatch: pytest.MonkeyPatch, t
 
 def test_plugin_mixin_remaining_action_branches(monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: PLR0915
     async def _run() -> None:  # noqa: PLR0915
-        monkeypatch.setattr(plugins_ui, "detect_environment", lambda: _environment())
         records = (_record(), _record(key="second-plugin", distribution="Second-Plugin"))
         monkeypatch.setattr(plugins_ui, "build_inventory", lambda **kwargs: records)
         app_instance = support.make_textual_app()
@@ -1000,7 +872,6 @@ def test_plugin_mixin_remaining_action_branches(monkeypatch: pytest.MonkeyPatch)
             # No selection guards.
             app_instance._plugins_records = ()
             app_instance._plugins_selected_key = None
-            app_instance._plugins_update_action()
             app_instance._plugins_disable_action()
             app_instance._plugins_remove_action()
             app_instance._plugins_records = records
@@ -1033,13 +904,6 @@ def test_plugin_mixin_remaining_action_branches(monkeypatch: pytest.MonkeyPatch)
             await pilot.pause()
             await pilot.pause()
             assert app_instance._error_modal_active is True
-
-            # Update modal callback invocation.
-            app_instance._plugins_update_action()
-            assert pushed
-            callback = pushed[-1][1]
-            assert callable(callback)
-            callback(None)
 
             # Remove action passes owned namespaces and invokes callback.
             monkeypatch.setattr(plugins_ui.installer, "reverse_dependencies", lambda name, requirements=None: ())

@@ -19,14 +19,20 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   Git repository URL. The install popup accepts a folder path or URL, offers a
   folder browser, reports installer progress, and shows a centered success or
   failure screen with copyable installer output.
-- The Plugins view lists installed analyzer distributions, shows contributed
-  analyzers and configuration selection, supports package-index updates,
-  enables and disables plugins, removes distributions with optional cleanup of
-  analyzer keys and plugin settings in the open configuration, and requires a
-  restart after environment or activation changes.
+- The Plugins view lists installed analyzer distributions, enables and
+  disables plugins, removes distributions with optional cleanup of analyzer
+  keys and plugin settings in the open configuration, and requires a restart
+  after environment or activation changes.
 
 ### Changed
 
+- The Plugins view shows compact details only, removes update checks and
+  automatic plugin updates, and removes the environment footer. The install
+  popup keeps the source field themed, places **Browse folder** beside
+  **Install** and **Cancel**, and drops the third-party code notice.
+- Scrollbars in the Analyze view and plugin dialogs use the shell theme colors
+  instead of black backgrounds, and long plugin result output scrolls inside a
+  bounded body so the action buttons stay visible.
 - Plugin installation in a virtual environment remains available when the base
   interpreter carries an externally managed marker. System and non-virtual
   managed interpreters remain refused.

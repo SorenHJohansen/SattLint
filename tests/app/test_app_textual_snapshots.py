@@ -175,22 +175,10 @@ def test_plugins_view_quarter_screen(
     from sattlint.plugins.models import (  # noqa: PLC0415
         PluginAnalyzerInfo,
         PluginEntryPointInfo,
-        PluginEnvironment,
         PluginRecord,
         PluginSource,
     )
 
-    monkeypatch.setattr(
-        plugins_ui,
-        "detect_environment",
-        lambda: PluginEnvironment(
-            executable="/venv/bin/python",
-            python_version="3.13.1",
-            site_packages="/venv/lib/python3.13/site-packages",
-            environment_type="virtual environment",
-            install_supported=True,
-        ),
-    )
     record = PluginRecord(
         distribution="Fixture-Plugin",
         distribution_key="fixture-plugin",

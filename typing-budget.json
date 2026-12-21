@@ -1038,7 +1038,7 @@
   "src/sattlint/ui/_app_textual_app.py": {
     "any": 0,
     "cast": 0,
-    "object": 6,
+    "object": 5,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1787,7 +1787,7 @@
   "tests/app/test_app_textual_plugins.py": {
     "any": 0,
     "cast": 0,
-    "object": 40,
+    "object": 38,
     "pyright": 1,
     "type_ignore": 4
   },
