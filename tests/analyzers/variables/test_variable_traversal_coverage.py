@@ -48,6 +48,7 @@ from sattlint.parser_api import (
     ModuleInViewClause,
     ModuleTypeDef,
     NotOp,
+    ProcedureCall,
     ScalarDatatype,
     Sequence,
     SFCAlternative,
@@ -1041,6 +1042,14 @@ def test_set_current_statement_falls_back_to_an_empty_text_when_formatting_fails
     assert analyzer._current_stmt_text == ""
 
 
+def test_current_statement_text_is_empty_when_no_statement_is_current() -> None:
+    analyzer = _analyzer()
+    analyzer._current_stmt_obj = None
+    analyzer._current_stmt_text_cache = None
+
+    assert analyzer._current_stmt_text == ""
+
+
 def _step(
     name: str,
     *,
@@ -1181,3 +1190,43 @@ def test_sequence_walks_its_code_with_and_without_a_name(name: str | None) -> No
     assert analyzer._get_usage(entered).written is True
     assert analyzer._get_usage(read).read is True
     assert analyzer.site_str() == ""
+
+
+def test_interact_object_plan_cache_reuses_extracted_nodes_and_handles_procedure() -> None:
+    shown = Variable(name="ShownState", datatype=ScalarDatatype.BOOLEAN)
+    gate = Variable(name="TailGate", datatype=ScalarDatatype.BOOLEAN)
+    analyzer = _analyzer()
+    context = _context(_env(shown, gate))
+    interactor = InteractObject(
+        type="TextBox_",
+        properties={
+            "body": [
+                AssignClause(name="Variable", value=False, tail=VarTail(direction="out", value="ShownState")),
+            ],
+            "tails": [VarTail(direction="in", value="TailGate")],
+            "procedure": ProcedureCall(name="ToggleWindow", args=(VarRef("ShownState"),)),
+        },
+    )
+
+    analyzer._walk_interact_object(interactor, context, ["Root", "Panel"])
+    first_plan = analyzer._interned_interact_object_plans[id(interactor)][1]
+    analyzer._walk_interact_object(interactor, context, ["Root", "Panel"])
+
+    assert analyzer._interned_interact_object_plans[id(interactor)][1] is first_plan
+    assert analyzer._get_usage(shown).read is True
+    assert analyzer._get_usage(shown).written is True
+    assert analyzer._get_usage(gate).read is True
+
+
+def test_interact_object_without_state_or_procedure_keeps_plain_tails() -> None:
+    tailed = Variable(name="PlainTail", datatype=ScalarDatatype.BOOLEAN)
+    analyzer = _analyzer()
+    context = _context(_env(tailed))
+    interactor = InteractObject(
+        type="SimpleInteract",
+        properties={"tails": [VarTail(direction="in", value="PlainTail")]},
+    )
+
+    analyzer._walk_interact_object(interactor, context, ["Root", "Panel"])
+
+    assert analyzer._get_usage(tailed).ui_read is True

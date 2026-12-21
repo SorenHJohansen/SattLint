@@ -9,6 +9,7 @@ import io
 import json
 import os
 import pickle
+import re
 import secrets
 import stat
 import uuid
@@ -45,14 +46,18 @@ __all__ = [
     "CacheableReport",
     "ManifestDocument",
     "ManifestEntry",
+    "ManifestSnapshot",
+    "analysis_report_cache_generation",
     "build_analysis_report_cache",
     "build_ast_cache",
     "cache_dir_location",
     "cacheable_report_payload",
+    "capture_manifest_snapshot",
     "compute_analysis_report_cache_key",
     "get_cache_dir",
     "get_cache_dir_or_none",
     "get_cache_manager",
+    "manifest_snapshot_still_current",
     "payloads_over_budget",
     "snapshot_manifest",
 ]
@@ -63,6 +68,27 @@ type ManifestEntry = tuple[int, int, str]
 
 #: One manifest maps every tracked source path to its recorded revision.
 type CacheManifest = dict[str, ManifestEntry]
+
+#: Whether the status-change instant is usable to prove a snapshot unchanged
+#: without re-hashing every file. Like the manifest verdict memo, this is true
+#: only on POSIX: Windows keeps the creation instant in ``st_ctime_ns``.
+_MANIFEST_SNAPSHOT_STATS_ARE_SOUND = os.name == "posix"
+
+
+@dataclass(frozen=True, slots=True)
+class ManifestSnapshot:
+    """A file manifest paired with the cheap stats captured beside it.
+
+    The manifest is the durable form written to disk. ``stats`` is the in-process
+    proof captured by the same scan, so a save can confirm the files still match
+    the bytes the expensive work read without hashing them twice. It is never
+    serialized. ``ctime_ns`` is checked only where it observes a status change;
+    elsewhere the save falls back to hashing the manifest again.
+    """
+
+    manifest: CacheManifest
+    #: ``(path, mtime_ns, size, ctime_ns)`` for every manifest entry.
+    stats: tuple[tuple[str, int, int, int], ...]
 
 
 class ManifestDocument(TypedDict):
@@ -75,6 +101,14 @@ class ManifestDocument(TypedDict):
 
     cache_key: str
     files: Mapping[str, ManifestEntry]
+
+
+@dataclass(frozen=True, slots=True)
+class AnalysisReportKeyTokens:
+    """The analyzer family and version tokens embedded in a report cache key."""
+
+    family: str
+    version: str
 
 
 CACHE_VERSION = (
@@ -104,8 +138,10 @@ _PICKLE_HMAC_KEY_NAME = ".sattlint-cache-key"
 _PICKLE_HMAC_KEY_DIR_NAME = "signing"
 _PICKLE_HMAC_SIZE = 32
 #: A single cache entry larger than this is refused instead of read into memory.
-#: An AST graph, a report, and a manifest are all far below it.
-MAX_CACHE_ENTRY_BYTES = 64 * 1024 * 1024
+#: Project graphs are larger than their source tree, and the default source
+#: project budget is 512 MiB, so the entry ceiling matches it instead of
+#: rejecting large but valid warm graphs. A manifest is far below the ceiling.
+MAX_CACHE_ENTRY_BYTES = 512 * 1024 * 1024
 #: The descriptor flags every cache entry open uses. ``O_NONBLOCK`` makes the
 #: open return instead of waiting, so a FIFO entry is refused by the
 #: regular-file check instead of blocking the process. ``O_NOFOLLOW`` is absent
@@ -278,6 +314,22 @@ def _read_regular_entry(path: Path, *, read_limit: int, size_limit: int = MAX_CA
     return data
 
 
+def _regular_cache_entry_is_available(path: Path, *, size_limit: int = MAX_CACHE_ENTRY_BYTES) -> bool:
+    """Whether *path* is a regular, non-link cache file within the read ceiling.
+
+    This is a cheap preflight check only. The keyed reader still opens and
+    verifies the bytes it uses; checking availability lets a batch caller refuse
+    a missing entry before paying any unpickle cost for its siblings.
+    """
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    if _is_symlink_or_reparse_point(info) or not stat.S_ISREG(info.st_mode):
+        return False
+    return 0 < info.st_size <= size_limit
+
+
 def _manifest_has_expected_shape(path: Path) -> bool:
     """Whether *path* holds a manifest header this module could have written.
 
@@ -393,8 +445,15 @@ def _manifest_document(loaded: object) -> ManifestDocument | None:
     return ManifestDocument(cache_key=cache_key, files=files)
 
 
-def _snapshot_manifest(files: Iterable[Path]) -> CacheManifest | None:
+def capture_manifest_snapshot(files: Iterable[Path]) -> ManifestSnapshot | None:
+    """Capture one manifest and its stat proof in a single pass over *files*.
+
+    The proof lets a later save confirm the same bytes without re-hashing every
+    file on a platform where the status-change instant observes writes. An empty
+    file set is not a cache entry at all.
+    """
     manifest: CacheManifest = {}
+    stats: list[tuple[str, int, int, int]] = []
     for path in files:
         stat_result = _safe_stat(path)
         if stat_result is None:
@@ -402,10 +461,36 @@ def _snapshot_manifest(files: Iterable[Path]) -> CacheManifest | None:
         digest = _source_digest(path)
         if digest is None:
             return None
-        manifest[str(path)] = (stat_result.st_mtime_ns, stat_result.st_size, digest)
-    # Nothing to validate against means nothing can ever go stale, so an empty
-    # file set is not a cache entry at all.
-    return manifest or None
+        path_str = str(path)
+        manifest[path_str] = (stat_result.st_mtime_ns, stat_result.st_size, digest)
+        stats.append((path_str, stat_result.st_mtime_ns, stat_result.st_size, stat_result.st_ctime_ns))
+    if not manifest:
+        return None
+    return ManifestSnapshot(manifest=manifest, stats=tuple(stats))
+
+
+def manifest_snapshot_still_current(snapshot: ManifestSnapshot) -> bool:
+    """Whether *snapshot* still describes the files on disk.
+
+    The recorded modification instant and size must match every entry, and on a
+    platform with an observable status-change instant the status-change instant
+    must match too so a same-size edit with a restored modification instant is
+    still noticed.
+    """
+    if len(snapshot.stats) != len(snapshot.manifest):
+        return False
+    for path_str, mtime_ns, size, ctime_ns in snapshot.stats:
+        info = _safe_stat(Path(path_str))
+        if info is None or info.st_mtime_ns != mtime_ns or info.st_size != size:
+            return False
+        if _MANIFEST_SNAPSHOT_STATS_ARE_SOUND and info.st_ctime_ns != ctime_ns:
+            return False
+    return True
+
+
+def _snapshot_manifest(files: Iterable[Path]) -> CacheManifest | None:
+    snapshot = capture_manifest_snapshot(files)
+    return None if snapshot is None else snapshot.manifest
 
 
 def snapshot_manifest(files: Iterable[Path]) -> CacheManifest | None:
@@ -697,6 +782,11 @@ def _save_pickle_payload(path: Path, payload: object) -> None:
         raise OSError(f"Could not create the cache signing key for {path}")
 
     pickled_payload = pickle.dumps(payload, protocol=pickle.HIGHEST_PROTOCOL)
+    envelope_bytes = len(_PICKLE_CACHE_MAGIC) + _SIGNATURE_HEX_LENGTH + 1
+    if envelope_bytes + len(pickled_payload) > MAX_CACHE_ENTRY_BYTES:
+        # An entry above the read ceiling could never be loaded, so writing it
+        # would only cost time and disk space.
+        raise OSError(f"cache entry for {path} exceeds the {MAX_CACHE_ENTRY_BYTES}-byte read ceiling")
     signature = hmac.new(key, pickled_payload, hashlib.sha256).hexdigest().encode("ascii")
     temp_path = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
 
@@ -800,7 +890,8 @@ def _normalize_cache_dir(cache_dir: Path) -> Path:
 # own; bump this tag only when the key's inputs or their encoding change.
 # Version 2 adds the project's [string_capacities] table to the key.
 # Version 3 adds the cached model version and the signed manifest.
-CACHE_KEY_SCHEMA_VERSION = 3
+# Version 4 adds generation and analyzer-version tokens so stale entries can be pruned automatically.
+CACHE_KEY_SCHEMA_VERSION = 4
 #: The shape of the project and AST model a cache entry holds. A pickle is decoded
 #: against the classes loaded now, so an entry written by a build with a different
 #: model shape must miss even when the key schema is unchanged. Bump this when a
@@ -820,8 +911,11 @@ CACHE_MODEL_VERSION = 3
 #: version 4 lets a compiled runtime picture expand a private dependency type;
 #: version 5 lets runtime picture reconstruction opt out of source-level privacy
 #: when a private type is nested inside a public one; version 8 resolves quoted
-#: identifier segments through the parser's segment model.
-CACHE_FOUNDATION_VERSION = 8
+#: identifier segments through the parser's segment model; version 9 caches
+#: parsed identifier reference segments per scope lookup; version 10 caches
+#: scope path tuples, nearest declarations, typedef static envs, and bounds the
+#: canonical-path key cache.
+CACHE_FOUNDATION_VERSION = 10
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol
 # objects from a different parse than the one the analyzers hold, so identity-based lookups
@@ -829,6 +923,81 @@ CACHE_FOUNDATION_VERSION = 8
 
 _SINGLE_PATH_CONFIG_KEYS = frozenset({"program_dir", "ABB_lib_dir", "icf_dir"})
 _PATH_LIST_CONFIG_KEYS = frozenset({"other_lib_dirs"})
+
+#: The analyzer scope generation folded into report keys. Bump when the report
+#: input view changes without changing the cached model shape.
+ANALYSIS_SCOPE_VERSION = 3
+_GRAPH_KEY_PREFIX = "g1"
+_ANALYSIS_REPORT_KEY_PREFIX = "r1"
+_KEY_TOKEN_LENGTH = 16
+_CACHE_KEY_DIGEST_LENGTH = 64
+_GRAPH_KEY_PATTERN = re.compile(
+    rf"^{_GRAPH_KEY_PREFIX}\.([0-9a-f]{{{_KEY_TOKEN_LENGTH}}})\.([0-9a-f]{{{_CACHE_KEY_DIGEST_LENGTH}}})$"
+)
+_LEGACY_GRAPH_KEY_PATTERN = re.compile(rf"^[0-9a-f]{{{_CACHE_KEY_DIGEST_LENGTH}}}$")
+_ANALYSIS_REPORT_KEY_PATTERN = re.compile(
+    rf"^{_ANALYSIS_REPORT_KEY_PREFIX}\.([0-9a-f]{{{_KEY_TOKEN_LENGTH}}})"
+    rf"\.([0-9a-f]{{{_KEY_TOKEN_LENGTH}}})\.([0-9a-f]{{{_CACHE_KEY_DIGEST_LENGTH}}})$"
+)
+
+
+def _key_token(value: str) -> str:
+    """A short stable token used for grouping cache entries by generation."""
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:_KEY_TOKEN_LENGTH]
+
+
+def _graph_cache_generation() -> str:
+    return _key_token(
+        ":".join(
+            (
+                str(CACHE_VERSION),
+                str(CACHE_KEY_SCHEMA_VERSION),
+                str(CACHE_MODEL_VERSION),
+                str(CACHE_FOUNDATION_VERSION),
+                parser_api.PARSER_VERSION,
+            )
+        )
+    )
+
+
+def analysis_report_cache_generation() -> str:
+    """The directory name for the active analysis-report generation."""
+    return (
+        f"v{ANALYSIS_REPORT_CACHE_VERSION}"
+        f"-s{CACHE_KEY_SCHEMA_VERSION}"
+        f"-m{CACHE_MODEL_VERSION}"
+        f"-f{CACHE_FOUNDATION_VERSION}"
+        f"-a{ANALYSIS_SCOPE_VERSION}"
+        f"-p{parser_api.PARSER_VERSION}"
+    )
+
+
+def _graph_cache_key_generation(key: str) -> str | None:
+    match = _GRAPH_KEY_PATTERN.fullmatch(key)
+    return None if match is None else match.group(1)
+
+
+def _graph_cache_key_is_unreachable(key: str) -> bool:
+    """Whether a graph-cache key cannot be read by this build.
+
+    Structured keys carry the generation that wrote them; a plain 64-digit key
+    is a legacy entry from before the token was added.
+    """
+    generation = _graph_cache_key_generation(key)
+    if generation is not None:
+        return generation != _graph_cache_generation()
+    return _LEGACY_GRAPH_KEY_PATTERN.fullmatch(key) is not None
+
+
+def _analysis_report_cache_key_tokens(key: str) -> AnalysisReportKeyTokens | None:
+    """The analyzer-family and version tokens of a structured report key."""
+    match = _ANALYSIS_REPORT_KEY_PATTERN.fullmatch(key)
+    return None if match is None else AnalysisReportKeyTokens(match.group(1), match.group(2))
+
+
+def _analysis_report_family_tokens(analyzer_key: str, analyzer_version: str | None) -> AnalysisReportKeyTokens:
+    """The family and version tokens a report key carries for one analyzer."""
+    return AnalysisReportKeyTokens(_key_token(analyzer_key), _key_token(analyzer_version or ""))
 
 
 def _canonical_cache_path(raw_value: object) -> str:
@@ -909,7 +1078,7 @@ def compute_cache_key(cfg: Mapping[str, object], *, analysis_target: str | None 
         else:
             payload[key] = _canonical_cache_value(raw_value)
     payload["root_state"] = _root_state_fingerprint(cfg)
-    return _cache_key_digest(payload)
+    return f"{_GRAPH_KEY_PREFIX}.{_graph_cache_generation()}.{_cache_key_digest(payload)}"
 
 
 def _root_state_fingerprint(cfg: Mapping[str, object]) -> list[list[JsonValue]]:
@@ -959,10 +1128,11 @@ def compute_analysis_report_cache_key(
         # reused. Generation 3 also covers the presented-cache switch to the
         # scoped picture, so an entry written against the full project view is
         # never replayed.
-        "analysis_scope": 3,
+        "analysis_scope": ANALYSIS_SCOPE_VERSION,
         "settings": _analysis_settings_fingerprint(analysis_settings),
     }
-    return _cache_key_digest(payload)
+    tokens = _analysis_report_family_tokens(analyzer_key, analyzer_version)
+    return f"{_ANALYSIS_REPORT_KEY_PREFIX}.{tokens.family}.{tokens.version}.{_cache_key_digest(payload)}"
 
 
 def _analysis_settings_fingerprint(analysis_settings: object) -> str:

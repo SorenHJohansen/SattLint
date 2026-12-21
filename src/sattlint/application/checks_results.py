@@ -9,7 +9,7 @@ from typing import Literal
 from ..core.timings import NamedTimings, PhaseTiming, TimingBottleneck
 from ..models.load_diagnostics import SuppressedParserDiagnostic
 from ..project.support import LoadFailureDetail, LoadFailureKind
-from ..runs import RunModuleRecord
+from ..runs import RunModuleRecord, RunRecord
 from .findings import AnalysisFinding
 
 #: How much of an analyzer's human-readable report the run emits.
@@ -122,6 +122,9 @@ class ChecksRunResult:
     #: Per-target load completeness, in target order. Targets that never loaded
     #: have no entry; they are already in ``failures``.
     completeness: tuple[TargetCompleteness, ...] = ()
+    #: The record a persisted run already wrote, reused by callers that need
+    #: the same record for filtering or reporting without building it twice.
+    stored_record: RunRecord | None = field(default=None, repr=False, compare=False)
 
     @property
     def total_failed_targets(self) -> int:

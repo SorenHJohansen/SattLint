@@ -22,7 +22,7 @@ from ..analyzers.shared.instance_paths import (
     rewrite_typedef_paths,
     scoped_analysis_basepicture,
 )
-from ..cache import AnalysisReportCache, CacheManifest
+from ..cache import AnalysisReportCache, CacheManifest, ManifestSnapshot
 from ..cache.decoding import as_object_mapping, as_sequence
 from ..config.types import ConfigDict
 from ..core import profiling as profiling_module
@@ -44,6 +44,7 @@ from .checks_results import ChecksAnalyzerResult, ChecksTargetResult, ReportDeta
 from .findings import FindingSourceIndex, build_source_index, extract_report_findings, locate_findings
 
 __all__ = [
+    "PRESENTATION_ENTRY_KEY",
     "AnalyzerExecution",
     "CachedTargetProbe",
     "TargetExecution",
@@ -71,9 +72,9 @@ class TargetExecution:
     profiler: profiling_module.ProfileRecorder
     target_is_library_fn: Callable[[ConfigDict, BasePicture, ProjectGraph], bool]
     emit_line: Callable[[str], None]
-    # The module tree only feeds a persisted run record's navigation tree, so a run
-    # that will not be stored must not pay to build it.
-    build_module_tree: bool = True
+    # The module tree is an explicit opt-in for callers that consume the live
+    # tree; stored run records omit it and rebuild navigation from findings.
+    build_module_tree: bool = False
     progress: ProgressCallback | None = None
     #: How much of each analyzer's report the run emits and records.
     report_detail: ReportDetail = "full"
@@ -435,7 +436,7 @@ class _PresentedReportCache:
         report: object,
         files: Iterable[Path],
         presented: bool = False,
-        snapshot: CacheManifest | None = None,
+        snapshot: CacheManifest | ManifestSnapshot | None = None,
     ) -> bool:
         for attribute in ("issues", "hits"):
             records = getattr(report, attribute, None)
@@ -465,14 +466,14 @@ class _TargetPresentation:
 #: Reserved report-cache entry that carries a target's presentation. The key
 #: space is the analyzer key space, so the reserved name is not a selectable
 #: analyzer and can never collide with a real report.
-_PRESENTATION_ENTRY_KEY = "@target-presentation"
+PRESENTATION_ENTRY_KEY = "@target-presentation"
 
 
 def _presentation_cache_key(
     report_cache_key: Callable[[str, str], str],
     project_key: str,
 ) -> str:
-    return report_cache_key(project_key, _PRESENTATION_ENTRY_KEY)
+    return report_cache_key(project_key, PRESENTATION_ENTRY_KEY)
 
 
 def _save_target_presentation(
@@ -488,8 +489,19 @@ def _save_target_presentation(
     if metadata is None:
         return
     project_key, manifest_files = metadata
-    execution.report_cache.save(
-        _presentation_cache_key(execution.report_cache_key, project_key),
+    cache = execution.report_cache
+    key = _presentation_cache_key(execution.report_cache_key, project_key)
+    save_if_changed = getattr(cache, "save_if_changed", None)
+    if callable(save_if_changed):
+        save_if_changed(
+            key,
+            report=_TargetPresentation(module=module_tree),
+            files=manifest_files,
+            presented=True,
+        )
+        return
+    cache.save(
+        key,
         report=_TargetPresentation(module=module_tree),
         files=manifest_files,
         presented=True,
@@ -564,6 +576,7 @@ def execute_target(
             _PresentedReportCache(execution.report_cache, analysis_bp),
         )
     )
+    snapshot_cache = report_cache_module.ManifestSnapshotCache() if report_cache is not None else None
     run = analyzer_workers.AnalyzerRun(
         cfg=execution.cfg,
         target_name=target_name,
@@ -573,6 +586,7 @@ def execute_target(
         report_cache_key=execution.report_cache_key,
         specs={spec.key: spec for spec in execution.per_target_analyzers},
         report_detail=execution.report_detail,
+        snapshot_cache=snapshot_cache,
     )
     executions = _iter_analyzer_executions(
         run,
@@ -656,6 +670,8 @@ class CachedTargetProbe:
 
     result: ChecksTargetResult
     load_duration_ms: float
+    #: The project cache key the probe already computed, reused for metadata.
+    project_key: str = ""
 
 
 # A report saved before the presented form was stored still names a module type
@@ -685,17 +701,12 @@ def _ordered_per_target_specs(specs: Sequence[AnalyzerSpec]) -> tuple[AnalyzerSp
     return tuple(specs_by_key[key] for key in ordered_keys)
 
 
-def _probe_module_tree(
-    report_cache: AnalysisReportCache,
-    *,
-    presentation_key: str,
-) -> RunModuleRecord | None:
-    """A target's cached module tree, or ``None`` when it is not proven current.
+def _probe_module_tree(payload: object) -> RunModuleRecord | None:
+    """A target's cached module tree from an already proven payload.
 
-    ``load`` returns an entry only after its manifest proved the files on disk
-    unchanged, so a returned tree describes the bytes this run would parse.
+    The batch load proved the entry current, so a returned tree describes the
+    bytes this run would parse.
     """
-    payload = report_cache.load(presentation_key)
     payload_map = payload if as_object_mapping(payload) else None
     if payload_map is None or "report" not in payload_map:
         return None
@@ -749,31 +760,43 @@ def _probe_target(
         # reports current must not hide it.
         return None
 
+    # Classification needs only discovery, so an unclassifiable target declines
+    # before any report payload is read or deserialized.
+    is_library = project_loading_module.target_is_library_by_name(cfg, target_name)
+    if is_library is None:
+        # Classification is part of the target result, and discovery could not
+        # answer it, so the graph path must produce it.
+        return None
+
     project_key = project_cache_key_fn(cfg, target_name)
+    cache_keys = [(spec, report_cache_key(project_key, spec.key)) for spec in specs]
+    presentation_key = _presentation_cache_key(report_cache_key, project_key) if build_module_tree else None
+    load_keys = [cache_key for _spec, cache_key in cache_keys]
+    if presentation_key is not None:
+        load_keys.append(presentation_key)
+
+    payloads = report_cache.load_many_if_current(load_keys)
+    if payloads is None:
+        return None
+
     module: RunModuleRecord | None = None
-    if build_module_tree:
-        # A stored run record navigates this target's modules. Without the
-        # cached tree the record would lose that navigation, so the full path
-        # must rebuild it.
-        module = _probe_module_tree(
-            report_cache,
-            presentation_key=_presentation_cache_key(report_cache_key, project_key),
-        )
+    if presentation_key is not None:
+        module = _probe_module_tree(payloads.get(presentation_key))
         if module is None:
             return None
+
     analyzer_results: list[ChecksAnalyzerResult] = []
     analyzer_timings_ms: dict[str, float] = {}
     analyzer_phase_timings_ms: dict[str, tuple[PhaseTiming, ...]] = {}
-    cache_keys = [(spec, report_cache_key(project_key, spec.key)) for spec in specs]
     for spec, cache_key in cache_keys:
         started_at = perf_counter()
-        loaded_payload = report_cache.load(cache_key)
+        loaded_payload = payloads.get(cache_key)
         payload_map = loaded_payload if as_object_mapping(loaded_payload) else None
         if payload_map is None or "report" not in payload_map:
             return None
 
         report = payload_map["report"]
-        if _report_needs_instance_path_rewrite(report) and payload_map.get("presented") is not True:
+        if payload_map.get("presented") is not True and _report_needs_instance_path_rewrite(report):
             # This entry predates the presented form. Keeping it would make
             # every run fall back forever, because a hit never rewrites what it
             # returns, so drop every entry for the target and let the full path
@@ -812,11 +835,6 @@ def _probe_target(
             )
         )
 
-    is_library = project_loading_module.target_is_library_by_name(cfg, target_name)
-    if is_library is None:
-        # Classification is part of the target result, and discovery could not
-        # answer it, so the graph path must produce it.
-        return None
     return ChecksTargetResult(
         target_name=target_name,
         is_library=is_library,
@@ -839,10 +857,10 @@ def probe_cached_targets(
 
     A target is proven only when every selected per-target analyzer has a
     report entry whose file snapshot still matches and whose report needs no
-    graph-derived rewrite. A run that must also report a module tree needs the
-    tree to be cached with those reports; otherwise that target takes the full
-    path. A profile record is never cached, so profiling disables the short cut
-    for the whole run.
+    graph-derived rewrite. A run that explicitly consumes a live module tree
+    also needs the cached tree with those reports; otherwise that target takes
+    the full path. A profile record is never cached, so profiling disables the
+    short cut for the whole run.
     """
     if refresh_ast or execution.report_cache is None:
         return {}
@@ -854,9 +872,18 @@ def probe_cached_targets(
     report_cache = execution.report_cache
     target_list = list(target_names)
     files_by_target, source_files = _configured_source_files(cfg)
+    base_source_index = build_source_index(unit_file=None, source_files=source_files)
+
     probes: dict[str, CachedTargetProbe] = {}
     for target_name in target_list:
         started_at = perf_counter()
+        target_project_key = ""
+
+        def project_key_for_target(key_cfg: ConfigDict, name: str) -> str:
+            nonlocal target_project_key
+            target_project_key = project_cache_key_fn(key_cfg, name)
+            return target_project_key
+
         result = _probe_target(
             cfg,
             target_name,
@@ -864,10 +891,10 @@ def probe_cached_targets(
             target_names=target_list,
             report_cache=report_cache,
             report_cache_key=execution.report_cache_key,
-            project_cache_key_fn=project_cache_key_fn,
-            source_index=build_source_index(
+            project_cache_key_fn=project_key_for_target,
+            source_index=replace(
+                base_source_index,
                 unit_file=files_by_target.get(unit_key(target_name)),
-                source_files=source_files,
             ),
             build_module_tree=execution.build_module_tree,
             report_detail=execution.report_detail,
@@ -877,6 +904,7 @@ def probe_cached_targets(
         probes[target_name] = CachedTargetProbe(
             result=result,
             load_duration_ms=round((perf_counter() - started_at) * 1000, 3),
+            project_key=target_project_key,
         )
     return probes
 

@@ -97,26 +97,29 @@ stale index. The parser keeps its own per-target lookup, but the shared
 SattLint lookup no longer rebuilds the root index for each target.
 
 Before a target is loaded, the run probes the analysis report cache for every
-selected per-target analyzer. When every report entry is valid for its own file
-snapshot, exposes a summary, is stored in the presented form (or needs no
-definition-path rewrite), and the target can be classified as a program or
-library from discovery alone, the target is reported from the cache without
-loading, validating, or converting its graph. This is the warm path. A changed
-file, a changed analyzer setting, a missing or stale report, a module-tree or
-profile requirement, an input-limit failure, or an unclassifiable target falls
-back to the normal load. The fallback is the correctness rule; the shortcut
-never guesses.
+selected per-target analyzer. The probe declines cheaply on an input-limit
+failure, an unclassifiable target, or a missing or stale entry: it proves every
+manifest and payload is available before deserializing any report, then checks
+that each report exposes a summary, is stored in the presented form (or needs
+no definition-path rewrite), and is valid for its own file snapshot. When every
+check passes, the target is reported from the cache without loading, validating,
+or converting its graph. This is the warm path. A changed file, a changed
+analyzer setting, a missing or stale report, a profile requirement, or an
+input-limit failure falls back to the normal load. The fallback is the
+correctness rule; the shortcut never guesses.
 
-A persisted run needs the module tree for the Results view. Once a presentation
-entry exists beside the reports, a later run can take the warm path and reuse
-the stored tree; until then it loads the graph to build one. A run that does not
-save history, including the benchmark's `--no-save` measurements, does not need
-the tree at all.
+Stored runs do not embed the module tree; the Results view rebuilds navigation
+from each finding's module path. Module-tree construction is therefore an
+explicit opt-in for live callers that consume a target's `module` field. Those
+callers cache a presentation entry beside the reports and reuse it on a warm
+run; CLI analyze and the interactive child process leave the tree off and do
+not require a presentation entry to take the warm path.
 
 The report cache stores reports in the form the run presents, including the
-instance-path rewrite, so a warm hit reproduces invoked-scope findings without
-rebuilding the module tree. The key includes the analysis-scope generation, so
-a report produced against the old full-namespace view is not reused.
+instance-path rewrite, so a presented warm hit reproduces invoked-scope findings
+without rebuilding the module tree or rewriting its issue paths again. The key
+includes the analysis-scope generation, so a report produced against the old
+full-namespace view is not reused.
 
 ## 5. Analysis context
 

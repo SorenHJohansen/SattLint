@@ -4,15 +4,25 @@ The harness runs the real CLI in a subprocess so startup, project loading, and
 analysis are all inside the measurement. Each repetition gets a fresh HOME and
 XDG tree, so the user configuration and cache never participate.
 
-The modes cover the unsaved paths (``cold``, ``warm``, ``no_cache``) and the
-stored path (``saved``), plus a warm run after one unit's source changed
+The modes cover the unsaved cache states (``cold``, report-warm ``warm``,
+graph-warm ``no_cache``, parser-cache-warm graph rebuild ``refresh_ast``), the
+stored path (``saved``), and a warm run after one unit's source changed
 (``edit``). A stored run is the default shape of a normal run, so the harness
 gates it against the unsaved warm run instead of leaving the persisted path
 unmeasured.
 
-Ratios, not absolute wall-clock times, are the merge gate on shared CI
-runners. An optional local absolute comparison against a baseline you pass with
+Ratios are paired per repetition and reduced by median, rather than dividing
+medians from different samples. They are the merge gate on shared CI runners.
+An optional local absolute comparison against a baseline you pass with
 ``--baseline PATH`` remains available for a single fixed machine.
+
+The generated scenarios include the simple single-type unit template and a
+parametric layered closure project with nested types, repeated instances, and
+repeated plus field-prefixed parameter mappings. Structural counts are recorded
+in the result JSON. A separate opt-in large fixture gate (``--large-fixture``)
+generates a project whose cached graph crosses the old 64 MiB cache ceiling with
+thousands of typedefs, contexts, and mappings; it is never part of the default
+CI run.
 
 A separate fixture check analyzes the committed branch-heavy performance corpus
 and gates three things: peak RSS against ``--max-rss-mb`` (512 MB by default),
@@ -43,6 +53,7 @@ import sys
 import tempfile
 import time
 import tomllib
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -50,19 +61,27 @@ from typing import Literal, cast
 
 import sattlint
 from sattlint.analyzers.registry import get_selectable_analyzer_keys
+from sattlint.cache import (
+    MAX_CACHE_ENTRY_BYTES,
+    analysis_report_cache_generation,
+)
 from sattlint.parser_api import PARSER_VERSION
 
 from .generate_project import (
     BENCHMARK_ANALYZERS,
     FINDINGS_PER_UNIT,
     GeneratedProject,
+    ParametricShape,
+    StructuralCounts,
+    generate_parametric_project,
     generate_project,
     unit_name,
 )
 
-Mode = Literal["cold", "warm", "no_cache", "saved", "edit"]
+Mode = Literal["cold", "warm", "no_cache", "refresh_ast", "saved", "edit"]
+ShapeName = Literal["simple", "parametric"]
 
-MODES: tuple[Mode, ...] = ("cold", "warm", "no_cache", "saved")
+MODES: tuple[Mode, ...] = ("cold", "warm", "no_cache", "refresh_ast", "saved")
 
 #: Every mode the harness collects, in reporting order. ``edit`` belongs to one
 #: scenario only.
@@ -101,6 +120,33 @@ LIBRARY_FIXTURE_PROJECT = BENCH_ROOT.parent / "tests" / "fixtures" / "perf_corpu
 #: failing long before a runaway library frontier starts swapping.
 DEFAULT_MAX_LIBRARY_RSS_MB = 256.0
 DEFAULT_MAX_LIBRARY_SECONDS = 30.0
+
+#: Default shape of the generated parametric closure scenario measured in the
+#: merge gate. The shape stays small enough for shared CI while exercising
+#: layered roots, nested instances, repeated mappings, and field-prefixed
+#: mappings.
+DEFAULT_CLOSURE_LAYERS = 2
+DEFAULT_CLOSURE_UNITS_PER_LAYER = 2
+DEFAULT_CLOSURE_INSTANCES_PER_UNIT = 2
+DEFAULT_CLOSURE_NESTED_INSTANCES = 1
+DEFAULT_CLOSURE_TYPES_PER_UNIT = 24
+
+#: Opt-in large fixture shape. It generates 2,400 record and module typedefs,
+#: thousands of concrete contexts and mappings, and a cached graph whose
+#: pickled payload crosses 64 MiB. It is intentionally excluded from default
+#: CI and run with ``--large-fixture`` on a local machine or nightly job.
+DEFAULT_LARGE_LAYERS = 3
+DEFAULT_LARGE_UNITS_PER_LAYER = 2
+DEFAULT_LARGE_INSTANCES_PER_UNIT = 1
+DEFAULT_LARGE_NESTED_INSTANCES = 1
+DEFAULT_LARGE_TYPES_PER_UNIT = 200
+DEFAULT_LARGE_BODY_REPETITIONS = 80
+DEFAULT_LARGE_MAX_RSS_MB = 4096.0
+DEFAULT_LARGE_MAX_SECONDS = 1800.0
+DEFAULT_LARGE_MIN_PAYLOAD_MIB = 64.0
+DEFAULT_LARGE_MIN_DEFINITIONS = 1000
+DEFAULT_LARGE_MIN_CONTEXTS = 1000
+DEFAULT_LARGE_MIN_MAPPING_LINKS = 1000
 
 #: Minimum finding counts by kind for the branch-heavy fixture. The fixture is
 #: deterministic, so a zero or sharply lower count means an analyzer stopped
@@ -158,6 +204,12 @@ RATIO_LIMITS: dict[str, float] = {
     # A one-unit edit must not invalidate the whole cache. The measured value
     # is near 1.4; a full reload of every target lands far above this.
     "edit_over_warm": 6.0,
+    # Local --repeats 1 calibration on the default scenarios peaked near 0.79
+    # for parser-cache-warm refresh over cold and 0.45 for graph-warm over cold.
+    # Losing the parser cache makes refresh approach cold (1.0), and losing the
+    # graph cache makes graph-warm approach refresh (about 0.79).
+    "refresh_over_cold": 0.90,
+    "graph_warm_over_cold": 0.65,
 }
 
 #: The optional local absolute budget allows this much growth over the baseline
@@ -175,14 +227,44 @@ class ScenarioSpec:
     units: int
     lines_per_unit: int
     modes: tuple[Mode, ...]
+    shape: ShapeName = "simple"
+    parametric_shape: ParametricShape | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CacheStats:
+    """On-disk cache contents after one measured invocation."""
+
+    ast_entries: int
+    ast_bytes: int
+    max_ast_payload_bytes: int
+    report_entries: int
+    report_bytes: int
+    manifest_entries: int
+    run_records: int
+
+    def as_dict(self) -> dict[str, int]:
+        return {
+            "ast_entries": self.ast_entries,
+            "ast_bytes": self.ast_bytes,
+            "max_ast_payload_bytes": self.max_ast_payload_bytes,
+            "report_entries": self.report_entries,
+            "report_bytes": self.report_bytes,
+            "manifest_entries": self.manifest_entries,
+            "run_records": self.run_records,
+        }
 
 
 @dataclass(frozen=True, slots=True)
 class ModeTimings:
     samples_ms: Mapping[Mode, tuple[float, ...]] = field(default_factory=dict[Mode, tuple[float, ...]])
+    peak_kb: Mapping[Mode, tuple[int | None, ...]] = field(default_factory=dict[Mode, tuple[int | None, ...]])
 
     def samples(self, mode: Mode) -> tuple[float, ...]:
         return self.samples_ms.get(mode, ())
+
+    def peaks(self, mode: Mode) -> tuple[int | None, ...]:
+        return self.peak_kb.get(mode, ())
 
     def median(self, mode: Mode) -> float:
         samples = self.samples(mode)
@@ -196,6 +278,10 @@ class ScenarioMeasurement:
     spec: ScenarioSpec
     total_lines: int
     timings: ModeTimings
+    units: int = 0
+    lines_per_unit: int = 0
+    structure: StructuralCounts | None = None
+    cache_stats: Mapping[Mode, tuple[CacheStats, ...]] = field(default_factory=dict[Mode, tuple[CacheStats, ...]])
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,6 +415,76 @@ class LibraryFixtureCheck:
         return self.rss_passed and self.time_passed
 
 
+LARGE_MODES: tuple[Mode, ...] = ("cold", "no_cache", "warm")
+
+
+@dataclass(frozen=True, slots=True)
+class LargeFixtureRun:
+    peak_kb: int | None
+    elapsed_ms: float
+    cache_stats: CacheStats
+
+
+@dataclass(frozen=True, slots=True)
+class LargeFixtureCheck:
+    """RSS, wall-clock, payload-size, and structure gates for the opt-in fixture."""
+
+    structure: StructuralCounts
+    runs: Mapping[Mode, LargeFixtureRun]
+    rss_limit_mb: float
+    time_limit_seconds: float
+    min_payload_mib: float
+    min_definitions: int
+    min_contexts: int
+    min_mapping_links: int
+    min_unique_links: int
+
+    @property
+    def ordered_runs(self) -> tuple[tuple[Mode, LargeFixtureRun], ...]:
+        return tuple((mode, self.runs[mode]) for mode in LARGE_MODES if mode in self.runs)
+
+    @property
+    def max_payload_bytes(self) -> int:
+        return max((run.cache_stats.max_ast_payload_bytes for run in self.runs.values()), default=0)
+
+    @property
+    def max_payload_mib(self) -> float:
+        return self.max_payload_bytes / (1024.0 * 1024.0)
+
+    @property
+    def payload_passed(self) -> bool:
+        return self.min_payload_mib * 1024.0 * 1024.0 <= self.max_payload_bytes <= MAX_CACHE_ENTRY_BYTES
+
+    @property
+    def structure_passed(self) -> bool:
+        return (
+            self.structure.targets >= 1
+            and self.structure.module_type_definitions >= self.min_definitions
+            and self.structure.concrete_contexts >= self.min_contexts
+            and self.structure.mapping_links >= self.min_mapping_links
+            and self.structure.unique_mapping_links >= self.min_unique_links
+            and self.structure.expected_findings > 0
+        )
+
+    @property
+    def rss_passed(self) -> bool:
+        return all(run.peak_kb is None or run.peak_kb / 1024.0 <= self.rss_limit_mb for _mode, run in self.ordered_runs)
+
+    @property
+    def time_passed(self) -> bool:
+        return all(run.elapsed_ms <= self.time_limit_seconds * 1000.0 for _mode, run in self.ordered_runs)
+
+    @property
+    def runs_present(self) -> bool:
+        return all(mode in self.runs for mode in LARGE_MODES)
+
+    @property
+    def passed(self) -> bool:
+        return (
+            self.runs_present and self.payload_passed and self.structure_passed and self.rss_passed and self.time_passed
+        )
+
+
 def _positive_int(value: str) -> int:
     try:
         parsed = int(value)
@@ -428,17 +584,49 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--json-out", type=Path, help="Write the full result document to this path.")
     parser.add_argument("--keep-work-dir", action="store_true", help="Keep the generated projects and caches.")
     parser.add_argument("--self-check", action="store_true", help="Check the ratio gate against synthetic timings.")
+    parser.add_argument("--closure-layers", type=_positive_int, default=DEFAULT_CLOSURE_LAYERS)
+    parser.add_argument("--closure-units-per-layer", type=_positive_int, default=DEFAULT_CLOSURE_UNITS_PER_LAYER)
+    parser.add_argument("--closure-instances-per-unit", type=_positive_int, default=DEFAULT_CLOSURE_INSTANCES_PER_UNIT)
+    parser.add_argument("--closure-nested-instances", type=_positive_int, default=DEFAULT_CLOSURE_NESTED_INSTANCES)
+    parser.add_argument("--closure-types-per-unit", type=_positive_int, default=DEFAULT_CLOSURE_TYPES_PER_UNIT)
+    parser.add_argument(
+        "--large-fixture",
+        action="store_true",
+        help="Also run the opt-in generated large fixture whose cached graph crosses 64 MiB.",
+    )
+    parser.add_argument("--large-layers", type=_positive_int, default=DEFAULT_LARGE_LAYERS)
+    parser.add_argument("--large-units-per-layer", type=_positive_int, default=DEFAULT_LARGE_UNITS_PER_LAYER)
+    parser.add_argument("--large-instances-per-unit", type=_positive_int, default=DEFAULT_LARGE_INSTANCES_PER_UNIT)
+    parser.add_argument("--large-nested-instances", type=_positive_int, default=DEFAULT_LARGE_NESTED_INSTANCES)
+    parser.add_argument("--large-types-per-unit", type=_positive_int, default=DEFAULT_LARGE_TYPES_PER_UNIT)
+    parser.add_argument("--large-body-repetitions", type=_positive_int, default=DEFAULT_LARGE_BODY_REPETITIONS)
+    parser.add_argument("--large-max-rss-mb", type=_positive_float, default=DEFAULT_LARGE_MAX_RSS_MB)
+    parser.add_argument("--large-max-seconds", type=_positive_float, default=DEFAULT_LARGE_MAX_SECONDS)
+    parser.add_argument("--large-min-payload-mib", type=_positive_float, default=DEFAULT_LARGE_MIN_PAYLOAD_MIB)
     return parser
+
+
+def _closure_shape(args: argparse.Namespace) -> ParametricShape:
+    return ParametricShape(
+        layers=args.closure_layers,
+        units_per_layer=args.closure_units_per_layer,
+        instances_per_unit=args.closure_instances_per_unit,
+        nested_instances=args.closure_nested_instances,
+        types_per_unit=args.closure_types_per_unit,
+    )
 
 
 def _scenario_specs(args: argparse.Namespace) -> tuple[ScenarioSpec, ...]:
     if args.units_large <= args.units_small:
         raise BenchmarkError("--units-large must be greater than --units-small")
     dense_lines = args.lines_per_unit * args.dense_line_multiplier
+    shape = _closure_shape(args)
+    closure_units = shape.layers * shape.units_per_layer
     return (
         ScenarioSpec("small", args.units_small, args.lines_per_unit, MODES),
         ScenarioSpec("large", args.units_large, args.lines_per_unit, MODES),
         ScenarioSpec("dense", args.units_small, dense_lines, WARM_MODES),
+        ScenarioSpec("closure", closure_units, 0, MODES, shape="parametric", parametric_shape=shape),
         ScenarioSpec("edit", args.units_small, args.lines_per_unit, ("edit",)),
     )
 
@@ -515,6 +703,8 @@ def _analyze_command(project_file: Path, mode: Mode) -> list[str]:
         command.append("--no-save")
     if mode == "no_cache":
         command.append("--no-cache")
+    elif mode == "refresh_ast":
+        command.extend(["--no-cache", "--refresh-ast"])
     return command
 
 
@@ -567,15 +757,28 @@ def _assert_correct(document: Mapping[str, object], generated: GeneratedProject)
     by_kind = _mapping(summary.get("by_kind"), "summary.by_kind")
     observed_targets = _int_field(summary, "targets", "summary")
     observed_findings = _int_field(summary, "findings", "summary")
-    never_read = _int_field(by_kind, "never_read", "summary.by_kind")
-    unused_type = _int_field(by_kind, "module.unused_type", "summary.by_kind")
-    write_without_effect = _int_field(by_kind, "write_without_effect", "summary.by_kind")
 
     if len(targets) != generated.expected_targets or observed_targets != generated.expected_targets:
         raise BenchmarkError(
             f"expected {generated.expected_targets} targets, "
             f"got {len(targets)} listed and {observed_targets} summarized"
         )
+    failures = document.get("failures")
+    if isinstance(failures, list) and cast(list[object], failures):
+        raise BenchmarkError(f"analysis reported {len(cast(list[object], failures))} target failures")
+    if generated.shape == "parametric":
+        if observed_findings < generated.expected_findings:
+            raise BenchmarkError(
+                f"expected at least {generated.expected_findings} findings for the parametric shape, "
+                f"got {observed_findings} total in {dict(by_kind)}"
+            )
+        if not by_kind:
+            raise BenchmarkError("expected the parametric shape to report findings, got an empty by_kind map")
+        return
+
+    never_read = _int_field(by_kind, "never_read", "summary.by_kind")
+    unused_type = _int_field(by_kind, "module.unused_type", "summary.by_kind")
+    write_without_effect = _int_field(by_kind, "write_without_effect", "summary.by_kind")
     if (
         observed_findings != generated.expected_findings
         or never_read != generated.expected_targets
@@ -593,9 +796,6 @@ def _assert_correct(document: Mapping[str, object], generated: GeneratedProject)
         raise BenchmarkError(
             f"expected only never-read, unused-type, and write-without-effect findings, got {sorted(by_kind)}"
         )
-    failures = document.get("failures")
-    if isinstance(failures, list) and cast(list[object], failures):
-        raise BenchmarkError(f"analysis reported {len(cast(list[object], failures))} target failures")
 
 
 def _run_once(
@@ -701,6 +901,35 @@ def _run_with_rss(
     except json.JSONDecodeError as error:
         raise BenchmarkError("analysis output was not JSON") from error
     return (peak_kb if sampled else None), elapsed_ms, _mapping(payload, "analysis output")
+
+
+def _cache_stats(env: Mapping[str, str]) -> CacheStats:
+    """Summarize active cache artifacts left in an isolated environment.
+
+    Only the AST cache family and the current report-cache generation are
+    counted. A stale report generation from another build is prunable storage,
+    not part of this run's working set.
+    """
+    cache_root = Path(env["XDG_CACHE_HOME"]) / "sattlint"
+    ast_payloads = sorted(cache_root.glob("*.pickle")) if cache_root.is_dir() else []
+    ast_sizes = [path.stat().st_size for path in ast_payloads]
+    active_report_root = cache_root / "analysis_reports" / analysis_report_cache_generation()
+    report_payloads = sorted(active_report_root.glob("*.pickle")) if active_report_root.is_dir() else []
+    report_sizes = [path.stat().st_size for path in report_payloads]
+    manifests = sorted(cache_root.glob("*.manifest.json")) if cache_root.is_dir() else []
+    if active_report_root.is_dir():
+        manifests.extend(sorted(active_report_root.glob("*.manifest.json")))
+    runs_root = cache_root / "runs"
+    run_records = sorted(runs_root.glob("*.json")) if runs_root.is_dir() else []
+    return CacheStats(
+        ast_entries=len(ast_payloads),
+        ast_bytes=sum(ast_sizes),
+        max_ast_payload_bytes=max(ast_sizes, default=0),
+        report_entries=len(report_payloads),
+        report_bytes=sum(report_sizes),
+        manifest_entries=len(manifests),
+        run_records=len(run_records),
+    )
 
 
 def _load_analyzer_budget(path: Path) -> AnalyzerBudget:
@@ -1010,21 +1239,107 @@ def _run_library_fixture_check(
     )
 
 
+def _large_fixture_shape(args: argparse.Namespace) -> ParametricShape:
+    return ParametricShape(
+        layers=args.large_layers,
+        units_per_layer=args.large_units_per_layer,
+        instances_per_unit=args.large_instances_per_unit,
+        nested_instances=args.large_nested_instances,
+        body_repetitions=args.large_body_repetitions,
+        types_per_unit=args.large_types_per_unit,
+    )
+
+
+def _measure_large_fixture(
+    work_dir: Path,
+    args: argparse.Namespace,
+    *,
+    source_root: Path,
+) -> LargeFixtureCheck:
+    """Generate and measure the opt-in large structural fixture."""
+    generated = generate_parametric_project(
+        work_dir / "large" / "project",
+        shape=_large_fixture_shape(args),
+    )
+    env = _isolated_env(work_dir / "large" / "env", source_root)
+    runs: dict[Mode, LargeFixtureRun] = {}
+    for mode in LARGE_MODES:
+        peak_kb, elapsed_ms, document = _run_with_rss(
+            _analyze_command(generated.project_file, mode),
+            cwd=generated.root,
+            env=env,
+            timeout=args.large_max_seconds,
+        )
+        _assert_correct(document, generated)
+        runs[mode] = LargeFixtureRun(
+            peak_kb=peak_kb,
+            elapsed_ms=elapsed_ms,
+            cache_stats=_cache_stats(env),
+        )
+    return _large_fixture_check(
+        generated.structure,
+        runs,
+        rss_limit_mb=args.large_max_rss_mb,
+        time_limit_seconds=args.large_max_seconds,
+        min_payload_mib=args.large_min_payload_mib,
+        min_definitions=DEFAULT_LARGE_MIN_DEFINITIONS,
+        min_contexts=DEFAULT_LARGE_MIN_CONTEXTS,
+        min_mapping_links=DEFAULT_LARGE_MIN_MAPPING_LINKS,
+        min_unique_links=DEFAULT_LARGE_MIN_MAPPING_LINKS,
+    )
+
+
+def _large_fixture_check(
+    structure: StructuralCounts,
+    runs: Mapping[Mode, LargeFixtureRun],
+    *,
+    rss_limit_mb: float,
+    time_limit_seconds: float,
+    min_payload_mib: float,
+    min_definitions: int,
+    min_contexts: int,
+    min_mapping_links: int,
+    min_unique_links: int,
+) -> LargeFixtureCheck:
+    return LargeFixtureCheck(
+        structure=structure,
+        runs=dict(runs),
+        rss_limit_mb=rss_limit_mb,
+        time_limit_seconds=time_limit_seconds,
+        min_payload_mib=min_payload_mib,
+        min_definitions=min_definitions,
+        min_contexts=min_contexts,
+        min_mapping_links=min_mapping_links,
+        min_unique_links=min_unique_links,
+    )
+
+
+def _run_large_fixture_check(
+    args: argparse.Namespace,
+    work_dir: Path,
+    *,
+    source_root: Path,
+) -> LargeFixtureCheck:
+    if not args.large_fixture:
+        raise BenchmarkError("the large fixture check is only run with --large-fixture")
+    return _measure_large_fixture(work_dir, args, source_root=source_root)
+
+
 #: Appended to one unit's body for the edit scenario. It reads and writes the
 #: variable the generated body already uses and has no literal, so the unit
-#: keeps its three findings and the correctness assertion stays valid.
+#: keeps its findings and the correctness assertion stays valid.
 EDIT_STATEMENT = "      Acc = Acc + Acc;"
 
 
 def edit_one_unit(generated: GeneratedProject) -> None:
     """Change exactly one generated unit's source in place."""
-    target = generated.root / "libs" / f"{unit_name(0)}.s"
+    target = generated.root / generated.edit_relative_path
     text = target.read_text(encoding="utf-8")
-    marker = "      Output = Acc;"
+    marker = generated.edit_marker
     if marker not in text:
         raise BenchmarkError("the generated unit is missing the line the edit scenario changes")
     target.write_text(
-        text.replace(marker, f"{EDIT_STATEMENT}\n{marker}", 1),
+        text.replace(marker, f"{generated.edit_statement}\n{marker}", 1),
         encoding="utf-8",
         newline="\n",
     )
@@ -1036,13 +1351,15 @@ def _measure_mode(
     *,
     env: Mapping[str, str],
     timeout: float,
-) -> tuple[float, Mapping[str, object]]:
+) -> tuple[int | None, float, Mapping[str, object]]:
     """Measure one mode, priming the cache state that mode describes.
 
-    ``cold`` is the first run in a fresh tree, and ``warm`` reuses it. The
-    persisted modes prime themselves: the first stored run in a tree also
-    writes the run record and the navigation tree, so only the following one is
-    the steady state being measured.
+    ``cold`` is the first run in a fresh tree. ``warm`` reuses the reports,
+    ``no_cache`` reuses the graph cache with report reuse bypassed, and
+    ``refresh_ast`` reuses the parser cache while bypassing the graph and
+    report caches. The persisted modes prime themselves: the first stored run
+    in a tree also writes the run record and the navigation tree, so only the
+    following one is the steady state being measured.
     """
     if mode in PERSISTED_MODES:
         _run_once(
@@ -1053,7 +1370,7 @@ def _measure_mode(
         )
     if mode == "edit":
         edit_one_unit(generated)
-    return _run_once(
+    return _run_with_rss(
         _analyze_command(generated.project_file, mode),
         cwd=generated.root,
         env=env,
@@ -1075,18 +1392,28 @@ def _measure(
     environment_root.mkdir()
     measurements: dict[str, ScenarioMeasurement] = {}
     for spec in specs:
-        generated = generate_project(
-            projects / spec.name,
-            units=spec.units,
-            lines_per_unit=spec.lines_per_unit,
-        )
+        if spec.shape == "parametric":
+            generated = generate_parametric_project(
+                projects / spec.name,
+                shape=spec.parametric_shape,
+            )
+        else:
+            generated = generate_project(
+                projects / spec.name,
+                units=spec.units,
+                lines_per_unit=spec.lines_per_unit,
+            )
         collected: dict[Mode, list[float]] = {}
+        collected_peaks: dict[Mode, list[int | None]] = {}
+        collected_cache: dict[Mode, list[CacheStats]] = defaultdict(list)
         for repetition in range(repeats):
             env = _isolated_env(environment_root / spec.name / f"rep-{repetition:02d}", source_root)
             for mode in spec.modes:
-                elapsed_ms, document = _measure_mode(generated, mode, env=env, timeout=timeout)
+                peak_kb, elapsed_ms, document = _measure_mode(generated, mode, env=env, timeout=timeout)
                 _assert_correct(document, generated)
                 collected.setdefault(mode, []).append(elapsed_ms)
+                collected_peaks.setdefault(mode, []).append(peak_kb)
+                collected_cache[mode].append(_cache_stats(env))
                 print(
                     f"{spec.name} rep {repetition + 1}/{repeats} {mode}: {elapsed_ms:.1f} ms",
                     file=sys.stderr,
@@ -1095,13 +1422,51 @@ def _measure(
         measurements[spec.name] = ScenarioMeasurement(
             spec=spec,
             total_lines=generated.total_lines,
-            timings=ModeTimings({mode: tuple(samples) for mode, samples in collected.items()}),
+            timings=ModeTimings(
+                samples_ms={mode: tuple(samples) for mode, samples in collected.items()},
+                peak_kb={mode: tuple(peaks) for mode, peaks in collected_peaks.items()},
+            ),
+            units=generated.units,
+            lines_per_unit=generated.lines_per_unit,
+            structure=generated.structure,
+            cache_stats={mode: tuple(stats) for mode, stats in collected_cache.items()},
         )
     return measurements
 
 
 def _ratio(name: str, value: float, limit: float, details: Mapping[str, float]) -> RatioCheck:
     return RatioCheck(name=name, value=value, limit=limit, details=dict(sorted(details.items())))
+
+
+def _paired_ratio_samples(
+    numerator: Sequence[float],
+    denominator: Sequence[float],
+    *,
+    label: str,
+) -> list[float]:
+    if len(numerator) != len(denominator):
+        raise BenchmarkError(
+            f"cannot pair {label}: {len(numerator)} numerator samples against {len(denominator)} denominator samples"
+        )
+    ratios: list[float] = []
+    for num, den in zip(numerator, denominator, strict=True):
+        if den <= 0.0:
+            raise BenchmarkError(f"cannot pair {label}: non-positive denominator sample {den!r}")
+        ratios.append(num / den)
+    return ratios
+
+
+def _paired_mode_ratio(measurement: ScenarioMeasurement, numerator: Mode, denominator: Mode) -> float | None:
+    numerator_samples = measurement.timings.samples(numerator)
+    denominator_samples = measurement.timings.samples(denominator)
+    if not numerator_samples or not denominator_samples:
+        return None
+    ratios = _paired_ratio_samples(
+        numerator_samples,
+        denominator_samples,
+        label=f"{measurement.spec.name}.{numerator}/{denominator}",
+    )
+    return float(statistics.median(ratios))
 
 
 def _ratio_checks(
@@ -1116,29 +1481,44 @@ def _ratio_checks(
     dense = measurements["dense"]
     edit = measurements["edit"]
 
-    warm_over_cold: dict[str, float] = {}
-    for name, measurement in sorted(measurements.items()):
-        if not measurement.timings.samples("cold") or not measurement.timings.samples("warm"):
-            continue
-        warm_over_cold[name] = measurement.timings.median("warm") / measurement.timings.median("cold")
-    if not warm_over_cold:
-        raise BenchmarkError("no scenario has both cold and warm samples")
+    def paired_across_scenarios(numerator: Mode, denominator: Mode, label: str) -> dict[str, float]:
+        details: dict[str, float] = {}
+        for name, measurement in sorted(measurements.items()):
+            ratio = _paired_mode_ratio(measurement, numerator, denominator)
+            if ratio is not None:
+                details[name] = ratio
+        if not details:
+            raise BenchmarkError(f"no scenario has both {numerator} and {denominator} samples for {label}")
+        return details
 
-    saved_over_unsaved: dict[str, float] = {}
-    for name, measurement in sorted(measurements.items()):
-        if not measurement.timings.samples("saved") or not measurement.timings.samples("warm"):
-            continue
-        saved_over_unsaved[name] = measurement.timings.median("saved") / measurement.timings.median("warm")
-    if not saved_over_unsaved:
-        raise BenchmarkError("no scenario has both warm and saved samples")
+    warm_over_cold = paired_across_scenarios("warm", "cold", "warm_over_cold")
+    saved_over_unsaved = paired_across_scenarios("saved", "warm", "saved_over_unsaved")
+    refresh_over_cold = paired_across_scenarios("refresh_ast", "cold", "refresh_over_cold")
+    graph_warm_over_cold = paired_across_scenarios("no_cache", "cold", "graph_warm_over_cold")
 
-    large_over_small = large.timings.median("warm") / small.timings.median("warm")
+    large_warm_samples = large.timings.samples("warm")
+    small_warm_samples = small.timings.samples("warm")
+    large_over_small = float(
+        statistics.median(_paired_ratio_samples(large_warm_samples, small_warm_samples, label="large.warm/small.warm"))
+    )
 
-    small_per_line = small.timings.median("warm") / small.total_lines
-    dense_per_line = dense.timings.median("warm") / dense.total_lines
-    per_line_cost = dense_per_line / small_per_line
+    dense_warm_samples = dense.timings.samples("warm")
+    small_per_line_factor = dense.total_lines / small.total_lines
+    per_line_ratios = [
+        ratio / small_per_line_factor
+        for ratio in _paired_ratio_samples(dense_warm_samples, small_warm_samples, label="dense.warm/small.warm")
+    ]
+    per_line_cost = float(statistics.median(per_line_ratios))
 
-    edit_over_warm = edit.timings.median("edit") / small.timings.median("warm")
+    edit_over_warm = float(
+        statistics.median(
+            _paired_ratio_samples(
+                edit.timings.samples("edit"),
+                small_warm_samples,
+                label="edit/small.warm",
+            )
+        )
+    )
 
     return {
         "warm_over_cold": _ratio(
@@ -1149,6 +1529,15 @@ def _ratio_checks(
             max(saved_over_unsaved.values()),
             limits["saved_over_unsaved"],
             saved_over_unsaved,
+        ),
+        "refresh_over_cold": _ratio(
+            "refresh_over_cold", max(refresh_over_cold.values()), limits["refresh_over_cold"], refresh_over_cold
+        ),
+        "graph_warm_over_cold": _ratio(
+            "graph_warm_over_cold",
+            max(graph_warm_over_cold.values()),
+            limits["graph_warm_over_cold"],
+            graph_warm_over_cold,
         ),
         "large_over_small": _ratio(
             "large_over_small",
@@ -1179,6 +1568,11 @@ _BASELINE_CONFIG_FIELDS: tuple[str, ...] = (
     "lines_per_unit",
     "dense_line_multiplier",
     "repeats",
+    "closure_layers",
+    "closure_units_per_layer",
+    "closure_instances_per_unit",
+    "closure_nested_instances",
+    "closure_types_per_unit",
 )
 
 
@@ -1278,9 +1672,10 @@ def _load_average() -> list[float] | None:
 #: comparable when the cache state behind them is known.
 _CACHE_STATE: dict[str, str] = {
     "isolation": "every repetition uses a fresh HOME and XDG tree",
-    "cold": "first run in the fresh tree",
-    "warm": "second unsaved run in the same tree",
-    "no_cache": "--no-cache in the fresh tree",
+    "cold": "first cache-enabled unsaved run in the fresh tree",
+    "warm": "second unsaved run in the same tree, report cache reusable",
+    "no_cache": "--no-cache after cold: warm graph cache, report reuse bypassed",
+    "refresh_ast": "--no-cache --refresh-ast after cold: warm parser cache, graph cache bypassed",
     "saved": "second stored run in the same tree",
     "edit": "stored run after one unit's source changed",
 }
@@ -1306,19 +1701,39 @@ def _metadata(
             }
             for name, measurement in sorted(measurements.items())
         },
+        "peak_kb": {
+            name: {mode: list(peaks) for mode, peaks in sorted(measurement.timings.peak_kb.items())}
+            for name, measurement in sorted(measurements.items())
+        },
     }
 
 
 def _scenario_document(measurement: ScenarioMeasurement, *, include_samples: bool) -> dict[str, object]:
+    units = measurement.units or measurement.spec.units
+    lines_per_unit = measurement.lines_per_unit or measurement.spec.lines_per_unit
+    expected_findings = (
+        measurement.structure.expected_findings if measurement.structure is not None else units * FINDINGS_PER_UNIT
+    )
     document: dict[str, object] = {
-        "units": measurement.spec.units,
-        "lines_per_unit": measurement.spec.lines_per_unit,
+        "shape": measurement.spec.shape,
+        "units": units,
+        "lines_per_unit": lines_per_unit,
         "total_lines": measurement.total_lines,
-        "expected_findings": measurement.spec.units * FINDINGS_PER_UNIT,
+        "expected_findings": expected_findings,
         "medians_ms": {
             mode: round(measurement.timings.median(mode), 3) for mode in ALL_MODES if measurement.timings.samples(mode)
         },
+        "peak_kb": {
+            mode: list(measurement.timings.peaks(mode)) for mode in ALL_MODES if measurement.timings.peaks(mode)
+        },
     }
+    if measurement.structure is not None:
+        document["structural_counts"] = measurement.structure.as_dict()
+    if measurement.cache_stats:
+        document["cache_stats"] = {
+            mode: [stats.as_dict() for stats in stats_samples]
+            for mode, stats_samples in sorted(measurement.cache_stats.items())
+        }
     if include_samples:
         document["samples_ms"] = {
             mode: [round(sample, 3) for sample in measurement.timings.samples(mode)]
@@ -1337,6 +1752,7 @@ def _document(
     include_samples: bool,
     fixture_check: FixtureCheck | None,
     library_check: LibraryFixtureCheck | None,
+    large_check: LargeFixtureCheck | None = None,
 ) -> dict[str, object]:
     fixture_document: dict[str, object] | None = None
     if fixture_check is not None:
@@ -1389,6 +1805,41 @@ def _document(
             },
             "passed": library_check.passed,
         }
+    large_document: dict[str, object] | None = None
+    if large_check is not None:
+        large_document = {
+            "structural_counts": large_check.structure.as_dict(),
+            "runs": {
+                mode: {
+                    "peak_kb": run.peak_kb,
+                    "elapsed_ms": round(run.elapsed_ms, 3),
+                    "cache_stats": run.cache_stats.as_dict(),
+                }
+                for mode, run in large_check.ordered_runs
+            },
+            "max_payload_mib": round(large_check.max_payload_mib, 3),
+            "payload": {
+                "min_mib": large_check.min_payload_mib,
+                "max_bytes": large_check.max_payload_bytes,
+                "passed": large_check.payload_passed,
+            },
+            "structure": {
+                "min_definitions": large_check.min_definitions,
+                "min_contexts": large_check.min_contexts,
+                "min_mapping_links": large_check.min_mapping_links,
+                "min_unique_links": large_check.min_unique_links,
+                "passed": large_check.structure_passed,
+            },
+            "rss": {
+                "limit_mb": large_check.rss_limit_mb,
+                "passed": large_check.rss_passed,
+            },
+            "wall_time": {
+                "limit_seconds": large_check.time_limit_seconds,
+                "passed": large_check.time_passed,
+            },
+            "passed": large_check.passed,
+        }
     return {
         "schema_version": 1,
         "mode_schema": list(ALL_MODES),
@@ -1408,6 +1859,7 @@ def _document(
         },
         "fixture": fixture_document,
         "library_fixture": library_document,
+        "large_fixture": large_document,
         "absolute_budget": {"tolerance": ABSOLUTE_TOLERANCE},
     }
 
@@ -1453,6 +1905,105 @@ def _print_library_gates(check: LibraryFixtureCheck) -> None:
     print(f"  result {'PASS' if check.passed else 'FAIL'}")
 
 
+def _print_large_gates(check: LargeFixtureCheck) -> None:
+    print("Large fixture gates:")
+    print(
+        f"  structure: targets={check.structure.targets} "
+        f"module_type_definitions={check.structure.module_type_definitions} "
+        f"concrete_contexts={check.structure.concrete_contexts} "
+        f"mapping_links={check.structure.mapping_links} "
+        f"unique_mapping_links={check.structure.unique_mapping_links} "
+        f"{'PASS' if check.structure_passed else 'FAIL'}"
+    )
+    print(
+        f"  payload: max {check.max_payload_mib:8.1f} MiB  "
+        f"min {check.min_payload_mib:8.1f} MiB  "
+        f"{'PASS' if check.payload_passed else 'FAIL'}"
+    )
+    for mode, run in check.ordered_runs:
+        peak_mb = None if run.peak_kb is None else run.peak_kb / 1024.0
+        peak = "unavailable" if peak_mb is None else f"{peak_mb:8.1f} MB"
+        print(
+            f"  {mode:<11} RSS {peak:>12}  limit {check.rss_limit_mb:8.1f} MB  "
+            f"time {run.elapsed_ms / 1000.0:8.1f} s  limit {check.time_limit_seconds:8.1f} s  "
+            f"ast_entries={run.cache_stats.ast_entries} "
+            f"report_entries={run.cache_stats.report_entries}"
+        )
+    print(
+        f"  rss {'PASS' if check.rss_passed else 'FAIL'}  "
+        f"wall {'PASS' if check.time_passed else 'FAIL'}  "
+        f"result {'PASS' if check.passed else 'FAIL'}"
+    )
+
+
+def _print_scenario_timings(measurements: Mapping[str, ScenarioMeasurement], *, repeats: int) -> None:
+    print(f"Scenario timings (median of {repeats}):")
+    for name, measurement in sorted(measurements.items()):
+        units = measurement.units or measurement.spec.units
+        lines_per_unit = measurement.lines_per_unit or measurement.spec.lines_per_unit
+        print(f"  {name}: units={units} lines/unit={lines_per_unit} total_lines={measurement.total_lines}")
+        if measurement.structure is not None:
+            print(
+                f"    structure: targets={measurement.structure.targets} "
+                f"module_type_definitions={measurement.structure.module_type_definitions} "
+                f"concrete_contexts={measurement.structure.concrete_contexts} "
+                f"mapping_links={measurement.structure.mapping_links} "
+                f"unique_mapping_links={measurement.structure.unique_mapping_links} "
+                f"expected_findings={measurement.structure.expected_findings}"
+            )
+        for mode in ALL_MODES:
+            samples = measurement.timings.samples(mode)
+            if not samples:
+                continue
+            rendered = ", ".join(f"{sample:.1f}" for sample in samples)
+            peaks = [peak for peak in measurement.timings.peaks(mode) if peak is not None]
+            peak_text = "" if not peaks else f"  peak {max(peaks) / 1024.0:7.1f} MB"
+            print(f"    {mode:<11} {measurement.timings.median(mode):9.1f} ms  [{rendered}]{peak_text}")
+
+
+def _print_fixture_gates(check: FixtureCheck) -> None:
+    project = FIXTURE_PROJECT.relative_to(BENCH_ROOT.parent).as_posix()
+    peak = "unavailable" if check.peak_mb is None else f"{check.peak_mb:8.1f} MB"
+    print("Fixture gates:")
+    print(f"  {project}")
+    print(f"  peak RSS   {peak:>12}  limit {check.rss_limit_mb:8.1f} MB  {'PASS' if check.rss_passed else 'FAIL'}")
+    print(
+        f"  wall time  {check.measurement.elapsed_ms / 1000.0:8.1f} s   "
+        f"limit {check.time_limit_seconds:8.1f} s   {'PASS' if check.time_passed else 'FAIL'}"
+    )
+    print("Analyzer time shares:")
+    for analyzer_check in sorted(check.analyzer_checks, key=lambda item: (-item.observed_ms, item.key)):
+        if analyzer_check.observed_ms <= 0.0:
+            continue
+        outcome = "PASS" if analyzer_check.passed else "FAIL"
+        print(
+            f"  {analyzer_check.key:<24} {analyzer_check.observed_ms:9.1f} ms  "
+            f"share {analyzer_check.observed_ratio:7.3f}  limit {analyzer_check.limit_ratio:7.3f}  {outcome}"
+        )
+
+
+def _print_baseline_deltas(
+    measurements: Mapping[str, ScenarioMeasurement],
+    baseline: Mapping[str, object],
+) -> None:
+    print("Baseline deltas (informational on shared runners):")
+    baseline_scenarios = _mapping(baseline.get("scenarios"), "baseline.scenarios")
+    for name, measurement in sorted(measurements.items()):
+        raw_scenario = baseline_scenarios.get(name)
+        if raw_scenario is None:
+            continue
+        medians = _mapping(_mapping(raw_scenario, f"baseline.scenarios.{name}").get("medians_ms"), "medians_ms")
+        for mode in ALL_MODES:
+            raw_value = medians.get(mode)
+            if not measurement.timings.samples(mode) or isinstance(raw_value, bool):
+                continue
+            if not isinstance(raw_value, (int, float)) or float(raw_value) == 0.0:
+                continue
+            observed = measurement.timings.median(mode)
+            delta = (observed - float(raw_value)) / float(raw_value) * 100.0
+            print(f"  {name}.{mode:<9} {delta:+7.1f}%")
+
+
 def _print_report(
     measurements: Mapping[str, ScenarioMeasurement],
     ratios: Mapping[str, RatioCheck],
@@ -1461,6 +2012,7 @@ def _print_report(
     metadata: Mapping[str, object],
     fixture_check: FixtureCheck | None,
     library_check: LibraryFixtureCheck | None,
+    large_check: LargeFixtureCheck | None = None,
     *,
     repeats: int,
 ) -> None:
@@ -1476,18 +2028,7 @@ def _print_report(
         f"sattlint {metadata.get('sattlint_version')!s}"
     )
     print(f"Cache: {_mapping(metadata.get('cache_state'), 'metadata.cache_state').get('isolation')!s}")
-    print(f"Scenario timings (median of {repeats}):")
-    for name, measurement in sorted(measurements.items()):
-        print(
-            f"  {name}: units={measurement.spec.units} "
-            f"lines/unit={measurement.spec.lines_per_unit} total_lines={measurement.total_lines}"
-        )
-        for mode in ALL_MODES:
-            samples = measurement.timings.samples(mode)
-            if not samples:
-                continue
-            rendered = ", ".join(f"{sample:.1f}" for sample in samples)
-            print(f"    {mode:<9} {measurement.timings.median(mode):9.1f} ms  [{rendered}]")
+    _print_scenario_timings(measurements, repeats=repeats)
 
     print("Ratio gate:")
     for name, check in sorted(ratios.items()):
@@ -1495,55 +2036,18 @@ def _print_report(
         print(f"  {name:<18} {check.value:8.3f}  limit {check.limit:8.3f}  {outcome}")
 
     if fixture_check is not None:
-        project = FIXTURE_PROJECT.relative_to(BENCH_ROOT.parent).as_posix()
-        peak = "unavailable" if fixture_check.peak_mb is None else f"{fixture_check.peak_mb:8.1f} MB"
-        print("Fixture gates:")
-        print(f"  {project}")
-        print(
-            f"  peak RSS   {peak:>12}  limit {fixture_check.rss_limit_mb:8.1f} MB  "
-            f"{'PASS' if fixture_check.rss_passed else 'FAIL'}"
-        )
-        print(
-            f"  wall time  {fixture_check.measurement.elapsed_ms / 1000.0:8.1f} s   "
-            f"limit {fixture_check.time_limit_seconds:8.1f} s   "
-            f"{'PASS' if fixture_check.time_passed else 'FAIL'}"
-        )
-        print("Analyzer time shares:")
-        for check in sorted(fixture_check.analyzer_checks, key=lambda item: (-item.observed_ms, item.key)):
-            if check.observed_ms <= 0.0:
-                continue
-            outcome = "PASS" if check.passed else "FAIL"
-            print(
-                f"  {check.key:<24} {check.observed_ms:9.1f} ms  "
-                f"share {check.observed_ratio:7.3f}  limit {check.limit_ratio:7.3f}  {outcome}"
-            )
-
+        _print_fixture_gates(fixture_check)
     if library_check is not None:
         _print_library_gates(library_check)
-
+    if large_check is not None:
+        _print_large_gates(large_check)
     if absolute:
         print(f"Absolute budget (baseline x {1.0 + ABSOLUTE_TOLERANCE:.2f}):")
         for check in absolute:
             outcome = "PASS" if check.passed else "FAIL"
             print(f"  {check.name:<18} {check.value:9.1f} ms  limit {check.limit:9.1f}  {outcome}")
-
     if baseline is not None:
-        print("Baseline deltas (informational on shared runners):")
-        baseline_scenarios = _mapping(baseline.get("scenarios"), "baseline.scenarios")
-        for name, measurement in sorted(measurements.items()):
-            raw_scenario = baseline_scenarios.get(name)
-            if raw_scenario is None:
-                continue
-            medians = _mapping(_mapping(raw_scenario, f"baseline.scenarios.{name}").get("medians_ms"), "medians_ms")
-            for mode in ALL_MODES:
-                raw_value = medians.get(mode)
-                if not measurement.timings.samples(mode) or isinstance(raw_value, bool):
-                    continue
-                if not isinstance(raw_value, (int, float)) or float(raw_value) == 0.0:
-                    continue
-                observed = measurement.timings.median(mode)
-                delta = (observed - float(raw_value)) / float(raw_value) * 100.0
-                print(f"  {name}.{mode:<9} {delta:+7.1f}%")
+        _print_baseline_deltas(measurements, baseline)
 
 
 def _synthetic_measurement(
@@ -1555,11 +2059,27 @@ def _synthetic_measurement(
         spec=spec,
         total_lines=total_lines,
         timings=ModeTimings({mode: (value,) for mode, value in samples_ms.items()}),
+        units=spec.units,
+        lines_per_unit=spec.lines_per_unit,
+    )
+
+
+def _self_check_namespace() -> argparse.Namespace:
+    return argparse.Namespace(
+        units_small=50,
+        units_large=200,
+        lines_per_unit=40,
+        dense_line_multiplier=4,
+        closure_layers=DEFAULT_CLOSURE_LAYERS,
+        closure_units_per_layer=DEFAULT_CLOSURE_UNITS_PER_LAYER,
+        closure_instances_per_unit=DEFAULT_CLOSURE_INSTANCES_PER_UNIT,
+        closure_nested_instances=DEFAULT_CLOSURE_NESTED_INSTANCES,
+        closure_types_per_unit=DEFAULT_CLOSURE_TYPES_PER_UNIT,
     )
 
 
 def _self_check_commands() -> None:
-    """Prove the harness measures the persisted path and the unsaved path."""
+    """Prove the harness measures the persisted, graph-warm, and refresh paths."""
     project_file = Path("bench.slproj")
     for mode in PERSISTED_MODES:
         if "--no-save" in _analyze_command(project_file, mode):
@@ -1567,17 +2087,187 @@ def _self_check_commands() -> None:
     for mode in set(MODES) - PERSISTED_MODES:
         if "--no-save" not in _analyze_command(project_file, mode):
             raise BenchmarkError(f"the {mode} mode must pass --no-save")
-    specs = _scenario_specs(
-        argparse.Namespace(units_small=50, units_large=200, lines_per_unit=40, dense_line_multiplier=4)
-    )
+    no_cache_command = _analyze_command(project_file, "no_cache")
+    if "--no-cache" not in no_cache_command or "--refresh-ast" in no_cache_command:
+        raise BenchmarkError("the no_cache mode must pass --no-cache without --refresh-ast")
+    refresh_command = _analyze_command(project_file, "refresh_ast")
+    if "--refresh-ast" not in refresh_command or "--no-cache" not in refresh_command:
+        raise BenchmarkError("the refresh_ast mode must pass --refresh-ast with --no-cache")
+
+    specs = _scenario_specs(_self_check_namespace())
     by_name = {spec.name: spec for spec in specs}
-    for name in ("small", "large"):
-        if "saved" not in by_name[name].modes:
-            raise BenchmarkError(f"the {name} scenario must measure the saved mode")
-        if "warm" not in by_name[name].modes:
-            raise BenchmarkError(f"the {name} scenario must measure the unsaved warm mode")
+    for name in ("small", "large", "closure"):
+        for mode in ("cold", "warm", "no_cache", "refresh_ast", "saved"):
+            if mode not in by_name[name].modes:
+                raise BenchmarkError(f"the {name} scenario must measure the {mode} mode")
+    if by_name["closure"].shape != "parametric" or by_name["closure"].parametric_shape is None:
+        raise BenchmarkError("the closure scenario must use the parametric shape")
     if by_name["edit"].modes != ("edit",):
         raise BenchmarkError("the edit scenario must measure the warm run after one unit changed")
+
+
+def _self_check_generators() -> None:
+    with tempfile.TemporaryDirectory(prefix="sattlint-bench-selfcheck-") as temporary:
+        root = Path(temporary)
+        first = generate_project(root / "first", units=3, lines_per_unit=40)
+        second = generate_project(root / "second", units=3, lines_per_unit=40)
+        first_files = sorted(path.relative_to(first.root) for path in first.root.rglob("*") if path.is_file())
+        second_files = sorted(path.relative_to(second.root) for path in second.root.rglob("*") if path.is_file())
+        if first_files != second_files:
+            raise BenchmarkError("generator produced different file sets for identical arguments")
+        for relative in first_files:
+            if (first.root / relative).read_bytes() != (second.root / relative).read_bytes():
+                raise BenchmarkError(f"generator is not deterministic: {relative}")
+        edited = generate_project(root / "edited", units=3, lines_per_unit=40)
+        edit_one_unit(edited)
+        edited_files = {path.name: path.read_bytes() for path in edited.root.rglob("*") if path.is_file()}
+        original_files = {path.name: path.read_bytes() for path in first.root.rglob("*") if path.is_file()}
+        changed = [name for name, content in edited_files.items() if original_files.get(name) != content]
+        if changed != [f"{unit_name(0)}.s"]:
+            raise BenchmarkError(f"the edit scenario must change exactly one unit, changed {sorted(changed)}")
+
+        shape = ParametricShape(
+            layers=2,
+            units_per_layer=1,
+            instances_per_unit=1,
+            nested_instances=1,
+            body_repetitions=1,
+            types_per_unit=2,
+        )
+        param_first = generate_parametric_project(root / "param-first", shape=shape)
+        param_second = generate_parametric_project(root / "param-second", shape=shape)
+        param_first_files = sorted(
+            path.relative_to(param_first.root) for path in param_first.root.rglob("*") if path.is_file()
+        )
+        param_second_files = sorted(
+            path.relative_to(param_second.root) for path in param_second.root.rglob("*") if path.is_file()
+        )
+        if param_first_files != param_second_files:
+            raise BenchmarkError("parametric generator produced different file sets for identical arguments")
+        for relative in param_first_files:
+            if (param_first.root / relative).read_bytes() != (param_second.root / relative).read_bytes():
+                raise BenchmarkError(f"parametric generator is not deterministic: {relative}")
+        expected_counts = {
+            "targets": 1,
+            "module_type_definitions": 4,
+            "concrete_contexts": 4,
+            "mapping_links": 12,
+            "unique_mapping_links": 12,
+            "expected_findings": 15,
+        }
+        if param_first.structure.as_dict() != expected_counts:
+            raise BenchmarkError(
+                f"parametric structural counts changed: {param_first.structure.as_dict()} != {expected_counts}"
+            )
+        param_edited = generate_parametric_project(root / "param-edited", shape=shape)
+        edit_one_unit(param_edited)
+        changed_param = [
+            relative
+            for relative in param_first_files
+            if (param_edited.root / relative).read_bytes() != (param_first.root / relative).read_bytes()
+        ]
+        relative_edit = Path(param_edited.edit_relative_path)
+        if changed_param != [relative_edit]:
+            raise BenchmarkError(
+                f"the parametric edit must change exactly {relative_edit}, changed {[str(path) for path in changed_param]}"
+            )
+
+
+def _self_check_large_fixture_gates() -> None:
+    structure = StructuralCounts(
+        targets=2,
+        module_type_definitions=DEFAULT_LARGE_MIN_DEFINITIONS + 1,
+        concrete_contexts=DEFAULT_LARGE_MIN_CONTEXTS + 1,
+        mapping_links=DEFAULT_LARGE_MIN_MAPPING_LINKS + 1,
+        unique_mapping_links=DEFAULT_LARGE_MIN_MAPPING_LINKS + 1,
+        expected_findings=10,
+    )
+    good_stats = CacheStats(
+        ast_entries=2,
+        ast_bytes=70 * 1024 * 1024,
+        max_ast_payload_bytes=70 * 1024 * 1024,
+        report_entries=16,
+        report_bytes=1024,
+        manifest_entries=2,
+        run_records=0,
+    )
+    good_runs: dict[Mode, LargeFixtureRun] = {
+        mode: LargeFixtureRun(peak_kb=100 * 1024, elapsed_ms=1000.0, cache_stats=good_stats) for mode in LARGE_MODES
+    }
+
+    def checked(structure_counts: StructuralCounts, runs: Mapping[Mode, LargeFixtureRun]) -> LargeFixtureCheck:
+        return _large_fixture_check(
+            structure_counts,
+            runs,
+            rss_limit_mb=DEFAULT_LARGE_MAX_RSS_MB,
+            time_limit_seconds=DEFAULT_LARGE_MAX_SECONDS,
+            min_payload_mib=DEFAULT_LARGE_MIN_PAYLOAD_MIB,
+            min_definitions=DEFAULT_LARGE_MIN_DEFINITIONS,
+            min_contexts=DEFAULT_LARGE_MIN_CONTEXTS,
+            min_mapping_links=DEFAULT_LARGE_MIN_MAPPING_LINKS,
+            min_unique_links=DEFAULT_LARGE_MIN_MAPPING_LINKS,
+        )
+
+    within = checked(structure, good_runs)
+    if not within.passed:
+        raise BenchmarkError("the large fixture gates must pass within their thresholds")
+    low_structure = checked(
+        StructuralCounts(
+            targets=1,
+            module_type_definitions=1,
+            concrete_contexts=1,
+            mapping_links=1,
+            unique_mapping_links=1,
+            expected_findings=1,
+        ),
+        good_runs,
+    )
+    if low_structure.structure_passed:
+        raise BenchmarkError("the large fixture structure gate must fail below its thresholds")
+    small_stats = CacheStats(
+        ast_entries=2,
+        ast_bytes=32 * 1024 * 1024,
+        max_ast_payload_bytes=32 * 1024 * 1024,
+        report_entries=16,
+        report_bytes=1024,
+        manifest_entries=2,
+        run_records=0,
+    )
+    low_payload = checked(
+        structure,
+        {mode: LargeFixtureRun(peak_kb=100 * 1024, elapsed_ms=1000.0, cache_stats=small_stats) for mode in LARGE_MODES},
+    )
+    if low_payload.payload_passed:
+        raise BenchmarkError("the large fixture payload gate must fail below the old 64 MiB ceiling")
+    over_rss = checked(
+        structure,
+        {
+            mode: LargeFixtureRun(
+                peak_kb=int(DEFAULT_LARGE_MAX_RSS_MB * 1024) + 1024,
+                elapsed_ms=1000.0,
+                cache_stats=good_stats,
+            )
+            for mode in LARGE_MODES
+        },
+    )
+    if over_rss.rss_passed:
+        raise BenchmarkError("the large fixture RSS gate must fail above its limit")
+    over_time = checked(
+        structure,
+        {
+            mode: LargeFixtureRun(
+                peak_kb=100 * 1024,
+                elapsed_ms=DEFAULT_LARGE_MAX_SECONDS * 1000.0 + 1.0,
+                cache_stats=good_stats,
+            )
+            for mode in LARGE_MODES
+        },
+    )
+    if over_time.time_passed:
+        raise BenchmarkError("the large fixture wall-time gate must fail above its limit")
+    missing_run = checked(structure, {"cold": good_runs["cold"]})
+    if missing_run.passed:
+        raise BenchmarkError("the large fixture gate must fail when a measured mode is missing")
 
 
 def _self_check_fixture_gates() -> None:
@@ -1702,10 +2392,26 @@ def _self_check_absolute_budget() -> None:
     edit_spec = ScenarioSpec("edit", 50, 40, ("edit",))
     measurements = {
         "small": _synthetic_measurement(
-            small_spec, 2000, {"cold": 1000.0, "warm": 180.0, "no_cache": 450.0, "saved": 200.0}
+            small_spec,
+            2000,
+            {
+                "cold": 1000.0,
+                "warm": 180.0,
+                "no_cache": 450.0,
+                "refresh_ast": 700.0,
+                "saved": 200.0,
+            },
         ),
         "large": _synthetic_measurement(
-            large_spec, 8000, {"cold": 4000.0, "warm": 720.0, "no_cache": 1800.0, "saved": 800.0}
+            large_spec,
+            8000,
+            {
+                "cold": 4000.0,
+                "warm": 720.0,
+                "no_cache": 1800.0,
+                "refresh_ast": 2800.0,
+                "saved": 800.0,
+            },
         ),
         "dense": _synthetic_measurement(dense_spec, 8000, {"cold": 2000.0, "warm": 360.0}),
         "edit": _synthetic_measurement(edit_spec, 2000, {"edit": 300.0}),
@@ -1716,6 +2422,11 @@ def _self_check_absolute_budget() -> None:
         "lines_per_unit": 40,
         "dense_line_multiplier": 4,
         "repeats": 3,
+        "closure_layers": DEFAULT_CLOSURE_LAYERS,
+        "closure_units_per_layer": DEFAULT_CLOSURE_UNITS_PER_LAYER,
+        "closure_instances_per_unit": DEFAULT_CLOSURE_INSTANCES_PER_UNIT,
+        "closure_nested_instances": DEFAULT_CLOSURE_NESTED_INSTANCES,
+        "closure_types_per_unit": DEFAULT_CLOSURE_TYPES_PER_UNIT,
     }
     metadata = _metadata(measurements, load_start=[0.0], load_end=[0.0])
     baseline: dict[str, object] = {
@@ -1796,13 +2507,33 @@ def _run_self_check() -> int:
         small_saved: float = 200.0,
         large_saved: float = 800.0,
         edit: float = 300.0,
+        small_refresh: float = 700.0,
+        large_refresh: float = 2800.0,
+        small_no_cache: float = 450.0,
+        large_no_cache: float = 1800.0,
     ) -> dict[str, ScenarioMeasurement]:
         return {
             "small": _synthetic_measurement(
-                small_spec, 2000, {"cold": 1000.0, "warm": small_warm, "no_cache": 450.0, "saved": small_saved}
+                small_spec,
+                2000,
+                {
+                    "cold": 1000.0,
+                    "warm": small_warm,
+                    "no_cache": small_no_cache,
+                    "refresh_ast": small_refresh,
+                    "saved": small_saved,
+                },
             ),
             "large": _synthetic_measurement(
-                large_spec, 8000, {"cold": 4000.0, "warm": large_warm, "no_cache": 1800.0, "saved": large_saved}
+                large_spec,
+                8000,
+                {
+                    "cold": 4000.0,
+                    "warm": large_warm,
+                    "no_cache": large_no_cache,
+                    "refresh_ast": large_refresh,
+                    "saved": large_saved,
+                },
             ),
             "dense": _synthetic_measurement(dense_spec, 8000, {"cold": 2000.0, "warm": dense_warm}),
             "edit": _synthetic_measurement(edit_spec, 2000, {"edit": edit}),
@@ -1819,6 +2550,16 @@ def _run_self_check() -> int:
             "saved/unsaved regression",
             measurements(small_warm=180.0, large_warm=720.0, dense_warm=360.0, large_saved=4000.0),
             "saved_over_unsaved",
+        ),
+        (
+            "graph-warm regression",
+            measurements(small_warm=180.0, large_warm=720.0, dense_warm=360.0, large_no_cache=4000.0),
+            "graph_warm_over_cold",
+        ),
+        (
+            "refresh regression",
+            measurements(small_warm=180.0, large_warm=720.0, dense_warm=360.0, small_refresh=1000.0),
+            "refresh_over_cold",
         ),
         (
             "size regression",
@@ -1855,34 +2596,17 @@ def _run_self_check() -> int:
         if mode not in large_samples:
             raise BenchmarkError(f"the baseline metadata must record the {mode} samples")
 
-    with tempfile.TemporaryDirectory(prefix="sattlint-bench-selfcheck-") as temporary:
-        root = Path(temporary)
-        first = generate_project(root / "first", units=3, lines_per_unit=40)
-        second = generate_project(root / "second", units=3, lines_per_unit=40)
-        first_files = sorted(path.relative_to(first.root) for path in first.root.rglob("*") if path.is_file())
-        second_files = sorted(path.relative_to(second.root) for path in second.root.rglob("*") if path.is_file())
-        if first_files != second_files:
-            raise BenchmarkError("generator produced different file sets for identical arguments")
-        for relative in first_files:
-            if (first.root / relative).read_bytes() != (second.root / relative).read_bytes():
-                raise BenchmarkError(f"generator is not deterministic: {relative}")
-        edited = generate_project(root / "edited", units=3, lines_per_unit=40)
-        edit_one_unit(edited)
-        edited_files = {path.name: path.read_bytes() for path in edited.root.rglob("*") if path.is_file()}
-        original_files = {path.name: path.read_bytes() for path in first.root.rglob("*") if path.is_file()}
-        changed = [name for name, content in edited_files.items() if original_files.get(name) != content]
-        if changed != [f"{unit_name(0)}.s"]:
-            raise BenchmarkError(f"the edit scenario must change exactly one unit, changed {sorted(changed)}")
-
+    _self_check_generators()
     _self_check_fixture_gates()
+    _self_check_large_fixture_gates()
     _self_check_absolute_budget()
 
     print(
-        "Self-check passed: normal ratios pass; warm, saved, size, per-line, and edit regressions fail; "
-        "both saved and unsaved modes are measured; analyzer coverage, share, RSS, wall-time, and finding "
-        "gates fail above or below their limits; the absolute budget rejects missing modes and metadata drift; "
-        "the library fixture RSS and wall-time gates behave the same way; "
-        "generation and the one-unit edit are deterministic."
+        "Self-check passed: normal ratios pass; warm, saved, graph-warm, refresh, size, per-line, and edit "
+        "regressions fail; saved, unsaved, graph-warm, refresh, and persisted modes are measured; analyzer "
+        "coverage, share, RSS, wall-time, and finding gates fail above or below their limits; the large fixture "
+        "payload, structure, RSS, and wall-time gates behave the same way; the absolute budget rejects missing "
+        "modes and metadata drift; simple and parametric generation and one-unit edits are deterministic."
     )
     return 0
 
@@ -1907,12 +2631,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             "lines_per_unit": args.lines_per_unit,
             "dense_line_multiplier": args.dense_line_multiplier,
             "repeats": args.repeats,
+            "closure_layers": args.closure_layers,
+            "closure_units_per_layer": args.closure_units_per_layer,
+            "closure_instances_per_unit": args.closure_instances_per_unit,
+            "closure_nested_instances": args.closure_nested_instances,
+            "closure_types_per_unit": args.closure_types_per_unit,
             "timeout_seconds": args.timeout,
             "max_fixture_rss_mb": args.max_rss_mb,
             "max_fixture_seconds": args.max_fixture_seconds,
             "max_library_rss_mb": args.max_library_rss_mb,
             "max_library_seconds": args.max_library_seconds,
             "analyzer_tolerance": args.analyzer_tolerance,
+            "large_fixture": args.large_fixture,
+            "large_layers": args.large_layers,
+            "large_units_per_layer": args.large_units_per_layer,
+            "large_instances_per_unit": args.large_instances_per_unit,
+            "large_nested_instances": args.large_nested_instances,
+            "large_types_per_unit": args.large_types_per_unit,
+            "large_body_repetitions": args.large_body_repetitions,
+            "large_max_rss_mb": args.large_max_rss_mb,
+            "large_max_seconds": args.large_max_seconds,
+            "large_min_payload_mib": args.large_min_payload_mib,
         }
         budget = None if args.update_analyzer_budget else _load_analyzer_budget(ANALYZER_BUDGET_PATH)
         _check_analyzer_coverage(budget)
@@ -1930,6 +2669,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         fixture_check = _run_fixture_check(args, work_dir, source_root=_sattlint_source_root())
         library_check = _run_library_fixture_check(args, work_dir, source_root=_sattlint_source_root())
+        large_check = (
+            _run_large_fixture_check(args, work_dir, source_root=_sattlint_source_root())
+            if args.large_fixture
+            else None
+        )
         metadata = _metadata(measurements, load_start=load_start, load_end=_load_average())
         ratios = _ratio_checks(measurements, limits)
         absolute = (
@@ -1948,6 +2692,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             and all(check.passed for check in absolute)
             and fixture_check.passed
             and library_check.passed
+            and (large_check is None or large_check.passed)
         )
 
         if args.update_baseline:
@@ -1963,6 +2708,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     include_samples=False,
                     fixture_check=fixture_check,
                     library_check=library_check,
+                    large_check=large_check,
                 ),
             )
             print(f"baseline written to {args.baseline}")
@@ -1976,6 +2722,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 include_samples=True,
                 fixture_check=fixture_check,
                 library_check=library_check,
+                large_check=large_check,
             )
             result["absolute_budget"] = {
                 "tolerance": ABSOLUTE_TOLERANCE,
@@ -1995,6 +2742,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             metadata,
             fixture_check,
             library_check,
+            large_check,
             repeats=args.repeats,
         )
         print("PASS" if passed else "FAIL")

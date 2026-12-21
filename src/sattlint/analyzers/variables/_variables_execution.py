@@ -27,6 +27,7 @@ from ...models._variable_issues import (
     DECLARATION_ROLE_LOCAL_VARIABLE,
     DECLARATION_ROLE_MODULE_PARAMETER,
 )
+from ...models.usage import VariableUsage
 from ...reporting.variables_report import (
     IssueKind,
     NeverReadIssue,
@@ -242,7 +243,7 @@ def _run_timed_phase(self: VariablesAnalyzer, phase: str, callback: Callable[[],
 _mapping_target_name = mapping_target_name
 
 
-def _reset_analysis_state(self: VariablesAnalyzer) -> None:
+def _reset_analysis_state(self: VariablesAnalyzer) -> None:  # noqa: PLR0915
     def _clear_or_set(attr_name: str, default: object) -> None:
         current = getattr(self, attr_name, None)
         clear_method = getattr(current, "clear", None)
@@ -287,6 +288,9 @@ def _reset_analysis_state(self: VariablesAnalyzer) -> None:
     _clear_or_set("param_writes_by_typedef", {})
     _clear_or_set("_alias_links", [])
     _clear_or_set("_effect_flow_edges", defaultdict[tuple[str, ...], set[tuple[str, ...]]](set))
+    effect_flow_tracker = getattr(self, "_effect_flow_tracker", None)
+    if effect_flow_tracker is not None:
+        effect_flow_tracker.reset_effective_output_cache()
     _clear_or_set("_effect_flow_display_names", {})
     _clear_or_set("_external_effect_sinks", set[tuple[str, ...]]())
     _clear_or_set("_effective_output_keys", set[tuple[str, ...]]())
@@ -294,6 +298,7 @@ def _reset_analysis_state(self: VariablesAnalyzer) -> None:
     _clear_or_set("_status_channel_variable_ids", set[int]())
     _clear_or_set("_out_of_origin_consumer_variable_ids", set[int]())
     _clear_or_set("_contexts_by_module_path", {})
+    _clear_or_set("moduletype_resolution_cache", {})
     _clear_or_set("_analyzing_typedefs", set[TypedefUsageKey]())
     _clear_or_set("datatype_leaf_index_cache", {})
     self._root_variable_access_summary_cache_token = None
@@ -615,22 +620,28 @@ def _collect_typedef_issues(self: VariablesAnalyzer) -> None:
     if not collect_any_typedef_issue and not collect_datatype_fields:
         return
 
-    for moduletype in self.bp.moduletype_defs or []:
-        if not self._is_from_root_origin(
+    root_moduletypes = [
+        moduletype
+        for moduletype in (self.bp.moduletype_defs or [])
+        if self._is_from_root_origin(
             getattr(moduletype, "origin_file", None),
             getattr(moduletype, "origin_lib", None),
-        ):
-            continue
+        )
+    ]
+    for moduletype in root_moduletypes:
         _maybe_update_status(self, f"collecting typedef issues for {moduletype.name}")
         td_path = [self.bp.header.name, f"TypeDef:{moduletype.name}"]
-        current_library = moduletype.origin_lib or getattr(self.bp, "origin_lib", None)
-
         self._analyze_typedef(moduletype, path=td_path)
-        if collect_write_without_effect:
-            self._effective_output_keys = self._compute_effective_output_keys()
 
-        if not (collect_unused or collect_read_only_non_const or collect_never_read or collect_write_without_effect):
-            continue
+    if collect_write_without_effect and root_moduletypes:
+        self._effective_output_keys = self._compute_effective_output_keys()
+
+    if not collect_any_typedef_issue:
+        return
+
+    for moduletype in root_moduletypes:
+        td_path = [self.bp.header.name, f"TypeDef:{moduletype.name}"]
+        current_library = moduletype.origin_lib or getattr(self.bp, "origin_lib", None)
 
         for variable in moduletype.moduleparameters or []:
             role = DECLARATION_ROLE_MODULE_PARAMETER
@@ -893,10 +904,32 @@ def _analyze_typedef(self: VariablesAnalyzer, mt: ModuleTypeDef, path: list[str]
         self._analyzing_typedefs.discard(mt_key)
 
 
+def _usage_has_content(usage: VariableUsage) -> bool:
+    """Whether *usage* records any access worth propagating through an alias."""
+    return bool(
+        usage.read
+        or usage.written
+        or usage.ui_read
+        or usage.non_ui_read
+        or usage.field_reads
+        or usage.field_writes
+        or usage.usage_locations
+        or usage.ui_usage_locations
+    )
+
+
 def _apply_alias_back_propagation(self: VariablesAnalyzer) -> None:
+    usage_tracker = getattr(self, "usage_tracker", None)
+    peek_callable = usage_tracker.peek_usage if isinstance(usage_tracker, UsageTracker) else None
     for parent_var, child_var, field_prefix in ordered_alias_links(self._alias_links):
+        child_usage = peek_callable(child_var) if peek_callable is not None else self._get_usage(child_var)
+        if child_usage is None or not _usage_has_content(child_usage):
+            continue
         parent_usage = self._get_usage(parent_var)
-        child_usage = self._get_usage(child_var)
+        merge_alias_usage = getattr(parent_usage, "merge_alias_usage", None)
+        if callable(merge_alias_usage):
+            merge_alias_usage(child_usage, field_prefix)
+            continue
         ui_read_locations = {tuple(location) for location in child_usage.ui_usage_locations}
 
         for field_path, locations in (child_usage.field_reads or {}).items():

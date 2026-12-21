@@ -19,7 +19,7 @@ from sattline_parser.models.ast_model import (
 
 from sattlint import console as console_module
 from sattlint.analyzers import registry as analyzer_registry_module
-from sattlint.analyzers.framework import AnalysisContext, Issue, SimpleReport
+from sattlint.analyzers.framework import AnalysisContext, AnalyzerSpec, Issue, SimpleReport
 from sattlint.application import (
     checks as checks_application,
 )
@@ -652,6 +652,68 @@ def test_collect_run_checks_result_runs_icf_once_as_whole_run_target(monkeypatch
     assert analyzer.report_kind == "SimpleReport"
 
 
+def test_active_report_versions_include_all_enabled_analyzers_and_reserved_entries() -> None:
+    enabled = cast(
+        list[AnalyzerSpec],
+        [
+            SimpleNamespace(key="state-inference", version="v1"),
+            SimpleNamespace(key="variables"),
+        ],
+    )
+
+    assert checks_application._active_report_versions(enabled) == {
+        "state-inference": "v1",
+        "variables": None,
+        "@target-completeness": None,
+        "@target-presentation": None,
+    }
+
+
+def test_per_run_only_selection_constructs_the_report_cache_with_active_versions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: list[dict[str, object]] = []
+
+    def fake_create(_cfg: ConfigDict, **kwargs: object) -> None:
+        captured.append(kwargs)
+        return None
+
+    monkeypatch.setattr(checks_application.report_cache_module, "create_analysis_report_cache", fake_create)
+
+    result = checks_application.collect_run_checks_result(
+        ConfigDict(**deepcopy(DEFAULT_CONFIG)),
+        ["program-loader-probe"],
+        use_cache=True,
+        get_enabled_analyzers_fn=lambda: [
+            SimpleNamespace(
+                key="program-loader-probe",
+                name="Program loader probe",
+                scope="per-run",
+                version="v1",
+                run=lambda _context: SimpleReport(name="Program loader probe"),
+            ),
+            SimpleNamespace(
+                key="variables",
+                name="Variable issues",
+                scope="per-target",
+                version="v2",
+                run=lambda _context: SimpleReport(name="Variable issues"),
+            ),
+        ],
+        target_is_library_fn=lambda *_args, **_kwargs: False,
+        self_check_fn=lambda _cfg: True,
+    )
+
+    assert result.targets
+    assert captured
+    assert captured[0]["analyzer_versions"] == {
+        "program-loader-probe": "v1",
+        "variables": "v2",
+        "@target-completeness": None,
+        "@target-presentation": None,
+    }
+
+
 def test_collect_run_checks_result_binds_the_program_loader_for_per_run_analyzers() -> None:
     captured: list[AnalysisContext] = []
 
@@ -820,6 +882,9 @@ def test_run_checks_uses_cached_report_when_available(monkeypatch: pytest.Monkey
         def __init__(self, cache_dir: Path):
             assert cache_dir == Path("report-cache-dir")
 
+        def prune_stale_analyzers(self, _analyzer_versions: Mapping[str, str | None]) -> int:
+            return 0
+
         def load(self, key: str) -> dict[str, object]:
             load_keys.append(key)
             return {"report": cached_report}
@@ -910,6 +975,9 @@ def test_run_checks_rebuilds_report_cache_when_cached_payload_is_stale(monkeypat
         def __init__(self, cache_dir: Path):
             assert cache_dir == Path("report-cache-dir")
 
+        def prune_stale_analyzers(self, _analyzer_versions: Mapping[str, str | None]) -> int:
+            return 0
+
         def load(self, key: str) -> dict[str, object] | None:
             # A stale entry is one the cache refuses to return at all, so the
             # load is a miss and the analyzer has to run.
@@ -990,6 +1058,9 @@ def test_run_checks_passes_analysis_settings_to_the_report_cache_key(monkeypatch
         def __init__(self, _cache_dir: Path):
             return None
 
+        def prune_stale_analyzers(self, _analyzer_versions: Mapping[str, str | None]) -> int:
+            return 0
+
         def load(self, _key: str) -> None:
             return None
 
@@ -1044,7 +1115,7 @@ def test_run_checks_passes_analysis_settings_to_the_report_cache_key(monkeypatch
     assert captured == [{"fan_in_out_threshold": 7}]
 
 
-def test_module_tree_is_built_only_for_a_run_that_gets_persisted(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_module_tree_is_built_only_when_explicitly_requested(monkeypatch: pytest.MonkeyPatch) -> None:
     built: list[str] = []
 
     def fake_snapshot(_bp: object, _graph: object, _target: str) -> SimpleNamespace:
@@ -1054,7 +1125,7 @@ def test_module_tree_is_built_only_for_a_run_that_gets_persisted(monkeypatch: py
     monkeypatch.setattr(checks_execution, "snapshot_module_tree", fake_snapshot)
     monkeypatch.setattr(checks_records, "get_runs_dir_or_none", lambda: None)
 
-    def run(persist: bool) -> None:
+    def run(persist: bool, *, build_tree: bool) -> None:
         checks_application.collect_run_checks_result(
             ConfigDict(**deepcopy(DEFAULT_CONFIG)),
             ["state-inference"],
@@ -1081,12 +1152,17 @@ def test_module_tree_is_built_only_for_a_run_that_gets_persisted(monkeypatch: py
             target_is_library_fn=lambda *_args, **_kwargs: False,
             self_check_fn=lambda _cfg: True,
             persist_run=persist,
+            build_module_tree=build_tree,
         )
 
-    run(False)
+    run(False, build_tree=False)
     assert built == []
 
-    run(True)
+    # Persisting a run no longer implies building a module tree.
+    run(True, build_tree=False)
+    assert built == []
+
+    run(False, build_tree=True)
     assert built == ["TargetA"]
 
 

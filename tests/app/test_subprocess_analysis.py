@@ -590,6 +590,7 @@ def test_analyze_command_keeps_the_project_directory_off_sys_path(tmp_path: Path
     assert command[:4] == [sys.executable, "-P", "-m", subprocess_analysis_module.ANALYZE_MODULE]
     assert command[command.index("--diagnostics") + 1] == "summary"
     assert command[command.index("--run-id-file") + 1] == str(run_id_path)
+    assert "--internal-result-only" in command
 
 
 def test_analyze_command_omits_the_run_id_file_without_a_path(tmp_path: Path) -> None:

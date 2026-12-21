@@ -35,7 +35,7 @@ def _sparse_entry(path: Path, size: int) -> None:
 
 def test_an_oversized_payload_is_a_miss_without_being_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     entry = tmp_path / "huge.pickle"
-    _sparse_entry(entry, 128 * 1024 * 1024)
+    _sparse_entry(entry, cache_module.MAX_CACHE_ENTRY_BYTES + 1)
     assert entry.stat().st_size > cache_module.MAX_CACHE_ENTRY_BYTES
 
     def fail_read_bytes(self: Path) -> bytes:
@@ -51,12 +51,25 @@ def test_an_oversized_payload_is_a_miss_without_being_read(tmp_path: Path, monke
     assert cache_module._load_manifest_payload(entry, cache_key="key") is None
 
 
+def test_a_payload_over_the_read_ceiling_is_refused_when_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "huge.pickle"
+    monkeypatch.setattr(cache_module, "_load_or_create_pickle_hmac_key", lambda: b"k" * 32)
+    monkeypatch.setattr(cache_module, "MAX_CACHE_ENTRY_BYTES", 32)
+
+    with pytest.raises(OSError, match="read ceiling"):
+        cache_module._save_pickle_payload(target, {"data": "x" * 100})
+
+    assert not target.exists()
+
+
 def test_an_oversized_manifest_is_a_miss_without_being_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = _source(tmp_path)
     cache = ASTCache(tmp_path / "caches")
     cache.save("key", project={"generation": 1}, files=[source])
     manifest_path = cache.cache_dir / "key.manifest.json"
-    _sparse_entry(manifest_path, 128 * 1024 * 1024)
+    _sparse_entry(manifest_path, cache_module.MAX_CACHE_ENTRY_BYTES + 1)
 
     def fail_read(_descriptor: int, _size: int) -> bytes:
         raise AssertionError("an oversized manifest must not be read")

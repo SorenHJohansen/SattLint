@@ -77,9 +77,12 @@ The analysis report cache stores one analyzer report per target and analyzer.
   version is bumped.
 - The payload includes the report and a file manifest; the manifest is
   validated before the report is used.
-- The cache is stored under a directory named for the report schema version and
-  the parser version. Entries from another generation are pruned instead of
-  read.
+- The cache is stored under a directory named for the report schema,
+  key-schema, cached-model, resolution-foundation, analyzer-scope, and parser
+  versions. Entries from another generation are pruned instead of read. Once
+  no process has written them recently, old reports are also pruned when their
+  analyzer version changed or their analyzer is no longer enabled, while
+  reserved target metadata entries stay active.
 
 The semantic foundation is not persisted. It holds references to parser objects
 from one specific parse, so restoring it from disk would create identity
@@ -109,8 +112,16 @@ re-resolves and re-indexes the project without re-parsing unchanged files.
   Windows that field is the creation instant, so nothing a write does is visible
   in the stats; the memo is disabled there and every read hashes the files
   again.
-- The signing key lives one level above the cache root, so copying or clearing
-  the cache tree does not copy the key along with the data.
+- A report write verifies the snapshot captured before the analyzer ran. On
+  POSIX, one snapshot per target is reused across its analyzers while the
+  recorded stats still match, so unchanged files are not hashed once per
+  analyzer. A stat mismatch refuses the write, and platforms without an
+  observable status-change instant always verify the file digests again.
+- Presentation and completeness entries are rewritten only when the current
+  entry does not already hold the same value.
+- The signing key lives inside the cache tree in a per-user directory, so
+  copying or clearing the entry directories does not copy the key along with
+  the data.
 - A missing key means a payload cannot be verified and is treated as a miss.
 - Manifests are signed with the same key as payloads, so replacing the manifest
   alone cannot pair a signed old payload with a new file snapshot.
@@ -155,11 +166,14 @@ The cache manager can:
 - clear all AST and report cache entries;
 - remove orphaned payloads or manifests.
 
-A startup prune removes entries that are structurally invalid or belong to
-another generation. It does not delete a valid entry just because it is old;
-freshness is decided by the manifest. A report generation directory written
-within the last hour is left alone, because a second process may still be
-writing it, and an older one is removed.
+A startup prune removes entries that are structurally invalid or unreachable
+by the current build. A graph-cache key carries a token for the current cache
+generation, and a report key carries the analyzer family and version; entries
+for an older generation, a changed analyzer version, or an analyzer family that
+is no longer enabled are removed once no process has written them for an hour.
+Reserved report metadata entries stay active. Legacy graph keys and report
+generation directories are removed the same way. It does not delete a valid
+entry just because it is old; freshness is decided by the manifest.
 
 The AST cache also enforces a payload budget after every save. Once the payload
 family exceeds 4 GiB, the least recently used entries are removed, and entries

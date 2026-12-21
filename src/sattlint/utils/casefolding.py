@@ -1,11 +1,26 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from functools import lru_cache
 
 from sattlint.parser_api import UnitIdentity
 
 ANYTYPE_NAME = "anytype"
-_ANYTYPE_KEY = UnitIdentity.of(ANYTYPE_NAME).key
+
+
+@lru_cache(maxsize=65536)
+def _identity_key(name: str) -> str:
+    """Return the parser's CP1252 name-table key, cached for repeated names.
+
+    Identifier folding runs on every reference, path segment, and effect key
+    during analysis, and the same names repeat heavily across module instances.
+    The key is a pure function of the spelling, so one bounded cache serves
+    every caller without changing the language identity rule.
+    """
+    return UnitIdentity.of(name).key
+
+
+_ANYTYPE_KEY = _identity_key(ANYTYPE_NAME)
 
 
 def casefold_key(value: str) -> str:
@@ -27,7 +42,7 @@ def identifier_key(value: str) -> str:
     is the parser's CP1252 name-table fold, so ``Library`` and ``library``
     match while ``Straße`` and ``STRASSE`` stay distinct.
     """
-    return unit_key(value)
+    return _identity_key(value)
 
 
 def identifier_equal(left: str, right: str) -> bool:
@@ -42,7 +57,7 @@ def unit_key(name: str) -> str:
     ``STRASSE`` stay distinct. Use this for names the parser owns; keep
     :func:`casefold_key` for plain text normalization.
     """
-    return UnitIdentity.of(name).key
+    return _identity_key(name)
 
 
 def unit_equal(left: str, right: str) -> bool:
