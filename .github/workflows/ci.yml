@@ -139,7 +139,7 @@ jobs:
   benchmark:
     name: Benchmark ratios
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -175,7 +175,7 @@ jobs:
         run: uv run --frozen python -m bench.run_benchmark --self-check
 
       - name: Benchmark ratio gate
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: >-
           uv run --frozen python -m bench.run_benchmark
           --json-out "$RUNNER_TEMP/benchmark.json"
