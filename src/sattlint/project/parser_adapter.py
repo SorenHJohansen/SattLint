@@ -55,9 +55,11 @@ from sattlint.parser_api import (
 from sattlint.parser_api import read_dependency_names as parser_read_dependency_names
 
 from ..config.string_capacities import STANDARD_STRING_CAPACITIES, StringCapacities
+from ..core.instrumentation import record_sidecar_read, track_stage
 from ..core.syntax import CodeMode
 from ..graphics.graphics_helpers import attach_graphics_companion
 from ..models.load_diagnostics import SuppressedParserDiagnostic
+from ..models.measurements import PipelineStage
 from ..models.project_graph import ProjectFailure, ProjectGraph
 from ..utils.casefolding import unit_equal, unit_key
 from ..validation.policy import error_for, notice_for
@@ -311,14 +313,15 @@ def _load_parser_project_many(
     *,
     validate: LoadValidation,
 ) -> dict[str, TargetLoadResult]:
-    return SattLineProject.load_many(
-        roots=binding.roots,
-        mode=binding.parser_mode(),
-        targets=targets,
-        debug=binding.debug_fn,
-        cache_dir=binding.parser_cache_dir,
-        validate=validate,
-    )
+    with track_stage(PipelineStage.PARSER_LOAD):
+        return SattLineProject.load_many(
+            roots=binding.roots,
+            mode=binding.parser_mode(),
+            targets=targets,
+            debug=binding.debug_fn,
+            cache_dir=binding.parser_cache_dir,
+            validate=validate,
+        )
 
 
 def _normalized_consumer_result(target: str, result: TargetLoadResult | None) -> TargetLoadResult:
@@ -417,16 +420,17 @@ def _load_project(
     validate: LoadValidation,
 ) -> SattLineProject:
     try:
-        return SattLineProject.load(
-            roots=binding.roots,
-            mode=binding.parser_mode(),
-            targets=targets,
-            debug=binding.debug_fn,
-            cache_dir=binding.parser_cache_dir,
-            validate=validate,
-            load_graphics=binding.load_graphics,
-            load_distribution=binding.load_distribution,
-        )
+        with track_stage(PipelineStage.PARSER_LOAD):
+            return SattLineProject.load(
+                roots=binding.roots,
+                mode=binding.parser_mode(),
+                targets=targets,
+                debug=binding.debug_fn,
+                cache_dir=binding.parser_cache_dir,
+                validate=validate,
+                load_graphics=binding.load_graphics,
+                load_distribution=binding.load_distribution,
+            )
     except ModuleTypeCycleError as exc:
         # A self-instantiating module type is not a dependency cycle, so keep
         # the parser's own explanation and only reuse the SattLint type.
@@ -469,6 +473,7 @@ def find_dependency_path(binding: ParserProjectBinding, name: str) -> Path | Non
 
 
 def read_dependency_names(deps_path: Path) -> tuple[str, ...]:
+    record_sidecar_read()
     return parser_read_dependency_names(deps_path)
 
 
@@ -580,7 +585,8 @@ def _index_program(
     warnings_before = len(graph.diagnostics.warnings)
     try:
         _emit_status(binding, f"Loading {name}: validating {code_path.name}")
-        _apply_diagnostics(program, graph, is_root=is_root)
+        with track_stage(PipelineStage.VALIDATE):
+            _apply_diagnostics(program, graph, is_root=is_root)
         _emit_status(binding, f"Loading {name}: validation complete")
         graph.ast_by_name[name] = program.code
         graph.source_dependencies[unit_key(name)] = {unit_key(dep) for dep in program.dependencies}
@@ -588,25 +594,26 @@ def _index_program(
         if not index_program_view:
             return
 
-        _emit_status(binding, f"Loading {name}: checking graphics companion")
-        _emit_status(binding, f"Loading {name}: processing graphics companion")
+        if is_root:
+            _emit_status(binding, f"Loading {name}: checking graphics companion")
+            _emit_status(binding, f"Loading {name}: processing graphics companion")
 
-        def _status_cb(msg: str) -> None:
-            _emit_status(binding, f"Loading {name}: {msg}")
+            def _status_cb(msg: str) -> None:
+                _emit_status(binding, f"Loading {name}: {msg}")
 
-        graphics_ext = program.format.graphics_ext
-        graphics_path = code_path.with_suffix(graphics_ext) if graphics_ext is not None else None
-        graph.graphics_attachments[name] = attach_graphics_companion(
-            program.code,
-            graphics=program.graphics,
-            companion_path=graphics_path,
-            code_path=code_path,
-            graph=graph,
-            owner_name=name,
-            capacities=binding.string_capacities,
-            timing_sink=binding.graphics_timing_sink,
-            status_callback=_status_cb,
-        )
+            graphics_ext = program.format.graphics_ext
+            graphics_path = code_path.with_suffix(graphics_ext) if graphics_ext is not None else None
+            graph.graphics_attachments[name] = attach_graphics_companion(
+                program.code,
+                graphics=program.graphics,
+                companion_path=graphics_path,
+                code_path=code_path,
+                graph=graph,
+                owner_name=name,
+                capacities=binding.string_capacities,
+                timing_sink=binding.graphics_timing_sink,
+                status_callback=_status_cb,
+            )
         _emit_status(binding, f"Loading {name}: recording library")
         library_name = program.library or code_path.parent.name
         _emit_status(binding, f"Loading {name}: adding deps")
@@ -616,18 +623,19 @@ def _index_program(
             if (lib := graph.root_library_name_for_name(dep) or lib_names.get(unit_key(dep)))
         ]
         _emit_status(binding, f"Loading {name}: indexing definitions")
-        index_started_at = perf_counter()
-        # Index into a scratch graph first: a definition that fails halfway
-        # must not leave root origins, record or module-type definitions, or
-        # dependency edges behind for a program reported as failed.
-        delta = ProjectGraph()
-        delta.index_from_basepic(program.code, source_path=code_path, library_name=library_name, program_name=name)
-        # Every step that can fail runs before the merge, including the timing
-        # sink and the dependency edge. The merge itself is the commit point, so
-        # a failure anywhere above leaves the graph without any trace of this
-        # program's definitions.
-        if binding.stage_timing_sink is not None:
-            binding.stage_timing_sink(name, "index", perf_counter() - index_started_at)
+        with track_stage(PipelineStage.INDEX):
+            index_started_at = perf_counter()
+            # Index into a scratch graph first: a definition that fails halfway
+            # must not leave root origins, record or module-type definitions, or
+            # dependency edges behind for a program reported as failed.
+            delta = ProjectGraph()
+            delta.index_from_basepic(program.code, source_path=code_path, library_name=library_name, program_name=name)
+            # Every step that can fail runs before the merge, including the timing
+            # sink and the dependency edge. The merge itself is the commit point, so
+            # a failure anywhere above leaves the graph without any trace of this
+            # program's definitions.
+            if binding.stage_timing_sink is not None:
+                binding.stage_timing_sink(name, "index", perf_counter() - index_started_at)
         graph.add_library_dependencies(library_name, dep_libs)
         lib_names[unit_key(name)] = library_name
         graph.root_origins.update(delta.root_origins)

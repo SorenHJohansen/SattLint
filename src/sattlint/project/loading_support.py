@@ -14,6 +14,7 @@ from sattlint.parser_api import BasePicture, ProjectLoadError
 
 from ..config.types import ConfigDict
 from ..core.debug import debug_enabled
+from ..core.instrumentation import record_root_listing
 from ..core.syntax import CodeMode, deps_ext_candidates, normalize_code_mode
 from ..models.project_graph import ProjectFailure, ProjectGraph
 from ..models.project_graph_warnings import record_project_warning as record_project_warning
@@ -125,6 +126,7 @@ def _iter_workspace_reverse_library_consumer_dependency_files(
             files = sorted(
                 (path for path in base_dir.iterdir() if path.is_file()), key=lambda path: identifier_key(path.name)
             )
+            record_root_listing()
         except OSError:
             continue
 

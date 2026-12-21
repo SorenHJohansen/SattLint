@@ -227,7 +227,24 @@ uv run python -m bench.run_benchmark --self-check
 ```
 
 Use `--keep-work-dir` to inspect the generated project after a failure, and
-`--max-ratio NAME=VALUE` to tighten one limit for a local experiment.
+`--max-ratio NAME=VALUE` to tighten one limit for a local experiment. Add
+`--post-adoption` to run the parser-system scenarios as part of the same
+measurement and include them under `post_adoption` in the JSON output.
+
+### Post-adoption scenarios
+
+`python -m bench.post_adoption` measures parser-system costs in isolated
+subprocesses with a private temporary cache root. It runs:
+
+- generated many-instance fan-out analysis;
+- filtered `inspect modules`, `mappings`, `symbol`, and `references` commands;
+- a semantic `inspect calls` query that does not build the references family;
+- Change Review generation for a generated official/draft pair;
+- parser AST cache cold and warm inspect loads, reporting cache entries, bytes,
+  hits, and misses.
+
+The command supports `--json-out PATH`, `--keep-work-dir`, `--timeout SECONDS`,
+and `--self-check` for validating scenario shapes without running them.
 
 ### Large opt-in fixture
 

@@ -8,6 +8,7 @@ from typing import Literal
 
 from ..core.timings import NamedTimings, PhaseTiming, TimingBottleneck
 from ..models.load_diagnostics import SuppressedParserDiagnostic
+from ..models.measurements import CounterSnapshot
 from ..project.support import LoadFailureDetail, LoadFailureKind
 from ..runs import RunModuleRecord, RunRecord
 from .findings import AnalysisFinding
@@ -59,6 +60,7 @@ class ChecksTargetResult:
     is_pseudo: bool = False
     module: RunModuleRecord | None = None
     load_duration_ms: float | None = None
+    counters: CounterSnapshot | None = None
 
 
 @dataclass(frozen=True, slots=True)

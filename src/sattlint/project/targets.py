@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import cast
 
 from ..config.types import ConfigDict, ConfigMode
+from ..core.instrumentation import record_entry_stated, record_root_listing
 from ..parser_api import LoadMode, UnitIdentity, code_ext_candidates, is_unit_name
 from ..utils.casefolding import dedupe_unit_names, unit_key
 from ..utils.root_order import ordered_root_entries
@@ -161,7 +162,10 @@ def _scan_root(
     invalid_names: list[Path] = []
     if not root.is_dir():
         return _RootCodeFiles(active=active, ignored=(), invalid_names=())
-    for path in sorted(root.iterdir(), key=lambda entry: entry.name):
+    entries = sorted(root.iterdir(), key=lambda entry: entry.name)
+    record_root_listing()
+    for path in entries:
+        record_entry_stated()
         if not path.is_file():
             continue
         suffix = path.suffix.lower()
@@ -362,9 +366,11 @@ def scan_project_target_candidates(cfg: ConfigDict) -> tuple[ProjectTargetCandid
             continue
         try:
             entries = sorted(root.iterdir(), key=lambda entry: entry.name)
+            record_root_listing()
         except OSError:
             continue
         for path in entries:
+            record_entry_stated()
             if not path.is_file():
                 continue
             suffix = path.suffix.lower()
@@ -424,6 +430,7 @@ def infer_project_mode(directory: Path) -> ModeInference:
     draft_count = 0
     try:
         entries = sorted(directory.iterdir(), key=lambda entry: entry.name)
+        record_root_listing()
     except OSError:
         entries = []
     for path in entries:

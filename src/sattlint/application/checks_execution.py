@@ -30,6 +30,7 @@ from ..core.debug import debug_enabled
 from ..core.progress import AnalysisProgressEvent, ProgressCallback, ProgressPhase
 from ..core.terminal import flush_stdout
 from ..core.timings import NamedTimings, PhaseTiming, TimingBottleneck
+from ..models.measurements import CounterSnapshot, StageTimings
 from ..models.project_graph import ProjectGraph
 from ..project import cache as report_cache_module
 from ..project import loading as project_loading_module
@@ -384,6 +385,8 @@ def _target_profiler_payload(
     graphics_timings_ms: NamedTimings,
     analyzer_bottleneck: TimingBottleneck | None,
     analyzer_phase_bottleneck: TimingBottleneck | None,
+    counters: CounterSnapshot | None = None,
+    pipeline_stages: StageTimings | None = None,
 ) -> dict[str, object]:
     payload: dict[str, object] = {
         "selected_analyzers": [spec.key for spec in execution.analyzers],
@@ -393,6 +396,10 @@ def _target_profiler_payload(
         payload["stage_timings_ms"] = stage_timings_ms.to_dict()
     if graphics_timings_ms:
         payload["graphics_timings_ms"] = graphics_timings_ms.to_dict()
+    if counters is not None:
+        payload["counters"] = counters.to_dict()
+    if pipeline_stages:
+        payload["pipeline_stage_timings_ms"] = pipeline_stages.to_dict()
     if analyzer_phase_timings_ms:
         payload["analyzer_phase_timings_ms"] = {
             analyzer_key: [phase.to_dict() for phase in phase_timings]
@@ -545,6 +552,10 @@ def execute_target(
         getattr(graph.timings, "graphics_load_timings", None),
         scale=1000.0,
     )
+    raw_counters = getattr(graph, "counters", None)
+    counter_snapshot = raw_counters if isinstance(raw_counters, CounterSnapshot) else None
+    raw_stage_timings = getattr(graph, "stage_timings", None)
+    pipeline_stages = raw_stage_timings if isinstance(raw_stage_timings, StageTimings) and raw_stage_timings else None
     is_library = execution.target_is_library_fn(execution.cfg, project_bp, graph)
     module_tree = (
         snapshot_module_tree(project_bp, graph, target_name)
@@ -619,6 +630,7 @@ def execute_target(
                 stage_timings_ms=stage_timings_ms or None,
                 graphics_timings_ms=graphics_timings_ms or None,
                 load_duration_ms=load_duration_ms,
+                counters=counter_snapshot,
             ),
             cancelled=True,
         )
@@ -642,6 +654,8 @@ def execute_target(
             graphics_timings_ms,
             analyzer_bottleneck,
             analyzer_phase_bottleneck,
+            counter_snapshot,
+            pipeline_stages,
         ),
     )
     shared_artifact_profile: str | None = None
@@ -660,6 +674,7 @@ def execute_target(
             analyzer_phase_bottleneck=analyzer_phase_bottleneck,
             shared_artifact_profile=shared_artifact_profile,
             load_duration_ms=load_duration_ms,
+            counters=counter_snapshot,
         )
     )
 

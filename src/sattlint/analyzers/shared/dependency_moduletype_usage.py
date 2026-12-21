@@ -28,6 +28,7 @@ from ..framework import published_variable_analyzer
 from .variable_utils import mapping_target_name
 
 if TYPE_CHECKING:
+    from ...models.project_graph import ProjectGraph
     from ..framework import AnalysisSharedArtifacts
 
 #: A module type is only unique inside its library and source file, so both are
@@ -64,6 +65,7 @@ def dependency_parameter_usage(
     unavailable_libraries: set[str] | None = None,
     analyzed_target_is_library: bool = False,
     debug: bool = False,
+    graph: ProjectGraph | None = None,
 ) -> DependencyParameterUsage:
     """Return the parameter reads and writes of a dependency module type.
 
@@ -85,6 +87,7 @@ def dependency_parameter_usage(
             analyzed_target_is_library=analyzed_target_is_library,
             shared_artifacts=shared_artifacts,
             debug=debug,
+            graph=graph,
         )
 
     if cache is not None:
@@ -151,9 +154,10 @@ def _analyzed_usage(
     analyzed_target_is_library: bool,
     shared_artifacts: AnalysisSharedArtifacts | None,
     debug: bool,
+    graph: ProjectGraph | None = None,
 ) -> DependencyParameterUsage:
     del unavailable_libraries, analyzed_target_is_library, shared_artifacts, debug
-    session = SemanticSession(base_picture)
+    session = SemanticSession(base_picture, graph=graph)
     index = session.index
     if index is not None:
         for selector in (f"TypeDef:{moduletype.name}", moduletype.name):

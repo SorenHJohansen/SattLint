@@ -20,10 +20,17 @@ per-module semantic code model as the source of truth.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..config.types import ConfigDict
+from ..core import profiling as profiling_module
+from ..core.instrumentation import (
+    instrumentation_session,
+    record_counter_stage_timings,
+    track_stage,
+)
+from ..models.measurements import CounterSnapshot, PipelineStage, StageTimings
 from .artifacts import write_review_artifact
 from .facts import BlockContext, ChangeSemanticContext, RelevanceResult, SymbolFact
 from .impact import compute_relevance
@@ -62,6 +69,8 @@ __all__ = [
 class ChangeReviewResult:
     review: ChangeReview
     html_path: Path
+    stage_timings: StageTimings = field(default_factory=StageTimings)
+    counters: CounterSnapshot = field(default_factory=CounterSnapshot)
 
 
 def _build_snippet_provider(official: VersionSnapshot, draft: VersionSnapshot) -> SourceTextProvider:
@@ -93,25 +102,44 @@ def generate_change_review(
     semantic diff, relevance analysis, and context extraction. No static
     analyzers are invoked.
     """
-    official = load_version_snapshot(cfg, program_name, mode="official")
-    draft = load_version_snapshot(cfg, program_name, mode="draft")
-    provider = _build_snippet_provider(official, draft)
-    snippet_fn = _snippet_fn(provider)
+    with instrumentation_session() as instrumentation:
+        official = load_version_snapshot(cfg, program_name, mode="official")
+        draft = load_version_snapshot(cfg, program_name, mode="draft")
+        provider = _build_snippet_provider(official, draft)
+        snippet_fn = _snippet_fn(provider)
 
-    changes = compute_semantic_diff(official, draft, snippet_fn=snippet_fn)
-    relevance = compute_relevance(official, draft, changes)
-    review = build_change_review(
-        official,
-        draft,
-        changes,
-        relevance,
-        snippet_provider=provider,
-    )
-    html_path, metadata_size = write_review_artifact(review, output_dir)
-    artifact_size = html_path.stat().st_size
-    stats = replace(
-        review.size_stats,
-        artifact_size=artifact_size,
-        metadata_size=metadata_size,
-    )
-    return ChangeReviewResult(review=replace(review, size_stats=stats), html_path=html_path)
+        with track_stage(PipelineStage.DIFF):
+            changes = compute_semantic_diff(official, draft, snippet_fn=snippet_fn)
+        with track_stage(PipelineStage.RELEVANCE):
+            relevance = compute_relevance(official, draft, changes)
+        review = build_change_review(
+            official,
+            draft,
+            changes,
+            relevance,
+            snippet_provider=provider,
+        )
+        with track_stage(PipelineStage.ARTIFACT_WRITE):
+            html_path, metadata_size = write_review_artifact(review, output_dir)
+            artifact_size = html_path.stat().st_size
+        stats = replace(
+            review.size_stats,
+            artifact_size=artifact_size,
+            metadata_size=metadata_size,
+        )
+        record_counter_stage_timings()
+        measurement = instrumentation.snapshot()
+        profiler = profiling_module.create_profiler()
+        profiler.emit(
+            operation="review",
+            target_name=program_name,
+            duration_ms=instrumentation.elapsed_ms,
+            success=True,
+            payload=measurement.to_payload(),
+        )
+        return ChangeReviewResult(
+            review=replace(review, size_stats=stats),
+            html_path=html_path,
+            stage_timings=measurement.stage_timings,
+            counters=measurement.counters,
+        )

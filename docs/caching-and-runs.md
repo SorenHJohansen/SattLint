@@ -395,8 +395,11 @@ When profiling is enabled, JSONL events are written to:
 <cache root>/profile/profile.jsonl
 ```
 
-The log records load stages, analyzer durations, phase timings, and bottleneck
-information. It is diagnostic output, not part of analysis results.
+The log records load stages, analyzer durations, phase timings, bottleneck
+information, and typed counters for manifest hashing, directory scans, sidecar
+reads, report-cache probes, parser AST cache hits/misses, and AST decode/freeze
+durations. Inspect and review events carry their own stage timings and counters.
+It is diagnostic output, not part of analysis results.
 
 The profile directory is created with mode `0700` and the log with mode `0600`.
 The log is capped at 8 MiB. Before an append would exceed the cap, the current

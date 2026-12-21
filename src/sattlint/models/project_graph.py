@@ -12,6 +12,7 @@ from ..utils.decoding import as_object_dict, as_object_set, as_sequence
 from .cache_provenance import CacheProvenance
 from .load_diagnostics import LoadDiagnostics
 from .load_timings import LoadTimings
+from .measurements import CounterSnapshot, StageTimings
 
 if TYPE_CHECKING:
     from ..graphics.picture_display_paths import PictureDisplayOccurrence, PictureDisplayPathDiagnostic
@@ -304,6 +305,10 @@ class ProjectGraph:
     cache_provenance: CacheProvenance = field(default_factory=CacheProvenance)
     #: How long this load took, per stage and per program.
     timings: LoadTimings = field(default_factory=LoadTimings)
+    #: Files, scans, and parser cache work measured during this load.
+    counters: CounterSnapshot = field(default_factory=CounterSnapshot)
+    #: Pipeline stages timed during this load.
+    stage_timings: StageTimings = field(default_factory=StageTimings)
     # Program name -> SattLint's graphics view of that program.
     graphics_attachments: dict[str, GraphicsAttachments] = field(default_factory=_graphics_attachments_factory)
     #: The parser project this graph was translated from, when the load kept it.
@@ -360,6 +365,10 @@ class ProjectGraph:
                 analysis_manifest_files=_as_path_frozenset(provenance_state.get("analysis_manifest_files")),
                 loaded_from_cache=_as_bool(provenance_state.get("loaded_from_cache")),
             )
+        if "counters" not in self.__dict__:
+            self.__dict__["counters"] = CounterSnapshot()
+        if "stage_timings" not in self.__dict__:
+            self.__dict__["stage_timings"] = StageTimings()
 
     def program_for(self, name: str) -> BasePicture | None:
         """The parsed program addressed by ``name``, or ``None`` when absent.

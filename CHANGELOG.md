@@ -10,6 +10,13 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Added
 
+- Profiling diagnostics now include typed manifest and scan counters, parser
+  cache hits and misses, AST decode and freeze durations, and stage timings for
+  `sattlint inspect` and `sattlint review`.
+- The synthetic parser-backed equivalence harness compares analyzer findings
+  and parser index facts, and the benchmark harness adds opt-in scenarios for
+  many-instance fan-out, filtered inspect commands, references-off semantic
+  queries, Change Review, and parser cache load cost.
 - Analyzer plugins are discovered from the `sattlint.analyzers` entry point
   group and join the built-in analyzer registry, catalogue, execution loop,
   report cache, finding model, and shared analysis artifacts. Plugin analyzers

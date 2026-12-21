@@ -751,6 +751,13 @@ class ScopeContext:
         return self._primary if self._primary is not None else self._fallback
 
     def _record_graph(self) -> RecordGraph:
+        for scope in (self._primary, self._fallback):
+            if scope is None:
+                continue
+            graph = getattr(scope, "_graph", None)
+            record_graph = getattr(graph, "record_graph", None)
+            if isinstance(record_graph, RecordGraph):
+                return record_graph
         if self.session is None:
             raise RuntimeError("scope context has no semantic session")
         return self.session.record_graph
@@ -1299,6 +1306,34 @@ class ContextBuilder:
             fallback = synthetic_session.scope_for_moduletype(definition)
         return lexical, fallback
 
+    def _nested_scope(
+        self,
+        *,
+        parent_context: ScopeContext,
+        child_name: str,
+        expected_kind: str,
+    ) -> tuple[LexicalScope | None, SemanticSession | None]:
+        """Find a child scope inside the parent scope's own scope graph.
+
+        Dependency module types keep their nested submodule scopes under the
+        module-type template path in the owning unit's graph, not under the
+        invocation path in the target graph. Looking the child up relative to
+        the parent lexical scope finds those scopes before falling back to a
+        synthetic picture.
+        """
+        for candidate_session in (self.session, parent_context.session):
+            if candidate_session is None:
+                continue
+            for parent_scope in (parent_context._primary, parent_context._fallback):
+                if parent_scope is None:
+                    continue
+                path = (*parent_scope.module_path, child_name)
+                graph = getattr(parent_scope, "_graph", None)
+                child = graph.scope_at(path).scope if graph is not None else candidate_session.scope_at_backend(path)
+                if child is not None and child.kind.value == expected_kind:
+                    return child, candidate_session
+        return None, None
+
     def build_for_single(
         self,
         mod: SingleModule,
@@ -1309,12 +1344,20 @@ class ContextBuilder:
         session = self.session
         primary = session.scope_at_logical(module_path)
         if primary is None or primary.kind.value != "single_module":
-            primary, session = self._adopt_synthetic_scope(
-                module_path=module_path,
-                submodules=[mod],
-                moduletype_defs=[],
+            nested, nested_session = self._nested_scope(
                 parent_context=parent_context,
+                child_name=mod.header.name,
+                expected_kind="single_module",
             )
+            if nested is not None and nested_session is not None:
+                primary, session = nested, nested_session
+            else:
+                primary, session = self._adopt_synthetic_scope(
+                    module_path=module_path,
+                    submodules=[mod],
+                    moduletype_defs=[],
+                    parent_context=parent_context,
+                )
         return self._wrap(
             primary=primary,
             module_path=module_path,
@@ -1335,12 +1378,20 @@ class ContextBuilder:
         session = self.session
         primary = session.scope_at_logical(module_path)
         if primary is None or primary.kind.value != "frame":
-            primary, session = self._adopt_synthetic_scope(
-                module_path=module_path,
-                submodules=[frame],
-                moduletype_defs=[],
+            nested, nested_session = self._nested_scope(
                 parent_context=parent_context,
+                child_name=frame.header.name,
+                expected_kind="frame",
             )
+            if nested is not None and nested_session is not None:
+                primary, session = nested, nested_session
+            else:
+                primary, session = self._adopt_synthetic_scope(
+                    module_path=module_path,
+                    submodules=[frame],
+                    moduletype_defs=[],
+                    parent_context=parent_context,
+                )
         return self._wrap(
             primary=primary,
             module_path=module_path,
@@ -1452,6 +1503,20 @@ class ContextBuilder:
         mapping_overrides = self._concrete_param_mappings(moduletype, instance, parent_context)
         primary = session.scope_at_logical(module_path) if module_path else None
         if primary is None or primary.kind.value != "module_type_instance":
+            nested, nested_session = (
+                self._nested_scope(
+                    parent_context=parent_context,
+                    child_name=instance.header.name,
+                    expected_kind="module_type_instance",
+                )
+                if parent_context is not None
+                else (None, None)
+            )
+            if nested is not None and nested_session is not None:
+                primary = nested
+                session = nested_session
+        fallback = session.scope_for_moduletype(moduletype)
+        if (primary is None or primary.kind.value != "module_type_instance") and fallback is None:
             lexical, synthetic_session = self._adopt_synthetic_scope(
                 module_path=module_path,
                 submodules=[instance],
@@ -1461,12 +1526,12 @@ class ContextBuilder:
             if lexical is not None:
                 primary = lexical
                 session = synthetic_session
-        fallback = session.scope_for_moduletype(moduletype)
+                fallback = session.scope_for_moduletype(moduletype)
         current_library = moduletype.origin_lib or (
             parent_context.current_library if parent_context is not None else None
         )
         current_file = moduletype.origin_file or (parent_context.current_file if parent_context is not None else None)
-        if primary is None:
+        if primary is None or primary.kind.value != "module_type_instance":
             primary = fallback
             fallback = None
         context = self._wrap(

@@ -201,7 +201,8 @@ def test_dependency_parameter_usage_is_empty_when_the_semantic_session_has_no_in
 ) -> None:
     bp = _base_picture()
 
-    def session_without_index(_bp: BasePicture) -> SimpleNamespace:
+    def session_without_index(_bp: BasePicture, *, graph: object = None) -> SimpleNamespace:
+        del graph
         return SimpleNamespace(index=None)
 
     monkeypatch.setattr(dependency_usage_module, "SemanticSession", session_without_index)

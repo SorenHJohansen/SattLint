@@ -17,7 +17,9 @@ from pathlib import Path
 from sattlint.parser_api import ResolvedCall, module_snapshots
 
 from ..config.types import ConfigDict
+from ..core.instrumentation import track_stage
 from ..core.syntax import CodeMode, code_ext, normalize_code_mode
+from ..models.measurements import PipelineStage
 from ..models.project_graph import ProjectGraph
 from ..project import loading as project_loading
 from ..utils.casefolding import identifier_key
@@ -72,25 +74,28 @@ def load_version_snapshot(
 
     version_cfg = cfg.copy()
     version_cfg["mode"] = normalized_mode.value
-    _root_bp, graph = project_loading.load_program_ast(version_cfg, program_name)
+    with track_stage(PipelineStage.LOAD):
+        _root_bp, graph = project_loading.load_program_ast(version_cfg, program_name)
     project = graph.parser_project
     if project is None:
         raise RuntimeError(f"Change Review load did not retain a parser project for {program_name!r}.")
     entry_path = _resolve_entry_path(version_cfg, graph, program_name, normalized_mode)
     workspace_root = Path(str(version_cfg["program_dir"]))
 
-    view = ProjectVersionView.from_project(
-        project,
-        root_name=program_name,
-        entry_file=entry_path,
-        workspace_root=workspace_root,
-        include_dependency_modules=False,
-    )
-    fingerprints = {
-        tuple(identifier_key(segment) for segment in snapshot.path): snapshot.fingerprint
-        for snapshot in module_snapshots(view.root_picture)
-    }
-    code_model = build_code_model(view, include_dependency_modules=False)
+    with track_stage(PipelineStage.SNAPSHOT_QUERY_BUILD):
+        view = ProjectVersionView.from_project(
+            project,
+            root_name=program_name,
+            entry_file=entry_path,
+            workspace_root=workspace_root,
+            include_dependency_modules=False,
+        )
+        fingerprints = {
+            tuple(identifier_key(segment) for segment in snapshot.path): snapshot.fingerprint
+            for snapshot in module_snapshots(view.root_picture)
+        }
+    with track_stage(PipelineStage.CODE_MODEL):
+        code_model = build_code_model(view, include_dependency_modules=False)
     definitions = view.definitions
     calls = view.calls
     program_name_value = view.root_name
@@ -99,13 +104,14 @@ def load_version_snapshot(
 
     source_files: dict[SourceKey, Path] = {}
     total_size = 0
-    for path in graph.source_files:
-        library = graph.source_file_libraries.get(path)
-        source_files[source_key(path.name, library)] = path
-        try:
-            total_size += path.stat().st_size
-        except OSError:
-            continue
+    with track_stage(PipelineStage.SNAPSHOT_QUERY_BUILD):
+        for path in graph.source_files:
+            library = graph.source_file_libraries.get(path)
+            source_files[source_key(path.name, library)] = path
+            try:
+                total_size += path.stat().st_size
+            except OSError:
+                continue
 
     return VersionSnapshot(
         label=normalized_mode.value,

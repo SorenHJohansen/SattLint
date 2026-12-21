@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence as SequenceABC
 from collections.abc import Set
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from sattlint.parser_api import (
     BasePicture,
@@ -38,6 +39,9 @@ from .shared.dependency_moduletype_usage import (
 from .shared.instance_paths import typedefs_to_walk_from_root
 from .variables import VariablesAnalyzer
 from .variables._variables_picture_display_support import build_typedef_root_context
+
+if TYPE_CHECKING:
+    from ..models.project_graph import ProjectGraph
 
 _SAME_CYCLE_PARALLEL_READ_WRITE_KIND = "same_cycle_parallel_read_write_hazard"
 _SAME_CYCLE_PARALLEL_WRITE_KIND = "sfc_parallel_write_race"
@@ -91,6 +95,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         analyzed_target_is_library: bool = False,
         selected_issue_kinds: Set[str] | None = None,
         shared_artifacts: AnalysisSharedArtifacts | None = None,
+        graph: ProjectGraph | None = None,
     ) -> None:
         super().__init__(
             base_picture,
@@ -100,6 +105,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
             analyzed_target_is_library=analyzed_target_is_library,
             include_dependency_moduletype_usage=analyzed_target_is_library,
             shared_artifacts=shared_artifacts,
+            graph=graph,
         )
         self._selected_same_cycle_issue_kinds = (
             None if selected_issue_kinds is None else frozenset(selected_issue_kinds)
@@ -360,6 +366,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
             unavailable_libraries=self.unavailable_libraries,
             analyzed_target_is_library=self.analyzed_target_is_library,
             debug=self.debug,
+            graph=self._graph,
         )
         for access in dependency_mapping_accesses(instance, usage):
             kind = AccessKind.WRITE if access.is_write else AccessKind.READ
@@ -589,6 +596,7 @@ def analyze_same_cycle(
         analyzed_target_is_library=analyzed_target_is_library,
         selected_issue_kinds=selected_issue_kinds,
         shared_artifacts=(analysis_context.shared_artifacts if analysis_context is not None else None),
+        graph=(analysis_context.graph if analysis_context is not None else None),
     )
     return analyzer.run()
 

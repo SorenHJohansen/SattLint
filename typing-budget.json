@@ -1,4 +1,11 @@
 {
+  "bench/post_adoption.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 8,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "bench/run_benchmark.py": {
     "any": 0,
     "cast": 13,
@@ -618,7 +625,7 @@
   "src/sattlint/cli/_inspect.py": {
     "any": 0,
     "cast": 0,
-    "object": 4,
+    "object": 5,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -857,6 +864,13 @@
     "any": 0,
     "cast": 0,
     "object": 1,
+    "pyright": 0,
+    "type_ignore": 0
+  },
+  "src/sattlint/models/measurements.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 2,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1959,6 +1973,13 @@
     "pyright": 0,
     "type_ignore": 1
   },
+  "tests/app/test_instrumentation_surfaces.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 7,
+    "pyright": 0,
+    "type_ignore": 0
+  },
   "tests/app/test_subprocess_analysis.py": {
     "any": 0,
     "cast": 0,
@@ -2002,6 +2023,13 @@
     "type_ignore": 0
   },
   "tests/bench/test_parametric_pipeline.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/bench/test_post_adoption.py": {
     "any": 0,
     "cast": 0,
     "object": 0,
@@ -2253,6 +2281,13 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/core/test_scan_counters.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/core/test_string_inference_package.py": {
     "any": 0,
     "cast": 0,
@@ -2323,6 +2358,13 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "tests/equivalence/test_equivalence_harness.py": {
+    "any": 0,
+    "cast": 3,
+    "object": 8,
+    "pyright": 0,
+    "type_ignore": 0
+  },
   "tests/graphics/test_graphics_companion_paths.py": {
     "any": 0,
     "cast": 0,
@@ -2383,6 +2425,13 @@
     "any": 0,
     "cast": 1,
     "object": 0,
+    "pyright": 0,
+    "type_ignore": 0
+  },
+  "tests/helpers/equivalence_harness.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 1,
     "pyright": 0,
     "type_ignore": 0
   },

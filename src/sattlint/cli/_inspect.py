@@ -25,6 +25,14 @@ from ..application.inspect import (
     load_inspect_target,
 )
 from ..config.types import ConfigDict
+from ..core import profiling as profiling_module
+from ..core.instrumentation import (
+    Instrumentation,
+    PipelineStage,
+    instrumentation_session,
+    record_counter_stage_timings,
+    track_stage,
+)
 from ..parser_api import ProjectLoadError, ResolvedCall, ResolvedDefinition, ResolvedReference
 from ..project.parser_adapter import CircularDependencyError
 from ..project.support import TargetLoadError
@@ -72,27 +80,45 @@ def run_inspect(args: argparse.Namespace) -> int:
     cfg = effective_project_config(project, quiet=options.quiet)
     filtered_cfg = apply_target_filter(cfg, (str(args.target),))
     selected_target = _selected_target_name(filtered_cfg)
-    try:
-        target = load_inspect_target(
-            filtered_cfg,
-            selected_target,
-            refresh_ast=bool(args.refresh_ast),
-        )
-    except (TargetLoadError, ProjectLoadError, CircularDependencyError) as exc:
-        raise CliError(str(exc), code="target_load_failed", exit_code=2) from exc
-
     command = str(args.inspect_command)
-    if command == "symbol":
-        return _run_symbol(args, options, str(project.path), selected_target, target)
-    if command == "references":
-        return _run_references(args, options, str(project.path), selected_target, target)
-    if command == "calls":
-        return _run_calls(args, options, str(project.path), selected_target, target)
-    if command == "modules":
-        return _run_modules(args, options, str(project.path), selected_target, target)
-    if command == "mappings":
-        return _run_mappings(args, options, str(project.path), selected_target, target)
-    raise CliError(f"Unknown inspect command: {command}", code="usage_error", exit_code=2)
+    with instrumentation_session() as instrumentation:
+        try:
+            with track_stage(PipelineStage.LOAD):
+                target = load_inspect_target(
+                    filtered_cfg,
+                    selected_target,
+                    refresh_ast=bool(args.refresh_ast),
+                )
+        except (TargetLoadError, ProjectLoadError, CircularDependencyError) as exc:
+            raise CliError(str(exc), code="target_load_failed", exit_code=2) from exc
+
+        if command == "symbol":
+            result = _run_symbol(args, options, str(project.path), selected_target, target)
+        elif command == "references":
+            result = _run_references(args, options, str(project.path), selected_target, target)
+        elif command == "calls":
+            result = _run_calls(args, options, str(project.path), selected_target, target)
+        elif command == "modules":
+            result = _run_modules(args, options, str(project.path), selected_target, target)
+        elif command == "mappings":
+            result = _run_mappings(args, options, str(project.path), selected_target, target)
+        else:
+            raise CliError(f"Unknown inspect command: {command}", code="usage_error", exit_code=2)
+        _emit_inspect_profile(instrumentation, target_name=selected_target, command=command)
+        return result
+
+
+def _emit_inspect_profile(instrumentation: Instrumentation, *, target_name: str, command: str) -> None:
+    record_counter_stage_timings()
+    measurement = instrumentation.snapshot()
+    payload: dict[str, object] = {"command": f"inspect {command}", **measurement.to_payload()}
+    profiling_module.create_profiler().emit(
+        operation="inspect",
+        target_name=target_name,
+        duration_ms=instrumentation.elapsed_ms,
+        success=True,
+        payload=payload,
+    )
 
 
 def _selected_target_name(cfg: ConfigDict) -> str:
@@ -112,26 +138,27 @@ def _run_symbol(
     target: InspectTarget,
 ) -> int:
     query = str(args.name).strip()
-    definitions = find_definitions(target, query)
-    if not definitions:
-        raise CliError(
-            f"No symbol matched {query!r} in target {target_name!r}.",
-            code="symbol_not_found",
-            exit_code=2,
-            details={"query": query, "target": target_name},
-        )
-    limit = _limit(args)
-    selected = definitions if limit is None else definitions[:limit]
-    records = [_symbol_payload(definition) for definition in selected]
-    payload: InspectPayload[InspectSymbolPayload] = {
-        "schema_version": SCHEMA_VERSION,
-        "command": "inspect symbol",
-        "project": project_path,
-        "target": target_name,
-        "query": query,
-        "count": len(records),
-        "records": records,
-    }
+    with track_stage(PipelineStage.QUERY):
+        definitions = find_definitions(target, query)
+        if not definitions:
+            raise CliError(
+                f"No symbol matched {query!r} in target {target_name!r}.",
+                code="symbol_not_found",
+                exit_code=2,
+                details={"query": query, "target": target_name},
+            )
+        limit = _limit(args)
+        selected = definitions if limit is None else definitions[:limit]
+        records = [_symbol_payload(definition) for definition in selected]
+        payload: InspectPayload[InspectSymbolPayload] = {
+            "schema_version": SCHEMA_VERSION,
+            "command": "inspect symbol",
+            "project": project_path,
+            "target": target_name,
+            "query": query,
+            "count": len(records),
+            "records": records,
+        }
     _emit_inspect(options, payload=payload, records=records, text_lines=_symbol_text(payload))
     return 0
 
@@ -144,26 +171,27 @@ def _run_references(
     target: InspectTarget,
 ) -> int:
     query = str(args.name).strip()
-    definitions = find_definitions(target, query, limit=1)
-    if not definitions:
-        raise CliError(
-            f"No symbol matched {query!r} in target {target_name!r}.",
-            code="symbol_not_found",
-            exit_code=2,
-            details={"query": query, "target": target_name},
-        )
-    definition = definitions[0]
-    references = find_references(target, definition, limit=_limit(args))
-    records = [_reference_payload(definition, reference) for reference in references]
-    payload: InspectPayload[InspectReferencePayload] = {
-        "schema_version": SCHEMA_VERSION,
-        "command": "inspect references",
-        "project": project_path,
-        "target": target_name,
-        "query": query,
-        "count": len(records),
-        "records": records,
-    }
+    with track_stage(PipelineStage.QUERY):
+        definitions = find_definitions(target, query, limit=1)
+        if not definitions:
+            raise CliError(
+                f"No symbol matched {query!r} in target {target_name!r}.",
+                code="symbol_not_found",
+                exit_code=2,
+                details={"query": query, "target": target_name},
+            )
+        definition = definitions[0]
+        references = find_references(target, definition, limit=_limit(args))
+        records = [_reference_payload(definition, reference) for reference in references]
+        payload: InspectPayload[InspectReferencePayload] = {
+            "schema_version": SCHEMA_VERSION,
+            "command": "inspect references",
+            "project": project_path,
+            "target": target_name,
+            "query": query,
+            "count": len(records),
+            "records": records,
+        }
     _emit_inspect(options, payload=payload, records=records, text_lines=_reference_text(payload))
     return 0
 
@@ -176,17 +204,18 @@ def _run_calls(
     target: InspectTarget,
 ) -> int:
     query = str(args.name).strip()
-    occurrences = find_calls(target, query, limit=_limit(args))
-    records = [_call_payload(occurrence) for occurrence in occurrences]
-    payload: InspectPayload[InspectCallPayload] = {
-        "schema_version": SCHEMA_VERSION,
-        "command": "inspect calls",
-        "project": project_path,
-        "target": target_name,
-        "query": query,
-        "count": len(records),
-        "records": records,
-    }
+    with track_stage(PipelineStage.QUERY):
+        occurrences = find_calls(target, query, limit=_limit(args))
+        records = [_call_payload(occurrence) for occurrence in occurrences]
+        payload: InspectPayload[InspectCallPayload] = {
+            "schema_version": SCHEMA_VERSION,
+            "command": "inspect calls",
+            "project": project_path,
+            "target": target_name,
+            "query": query,
+            "count": len(records),
+            "records": records,
+        }
     _emit_inspect(options, payload=payload, records=records, text_lines=_call_text(payload))
     return 0
 
@@ -198,23 +227,24 @@ def _run_modules(
     target_name: str,
     target: InspectTarget,
 ) -> int:
-    facts = collect_inspect_facts(target)
-    patterns = _module_patterns(args.module)
-    modules = [record for record in facts.modules if _matches_any(record.module_path, patterns)]
-    limit = _limit(args)
-    if limit is not None:
-        modules = modules[:limit]
-    records = [_module_payload(record) for record in modules]
-    payload: InspectPayload[InspectModulePayload] = {
-        "schema_version": SCHEMA_VERSION,
-        "command": "inspect modules",
-        "project": project_path,
-        "target": target_name,
-        "count": len(records),
-        "records": records,
-    }
-    if args.module:
-        payload["module_filter"] = [str(value) for value in args.module]
+    with track_stage(PipelineStage.QUERY):
+        facts = collect_inspect_facts(target)
+        patterns = _module_patterns(args.module)
+        modules = [record for record in facts.modules if _matches_any(record.module_path, patterns)]
+        limit = _limit(args)
+        if limit is not None:
+            modules = modules[:limit]
+        records = [_module_payload(record) for record in modules]
+        payload: InspectPayload[InspectModulePayload] = {
+            "schema_version": SCHEMA_VERSION,
+            "command": "inspect modules",
+            "project": project_path,
+            "target": target_name,
+            "count": len(records),
+            "records": records,
+        }
+        if args.module:
+            payload["module_filter"] = [str(value) for value in args.module]
     _emit_inspect(options, payload=payload, records=records, text_lines=_module_text(payload))
     return 0
 
@@ -226,23 +256,24 @@ def _run_mappings(
     target_name: str,
     target: InspectTarget,
 ) -> int:
-    facts = collect_inspect_facts(target)
-    patterns = _module_patterns(args.module)
-    mappings = [record for record in facts.mappings if _matches_any(record.module_path, patterns)]
-    limit = _limit(args)
-    if limit is not None:
-        mappings = mappings[:limit]
-    records = [_mapping_payload(record) for record in mappings]
-    payload: InspectPayload[InspectMappingPayload] = {
-        "schema_version": SCHEMA_VERSION,
-        "command": "inspect mappings",
-        "project": project_path,
-        "target": target_name,
-        "count": len(records),
-        "records": records,
-    }
-    if args.module:
-        payload["module_filter"] = [str(value) for value in args.module]
+    with track_stage(PipelineStage.QUERY):
+        facts = collect_inspect_facts(target)
+        patterns = _module_patterns(args.module)
+        mappings = [record for record in facts.mappings if _matches_any(record.module_path, patterns)]
+        limit = _limit(args)
+        if limit is not None:
+            mappings = mappings[:limit]
+        records = [_mapping_payload(record) for record in mappings]
+        payload: InspectPayload[InspectMappingPayload] = {
+            "schema_version": SCHEMA_VERSION,
+            "command": "inspect mappings",
+            "project": project_path,
+            "target": target_name,
+            "count": len(records),
+            "records": records,
+        }
+        if args.module:
+            payload["module_filter"] = [str(value) for value in args.module]
     _emit_inspect(options, payload=payload, records=records, text_lines=_mapping_text(payload))
     return 0
 
@@ -399,16 +430,17 @@ def _emit_inspect(
     records: Sequence[Mapping[str, object]],
     text_lines: Iterable[str],
 ) -> None:
-    if options.output_format == "json":
-        emit_json(payload, output=options.output)
-        return
-    if options.output_format == "ndjson":
-        envelope = {"record_type": "envelope", **payload}
-        envelope.pop("records", None)
-        record_lines = ({"record_type": "record", **record} for record in records)
-        emit_ndjson(chain((envelope,), record_lines), output=options.output)
-        return
-    emit_text(text_lines, output=options.output)
+    with track_stage(PipelineStage.ARTIFACT_WRITE):
+        if options.output_format == "json":
+            emit_json(payload, output=options.output)
+            return
+        if options.output_format == "ndjson":
+            envelope = {"record_type": "envelope", **payload}
+            envelope.pop("records", None)
+            record_lines = ({"record_type": "record", **record} for record in records)
+            emit_ndjson(chain((envelope,), record_lines), output=options.output)
+            return
+        emit_text(text_lines, output=options.output)
 
 
 def _symbol_text(payload: InspectPayload[InspectSymbolPayload]) -> list[str]:

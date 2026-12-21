@@ -320,7 +320,12 @@ When profiling is enabled through the environment, the pipeline records:
 - graphics timings;
 - per-analyzer durations;
 - analyzer phase timings;
-- the slowest analyzer and slowest phase.
+- the slowest analyzer and slowest phase;
+- manifest, scan, report-cache, parser-cache, and AST decode/freeze counters;
+- stage timings for `sattlint inspect` and `sattlint review`, including load,
+  AST cache decode and freeze, cache manifest, snapshot/query construction,
+  references-off and references-on index builds, query, code model, diff,
+  relevance, and artifact write stages.
 
 Profiling writes a JSONL log under the cache directory and never changes
 analysis results.

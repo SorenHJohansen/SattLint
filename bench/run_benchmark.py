@@ -56,7 +56,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 import sattlint
 from sattlint.analyzers.registry import get_selectable_analyzer_keys
@@ -73,6 +73,9 @@ from .generate_project import (
     generate_project,
     unit_name,
 )
+
+if TYPE_CHECKING:
+    from .post_adoption import PostAdoptionResult
 
 Mode = Literal["cold", "warm", "no_cache", "refresh_ast", "saved", "edit"]
 ShapeName = Literal["simple", "parametric"]
@@ -563,6 +566,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--json-out", type=Path, help="Write the full result document to this path.")
     parser.add_argument("--keep-work-dir", action="store_true", help="Keep the generated projects and caches.")
     parser.add_argument("--self-check", action="store_true", help="Check the ratio gate against synthetic timings.")
+    parser.add_argument(
+        "--post-adoption",
+        action="store_true",
+        help="Also run the post-adoption parser-system benchmark scenarios.",
+    )
     parser.add_argument("--closure-layers", type=_positive_int, default=DEFAULT_CLOSURE_LAYERS)
     parser.add_argument("--closure-units-per-layer", type=_positive_int, default=DEFAULT_CLOSURE_UNITS_PER_LAYER)
     parser.add_argument("--closure-instances-per-unit", type=_positive_int, default=DEFAULT_CLOSURE_INSTANCES_PER_UNIT)
@@ -2559,6 +2567,26 @@ def _run_self_check() -> int:
     return 0
 
 
+def _run_post_adoption(args: argparse.Namespace, work_dir: Path) -> PostAdoptionResult | None:
+    if not args.post_adoption:
+        return None
+    from .post_adoption import run_post_adoption_benchmark  # noqa: PLC0415
+
+    return run_post_adoption_benchmark(
+        work_dir / "post-adoption",
+        timeout=args.timeout,
+        source_root=_sattlint_source_root(),
+    )
+
+
+def _print_post_adoption(result: PostAdoptionResult | None) -> None:
+    if result is None:
+        return
+    from .post_adoption import print_result  # noqa: PLC0415
+
+    print_result(result)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     if args.self_check:
@@ -2660,6 +2688,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             print(f"baseline written to {args.baseline}")
 
+        post_adoption_result = _run_post_adoption(args, work_dir)
+
         if args.json_out is not None:
             result = _document(
                 measurements,
@@ -2678,6 +2708,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     for check in absolute
                 ],
             }
+            if post_adoption_result is not None:
+                result["post_adoption"] = post_adoption_result.as_dict()
             result["passed"] = passed
             _write_json(args.json_out, result)
 
@@ -2692,6 +2724,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             large_check,
             repeats=args.repeats,
         )
+        _print_post_adoption(post_adoption_result)
         print("PASS" if passed else "FAIL")
         completed = True
         return 0 if passed else 1

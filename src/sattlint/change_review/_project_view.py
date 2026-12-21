@@ -36,7 +36,9 @@ from sattlint.parser_api import (
     walk,
 )
 
+from ..core.instrumentation import track_stage
 from ..core.origin import is_root_origin
+from ..models.measurements import PipelineStage
 from ..models.project_graph import program_identity
 from ..utils.casefolding import identifier_key
 
@@ -190,7 +192,10 @@ class ProjectVersionView:
         root_origin_library = root_picture.origin_lib or program.library
         index = project.index
 
-        moduletype_nodes, field_definitions = _collect_declaration_nodes(project)
+        with track_stage(PipelineStage.REFERENCES_OFF_BUILD):
+            moduletype_nodes, field_definitions = _collect_declaration_nodes(project)
+        with track_stage(PipelineStage.REFERENCES_ON_BUILD):
+            definitions_snapshot = index.definitions
         type_origins_by_name: dict[str, list[tuple[str | None, str | None]]] = {}
         for node in moduletype_nodes:
             type_origins_by_name.setdefault(identifier_key(node.name), []).append((node.origin_file, node.origin_lib))
@@ -228,13 +233,13 @@ class ProjectVersionView:
             return True
 
         parser_key_to_canonical: dict[str, _DefinitionKey] = {}
-        for definition in index.definitions:
+        for definition in definitions_snapshot:
             segments = _raw_definition_segments(definition)
             parser_key_to_canonical[definition.key] = tuple(identifier_key(segment) for segment in segments)
 
         base_declarations: list[_BaseDeclaration] = []
         definitions_by_key: dict[_DefinitionKey, ReviewDefinition] = {}
-        for definition in index.definitions:
+        for definition in definitions_snapshot:
             if not allowed_definition(definition):
                 continue
             if definition.kind not in {SymbolKind.VARIABLE, SymbolKind.PARAMETER}:
@@ -267,19 +272,20 @@ class ProjectVersionView:
                 definitions_by_key=definitions_by_key,
             )
 
-        _InstanceProjector(
-            index=index,
-            root_name=resolved_root_name,
-            base_declarations=base_declarations,
-            definitions_by_key=definitions_by_key,
-        ).run()
+        with track_stage(PipelineStage.SNAPSHOT_QUERY_BUILD):
+            _InstanceProjector(
+                index=index,
+                root_name=resolved_root_name,
+                base_declarations=base_declarations,
+                definitions_by_key=definitions_by_key,
+            ).run()
 
-        calls = _collect_calls(
-            index,
-            root_origin_file=root_origin_file,
-            root_origin_library=root_origin_library,
-            include_dependency_modules=include_dependency_modules,
-        )
+            calls = _collect_calls(
+                index,
+                root_origin_file=root_origin_file,
+                root_origin_library=root_origin_library,
+                include_dependency_modules=include_dependency_modules,
+            )
 
         record_field_declarations: list[tuple[str, Variable, str | None, str | None]] = []
         all_moduletype_nodes: list[ModuleTypeDef] = []

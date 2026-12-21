@@ -31,6 +31,14 @@ from ..config.analysis import (
 )
 from ..config.types import ConfigDict
 from ..core.debug import debug_enabled, log_load_failure
+from ..core.instrumentation import (
+    ScanCounters,
+    instrumentation_session,
+    record_entry_stated,
+    record_parser_cache_info,
+    record_root_listing,
+    track_stage,
+)
 from ..core.memory import MemoryReleaseSampler
 from ..core.progress import AnalysisProgressEvent, ProgressCallback, ProgressPhase
 from ..core.syntax import CodeMode, normalize_code_mode
@@ -40,6 +48,7 @@ from ..graphics.graphics_context_helpers import (
     resolve_graphics_companion_path,
 )
 from ..graphics.validation import picture_display_asset_probe_paths
+from ..models.measurements import MeasurementSnapshot, PipelineStage
 from ..models.project_graph import ProjectGraph, merge_project_basepicture
 from ..utils.casefolding import unit_key
 from ..utils.root_order import ordered_roots
@@ -118,6 +127,7 @@ def _iter_source_files(root: Path, suffixes: tuple[str, ...]) -> Iterator[tuple[
     wanted = frozenset(suffixes)
     try:
         entries = sorted(root.iterdir(), key=lambda entry: entry.name)
+        record_root_listing()
     except OSError:
         # The parser reports an unreadable root with its own load failure; the
         # size preflight only needs the files it can see.
@@ -125,6 +135,7 @@ def _iter_source_files(root: Path, suffixes: tuple[str, ...]) -> Iterator[tuple[
     for path in entries:
         if path.suffix.lower() not in wanted:
             continue
+        record_entry_stated()
         try:
             file_stat = path.stat()
         except OSError:
@@ -720,6 +731,7 @@ def _load_parser_graph(
             index_program_view=index_program_view,
         )
         graph.parser_project = batch.target_project
+        record_parser_cache_info(batch.target_project.cache_info)
         # A target that failed its root validation leaves no root in the graph;
         # the caller reports that target failure and no consumer may be added.
         if graph.program_for(target_name) is None:
@@ -742,6 +754,7 @@ def _load_parser_graph(
             )
         return graph
     project = load_parser_project(binding, [target_name, *extra_roots], validate=validate)
+    record_parser_cache_info(project.cache_info)
     convert_project_into_graph(
         project,
         graph,
@@ -817,7 +830,44 @@ def _visit_targets_into_graph(
     )
 
 
-def load_project(  # noqa: PLR0915
+def _attach_load_measurements(graph: ProjectGraph, measurement: MeasurementSnapshot) -> None:
+    graph.counters = measurement.counters
+    graph.stage_timings = measurement.stage_timings
+
+
+def load_project(
+    cfg: ConfigDict,
+    target_name: str | None = None,
+    *,
+    collect_stage_timings: bool = False,
+    load_graphics: bool = True,
+    validate: LoadValidation | None = None,
+    require_analyzed_targets_fn: Callable[[ConfigDict], list[str]],
+    cache_key_for_target_fn: Callable[[ConfigDict, str], str],
+    target_load_error_factory: Callable[..., Exception] | None,
+    get_cache_dir_fn: Callable[[], Path | None],
+    status_update_fn: Callable[[str], None] | None = None,
+) -> tuple[BasePicture, ProjectGraph]:
+    collector = ScanCounters()
+    with instrumentation_session(counters=collector) as instrumentation:
+        project_bp, graph = _load_project_measured(
+            cfg,
+            target_name,
+            collect_stage_timings=collect_stage_timings,
+            load_graphics=load_graphics,
+            validate=validate,
+            require_analyzed_targets_fn=require_analyzed_targets_fn,
+            cache_key_for_target_fn=cache_key_for_target_fn,
+            target_load_error_factory=target_load_error_factory,
+            get_cache_dir_fn=get_cache_dir_fn,
+            status_update_fn=status_update_fn,
+        )
+        measurement = instrumentation.snapshot()
+    _attach_load_measurements(graph, measurement)
+    return project_bp, graph
+
+
+def _load_project_measured(  # noqa: PLR0915
     cfg: ConfigDict,
     target_name: str | None = None,
     *,
@@ -948,12 +998,13 @@ def load_project(  # noqa: PLR0915
     )
 
     project_bp = build_project_view(root_bp, graph)
-    manifest_files = cache_manifest_files(
-        cfg,
-        graph,
-        find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
-        workspace_dependency_files=reverse_discovery.workspace_dependency_files,
-    )
+    with track_stage(PipelineStage.CACHE_MANIFEST):
+        manifest_files = cache_manifest_files(
+            cfg,
+            graph,
+            find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
+            workspace_dependency_files=reverse_discovery.workspace_dependency_files,
+        )
     if graph.diagnostics.unavailable_libraries or getattr(graph.diagnostics, "failures", None):
         # A dependency that is absent now can appear as a file later, and the
         # manifest cannot see a file that does not exist yet. The graph carries
@@ -999,6 +1050,20 @@ def load_project_with_live_status(
 
 
 def load_program_ast(
+    cfg: ConfigDict,
+    program_name: str,
+    *,
+    status_update_fn: Callable[[str], None] | None = None,
+) -> tuple[BasePicture, ProjectGraph]:
+    collector = ScanCounters()
+    with instrumentation_session(counters=collector) as instrumentation:
+        project_bp, graph = _load_program_ast_measured(cfg, program_name, status_update_fn=status_update_fn)
+        measurement = instrumentation.snapshot()
+    _attach_load_measurements(graph, measurement)
+    return project_bp, graph
+
+
+def _load_program_ast_measured(
     cfg: ConfigDict,
     program_name: str,
     *,
@@ -1076,6 +1141,20 @@ def load_program_asts(
     A single parser call parses that closure once, and the parser's per-file
     cache keeps later runs from re-parsing unchanged sources.
     """
+    collector = ScanCounters()
+    with instrumentation_session(counters=collector) as instrumentation:
+        asts, graph = _load_program_asts_measured(cfg, program_names, status_update_fn=status_update_fn)
+        measurement = instrumentation.snapshot()
+    _attach_load_measurements(graph, measurement)
+    return asts, graph
+
+
+def _load_program_asts_measured(
+    cfg: ConfigDict,
+    program_names: Sequence[str],
+    *,
+    status_update_fn: Callable[[str], None] | None = None,
+) -> tuple[dict[str, BasePicture], ProjectGraph]:
     names = list(dict.fromkeys(name for name in program_names if name))
     if not names:
         return {}, ProjectGraph()
@@ -1113,12 +1192,13 @@ def load_program_asts(
     if missing:
         raise RuntimeError(f"Program(s) {', '.join(repr(name) for name in missing)} were not parsed.")
 
-    manifest_files = cache_manifest_files(
-        cfg,
-        graph,
-        find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
-        include_icf_inputs=False,
-    )
+    with track_stage(PipelineStage.CACHE_MANIFEST):
+        manifest_files = cache_manifest_files(
+            cfg,
+            graph,
+            find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
+            include_icf_inputs=False,
+        )
     if graph.diagnostics.unavailable_libraries or getattr(graph.diagnostics, "failures", None):
         # An incomplete batch must not carry report-cache metadata; the caller
         # still gets this load.

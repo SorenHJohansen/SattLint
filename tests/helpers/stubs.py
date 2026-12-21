@@ -15,6 +15,7 @@ from pathlib import Path
 from sattlint.models.cache_provenance import CacheProvenance
 from sattlint.models.load_diagnostics import LoadDiagnostics
 from sattlint.models.load_timings import LoadTimings
+from sattlint.models.measurements import CounterSnapshot, StageTimings
 from sattlint.models.project_graph import GraphicsAttachments, ProjectFailure
 from sattlint.utils.casefolding import unit_key
 
@@ -70,6 +71,8 @@ class AnalysisGraphStub:
     timings: LoadTimings = field(default_factory=LoadTimings)
     diagnostics: LoadDiagnostics = field(default_factory=LoadDiagnostics)
     cache_provenance: CacheProvenance = field(default_factory=CacheProvenance)
+    counters: CounterSnapshot = field(default_factory=CounterSnapshot)
+    stage_timings: StageTimings = field(default_factory=StageTimings)
 
     #: Flat keyword arguments the stub accepted before it carried the grouped
     #: values. They are folded into ``timings``, ``diagnostics``, and

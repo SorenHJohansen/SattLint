@@ -9,7 +9,7 @@ project, and they add no stored findings.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol, cast
 
@@ -34,6 +34,8 @@ from sattlint.parser_api import (
 )
 
 from ..config.types import ConfigDict
+from ..core.instrumentation import track_stage
+from ..models.measurements import CounterSnapshot, PipelineStage
 from ..models.project_graph import ProjectGraph
 from ..types import JsonValue
 from ..utils.casefolding import identifier_key, unit_key
@@ -88,10 +90,12 @@ class InspectTarget:
     entry_file: Path
     workspace_root: Path
     project: SattLineProject
+    load_counters: CounterSnapshot = field(default_factory=CounterSnapshot)
 
     @property
     def index(self) -> ProjectIndex:
-        return self.project.index
+        with track_stage(PipelineStage.SNAPSHOT_QUERY_BUILD):
+            return self.project.index
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,6 +170,7 @@ def load_inspect_target(
         entry_file=entry_file,
         workspace_root=workspace_root,
         project=project,
+        load_counters=graph.counters,
     )
 
 
@@ -218,7 +223,8 @@ def find_definitions(
         return ()
     segments = tuple(segment for segment in raw.split(".") if segment)
     key = tuple(identifier_key(segment) for segment in segments)
-    definitions = target.index.definitions
+    with track_stage(PipelineStage.REFERENCES_ON_BUILD):
+        definitions = target.index.definitions
     folded_paths = {
         tuple(identifier_key(segment) for segment in definition_canonical_path(definition).split(".")): definition
         for definition in definitions
@@ -247,7 +253,8 @@ def find_references(
     limit: int | None = None,
 ) -> tuple[ResolvedReference, ...]:
     """Return resolved references to one parser definition."""
-    references = target.index.references_to(definition.key)
+    with track_stage(PipelineStage.REFERENCES_ON_BUILD):
+        references = target.index.references_to(definition.key)
     if limit is not None:
         return references[:limit]
     return references
@@ -262,7 +269,9 @@ def find_calls(
     """Return resolved calls with a known builtin signature."""
     needle = identifier_key(query.strip()) if query.strip() else ""
     matches: list[ResolvedCall] = []
-    for call in target.index.calls:
+    with track_stage(PipelineStage.REFERENCES_OFF_BUILD):
+        calls = target.index.calls
+    for call in calls:
         if call.signature is None:
             continue
         if needle and identifier_key(call.name) != needle:
@@ -275,7 +284,8 @@ def find_calls(
 
 def collect_inspect_facts(target: InspectTarget) -> InspectFacts:
     """Collect module-instance and parameter-mapping records from one target."""
-    instances = target.index.expanded_module_instances(target.target_name)
+    with track_stage(PipelineStage.SNAPSHOT_QUERY_BUILD):
+        instances = target.index.expanded_module_instances(target.target_name)
     mapping_references = _mapping_target_references(target)
     modules: list[InspectModuleRecord] = []
     mappings: list[InspectMappingRecord] = []
@@ -336,7 +346,9 @@ def _source_file_for_instance(target: InspectTarget, instance: _ExpandedInstance
 
 def _mapping_target_references(target: InspectTarget) -> dict[tuple[str, ...], list[ResolvedReference]]:
     grouped: dict[tuple[str, ...], list[ResolvedReference]] = {}
-    for reference in target.index.references_for(target.target_name):
+    with track_stage(PipelineStage.REFERENCES_ON_BUILD):
+        references = target.index.references_for(target.target_name)
+    for reference in references:
         if reference.access_role is not AccessRole.MAPPING_TARGET:
             continue
         grouped.setdefault(tuple(reference.module_path), []).append(reference)

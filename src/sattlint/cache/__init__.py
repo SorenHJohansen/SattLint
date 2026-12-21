@@ -20,6 +20,13 @@ from typing import Protocol, TypedDict, runtime_checkable
 
 from .. import parser_api
 from ..config.defaults import PROJECT_CACHE_CONFIG_KEYS
+from ..core.instrumentation import (
+    PipelineStage,
+    record_entry_stated,
+    record_file_hashed,
+    record_root_listing,
+    track_stage,
+)
 from ..types import JsonValue
 from ..utils.casefolding import unit_key
 from ..utils.decoding import as_int, as_mapping, as_object_collection, as_sequence, as_str
@@ -220,6 +227,7 @@ def cacheable_report_payload(report: object) -> object:
 
 
 def _safe_stat(path: Path) -> os.stat_result | None:
+    record_entry_stated()
     try:
         return path.stat()
     except OSError:
@@ -304,13 +312,17 @@ def _source_digest(path: Path) -> str | None:
     """
     try:
         if path.is_dir():
+            record_root_listing()
             return hashlib.sha256("\0".join(sorted(entry.name for entry in path.iterdir())).encode()).hexdigest()
         digest = hashlib.sha256()
+        byte_count = 0
         with path.open("rb") as handle:
             for chunk in iter(lambda: handle.read(_HASH_CHUNK_BYTES), b""):
                 digest.update(chunk)
+                byte_count += len(chunk)
     except OSError:
         return None
+    record_file_hashed(byte_count)
     return digest.hexdigest()
 
 
@@ -367,21 +379,22 @@ def capture_manifest_snapshot(files: Iterable[Path]) -> ManifestSnapshot | None:
     file on a platform where the status-change instant observes writes. An empty
     file set is not a cache entry at all.
     """
-    manifest: CacheManifest = {}
-    stats: list[tuple[str, int, int, int]] = []
-    for path in files:
-        stat_result = _safe_stat(path)
-        if stat_result is None:
+    with track_stage(PipelineStage.CACHE_MANIFEST):
+        manifest: CacheManifest = {}
+        stats: list[tuple[str, int, int, int]] = []
+        for path in files:
+            stat_result = _safe_stat(path)
+            if stat_result is None:
+                return None
+            digest = _source_digest(path)
+            if digest is None:
+                return None
+            path_str = str(path)
+            manifest[path_str] = (stat_result.st_mtime_ns, stat_result.st_size, digest)
+            stats.append((path_str, stat_result.st_mtime_ns, stat_result.st_size, stat_result.st_ctime_ns))
+        if not manifest:
             return None
-        digest = _source_digest(path)
-        if digest is None:
-            return None
-        path_str = str(path)
-        manifest[path_str] = (stat_result.st_mtime_ns, stat_result.st_size, digest)
-        stats.append((path_str, stat_result.st_mtime_ns, stat_result.st_size, stat_result.st_ctime_ns))
-    if not manifest:
-        return None
-    return ManifestSnapshot(manifest=manifest, stats=tuple(stats))
+        return ManifestSnapshot(manifest=manifest, stats=tuple(stats))
 
 
 def manifest_snapshot_still_current(snapshot: ManifestSnapshot) -> bool:
@@ -456,14 +469,14 @@ def _load_manifest_payload(path: Path, *, cache_key: str) -> CacheManifest | Non
 
 
 def _validate_manifest(files: object) -> bool:
-    if not as_mapping(files) or not files:
-        return False
-    for path_str, raw_entry in files.items():
-        entry = _manifest_entry(raw_entry)
-        if entry is None or not _matches_source_identity(Path(path_str), entry):
+    with track_stage(PipelineStage.CACHE_MANIFEST):
+        if not as_mapping(files) or not files:
             return False
-
-    return True
+        for path_str, raw_entry in files.items():
+            entry = _manifest_entry(raw_entry)
+            if entry is None or not _matches_source_identity(Path(path_str), entry):
+                return False
+        return True
 
 
 def _pickle_global_is_allowed(module: str, name: str) -> bool:

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import cache as cache_module
+from ..core.instrumentation import record_report_probe
 
 #: How many manifest verdicts one cache instance remembers. A run has one
 #: manifest per project target, so a small bound covers it while a long-lived
@@ -258,6 +259,7 @@ class AnalysisReportCache:
         carries its own copy of the snapshot, and a copy that disagrees with the
         manifest means one of the pair was replaced: the entry is not trusted.
         """
+        record_report_probe()
         manifest = cache_module._load_manifest_payload(self._manifest_path(key), cache_key=key)
         if manifest is None or not self._manifest_is_current(manifest, memoize=True):
             return None
@@ -277,6 +279,7 @@ class AnalysisReportCache:
             return {}
         manifests: list[tuple[str, cache_module.CacheManifest]] = []
         for key in keys:
+            record_report_probe()
             manifest = cache_module._load_manifest_payload(self._manifest_path(key), cache_key=key)
             if manifest is None or not self._manifest_is_current(manifest, memoize=True):
                 return None
@@ -397,6 +400,7 @@ class AnalysisReportCache:
         return self.save(key, report=report, files=files, presented=presented, snapshot=snapshot)
 
     def validate(self, payload: object, *, fast: bool = False) -> bool:
+        record_report_probe()
         payload_map = cache_module._as_mapping(payload)
         if payload_map is None or payload_map.get("version") != cache_module.ANALYSIS_REPORT_CACHE_VERSION:
             return False
