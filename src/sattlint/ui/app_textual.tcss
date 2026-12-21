@@ -204,6 +204,13 @@
             background: #b9d9df;
             padding: 0 1;
             overflow-y: auto;
+            scrollbar-background: #b9d9df;
+            scrollbar-background-hover: #c2c2c2;
+            scrollbar-background-active: #ebebeb;
+            scrollbar-color: #58787e;
+            scrollbar-color-hover: #0077b3;
+            scrollbar-color-active: #0077b3;
+            scrollbar-corner-color: #b9d9df;
         }
 
         #workspace-host.analyze-split #view-note {
@@ -260,6 +267,13 @@
             height: 1fr;
             min-height: 4;
             overflow-y: auto;
+            scrollbar-background: #b9d9df;
+            scrollbar-background-hover: #c2c2c2;
+            scrollbar-background-active: #ebebeb;
+            scrollbar-color: #58787e;
+            scrollbar-color-hover: #0077b3;
+            scrollbar-color-active: #0077b3;
+            scrollbar-corner-color: #b9d9df;
         }
 
         #analyze-detail-scroll {
@@ -785,6 +799,13 @@
             background: #f5edd5;
             color: #001ba3;
             border: tall #0077b3;
+            scrollbar-background: #b9d9df;
+            scrollbar-background-hover: #c2c2c2;
+            scrollbar-background-active: #ebebeb;
+            scrollbar-color: #58787e;
+            scrollbar-color-hover: #0077b3;
+            scrollbar-color-active: #0077b3;
+            scrollbar-corner-color: #b9d9df;
         }
 
         #analyze-actions-primary {
@@ -865,6 +886,13 @@
             background: transparent;
             color: #001ba3;
             border: none;
+            scrollbar-background: #b9d9df;
+            scrollbar-background-hover: #c2c2c2;
+            scrollbar-background-active: #ebebeb;
+            scrollbar-color: #58787e;
+            scrollbar-color-hover: #0077b3;
+            scrollbar-color-active: #0077b3;
+            scrollbar-corner-color: #b9d9df;
         }
 
         #plugins-listview > ListItem {
@@ -884,21 +912,19 @@
             margin: 0 1;
             padding: 0;
             overflow-y: auto;
+            scrollbar-background: #b9d9df;
+            scrollbar-background-hover: #c2c2c2;
+            scrollbar-background-active: #ebebeb;
+            scrollbar-color: #58787e;
+            scrollbar-color-hover: #0077b3;
+            scrollbar-color-active: #0077b3;
+            scrollbar-corner-color: #b9d9df;
         }
 
         #plugins-detail {
             width: 100%;
             height: auto;
             color: #001ba3;
-            background: transparent;
-        }
-
-        #plugins-environment {
-            width: 100%;
-            height: auto;
-            margin-top: 1;
-            padding: 0 1;
-            color: #58787e;
             background: transparent;
         }
 
@@ -929,7 +955,7 @@
             background: #f4efde;
             color: #001ba3;
             border: thick #0077b3;
-            overflow-y: auto;
+            overflow-y: hidden;
         }
 
         #plugin-install-title,
@@ -948,44 +974,54 @@
             color: #fbfbee;
         }
 
-        #plugin-install-body,
-        #plugin-remove-body,
-        #plugin-result-body {
+        #plugin-install-body {
             height: auto;
             padding: 1 2;
         }
 
+        #plugin-remove-body,
+        #plugin-result-body {
+            height: auto;
+            max-height: 60vh;
+            padding: 1 2;
+            overflow-y: auto;
+            scrollbar-background: #f4efde;
+            scrollbar-background-hover: #e6decb;
+            scrollbar-background-active: #ebebeb;
+            scrollbar-color: #58787e;
+            scrollbar-color-hover: #0077b3;
+            scrollbar-color-active: #0077b3;
+            scrollbar-corner-color: #f4efde;
+        }
+
         #plugin-install-description,
-        #plugin-install-note,
         #plugin-result-message {
             width: 100%;
             height: auto;
             color: #001ba3;
         }
 
-        #plugin-install-source-row {
-            height: auto;
-            layout: horizontal;
+        #plugin-install-source {
+            width: 100%;
+            height: 3;
             margin-top: 1;
+            background: #f4efde;
+            color: #001ba3;
+            border: tall #0077b3;
         }
 
-        #plugin-install-source {
-            width: 1fr;
-            height: 3;
+        #plugin-install-source:focus {
+            background: #f4efde;
+            color: #001ba3;
+            border: tall #0077b3;
         }
 
         #plugin-install-browse {
             width: 16;
             min-width: 16;
             height: 3;
-            margin-left: 1;
             padding: 0 1;
             text-wrap: nowrap;
-        }
-
-        #plugin-install-note {
-            margin-top: 1;
-            color: #58787e;
         }
 
         #plugin-install-actions,
@@ -1034,6 +1070,13 @@
             background: #e6decb;
             border: tall #58787e;
             overflow-y: auto;
+            scrollbar-background: #e6decb;
+            scrollbar-background-hover: #d8ceb8;
+            scrollbar-background-active: #ebebeb;
+            scrollbar-color: #58787e;
+            scrollbar-color-hover: #0077b3;
+            scrollbar-color-active: #0077b3;
+            scrollbar-corner-color: #e6decb;
         }
 
         #plugin-install-status,
