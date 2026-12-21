@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Literal
 
@@ -31,9 +31,13 @@ class CanonicalPath:
     """
 
     segments: tuple[str, ...]
+    _canonical_key: CanonicalPathKey = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_canonical_key", _key_for_segments(self.segments))
 
     def key(self) -> CanonicalPathKey:
-        return _key_for_segments(self.segments)
+        return self._canonical_key
 
     def join(self, *more: str) -> CanonicalPath:
         if not more:

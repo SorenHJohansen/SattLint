@@ -110,20 +110,27 @@ def test_source_context_stays_in_the_graphics_family(
     assert resolved == (body if expected_body is not None else None)
 
 
-def test_exact_companions_resolve_without_listing_the_directory(
+def test_exact_companions_resolve_with_one_shared_lookup_scan(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     graphics = _write(tmp_path / "Pump.g")
     distribution = _write(tmp_path / "Pump.p")
+    listings = 0
+    original_iterdir = Path.iterdir
 
-    def fail_iterdir(_self: Path):
-        raise AssertionError("an exact companion must not scan its directory")
+    def counting_iterdir(self: Path) -> Iterator[Path]:
+        nonlocal listings
+        if self == tmp_path:
+            listings += 1
+        return original_iterdir(self)
 
-    monkeypatch.setattr(Path, "iterdir", fail_iterdir)
+    monkeypatch.setattr(Path, "iterdir", counting_iterdir)
+    lookup = CompanionLookup()
 
-    assert resolve_graphics_companion_path(tmp_path / "Pump.s", mode="draft") == graphics
-    assert resolve_distribution_companion_path(tmp_path / "Pump.s", mode=LoadMode.DRAFT) == distribution
+    assert resolve_graphics_companion_path(tmp_path / "Pump.s", mode="draft", lookup=lookup) == graphics
+    assert resolve_distribution_companion_path(tmp_path / "Pump.s", mode=LoadMode.DRAFT, lookup=lookup) == distribution
+    assert listings == 1
 
 
 def test_case_variant_companions_share_one_directory_scan_across_roles(
@@ -133,11 +140,10 @@ def test_case_variant_companions_share_one_directory_scan_across_roles(
     graphics_alpha = _write(tmp_path / "alpha.g")
     graphics_beta = _write(tmp_path / "beta.g")
     distribution_gamma = _write(tmp_path / "gamma.p")
-    exact_case_variant_resolves = (tmp_path / "Alpha.g").exists()
     lookups = 0
     original_iterdir = Path.iterdir
 
-    def counting_iterdir(self: Path):
+    def counting_iterdir(self: Path) -> Iterator[Path]:
         nonlocal lookups
         if self == tmp_path:
             lookups += 1
@@ -151,9 +157,7 @@ def test_case_variant_companions_share_one_directory_scan_across_roles(
     assert resolve_distribution_companion_path(tmp_path / "Gamma.s", mode=LoadMode.DRAFT, lookup=lookup) == (
         distribution_gamma
     )
-    # A case-insensitive filesystem resolves the exact spelling statically and
-    # therefore needs no directory scan at all.
-    assert lookups == (0 if exact_case_variant_resolves else 1)
+    assert lookups == 1
 
 
 def test_companion_lookup_skips_non_regular_and_unresolvable_companions(
@@ -187,15 +191,27 @@ def test_companion_lookup_reuses_cached_directory_scan(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _write(tmp_path / "Pump.g")
+    graphics = _write(tmp_path / "Pump.g")
     lookup = CompanionLookup()
-    first = lookup._scan(tmp_path)
+    listings = 0
+    original_iterdir = Path.iterdir
+
+    def counting_iterdir(self: Path) -> Iterator[Path]:
+        nonlocal listings
+        if self == tmp_path:
+            listings += 1
+        return original_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", counting_iterdir)
+    assert lookup.resolve_graphics(tmp_path / "Pump.s", mode=LoadMode.DRAFT) == graphics
+    assert listings == 1
 
     def fail_iterdir(_self: Path) -> Iterator[Path]:
         raise AssertionError("a cached scan must not list the directory again")
 
     monkeypatch.setattr(Path, "iterdir", fail_iterdir)
-    assert lookup._scan(tmp_path) is first
+    assert lookup.resolve_graphics(tmp_path / "PUMP.s", mode=LoadMode.DRAFT) == graphics
+    assert lookup.resolve_distribution(tmp_path / "PUMP.s", mode=LoadMode.DRAFT) is None
 
 
 def test_companion_lookup_preserves_family_and_missing_results(tmp_path: Path) -> None:

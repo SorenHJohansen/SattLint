@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from importlib import metadata
 from pathlib import Path
 from typing import Protocol, cast
@@ -121,7 +121,6 @@ def _plugin_status(
     enabled: bool,
     failure: str,
     loaded: bool,
-    update_version: str,
     pending_restart_keys: frozenset[str],
 ) -> PluginStatus:
     if key in pending_restart_keys:
@@ -130,8 +129,6 @@ def _plugin_status(
         return "disabled"
     if failure:
         return "failed"
-    if update_version:
-        return "update-available"
     if loaded:
         return "active"
     return "installed"
@@ -162,7 +159,6 @@ def _distribution_records(
     *,
     state: PluginState,
     runtime: plugin_api.PluginRuntimeSnapshot,
-    update_versions: Mapping[str, str],
     pending_restart_keys: frozenset[str],
     distributions: Iterable[PluginDistribution],
 ) -> list[PluginRecord]:
@@ -203,13 +199,11 @@ def _distribution_records(
         failure = "; ".join(failures)
         loaded = key in runtime.loaded_distribution_keys or bool(runtime_specs)
         enabled = key not in state.disabled
-        update_version = update_versions.get(key, "")
         status = _plugin_status(
             key,
             enabled=enabled,
             failure=failure,
             loaded=loaded,
-            update_version=update_version,
             pending_restart_keys=pending_restart_keys,
         )
         records.append(
@@ -228,7 +222,6 @@ def _distribution_records(
                 enabled=enabled,
                 loaded=loaded,
                 failure=failure,
-                update_version=update_version,
             )
         )
     return records
@@ -238,7 +231,6 @@ def build_inventory(
     *,
     state: PluginState | None = None,
     runtime: plugin_api.PluginRuntimeSnapshot | None = None,
-    update_versions: Mapping[str, str] | None = None,
     pending_restart_keys: Iterable[str] = (),
     pending_removal: Iterable[PluginRecord] = (),
     distributions: Iterable[PluginDistribution] | None = None,
@@ -246,7 +238,6 @@ def build_inventory(
     """Return the external analyzer plugins installed in the active environment."""
     active_state = state_module.load_plugin_state() if state is None else state
     active_runtime = plugin_api.peek_plugin_runtime_snapshot() if runtime is None else runtime
-    updates = {} if update_versions is None else dict(update_versions)
     restart_keys = frozenset(plugin_api.normalize_distribution_name(key) for key in pending_restart_keys)
     discovered = (
         tuple(cast(PluginDistribution, distribution) for distribution in metadata.distributions())
@@ -256,7 +247,6 @@ def build_inventory(
     records = _distribution_records(
         state=active_state,
         runtime=active_runtime,
-        update_versions=updates,
         pending_restart_keys=restart_keys,
         distributions=discovered,
     )
@@ -280,7 +270,6 @@ def build_inventory(
                 enabled=removed.enabled,
                 loaded=False,
                 failure="",
-                update_version="",
             )
         )
     return tuple(sorted(records, key=lambda record: record.distribution.casefold()))

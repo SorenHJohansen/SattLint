@@ -82,11 +82,29 @@ def run_inspect(args: argparse.Namespace) -> int:
 
     command = str(args.inspect_command)
     if command == "symbol":
-        return _run_symbol(args, options, str(project.path), selected_target, build_snapshot(target))
+        return _run_symbol(
+            args,
+            options,
+            str(project.path),
+            selected_target,
+            build_snapshot(target, collect_references=False, collect_call_signatures=False),
+        )
     if command == "references":
-        return _run_references(args, options, str(project.path), selected_target, build_snapshot(target))
+        return _run_references(
+            args,
+            options,
+            str(project.path),
+            selected_target,
+            build_snapshot(target, collect_call_signatures=False),
+        )
     if command == "calls":
-        return _run_calls(args, options, str(project.path), selected_target, build_snapshot(target))
+        return _run_calls(
+            args,
+            options,
+            str(project.path),
+            selected_target,
+            build_snapshot(target, collect_references=False),
+        )
     if command == "modules":
         return _run_modules(args, options, str(project.path), selected_target, target)
     if command == "mappings":

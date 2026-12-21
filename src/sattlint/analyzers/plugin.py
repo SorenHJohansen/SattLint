@@ -172,6 +172,8 @@ def register_analyzer(
     Returns:
         The decorator that registers the given runnable and returns it unchanged.
     """
+    if not key.strip():
+        raise ValueError(f"Analyzer key {key!r} must be non-empty.")
     canonical_key = key.casefold()
     if canonical_key in _BUILTIN_ANALYZER_KEYS:
         raise ValueError(f"Analyzer key {key!r} is reserved by a built-in analyzer.")
@@ -197,6 +199,7 @@ def register_analyzer(
     undeclared = sorted(set(metadata) - set(declared_kinds))
     if undeclared:
         raise ValueError(f"Analyzer {key!r} declares metadata for undeclared kind(s): {', '.join(undeclared)}.")
+    registration_metadata = {kind: metadata.get(kind, FindingKindMetadata(default_severity)) for kind in declared_kinds}
     normalized_namespaces = tuple(namespace.strip() for namespace in settings_namespaces)
     if any(not namespace for namespace in normalized_namespaces):
         raise ValueError(f"Analyzer {key!r} declares an empty settings namespace.")
@@ -208,7 +211,7 @@ def register_analyzer(
         existing = _plugin_analyzers.get(canonical_key)
         if existing is not None:
             raise ValueError(f"Analyzer key {key!r} is already registered by {existing.name!r}.")
-        register_finding_kinds(metadata)
+        register_finding_kinds(registration_metadata)
         spec = AnalyzerSpec(
             key=key,
             name=name or key,

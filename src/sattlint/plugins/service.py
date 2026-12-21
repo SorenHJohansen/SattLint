@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..analyzers import plugin as plugin_api
@@ -29,15 +29,6 @@ class InstallOutcome:
     distribution_key: str
 
 
-@dataclass(frozen=True, slots=True)
-class UpdateCheckOutcome:
-    updates: tuple[tuple[str, str], ...] = ()
-    errors: tuple[str, ...] = ()
-
-    def as_mapping(self) -> dict[str, str]:
-        return dict(self.updates)
-
-
 def _failed_outcome(
     error: str,
     *,
@@ -55,6 +46,10 @@ def _failed_outcome(
         verification=None,
         distribution_key=distribution_key,
     )
+
+
+def _state_error_message(action: str, exc: OSError) -> str:
+    return f"{action}: {type(exc).__name__}: {exc}"
 
 
 def install_plugin_request(
@@ -82,15 +77,24 @@ def install_plugin_request(
     namespaces = tuple(
         sorted({namespace for analyzer in verified.analyzers for namespace in analyzer.settings_namespaces})
     )
-    state.record_managed_installation(
-        ManagedInstallation(
-            distribution=distribution_name,
-            distribution_key=key,
-            source=request.as_source(),
-            analyzers=verified.analyzers,
-            settings_namespaces=namespaces,
+    try:
+        state.record_managed_installation(
+            ManagedInstallation(
+                distribution=distribution_name,
+                distribution_key=key,
+                source=request.as_source(),
+                analyzers=verified.analyzers,
+                settings_namespaces=namespaces,
+            )
         )
-    )
+    except OSError as exc:
+        result = replace(
+            result,
+            state_error=_state_error_message(
+                "Plugin was installed, but its management record could not be saved",
+                exc,
+            ),
+        )
     return InstallOutcome(result=result, verification=verified, distribution_key=key)
 
 
@@ -168,55 +172,6 @@ def install_plugin_source(
     )
 
 
-def update_request_for(record: PluginRecord) -> PluginInstallRequest | None:
-    """Return the package-index update request for a record, when applicable."""
-    if record.source.kind != "package-index" or record.editable:
-        return None
-    return PluginInstallRequest(kind="package-index", value=record.distribution)
-
-
-def preview_update(
-    record: PluginRecord,
-    *,
-    environment: PluginEnvironment | None = None,
-    cancellation: threading.Event | None = None,
-    emit: Callable[[str], None] | None = None,
-) -> ResolutionPreview:
-    request = update_request_for(record)
-    if request is None:
-        raise installer.PluginOperationError(f"Plugin {record.distribution!r} cannot be updated automatically.")
-    return installer.resolve_install(request, environment, cancellation=cancellation, emit=emit)
-
-
-def update_plugin(
-    record: PluginRecord,
-    *,
-    environment: PluginEnvironment | None = None,
-    cancellation: threading.Event | None = None,
-    emit: Callable[[str], None] | None = None,
-) -> InstallOutcome:
-    request = update_request_for(record)
-    if request is None:
-        return InstallOutcome(
-            result=PluginOperationResult(
-                ok=False,
-                cancelled=False,
-                output="",
-                error=f"Plugin {record.distribution!r} cannot be updated automatically.",
-            ),
-            verification=None,
-            distribution_key=record.distribution_key,
-        )
-    outcome = install_plugin_request(
-        request,
-        record.distribution,
-        environment=environment,
-        cancellation=cancellation,
-        emit=emit,
-    )
-    return outcome
-
-
 def remove_plugin_record(
     record: PluginRecord,
     *,
@@ -233,46 +188,48 @@ def remove_plugin_record(
         requirements=requirements,
     )
     if result.ok:
-        state.remove_managed_installation(record.distribution_key)
+        try:
+            state.remove_managed_installation(record.distribution_key)
+        except OSError as exc:
+            result = replace(
+                result,
+                state_error=_state_error_message(
+                    "Plugin was removed, but its management record could not be cleared",
+                    exc,
+                ),
+            )
     return result
 
 
-def set_plugin_disabled(distribution_key: str, disabled: bool) -> PluginState:
-    return state.set_distribution_disabled(distribution_key, disabled)
-
-
-def check_updates(
-    records: Iterable[PluginRecord],
-    *,
-    environment: PluginEnvironment | None = None,
-    preview_fn: Callable[[PluginRecord], ResolutionPreview] | None = None,
-) -> UpdateCheckOutcome:
-    updates: list[tuple[str, str]] = []
-    errors: list[str] = []
-    for record in records:
-        if record.source.kind != "package-index" or record.editable:
-            continue
-        try:
-            preview = preview_fn(record) if preview_fn is not None else preview_update(record, environment=environment)
-        except Exception as exc:  # noqa: BLE001 - one update check failure must not hide other plugins
-            errors.append(f"{record.distribution}: {type(exc).__name__}: {exc}")
-            continue
-        if preview.version and installer.compare_versions(preview.version, record.version) > 0:
-            updates.append((record.distribution_key, preview.version))
-    return UpdateCheckOutcome(updates=tuple(updates), errors=tuple(errors))
+def set_plugin_disabled(
+    distribution_key: str,
+    disabled: bool,
+    record: PluginRecord | None = None,
+) -> PluginState:
+    installation: ManagedInstallation | None = None
+    if record is not None:
+        normalized = plugin_api.normalize_distribution_name(distribution_key)
+        record_key = plugin_api.normalize_distribution_name(record.distribution_key)
+        if normalized and normalized == record_key:
+            namespaces = record.settings_namespaces or tuple(
+                sorted({namespace for analyzer in record.analyzers for namespace in analyzer.settings_namespaces})
+            )
+            installation = ManagedInstallation(
+                distribution=record.distribution,
+                distribution_key=record_key,
+                source=record.source,
+                analyzers=record.analyzers,
+                settings_namespaces=namespaces,
+            )
+    return state.set_distribution_disabled(distribution_key, disabled, installation=installation)
 
 
 __all__ = [
     "InstallOutcome",
-    "UpdateCheckOutcome",
-    "check_updates",
     "install_directory_plugin",
     "install_git_plugin",
     "install_plugin_request",
     "install_plugin_source",
-    "preview_update",
     "remove_plugin_record",
     "set_plugin_disabled",
-    "update_plugin",
-    "update_request_for",
 ]

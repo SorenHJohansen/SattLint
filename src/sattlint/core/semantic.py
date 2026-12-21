@@ -35,6 +35,8 @@ def _build_semantic_snapshot(
     project_graph: ProjectGraph,
     include_dependency_modules: bool = True,
     build_reference_index: bool = True,
+    collect_references: bool = True,
+    collect_call_signatures: bool = True,
 ) -> SemanticSnapshot:
     root_origin = project_graph.root_origin_for_basepicture(base_picture)
     root_origin_file = root_origin.origin_file if root_origin is not None else base_picture.origin_file
@@ -51,6 +53,8 @@ def _build_semantic_snapshot(
         include_dependency_modules=include_dependency_modules,
         graphics_attachments=project_graph.graphics_attachments_for(base_picture),
         build_reference_index=build_reference_index,
+        collect_references=collect_references,
+        collect_call_signatures=collect_call_signatures,
     )
     builder_result = builder.build()
     symbol_table = builder_result.symbol_table
@@ -129,6 +133,8 @@ def build_snapshot_from_loaded_project(
     workspace_root: Path,
     include_dependency_modules: bool = True,
     build_reference_index: bool = True,
+    collect_references: bool = True,
+    collect_call_signatures: bool = True,
 ) -> SemanticSnapshot:
     resolved_entry_path = Path(entry_file).resolve()
     resolved_workspace_root = Path(workspace_root).resolve()
@@ -139,6 +145,8 @@ def build_snapshot_from_loaded_project(
         project_graph=project_graph,
         include_dependency_modules=include_dependency_modules,
         build_reference_index=build_reference_index,
+        collect_references=collect_references,
+        collect_call_signatures=collect_call_signatures,
     )
 
 

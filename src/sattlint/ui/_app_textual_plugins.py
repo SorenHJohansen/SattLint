@@ -39,7 +39,6 @@ _STATUS_LABELS: dict[str, str] = {
     "installed": "Installed",
     "restart-required": "Restart required",
     "failed": "Failed",
-    "update-available": "Update available",
 }
 
 
@@ -51,6 +50,11 @@ class _PluginInstallModalResult:
     output: str = ""
     outcome: InstallOutcome | None = None
     environment_changed: bool = False
+    status_message: str = ""
+
+
+def _single_line_status_message(message: str) -> str:
+    return " ".join(line.strip() for line in message.splitlines() if line.strip())
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,6 +203,7 @@ class _PluginInstallModal(ModalScreen[_PluginInstallModalResult | None]):
             message=message,
             output=output,
             environment_changed=cancelled,
+            status_message=_single_line_status_message(message),
         )
 
     def _operation_worker(self, cancellation: threading.Event) -> None:
@@ -217,22 +222,37 @@ class _PluginInstallModal(ModalScreen[_PluginInstallModalResult | None]):
         base = "Plugin installed"
         if not outcome.result.ok:
             cancelled = outcome.result.cancelled
+            message = outcome.result.error or "The installer did not complete."
             result = _PluginInstallModalResult(
                 ok=False,
                 title=self._failure_title(cancelled=cancelled),
-                message=outcome.result.error or "The installer did not complete.",
+                message=message,
                 output=outcome.result.output,
                 outcome=outcome,
                 environment_changed=outcome.result.changed_environment,
+                status_message=_single_line_status_message(message),
             )
         elif outcome.verification is not None and not outcome.verification.ok:
+            message = "Installed, but verification failed: " + "; ".join(outcome.verification.errors)
             result = _PluginInstallModalResult(
                 ok=False,
                 title="Plugin verification failed",
-                message="Installed, but verification failed: " + "; ".join(outcome.verification.errors),
+                message=message,
                 output=outcome.result.output,
                 outcome=outcome,
                 environment_changed=True,
+                status_message=_single_line_status_message(message),
+            )
+        elif outcome.result.state_error:
+            message = f"{outcome.result.state_error}\nRestart SattLint before running another analysis."
+            result = _PluginInstallModalResult(
+                ok=False,
+                title="Plugin state could not be saved",
+                message=message,
+                output=outcome.result.output,
+                outcome=outcome,
+                environment_changed=True,
+                status_message=_single_line_status_message(message),
             )
         else:
             analyzers = outcome.verification.analyzers if outcome.verification is not None else ()
@@ -247,6 +267,7 @@ class _PluginInstallModal(ModalScreen[_PluginInstallModalResult | None]):
                 output=outcome.result.output,
                 outcome=outcome,
                 environment_changed=True,
+                status_message=f"{base}. Restart SattLint before running another analysis.",
             )
         self._call_on_ui(self._finish_operation, result)
 
@@ -490,6 +511,12 @@ def _plugins_selected_analyzer_keys(self: _PluginsHost, record: PluginRecord) ->
     return tuple(analyzer.key for analyzer in record.analyzers if analyzer.key.casefold() in selected)
 
 
+def _apply_plugins_list_index(list_view: ListView, index: int) -> None:
+    """Sync the ListView index once the rebuilt items are mounted."""
+    if 0 <= index < len(list_view.children):
+        list_view.index = index
+
+
 def _plugins_refresh_view(self: _PluginsHost) -> None:
     records = build_inventory(
         pending_restart_keys=self._plugins_pending_restart_keys,
@@ -499,12 +526,30 @@ def _plugins_refresh_view(self: _PluginsHost) -> None:
     keys = [record.distribution_key for record in records]
     if self._plugins_selected_key not in keys:
         self._plugins_selected_key = None
+    highlight_index = keys.index(self._plugins_selected_key) if self._plugins_selected_key in keys else None
     list_view = _query_required(self, "#plugins-listview", ListView)
-    list_view.clear()
-    for record in records:
-        list_view.append(ListItem(_CompatStatic(_plugins_row_text(record))))
-    selected_index = keys.index(self._plugins_selected_key) if self._plugins_selected_key in keys else None
-    list_view.index = selected_index
+    existing_labels = [
+        str(getattr(next(iter(child.children), _CompatStatic("")), "renderable", "")) for child in list_view.children
+    ]
+    new_labels = [_plugins_row_text(record) for record in records]
+    if existing_labels != new_labels:
+        # ``ListView.append`` mounts items asynchronously, so assigning
+        # ``index`` alone cannot highlight freshly appended items reliably.
+        # Applying ``-highlight`` at creation keeps the selection visible even
+        # when the queued reset from ``clear`` is processed afterwards.
+        list_view.clear()
+        for index, label in enumerate(new_labels):
+            item = ListItem(_CompatStatic(label))
+            if index == highlight_index:
+                item.set_class(True, "-highlight")
+            list_view.append(item)
+        if highlight_index is not None:
+            list_view.call_after_refresh(_apply_plugins_list_index, list_view, highlight_index)
+    elif highlight_index is not None:
+        list_view.index = highlight_index
+        # A rebuild from an earlier refresh may still have a queued index
+        # callback. Schedule this index too so the newest selection wins.
+        list_view.call_after_refresh(_apply_plugins_list_index, list_view, highlight_index)
     empty = _query_required(self, "#plugins-empty", _CompatStatic)
     empty.set_class(bool(records), "is-hidden")
     empty.update("No plugins installed")
@@ -587,7 +632,8 @@ def _plugins_install_finished(self: _PluginsHost, result: _PluginInstallModalRes
         self._refresh_shell_state()
     cancelled = result.outcome is not None and result.outcome.result.cancelled
     level = "success" if result.ok else ("warning" if cancelled else "error")
-    self.set_status(result.message, level)
+    status_message = _single_line_status_message(result.status_message) or _single_line_status_message(result.message)
+    self.set_status(status_message, level)
     self.push_screen(
         _PluginResultModal(
             title=result.title,
@@ -618,7 +664,7 @@ def _plugins_disable_action(self: _PluginsHost) -> None:
         if not bool(response):
             return
         try:
-            service.set_plugin_disabled(selected.distribution_key, not enabling)
+            service.set_plugin_disabled(selected.distribution_key, not enabling, record=selected)
         except OSError as exc:
             self._report_error("Plugin state could not be saved", str(exc))
             return
@@ -668,7 +714,15 @@ def _plugins_remove_action(self: _PluginsHost) -> None:
 
 def _plugins_remove_confirmed(self: _PluginsHost, record: PluginRecord, choice: _PluginRemoveChoice) -> None:
     def _work() -> None:
-        result = service.remove_plugin_record(record)
+        try:
+            result = service.remove_plugin_record(record)
+        except Exception as exc:  # noqa: BLE001 - the failure is reported in the UI
+            result = PluginOperationResult(
+                ok=False,
+                cancelled=False,
+                output="",
+                error=f"Removal failed: {type(exc).__name__}: {exc}",
+            )
         self._call_on_ui(_plugins_remove_finished, self, record, choice, result)
 
     _plugins_start_operation(self, _work)
@@ -689,10 +743,17 @@ def _plugins_remove_finished(
         self._plugins_pending_restart_keys.add(record.distribution_key)
         self._plugins_pending_removed.append(record)
         self._plugins_restart_required = True
-        self.set_status(
-            f"Removed {record.distribution}. Restart SattLint before running another analysis.",
-            "success",
-        )
+        if result.state_error:
+            self.set_status(
+                f"Removed {record.distribution}, but {result.state_error}. "
+                "Restart SattLint before running another analysis.",
+                "warning",
+            )
+        else:
+            self.set_status(
+                f"Removed {record.distribution}. Restart SattLint before running another analysis.",
+                "success",
+            )
     elif result.cancelled:
         self.set_status("Plugin removal was cancelled. The inventory was refreshed for partial changes.", "warning")
     else:

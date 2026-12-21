@@ -69,6 +69,8 @@ class _SemanticIndexBuilder(SemanticIndexReferenceSupportMixin):
         include_dependency_modules: bool = True,
         graphics_attachments: GraphicsAttachments | None = None,
         build_reference_index: bool = True,
+        collect_references: bool = True,
+        collect_call_signatures: bool = True,
     ):
         self.base_picture = base_picture
         self.graphics_attachments = graphics_attachments or EMPTY_GRAPHICS_ATTACHMENTS
@@ -76,6 +78,8 @@ class _SemanticIndexBuilder(SemanticIndexReferenceSupportMixin):
         self.root_origin_library = root_origin_library if root_origin_library is not None else base_picture.origin_lib
         self.include_dependency_modules = include_dependency_modules
         self.build_reference_index = build_reference_index
+        self.collect_references = collect_references
+        self.collect_call_signatures = collect_call_signatures
         self.type_graph = TypeGraph.from_basepicture(base_picture, root_library=root_origin_library)
         self.symbol_table = CanonicalSymbolTable()
         self.unavailable_libraries = unavailable_libraries or set()

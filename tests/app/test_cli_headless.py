@@ -405,6 +405,46 @@ def test_analyze_json_output_and_fail_on(
     assert code == 1
 
 
+def test_analyze_uses_full_findings_when_the_stored_record_was_truncated(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "programs").mkdir()
+    project = _write_project(tmp_path)
+    result = _checks_result(
+        _finding(module_path=("Demo", "A")),
+        _finding(module_path=("Demo", "B"), message="a different finding"),
+    )
+    truncated_record = replace(
+        _run_record(),
+        run_id="run-analyze",
+        project_path=str(project.resolve()),
+        selected_analyzers=("variables",),
+        targets=(),
+        truncated=True,
+        truncation_note="Findings truncated: stored 0 of 2 findings.",
+        reported_occurrence_count=2,
+    )
+    result = replace(result, stored_record=truncated_record)
+    monkeypatch.setattr("sattlint.cli.commands.collect_checks_result", _fake_collect(result))
+
+    code = run_cli(["analyze", "--project", str(project), "--format", "json"])
+    assert code == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["summary"]["findings"] == 2
+    assert [finding["module"] for finding in payload["findings"]] == ["Demo.A", "Demo.B"]
+
+    code = run_cli(["analyze", "--project", str(project), "--format", "ndjson"])
+    assert code == 1
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [line["module"] for line in lines if line["record_type"] == "finding"] == ["Demo.A", "Demo.B"]
+
+    code = run_cli(["analyze", "--project", str(project), "--format", "text", "--fail-on", "warning"])
+    assert code == 1
+    assert "Findings: 2" in capsys.readouterr().out
+
+
 def test_analyze_module_filter_can_hide_findings(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

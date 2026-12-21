@@ -119,7 +119,12 @@ def load_inspect_target(
     )
 
 
-def build_snapshot(target: InspectTarget) -> SemanticSnapshot:
+def build_snapshot(
+    target: InspectTarget,
+    *,
+    collect_references: bool = True,
+    collect_call_signatures: bool = True,
+) -> SemanticSnapshot:
     """Build the symbol/reference/call snapshot for an inspected target."""
     return build_snapshot_from_loaded_project(
         target.base_picture,
@@ -127,6 +132,8 @@ def build_snapshot(target: InspectTarget) -> SemanticSnapshot:
         entry_file=target.entry_file,
         workspace_root=target.workspace_root,
         include_dependency_modules=True,
+        collect_references=collect_references,
+        collect_call_signatures=collect_call_signatures,
     )
 
 

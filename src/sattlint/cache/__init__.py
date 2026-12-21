@@ -915,7 +915,7 @@ CACHE_MODEL_VERSION = 3
 #: parsed identifier reference segments per scope lookup; version 10 caches
 #: scope path tuples, nearest declarations, typedef static envs, and bounds the
 #: canonical-path key cache.
-CACHE_FOUNDATION_VERSION = 10
+CACHE_FOUNDATION_VERSION = 11
 # The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
 # derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol
 # objects from a different parse than the one the analyzers hold, so identity-based lookups

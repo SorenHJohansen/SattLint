@@ -27,6 +27,45 @@ ENDDEF (*BasePicture*);
 """.strip()
 
 
+def test_snapshot_build_can_skip_references_and_call_signatures(tmp_path: Path) -> None:
+    entry_file = tmp_path / "Folder" / "Main.s"
+    base_picture = parse_source_text(_source_text())
+    graph = ProjectGraph()
+    graph.index_from_basepic(base_picture, source_path=entry_file.resolve(), library_name="DeclaredLibrary")
+
+    definitions_only = build_snapshot_from_loaded_project(
+        base_picture,
+        graph,
+        entry_file=entry_file,
+        workspace_root=tmp_path,
+        collect_references=False,
+        collect_call_signatures=False,
+    )
+    assert definitions_only.find_definitions("Value")
+    assert definitions_only.find_references_to("Value") == []
+    assert definitions_only.find_call_signatures("abs") == []
+
+    calls_only = build_snapshot_from_loaded_project(
+        base_picture,
+        graph,
+        entry_file=entry_file,
+        workspace_root=tmp_path,
+        collect_references=False,
+    )
+    assert calls_only.find_references_to("Value") == []
+    assert len(calls_only.find_call_signatures("abs")) == 1
+
+    references_only = build_snapshot_from_loaded_project(
+        base_picture,
+        graph,
+        entry_file=entry_file,
+        workspace_root=tmp_path,
+        collect_call_signatures=False,
+    )
+    assert references_only.find_references_to("Value")
+    assert references_only.find_call_signatures("abs") == []
+
+
 def test_call_signature_query_prefers_the_declared_library(tmp_path: Path) -> None:
     entry_file = tmp_path / "Folder" / "Main.s"
     base_picture = parse_source_text(_source_text())

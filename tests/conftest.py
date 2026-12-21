@@ -4,11 +4,13 @@
 import gc
 import sys
 from collections.abc import Iterator
+from importlib.metadata import EntryPoints
 from pathlib import Path
 
 import pytest
 
 from sattlint import cache as cache_module
+from sattlint.analyzers import plugin as analyzer_plugin_module
 from sattlint.cache import manager as cache_manager_module
 from sattlint.config import paths as config_paths_module
 from sattlint.project import loading as project_loading_module
@@ -98,6 +100,20 @@ def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None) -> 
     if not ui_module_ends(item.get_closest_marker("ui") is not None, next_is_ui, same_module):
         return
     freeze_collected_graph()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_installed_plugin_entry_points(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Keep installed third-party analyzer plugins out of the test registry."""
+
+    def _no_entry_points(*, group: str) -> EntryPoints:
+        del group
+        return EntryPoints()
+
+    monkeypatch.setattr(analyzer_plugin_module, "entry_points", _no_entry_points)
+    analyzer_plugin_module.clear_registered_plugin_analyzers()
+    yield
+    analyzer_plugin_module.clear_registered_plugin_analyzers()
 
 
 @pytest.fixture(autouse=True)
