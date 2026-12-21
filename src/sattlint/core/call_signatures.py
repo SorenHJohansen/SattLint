@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Literal
 
 from sattlint.parser_api import BuiltinFunction, BuiltinParameter, get_function_signature
@@ -12,11 +14,26 @@ _STATUS_SUFFIX = identifier_key("status")
 _ASYNC_OPERATION = identifier_key("asyncoperation")
 
 
+def _channel_kind(builtin: BuiltinParameter) -> str | None:
+    """Classify one parser parameter once, not on every call-site check."""
+    name_key = identifier_key(getattr(builtin, "name", ""))
+    datatype_key = identifier_key(getattr(builtin, "datatype", ""))
+    if name_key in _STATUS_PARAMETER_NAMES or name_key.endswith(_STATUS_SUFFIX):
+        return "status"
+    if name_key == _ASYNC_OPERATION or datatype_key == _ASYNC_OPERATION:
+        return "async-operation"
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class CallParameter:
     """Derived view over one parser ``BuiltinParameter``."""
 
     builtin: BuiltinParameter
+    channel_kind_value: str | None = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "channel_kind_value", _channel_kind(self.builtin))
 
     @property
     def name(self) -> str:
@@ -42,17 +59,11 @@ class CallParameter:
 
     @property
     def channel_kind(self) -> str | None:
-        name_key = identifier_key(self.name)
-        datatype_key = identifier_key(self.datatype)
-        if name_key in _STATUS_PARAMETER_NAMES or name_key.endswith(_STATUS_SUFFIX):
-            return "status"
-        if name_key == _ASYNC_OPERATION or datatype_key == _ASYNC_OPERATION:
-            return "async-operation"
-        return None
+        return self.channel_kind_value
 
     @property
     def is_status_channel(self) -> bool:
-        return self.channel_kind is not None and self.is_output
+        return self.channel_kind_value is not None and self.is_output
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,13 +82,24 @@ class CallSignature:
         return self.builtin.name
 
 
-def resolve_call_signature(name: str | None) -> CallSignature | None:
-    if not name:
-        return None
-    builtin = get_function_signature(name)
+@lru_cache(maxsize=4096)
+def _cached_call_signature(
+    name: str,
+    _resolver: Callable[[str | None], BuiltinFunction | None],
+) -> CallSignature | None:
+    builtin = _resolver(name)
     if builtin is None:
         return None
     return CallSignature(builtin=builtin)
+
+
+def resolve_call_signature(name: str | None) -> CallSignature | None:
+    if not name:
+        return None
+    # The resolver participates in the key so a test or embedding that swaps
+    # ``get_function_signature`` cannot receive a signature built by another
+    # resolver. Production keeps one resolver for the process.
+    return _cached_call_signature(name, get_function_signature)
 
 
 __all__ = [

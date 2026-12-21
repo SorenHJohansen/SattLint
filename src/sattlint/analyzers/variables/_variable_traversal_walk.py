@@ -63,11 +63,31 @@ def _record_secure_unconditional_equation_write(
 
 
 def _set_current_statement(self: VariablesAnalyzer, obj: CodeItem | SLExpression | None) -> None:
+    if obj is getattr(self, "_current_stmt_obj", None):
+        return
+    self._current_stmt_obj = obj
+    self._current_stmt_text_cache = None
+
+
+def _current_statement_text(self: VariablesAnalyzer) -> str:
+    """Format the current statement on first use for finding context.
+
+    Most statements produce no literal finding, so formatting every statement
+    during traversal only to discard the text is wasted work. The text is
+    cached once a finding actually asks for it.
+    """
+    cached = getattr(self, "_current_stmt_text_cache", None)
+    if cached is not None:
+        return str(cached)
+    obj = getattr(self, "_current_stmt_obj", None)
+    if obj is None:
+        return ""
     try:
         text = " ".join(_format_expr(obj).split())
     except Exception:  # noqa: BLE001 - formatting is best-effort context enrichment
         text = ""
-    self._current_stmt_text = text
+    self._current_stmt_text_cache = text
+    return text
 
 
 def _walk_module_code(
@@ -318,6 +338,7 @@ def _walk_stmt_or_expr(  # noqa: PLR0915
 
 
 __all__ = [
+    "_current_statement_text",
     "_set_current_statement",
     "_walk_module_code",
     "_walk_seq_nodes",

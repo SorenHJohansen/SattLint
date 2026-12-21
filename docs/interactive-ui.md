@@ -34,7 +34,7 @@ mode.
 
 ## Views
 
-Switch views with `Ctrl+1` through `Ctrl+5`, the navigation tabs, or the top bar.
+Switch views with `Ctrl+1` through `Ctrl+6`, the navigation tabs, or the top bar.
 
 | View | Key | Purpose |
 | --- | --- | --- |
@@ -43,6 +43,7 @@ Switch views with `Ctrl+1` through `Ctrl+5`, the navigation tabs, or the top bar
 | Configuration Settings | `Ctrl+3` | Edit targets, directories, and load mode for the open configuration. |
 | App Settings | `Ctrl+4` | Edit user-level settings such as run history and run-log retention. |
 | Change Review | `Ctrl+5` | Generate Change Review artifacts. |
+| Plugins | `Ctrl+6` | Install, update, disable, and remove external analyzer plugins. |
 
 While an analysis runs, you can still switch views and open Help. Browsing
 Results, the open configuration, and the app settings stays available, and the
@@ -311,3 +312,49 @@ the terminal implementation.
 - [CLI reference](cli.md)
 - [Change Review](change-review.md)
 - [Troubleshooting](troubleshooting.md)
+
+## Plugins view
+
+The Plugins view manages external analyzer distributions installed in the active
+Python environment. Built-in analyzers and in-process registrations are not
+listed as removable plugins.
+
+- The list groups all entry points and analyzers from one distribution. Each
+  row shows its name, version, status, short description, analyzer count, and
+  source. Select a row to view distribution metadata, entry points, source,
+  editable state, contributed analyzers, cache versions, settings namespaces,
+  and whether each analyzer is selected in the open configuration.
+- **Expand details** and **Collapse details** toggle the compact row detail.
+- **Install plugin...** opens the install popup. Enter the analyzer source
+  directory containing `pyproject.toml` (or click **Browse folder**), or enter
+  a Git repository URL such as `https://github.com/owner/repo` or
+  `git+https://host/repo@tag`, then click **Install**. The source is installed
+  into the active Python environment. Invalid sources are rejected before
+  installation, the operation reports its progress, and a centered success or
+  failure screen shows the result and any installer output.
+- **Update** appears for package-index plugins with an available newer version.
+  Git, local, and editable installs do not receive automatic update status.
+- **Disable** and **Enable** change activation in user-level plugin state, not
+  in the `.slproj`. **Remove** uninstalls only that distribution, refuses when
+  another installed distribution depends on it, and offers explicit checkboxes
+  to remove selected analyzer keys and owned plugin settings namespaces from
+  the currently open configuration. Other project files must be updated
+  separately.
+- **Refresh inventory** rereads installed distributions and registry state.
+  **Check for updates** checks package-index plugins explicitly. The footer
+  always shows the active interpreter, Python version, site-packages location,
+  and environment type so you can identify the environment receiving plugin
+  changes.
+- Installing or removing modifies the environment with `uv pip` when available,
+  otherwise `<sys.executable> -m pip`. System, base, and externally managed
+  (PEP 668) interpreters are refused. Installing and verification run in child
+  processes; cancellation terminates the installer and refreshes the inventory
+  for partial changes. Cancellation does not guarantee rollback.
+- Every environment or activation change requires a restart. Until restart, a
+  persistent banner says plugins changed and analysis is blocked so the parent UI
+  and analysis children cannot use inconsistent plugin registries. Removed
+  plugins remain visible as Restart required until the application restarts.
+- The Analyze view labels each analyzer as Built-in analyzer or
+  `Plugin (<distribution> <version>)` and shows its scope. A plugin analyzer
+  that belongs to a disabled or failed plugin is reported by name in the
+  unknown-analyzer error.

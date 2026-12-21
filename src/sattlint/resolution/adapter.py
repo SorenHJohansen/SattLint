@@ -630,6 +630,8 @@ class ScopeContext:
         self._owns_lexical_scopes = owns_lexical_scopes
         self.module_path = list(module_path)
         self.display_module_path = list(display_module_path)
+        self.module_path_tuple = tuple(self.module_path)
+        self.display_module_path_tuple = tuple(self.display_module_path)
         self.current_library = current_library
         self.current_file = current_file
         self.parent_context = parent_context
@@ -637,6 +639,7 @@ class ScopeContext:
             set() if submodule_mapped_source_keys is None else submodule_mapped_source_keys
         )
         self._resolve_cache: dict[str, tuple[Variable | None, str, list[str], list[str]]] = {}
+        self.nearest_declaration_cache: dict[str, tuple[Variable, list[str], list[str]] | None] = {}
         self._mapping_overrides: dict[str, tuple[Variable, str, list[str], list[str]]] = (
             {} if mapping_overrides is None else dict(mapping_overrides)
         )
@@ -966,10 +969,18 @@ class ScopeContext:
         return None, list(self.module_path), list(self.display_module_path)
 
     def nearest_declaration(self, base_name: str) -> tuple[Variable, list[str], list[str]] | None:
+        cache_key = identifier_key(base_name)
+        cache = self.nearest_declaration_cache
         if self._legacy:
-            return self._legacy_nearest_declaration(base_name)
+            if cache_key in cache:
+                return cache[cache_key]
+            result = self._legacy_nearest_declaration(base_name)
+            cache[cache_key] = result
+            return result
         if self.session is None:
             return None
+        if cache_key in cache:
+            return cache[cache_key]
         for lexical in (self._primary, self._fallback):
             if lexical is None:
                 continue
@@ -979,7 +990,10 @@ class ScopeContext:
                 mapped = self.logical_path_for_backend(declaring.module_path)
                 logical = mapped if mapped is not None else list(self.session.backend_to_logical(declaring.module_path))
                 display = self.session.display_for_logical(logical, current_context=self)
-                return result.declaration.declaration, logical, display
+                found = (result.declaration.declaration, logical, display)
+                cache[cache_key] = found
+                return found
+        cache[cache_key] = None
         return None
 
     def with_path(self, module_path: Sequence[str], display_module_path: Sequence[str]) -> ScopeContext:
@@ -1169,6 +1183,7 @@ class ContextBuilder:
         self.type_graph = self.session.record_graph
         self._context_cache: dict[tuple[str, ...], ScopeContext] = {}
         self._typedef_context_cache: dict[tuple[int, int, int, tuple[str, ...], tuple[str, ...]], ScopeContext] = {}
+        self._typedef_static_env_cache: dict[int, tuple[ModuleTypeDef, dict[str, Variable]]] = {}
 
     def _wrap(
         self,
@@ -1453,6 +1468,11 @@ class ContextBuilder:
             mapping_overrides=mapping_overrides,
             session=session,
         )
+        shared = self._typedef_static_env_cache.get(id(moduletype))
+        if shared is None:
+            self._typedef_static_env_cache[id(moduletype)] = (moduletype, context._env)
+        else:
+            context._env = shared[1]
         self._typedef_context_cache[cache_key] = context
         return context
 

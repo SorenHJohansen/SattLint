@@ -69,13 +69,13 @@ def test_variable_issue_layout_change_invalidates_cached_variable_reports() -> N
     """
     assert _variable_issue_layout_fingerprint() == "5a9a47422408ce18"
     versions = _analyzer_versions()
-    assert versions["variables"] == "2026-12-21-parser-adoption"
-    assert versions["datatype-fields"] == "2026-12-21-parser-adoption"
-    assert versions["same-cycle"] == "2026-12-21-parser-adoption"
+    assert versions["variables"] == "2026-12-21-parser-adoption-plugins"
+    assert versions["datatype-fields"] == "2026-12-21-parser-adoption-plugins"
+    assert versions["same-cycle"] == "2026-12-21-parser-adoption-plugins"
     # The string checks model InsertString's third argument through one shared
     # helper, so a stale report could replay the cursor-position reading.
-    assert versions["string-capacity"] == "2026-12-21-parser-adoption"
-    assert versions["string-style"] == "2026-12-21-parser-adoption"
+    assert versions["string-capacity"] == "2026-12-21-parser-adoption-plugins"
+    assert versions["string-style"] == "2026-12-21-parser-adoption-plugins"
 
 
 def test_the_cached_model_version_changes_both_cache_keys(monkeypatch: pytest.MonkeyPatch) -> None:

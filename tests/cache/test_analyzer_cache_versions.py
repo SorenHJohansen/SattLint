@@ -54,64 +54,64 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-12-21-parser-adoption",
-        "891d5afedfc5f3ebc482aced8a54c5563d5b04fbe8134bb71e70b75f754debf8",
+        "2026-12-21-parser-adoption-plugins",
+        "fae7e13499b44edf054f938b056ba41180c4c5cc5f753ac3c797ac2abe55728c",
     ),
     "comment-code": (
-        "2026-12-21-parser-adoption",
-        "d89c3bdfa6e3276b85a4c15e11ceb09220683b7d0e53a8fe79f518a213bb9489",
+        "2026-12-21-parser-adoption-plugins",
+        "9596dba79f121102ad141db96a507fcb19abeb994a60f9be1fa9ae671b09446a",
     ),
     "cyclomatic-complexity": (
-        "2026-12-21-parser-adoption",
-        "7f92e09caac767eb744fef4af535cc9606e0d4151f262ae82b3b0a46956fcb52",
+        "2026-12-21-parser-adoption-plugins",
+        "6568637e12bc40137fad4e36d6267f3eca7145ca220a19bba0f508cbd91b9dca",
     ),
     "dataflow": (
-        "2026-12-21-parser-adoption",
-        "ae452473d1c97ed3f594bff75f3bdc3b3b65c68b33d7c6c0c785e68f8fb64a76",
+        "2026-12-21-parser-adoption-plugins",
+        "33091824b5823123cb79c2a9176a43669520c8836da1d78e9a6ec39db46163b7",
     ),
     "datatype-fields": (
-        "2026-12-21-parser-adoption",
-        "1cdda5b21047fa2c08ebc7beda2c433fdc0d2a192f1fbd8a8e0a8c38e8edc1c9",
+        "2026-12-21-parser-adoption-plugins",
+        "7951febdf02e4c5ac6dccc190df5d7ff98d03f85b350730bd804c00b6df92437",
     ),
     "icf": (
-        "2026-12-21-parser-adoption",
-        "aca5c74424429f20a539e5366e980a6f7490f5851e8db2dab715f2fa14702cc1",
+        "2026-12-21-parser-adoption-plugins",
+        "fdb750c02bea3c10a5c1151f9c204f35dfc52978c728b5115a280a52d7815ed5",
     ),
     "library-contracts": (
-        "2026-12-21-parser-adoption",
-        "a24c74f87cef23d1fe05fb5be73b18ad0c863880061a0c468436f84584f8ed96",
+        "2026-12-21-parser-adoption-plugins",
+        "6d8c39a8fce1a14bc62b92e6708a35c01fa53c5338d989c6311711c25395f531",
     ),
     "module-layout": (
-        "2026-12-21-parser-adoption",
-        "16dbbe29bc592bda268ca7ea3a0fb16438bd26afb863e27fecfda6834cecf513",
+        "2026-12-21-parser-adoption-plugins",
+        "0bc194621c0788506b3297139473c08c6cacfd5d3d50d46a2ee7a0f26b98e6e6",
     ),
     "moduletype-usage": (
-        "2026-12-21-parser-adoption",
-        "36b1ab5756975ab1c5292afe83bf1619e6e350f452f0fa073d298d56d81fc438",
+        "2026-12-21-parser-adoption-plugins",
+        "ddb2a87903c8953253ec3c72a49292db9481c09a7f56104cf3f8b53d5193db03",
     ),
     "picture-display-paths": (
-        "2026-12-21-parser-adoption",
-        "0a5f399e8db621a2a021f5e322475d6f3dba4115f95e0cd2b11beeb5ae58f39f",
+        "2026-12-21-parser-adoption-plugins",
+        "719c51720a592658ac2440d7f48cc597cd6e2c2bcdfd4025829790dd1714db85",
     ),
     "same-cycle": (
-        "2026-12-21-parser-adoption",
-        "d39bcbf5f701c12263169a0a53843604f6750b17bdcafc3ea96d368c1cd6f9ca",
+        "2026-12-21-parser-adoption-plugins",
+        "42b0414714c9337736215914c7d4f5b4cef7a632a98cb672cc6d9ef8165f0fc8",
     ),
     "sfc": (
-        "2026-12-21-parser-adoption",
-        "df3e1633190e84a05b88e3697f432b00ca4d32ff1c8893164734ab95dbb52eac",
+        "2026-12-21-parser-adoption-plugins",
+        "cdbfc21ffd4f7be257cca8e8085f132467bc2561e0a4081b6f53093ed36f71d5",
     ),
     "string-capacity": (
-        "2026-12-21-parser-adoption",
-        "88dff37941815eb2f35de5cb1ff76f2696478d36e03973683485f313af46ca9a",
+        "2026-12-21-parser-adoption-plugins",
+        "54cfe83affb1d889532ae274160342b6ac879550514524ea53812cf0ff9f32f7",
     ),
     "string-style": (
-        "2026-12-21-parser-adoption",
-        "88dff37941815eb2f35de5cb1ff76f2696478d36e03973683485f313af46ca9a",
+        "2026-12-21-parser-adoption-plugins",
+        "54cfe83affb1d889532ae274160342b6ac879550514524ea53812cf0ff9f32f7",
     ),
     "variables": (
-        "2026-12-21-parser-adoption",
-        "adc3dd17dd814be4c4cf1f0aab1e634df78c5b8543815e986c509570b785022a",
+        "2026-12-21-parser-adoption-plugins",
+        "affcae9b9e17fed27b77329d7aa3f0ed343aa18cdc0c64c55251e6234860f522",
     ),
 }
 

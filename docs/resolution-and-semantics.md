@@ -175,9 +175,12 @@ Leaf expansion uses the parser's explicit policy:
 
 Per-target analyzers may receive an `AnalysisSharedArtifacts` holder for their
 target. It memoizes work derived from the parsed project, such as the
-variable-analysis foundation (resolved records, indices, root environment, and
-any-variable index), local-variable environments, and the module-code index
-that the state-flow passes walk, with performance counters for diagnostics.
+variable-analysis foundation (resolved records, indices, root environment,
+and any-variable index), local-variable environments, the module-code index
+that the state-flow passes walk, and named artifacts declared with
+`SharedArtifactKey`, with performance counters for diagnostics. Built-in and
+plugin analyzers share the same holder and the same helpers, so derived work is
+built once per target and reused across analyzers.
 
 The holder is opportunistic:
 

@@ -18,7 +18,6 @@ import pytest
 
 from sattlint import cache as cache_module
 from sattlint.cache import AnalysisReportCache
-from sattlint.cache import classes as cache_classes
 
 
 def _source(tmp_path: Path) -> Path:
@@ -35,7 +34,7 @@ def _sparse_entry(path: Path, size: int) -> None:
 
 def test_an_oversized_payload_is_a_miss_without_being_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     entry = tmp_path / "huge.pickle"
-    _sparse_entry(entry, 128 * 1024 * 1024)
+    _sparse_entry(entry, cache_module.MAX_CACHE_ENTRY_BYTES + 1)
     assert entry.stat().st_size > cache_module.MAX_CACHE_ENTRY_BYTES
 
     def fail_read_bytes(self: Path) -> bytes:
@@ -49,6 +48,19 @@ def test_an_oversized_payload_is_a_miss_without_being_read(tmp_path: Path, monke
 
     assert cache_module._load_pickle_payload(entry) is None
     assert cache_module._load_manifest_payload(entry, cache_key="key") is None
+
+
+def test_a_payload_over_the_read_ceiling_is_refused_when_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "huge.pickle"
+    monkeypatch.setattr(cache_module, "_load_or_create_pickle_hmac_key", lambda: b"k" * 32)
+    monkeypatch.setattr(cache_module, "MAX_CACHE_ENTRY_BYTES", 32)
+
+    with pytest.raises(OSError, match="read ceiling"):
+        cache_module._save_pickle_payload(target, {"data": "x" * 100})
+
+    assert not target.exists()
 
 
 def test_an_oversized_manifest_is_a_miss_without_being_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -96,11 +108,7 @@ def test_a_fifo_entry_is_a_miss_and_never_blocks(tmp_path: Path) -> None:
     safe too because a FIFO in the family must not stop startup.
     """
     cache_dir = tmp_path / "caches"
-    fifo_dir = (
-        cache_dir
-        / "analysis_reports"
-        / f"v{cache_module.ANALYSIS_REPORT_CACHE_VERSION}-p{cache_classes.PARSER_VERSION}"
-    )
+    fifo_dir = cache_dir / "analysis_reports" / cache_module.analysis_report_cache_generation()
     fifo_dir.mkdir(parents=True)
     planted_payload = fifo_dir / "key.pickle"
     planted_manifest = fifo_dir / "key.manifest.json"

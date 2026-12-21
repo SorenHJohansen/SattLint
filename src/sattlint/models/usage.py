@@ -102,6 +102,108 @@ class VariableUsage:
         self.field_writes[field_path].append(list(location))
         self.written = True
 
+    def merge_alias_usage(self, child_usage: VariableUsage, field_prefix: str) -> None:  # noqa: PLR0915
+        """Merge one alias link's usage without copying every location list.
+
+        Alias back propagation repeats the same child locations across many
+        declaration links. Sharing the recorded location lists and extending
+        target lists in bulk preserves the observed values while avoiding a new
+        path copy for every entry. The caller's fallback keeps working with
+        lightweight usage doubles that only implement the mark methods.
+        """
+        ui_read_locations = {tuple(location) for location in child_usage.ui_usage_locations}
+
+        for field_path, locations in (child_usage.field_reads or {}).items():
+            if not locations:
+                continue
+            if field_prefix and field_path:
+                full_field_path = f"{field_prefix}.{field_path}"
+            elif field_prefix:
+                full_field_path = field_prefix
+            else:
+                full_field_path = field_path
+            target = self.field_reads.get(full_field_path)
+            if target is None:
+                target = []
+                self.field_reads[full_field_path] = target
+            target.extend(locations)
+            self.read = True
+            if not ui_read_locations:
+                self.non_ui_read = True
+                continue
+            for location in locations:
+                if tuple(location) in ui_read_locations:
+                    self.ui_read = True
+                    if self.record_locations:
+                        self.ui_usage_locations.append(location)
+                else:
+                    self.non_ui_read = True
+
+        for field_path, locations in (child_usage.field_writes or {}).items():
+            if not locations:
+                continue
+            if field_prefix and field_path:
+                full_field_path = f"{field_prefix}.{field_path}"
+            elif field_prefix:
+                full_field_path = field_prefix
+            else:
+                full_field_path = field_path
+            target = self.field_writes.get(full_field_path)
+            if target is None:
+                target = []
+                self.field_writes[full_field_path] = target
+            target.extend(locations)
+            self.written = True
+
+        if not child_usage.usage_locations:
+            return
+        if field_prefix:
+            field_reads = [location for location, kind in child_usage.usage_locations if kind == AccessKind.READ]
+            field_writes = [location for location, kind in child_usage.usage_locations if kind == AccessKind.WRITE]
+            if field_reads:
+                target_reads = self.field_reads.get(field_prefix)
+                if target_reads is None:
+                    target_reads = []
+                    self.field_reads[field_prefix] = target_reads
+                target_reads.extend(field_reads)
+                self.read = True
+                if not ui_read_locations:
+                    self.non_ui_read = True
+                else:
+                    for location in field_reads:
+                        if tuple(location) in ui_read_locations:
+                            self.ui_read = True
+                            if self.record_locations:
+                                self.ui_usage_locations.append(location)
+                        else:
+                            self.non_ui_read = True
+            if field_writes:
+                target_writes = self.field_writes.get(field_prefix)
+                if target_writes is None:
+                    target_writes = []
+                    self.field_writes[field_prefix] = target_writes
+                target_writes.extend(field_writes)
+                self.written = True
+            return
+
+        for location, kind in child_usage.usage_locations:
+            if kind == AccessKind.READ:
+                self.read = True
+                self.whole_read = True
+                if tuple(location) in ui_read_locations:
+                    self.ui_read = True
+                    if self.record_locations:
+                        self.ui_usage_locations.append(location)
+                else:
+                    self.non_ui_read = True
+                if self.record_locations:
+                    self.usage_locations.append((location, AccessKind.READ))
+            elif kind == AccessKind.WRITE:
+                self.written = True
+                self.whole_write = True
+                if self.record_locations:
+                    self.usage_locations.append((location, AccessKind.WRITE))
+
     @property
     def distinct_reader_count(self) -> int:
         locations = [path for path, kind in self.usage_locations if kind is AccessKind.READ]

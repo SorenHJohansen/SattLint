@@ -40,6 +40,7 @@ APP_SHELL_BINDINGS: list[tuple[str, str, str]] = [
     ("ctrl+3", "show_setup", "Configuration Settings"),
     ("ctrl+4", "show_settings", "App Settings"),
     ("ctrl+5", "show_output", "Change Review"),
+    ("ctrl+6", "show_plugins", "Plugins"),
     ("escape", "cancel_run", "Cancel run"),
     ("ctrl+c", "copy_output", "Copy log"),
     ("tab", "focus_next_control", "Next"),

@@ -17,6 +17,21 @@ CLI, the interactive Analyze view, output formatting, and run history.
 Use `sattlint analyzers list` to see the current keys, names, categories, and
 default finding severities.
 
+## Analyzer plugins
+
+Installed analyzer plugins in the `sattlint.analyzers` entry point group join
+the same catalogue as built-in analyzers. A plugin declares its analyzers with
+`register_analyzer`, including a report cache version, category, scope, and
+per-kind severity and label metadata. Plugin analyzers are selected and run
+exactly like built-in analyzers, and they share the same per-target analysis
+artifacts so neither built-in nor plugin code repeats derived work. See
+[Development](development.md#analyzer-plugins) for the plugin contract and
+packaging, and [Interactive UI](interactive-ui.md#plugins-view) for installing,
+updating, disabling, and removing plugins from the Textual shell. Plugin
+installation changes the active Python environment, activation is stored in
+user-level plugin state, selection stays in the `.slproj`, and settings live in
+`[analysis.plugin_settings]`.
+
 ## Execution scope
 
 | Scope | Meaning |
@@ -50,7 +65,10 @@ one analyzer can report both defects and advice.
 | `info` | Naming, comment, complexity, or design advice. | `--fail-on any` only |
 
 A finding whose kind has no specific severity uses its analyzer's default. An
-analyzer outside the catalog falls back to `warning`.
+analyzer outside the catalog falls back to `warning`. Plugin analyzers can
+supply curated severity and label metadata for their own kinds when they
+register; those kinds resolve through the same table and filters as built-in
+kinds.
 
 | Analyzer | Default severity |
 | --- | --- |

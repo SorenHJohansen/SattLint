@@ -14,7 +14,7 @@ from ..models.project_graph_warnings import record_project_warning
 from ..validation.shared import ValidationNotice
 from .graphics_context_helpers import picture_display_path_diagnostics, picture_display_path_notices
 from .picture_display_paths import PictureDisplayPathDiagnostic, correlate_picture_display_records
-from .picture_display_runtime import correlate_composite_records
+from .picture_display_runtime import collect_concrete_composite_placeholders, correlate_composite_records
 from .validation import validate_graphics_model
 
 
@@ -50,7 +50,17 @@ def attach_graphics_companion(
     _record_timing("validate-graphics-file", validate_started_at)
 
     composite_started_at = perf_counter()
-    composite_occurrences = correlate_composite_records(bp, result.composite_records, graph=graph)
+    placeholders = (
+        collect_concrete_composite_placeholders(bp, graph=graph)
+        if result.composite_records or result.picture_display_records
+        else ()
+    )
+    composite_occurrences = correlate_composite_records(
+        bp,
+        result.composite_records,
+        graph=graph,
+        placeholders=placeholders,
+    )
     _record_timing("correlate-composites", composite_started_at)
 
     picture_display_started_at = perf_counter()
@@ -58,6 +68,7 @@ def attach_graphics_companion(
         bp,
         result.picture_display_records,
         graph=graph,
+        placeholders=placeholders,
     )
     _record_timing("correlate-picture-display", picture_display_started_at)
 

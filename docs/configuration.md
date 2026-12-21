@@ -168,6 +168,7 @@ configuration and in a project file. Project values win.
 | `project_byte_limit` | `536870912` | Largest total source size, in bytes, over every configured root. |
 | `icf_project_byte_limit` | `268435456` | Largest total ICF size, in bytes, that one ICF analyzer run reads. |
 | `icf_file_limit` | `64` | Most ICF files one ICF analyzer run reads. |
+| `plugin_settings` | `{}` | Named tables for installed analyzer plugins, read with `plugin_settings(context, namespace)`. Every value must be JSON-compatible. |
 
 Five user-level ceiling keys bound those limits. A project file can lower a
 limit but cannot raise it past the ceiling, so an untrusted project cannot ask
@@ -210,7 +211,13 @@ Rules:
   as an error.
 - The analyzer settings are part of the analysis report cache key. Changing one
   invalidates cached analyzer reports even though the parsed project is
-  unchanged.
+  unchanged. This includes `[analysis.plugin_settings]`, whose tables are
+  validated as JSON-compatible data and read by plugin analyzers with
+  `plugin_settings(context, namespace)`.
+- Disabled plugin distributions live in the user-level `plugins.json` state
+  file, not in `config.toml` or `.slproj`. Plugin management through the UI
+  requires a virtual environment, pipx, or uv tool installation and never
+  modifies a system or PEP 668 externally managed interpreter.
 - The byte limits and the ICF file limit are not part of the project cache key.
   They decide whether a load or an ICF read is refused, not what a parsed graph
   contains.

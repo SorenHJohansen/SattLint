@@ -27,6 +27,10 @@ class UsageTracker:
             self._variable_usages[vid] = VariableUsage(record_locations=self.record_locations)
         return self._variable_usages[vid]
 
+    def peek_usage(self, variable: Variable) -> VariableUsage | None:
+        """Return the usage already recorded for *variable*, without creating one."""
+        return self._variable_usages.get(id(variable))
+
     def record_access(
         self,
         kind: AccessKind,
@@ -39,12 +43,18 @@ class UsageTracker:
     ) -> None:
         if not self.record_access_graph:
             return
+        use_module_path = getattr(context, "module_path_tuple", None)
+        if use_module_path is None:
+            use_module_path = tuple(context.module_path)
+        use_display_path = getattr(context, "display_module_path_tuple", None)
+        if use_display_path is None:
+            use_display_path = tuple(context.display_module_path)
         self.access_graph.add(
             AccessEvent(
                 kind=kind,
                 canonical_path=canonical_path,
-                use_module_path=tuple(context.module_path),
-                use_display_path=tuple(context.display_module_path),
+                use_module_path=use_module_path,
+                use_display_path=use_display_path,
                 syntactic_ref=syntactic_ref,
                 declaration_id=declaration_id,
                 declaration_key=declaration_key,

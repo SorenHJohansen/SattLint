@@ -8,6 +8,23 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ## [Unreleased]
 
+### Added
+
+- Analyzer plugins are discovered from the `sattlint.analyzers` entry point
+  group and join the built-in analyzer registry, catalogue, execution loop,
+  report cache, finding model, and shared analysis artifacts. Plugin analyzers
+  declare their own version, category, scope, and per-kind severity and label
+  metadata, and can read namespace settings from `[analysis.plugin_settings]`.
+- The Plugins view installs analyzer plugins from a local source folder or a
+  Git repository URL. The install popup accepts a folder path or URL, offers a
+  folder browser, reports installer progress, and shows a centered success or
+  failure screen with copyable installer output.
+- The Plugins view lists installed analyzer distributions, shows contributed
+  analyzers and configuration selection, supports package-index updates,
+  enables and disables plugins, removes distributions with optional cleanup of
+  analyzer keys and plugin settings in the open configuration, and requires a
+  restart after environment or activation changes.
+
 ### Changed
 
 - Upgraded `sattline-parser` to `2026.12.1` and exposed its public project,
@@ -38,6 +55,16 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   duplicate findings.
 - Refreshed analyzer report cache version markers and the resolution foundation
   version for the semantic adoption.
+- Plugin installation in a virtual environment remains available when the base
+  interpreter carries an externally managed marker. System and non-virtual
+  managed interpreters remain refused.
+- Failed or cancelled plugin operations report their result explicitly, and
+  the plugin inventory refreshes after install attempts and cancellation for
+  partial changes.
+- Graph and analyzer report caches prune entries from older cache generations,
+  old key formats, and retired analyzer versions automatically after upgrades.
+  Existing cache entries are rebuilt once on the first run after upgrading, and
+  obsolete entries no longer need manual deletion.
 
 ## [2026.12.2] - 2026-12-17
 

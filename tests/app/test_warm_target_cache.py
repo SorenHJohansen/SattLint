@@ -161,12 +161,17 @@ def _run(cfg: ConfigDict, *, keys: Sequence[str] = ("variables",), use_cache: bo
     )
 
 
-def _persisted_run(cfg: ConfigDict) -> checks_application.ChecksRunResult:
+def _persisted_run(
+    cfg: ConfigDict,
+    *,
+    build_module_tree: bool = False,
+) -> checks_application.ChecksRunResult:
     return checks_application.collect_run_checks_result(
         cfg,
         ["variables"],
         use_cache=True,
         persist_run=True,
+        build_module_tree=build_module_tree,
         self_check_fn=lambda _cfg: True,
         emit_output=None,
     )
@@ -391,44 +396,60 @@ def test_definition_path_reports_are_reproduced_without_the_module_tree(
     )
 
 
-def test_persisted_warm_run_reuses_the_cached_module_tree(
+def test_persisted_warm_run_reuses_the_cached_module_tree_for_an_explicit_tree(
     project: tuple[ConfigDict, Path],
     load_spy: list[str],
     execute_spy: list[str],
 ) -> None:
     cfg, _libs = project
-    cold = _persisted_run(cfg)
+    cold = _persisted_run(cfg, build_module_tree=True)
     cold_trees = {target.target_name: target.module for target in cold.targets if not target.is_pseudo}
     assert all(tree is not None for tree in cold_trees.values())
 
     load_spy.clear()
     execute_spy.clear()
-    warm = _persisted_run(cfg)
+    warm = _persisted_run(cfg, build_module_tree=True)
 
-    # A stored run record needs each target's module tree, and the tree is
-    # cached with the reports that share its file snapshot.
+    # A live API caller that explicitly wants the module tree gets it cached
+    # beside the reports that share its file snapshot.
     assert load_spy == []
     assert execute_spy == []
     assert {target.target_name: target.module for target in warm.targets if not target.is_pseudo} == cold_trees
     assert _snapshot(warm) == _snapshot(cold)
 
 
-def test_persisted_run_without_a_cached_tree_keeps_the_full_path(
+def test_persisted_warm_run_without_a_cached_tree_takes_the_warm_path(
     project: tuple[ConfigDict, Path],
     load_spy: list[str],
     execute_spy: list[str],
 ) -> None:
     cfg, _libs = project
-    # A run that is not stored builds no module tree, so nothing is cached for
-    # the record to reuse.
+    # A run that is not stored builds no presentation entry for the record to
+    # reuse. A stored run no longer consumes a live module tree, so it still
+    # takes the warm path instead of loading every graph.
     _run(cfg)
 
     load_spy.clear()
     execute_spy.clear()
     result = _persisted_run(cfg)
 
-    # The full path loads the project graph through the parser cache, then
-    # analyses every target because no cached module tree exists.
+    assert load_spy == []
+    assert execute_spy == []
+    assert all(target.module is None for target in result.targets if not target.is_pseudo)
+
+
+def test_an_explicit_module_tree_request_without_a_cached_tree_keeps_the_full_path(
+    project: tuple[ConfigDict, Path],
+    load_spy: list[str],
+    execute_spy: list[str],
+) -> None:
+    cfg, _libs = project
+    _run(cfg)
+
+    load_spy.clear()
+    execute_spy.clear()
+    result = _persisted_run(cfg, build_module_tree=True)
+
     assert load_spy == list(_TARGET_NAMES)
     assert execute_spy == list(_TARGET_NAMES)
     assert all(target.module is not None for target in result.targets if not target.is_pseudo)
@@ -440,13 +461,13 @@ def test_a_changed_source_rebuilds_the_cached_tree_for_a_stored_run(
     execute_spy: list[str],
 ) -> None:
     cfg, libs = project
-    cold = _persisted_run(cfg)
+    cold = _persisted_run(cfg, build_module_tree=True)
     cold_trees = {target.target_name: target.module for target in cold.targets if not target.is_pseudo}
 
     _write_target(libs, "TargetB", value=43)
     load_spy.clear()
     execute_spy.clear()
-    warm = _persisted_run(cfg)
+    warm = _persisted_run(cfg, build_module_tree=True)
 
     # Only the edited target needs its graph; the other target's cached tree
     # stays usable because its files did not move.
@@ -464,6 +485,7 @@ def test_a_changed_source_rebuilds_the_cached_tree_for_a_stored_run(
         use_cache=True,
         refresh_ast=True,
         persist_run=True,
+        build_module_tree=True,
         self_check_fn=lambda _cfg: True,
         emit_output=None,
     )
@@ -510,12 +532,12 @@ def test_a_cached_module_tree_stores_the_same_record_the_full_path_stores(
 
     # Nothing cached the tree yet, so this run takes the full path and stores it.
     execute_spy.clear()
-    full_run_id = _persisted_run(cfg).run_id
+    full_run_id = _persisted_run(cfg, build_module_tree=True).run_id
     assert execute_spy == list(_TARGET_NAMES)
 
     # The tree is now cached, so the same project is reported from the cache.
     execute_spy.clear()
-    cached_run_id = _persisted_run(cfg).run_id
+    cached_run_id = _persisted_run(cfg, build_module_tree=True).run_id
     assert execute_spy == []
 
     assert full_run_id is not None and cached_run_id is not None

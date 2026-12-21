@@ -228,6 +228,7 @@ def _build_analyze_parser(subparsers: _SubParserAction) -> None:
         metavar="PATH",
         help="Write the saved run id to PATH after the run is stored, so a caller need not read the output file.",
     )
+    parser.add_argument("--internal-result-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--include-parser-diagnostics",
         action="store_true",
@@ -698,7 +699,7 @@ def _emit_usage_error(error: _UsageError, output_format: str) -> None:
     )
 
 
-def run_cli(argv: list[str]) -> int:
+def run_cli(argv: list[str]) -> int:  # noqa: PLR0915 - CLI boundary
     parser = build_cli_parser()
     try:
         args = parser.parse_args(argv)
@@ -722,6 +723,9 @@ def run_cli(argv: list[str]) -> int:
         _emit_usage_error(exc, _format_from_args(args))
         return exc.exit_code
 
+    from ..plugins.state import configure_registry_disabled_plugins  # noqa: PLC0415
+
+    configure_registry_disabled_plugins()
     handler = _handlers().get(args.command)
     if handler is None:
         emit_error(

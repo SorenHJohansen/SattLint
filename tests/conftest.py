@@ -10,6 +10,7 @@ import pytest
 
 from sattlint import cache as cache_module
 from sattlint.cache import manager as cache_manager_module
+from sattlint.config import paths as config_paths_module
 from sattlint.project import loading as project_loading_module
 from tests.helpers.marker_policy import POLICY_MARKERS, markers_for
 
@@ -111,6 +112,8 @@ def _isolate_analysis_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(cache_module, "cache_dir_location", lambda: cache_dir)
     monkeypatch.setattr(cache_module, "get_cache_dir", lambda: cache_dir)
     monkeypatch.setattr(cache_module, "get_cache_dir_or_none", lambda: cache_dir)
+    plugin_state_path = tmp_path / "plugins.json"
+    monkeypatch.setattr(config_paths_module, "plugin_state_path_location", lambda: plugin_state_path)
     # The manager registry is process-global and keyed by directory; a manager
     # built by an earlier test must never serve a later one.
     cache_manager_module._CACHE_MANAGERS.clear()

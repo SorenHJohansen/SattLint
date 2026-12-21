@@ -57,8 +57,10 @@ The analysis report cache stores one analyzer report per target and analyzer.
   the project cache key: they bound input size, not the parsed project graph.
 - The analyzer version marker changes when that analyzer's behavior changes, so
   an upgrade does not replay an old report. A test pins a digest of each
-  analyzer's implementation, so editing one without bumping its marker fails
-  the suite instead of shipping a stale cache.
+  built-in analyzer's implementation, so editing one without bumping its marker
+  fails the suite instead of shipping a stale cache. Plugin analyzers declare
+  their own version marker through `register_analyzer`, which is part of their
+  report cache key.
 - The key also carries a resolution foundation version, because the analyzer
   semantic adapter, scope lookup, record expansion, and module-type selection
   decide what a finding means without changing the shape of a cached record. A
@@ -66,9 +68,12 @@ The analysis report cache stores one analyzer report per target and analyzer.
   the suite until the version is bumped.
 - The payload includes the report and a file manifest; the manifest is
   validated before the report is used.
-- The cache is stored under a directory named for the report schema version and
-  the parser version. Entries from another generation are pruned instead of
-  read.
+- The cache is stored under a directory named for the report schema,
+  key-schema, cached-model, resolution-foundation, analyzer-scope, and parser
+  versions. Entries from another generation are pruned instead of read. Once
+  no process has written them recently, old reports are also pruned when their
+  analyzer version changed or their analyzer is no longer enabled, while
+  reserved target metadata entries stay active.
 
 The semantic foundation is not persisted. It holds references to parser objects
 from one specific parse, so restoring it from disk would create identity
@@ -98,9 +103,16 @@ the entry even though the old file list has not changed.
   Windows that field is the creation instant, so nothing a write does is visible
   in the stats; the memo is disabled there and every read hashes the files
   again.
-- The signing key lives in a per-user signing directory inside the cache root,
-  so clearing a cache generation does not carry it along with the entries it
-  signs.
+- A report write verifies the snapshot captured before the analyzer ran. On
+  POSIX, one snapshot per target is reused across its analyzers while the
+  recorded stats still match, so unchanged files are not hashed once per
+  analyzer. A stat mismatch refuses the write, and platforms without an
+  observable status-change instant always verify the file digests again.
+- Presentation and completeness entries are rewritten only when the current
+  entry does not already hold the same value.
+- The signing key lives inside the cache tree in a per-user directory, so
+  copying or clearing the entry directories does not copy the key along with
+  the data.
 - A missing key means a payload cannot be verified and is treated as a miss.
 - Manifests are signed with the same key as payloads, so replacing the manifest
   alone cannot pair a signed old payload with a new file snapshot.
@@ -145,11 +157,13 @@ The cache manager can:
 - clear analysis report cache entries;
 - remove orphaned payloads or manifests.
 
-A startup prune removes entries from another report-cache generation. It does
-not delete a valid entry just because it is old; freshness is decided by the
-manifest. A report generation directory written within the last hour is left
-alone, because a second process may still be writing it, and an older one is
-removed.
+A startup prune removes entries that are structurally invalid or unreachable
+by the current build. A report key carries the analyzer family and version;
+entries for a changed analyzer version or an analyzer family that is no longer
+enabled are removed once no process has written them for an hour. Reserved
+report metadata entries stay active. Report generation directories from another
+schema or parser generation are removed the same way. It does not delete a
+valid entry just because it is old; freshness is decided by the manifest.
 
 The parser owns pruning of its per-file AST cache under the same cache root.
 

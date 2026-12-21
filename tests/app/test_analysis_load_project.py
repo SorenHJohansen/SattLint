@@ -537,12 +537,6 @@ def test_load_project_runs_without_a_parser_cache_directory(monkeypatch: pytest.
     monkeypatch.setattr(analysis_loading_module, "find_dependency_path", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(analysis_loading_module, "read_dependency_names", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(analysis_loading_module, "merge_project_basepicture", lambda bp, _graph: bp)
-    monkeypatch.setattr(
-        analysis_loading_module.cache_module,
-        "build_ast_cache",
-        lambda *_args, **_kwargs: pytest.fail("no SattLint AST cache is built"),
-        raising=False,
-    )
 
     result = project_application.load_project(
         _config(

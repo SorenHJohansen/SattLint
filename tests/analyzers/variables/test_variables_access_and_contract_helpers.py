@@ -136,6 +136,7 @@ def test_variables_access_wrapper_helpers_delegate_and_parse_fields() -> None:
         param_mappings={identifier_key("Local"): object()},
         module_path=["Root"],
         resolve_variable=_resolve_variable,
+        nearest_declaration_cache={},
     )
 
     assert variables_access_impl._canonical_path(helper, ["Root"], variable, "field..leaf") == CanonicalPath(

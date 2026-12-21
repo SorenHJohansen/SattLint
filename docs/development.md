@@ -143,68 +143,78 @@ See [Testing](testing.md) for the owner-suite map.
 
 ## Performance benchmark
 
-The benchmark is opt in and never collected by the pytest suite. It generates a
-deterministic SattLine project in a temporary directory, runs the real
-`sattlint analyze` command in a subprocess, and reports cold, warm, no-cache,
-persisted `saved`, and persisted `edit` medians for four scenarios:
+The benchmark is opt in and never collected by the pytest suite. It generates
+deterministic SattLine projects in a temporary directory, runs the real
+`sattlint analyze` command in a subprocess, records per-mode wall time and peak
+RSS plus cache statistics, and evaluates paired within-run ratios over five
+scenarios:
 
-| Scenario | Units | Lines per unit | Purpose |
-| --- | --- | --- | --- |
-| `small` | 50 | 40 | Baseline size, warm-cache behavior, and the persisted path. |
-| `large` | 200 | 40 | Scaling with the target count. |
-| `dense` | 50 | 160 | Scaling with the line count at a fixed target count. |
-| `edit` | 50 | 40 | A stored run after one unit's source changed. |
+| Scenario | Shape | Purpose |
+| --- | --- | --- |
+| `small` | 50 simple units, 40 lines | Baseline size, cache layers, and persisted path. |
+| `large` | 200 simple units, 40 lines | Scaling with the target count. |
+| `dense` | 50 simple units, 160 lines | Scaling with the line count at a fixed target count. |
+| `closure` | Layered parametric libraries | Repeated instances, nested types, repeated and field-prefixed mappings. |
+| `edit` | 50 simple units | A stored run after one unit's source changed. |
+
+The explicit modes separate cache states:
+
+- `cold`: first cache-enabled unsaved run in the fresh tree.
+- `warm`: second unsaved run with reusable analyzer reports.
+- `no_cache`: `--no-cache` after cold, so graph cache reuse is exercised while
+  report reuse is bypassed.
+- `refresh_ast`: `--no-cache --refresh-ast` after cold, so the parser per-file
+  cache is warm, the graph cache is bypassed, and the graph is rebuilt.
+- `saved`: second stored run in the tree, priming the first stored run so the
+  run record and history sidecars exist.
+- `edit`: stored run after one generated unit changed.
 
 Every repetition gets a fresh `HOME` and fresh XDG cache, config, data, and
-state directories, so the user's configuration and cache never participate. The
-unsaved `cold`, `warm`, and `no_cache` modes pass `--no-save`. The persisted
-`saved` and `edit` modes omit it on purpose: they measure the default path that
-stores the run record and the navigation tree the Results view needs. `saved`
-is primed once and then measured, and `edit` is the warm stored run after one
+state directories, so user configuration and stale cache generations never
+participate. The generated simple project uses `bench/unit_template.s`; the
+parametric closure project uses `--closure-layers`,
+`--closure-units-per-layer`, `--closure-instances-per-unit`,
+`--closure-nested-instances`, and `--closure-types-per-unit`. The generated
+sources and project file are byte-identical for identical arguments, and each
+measured result records structural counts: targets, module-type definitions,
+concrete contexts, mapping links, unique mapping links, and expected findings.
+The unsaved `cold`, `warm`, `no_cache`, and `refresh_ast` modes pass `--no-save`.
+The persisted `saved` and `edit` modes omit it on purpose: they measure the
+default path that persists the run record and history sidecars. `saved` is
+primed once and then measured, and `edit` is the warm stored run after one
 generated unit changes.
 Each subprocess has a timeout (180 seconds by default), and the generated
-project is removed after a passing run. The generator pins one minimal unit
-template in `bench/unit_template.s`; project size and lines per unit come from
-the command line, so the timing scenarios need no committed fixture. The
-harness uses no randomness and makes no network calls.
+project is removed after a passing run. The harness uses no randomness and makes
+no network calls.
 
 The harness also analyzes the committed branch-heavy fixture at
 `tests/fixtures/perf_corpus/perf_corpus.slproj` and gates three things:
 
-- peak RSS against `--max-rss-mb` (512 MB by default);
+- peak RSS sampled from `/proc/<pid>/status` `VmHWM` against `--max-rss-mb`
+  (512 MB by default);
 - wall time against `--max-fixture-seconds` (60 seconds by default);
-- each analyzer's share of total analyzer time against
+- each analyzer's ratio of its own time to all other analyzer time against
   `bench/analyzer_budget.json`, with `--analyzer-tolerance` (1.5 by default).
 
 The fixture contains sequential branch, SFC, and record-field latch units, so a
 branch-frontier regression that once grew to gigabytes fails the RSS or wall-time
 ceiling. The share gate catches one analyzer that becomes slow while the rest
-stay flat, because a single doubling roughly doubles that analyzer's share.
-Peak RSS is sampled from `/proc/<pid>/status` `VmHWM`; on a platform without it
-the RSS gate is skipped. The analyzer registry, `BENCHMARK_ANALYZERS`, the
-fixture project, and the analyzer budget must name the same set, so a new
-analyzer cannot stay outside the gate. Run `--update-analyzer-budget` after
-adding or intentionally retiming an analyzer.
+stay flat. The analyzer registry, `BENCHMARK_ANALYZERS`, the fixture projects,
+and the analyzer budget must name the same set, so a new analyzer cannot stay
+outside the gate. Run `--update-analyzer-budget` after adding or intentionally
+retiming an analyzer or after a shared performance change that moves analyzer
+shares.
 
-The harness also asserts correctness on every measured run: the target count must
-match and the total finding count and per-kind finding counts for the committed
-fixtures must clear their pinned floors. A changed or failed target, or an
-analyzer that stops reporting on the fixture shape, stops the benchmark before
-ratios are considered.
+The harness asserts correctness on every measured run: simple generated runs
+must reproduce their exact target and finding counts, parametric runs must clear
+their structural finding floor without failures, and committed fixture runs must
+clear their pinned per-kind finding floors.
 
-A second committed fixture at
+A committed library fixture at
 `tests/fixtures/perf_corpus/library_targets.slproj` configures only the three
-latching library units, so it measures the library-target path on its own. The
-harness runs it once cold and once warm in a fresh HOME and XDG tree and gates
-each run against `--max-library-rss-mb` (256 MB) and `--max-library-seconds`
-(30 seconds); the call is `_run_library_fixture_check`, and both limits appear
-in the result JSON under `library_fixture`. The measured cold run peaks near
-63 MB and finishes in 1.2 to 2.1 seconds, and the warm run peaks near 45 MB and
-finishes in about 0.3 to 0.5 seconds, so the ceiling catches a target that
-starts growing towards the hundreds of megabytes while leaving room for a
-different Python build and a busy shared runner. The project file keeps the
-same analyzer set and roots as the main corpus, so its numbers are comparable
-with a full-corpus run.
+latching library units. The harness runs it once cold and once warm in a fresh
+HOME and XDG tree and gates each run against `--max-library-rss-mb` (256 MB) and
+`--max-library-seconds` (30 seconds).
 
 ```bash
 uv run python -m bench.run_benchmark
@@ -219,25 +229,54 @@ uv run python -m bench.run_benchmark --self-check
 Use `--keep-work-dir` to inspect the generated project after a failure, and
 `--max-ratio NAME=VALUE` to tighten one limit for a local experiment.
 
+### Large opt-in fixture
+
+`--large-fixture` adds a generated parametric project designed for a nightly or
+local run. The default shape has 3 layers, 2 units per layer, 200 module types
+per unit, 1 top-level instance, 1 nested instance, and 80 body repetitions per
+type. It reports 1,200 module-type definitions (2,400 record and module type
+definitions overall), 2,800 concrete contexts, 8,400 mapping links, and 8,400
+unique mapping links. A local parse/index probe with a lightweight per-target
+analyzer produced a 101.9 MB (97.2 MiB) cached graph payload per target and
+peaked around 1.47 GB RSS in 185 seconds, so the opt-in gate requires the
+largest cached AST payload to clear the old 64 MiB ceiling and remain within the
+cache entry ceiling, checks structural floors of at least 1,000 definitions,
+contexts, mapping links, and unique links, and uses generous 4,096 MB RSS and
+1,800 second per-run ceilings. It is never part of the default CI benchmark:
+
+```bash
+uv run python -m bench.run_benchmark --large-fixture --repeats 1 --json-out /tmp/benchmark-large.json
+```
+
+The generated result records the structural counts, per-mode peak RSS, wall
+time, cache entries and payload sizes, and every gate result under
+`large_fixture`.
+
 ### Ratios are the merge gate
 
 Shared runners vary in CPU, load, and neighbours, so an absolute wall-clock
-limit would flake. The merge gate uses within-run ratios, which cancel most of
-that variation. The limits are the `RATIO_LIMITS` mapping in
-`bench/run_benchmark.py`:
+limit would flake. The merge gate evaluates paired samples per repetition
+(`numerator[i] / denominator[i]`) and takes the median of those ratios instead
+of dividing medians from different samples. The limits are the `RATIO_LIMITS`
+mapping in `bench/run_benchmark.py`:
 
 | Ratio | Limit | Catches |
 | --- | --- | --- |
-| Warm over cold | 0.30 | Cache not used on the second run. |
-| 200 units over 50 | 6.0 | Superlinear scaling with the target count. |
-| Per-line cost | 2.0 | Superlinear scaling with the unit size. |
-| Saved over unsaved | 3.0 | A stored run rebuilding the graph the fast path avoids. |
-| Edit over warm | 6.0 | A one-unit edit invalidating the whole cache. |
+| `warm_over_cold` | 0.30 | Report cache not used on the second run. |
+| `saved_over_unsaved` | 3.0 | A stored run rebuilding the graph the fast path avoids. |
+| `refresh_over_cold` | 0.90 | Parser per-file cache not reused during a graph rebuild. |
+| `graph_warm_over_cold` | 0.65 | AST graph cache rejected or bypassed with report cache off. |
+| `large_over_small` | 6.0 | Superlinear scaling with the target count. |
+| `per_line_cost` | 2.0 | Superlinear scaling with the unit size. |
+| `edit_over_warm` | 6.0 | A one-unit edit invalidating the whole cache. |
 
-Ratios are recomputed from the current run on every CI run, so CI needs no
-checked-in timing baseline. A uniform slowdown keeps every ratio stable, so
-ratios alone do not catch it; the optional absolute comparison below is the
-local signal for that case.
+Local `--repeats 1` calibration on the default scenarios measured a worst-case
+`refresh_over_cold` of about 0.79 and `graph_warm_over_cold` of about 0.45;
+losing the parser cache moves refresh toward 1.0, and losing the graph cache
+moves graph-warm toward the refresh ratio. Ratios are recomputed from the
+current run on every CI run, so CI needs no checked-in timing baseline. A
+uniform slowdown keeps every ratio stable, so ratios alone do not catch it; the
+optional absolute comparison below is the local signal for that case.
 
 ### Optional absolute comparison
 
@@ -280,20 +319,127 @@ The template's `version` is part of the report cache key. Bump it in the same
 change that alters the analyzer's findings; the analyzer cache-version test
 fails when the implementation digest moves without a version change.
 
-### In-process analyzer registration
+### Analyzer plugins
 
-`register_analyzer` is a developer API for tests and embedding, not an
-installation mechanism. SattLint does not scan installed distributions for
-analyzers, read an entry-point group, or accept a configuration key that loads
-one. Installing a package that calls `register_analyzer` therefore does not
-activate anything: the import that calls it must run in the same process before
-the analyzer catalog is first built.
+Codebase-specific analyzers live in a separate installed Python distribution.
+SattLint discovers that distribution through the `sattlint.analyzers` entry
+point group and merges its analyzers into the same registry, catalogue,
+execution loop, report cache, finding model, and shared analysis artifacts as
+the built-in analyzers.
+
+Register one callable that declares every analyzer in the plugin:
+
+```python
+from sattlint.analyzers.plugin import (
+    FindingKindMetadata,
+    register_analyzer,
+    shared_artifact,
+    shared_variable_analysis,
+)
+
+
+def register() -> None:
+    @register_analyzer(
+        key="my-check",
+        version="1.2.0",
+        name="My check",
+        description="Checks a codebase convention.",
+        category="heuristic",
+        scope="per-target",
+        kinds=("my-check.violation",),
+        kind_metadata={"my-check.violation": FindingKindMetadata("warning", "Convention violation")},
+    )
+    def my_check(context):
+        artifacts = shared_variable_analysis(context)
+        ...
+        return report
+```
+
+Expose it from the plugin package's `pyproject.toml`:
+
+```toml
+[project.entry-points."sattlint.analyzers"]
+my-check = "my_package:register"
+```
+
+Contract:
+
+- the entry point must point to a zero-argument callable that registers one or
+  more analyzers before it returns;
+- every analyzer must declare a non-empty report cache `version`, and that
+  version changes when the analyzer's findings change;
+- `category` is `correctness`, `heuristic`, or `style`; `scope` is `per-target`
+  or `per-run`;
+- the key must not collide with a built-in analyzer or another plugin analyzer;
+- kinds named in `kind_metadata` must also appear in `kinds`; plugin kinds and
+  labels must not collide with built-in or other plugin kinds, and a plugin
+  finds its per-kind severity and label through the same finding-kind table as
+  built-in analyzers;
+- entry points are discovered once per process, in entry point name order, and
+  a broken entry point fails explicitly instead of being skipped;
+- plugin analyzers run in every process that needs the catalogue, including the
+  interactive shell's analysis child process, because discovery happens in the
+  registry rather than in a wrapper;
+- selection stays explicit through `--analyzer` or the project `analyzers`
+  list, and `sattlint analyzers list` shows installed plugin analyzers.
+
+Plugin analyzers use the same per-target shared data as built-in analyzers.
+`shared_variable_analysis(context)` returns the memoized variable-analysis
+foundation that the `variables` analyzer builds.
+`shared_published_variable_analyzer(context)` returns the fully-run variable
+analyzer when one has published usage facts for the target.
+`iter_shared_modulecodes` walks the shared module-code index.
+`shared_artifact(context, key, build_fn)` memoizes one named artifact on the
+target's shared holder for reuse across built-in and plugin analyzers. Each
+value is scoped to one target and never persisted.
+
+Plugin settings live under a plugin-named namespace in the configuration:
+
+```toml
+[analysis.plugin_settings.my-package]
+max_nesting = 3
+```
+
+Read them with `plugin_settings(context, "my-package")`. The table is validated
+as JSON-compatible data and is part of the analyzer settings fingerprint in the
+report cache key.
+
+### Plugin management
+
+The Textual Plugins view and the supporting `sattlint.plugins` package manage
+external plugin distributions in the active Python environment. The lifecycle
+has four separate concepts:
+
+- **Installation:** which plugin distributions exist in the interpreter
+  environment. Managed through the Plugins view from a local source directory
+  or Git repository URL, or through an installer directly.
+- **Activation:** which installed distributions are enabled and load
+  successfully. Disabled distributions are recorded in user-level
+  `plugins.json` next to `config.toml`, never in `.slproj`.
+- **Selection:** which analyzers the open configuration selects in `analyzers`.
+- **Configuration:** values under `[analysis.plugin_settings.<namespace>]`.
+
+A project file never installs, activates, removes, or loads a plugin. The
+manager refuses system and externally managed Python environments, protects
+SattLint and its runtime dependency closure from dependency changes, verifies
+new installations in a short-lived subprocess, and requires a restart after
+environment or activation changes. Installation and verification are not a
+security sandbox: plugins are third-party Python code and may execute during
+installation and loading. See [Interactive UI](interactive-ui.md#plugins-view).
+
+#### In-process analyzer registration
+
+`register_analyzer` also remains available for tests and embedding. That path
+must call the decorator in the process that runs the analysis, before the
+catalogue is first built; importing a package is not enough unless it is
+registered through an entry point. In-process registrations enter the same
+registry and follow the same analyzer contract as plugins.
 
 ```python
 from sattlint.analyzers.plugin import register_analyzer
 
 
-@register_analyzer(key="my-check", name="My check")
+@register_analyzer(key="my-check", version="1")
 def my_check(context):
     ...
     return report
@@ -304,10 +450,9 @@ Rules:
 - the runnable receives the full analysis context;
 - the key must not collide with a built-in analyzer or an existing
   registration;
-- registration must happen before the catalog is first built;
 - the catalog is updated when the registration changes;
-- registered analyzers are sorted by canonical key so the analyzer order never
-  depends on import order;
+- registered analyzers are sorted by canonical key so analyzer order never
+  depends on import or discovery order;
 - a registered report uses the same issue and finding model as a built-in
   analyzer.
 

@@ -160,21 +160,46 @@ def _state_binding_tail(interact_object: InteractObject) -> VarTail | None:
     return None
 
 
-def _walk_interact_object(self: VariablesAnalyzer, io: InteractObject, context: ScopeContext, path: list[str]) -> None:
+type InteractObjectPlan = tuple[VarTail | None, tuple[VarRef | VarTail, ...], ProcedureCall | None]
+
+
+def _build_interact_object_plan(io: InteractObject) -> InteractObjectPlan:
+    """Extract the reference-bearing nodes of one interactor once.
+
+    The same interactor declaration is traversed for every instance of its
+    module type. Generic AST walking is reflection-heavy, so keep only the
+    VarRef/VarTail order and the procedure payload here and replay them against
+    each instance's scope.
+    """
     state_tail = _state_binding_tail(io)
+    nodes: list[VarRef | VarTail] = []
+    for event in walk(io, prune=lambda node: isinstance(node, ProcedureCall)):
+        node = event.node
+        if isinstance(node, VarRef | VarTail):
+            nodes.append(node)
+    procedure = io.properties.get("procedure")
+    return (state_tail, tuple(nodes), procedure if isinstance(procedure, ProcedureCall) else None)
+
+
+def _walk_interact_object(self: VariablesAnalyzer, io: InteractObject, context: ScopeContext, path: list[str]) -> None:
+    cache = self._interned_interact_object_plans
+    cached = cache.get(id(io))
+    if cached is not None:
+        plan = cached[1]
+    else:
+        plan = _build_interact_object_plan(io)
+        cache[id(io)] = (io, plan)
+    state_tail, nodes, procedure = plan
     if state_tail is not None:
         _mark_reference_read(self, state_tail.bound_name, context, path, is_ui_read=True)
 
-    for event in walk(io, prune=lambda node: isinstance(node, ProcedureCall)):
-        node = event.node
+    for node in nodes:
         if isinstance(node, VarRef):
             _mark_reference_read(self, node.name, context, path, is_ui_read=True)
             continue
-        if isinstance(node, VarTail):
-            self._walk_tail(node, context, path, is_ui_read=True)
+        self._walk_tail(node, context, path, is_ui_read=True)
 
-    procedure = io.properties.get("procedure")
-    if isinstance(procedure, ProcedureCall):
+    if procedure is not None:
         self._handle_function_call(
             procedure.name,
             list(procedure.args),

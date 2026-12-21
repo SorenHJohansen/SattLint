@@ -19,6 +19,7 @@ from sattlint.analyzers.variables import _variables_access as variables_access_m
 from sattlint.analyzers.variables import _variables_execution as variables_execution_module
 from sattlint.analyzers.variables import _variables_mapping_refs as mapping_refs_module
 from sattlint.analyzers.variables import _variables_output_bindings as variables_output_bindings_module
+from sattlint.analyzers.variables._usage_tracker import UsageTracker
 from sattlint.analyzers.variables._variables_analyzer_facade import VariablesAnalyzerFacadeMixin
 from sattlint.analyzers.variables._variables_facade_properties import VariablesAnalyzerFacadePropertiesMixin
 from sattlint.core.string_inference import contexts as string_contexts_module
@@ -29,6 +30,7 @@ from sattlint.reporting.variables_report import (
     VariableIssue,
     VariablesReport,
 )
+from sattlint.resolution import AccessKind, CanonicalPath, ScopeContext
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import UsageStub as _UsageStub
 from tests.helpers.variable_test_support import ns as _ns
@@ -401,6 +403,12 @@ def test_ordered_alias_links_settles_each_hop_before_its_parent() -> None:
 
     assert list(mapping_refs_module.ordered_alias_links([outer, inner])) == [inner, outer]
     assert list(mapping_refs_module.ordered_alias_links([inner, outer])) == [inner, outer]
+    assert list(mapping_refs_module.ordered_alias_links([outer, outer, inner])) == [inner, outer]
+    assert list(mapping_refs_module.ordered_alias_links([outer, (root, middle, "Left"), inner])) == [
+        inner,
+        outer,
+        (root, middle, "Left"),
+    ]
 
 
 def test_alias_back_propagation_reaches_the_root_whatever_the_link_order() -> None:
@@ -474,8 +482,9 @@ def test_status_bindings_propagate_through_alias_links() -> None:
     source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
     target = Variable(name="Target", datatype=ScalarDatatype.INTEGER)
     unrelated = Variable(name="Unrelated", datatype=ScalarDatatype.INTEGER)
+    untracked_target = Variable(name="UntrackedTarget", datatype=ScalarDatatype.INTEGER)
     helper = _ns(
-        alias_links=[(source, target, ""), (unrelated, target, "")],
+        alias_links=[(source, target, ""), (unrelated, target, ""), (source, untracked_target, "")],
         status_channel_variable_ids={id(target)},
     )
 
@@ -513,3 +522,112 @@ def test_ignorable_output_bindings_cover_short_and_non_variable_arguments() -> N
     )
 
     assert bound == ["FoundRec"]
+
+
+def test_usage_tracker_shares_scope_path_tuples_and_peeks_without_creating() -> None:
+    variable = Variable(name="Observed", datatype=ScalarDatatype.INTEGER)
+    tracker = UsageTracker()
+
+    assert tracker.peek_usage(variable) is None
+
+    fallback_context = _ns(module_path=["Root", "Fallback"], display_module_path=["Root", "Fallback"])
+    tracker.record_access(
+        AccessKind.READ,
+        CanonicalPath(("Root", "Observed")),
+        fallback_context,
+        "Observed",
+    )
+    assert tracker.access_graph.events[-1].use_module_path == ("Root", "Fallback")
+    assert tracker.access_graph.events[-1].use_display_path == ("Root", "Fallback")
+
+    scope_context = ScopeContext(
+        env={},
+        param_mappings={},
+        module_path=["Root", "Child"],
+        display_module_path=["Root<BP>", "Child<SM>"],
+    )
+    tracker.record_access(
+        AccessKind.WRITE,
+        CanonicalPath(("Root", "Observed")),
+        scope_context,
+        "Observed",
+    )
+    event = tracker.access_graph.events[-1]
+    assert event.use_module_path is scope_context.module_path_tuple
+    assert event.use_display_path is scope_context.display_module_path_tuple
+
+    usage = tracker.get_usage(variable)
+    assert tracker.peek_usage(variable) is usage
+
+
+def test_status_propagation_is_a_noop_without_status_channels() -> None:
+    source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
+    target = Variable(name="Target", datatype=ScalarDatatype.INTEGER)
+    helper = _ns(
+        alias_links=[(source, target, "")],
+        status_channel_variable_ids=set(),
+    )
+
+    variables_output_bindings_impl._propagate_status_bindings(helper)
+
+    assert helper.status_channel_variable_ids == set()
+
+
+def test_alias_back_propagation_skips_absent_and_empty_children() -> None:
+    absent_child = Variable(name="AbsentChild", datatype=ScalarDatatype.INTEGER)
+    empty_child = Variable(name="EmptyChild", datatype=ScalarDatatype.INTEGER)
+    used_child = Variable(name="UsedChild", datatype=ScalarDatatype.INTEGER)
+    parent = Variable(name="Parent", datatype=ScalarDatatype.INTEGER)
+    tracker = UsageTracker()
+    tracker.get_usage(empty_child)
+    tracker.get_usage(used_child).mark_field_read("Leaf", ["Root", "Leaf"])
+
+    helper = _ns(
+        _alias_links=[
+            (parent, absent_child, ""),
+            (parent, empty_child, ""),
+            (parent, used_child, "Alias"),
+        ],
+        usage_tracker=tracker,
+        _get_usage=tracker.get_usage,
+    )
+
+    variables_execution_module._apply_alias_back_propagation(helper)
+
+    assert tracker.get_usage(parent).field_reads == {"Alias.Leaf": [["Root", "Leaf"]]}
+
+
+def test_alias_links_are_deduplicated_before_storage() -> None:
+    source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
+    target = Variable(name="Target", datatype=ScalarDatatype.INTEGER)
+    links = mapping_refs_module.AliasLinks()
+
+    links.append((source, target, "Alias"))
+    links.append((source, target, "Alias"))
+    links.append((source, target, "Other"))
+
+    assert list(links) == [
+        (source, target, "Alias"),
+        (source, target, "Other"),
+    ]
+    links.clear()
+    assert list(links) == []
+
+
+def test_alias_back_propagation_direct_prefix_marks_ui_whole_reads() -> None:
+    parent = Variable(name="Parent", datatype=ScalarDatatype.INTEGER)
+    child = Variable(name="Child", datatype=ScalarDatatype.INTEGER)
+    parent_usage = _UsageStub()
+    child_usage = _UsageStub(
+        usage_locations=[(("Root", "Display"), "read")],
+        ui_usage_locations=[("Root", "Display")],
+    )
+    helper = _ns(
+        _alias_links=[(parent, child, "")],
+        _get_usage=lambda variable: parent_usage if variable is parent else child_usage,
+    )
+
+    variables_execution_module._apply_alias_back_propagation(helper)
+
+    assert parent_usage.ui_read is True
+    assert parent_usage.read is True

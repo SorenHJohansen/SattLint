@@ -109,6 +109,8 @@ class _AnalyzerItem:
     label: str
     description: str
     category: str
+    scope: str = "per-target"
+    source: str = "Built-in analyzer"
 
 
 #: Fallback for the run-result collections the Analyze view reads by duck
@@ -143,6 +145,8 @@ class _AnalyzeHost(_QueryHost, Protocol):
     _analyze_selected_entry_ids: set[str]
     _analyze_help_entry_id: str | None
     _suppress_analyze_events: bool
+    _plugins_restart_required: bool
+    _plugins_operation_running: bool
 
     @property
     def _get_enabled_analyzers_fn(self) -> Callable[[], Sequence[_AnalyzerSpecLike]] | None: ...
@@ -289,7 +293,14 @@ def _available_analyzer_items(self: _AnalyzeHost) -> tuple[_AnalyzerItem, ...]:
         name = _stringify_value(getattr(raw, "name", "")).strip() or _pretty_analyzer_key(key)
         description = _stringify_value(getattr(raw, "description", "")).strip()
         category = _stringify_value(getattr(raw, "category", "")).strip() or "correctness"
-        items.append(_AnalyzerItem(key, name, description, category))
+        scope = _stringify_value(getattr(raw, "scope", "")).strip() or "per-target"
+        plugin = getattr(raw, "plugin", None)
+        source = "Built-in analyzer"
+        if plugin is not None:
+            distribution = _stringify_value(getattr(plugin, "distribution", "")).strip()
+            version = _stringify_value(getattr(plugin, "version", "")).strip()
+            source = f"Plugin ({distribution} {version})".strip()
+        items.append(_AnalyzerItem(key, name, description, category, scope, source))
     return tuple(items)
 
 
@@ -518,6 +529,10 @@ def _analyzer_detail_renderable(self: _AnalyzeHost, item: _AnalyzerItem | None) 
     if item.category:
         text.append("\n")
         text.append_text(_label_value_renderable("Category", item.category))
+    text.append("\n")
+    text.append_text(_label_value_renderable("Scope", item.scope))
+    text.append("\n")
+    text.append_text(_label_value_renderable("Source", item.source))
     if description:
         text.append("\n\n")
         text.append_text(_label_value_renderable("Description", description))
@@ -554,6 +569,12 @@ def _show_analyzer_detail_placeholder(self: _AnalyzeHost) -> None:
 
 
 def _run_selected_analyzers(self: _AnalyzeHost) -> None:
+    if self._plugins_restart_required:
+        self.set_status("Plugins changed. Restart SattLint before running another analysis.", "warning")
+        return
+    if self._plugins_operation_running:
+        self.set_status("Finish the plugin operation before running analysis.", "warning")
+        return
     if not self._targets_action_allowed("analysis"):
         return
     # Analyze runs the saved project file, so a failed save would make it run

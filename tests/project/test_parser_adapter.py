@@ -11,6 +11,7 @@ round-trip test, which writes real ``.s`` / ``.l`` fixtures into ``tmp_path``.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import ClassVar
@@ -24,6 +25,7 @@ from sattline_parser.project import (
     ProjectLoadError,
     SattLineProgram,
     SattLineProject,
+    TargetLoadResult,
 )
 
 from sattlint.core.syntax import CodeMode
@@ -37,6 +39,7 @@ from sattlint.project.parser_adapter import (
     find_code_path,
     find_dependency_path,
     load_parser_project,
+    load_parser_project_batch,
     load_parser_projects,
     read_dependency_names,
     with_load_options,
@@ -818,3 +821,57 @@ def test_two_targets_share_one_parser_cache(tmp_path: Path) -> None:
         assert second.cache_info.ast_hits > 0
     else:
         assert info.disabled_reason is CacheDisabledReason.PRIVACY
+
+
+def test_load_parser_project_batch_reports_a_target_missing_from_raw_results(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def raw_results(
+        _binding: ParserProjectBinding,
+        _targets: Sequence[str],
+        *,
+        validate: LoadValidation,
+    ) -> dict[str, TargetLoadResult]:
+        del validate
+        return {"Consumer": TargetLoadResult(target="Consumer", project=_project_for_batch("Consumer"))}
+
+    monkeypatch.setattr(parser_adapter_module, "_load_parser_project_many", raw_results)
+
+    batch = load_parser_project_batch(_binding(Path("/p")), "Target", ("Consumer", "Missing"))
+
+    assert batch.target_project is None
+    assert isinstance(batch.target_error, ProjectLoadError)
+    assert "target was not loaded" in str(batch.target_error)
+    by_name = dict(batch.consumer_results)
+    assert set(by_name) == {"Consumer", "Missing"}
+    assert by_name["Consumer"].project is not None
+    missing = by_name["Missing"]
+    assert missing.project is None
+    assert isinstance(missing.error, ProjectLoadError)
+    assert "target was not loaded" in str(missing.error)
+
+
+def test_load_parser_project_batch_treats_an_empty_target_result_as_unloaded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def raw_results(
+        _binding: ParserProjectBinding,
+        _targets: Sequence[str],
+        *,
+        validate: LoadValidation,
+    ) -> dict[str, TargetLoadResult]:
+        del validate
+        return {"Target": TargetLoadResult(target="Target")}
+
+    monkeypatch.setattr(parser_adapter_module, "_load_parser_project_many", raw_results)
+
+    batch = load_parser_project_batch(_binding(Path("/p")), "Target", ("Target",))
+
+    assert batch.target_project is None
+    assert isinstance(batch.target_error, ProjectLoadError)
+    assert "target was not loaded" in str(batch.target_error)
+    assert batch.consumer_results == ()
+
+
+def _project_for_batch(name: str) -> SattLineProject:
+    return SattLineProject.from_programs({name: _program(name, source_path=Path(f"/p/{name}.s"))})

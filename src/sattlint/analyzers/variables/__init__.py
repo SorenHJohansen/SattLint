@@ -13,6 +13,8 @@ from typing import Any, ClassVar, Protocol, cast
 from sattlint.parser_api import (
     BasePicture,
     FrameModule,
+    InteractObject,
+    ModuleTypeDef,
     ModuleTypeInstance,
     ParameterMapping,
     RecordGraph,
@@ -52,16 +54,27 @@ from ._datatype_leaf_index import LeafPathIndex
 from ._usage_tracker import UsageTracker
 from ._variable_issue_collection import VariablesIssueCollectionMixin
 from ._variable_traversal import VariablesTraversalMixin
+from ._variable_traversal_objects import InteractObjectPlan
+from ._variable_traversal_walk import _current_statement_text
 from ._variables_access import VariablesAccessMixin
 from ._variables_analyzer_facade import VariablesAnalyzerFacadeMixin
 from ._variables_contracts import TypedefUsageKey, VariablesContractsMixin
 from ._variables_effect_flow import EffectFlowTracker
 from ._variables_execution import VariablesExecutionMixin
+from ._variables_mapping_refs import AliasLinks
 from ._variables_output_bindings import VariablesOutputBindingMixin
 from ._variables_secure_candidates import SecureCandidateFacts
 from ._variables_submodules import VariablesSubmodulesMixin
 
 log = logging.getLogger("SattLint")
+
+_FIELD_EVIDENCE_ISSUE_KINDS: frozenset[IssueKind] = frozenset(
+    {
+        IssueKind.UNUSED_DATATYPE_FIELD,
+        IssueKind.FIELD_READ_ONLY,
+        IssueKind.FIELD_NEVER_READ,
+    }
+)
 
 
 class TraceRecorder(Protocol):
@@ -75,6 +88,7 @@ __all__ = [
     "TraceRecorder",
     "VariablesAnalyzer",
     "analyze_variables",
+    "build_variable_analysis_artifacts",
     "filter_variable_report",
     "run",
 ]
@@ -97,7 +111,7 @@ def _collect_module_vars_for_artifacts(module: object, any_var_index: dict[str, 
         return
 
 
-def _build_variable_analysis_artifacts(
+def build_variable_analysis_artifacts(
     base_picture: BasePicture,
     *,
     graph: object | None = None,
@@ -319,16 +333,20 @@ class VariablesAnalyzer(
         identifier_key("sortedeventtype"),
     }
 
+    @property
+    def _current_stmt_text(self) -> str:
+        return _current_statement_text(self)
+
     def _resolve_variable_artifacts(
         self,
         shared_artifacts: AnalysisSharedArtifacts | None,
     ) -> VariableAnalysisArtifacts:
         if shared_artifacts is None:
-            variable_artifacts = _build_variable_analysis_artifacts(self.bp, graph=self._graph)
+            variable_artifacts = build_variable_analysis_artifacts(self.bp, graph=self._graph)
             return variable_artifacts
 
         variable_artifacts = shared_artifacts.ensure_foundation(
-            lambda: _build_variable_analysis_artifacts(self.bp, graph=self._graph)
+            lambda: build_variable_analysis_artifacts(self.bp, graph=self._graph)
         )
         return variable_artifacts
 
@@ -336,6 +354,46 @@ class VariablesAnalyzer(
     def field_usage_only(self) -> bool:
         """Whether this run skipped access, location, and effect-flow bookkeeping."""
         return self._field_usage_only
+
+    @property
+    def can_reuse_datatype_field_evidence(self) -> bool:
+        """Whether this run recorded the field-usage evidence datatype fields need."""
+        selected = self._selected_issue_kinds
+        return selected is None or bool(selected & _FIELD_EVIDENCE_ISSUE_KINDS)
+
+    def collect_datatype_field_report(self) -> VariablesReport:
+        """Build a field-only report from this analyzer's already-collected usage."""
+        started_at = time.perf_counter()
+        borrowed_issues = self._issues
+        borrowed_indexes = self._param_mapping_issue_indexes
+        borrowed_context_issues = self.context_builder.issues
+        borrowed_selected_kinds = self._selected_issue_kinds
+        temp_issues: list[VariableIssue] = []
+        try:
+            self._issues = temp_issues
+            self._param_mapping_issue_indexes = {}
+            self.context_builder.issues = cast(list[object], temp_issues)
+            self._selected_issue_kinds = frozenset(DATATYPE_FIELD_ANALYSIS_KINDS)
+            variables = self.iter_variables_for_datatype_field_analysis()
+            self._add_unused_datatype_field_issues(variables)
+            self._add_field_usage_asymmetry_issues(variables)
+        finally:
+            self._issues = borrowed_issues
+            self._param_mapping_issue_indexes = borrowed_indexes
+            self.context_builder.issues = borrowed_context_issues
+            self._selected_issue_kinds = borrowed_selected_kinds
+        duration_ms = round((time.perf_counter() - started_at) * 1000, 3)
+        return VariablesReport(
+            basepicture_name=self.bp.header.name,
+            issues=temp_issues,
+            accesses_by_definition_key={},
+            effect_flow_edges={},
+            effect_flow_display_names={},
+            selected_issue_kinds=frozenset(DATATYPE_FIELD_ANALYSIS_KINDS),
+            visible_kinds=frozenset(DATATYPE_FIELD_ANALYSIS_KINDS),
+            include_empty_sections=True,
+            phase_timings=[PhaseTiming(phase="datatype-field-scan", duration_ms=duration_ms)],
+        )
 
     def _initialize_usage_state(self) -> None:
         self._issues: list[VariableIssue] = []
@@ -356,7 +414,9 @@ class VariablesAnalyzer(
             record_locations=not self._field_usage_only,
         )
         self._site_stack: list[str] = []
-        self._current_stmt_text: str = ""
+        self._current_stmt_text_cache: str | None = ""
+        self._current_stmt_obj: object = None
+        self._interned_interact_object_plans: dict[int, tuple[InteractObject, InteractObjectPlan]] = {}
         selected_kinds = getattr(self, "_selected_issue_kinds", None)
         self._secure_candidate_facts: SecureCandidateFacts | None = (
             SecureCandidateFacts() if selected_kinds is None or IssueKind.SECURE_CANDIDATE in selected_kinds else None
@@ -377,7 +437,7 @@ class VariablesAnalyzer(
         self.param_ui_reads_by_typedef: dict[TypedefUsageKey, set[str]] = {}
         self.param_non_ui_reads_by_typedef: dict[TypedefUsageKey, set[str]] = {}
         self.param_writes_by_typedef: dict[TypedefUsageKey, set[str]] = {}
-        self._alias_links: list[tuple[Variable, Variable, str]] = []
+        self._alias_links: AliasLinks = AliasLinks()
         self._effect_flow_edges: dict[tuple[str, ...], set[tuple[str, ...]]] = defaultdict(set)
         self._effect_flow_display_names: dict[tuple[str, ...], str] = {}
         self._external_effect_sinks: set[tuple[str, ...]] = set()
@@ -400,6 +460,7 @@ class VariablesAnalyzer(
         self._root_env = dict(variable_artifacts.root_env)
         self._any_var_index = {key: list(values) for key, values in variable_artifacts.any_var_index.items()}
         self._analyzing_typedefs: set[TypedefUsageKey] = set()
+        self.moduletype_resolution_cache: dict[tuple[str, str, str], ModuleTypeDef | None] = {}
         self.datatype_leaf_index_cache: dict[tuple[str, str], tuple[RecordGraph, LeafPathIndex]] = {}
 
         self._contract_validator = ContractMappingValidator(self.record_graph)

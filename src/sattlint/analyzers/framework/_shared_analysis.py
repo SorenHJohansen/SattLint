@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 
 from sattlint.parser_api import BasePicture, ModuleCode, RecordGraph, Variable
 
@@ -97,6 +97,24 @@ class FieldUsageOnlyAnalyzer(Protocol):
     field_usage_only: bool
 
 
+class SharedArtifactKey[T]:
+    """A named slot for one target's shared analysis artifact.
+
+    Create one module-level key per artifact and pass the same key from every
+    analyzer that consumes it. The value lives on the target's
+    :class:`AnalysisSharedArtifacts` holder, so it is built once per target,
+    shared by built-in and plugin analyzers alike, and never persisted.
+    """
+
+    __slots__ = ("name",)
+
+    def __init__(self, name: str) -> None:
+        normalized = name.strip()
+        if not normalized:
+            raise ValueError("Shared artifact key name must be non-empty.")
+        self.name = normalized
+
+
 @dataclass(slots=True)
 class AnalysisSharedArtifacts:
     variable_analysis: VariableAnalysisArtifacts | None = None
@@ -109,6 +127,22 @@ class AnalysisSharedArtifacts:
     # traversal. Held as ``object`` because the framework must not depend on ``variables``;
     # consumers narrow it with `published_variable_analyzer`.
     variable_analyzer: object = None
+    # Named artifacts contributed by analyzers, keyed by SharedArtifactKey.name.
+    # One holder exists per target, so this is the shared memo store for
+    # analyzer-specific derived data.
+    artifacts: dict[str, object] = field(default_factory=lambda: {})
+
+    def ensure_artifact[T](self, key: SharedArtifactKey[T], build_fn: Callable[[], T]) -> T:
+        """Return the memoized artifact for *key*, building it once per target.
+
+        The value is treated as read-only shared state. Build errors propagate
+        to the caller and nothing is stored for the key.
+        """
+        if key.name in self.artifacts:
+            return cast(T, self.artifacts[key.name])
+        value = build_fn()
+        self.artifacts[key.name] = value
+        return value
 
     def ensure_foundation(self, build_fn: Callable[[], VariableAnalysisArtifacts]) -> VariableAnalysisArtifacts:
         """Lazily materialize the analysis foundation (type graph + indices + symbol skeleton).
@@ -143,6 +177,7 @@ __all__ = [
     "FieldUsageOnlyAnalyzer",
     "ModuleCodeEntry",
     "PublishedVariableAnalyzer",
+    "SharedArtifactKey",
     "VariableAnalysisArtifacts",
     "iter_modulecodes_shared",
     "published_variable_analyzer",

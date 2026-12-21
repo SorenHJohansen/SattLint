@@ -25,11 +25,13 @@ from ._shared_analysis import (
     FieldUsageOnlyAnalyzer,
     ModuleCodeEntry,
     PublishedVariableAnalyzer,
+    SharedArtifactKey,
     VariableAnalysisArtifacts,
     iter_modulecodes_shared,
     published_variable_analyzer,
 )
 
+type AnalyzerCategory = Literal["correctness", "heuristic", "style"]
 type AnalyzerScope = Literal["per-target", "per-run"]
 
 __all__ = [
@@ -38,6 +40,7 @@ __all__ = [
     "AnalysisResult",
     "AnalysisSharedArtifacts",
     "Analyzer",
+    "AnalyzerCategory",
     "AnalyzerLifecycleMixin",
     "AnalyzerScope",
     "AnalyzerSpec",
@@ -47,11 +50,13 @@ __all__ = [
     "Findings",
     "Issue",
     "ModuleCodeEntry",
+    "PluginOwnership",
     "ProgramAstBatchLoader",
     "ProgramAstLoader",
     "PublishedVariableAnalyzer",
     "Report",
     "ReportIssue",
+    "SharedArtifactKey",
     "SimpleReport",
     "TraceRecorder",
     "VariableAnalysisArtifacts",
@@ -273,6 +278,18 @@ def build_analysis_context(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class PluginOwnership:
+    """The installed plugin distribution that registered an analyzer."""
+
+    distribution: str
+    distribution_key: str
+    version: str
+    entry_point_name: str
+    entry_point_value: str
+    location: str = ""
+
+
 @dataclass(frozen=True)
 class AnalyzerSpec:
     key: str
@@ -282,7 +299,7 @@ class AnalyzerSpec:
     #: The report cache version marker. A behavior change without a bump would
     #: replay the cached report the old implementation produced.
     version: str = ""
-    category: str = "correctness"
+    category: AnalyzerCategory = "correctness"
     enabled: bool = True
     scope: AnalyzerScope = "per-target"
     # Phase G: optional discoverability label for the shared artifact this analyzer writes
@@ -293,6 +310,12 @@ class AnalyzerSpec:
     default_severity: Severity = "warning"
     #: The kind keys this analyzer can emit; used to check its metadata.
     kinds: tuple[str, ...] = ()
+    #: Plugin distribution and entry point that registered this analyzer, or
+    #: ``None`` for a built-in or in-process analyzer.
+    plugin: PluginOwnership | None = None
+    #: Settings namespaces this analyzer reads under
+    #: ``[analysis.plugin_settings.<namespace>]``.
+    settings_namespaces: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

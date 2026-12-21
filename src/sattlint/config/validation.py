@@ -48,6 +48,7 @@ VALID_ANALYSIS_KEYS: frozenset[str] = frozenset(
         "icf_byte_limit_ceiling",
         "icf_project_byte_limit_ceiling",
         "icf_file_limit_ceiling",
+        "plugin_settings",
     }
 )
 VALID_RUN_HISTORY_KEYS = frozenset({"enabled", "limit"})
@@ -480,8 +481,60 @@ def validate_config(cfg: Mapping[str, object]) -> ConfigValidationResult:  # noq
     return _build_validation_result(errors)
 
 
-def _analysis_validation_errors(analysis: ConfigObjectMap) -> list[ConfigValidationError]:
+def _json_setting_errors(value: object, key_path: str) -> list[ConfigValidationError]:
+    if isinstance(value, bool | int | str):
+        return []
+    if isinstance(value, float):
+        if not isfinite(value):
+            return [ConfigValidationError(key_path=key_path, message=f"{key_path} must be a finite number")]
+        return []
+    if is_object_list(value):
+        errors: list[ConfigValidationError] = []
+        for index, item in enumerate(value):
+            errors.extend(_json_setting_errors(item, f"{key_path}[{index}]"))
+        return errors
+    if is_str_keyed_dict(value):
+        errors = []
+        for key, item in value.items():
+            errors.extend(_json_setting_errors(item, f"{key_path}.{key}"))
+        return errors
+    return [
+        ConfigValidationError(
+            key_path=key_path,
+            message=f"{key_path} must be a JSON-compatible value (string, number, boolean, list, or table)",
+        )
+    ]
+
+
+def _plugin_settings_validation_errors(analysis: ConfigObjectMap) -> list[ConfigValidationError]:
+    value = analysis.get("plugin_settings")
+    if value is None:
+        return []
+    if not is_str_keyed_dict(value):
+        return [
+            ConfigValidationError(
+                key_path="analysis.plugin_settings",
+                message="analysis.plugin_settings must be a table/object",
+            )
+        ]
     errors: list[ConfigValidationError] = []
+    for namespace, table in value.items():
+        key_path = f"analysis.plugin_settings.{namespace}"
+        if not namespace.strip():
+            errors.append(
+                ConfigValidationError(key_path=key_path, message="Plugin settings namespace must be non-empty")
+            )
+            continue
+        if not is_str_keyed_dict(table):
+            errors.append(ConfigValidationError(key_path=key_path, message=f"{key_path} must be a table/object"))
+            continue
+        for setting, setting_value in table.items():
+            errors.extend(_json_setting_errors(setting_value, f"{key_path}.{setting}"))
+    return errors
+
+
+def _analysis_validation_errors(analysis: ConfigObjectMap) -> list[ConfigValidationError]:
+    errors: list[ConfigValidationError] = list(_plugin_settings_validation_errors(analysis))
 
     unsafe_default_tokens = analysis.get("unsafe_default_tokens")
     if unsafe_default_tokens is not None:

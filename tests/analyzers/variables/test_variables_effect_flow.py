@@ -8,7 +8,19 @@ from collections.abc import Callable
 from types import SimpleNamespace
 
 import pytest
-from sattline_parser.ast import BinOp, FuncCall, MappingSource
+from sattline_parser.ast import (
+    Assignment,
+    BinOp,
+    BoolOp,
+    Compare,
+    FuncCall,
+    LitStringTail,
+    MappingSource,
+    NotOp,
+    TernaryOp,
+    UnaryOp,
+    VarTail,
+)
 from sattline_parser.models.ast_model import (
     ParameterMapping,
     ScalarDatatype,
@@ -228,6 +240,49 @@ def test_effect_source_helpers_cover_fallback_and_signature_paths(monkeypatch: p
     assert unknown_sources == expected
     assert signed_sources == expected
     assert expression_sources == expected
+
+
+def test_effect_source_helpers_cover_every_expression_node_shape() -> None:
+    context = scope_context(env={})
+
+    def _resolve(reference: str, _context: object) -> tuple[str, ...]:
+        return (reference.upper(),)
+
+    def _collect(expression: object) -> set[tuple[str, ...]]:
+        return effect_sources_module.collect_expression_effect_sources(
+            expression,
+            context,
+            resolve_effect_key=_resolve,
+        )
+
+    assert _collect(BoolOp("OR", (_varref("Source"), True))) == {("SOURCE",)}
+    assert _collect(NotOp(_varref("Source"))) == {("SOURCE",)}
+    assert _collect(Compare(left=_varref("Source"), op="<", right=_varref("Other"))) == {
+        ("SOURCE",),
+        ("OTHER",),
+    }
+    assert _collect(UnaryOp(op="-", operand=_varref("Source"))) == {("SOURCE",)}
+    assert _collect(
+        TernaryOp(
+            branches=((_varref("Cond"), _varref("Then")), (_varref("ElsifCond"), _varref("Elsif"))),
+            else_expr=_varref("Else"),
+        )
+    ) == {("COND",), ("THEN",), ("ELSIFCOND",), ("ELSIF",), ("ELSE",)}
+    assert _collect(
+        TernaryOp(
+            branches=((_varref("Cond"), _varref("Then")),),
+            else_expr=None,
+        )
+    ) == {("COND",), ("THEN",)}
+    assert _collect([_varref("Source"), (_varref("Other"),)]) == {("SOURCE",), ("OTHER",)}
+    assert _collect(VarTail(direction="in", value="Source")) == set()
+    assert _collect(LitStringTail(keyword="LitString", text="Source")) == set()
+    assert _collect(3) == set()
+    # An unmodelled node keeps the generic walk fallback.
+    assert _collect(Assignment(target=_varref("Target"), value=_varref("Value"))) == {
+        ("TARGET",),
+        ("VALUE",),
+    }
 
 
 def test_effect_source_helpers_cover_guard_returns_and_missing_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -555,3 +610,71 @@ def test_effect_flow_tracker_records_dynamic_array_edges() -> None:
 
     assert ("ROOT", "ARR") in edges[("ROOT", "SOURCE")]
     assert ("ROOT", "TARGET") in edges[("ROOT", "ARR")]
+
+
+def test_effect_flow_tracker_caches_resolved_keys_resets_and_limits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    local = Variable(name="Local", datatype=ScalarDatatype.INTEGER)
+    context = scope_context(env={"local": local})
+    tracker, _edges, _external, _usage, _access = build_tracker()
+
+    first = tracker.resolve_effect_key("Local", context)
+    second = tracker.resolve_effect_key("Local", context)
+    assert first == ("ROOT", "LOCAL")
+    assert second is first
+
+    monkeypatch.setattr(effect_flow_module, "_EFFECT_KEY_CACHE_LIMIT", 1)
+    assert tracker.resolve_effect_key("Local.Field", context) == ("ROOT", "LOCAL")
+    assert list(tracker._resolved_effect_key_cache) == [(id(context), "Local.Field")]
+
+    tracker.reset_effective_output_cache()
+    assert tracker._resolved_effect_key_cache == {}
+    assert tracker._folded_path_cache == {}
+
+
+def test_conditional_effects_without_sources_skips_write_flow() -> None:
+    target = Variable(name="Target", datatype=ScalarDatatype.INTEGER)
+    context = scope_context(env={"target": target})
+    tracker, edges, _external, _usage, _access = build_tracker()
+
+    with tracker.conditional_effects(_varref("Missing"), context):
+        assert tracker._control_sources == []
+        tracker.record_controlled_write("Target", context)
+
+    tracker.record_controlled_write("Target", context)
+    assert dict(edges) == {}
+
+
+def test_effect_flow_tracker_deduplicates_edge_log_and_incoming_edges() -> None:
+    tracker, edges, _external, _usage, _access = build_tracker()
+
+    tracker.record_effect_flow(("ROOT", "SOURCE"), ("ROOT", "TARGET"))
+    tracker.record_effect_flow(("ROOT", "SOURCE"), ("ROOT", "TARGET"))
+
+    assert edges == {("ROOT", "SOURCE"): {("ROOT", "TARGET")}}
+    assert tracker._edge_log == [(("ROOT", "SOURCE"), ("ROOT", "TARGET"))]
+    assert tracker._incoming_edges[("ROOT", "TARGET")] == {("ROOT", "SOURCE")}
+
+
+def test_effect_source_helpers_cover_nested_func_call_and_empty_fallback_refs() -> None:
+    context = scope_context(env={})
+
+    def _resolve(reference: str, _context: ScopeContext) -> tuple[str, ...] | None:
+        if reference == "Missing":
+            return None
+        return (reference.upper(),)
+
+    nested = effect_sources_module.collect_expression_effect_sources(
+        BinOp(left=FuncCall(name="NestedFn", args=(_varref("Source"),)), op="+", right=_varref("Other")),
+        context,
+        resolve_effect_key=_resolve,
+    )
+    fallback = effect_sources_module.collect_expression_effect_sources(
+        Assignment(target=_varref(""), value=_varref("Missing")),
+        context,
+        resolve_effect_key=_resolve,
+    )
+
+    assert nested == {("SOURCE",), ("OTHER",)}
+    assert fallback == set()

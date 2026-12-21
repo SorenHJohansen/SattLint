@@ -52,6 +52,8 @@ def _record_status_bindings(
 
 
 def _propagate_status_bindings(self: VariablesAnalyzer) -> None:
+    if not self.status_channel_variable_ids:
+        return
     for source_var, target_var, _mapping_name in ordered_alias_links(self.alias_links):
         if id(target_var) in self.status_channel_variable_ids:
             self.status_channel_variable_ids.add(id(source_var))

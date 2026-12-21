@@ -12,6 +12,7 @@ from sattlint.parser_api import constants as const
 from ..resolution import SemanticSession
 from ..utils.casefolding import unit_key
 from .picture_display_runtime_helpers import (
+    CompositePlaceholder,
     CompositeRecordOccurrence,
     RuntimeModuleNode,
     RuntimeTree,
@@ -72,11 +73,12 @@ def correlate_composite_records(
     records: tuple[GraphicsCompositeRecord, ...],
     *,
     graph: ProjectGraph | None = None,
+    placeholders: Sequence[CompositePlaceholder] | None = None,
 ) -> tuple[CompositeRecordOccurrence, ...]:
-    placeholders = {
-        placeholder.record_index: placeholder
-        for placeholder in collect_concrete_composite_placeholders(base_picture, graph=graph)
-    }
+    resolved_placeholders = (
+        collect_concrete_composite_placeholders(base_picture, graph=graph) if placeholders is None else placeholders
+    )
+    placeholders_by_index = {placeholder.record_index: placeholder for placeholder in resolved_placeholders}
     return tuple(
         CompositeRecordOccurrence(
             record_index=record.record_index,
@@ -86,7 +88,7 @@ def correlate_composite_records(
             parent_step_adjustment=placeholder.parent_step_adjustment,
         )
         for record in records
-        if (placeholder := placeholders.get(record.record_index)) is not None
+        if (placeholder := placeholders_by_index.get(record.record_index)) is not None
     )
 
 
