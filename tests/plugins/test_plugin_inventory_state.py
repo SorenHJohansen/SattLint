@@ -273,6 +273,7 @@ def test_detect_environment_variants(
     supported: bool,
 ) -> None:
     values = dict(kwargs)
+    values.setdefault("env", {})
     if "stdlib_dir" not in values or values["stdlib_dir"] == "/tmp/no-marker":
         values["stdlib_dir"] = str(tmp_path)
     environment = detect_environment(**values)  # type: ignore[arg-type]
@@ -359,7 +360,7 @@ def test_inventory_groups_entry_points_and_resolves_statuses(
     assert active.editable is False
     assert active.source.kind == "package-index"
     assert active.source.value == "managed-plugin>=1"
-    assert active.location == "/plugins/managed"
+    assert active.location == str(Path("/plugins/managed"))
     assert [entry.name for entry in active.entry_points] == ["checks", "extra"]
     assert [analyzer.key for analyzer in active.analyzers] == ["owned-one"]
     assert active.settings_namespaces == ("my-plugin", "second")

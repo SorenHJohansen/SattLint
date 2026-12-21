@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from importlib.metadata import EntryPoint, EntryPoints
+from pathlib import Path
 
 import pytest
 
@@ -69,7 +70,7 @@ def test_entry_point_plugins_keep_distribution_ownership_and_settings_namespaces
     assert first.plugin.version == "2.1.0"
     assert first.plugin.entry_point_name == "checks"
     assert first.plugin.entry_point_value == "tests.helpers.plugin_management_fixture:register_owned"
-    assert first.plugin.location == "/plugins/site-packages"
+    assert first.plugin.location == str(Path("/plugins/site-packages"))
     assert first.settings_namespaces == ("my-plugin",)
     assert by_key["owned-two"].settings_namespaces == ("my-plugin", "second-plugin")
     snapshot = peek_plugin_runtime_snapshot()

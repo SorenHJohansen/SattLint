@@ -312,7 +312,6 @@ the terminal implementation.
 - [Change Review](change-review.md)
 - [Troubleshooting](troubleshooting.md)
 
-
 ## Plugins view
 
 The Plugins view manages external analyzer distributions installed in the active
