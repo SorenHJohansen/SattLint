@@ -37,6 +37,11 @@ def config_path_location() -> Path:
     return _config_base_dir() / "config.toml"
 
 
+def plugin_state_path_location() -> Path:
+    """The user-level plugin state file path without creating its directory."""
+    return _config_base_dir() / "plugins.json"
+
+
 def get_projects_dir() -> Path:
     """Return the directory where project (.slproj) files are stored.
 
@@ -74,4 +79,5 @@ __all__ = [
     "get_config_dir",
     "get_config_path",
     "get_projects_dir",
+    "plugin_state_path_location",
 ]

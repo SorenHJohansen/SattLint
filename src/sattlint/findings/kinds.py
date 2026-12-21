@@ -14,10 +14,11 @@ historical keys that were never given a curated label unchanged.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from ..models.severity import Severity
+from ..models.severity import SEVERITIES, Severity
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,7 +122,74 @@ FINDING_KINDS: MappingProxyType[str, FindingKindMetadata] = MappingProxyType(
     }
 )
 
+_PLUGIN_FINDING_KINDS: dict[str, FindingKindMetadata] = {}
+
+
+def register_finding_kinds(metadata: Mapping[str, FindingKindMetadata]) -> None:
+    """Register finding-kind metadata contributed by an analyzer plugin.
+
+    The built-in table stays the single source for built-in kinds, so a plugin
+    cannot replace one. Registration is atomic: every entry is validated before
+    any is recorded, and labels stay unique across built-in and plugin kinds so
+    a label filter always resolves to one kind.
+    """
+    pending: dict[str, FindingKindMetadata] = {}
+    labels: dict[str, str] = {}
+    for kind, item in (*FINDING_KINDS.items(), *_PLUGIN_FINDING_KINDS.items()):
+        if item.label is not None:
+            labels[item.label.casefold()] = kind
+
+    for kind, item in metadata.items():
+        if not kind.strip():
+            raise ValueError("Finding kind keys contributed by a plugin must be non-empty strings.")
+        if kind in FINDING_KINDS:
+            raise ValueError(f"Finding kind {kind!r} is reserved by a built-in analyzer.")
+        if kind in _PLUGIN_FINDING_KINDS or kind in pending:
+            raise ValueError(f"Finding kind {kind!r} is already registered by a plugin.")
+        if item.severity not in SEVERITIES:
+            raise ValueError(f"Finding kind {kind!r} has invalid severity {item.severity!r}.")
+        label = item.label
+        if label is not None:
+            if not label.strip():
+                raise ValueError(f"Finding kind {kind!r} has an empty label.")
+            folded = label.casefold()
+            existing = labels.get(folded)
+            if existing is not None:
+                raise ValueError(f"Finding kind {kind!r} repeats the label of {existing!r}.")
+            labels[folded] = kind
+        pending[kind] = item
+
+    _PLUGIN_FINDING_KINDS.update(pending)
+
+
+def finding_kind_metadata(kind: str) -> FindingKindMetadata | None:
+    """The metadata for a built-in or plugin-contributed finding kind."""
+    metadata = FINDING_KINDS.get(kind)
+    return _PLUGIN_FINDING_KINDS.get(kind) if metadata is None else metadata
+
+
+def finding_kinds() -> dict[str, FindingKindMetadata]:
+    """Every finding kind and its metadata, built-in and plugin alike."""
+    return {**FINDING_KINDS, **_PLUGIN_FINDING_KINDS}
+
+
+def clear_registered_finding_kinds() -> None:
+    """Remove all plugin-contributed finding-kind metadata (used by tests)."""
+    _PLUGIN_FINDING_KINDS.clear()
+
+
+def unregister_finding_kinds(kinds: Iterable[str]) -> None:
+    """Remove plugin-contributed finding kinds, used to roll back a failed plugin."""
+    for kind in kinds:
+        _PLUGIN_FINDING_KINDS.pop(kind, None)
+
+
 __all__ = [
     "FINDING_KINDS",
     "FindingKindMetadata",
+    "clear_registered_finding_kinds",
+    "finding_kind_metadata",
+    "finding_kinds",
+    "register_finding_kinds",
+    "unregister_finding_kinds",
 ]

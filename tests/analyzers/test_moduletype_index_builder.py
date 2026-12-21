@@ -20,7 +20,7 @@ from sattline_parser.models.ast_model import BasePicture, ModuleHeader, ModuleTy
 from sattlint.analyzers.icf.analyzer import _moduletype_index_for
 from sattlint.analyzers.library_contracts._mappings import ContractResolver
 from sattlint.analyzers.string_inference import _candidate_moduletype_index
-from sattlint.analyzers.variables import _build_variable_analysis_artifacts
+from sattlint.analyzers.variables import build_variable_analysis_artifacts
 from sattlint.core._semantic_index import SemanticIndexBuilder
 from sattlint.models.project_graph import ProjectGraph, merge_project_basepicture
 from sattlint.resolution.moduletype_index import build_moduletype_index
@@ -208,7 +208,7 @@ def test_migrated_indexes_match_the_shared_builder() -> None:
         dedupe_artifacts=False,
     )
 
-    variables = _build_variable_analysis_artifacts(fixture.merged_picture).typedef_index
+    variables = build_variable_analysis_artifacts(fixture.merged_picture).typedef_index
     assert variables == {
         key: tuple(definitions)
         for key, definitions in build_moduletype_index(

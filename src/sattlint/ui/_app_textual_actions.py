@@ -216,6 +216,8 @@ class _ActionsHost(_QueryHost, Protocol):
     _active_view: str
     _busy: bool
     _quitting: bool
+    _plugins_restart_required: bool
+    _plugins_operation_running: bool
     _cancel_requested: bool
     _error_modal_active: bool
     _ast_refresh_pending: bool
@@ -322,6 +324,15 @@ class _ActionsHost(_QueryHost, Protocol):
     def _clear_selected_analyzers(self) -> None: ...
     def _persist_analyzer_selection(self) -> bool: ...
     def _run_selected_analyzers(self) -> None: ...
+    def _plugins_install_action(self) -> None: ...
+    def _plugins_refresh_action(self) -> None: ...
+    def _plugins_check_updates_action(self) -> None: ...
+    def _plugins_toggle_details(self) -> None: ...
+    def _plugins_update_action(self) -> None: ...
+    def _plugins_disable_action(self) -> None: ...
+    def _plugins_remove_action(self) -> None: ...
+    def _plugins_refresh_view(self) -> None: ...
+    def _plugins_refresh_buttons(self) -> None: ...
     def _run_generate_change_review(self) -> None: ...
     def _refresh_setup_target_list(self) -> None: ...
     def _refresh_setup_settings_labels(self) -> None: ...
@@ -1305,6 +1316,7 @@ def _refresh_view(self: _ActionsHost) -> None:  # noqa: PLR0915
     settings_browser = _query_required(self, "#settings-browser", Horizontal)
     results_browser = _query_required(self, "#results-browser", Horizontal)
     output_browser = _query_required(self, "#output-browser", Horizontal)
+    plugins_browser = _query_required(self, "#plugins-browser", Vertical)
 
     view = self._view_state(self._active_view)
     analyze_view = self._active_view == "analyze"
@@ -1312,10 +1324,11 @@ def _refresh_view(self: _ActionsHost) -> None:  # noqa: PLR0915
     settings_view = self._active_view == "settings"
     results_view = self._active_view == "results"
     output_view = self._active_view == "output"
+    plugins_view = self._active_view == "plugins"
 
-    description_widget.set_class(setup_view or results_view or output_view, "is-hidden")
-    note_widget.set_class(setup_view or results_view or output_view, "is-hidden")
-    view_host.set_class(settings_view or results_view or output_view, "no-view-box")
+    description_widget.set_class(setup_view or results_view or output_view or plugins_view, "is-hidden")
+    note_widget.set_class(setup_view or results_view or output_view or plugins_view, "is-hidden")
+    view_host.set_class(settings_view or results_view or output_view or plugins_view, "no-view-box")
     title_widget.update(view.title)
     description_widget.update(view.description)
     if analyze_view:
@@ -1327,11 +1340,12 @@ def _refresh_view(self: _ActionsHost) -> None:  # noqa: PLR0915
     else:
         note_widget.update(view.note)
     workspace_host.set_class(analyze_view, "analyze-split")
-    workspace_host.set_class(setup_view or settings_view or results_view or output_view, "no-output")
+    workspace_host.set_class(setup_view or settings_view or results_view or output_view or plugins_view, "no-output")
     setup_browser.set_class(self._dirty, "config-mode")
     view_host.set_class(setup_view, "is-hidden")
     output_pane.set_class(
-        setup_view or settings_view or results_view or output_view or not self._show_run_log, "is-hidden"
+        setup_view or settings_view or results_view or output_view or plugins_view or not self._show_run_log,
+        "is-hidden",
     )
     analyze_actions_primary.set_class(not analyze_view, "is-hidden")
     analyze_browser.set_class(not analyze_view, "is-hidden")
@@ -1340,6 +1354,7 @@ def _refresh_view(self: _ActionsHost) -> None:  # noqa: PLR0915
     settings_browser.set_class(not settings_view, "is-hidden")
     results_browser.set_class(not results_view, "is-hidden")
     output_browser.set_class(not output_view, "is-hidden")
+    plugins_browser.set_class(not plugins_view, "is-hidden")
     try:
         analyze_list_actions = self.query_one("#analyze-list-actions", Horizontal)
         analyze_list_actions.set_class(not analyze_view or not self._project_loaded(), "is-hidden")
@@ -1390,6 +1405,8 @@ def _refresh_view(self: _ActionsHost) -> None:  # noqa: PLR0915
     if settings_view:
         self._ensure_ceiling_editor()
         self._refresh_settings_labels()
+    if plugins_view:
+        self._plugins_refresh_view()
 
     advanced_hidden = not self._show_advanced
     advanced_groups = (
@@ -1892,11 +1909,18 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
     settings_view = self._active_view == "settings"
     results_view = self._active_view == "results"
     output_view = self._active_view == "output"
+    plugins_view = self._active_view == "plugins"
     interaction_locked = self._interaction_locked()
     selected_keys = self._selected_analyzer_keys()
 
     analyze_run_selected_button.disabled = (
-        toolbar_disabled or not analyze_view or interaction_locked or not self._setup_has_targets() or not selected_keys
+        toolbar_disabled
+        or not analyze_view
+        or interaction_locked
+        or not self._setup_has_targets()
+        or not selected_keys
+        or self._plugins_restart_required
+        or self._plugins_operation_running
     )
     cancellable_active = self._busy and self._active_cancellation is not None
     analyze_cancel_run_button.disabled = not cancellable_active or self._cancel_requested or not analyze_view
@@ -1904,7 +1928,11 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
         toolbar_disabled or not analyze_view or interaction_locked or not bool(self._analyzer_entry_ids())
     )
     output_generate_change_review_button.disabled = (
-        toolbar_disabled or not output_view or interaction_locked or not self._setup_has_targets()
+        toolbar_disabled
+        or not output_view
+        or interaction_locked
+        or not self._setup_has_targets()
+        or self._plugins_operation_running
     )
     analyze_clear_selection_button.disabled = (
         toolbar_disabled or not analyze_view or interaction_locked or not bool(self._analyze_selected_entry_ids)
@@ -1990,6 +2018,8 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
         self._refresh_input_limit_labels()
     if settings_view:
         self._refresh_settings_labels()
+    if plugins_view:
+        self._plugins_refresh_buttons()
     self._render_status_message()
 
 
@@ -2032,6 +2062,13 @@ def on_button_pressed(self: _ActionsHost, event: Button.Pressed) -> None:
         "results-collapse-all": self._collapse_all_results,
         "results-delete-run": self._delete_selected_run,
         "output-generate-change-review": self._run_generate_change_review,
+        "plugins-install": self._plugins_install_action,
+        "plugins-refresh": self._plugins_refresh_action,
+        "plugins-check-updates": self._plugins_check_updates_action,
+        "plugins-toggle-details": self._plugins_toggle_details,
+        "plugins-update": self._plugins_update_action,
+        "plugins-disable": self._plugins_disable_action,
+        "plugins-remove": self._plugins_remove_action,
         "setup-edit-program-dir": lambda: self._open_dir_picker("program_dir", label="program_dir"),
         "setup-edit-abb-dir": lambda: self._open_dir_picker("ABB_lib_dir", label="ABB_lib_dir"),
         "setup-edit-other-lib-dirs": lambda: self._open_dir_picker(

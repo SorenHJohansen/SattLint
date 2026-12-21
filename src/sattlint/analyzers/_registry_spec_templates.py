@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
 
 from ..models.severity import Severity
-
-type AnalyzerCategory = Literal["correctness", "heuristic", "style"]
-type AnalyzerScope = Literal["per-target", "per-run"]
+from .framework import AnalyzerCategory, AnalyzerScope
 
 
 @dataclass(frozen=True)
@@ -126,7 +123,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.variables",
             entrypoint="run",
-            version="2026-12-18-performance-2",
+            version="2026-12-18-plugins-2",
             kinds=(
                 "unused",
                 "unused_datatype",
@@ -180,7 +177,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.datatype_fields",
             entrypoint="run",
-            version="2026-12-18-performance-2",
+            version="2026-12-18-plugins-2",
             kinds=(
                 "unused_datatype",
                 "unused_datatype_field",
@@ -206,7 +203,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.moduletype_usage",
             entrypoint="run",
-            version="2026-12-18-performance-2",
+            version="2026-12-18-plugins-2",
             kinds=("module.unused_type",),
         ),
         AnalyzerSpecTemplate(
@@ -244,7 +241,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.module_layout",
             entrypoint="run",
-            version="2026-12-18-performance-2",
+            version="2026-12-18-plugins-2",
             kinds=(
                 "module_layout.invalid_clipping",
                 "module_layout.origo_not_centered_or_corner",
@@ -273,7 +270,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.picture_display_paths",
             entrypoint="run",
-            version="2026-12-18-performance-2",
+            version="2026-12-18-plugins-2",
             kinds=(
                 "picture_display_paths.unresolved",
                 "picture_display_paths.above_base",
@@ -308,7 +305,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.string_usage",
             entrypoint="run_string_capacity",
-            version="2026-12-18-performance-2",
+            version="2026-12-18-plugins-2",
             kinds=(
                 "string_capacity.literal_overflow",
                 "string_capacity.assignment_overflow",
@@ -342,7 +339,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.string_usage",
             entrypoint="run_string_style",
-            version="2026-12-18-performance-2",
+            version="2026-12-18-plugins-2",
             default_severity="info",
             kinds=(
                 "string_style.narrower_datatype",
@@ -402,7 +399,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.icf.analyzer",
             entrypoint="run",
-            version="2026-12-18-performance-2",
+            version="2026-12-18-plugins-2",
             kinds=(
                 "icf.program_mismatch",
                 "icf.unresolved_path",
@@ -457,7 +454,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.sfc",
             entrypoint="run",
-            version="2026-12-18-performance-2",
+            version="2026-12-18-plugins-2",
             kinds=(
                 "sfc_missing_initial_step",
                 "sfc_unreachable_sequence_node",
@@ -481,7 +478,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.comment_code",
             entrypoint="analyze_comment_code",
-            version="2026-12-18-performance-2",
+            version="2026-12-18-plugins-2",
             default_severity="info",
             kinds=("comment_code",),
             category="correctness",
@@ -516,7 +513,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.alarm_integrity",
             entrypoint="run",
-            version="2026-12-18-performance-2",
+            version="2026-12-18-plugins-2",
             kinds=(
                 "alarm.duplicate_tag",
                 "alarm.duplicate_message_tag",
@@ -549,7 +546,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.library_contracts",
             entrypoint="run",
-            version="2026-12-18-performance-2",
+            version="2026-12-18-plugins-2",
             kinds=(
                 "library.io_name_mismatch",
                 "library.usage_value_invalid",
@@ -578,7 +575,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.cyclomatic_complexity",
             entrypoint="run",
-            version="2026-12-18-performance-2",
+            version="2026-12-18-plugins-2",
             default_severity="info",
             kinds=(
                 "module.cyclomatic_complexity",
@@ -608,7 +605,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.same_cycle",
             entrypoint="run",
-            version="2026-12-18-performance-2",
+            version="2026-12-18-plugins-2",
             kinds=(
                 "same_cycle_parallel_read_write_hazard",
                 "sfc_parallel_write_race",
@@ -653,7 +650,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.dataflow",
             entrypoint="run",
-            version="2026-12-18-performance-2",
+            version="2026-12-18-plugins-2",
             kinds=(
                 "dataflow.dead_overwrite",
                 "dataflow.conflicting_constants",

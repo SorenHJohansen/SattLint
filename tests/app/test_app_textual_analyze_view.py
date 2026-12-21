@@ -1418,7 +1418,7 @@ def test_textual_focused_analyzer_help_writes_multiline_fields_to_the_detail_are
 
     assert app_instance._session_output_lines == []
     assert [str(content) for content in detail.updates] == [
-        "Analyzer: Timing\nKey: timing\nCategory: Group\nSub\n\nDescription: First line\nSecond line"
+        "Analyzer: Timing\nKey: timing\nCategory: Group\nSub\nScope: per-target\nSource: Built-in analyzer\n\nDescription: First line\nSecond line"
     ]
 
 
@@ -1461,7 +1461,9 @@ def test_textual_focused_analyzer_help_omits_empty_category_and_description(
     app_instance._refresh_analyzer_detail()
 
     assert app_instance._session_output_lines == []
-    assert [str(content) for content in detail.updates] == ["Analyzer: Timing\nKey: timing"]
+    assert [str(content) for content in detail.updates] == [
+        "Analyzer: Timing\nKey: timing\nScope: per-target\nSource: Built-in analyzer"
+    ]
 
 
 def test_textual_focused_analyzer_help_reports_when_no_analyzer_is_available() -> None:

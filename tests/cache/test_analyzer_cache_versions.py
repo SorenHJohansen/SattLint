@@ -54,64 +54,64 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-12-18-performance-2",
-        "93cf5e91567fdb3f7807f4b2d9f1138a71fe03fc4c472f7a3d416b44c317b12e",
+        "2026-12-18-plugins-2",
+        "232458409efc874414ab9326469f6aefd96c505420ba7889e05561d9e5226494",
     ),
     "comment-code": (
-        "2026-12-18-performance-2",
-        "d6362982b09ab3e981e1731a856758e1941b7ef9ec65c8b8326b5c7b1678953d",
+        "2026-12-18-plugins-2",
+        "5f9d2d90443c21e7fb257c0873a4d270301b6fa632a585a36d41b61a2f3c6bd8",
     ),
     "cyclomatic-complexity": (
-        "2026-12-18-performance-2",
-        "85999d01763fde05bd312cbd27cffe55a18777007cf86645b5a652f3d1b01bb5",
+        "2026-12-18-plugins-2",
+        "98e9b81c680ab6f1f0451633339848acc5c0f618172d00b5db53bba1bda378b3",
     ),
     "dataflow": (
-        "2026-12-18-performance-2",
-        "4ff53c50a08f23a0b1f62a8df2f19e3cf5b8a38ea69350c41765d50e08de6f82",
+        "2026-12-18-plugins-2",
+        "510bb7ed5576b51ff924d0ab199675f4798449a1bf77d7aa482b5ed0e25262a9",
     ),
     "datatype-fields": (
-        "2026-12-18-performance-2",
-        "3a216012407d4fa67e0368a598b2d01bb48a97ed776f013d946f35a63ed22df8",
+        "2026-12-18-plugins-2",
+        "026ee38cbd2b1a75cea6550a3c1adef3d40dd62fab2fac2e4e68e836294c14d1",
     ),
     "icf": (
-        "2026-12-18-performance-2",
-        "9c3e15f312e29d0ad32200acb900176f6707acbb10113b3004d71ff3327ae549",
+        "2026-12-18-plugins-2",
+        "de7ad1a33c76026d17da31ccd55c2ea6b4010d948ff575d4836a6c7546c8880c",
     ),
     "library-contracts": (
-        "2026-12-18-performance-2",
-        "78a65b189153953dcabc75d04f96e4681695cd44df7cbf7da3a9a17d4b184590",
+        "2026-12-18-plugins-2",
+        "ee0900452ee2f17c937cd3393c8273a2018d1b46022e2c4727e753a745925330",
     ),
     "module-layout": (
-        "2026-12-18-performance-2",
-        "75327e12a6260c537a4939059e03f96fb69238a54accece45be8e3586f8bada2",
+        "2026-12-18-plugins-2",
+        "7b35a394b74c6cbea8cc7839047c8aec5569bc5bea75a9d2c05dc6b73400afb0",
     ),
     "moduletype-usage": (
-        "2026-12-18-performance-2",
-        "e90a9a3ac724cf21e22068816e35b6ff76a85b04bba258f625ec533adb73bc8a",
+        "2026-12-18-plugins-2",
+        "5db76107e2f9f4c580b04195630112c0f94564315cbe67c7d208ecaf20900604",
     ),
     "picture-display-paths": (
-        "2026-12-18-performance-2",
-        "668ab2021cbe32d6b0c7a5c32eb9a13216e89e65ea99e82bec215ef7ba3a410a",
+        "2026-12-18-plugins-2",
+        "dde4bf05930f580c7581ff6878802962554e1ee1414d73682ac930b761739c85",
     ),
     "same-cycle": (
-        "2026-12-18-performance-2",
-        "12cffb741243ba4f00cb515647219b5b1020b4795dd523b2ed2e5a503752dfbc",
+        "2026-12-18-plugins-2",
+        "5119563262fe5cb870777d1866c1a4d501976710b960082a78170f2ffedf991e",
     ),
     "sfc": (
-        "2026-12-18-performance-2",
-        "89a799c09570086b68d51f03938c3e3dfb46558e2730a5bb61499be6773c362f",
+        "2026-12-18-plugins-2",
+        "fae0e32d2eacfe5ce8b560efa62df1d8e7180a23879109184588912c9c432f99",
     ),
     "string-capacity": (
-        "2026-12-18-performance-2",
-        "23bcdac489214ee0186bd0710dc96c903d5640427820f73ede9d9e04a45c82cd",
+        "2026-12-18-plugins-2",
+        "5ce5fad8c1d5cf0f76ae872b0dc0f84388ffb59e955c24c2731f0b1e1cd61057",
     ),
     "string-style": (
-        "2026-12-18-performance-2",
-        "23bcdac489214ee0186bd0710dc96c903d5640427820f73ede9d9e04a45c82cd",
+        "2026-12-18-plugins-2",
+        "5ce5fad8c1d5cf0f76ae872b0dc0f84388ffb59e955c24c2731f0b1e1cd61057",
     ),
     "variables": (
-        "2026-12-18-performance-2",
-        "6da8464087b0ad48cd867e2950c1882614da801f3345f99b8b53e11764744057",
+        "2026-12-18-plugins-2",
+        "4382622f2fba2282c2ce4ee07b1ae205210149bf4476eedc8135f9546349dd06",
     ),
 }
 
