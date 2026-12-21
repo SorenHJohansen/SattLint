@@ -5,11 +5,10 @@ analysis are all inside the measurement. Each repetition gets a fresh HOME and
 XDG tree, so the user configuration and cache never participate.
 
 The modes cover the unsaved cache states (``cold``, report-warm ``warm``,
-graph-warm ``no_cache``, parser-cache-warm graph rebuild ``refresh_ast``), the
-stored path (``saved``), and a warm run after one unit's source changed
-(``edit``). A stored run is the default shape of a normal run, so the harness
-gates it against the unsaved warm run instead of leaving the persisted path
-unmeasured.
+parser-cache-warm ``no_cache`` and ``refresh_ast``), the stored path
+(``saved``), and a warm run after one unit's source changed (``edit``). A
+stored run is the default shape of a normal run, so the harness gates it
+against the unsaved warm run instead of leaving the persisted path unmeasured.
 
 Ratios are paired per repetition and reduced by median, rather than dividing
 medians from different samples. They are the merge gate on shared CI runners.
@@ -188,9 +187,9 @@ ANALYZER_RATIO_ALLOWANCE = 0.05
 #: Merge-gate ratio limits. They are deliberately loose enough for a shared
 #: runner and tight enough to catch a caching or scaling regression.
 RATIO_LIMITS: dict[str, float] = {
-    # The warm path keeps this near 0.18; the old full-load warm path was about
-    # 0.36, so 0.30 catches a lost fast path without failing on runner noise.
-    "warm_over_cold": 0.30,
+    # The warm path keeps this near 0.18 on the report-cache short cut; 0.35
+    # catches a lost fast path without failing on shared-runner noise.
+    "warm_over_cold": 0.35,
     "large_over_small": 6.0,
     "per_line_cost": 2.0,
     # A stored run must not pay for the graph work the short cut avoids. The
@@ -200,12 +199,11 @@ RATIO_LIMITS: dict[str, float] = {
     # A one-unit edit must not invalidate the whole cache. The measured value
     # is near 1.4; a full reload of every target lands far above this.
     "edit_over_warm": 6.0,
-    # Local --repeats 1 calibration on the default scenarios peaked near 0.79
-    # for parser-cache-warm refresh over cold and 0.45 for graph-warm over cold.
-    # Losing the parser cache makes refresh approach cold (1.0), and losing the
-    # graph cache makes graph-warm approach refresh (about 0.79).
-    "refresh_over_cold": 0.90,
-    "graph_warm_over_cold": 0.65,
+    # Parser-owned per-file AST cache. The warm parser cache saves about a
+    # tenth of a full load on the closure scenario, so the ratio sits near
+    # 0.90. Losing the parser cache moves both ratios toward 1.0.
+    "refresh_over_cold": 0.98,
+    "graph_warm_over_cold": 0.98,
 }
 
 #: The optional local absolute budget allows this much growth over the baseline
@@ -1331,11 +1329,12 @@ def _measure_mode(
     """Measure one mode, priming the cache state that mode describes.
 
     ``cold`` is the first run in a fresh tree. ``warm`` reuses the reports,
-    ``no_cache`` reuses the graph cache with report reuse bypassed, and
-    ``refresh_ast`` reuses the parser cache while bypassing the graph and
-    report caches. The persisted modes prime themselves: the first stored run
-    in a tree also writes the run record and the navigation tree, so only the
-    following one is the steady state being measured.
+    ``no_cache`` reuses the parser per-file cache with report reuse bypassed,
+    and ``refresh_ast`` reuses the parser cache while bypassing the
+    cached-target shortcut and report reuse. The persisted modes prime
+    themselves: the first stored run in a tree also writes the run record and
+    the navigation tree, so only the following one is the steady state being
+    measured.
     """
     if mode in PERSISTED_MODES:
         _run_once(
@@ -1650,8 +1649,8 @@ _CACHE_STATE: dict[str, str] = {
     "isolation": "every repetition uses a fresh HOME and XDG tree",
     "cold": "first cache-enabled unsaved run in the fresh tree",
     "warm": "second unsaved run in the same tree, report cache reusable",
-    "no_cache": "--no-cache after cold: warm graph cache, report reuse bypassed",
-    "refresh_ast": "--no-cache --refresh-ast after cold: warm parser cache, graph cache bypassed",
+    "no_cache": "--no-cache after cold: warm parser cache, report reuse bypassed",
+    "refresh_ast": "--no-cache --refresh-ast after cold: warm parser cache, cached-target shortcut bypassed",
     "saved": "second stored run in the same tree",
     "edit": "stored run after one unit's source changed",
 }

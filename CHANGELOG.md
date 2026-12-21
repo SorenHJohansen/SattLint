@@ -54,6 +54,9 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   duplicate findings.
 - Refreshed analyzer report cache version markers and the resolution foundation
   version for the semantic adoption.
+- Analyzer resolution reuses the loaded parser project's index instead of
+  rebuilding one per analyzer. Benchmark cache-state limits and the analyzer
+  budget are calibrated for the parser-owned per-file AST cache.
 - Analyzer plugin registration now requires a non-empty report cache `version`,
   validates declared finding kinds even without explicit metadata, and keeps
   shared artifacts keyed by identity rather than a display name.

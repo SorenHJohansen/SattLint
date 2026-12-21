@@ -78,10 +78,9 @@ Runs on Python 3.13 and 3.14. Each job:
 Runs the deterministic `bench/` harness on the shared Linux runner for every
 pull request and `main` push. The merge gate is ratio-based: the limits are the
 `RATIO_LIMITS` mapping in `bench/run_benchmark.py`, covering warm over cold,
-saved over unsaved, parser-cache-warm refresh over cold, graph-warm with reports
-bypassed over cold, target-count scaling, per-line cost, and one-unit edit over
-warm. The harness measures five scenarios: `small`, `large`, `dense`, `closure`,
-and `edit`. The unsaved `cold`, `warm`, `no_cache`, and `refresh_ast` modes pass
+saved over unsaved, parser-cache-warm loads with reports bypassed over cold,
+target-count scaling, per-line cost, and one-unit edit over warm. The harness
+measures five scenarios: `small`, `large`, `dense`, `closure`, and `edit`. The unsaved `cold`, `warm`, `no_cache`, and `refresh_ast` modes pass
 `--no-save`; the persisted `saved` and `edit` modes deliberately omit it,
 because they measure the default stored path that persists the run record and
 history sidecars. Ratios pair samples from the same repetition and take the

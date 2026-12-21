@@ -200,9 +200,8 @@ class SemanticSession:
         target_name = self._find_target_name(programs=programs)
         if target_name is None:
             return False
-        try:
-            index = ProjectIndex(programs)
-        except (ValueError, TypeError, KeyError):
+        index = self._project_index(programs)
+        if index is None:
             return False
         self._index = index
         self._program_pictures = dict(graph.ast_by_name)
@@ -213,6 +212,19 @@ class SemanticSession:
         self._scope_graph_by_unit[target_name] = self._scope_graph
         self._record_graph_by_unit[target_name] = self._record_graph
         return True
+
+    def _project_index(self, programs: Mapping[str, SattLineProgram]) -> ProjectIndex | None:
+        project = None if self.graph is None else self.graph.parser_project
+        if project is not None:
+            project_programs = project.programs()
+            wanted = {unit_key(name) for name in programs}
+            available = {unit_key(program.name) for program in project_programs.values()}
+            if len(project_programs) == len(programs) and available == wanted:
+                return project.index
+        try:
+            return ProjectIndex(programs)
+        except (ValueError, TypeError, KeyError):
+            return None
 
     def _find_target_name(self, *, programs: Mapping[str, SattLineProgram]) -> str | None:
         graph = self.graph

@@ -88,8 +88,8 @@ elsewhere, because analyzer behavior is allowed to change.
 ## Benchmark modes and generated shapes
 
 `python -m bench.run_benchmark` also measures generated projects with explicit
-cache states: `cold`, report-warm `warm`, graph-warm `no_cache`, parser-warm
-graph rebuild `refresh_ast`, persisted `saved`, and one-unit `edit`. The default
+cache states: `cold`, report-warm `warm`, parser-cache-warm `no_cache`,
+parser-cache-warm `refresh_ast`, persisted `saved`, and one-unit `edit`. The default
 scenarios include a parametric layered closure project with repeated module-type
 instances, nested types, and repeated plus field-prefixed parameter mappings.
 Result JSON records structural counts, per-mode peak RSS, and cache entries and
@@ -104,7 +104,6 @@ python -m bench.run_benchmark --large-fixture --repeats 1 --json-out /tmp/benchm
 ```
 
 Its default shape produces 1,200 module-type definitions (2,400 record and
-module type definitions), 2,800 concrete contexts, 8,400 mapping links, and a
-cached graph payload above the old 64 MiB ceiling. The gate records structure,
-peak RSS, wall time, cache payload size, and cache entries per mode with
+module type definitions), 2,800 concrete contexts, and 8,400 mapping links. The
+gate records structure, peak RSS, wall time, and cache entries per mode with
 generous ceilings.
