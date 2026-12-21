@@ -133,6 +133,7 @@ def test_case_variant_companions_share_one_directory_scan_across_roles(
     graphics_alpha = _write(tmp_path / "alpha.g")
     graphics_beta = _write(tmp_path / "beta.g")
     distribution_gamma = _write(tmp_path / "gamma.p")
+    exact_case_variant_resolves = (tmp_path / "Alpha.g").exists()
     lookups = 0
     original_iterdir = Path.iterdir
 
@@ -150,7 +151,9 @@ def test_case_variant_companions_share_one_directory_scan_across_roles(
     assert resolve_distribution_companion_path(tmp_path / "Gamma.s", mode=LoadMode.DRAFT, lookup=lookup) == (
         distribution_gamma
     )
-    assert lookups == 1
+    # A case-insensitive filesystem resolves the exact spelling statically and
+    # therefore needs no directory scan at all.
+    assert lookups == (0 if exact_case_variant_resolves else 1)
 
 
 def test_companion_lookup_skips_non_regular_and_unresolvable_companions(
