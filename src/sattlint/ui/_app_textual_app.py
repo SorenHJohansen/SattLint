@@ -526,11 +526,6 @@ class SattLintTextualAppImpl(
                                 classes="raised-button settings-row-button",
                             )
                             yield Button(
-                                "Refresh inventory",
-                                id="plugins-refresh",
-                                classes="raised-button settings-row-button",
-                            )
-                            yield Button(
                                 "Disable",
                                 id="plugins-disable",
                                 classes="raised-button settings-row-button",

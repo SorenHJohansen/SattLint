@@ -232,8 +232,14 @@ def test_plugin_result_modal_success_quarter_screen(snap_compare: Callable[..., 
     modal = plugins_ui._PluginResultModal(
         title="Plugin installed",
         ok=True,
-        message="Plugin installed. Contributed analyzers: fixture-check. Restart SattLint before running another analysis.",
-        output="Installed Fixture-Plugin 1.2.0",
+        message=(
+            "Contributed analyzers: fixture-check, fixture-style.\nRestart SattLint before running another analysis."
+        ),
+        output=(
+            "Resolved 1 package in 4ms\n"
+            "Installed 1 package in 7ms\n"
+            " + Fixture-Plugin==1.2.0 (from file:///workspace/fixture-plugin)"
+        ),
     )
 
     def _open_modal(_pilot: object) -> None:
@@ -249,7 +255,15 @@ def test_plugin_result_modal_failure_quarter_screen(snap_compare: Callable[..., 
     modal = plugins_ui._PluginResultModal(
         title="Installation failed",
         ok=False,
-        message="The source is not a Python project directory with pyproject.toml.",
+        message="Dependency resolution failed. Check the installer output below.",
+        output=(
+            "Resolved 1 package in 4ms\n"
+            "error: Failed to parse `/workspace/fixture-plugin/pyproject.toml`\n"
+            "  Caused by: TOML parse error at line 3, column 1\n"
+            "  |\n"
+            "3 | [project\n"
+            "  | ^"
+        ),
     )
 
     def _open_modal(_pilot: object) -> None:

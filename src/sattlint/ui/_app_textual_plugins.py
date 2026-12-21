@@ -236,15 +236,14 @@ class _PluginInstallModal(ModalScreen[_PluginInstallModalResult | None]):
             )
         else:
             analyzers = outcome.verification.analyzers if outcome.verification is not None else ()
-            analyzer_text = (
-                " Contributed analyzers: " + ", ".join(analyzer.key for analyzer in analyzers) + "."
-                if analyzers
-                else ""
-            )
+            lines: list[str] = []
+            if analyzers:
+                lines.append("Contributed analyzers: " + ", ".join(analyzer.key for analyzer in analyzers) + ".")
+            lines.append("Restart SattLint before running another analysis.")
             result = _PluginInstallModalResult(
                 ok=True,
                 title=base,
-                message=f"{base}.{analyzer_text} Restart SattLint before running another analysis.",
+                message="\n".join(lines),
                 output=outcome.result.output,
                 outcome=outcome,
                 environment_changed=True,
@@ -288,6 +287,7 @@ class _PluginResultModal(ModalScreen[None]):
         self._output = output
 
     def compose(self) -> ComposeResult:
+        show_output = bool(self._output) and not self._ok
         with Vertical(id="plugin-result-dialog"):
             yield _CompatStatic(
                 self._title,
@@ -296,16 +296,29 @@ class _PluginResultModal(ModalScreen[None]):
             )
             with VerticalScroll(id="plugin-result-body"):
                 yield _CompatStatic(self._message, id="plugin-result-message")
-                if self._output:
+                if show_output:
                     yield _CompatStatic("Installer output", classes="plugin-section-label")
                     yield _CompatStatic(self._output, id="plugin-result-output")
             with Horizontal(id="plugin-result-actions"):
-                if self._output:
+                if show_output:
                     yield Button("Copy output", id="plugin-result-copy", classes="raised-button dialog-button")
                 yield Button("Close", id="plugin-result-close", classes="raised-button plugin-primary-button")
 
     def on_mount(self) -> None:
+        self.call_after_refresh(self._fit_body)
         self.query_one("#plugin-result-close", Button).focus()
+
+    def on_resize(self) -> None:
+        self.call_after_refresh(self._fit_body)
+
+    def _fit_body(self) -> None:
+        body = self.query_one("#plugin-result-body", VerticalScroll)
+        width = max(1, body.content_region.width)
+        content_height = body.get_content_height(body.container_size, body.size, width)
+        desired_height = content_height + 2
+        max_dialog_height = max(1, int(self.size.height * 0.88))
+        max_body_height = max(3, max_dialog_height - 9)
+        body.styles.height = min(desired_height, max_body_height)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         button_id = event.button.id or ""
@@ -485,21 +498,19 @@ def _plugins_refresh_view(self: _PluginsHost) -> None:
     self._plugins_records = records
     keys = [record.distribution_key for record in records]
     if self._plugins_selected_key not in keys:
-        self._plugins_selected_key = keys[0] if keys else None
+        self._plugins_selected_key = None
     list_view = _query_required(self, "#plugins-listview", ListView)
     list_view.clear()
     for record in records:
         list_view.append(ListItem(_CompatStatic(_plugins_row_text(record))))
     selected_index = keys.index(self._plugins_selected_key) if self._plugins_selected_key in keys else None
-    if selected_index is not None:
-        list_view.index = selected_index
+    list_view.index = selected_index
     empty = _query_required(self, "#plugins-empty", _CompatStatic)
     empty.set_class(bool(records), "is-hidden")
     empty.update("No plugins installed")
     detail = _query_required(self, "#plugins-detail", _CompatStatic)
     detail.update(_plugins_detail_text(_plugins_selected_record(self)))
-    for button_id in ("plugins-install", "plugins-refresh"):
-        self.query_one(f"#{button_id}", Button).disabled = self._busy or self._plugins_operation_running
+    self.query_one("#plugins-install", Button).disabled = self._busy or self._plugins_operation_running
     _plugins_refresh_buttons(self)
     banner = self.query_one("#plugins-restart-banner", _CompatStatic)
     banner.set_class(not self._plugins_restart_required, "is-hidden")
@@ -525,6 +536,7 @@ def _plugins_select_index(self: _PluginsHost, index: int | None) -> None:
         return
     self._plugins_selected_key = record.distribution_key
     _plugins_refresh_detail(self)
+    _plugins_refresh_buttons(self)
 
 
 def _plugins_refresh_detail(self: _PluginsHost) -> None:
@@ -584,13 +596,6 @@ def _plugins_install_finished(self: _PluginsHost, result: _PluginInstallModalRes
             output=result.output,
         )
     )
-
-
-def _plugins_refresh_action(self: _PluginsHost) -> None:
-    if self._busy or self._plugins_operation_running:
-        return
-    _plugins_refresh_view(self)
-    self.set_status("Plugin inventory refreshed.", "info")
 
 
 def _plugins_disable_action(self: _PluginsHost) -> None:
@@ -764,7 +769,6 @@ if TYPE_CHECKING:
         def _plugins_refresh_buttons(self) -> None: ...
         def _plugins_select_index(self, index: int | None) -> None: ...
         def _plugins_install_action(self) -> None: ...
-        def _plugins_refresh_action(self) -> None: ...
         def _plugins_disable_action(self) -> None: ...
         def _plugins_remove_action(self) -> None: ...
 else:
@@ -775,6 +779,5 @@ else:
         _plugins_refresh_buttons = _plugins_refresh_buttons
         _plugins_select_index = _plugins_select_index
         _plugins_install_action = _plugins_install_action
-        _plugins_refresh_action = _plugins_refresh_action
         _plugins_disable_action = _plugins_disable_action
         _plugins_remove_action = _plugins_remove_action

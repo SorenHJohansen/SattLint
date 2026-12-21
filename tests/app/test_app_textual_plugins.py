@@ -137,16 +137,18 @@ def test_plugin_mixin_row_detail_and_refresh(monkeypatch: pytest.MonkeyPatch) ->
             await pilot.press("ctrl+6")
             await pilot.pause()
             assert app_instance._active_view == "plugins"
-            assert app_instance._plugins_selected_key == "fixture-plugin"
+            assert app_instance._plugins_selected_key is None
+            assert app_instance.query_one("#plugins-disable", plugins_ui.Button).disabled is True
+            assert app_instance.query_one("#plugins-remove", plugins_ui.Button).disabled is True
             detail = support.query_any_screen(app_instance, "#plugins-detail")
-            assert "Fixture-Plugin" in str(detail.renderable)
-            assert "Expand details" not in str(detail.renderable)
+            assert str(detail.renderable).startswith("Select a plugin")
             assert support.query_any_screen(app_instance, "#plugins-empty").has_class("is-hidden")
             for removed_id in (
                 "plugins-environment",
                 "plugins-toggle-details",
                 "plugins-check-updates",
                 "plugins-update",
+                "plugins-refresh",
             ):
                 with pytest.raises(NoMatches):
                     app_instance.query_one(f"#{removed_id}")
@@ -154,11 +156,18 @@ def test_plugin_mixin_row_detail_and_refresh(monkeypatch: pytest.MonkeyPatch) ->
             app_instance._plugins_select_index(None)
             app_instance._plugins_select_index(99)
             app_instance._plugins_select_index(0)
+            await pilot.pause()
+            assert app_instance._plugins_selected_key == "fixture-plugin"
+            assert app_instance.query_one("#plugins-disable", plugins_ui.Button).disabled is False
+            assert app_instance.query_one("#plugins-remove", plugins_ui.Button).disabled is False
+            detail = support.query_any_screen(app_instance, "#plugins-detail")
+            assert "Fixture-Plugin" in str(detail.renderable)
+            assert "Expand details" not in str(detail.renderable)
 
     asyncio.run(_run())
 
 
-def test_plugin_mixin_empty_state_and_refresh_action(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_plugin_mixin_empty_state_disables_actions(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _run() -> None:
         monkeypatch.setattr(plugins_ui, "build_inventory", lambda **kwargs: ())
         app_instance = support.make_textual_app()
@@ -167,9 +176,8 @@ def test_plugin_mixin_empty_state_and_refresh_action(monkeypatch: pytest.MonkeyP
             await pilot.pause()
             assert app_instance._plugins_selected_key is None
             assert not support.query_any_screen(app_instance, "#plugins-empty").has_class("is-hidden")
-            app_instance._plugins_refresh_action()
-            await pilot.pause()
-            assert "Plugin inventory refreshed" in app_instance._status_message
+            assert app_instance.query_one("#plugins-disable", plugins_ui.Button).disabled is True
+            assert app_instance.query_one("#plugins-remove", plugins_ui.Button).disabled is True
 
     asyncio.run(_run())
 
@@ -210,6 +218,8 @@ def test_plugin_mixin_install_finished_sets_restart_state(monkeypatch: pytest.Mo
             banner = support.query_any_screen(app_instance, "#plugins-restart-banner")
             assert not banner.has_class("is-hidden")
             assert "Plugins changed" in str(banner.renderable)
+            assert banner.region.x == 0
+            assert banner.region.width == app_instance.size.width
             assert isinstance(pushed[-1], plugins_ui._PluginResultModal)
             assert pushed[-1]._ok is True
             assert "Restart SattLint" in pushed[-1]._message
@@ -301,6 +311,7 @@ def test_plugin_mixin_disable_enable_and_remove_cleanup(monkeypatch: pytest.Monk
         async with app_instance.run_test(size=support.MINIMUM_TERMINAL_SIZE) as pilot:
             await pilot.press("ctrl+6")
             await pilot.pause()
+            app_instance._plugins_select_index(0)
             app_instance._plugins_disable_action()
             await pilot.pause()
             request = app_instance._active_request
@@ -345,6 +356,7 @@ def test_plugin_mixin_busy_guards_and_remove_reverse_dependency(monkeypatch: pyt
         async with app_instance.run_test(size=support.MINIMUM_TERMINAL_SIZE) as pilot:
             await pilot.press("ctrl+6")
             await pilot.pause()
+            app_instance._plugins_select_index(0)
             app_instance._plugins_remove_action()
             await pilot.pause()
             assert app_instance._error_modal_active is True
@@ -379,9 +391,17 @@ def test_plugin_install_modal_successful_source_flows(monkeypatch: pytest.Monkey
             app_instance.push_screen(modal, callback=results.append)
             await pilot.pause()
             assert modal.query_one("#plugin-install-confirm", plugins_ui.Button).disabled is True
+            source_input = modal.query_one("#plugin-install-source", plugins_ui.Input)
             actions = modal.query_one("#plugin-install-actions", plugins_ui.Horizontal)
-            assert actions.query_one("#plugin-install-browse", plugins_ui.Button) in list(actions.children)
-            assert modal.query_one("#plugin-install-source", plugins_ui.Input).styles.background.hex == "#F4EFDE"
+            browse = actions.query_one("#plugin-install-browse", plugins_ui.Button)
+            confirm = actions.query_one("#plugin-install-confirm", plugins_ui.Button)
+            cancel = actions.query_one("#plugin-install-cancel", plugins_ui.Button)
+            assert source_input.styles.background.hex == "#F4EFDE"
+            assert browse.region.width == confirm.region.width == cancel.region.width == 18
+            assert browse.region.x == source_input.region.x + 1
+            assert cancel.region.right == source_input.region.right - 1
+            assert confirm.region.x - browse.region.right == 1
+            assert cancel.region.x - confirm.region.right == 1
             modal._start_operation()  # no source selected
             modal.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-install-confirm")))
             assert results == []
@@ -410,7 +430,8 @@ def test_plugin_install_modal_successful_source_flows(monkeypatch: pytest.Monkey
             assert isinstance(result, plugins_ui._PluginInstallModalResult)
             assert result.ok is True
             assert result.environment_changed is True
-            assert "Contributed analyzers: fixture-check. Restart SattLint" in result.message
+            assert "Contributed analyzers: fixture-check." in result.message
+            assert "Restart SattLint before running another analysis." in result.message
 
             # A fresh modal installs a Git URL through the Install button.
             modal3 = plugins_ui._PluginInstallModal()
@@ -598,6 +619,7 @@ def test_plugin_mixin_remove_action_and_operation_thread(monkeypatch: pytest.Mon
         async with app_instance.run_test(size=support.MINIMUM_TERMINAL_SIZE) as pilot:
             await pilot.press("ctrl+6")
             await pilot.pause()
+            app_instance._plugins_select_index(0)
             app_instance._plugins_remove_action()
             await pilot.pause()
             assert pushed and isinstance(pushed[-1], plugins_ui._PluginRemoveModal)
@@ -620,6 +642,7 @@ def test_plugin_mixin_busy_and_cancel_edge_cases(monkeypatch: pytest.MonkeyPatch
         async with app_instance.run_test(size=support.MINIMUM_TERMINAL_SIZE) as pilot:
             await pilot.press("ctrl+6")
             await pilot.pause()
+            app_instance._plugins_select_index(0)
             app_instance._plugins_pending_removed = []
             # Remove cancellation and failure paths.
             choice = plugins_ui._PluginRemoveChoice(False, False)
@@ -699,6 +722,10 @@ def test_plugin_modal_wrappers_and_result_modal(monkeypatch: pytest.MonkeyPatch,
             )
             app_instance.push_screen(modal, callback=results.append)
             await pilot.pause()
+            with pytest.raises(NoMatches):
+                modal.query_one("#plugin-result-output")
+            with pytest.raises(NoMatches):
+                modal.query_one("#plugin-result-copy")
             modal.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-result-copy")))
             modal.on_button_pressed(plugins_ui.Button.Pressed(plugins_ui.Button("", id="plugin-result-close")))
             await pilot.pause()
@@ -719,17 +746,27 @@ def test_plugin_modal_wrappers_and_result_modal(monkeypatch: pytest.MonkeyPatch,
 
             long_output = "\n".join(f"output line {index}" for index in range(40))
             scrolling = plugins_ui._PluginResultModal(
-                title="Plugin installed",
-                ok=True,
-                message="Plugin installed.",
+                title="Installation failed",
+                ok=False,
+                message="Plugin failed.",
                 output=long_output,
             )
             app_instance.push_screen(scrolling)
             await pilot.pause()
             body = scrolling.query_one("#plugin-result-body", plugins_ui.VerticalScroll)
+            dialog = scrolling.query_one("#plugin-result-dialog", plugins_ui.Vertical)
+            actions = scrolling.query_one("#plugin-result-actions", plugins_ui.Horizontal)
             close = scrolling.query_one("#plugin-result-close", plugins_ui.Button)
             assert body.max_scroll_y > 0
             assert body.styles.scrollbar_background.hex == "#F4EFDE"
+            assert close.region.height == 3
+            assert actions.region.bottom == dialog.content_region.bottom
+            assert close.region.bottom <= scrolling.size.height
+            await pilot.resize_terminal(140, 50)
+            await pilot.pause()
+            await pilot.pause()
+            assert close.region.height == 3
+            assert actions.region.bottom == dialog.content_region.bottom
             assert close.region.bottom <= scrolling.size.height
 
         # Installer exceptions and verification failures produce result payloads.
@@ -777,7 +814,7 @@ def test_plugin_modal_wrappers_and_result_modal(monkeypatch: pytest.MonkeyPatch,
         )
         modal3._operation_worker(threading.Event())
         assert modal3.results[-1].ok is True
-        assert modal3.results[-1].message == "Plugin installed. Restart SattLint before running another analysis."
+        assert modal3.results[-1].message == "Restart SattLint before running another analysis."
 
         monkeypatch.setattr(
             plugins_ui,
@@ -876,11 +913,6 @@ def test_plugin_mixin_remaining_action_branches(monkeypatch: pytest.MonkeyPatch)
             app_instance._plugins_remove_action()
             app_instance._plugins_records = records
             app_instance._plugins_selected_key = "fixture-plugin"
-
-            # Refresh busy guard.
-            app_instance._busy = True
-            app_instance._plugins_refresh_action()
-            app_instance._busy = False
 
             # Failed disable confirmation and OSError.
             app_instance._plugins_disable_action()

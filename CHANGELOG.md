@@ -32,7 +32,15 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   **Install** and **Cancel**, and drops the third-party code notice.
 - Scrollbars in the Analyze view and plugin dialogs use the shell theme colors
   instead of black backgrounds, and long plugin result output scrolls inside a
-  bounded body so the action buttons stay visible.
+  bounded body so the action buttons stay visible. Plugin result dialogs use a
+  distinct success header, spaced output labels, and tighter output boxes.
+  Success dialogs hide installer output and the Copy output button, while
+  failure dialogs size their body to the content so the action buttons stay
+  fully visible without trailing blank space.
+- The Plugins view drops the refresh-inventory button, enables Disable and
+  Remove only after a plugin row is selected, and lets the restart banner span
+  the full window width. The install dialog uses equal-width buttons with
+  one-cell gaps aligned to the source field.
 - Plugin installation in a virtual environment remains available when the base
   interpreter carries an externally managed marker. System and non-virtual
   managed interpreters remain refused.
