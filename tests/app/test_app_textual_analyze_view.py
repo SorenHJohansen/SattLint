@@ -346,6 +346,38 @@ def test_textual_analyze_selection_styles_hide_unselected_marker_and_highlight_c
     asyncio.run(_run())
 
 
+def test_textual_analyze_scrollbars_use_theme_colors() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            cfg={"analyzed_programs_and_libraries": ["TargetA"]},
+            get_enabled_analyzers_fn=lambda: [
+                SimpleNamespace(
+                    key=f"analyzer-{index}",
+                    name=f"Analyzer {index}",
+                    description="Checks fixture conventions.",
+                    category="correctness",
+                )
+                for index in range(30)
+            ],
+        )
+
+        async with app_instance.run_test(size=MINIMUM_TERMINAL_SIZE) as pilot:
+            await pilot.pause()
+            for selector in (
+                "#analyze-browser",
+                "#analyze-browser-left",
+                "#analyze-list-host",
+                "#analyze-section-analyzers",
+                "#analyze-detail-scroll",
+                "#output",
+            ):
+                widget = app_instance.query_one(selector)
+                assert widget.styles.scrollbar_background.hex == "#B9D9DF", selector
+                assert widget.styles.scrollbar_color.hex == "#58787E", selector
+
+    asyncio.run(_run())
+
+
 def test_textual_analyze_marks_only_selected_analyzers() -> None:
     async def _run() -> None:
         app_instance = make_textual_app(

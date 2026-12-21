@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
-from contextlib import suppress
+import logging
+import os
+import tempfile
+import time
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager, suppress
+from dataclasses import replace
 from pathlib import Path
 
 from ..analyzers import plugin as plugin_api
@@ -18,7 +23,11 @@ from .models import (
     PluginState,
 )
 
+log = logging.getLogger("SattLint")
+
 _STATE_VERSION = 1
+_LOCK_TIMEOUT_SECONDS = 10.0
+_LOCK_STALE_SECONDS = 5.0
 _SOURCE_KINDS: tuple[PluginSourceKind, ...] = (
     "package-index",
     "git",
@@ -133,9 +142,7 @@ def _installation_to_dict(installation: ManagedInstallation) -> dict[str, object
     }
 
 
-def _parse_state(raw: object) -> PluginState:
-    if not as_mapping(raw):
-        return PluginState()
+def _parse_state(raw: Mapping[str, object]) -> PluginState:
     disabled_raw = raw.get("disabled")
     disabled: set[str] = set()
     if as_sequence(disabled_raw):
@@ -155,21 +162,100 @@ def _parse_state(raw: object) -> PluginState:
     return PluginState(disabled=frozenset(disabled), installations=tuple(installations))
 
 
-def load_plugin_state(path: Path | None = None) -> PluginState:
-    state_path = plugin_state_path() if path is None else path
+def _backup_corrupt_state(state_path: Path) -> Path | None:
+    candidate = state_path.with_name(f"{state_path.name}.corrupt")
+    index = 1
+    while candidate.exists():
+        candidate = state_path.with_name(f"{state_path.name}.corrupt.{index}")
+        index += 1
+    try:
+        state_path.replace(candidate)
+    except OSError:
+        return None
+    return candidate
+
+
+def _corrupt_state(state_path: Path, reason: str) -> PluginState:
+    backup = _backup_corrupt_state(state_path)
+    if backup is None:
+        log.warning(
+            "Plugin state file %s is corrupt (%s); it could not be preserved. Starting from empty state.",
+            state_path,
+            reason,
+        )
+    else:
+        log.warning(
+            "Plugin state file %s is corrupt (%s); preserved it as %s and started from empty state.",
+            state_path,
+            reason,
+            backup,
+        )
+    return PluginState()
+
+
+def _load_plugin_state_unlocked(state_path: Path) -> PluginState:
     try:
         text = state_path.read_text(encoding="utf-8")
-    except OSError:
+    except FileNotFoundError:
         return PluginState()
+    except OSError as exc:
+        log.warning("Could not read plugin state file %s: %s", state_path, exc)
+        return PluginState()
+    except UnicodeDecodeError as exc:
+        return _corrupt_state(state_path, f"invalid UTF-8: {exc}")
     try:
         raw: object = json.loads(text)
-    except ValueError:
-        return PluginState()
+    except ValueError as exc:
+        return _corrupt_state(state_path, f"invalid JSON: {exc}")
+    if not as_mapping(raw):
+        return _corrupt_state(state_path, "top-level JSON value is not an object")
     return _parse_state(raw)
 
 
-def save_plugin_state(state: PluginState, path: Path | None = None) -> None:
+def load_plugin_state(path: Path | None = None) -> PluginState:
     state_path = plugin_state_path() if path is None else path
+    return _load_plugin_state_unlocked(state_path)
+
+
+def _lock_path(state_path: Path) -> Path:
+    return state_path.with_name(f"{state_path.name}.lock")
+
+
+def _lock_is_stale(lock_path: Path) -> bool:
+    try:
+        age = time.time() - lock_path.stat().st_mtime
+    except OSError:
+        return False
+    return age > _LOCK_STALE_SECONDS
+
+
+@contextmanager
+def _state_lock(state_path: Path) -> Generator[None]:
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = _lock_path(state_path)
+    deadline = time.monotonic() + _LOCK_TIMEOUT_SECONDS
+    descriptor: int | None = None
+    while descriptor is None:
+        try:
+            descriptor = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            if _lock_is_stale(lock_path):
+                with suppress(OSError):
+                    lock_path.unlink()
+                continue
+            if time.monotonic() >= deadline:
+                raise OSError(f"Timed out waiting for the plugin state lock {lock_path}.") from None
+            time.sleep(0.01)
+    try:
+        yield
+    finally:
+        with suppress(OSError):
+            os.close(descriptor)
+        with suppress(OSError):
+            lock_path.unlink()
+
+
+def _save_plugin_state_unlocked(state: PluginState, state_path: Path) -> None:
     state_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "version": _STATE_VERSION,
@@ -179,11 +265,31 @@ def save_plugin_state(state: PluginState, path: Path | None = None) -> None:
             for installation in sorted(state.installations, key=lambda item: item.distribution_key)
         },
     }
-    temporary = state_path.with_name(f"{state_path.name}.tmp")
-    temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    with suppress(OSError):
-        temporary.chmod(0o600)
-    temporary.replace(state_path)
+    text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{state_path.name}.",
+        suffix=".tmp",
+        dir=state_path.parent,
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        with suppress(OSError):
+            temporary.chmod(0o600)
+        os.replace(temporary, state_path)
+    except BaseException:
+        with suppress(OSError):
+            temporary.unlink()
+        raise
+
+
+def save_plugin_state(state: PluginState, path: Path | None = None) -> None:
+    state_path = plugin_state_path() if path is None else path
+    with _state_lock(state_path):
+        _save_plugin_state_unlocked(state, state_path)
 
 
 def configure_registry_disabled_plugins(path: Path | None = None) -> frozenset[str]:
@@ -198,37 +304,65 @@ def _replace_installation(state: PluginState, installation: ManagedInstallation)
     return PluginState(disabled=state.disabled, installations=(*remaining, installation))
 
 
+def _preserve_installation_source(state: PluginState, installation: ManagedInstallation) -> ManagedInstallation:
+    if installation.source.kind != "unknown":
+        return installation
+    existing = next(
+        (item for item in state.installations if item.distribution_key == installation.distribution_key),
+        None,
+    )
+    if existing is None or existing.source.kind == "unknown":
+        return installation
+    return replace(installation, source=existing.source)
+
+
 def record_managed_installation(installation: ManagedInstallation, path: Path | None = None) -> PluginState:
-    state = load_plugin_state(path)
-    updated = _replace_installation(state, installation)
-    save_plugin_state(updated, path)
+    state_path = plugin_state_path() if path is None else path
+    with _state_lock(state_path):
+        state = _load_plugin_state_unlocked(state_path)
+        updated = _replace_installation(state, installation)
+        _save_plugin_state_unlocked(updated, state_path)
     return updated
 
 
 def remove_managed_installation(distribution_key: str, path: Path | None = None) -> PluginState:
-    state = load_plugin_state(path)
+    state_path = plugin_state_path() if path is None else path
     normalized = plugin_api.normalize_distribution_name(distribution_key)
-    updated = PluginState(
-        disabled=state.disabled - {normalized},
-        installations=tuple(item for item in state.installations if item.distribution_key != normalized),
-    )
-    save_plugin_state(updated, path)
+    with _state_lock(state_path):
+        state = _load_plugin_state_unlocked(state_path)
+        updated = PluginState(
+            disabled=state.disabled - {normalized},
+            installations=tuple(item for item in state.installations if item.distribution_key != normalized),
+        )
+        _save_plugin_state_unlocked(updated, state_path)
     return updated
 
 
-def set_distribution_disabled(distribution_key: str, disabled: bool, path: Path | None = None) -> PluginState:
-    state = load_plugin_state(path)
+def set_distribution_disabled(
+    distribution_key: str,
+    disabled: bool,
+    path: Path | None = None,
+    *,
+    installation: ManagedInstallation | None = None,
+) -> PluginState:
+    state_path = plugin_state_path() if path is None else path
     normalized = plugin_api.normalize_distribution_name(distribution_key)
-    if not normalized:
-        return state
-    disabled_keys = set(state.disabled)
-    if disabled:
-        disabled_keys.add(normalized)
-    else:
-        disabled_keys.discard(normalized)
-    updated = PluginState(disabled=frozenset(disabled_keys), installations=state.installations)
-    save_plugin_state(updated, path)
-    return updated
+    with _state_lock(state_path):
+        state = _load_plugin_state_unlocked(state_path)
+        if not normalized:
+            return state
+        installations = state.installations
+        if installation is not None:
+            preserved = _preserve_installation_source(state, installation)
+            installations = _replace_installation(state, preserved).installations
+        disabled_keys = set(state.disabled)
+        if disabled:
+            disabled_keys.add(normalized)
+        else:
+            disabled_keys.discard(normalized)
+        updated = PluginState(disabled=frozenset(disabled_keys), installations=installations)
+        _save_plugin_state_unlocked(updated, state_path)
+        return updated
 
 
 __all__ = [

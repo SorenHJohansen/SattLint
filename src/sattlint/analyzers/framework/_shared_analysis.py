@@ -97,13 +97,15 @@ class FieldUsageOnlyAnalyzer(Protocol):
     field_usage_only: bool
 
 
-class SharedArtifactKey[T]:
+class SharedArtifactKey[T_co]:
     """A named slot for one target's shared analysis artifact.
 
     Create one module-level key per artifact and pass the same key from every
     analyzer that consumes it. The value lives on the target's
     :class:`AnalysisSharedArtifacts` holder, so it is built once per target,
-    shared by built-in and plugin analyzers alike, and never persisted.
+    shared by built-in and plugin analyzers alike, and never persisted. Keys
+    are compared by identity, not by name, so two analyzers that happen to pick
+    the same display name never share or overwrite each other's artifact.
     """
 
     __slots__ = ("name",)
@@ -127,10 +129,10 @@ class AnalysisSharedArtifacts:
     # traversal. Held as ``object`` because the framework must not depend on ``variables``;
     # consumers narrow it with `published_variable_analyzer`.
     variable_analyzer: object = None
-    # Named artifacts contributed by analyzers, keyed by SharedArtifactKey.name.
-    # One holder exists per target, so this is the shared memo store for
-    # analyzer-specific derived data.
-    artifacts: dict[str, object] = field(default_factory=lambda: {})
+    # Named artifacts contributed by analyzers, keyed by SharedArtifactKey
+    # identity. One holder exists per target, so this is the shared memo store
+    # for analyzer-specific derived data.
+    artifacts: dict[SharedArtifactKey[object], object] = field(default_factory=lambda: {})
 
     def ensure_artifact[T](self, key: SharedArtifactKey[T], build_fn: Callable[[], T]) -> T:
         """Return the memoized artifact for *key*, building it once per target.
@@ -138,10 +140,10 @@ class AnalysisSharedArtifacts:
         The value is treated as read-only shared state. Build errors propagate
         to the caller and nothing is stored for the key.
         """
-        if key.name in self.artifacts:
-            return cast(T, self.artifacts[key.name])
+        if key in self.artifacts:
+            return cast(T, self.artifacts[key])
         value = build_fn()
-        self.artifacts[key.name] = value
+        self.artifacts[key] = value
         return value
 
     def ensure_foundation(self, build_fn: Callable[[], VariableAnalysisArtifacts]) -> VariableAnalysisArtifacts:

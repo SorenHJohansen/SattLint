@@ -25,6 +25,7 @@ from sattlint.plugins.models import (
     PluginOperationResult,
     PluginRecord,
     PluginSource,
+    PluginState,
     PluginVerificationResult,
     ResolutionPreview,
 )
@@ -329,7 +330,7 @@ def test_service_install_reports_resolution_failure_and_blocks_protected_changes
     assert installed == []
 
 
-def test_service_blocks_protected_local_and_update_installs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_service_blocks_protected_local_installs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     source = tmp_path / "plugin-source"
     source.mkdir()
     (source / "pyproject.toml").write_text('[project]\nname = "sattlint"\n', encoding="utf-8")
@@ -353,25 +354,6 @@ def test_service_blocks_protected_local_and_update_installs(monkeypatch: pytest.
     local = service_module.install_directory_plugin(source, environment=_env())
     assert local.result.ok is False
     assert "Cannot replace SattLint" in local.result.error
-
-    record = PluginRecord(
-        distribution="Fixture-Plugin",
-        distribution_key="fixture-plugin",
-        version="1.0.0",
-        summary="",
-        location="",
-        editable=False,
-        source=PluginSource(kind="package-index", value="fixture-plugin"),
-        entry_points=(),
-        analyzers=(),
-        settings_namespaces=(),
-        status="update-available",
-        enabled=True,
-        loaded=True,
-    )
-    update = service_module.update_plugin(record, environment=_env())
-    assert update.result.ok is False
-    assert "Cannot replace SattLint" in update.result.error
     assert installed == []
 
 
@@ -494,83 +476,31 @@ def test_service_install_plugin_source_dispatches_by_source(monkeypatch: pytest.
     ]
 
 
-def test_service_update_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
-    package_record = PluginRecord(
+def _record(
+    *,
+    analyzers: tuple[PluginAnalyzerInfo, ...] = (),
+    settings_namespaces: tuple[str, ...] = (),
+    source: PluginSource | None = None,
+) -> PluginRecord:
+    return PluginRecord(
         distribution="Fixture-Plugin",
         distribution_key="fixture-plugin",
         version="1.0.0",
         summary="",
         location="",
         editable=False,
-        source=PluginSource(kind="package-index", value="fixture-plugin"),
+        source=PluginSource(kind="package-index", value="fixture-plugin") if source is None else source,
         entry_points=(),
-        analyzers=(),
-        settings_namespaces=(),
-        status="update-available",
-        enabled=True,
-        loaded=True,
-    )
-    git_record = PluginRecord(
-        distribution="Git-Plugin",
-        distribution_key="git-plugin",
-        version="1.0.0",
-        summary="",
-        location="",
-        editable=False,
-        source=PluginSource(kind="git", value="git+https://example.test/repo"),
-        entry_points=(),
-        analyzers=(),
-        settings_namespaces=(),
+        analyzers=analyzers,
+        settings_namespaces=settings_namespaces,
         status="active",
         enabled=True,
         loaded=True,
     )
 
-    assert service_module.update_request_for(package_record) == PluginInstallRequest(
-        kind="package-index", value="Fixture-Plugin"
-    )
-    assert service_module.update_request_for(git_record) is None
 
-    preview = ResolutionPreview(
-        distribution="Fixture-Plugin",
-        version="2.0.0",
-        source=PluginSource(kind="package-index", value="Fixture-Plugin"),
-    )
-    monkeypatch.setattr(installer_module, "resolve_install", lambda *a, **k: preview)
-    assert service_module.preview_update(package_record, environment=_env()) is preview
-
-    with pytest.raises(installer_module.PluginOperationError, match="cannot be updated automatically"):
-        service_module.preview_update(git_record, environment=_env())
-
-    invalid = service_module.update_plugin(git_record, environment=_env())
-    assert invalid.result.ok is False
-    assert "cannot be updated automatically" in invalid.result.error
-
-    outcome = service_module.InstallOutcome(
-        result=PluginOperationResult(True, False, "ok", changed_environment=True),
-        verification=None,
-        distribution_key="fixture-plugin",
-    )
-    monkeypatch.setattr(service_module, "install_plugin_request", lambda *a, **k: outcome)
-    assert service_module.update_plugin(package_record, environment=_env()) is outcome
-
-
-def test_service_remove_disables_and_checks_updates(monkeypatch: pytest.MonkeyPatch) -> None:
-    record = PluginRecord(
-        distribution="Fixture-Plugin",
-        distribution_key="fixture-plugin",
-        version="1.0.0",
-        summary="",
-        location="",
-        editable=False,
-        source=PluginSource(kind="package-index", value="fixture-plugin"),
-        entry_points=(),
-        analyzers=(),
-        settings_namespaces=(),
-        status="active",
-        enabled=True,
-        loaded=True,
-    )
+def test_service_remove_disables_and_preserves_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    record = _record()
     state_module.record_managed_installation(
         ManagedInstallation(
             distribution="Fixture-Plugin",
@@ -585,6 +515,7 @@ def test_service_remove_disables_and_checks_updates(monkeypatch: pytest.MonkeyPa
     )
     result = service_module.remove_plugin_record(record, environment=_env())
     assert result.ok is True
+    assert result.state_error == ""
     assert state_module.load_plugin_state().installations == ()
 
     state_module.record_managed_installation(
@@ -604,67 +535,142 @@ def test_service_remove_disables_and_checks_updates(monkeypatch: pytest.MonkeyPa
     assert len(state_module.load_plugin_state().installations) == 1
     state_module.remove_managed_installation("Fixture-Plugin")
 
-    failed_state = service_module.set_plugin_disabled("Fixture-Plugin", True)
-    assert failed_state.disabled == frozenset({"fixture-plugin"})
+    disabled = service_module.set_plugin_disabled("Fixture-Plugin", True)
+    assert disabled.disabled == frozenset({"fixture-plugin"})
+    enabled = service_module.set_plugin_disabled("Fixture-Plugin", False)
+    assert enabled.disabled == frozenset()
 
-    second = PluginRecord(
-        distribution="Second-Plugin",
-        distribution_key="second-plugin",
-        version="1.0.0",
-        summary="",
-        location="",
-        editable=False,
-        source=PluginSource(kind="package-index", value="second-plugin"),
-        entry_points=(),
-        analyzers=(),
-        settings_namespaces=(),
-        status="active",
-        enabled=True,
-        loaded=True,
-    )
-    git = PluginRecord(
-        distribution="Git-Plugin",
-        distribution_key="git-plugin",
-        version="1.0.0",
-        summary="",
-        location="",
-        editable=False,
-        source=PluginSource(kind="git", value="git+https://example.test/repo"),
-        entry_points=(),
-        analyzers=(),
-        settings_namespaces=(),
-        status="active",
-        enabled=True,
-        loaded=True,
-    )
-    updates = service_module.check_updates(
-        [record, second, git],
-        preview_fn=lambda item: ResolutionPreview(
-            distribution=item.distribution,
-            version="2.0.0" if item.distribution == "Fixture-Plugin" else "0.5.0",
-            source=item.source,
-        ),
-    )
-    assert updates.updates == (("fixture-plugin", "2.0.0"),)
-    assert updates.errors == ()
-    assert updates.as_mapping() == {"fixture-plugin": "2.0.0"}
 
-    def _raising_preview(item: PluginRecord) -> ResolutionPreview:
-        raise installer_module.PluginOperationError(f"network failed for {item.distribution}")
-
-    erred = service_module.check_updates([record], preview_fn=_raising_preview)
-    assert erred.updates == ()
-    assert "network failed" in erred.errors[0]
-
-    plain_update = service_module.check_updates(
-        [record],
-        preview_fn=lambda item: ResolutionPreview(
-            distribution=item.distribution,
+def test_service_install_reports_state_persistence_error_without_failing_install(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    verified = PluginVerificationResult(ok=True)
+    monkeypatch.setattr(
+        installer_module,
+        "resolve_install",
+        lambda request, *a, **k: ResolutionPreview(
+            distribution="Fixture-Plugin",
             version="1.0.0",
-            source=item.source,
+            source=request.as_source(),
         ),
     )
-    assert plain_update.updates == ()
+    monkeypatch.setattr(
+        installer_module,
+        "install_plugin",
+        lambda *a, **k: PluginOperationResult(True, False, "ok", changed_environment=True),
+    )
+    monkeypatch.setattr(
+        verification_module,
+        "verify_installed_distribution",
+        lambda name, **kwargs: verified,
+    )
+
+    def _failing_record(installation: ManagedInstallation, path: Path | None = None) -> PluginState:
+        del installation, path
+        raise OSError("disk full")
+
+    monkeypatch.setattr(state_module, "record_managed_installation", _failing_record)
+    outcome = service_module.install_plugin_request(
+        PluginInstallRequest(kind="package-index", value="fixture-plugin"),
+        "Fixture-Plugin",
+        environment=_env(),
+    )
+
+    assert outcome.result.ok is True
+    assert outcome.result.changed_environment is True
+    assert outcome.verification is verified
+    assert "disk full" in outcome.result.state_error
+
+
+def test_service_remove_reports_state_error_without_reverting_environment_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        installer_module,
+        "remove_plugin",
+        lambda *a, **k: PluginOperationResult(True, False, "removed", changed_environment=True),
+    )
+
+    def _failing_remove(key: str, path: Path | None = None) -> PluginState:
+        del key, path
+        raise OSError("disk full")
+
+    monkeypatch.setattr(state_module, "remove_managed_installation", _failing_remove)
+    result = service_module.remove_plugin_record(_record(), environment=_env())
+
+    assert result.ok is True
+    assert result.changed_environment is True
+    assert "disk full" in result.state_error
+
+
+def test_service_disable_with_record_persists_metadata_for_unmanaged_plugin() -> None:
+    analyzer = PluginAnalyzerInfo(
+        key="owned-one",
+        name="Owned one",
+        category="heuristic",
+        description="",
+        scope="per-target",
+        version="1.0",
+        settings_namespaces=("my-plugin",),
+    )
+    record = _record(analyzers=(analyzer,), settings_namespaces=("my-plugin",))
+
+    updated = service_module.set_plugin_disabled("Fixture_Plugin", True, record=record)
+
+    assert updated.disabled == frozenset({"fixture-plugin"})
+    stored = state_module.load_plugin_state()
+    assert stored.disabled == frozenset({"fixture-plugin"})
+    (installation,) = stored.installations
+    assert installation.distribution_key == "fixture-plugin"
+    assert installation.analyzers == (analyzer,)
+    assert installation.settings_namespaces == ("my-plugin",)
+    assert installation.source == record.source
+
+    enabled = service_module.set_plugin_disabled("fixture-plugin", False, record=record)
+    assert enabled.disabled == frozenset()
+    assert enabled.installations == stored.installations
+
+
+def test_service_disable_with_record_preserves_stored_source_when_record_source_is_unknown() -> None:
+    state_module.record_managed_installation(
+        ManagedInstallation(
+            distribution="Fixture-Plugin",
+            distribution_key="fixture-plugin",
+            source=PluginSource(kind="git", value="git+https://example.test/repo", requested="main"),
+        )
+    )
+    analyzer = PluginAnalyzerInfo(
+        key="owned-one",
+        name="Owned one",
+        category="heuristic",
+        description="",
+        scope="per-target",
+        version="1.0",
+        settings_namespaces=("my-plugin",),
+    )
+    record = _record(
+        analyzers=(analyzer,),
+        settings_namespaces=("my-plugin",),
+        source=PluginSource(),
+    )
+
+    service_module.set_plugin_disabled("fixture-plugin", True, record=record)
+
+    (installation,) = state_module.load_plugin_state().installations
+    assert installation.source.kind == "git"
+    assert installation.source.value == "git+https://example.test/repo"
+    assert installation.analyzers == (analyzer,)
+    assert installation.settings_namespaces == ("my-plugin",)
+
+
+def test_service_disable_with_mismatched_record_does_not_store_metadata() -> None:
+    record = _record(analyzers=(), settings_namespaces=())
+    state_module.save_plugin_state(PluginState())
+
+    updated = service_module.set_plugin_disabled("Another-Plugin", True, record=record)
+
+    assert updated.disabled == frozenset({"another-plugin"})
+    assert updated.installations == ()
 
 
 def test_cli_missing_plugin_analyzer_explains_plugin_state(monkeypatch: pytest.MonkeyPatch) -> None:

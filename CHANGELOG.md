@@ -17,13 +17,12 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   metadata, and can read namespace settings from `[analysis.plugin_settings]`.
 - The Plugins view installs analyzer plugins from a local source folder or a
   Git repository URL. The install popup accepts a folder path or URL, offers a
-  folder browser, reports installer progress, and shows a centered success or
-  failure screen with copyable installer output.
-- The Plugins view lists installed analyzer distributions, shows contributed
-  analyzers and configuration selection, supports package-index updates,
-  enables and disables plugins, removes distributions with optional cleanup of
-  analyzer keys and plugin settings in the open configuration, and requires a
-  restart after environment or activation changes.
+  folder browser, reports installer progress, and shows a centered result
+  screen with scrollable failure output.
+- The Plugins view lists installed analyzer distributions, enables and
+  disables plugins, removes distributions with optional cleanup of analyzer
+  keys and plugin settings in the open configuration, and requires a restart
+  after environment or activation changes.
 
 ### Changed
 
@@ -55,6 +54,29 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   duplicate findings.
 - Refreshed analyzer report cache version markers and the resolution foundation
   version for the semantic adoption.
+- Analyzer plugin registration now requires a non-empty report cache `version`,
+  validates declared finding kinds even without explicit metadata, and keeps
+  shared artifacts keyed by identity rather than a display name.
+- Plugin management records preserve analyzer metadata across disable and
+  enable, write through an atomic locked state file, and back up corrupt state
+  files with a warning instead of silently discarding them. Plugin install,
+  remove, and activation state-save failures are reported separately while the
+  restart requirement and inventory refresh still happen.
+- The Plugins view shows compact details only, removes update checks and
+  automatic plugin updates, and removes the environment footer. The install
+  popup keeps the source field themed, places **Browse folder** beside
+  **Install** and **Cancel**, and drops the third-party code notice.
+- Scrollbars in the Analyze view and plugin dialogs use the shell theme colors
+  instead of black backgrounds, and long plugin result output scrolls inside a
+  bounded body so the action buttons stay visible. Plugin result dialogs use a
+  distinct success header, spaced output labels, and tighter output boxes.
+  Success dialogs hide installer output and the Copy output button, while
+  failure dialogs size their body to the content so the action buttons stay
+  fully visible without trailing blank space.
+- The Plugins view drops the refresh-inventory button, enables Disable and
+  Remove only after a plugin row is selected, and lets the restart banner span
+  the full window width. The install dialog uses equal-width buttons with
+  one-cell gaps aligned to the source field.
 - Plugin installation in a virtual environment remains available when the base
   interpreter carries an externally managed marker. System and non-virtual
   managed interpreters remain refused.
@@ -65,6 +87,27 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   old key formats, and retired analyzer versions automatically after upgrades.
   Existing cache entries are rebuilt once on the first run after upgrading, and
   obsolete entries no longer need manual deletion.
+- Stored run records no longer carry module trees, session output, or timings;
+  the Results view rebuilds navigation from stored findings. `datatype-fields`
+  uses the reduced field-usage walk whenever it must inspect code, preserving
+  its findings without building access-graph evidence. Reverse-library
+  consumers load with the target in one shared parser batch pass.
+- Graphics and distribution companion lookup delegates to the parser's shared
+  companion index instead of duplicating its extension, folded-name, and
+  collision rules. `sattlint inspect symbol` and `inspect calls` skip unused
+  reference or call-signature collection, canonical paths cache their identity
+  key, and variable reference access splits names once. Built-in analyzer
+  report cache versions and the resolution foundation cache version were bumped
+  for the shared framework changes.
+
+### Fixed
+
+- `sattlint analyze` output, baseline comparisons, and `--fail-on` decisions
+  use the complete in-memory findings even when the stored run record is
+  truncated to fit its size cap.
+- The Plugins view keeps the selected row highlighted across inventory
+  refreshes and reports multiline plugin results in the status bar as a single
+  line.
 
 ## [2026.12.2] - 2026-12-17
 

@@ -821,10 +821,10 @@ CACHE_MODEL_VERSION = 3
 #: record, so it needs its own version rather than a model bump. Bump this when
 #: the modules under ``sattlint/resolution`` change behavior;
 #: ``tests/cache/test_resolution_cache_versions.py`` pins their digest and fails
-#: until this is bumped. Version 8 resolved quoted identifier segments through
-#: the parser's segment model; version 9 adopted the parser semantic APIs;
-#: version 10 bounds the canonical-path key cache.
-CACHE_FOUNDATION_VERSION = 10
+#: until this is bumped. Version 9 adopted the parser semantic APIs;
+#: version 10 bounded the canonical-path key cache; version 11 caches the
+#: folded segment key on each canonical path.
+CACHE_FOUNDATION_VERSION = 11
 # The variable-analysis foundation is derived per run from the parsed project and is
 # not persisted: restored state holds objects from a different parse or analysis run,
 # so identity-based lookups would silently miss.

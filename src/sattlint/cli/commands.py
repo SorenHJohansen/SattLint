@@ -1211,8 +1211,9 @@ def stderr_progress_writer() -> ProgressCallback:
 
 
 def _result_record(result: ChecksRunResult, cfg: ConfigDict, *, project_path: str) -> RunRecord:
-    if result.stored_record is not None and result.stored_record.project_path == project_path:
-        return result.stored_record
+    stored = result.stored_record
+    if stored is not None and not stored.truncated and stored.project_path == project_path:
+        return stored
     record = build_run_record(result, cfg, project_path=project_path)
     if result.run_id:
         record = replace(record, run_id=result.run_id)

@@ -43,7 +43,7 @@ Switch views with `Ctrl+1` through `Ctrl+6`, the navigation tabs, or the top bar
 | Configuration Settings | `Ctrl+3` | Edit targets, directories, and load mode for the open configuration. |
 | App Settings | `Ctrl+4` | Edit user-level settings such as run history and run-log retention. |
 | Change Review | `Ctrl+5` | Generate Change Review artifacts. |
-| Plugins | `Ctrl+6` | Install, update, disable, and remove external analyzer plugins. |
+| Plugins | `Ctrl+6` | Install, disable, and remove external analyzer plugins. |
 
 While an analysis runs, you can still switch views and open Help. Browsing
 Results, the open configuration, and the app settings stays available, and the
@@ -320,31 +320,31 @@ Python environment. Built-in analyzers and in-process registrations are not
 listed as removable plugins.
 
 - The list groups all entry points and analyzers from one distribution. Each
-  row shows its name, version, status, short description, analyzer count, and
-  source. Select a row to view distribution metadata, entry points, source,
-  editable state, contributed analyzers, cache versions, settings namespaces,
-  and whether each analyzer is selected in the open configuration.
-- **Expand details** and **Collapse details** toggle the compact row detail.
+  row shows its name, version, status, analyzer count, and short summary.
+  Select a row to see its distribution, version, status, and source.
 - **Install plugin...** opens the install popup. Enter the analyzer source
-  directory containing `pyproject.toml` (or click **Browse folder**), or enter
-  a Git repository URL such as `https://github.com/owner/repo` or
-  `git+https://host/repo@tag`, then click **Install**. The source is installed
-  into the active Python environment. Invalid sources are rejected before
-  installation, the operation reports its progress, and a centered success or
-  failure screen shows the result and any installer output.
-- **Update** appears for package-index plugins with an available newer version.
-  Git, local, and editable installs do not receive automatic update status.
+  directory containing `pyproject.toml` or enter a Git repository URL such as
+  `https://github.com/owner/repo` or `git+https://host/repo@tag`, then click
+  **Install**. **Browse folder** sits in the same button row as **Install** and
+  **Cancel** to pick a local source directory. The source is installed into the
+  active Python environment. Invalid sources are rejected before installation,
+  the operation reports its progress, and a centered result screen shows the
+  outcome with a scrollable body. A successful install shows its confirmation
+  message and **Close**; a failed or cancelled operation also shows the
+  installer output and **Copy output**.
+- Updates are managed by the user outside SattLint, by updating the plugin in
+  the active Python environment or reinstalling an updated source. The view
+  does not check for updates or update plugins automatically.
 - **Disable** and **Enable** change activation in user-level plugin state, not
   in the `.slproj`. **Remove** uninstalls only that distribution, refuses when
   another installed distribution depends on it, and offers explicit checkboxes
   to remove selected analyzer keys and owned plugin settings namespaces from
   the currently open configuration. Other project files must be updated
   separately.
-- **Refresh inventory** rereads installed distributions and registry state.
-  **Check for updates** checks package-index plugins explicitly. The footer
-  always shows the active interpreter, Python version, site-packages location,
-  and environment type so you can identify the environment receiving plugin
-  changes.
+- The inventory refreshes when the Plugins view opens and after plugin
+  operations. **Disable** and **Remove** stay disabled until a plugin row is
+  selected, while **Install** stays available except while another operation is
+  running.
 - Installing or removing modifies the environment with `uv pip` when available,
   otherwise `<sys.executable> -m pip`. System, base, and externally managed
   (PEP 668) interpreters are refused. Installing and verification run in child

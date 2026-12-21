@@ -18,7 +18,7 @@ from sattline_parser.models.ast_model import (
     Variable,
 )
 
-from sattlint.resolution import ScopeContext, find_nearest_declaration
+from sattlint.resolution import CanonicalPath, ScopeContext, find_nearest_declaration
 from sattlint.resolution import resolve_module_path as resolve_module_by_strict_path
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.alias_links import find_all_aliases, find_all_aliases_upstream
@@ -47,6 +47,15 @@ def _scope(
         display_module_path=module_path if display_module_path is None else display_module_path,
         parent_context=parent_context,
     )
+
+
+def test_canonical_path_key_is_cached_and_matches_segment_identity() -> None:
+    path = CanonicalPath(("BasePicture", "StartMaster", "Record"))
+
+    expected = tuple(identifier_key(segment) for segment in path.segments)
+    assert path.key() == expected
+    assert path.key() is path.key()
+    assert path.join("Field").key() == (*expected, identifier_key("Field"))
 
 
 # ---------------------------------------------------------------------------

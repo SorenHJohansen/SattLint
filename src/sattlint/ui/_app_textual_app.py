@@ -250,13 +250,10 @@ class SattLintTextualAppImpl(
         self._status_medium = False
         self._plugins_records: tuple[object, ...] = ()
         self._plugins_selected_key: str | None = None
-        self._plugins_expanded = True
         self._plugins_restart_required = False
         self._plugins_pending_restart_keys: set[str] = set()
         self._plugins_pending_removed: list[object] = []
-        self._plugins_update_versions: dict[str, str] = {}
         self._plugins_operation_running = False
-        self._plugins_environment: object | None = None
         self._plugins_inventory_loaded = False
 
     def compose(self) -> ComposeResult:  # noqa: PLR0915
@@ -529,27 +526,6 @@ class SattLintTextualAppImpl(
                                 classes="raised-button settings-row-button",
                             )
                             yield Button(
-                                "Refresh inventory",
-                                id="plugins-refresh",
-                                classes="raised-button settings-row-button",
-                            )
-                            yield Button(
-                                "Check for updates",
-                                id="plugins-check-updates",
-                                classes="raised-button settings-row-button",
-                            )
-                            yield Button(
-                                "Expand details",
-                                id="plugins-toggle-details",
-                                classes="raised-button settings-row-button",
-                            )
-                            yield Button(
-                                "Update",
-                                id="plugins-update",
-                                classes="raised-button settings-row-button",
-                                disabled=True,
-                            )
-                            yield Button(
                                 "Disable",
                                 id="plugins-disable",
                                 classes="raised-button settings-row-button",
@@ -570,7 +546,6 @@ class SattLintTextualAppImpl(
                                 yield _CompatStatic("Plugin details", id="plugins-detail-title")
                                 with VerticalScroll(id="plugins-detail-scroll"):
                                     yield _CompatStatic("", id="plugins-detail")
-                        yield _CompatStatic("", id="plugins-environment")
             with Vertical(id="interaction-host"):
                 pass
         with Horizontal(id="status-bar"):

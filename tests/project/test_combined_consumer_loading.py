@@ -11,9 +11,8 @@ import pytest
 from sattlint.cache import compute_cache_key
 from sattlint.config import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
-from sattlint.graphics.graphics_context_helpers import CompanionLookup
 from sattlint.models.project_graph import ProjectGraph
-from sattlint.parser_api import BasePicture, LoadValidation, ProjectLoadError, SattLineProject
+from sattlint.parser_api import BasePicture, CompanionIndex, LoadValidation, ProjectLoadError, SattLineProject
 from sattlint.project import loading as loading_module
 from sattlint.project import loading_support as loading_support_module
 from sattlint.project import parser_adapter
@@ -482,7 +481,7 @@ def test_discovery_ignores_a_cycle_among_consumers_when_ordering_loads(
     assert [name for name, _directory in discovery.load_targets] == ["CycleA", "CycleB"]
 
 
-def test_cache_manifest_uses_one_shared_companion_lookup_per_load(
+def test_cache_manifest_uses_one_shared_companion_index_per_load(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -496,13 +495,14 @@ def test_cache_manifest_uses_one_shared_companion_lookup_per_load(
         sources.add(source)
         companions.add(companions_path)
     scan_calls: list[Path] = []
-    real_scan = CompanionLookup._scan
+    real_scan = CompanionIndex._scan
 
-    def counting_scan(self: CompanionLookup, base: Path) -> dict[tuple[str, str], tuple[Path, ...]]:
-        scan_calls.append(base)
+    def counting_scan(self: CompanionIndex, base: Path) -> dict[tuple[str, str], tuple[Path, ...]]:
+        if base not in self._entries:
+            scan_calls.append(base)
         return real_scan(self, base)
 
-    monkeypatch.setattr(CompanionLookup, "_scan", counting_scan)
+    monkeypatch.setattr(CompanionIndex, "_scan", counting_scan)
 
     files = loading_module.cache_manifest_files(
         _config(tmp_path),

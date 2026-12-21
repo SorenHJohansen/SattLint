@@ -234,6 +234,7 @@ from sattline_parser.project import (
 # re-exported here so target discovery and configuration validation apply the
 # same rule the parser's own resolver uses.
 from sattline_parser.project.discovery import is_unit_name
+from sattline_parser.project.formats import CompanionIndex
 from sattline_parser.review import (
     ReviewDocument,
     ReviewFilterError,
@@ -345,6 +346,7 @@ __all__ = [
     "CodeComment",
     "CodeItem",
     "ColourSpec",
+    "CompanionIndex",
     "Compare",
     "ContractAccessStatus",
     "ContractChildInstance",

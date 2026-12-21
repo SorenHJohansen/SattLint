@@ -97,8 +97,9 @@ def _mark_ref_access(
     *,
     is_ui_read: bool = False,
 ) -> None:
-    base = identifier_key(full_ref.split(".", 1)[0])
-    local_field_path = full_ref.split(".", 1)[1] if "." in full_ref else ""
+    base_name, separator, remainder = full_ref.partition(".")
+    base = identifier_key(base_name)
+    local_field_path = remainder if separator else ""
     declaration = find_nearest_declaration(context, base)
     variable, field_path, decl_module_path, decl_display = context.resolve_variable(full_ref)
 

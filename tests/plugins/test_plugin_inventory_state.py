@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
+import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from importlib import metadata
 from pathlib import Path
 
@@ -119,6 +123,159 @@ def test_plugin_state_round_trip_and_mutations(tmp_path: Path) -> None:
     assert {item.distribution_key for item in after_remove.installations} == {"other"}
     before_empty = state_module.set_distribution_disabled("  ", True, path)
     assert before_empty.disabled == frozenset()
+
+
+def test_corrupt_plugin_state_is_reported_and_preserved(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    path = tmp_path / "plugins.json"
+    path.write_text("{not json", encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING, logger="SattLint"):
+        loaded = state_module.load_plugin_state(path)
+
+    assert loaded == PluginState()
+    backup = tmp_path / "plugins.json.corrupt"
+    assert backup.read_text(encoding="utf-8") == "{not json"
+    assert not path.exists()
+    assert any("corrupt" in record.getMessage() and str(path) in record.getMessage() for record in caplog.records)
+
+    path.write_text("[]", encoding="utf-8")
+    with caplog.at_level(logging.WARNING, logger="SattLint"):
+        assert state_module.load_plugin_state(path) == PluginState()
+    assert (tmp_path / "plugins.json.corrupt.1").read_text(encoding="utf-8") == "[]"
+
+
+def test_plugin_state_save_uses_unique_temp_files_and_cleans_up(tmp_path: Path) -> None:
+    path = tmp_path / "plugins.json"
+    fixed_temporary = tmp_path / "plugins.json.tmp"
+    fixed_temporary.write_text("keep", encoding="utf-8")
+    saved = PluginState(disabled=frozenset({"my-plugin"}))
+
+    state_module.save_plugin_state(saved, path)
+
+    assert fixed_temporary.read_text(encoding="utf-8") == "keep"
+    assert state_module.load_plugin_state(path) == saved
+    assert sorted(item.name for item in tmp_path.iterdir()) == ["plugins.json", "plugins.json.tmp"]
+
+
+def test_plugin_state_concurrent_updates_keep_all_entries(tmp_path: Path) -> None:
+    path = tmp_path / "plugins.json"
+    keys = [f"plugin-{index}" for index in range(12)]
+
+    def _disable(key: str) -> PluginState:
+        return state_module.set_distribution_disabled(key, True, path)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(_disable, keys))
+
+    loaded = state_module.load_plugin_state(path)
+    assert loaded.disabled == frozenset(keys)
+    assert sorted(item.name for item in tmp_path.iterdir()) == ["plugins.json"]
+
+
+def test_plugin_state_read_and_decode_errors_are_reported(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    directory = tmp_path / "state-dir"
+    directory.mkdir()
+    with caplog.at_level(logging.WARNING, logger="SattLint"):
+        assert state_module.load_plugin_state(directory) == PluginState()
+    assert any("Could not read plugin state file" in record.getMessage() for record in caplog.records)
+
+    invalid = tmp_path / "plugins.json"
+    invalid.write_bytes(b"\xff\xfe")
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="SattLint"):
+        assert state_module.load_plugin_state(invalid) == PluginState()
+    assert (tmp_path / "plugins.json.corrupt").read_bytes() == b"\xff\xfe"
+    assert any("invalid UTF-8" in record.getMessage() for record in caplog.records)
+
+
+def test_plugin_state_corrupt_backup_failure_is_reported(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    path = tmp_path / "plugins.json"
+    path.write_text("{not json", encoding="utf-8")
+
+    def _fail_replace(self: Path, target: Path) -> Path:
+        del self, target
+        raise OSError("cannot move")
+
+    monkeypatch.setattr(Path, "replace", _fail_replace)
+    with caplog.at_level(logging.WARNING, logger="SattLint"):
+        assert state_module.load_plugin_state(path) == PluginState()
+    assert path.exists()
+    assert any("could not be preserved" in record.getMessage() for record in caplog.records)
+
+
+def test_plugin_state_lock_stale_cleanup_timeout_and_missing_stat(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "plugins.json"
+    lock_path = tmp_path / "plugins.json.lock"
+    lock_path.write_text("stale", encoding="utf-8")
+    stale_time = time.time() - 60
+    os.utime(lock_path, (stale_time, stale_time))
+
+    state_module.save_plugin_state(PluginState(disabled=frozenset({"my-plugin"})), path)
+    assert not lock_path.exists()
+    assert state_module.load_plugin_state(path).disabled == frozenset({"my-plugin"})
+
+    lock_path.write_text("fresh", encoding="utf-8")
+    monkeypatch.setattr("sattlint.plugins.state._LOCK_TIMEOUT_SECONDS", 0.0)
+    with pytest.raises(OSError, match="Timed out waiting for the plugin state lock"):
+        state_module.save_plugin_state(PluginState(), path)
+    lock_path.unlink()
+
+    lock_path.write_text("fresh", encoding="utf-8")
+    original_stat = Path.stat
+
+    def _stat_or_fail(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if self == lock_path:
+            raise OSError("stat failed")
+        return original_stat(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", _stat_or_fail)
+    with pytest.raises(OSError, match="Timed out waiting for the plugin state lock"):
+        state_module.save_plugin_state(PluginState(), path)
+    lock_path.unlink()
+    monkeypatch.setattr(Path, "stat", original_stat)
+
+
+def test_plugin_state_save_failure_cleans_up_temporary_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "plugins.json"
+
+    def _fail_replace(source: object, target: object) -> None:
+        del source, target
+        raise OSError("replace failed")
+
+    monkeypatch.setattr(state_module.os, "replace", _fail_replace)
+    with pytest.raises(OSError, match="replace failed"):
+        state_module.save_plugin_state(PluginState(), path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_plugin_state_disable_with_unknown_source_keeps_installation(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "plugins.json"
+    installation = ManagedInstallation(
+        distribution="Fixture-Plugin",
+        distribution_key="fixture-plugin",
+        source=PluginSource(),
+    )
+
+    state_module.set_distribution_disabled("fixture-plugin", True, path, installation=installation)
+
+    loaded = state_module.load_plugin_state(path)
+    assert loaded.installations == (installation,)
+    assert loaded.disabled == frozenset({"fixture-plugin"})
 
 
 def test_plugin_state_parses_partial_and_malformed_documents(tmp_path: Path) -> None:
@@ -347,7 +504,6 @@ def test_inventory_groups_entry_points_and_resolves_statuses(
     records = build_inventory(
         state=state,
         runtime=runtime,
-        update_versions={"installed-plugin": "2.0.0"},
         distributions=[active_dist, disabled_dist, installed_dist, no_plugin_dist],
     )
     by_key = {record.distribution_key: record for record in records}
@@ -369,8 +525,7 @@ def test_inventory_groups_entry_points_and_resolves_statuses(
     assert disabled.enabled is False
     assert disabled.analyzers == ()
     installed = by_key["installed-plugin"]
-    assert installed.status == "update-available"
-    assert installed.update_version == "2.0.0"
+    assert installed.status == "installed"
     assert installed.editable is True
     assert installed.source.kind == "local-directory"
     assert installed.source.value == "/work/source"
@@ -378,7 +533,6 @@ def test_inventory_groups_entry_points_and_resolves_statuses(
     restart_records = build_inventory(
         state=state,
         runtime=runtime,
-        update_versions={"installed-plugin": "2.0.0"},
         pending_restart_keys=("managed-plugin",),
         distributions=[active_dist, disabled_dist, installed_dist],
     )

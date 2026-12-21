@@ -26,8 +26,14 @@ from sattlint.findings.kinds import finding_kind_metadata
 from tests.helpers.plugin_distribution import make_distribution
 
 
+def _no_entry_points(*, group: str) -> EntryPoints:
+    del group
+    return EntryPoints()
+
+
 @pytest.fixture(autouse=True)
-def _clean_registry() -> Iterator[None]:
+def _clean_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setattr(plugin_module, "entry_points", _no_entry_points)
     clear_registered_plugin_analyzers()
     yield
     clear_registered_plugin_analyzers()

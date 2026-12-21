@@ -47,8 +47,14 @@ from sattlint.findings.kinds import FindingKindMetadata, register_finding_kinds
 from sattlint.models.severity import Severity
 
 
+def _no_entry_points(*, group: str) -> EntryPoints:
+    del group
+    return EntryPoints()
+
+
 @pytest.fixture(autouse=True)
-def _clean_plugin_state() -> Iterator[None]:
+def _clean_plugin_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setattr(plugin_module, "entry_points", _no_entry_points)
     clear_registered_plugin_analyzers()
     yield None
     clear_registered_plugin_analyzers()
@@ -108,7 +114,7 @@ def test_entry_point_plugin_analyzer_runs_with_shared_artifacts(monkeypatch: pyt
     assert report.summary().splitlines()[1] == "Target: Root"
     shared = context.shared_artifacts
     assert shared is not None
-    assert shared.artifacts[analyzer_plugin_fixture.FIXTURE_ARTIFACT_KEY.name] == ["Root"]
+    assert shared.artifacts[analyzer_plugin_fixture.FIXTURE_ARTIFACT_KEY] == ["Root"]
 
 
 def test_entry_point_discovery_runs_once_until_state_is_cleared(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -162,6 +168,12 @@ def test_entry_point_discovery_surfaces_metadata_failures(monkeypatch: pytest.Mo
 
 
 def test_register_analyzer_validates_plugin_contract() -> None:
+    with pytest.raises(ValueError, match="must be non-empty"):
+
+        @register_analyzer(key="  ", version="1")
+        def empty_key(context: AnalysisContext) -> SimpleReport:
+            return SimpleReport(name=context.base_picture.header.name)
+
     with pytest.raises(ValueError, match="non-empty version"):
 
         @register_analyzer(key="empty-version", version=" ")
@@ -271,6 +283,31 @@ def test_shared_artifact_key_requires_a_name() -> None:
         SharedArtifactKey("   ")
 
 
+def test_shared_artifact_keys_with_the_same_name_do_not_collide() -> None:
+    shared = AnalysisSharedArtifacts()
+    context = build_analysis_context(_base_picture(), shared_artifacts=shared)
+    first_key: SharedArtifactKey[str] = SharedArtifactKey("tests.shared_name")
+    second_key: SharedArtifactKey[str] = SharedArtifactKey("tests.shared_name")
+    builds: list[str] = []
+
+    def _build_first() -> str:
+        builds.append("first")
+        return "first"
+
+    def _build_second() -> str:
+        builds.append("second")
+        return "second"
+
+    first = shared_artifact(context, first_key, _build_first)
+    second = shared_artifact(context, second_key, _build_second)
+
+    assert first == "first"
+    assert second == "second"
+    assert shared.artifacts[first_key] == "first"
+    assert shared.artifacts[second_key] == "second"
+    assert builds == ["first", "second"]
+
+
 def test_shared_variable_analysis_reuses_the_built_in_foundation() -> None:
     shared = AnalysisSharedArtifacts()
     context = build_analysis_context(_base_picture(), shared_artifacts=shared)
@@ -362,6 +399,44 @@ def test_plugin_settings_reject_invalid_shapes(plugin_settings_value: object, ke
 
     assert not validation.passed
     assert any(error.key_path == key_path for error in validation.errors)
+
+
+def test_register_analyzer_registers_declared_kinds_with_default_severity_and_curated_metadata() -> None:
+    @register_analyzer(
+        key="kind-defaults",
+        version="1",
+        default_severity="error",
+        kinds=("plugin.defaulted", "plugin.curated"),
+        kind_metadata={"plugin.curated": FindingKindMetadata("info", "Curated kind")},
+    )
+    def run(context: AnalysisContext) -> SimpleReport:
+        return SimpleReport(name=context.base_picture.header.name)
+
+    assert finding_severity("plugin.defaulted") == "error"
+    assert kind_human_label("plugin.defaulted") == "Defaulted"
+    assert finding_severity("plugin.curated") == "info"
+    assert kind_human_label("plugin.curated") == "Curated kind"
+
+
+def test_register_analyzer_rejects_declared_kind_collisions_without_metadata() -> None:
+    with pytest.raises(ValueError, match="reserved by a built-in analyzer"):
+
+        @register_analyzer(key="builtin-kind-collision", version="1", kinds=("unused",))
+        def builtin_collision(context: AnalysisContext) -> SimpleReport:
+            return SimpleReport(name=context.base_picture.header.name)
+
+    @register_analyzer(key="plugin-kind-owner", version="1", kinds=("plugin.shared",))
+    def owner(context: AnalysisContext) -> SimpleReport:
+        return SimpleReport(name=context.base_picture.header.name)
+
+    with pytest.raises(ValueError, match="already registered"):
+
+        @register_analyzer(key="plugin-kind-collider", version="1", kinds=("plugin.shared",))
+        def collider(context: AnalysisContext) -> SimpleReport:
+            return SimpleReport(name=context.base_picture.header.name)
+
+    assert [spec.key for spec in get_registered_plugin_analyzers()] == ["plugin-kind-owner"]
+    assert finding_severity("plugin.shared") == "warning"
 
 
 def test_plugin_register_analyzer_carries_version_category_and_scope() -> None:

@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import ast
 import re
+from importlib.metadata import EntryPoints
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader
 
+from sattlint.analyzers import plugin as plugin_module
 from sattlint.analyzers import registry as registry_module
 from sattlint.analyzers._registry_dispatch import run_registry_analyzer
 from sattlint.analyzers._registry_spec_templates import AnalyzerSpecTemplate, default_spec_templates
@@ -349,8 +351,14 @@ def test_ensure_foundation_builds_once_and_memoizes() -> None:
 # ---- Phase G: public register_analyzer developer API ----
 
 
+def _no_entry_points(*, group: str) -> EntryPoints:
+    del group
+    return EntryPoints()
+
+
 @pytest.fixture(autouse=True)
-def _clean_plugin_registry():
+def _clean_plugin_registry(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(plugin_module, "entry_points", _no_entry_points)
     clear_registered_plugin_analyzers()
     yield
     clear_registered_plugin_analyzers()
