@@ -25,7 +25,10 @@ _LARGE_SIZE = (140, 50)
 
 
 @pytest.fixture(autouse=True)
-def _snapshot_project(tmp_path: Path) -> Iterator[None]:
+def _snapshot_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    # The snapshots pin the rendered palette. NO_COLOR changes Rich's color
+    # resolution in the session process, so hide it from snapshot rendering.
+    monkeypatch.delenv("NO_COLOR", raising=False)
     root = tmp_path / "projects"
     root.mkdir()
     support._test_project_root = root
