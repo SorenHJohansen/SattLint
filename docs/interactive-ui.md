@@ -338,8 +338,8 @@ listed as removable plugins.
   to remove selected analyzer keys and owned plugin settings namespaces from
   the currently open configuration. Other project files must be updated
   separately.
-- **Refresh inventory** rereads installed distributions and registry state, for
-  example after installing, updating, or removing a plugin outside SattLint.
+- The inventory refreshes when the Plugins view opens and after plugin
+  operations. Plugin actions stay disabled until a plugin row is selected.
 - Installing or removing modifies the environment with `uv pip` when available,
   otherwise `<sys.executable> -m pip`. System, base, and externally managed
   (PEP 668) interpreters are refused. Installing and verification run in child
