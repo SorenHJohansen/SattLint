@@ -238,7 +238,10 @@ def _state_lock(state_path: Path) -> Generator[None]:
     while descriptor is None:
         try:
             descriptor = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
+        except (FileExistsError, PermissionError):
+            # Windows reports a lock file that another thread is deleting as a
+            # permission error instead of FileExistsError. Treat both as
+            # contention and retry until the lock is free or the timeout passes.
             if _lock_is_stale(lock_path):
                 with suppress(OSError):
                     lock_path.unlink()
