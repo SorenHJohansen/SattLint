@@ -32,6 +32,8 @@ class SemanticIndexHost(Protocol):
 
     base_picture: BasePicture
     build_reference_index: bool
+    collect_references: bool
+    collect_call_signatures: bool
     context_builder: ContextBuilder
     unavailable_libraries: set[str]
     _references_by_source: dict[SourceFileKey, list[ReferenceOccurrence]]
@@ -112,6 +114,8 @@ class SemanticIndexReferenceSupportMixin:
         source_library: str | None,
         variable_filter: Callable[[Variable], bool] | None = None,
     ) -> None:
+        if not self.collect_references:
+            return
         file_key = reference_file_key(source_file, source_library)
         if file_key is None or node is None:
             return
@@ -182,6 +186,8 @@ class SemanticIndexReferenceSupportMixin:
         source_file: str | None,
         source_library: str | None,
     ) -> None:
+        if not self.collect_call_signatures:
+            return
         source_file_name = Path(str(source_file)).name if source_file is not None else None
         for site in iter_call_sites(node):
             signature = resolve_call_signature(site.name)

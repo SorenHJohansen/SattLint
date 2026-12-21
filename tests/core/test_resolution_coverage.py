@@ -24,6 +24,7 @@ from sattline_parser.models.ast_model import (
 )
 
 from sattlint.models.project_graph import ProjectGraph
+from sattlint.resolution import CanonicalPath
 from sattlint.resolution._alias_utils import find_all_aliases, find_all_aliases_upstream
 from sattlint.resolution.common import (
     ModuleTypeResolutionCache,
@@ -64,6 +65,15 @@ def _as_submodules(
     nodes: list[object],
 ) -> list[SingleModule | FrameModule | ModuleTypeInstance]:
     return cast(list[SingleModule | FrameModule | ModuleTypeInstance], nodes)
+
+
+def test_canonical_path_key_is_cached_and_matches_segment_identity() -> None:
+    path = CanonicalPath(("BasePicture", "StartMaster", "Record"))
+
+    expected = tuple(identifier_key(segment) for segment in path.segments)
+    assert path.key() == expected
+    assert path.key() is path.key()
+    assert path.join("Field").key() == (*expected, identifier_key("Field"))
 
 
 # ---------------------------------------------------------------------------

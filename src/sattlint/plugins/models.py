@@ -11,7 +11,6 @@ type PluginStatus = Literal[
     "installed",
     "restart-required",
     "failed",
-    "update-available",
 ]
 type PluginSourceKind = Literal["package-index", "git", "wheel", "local-directory", "unknown"]
 
@@ -74,7 +73,6 @@ class PluginRecord:
     enabled: bool
     loaded: bool
     failure: str = ""
-    update_version: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +133,7 @@ class PluginOperationResult:
     output: str
     error: str = ""
     changed_environment: bool = False
+    state_error: str = ""
 
 
 @dataclass(frozen=True, slots=True)

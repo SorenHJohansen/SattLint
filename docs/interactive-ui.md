@@ -319,16 +319,18 @@ Python environment. Built-in analyzers and in-process registrations are not
 listed as removable plugins.
 
 - The list groups all entry points and analyzers from one distribution. Each
-  row shows its name, version, status, short description, analyzer count, and
-  source. Select a row to see its distribution, version, status, and source.
+  row shows its name, version, status, analyzer count, and short summary.
+  Select a row to see its distribution, version, status, and source.
 - **Install plugin...** opens the install popup. Enter the analyzer source
   directory containing `pyproject.toml` or enter a Git repository URL such as
   `https://github.com/owner/repo` or `git+https://host/repo@tag`, then click
   **Install**. **Browse folder** sits in the same button row as **Install** and
   **Cancel** to pick a local source directory. The source is installed into the
   active Python environment. Invalid sources are rejected before installation,
-  the operation reports its progress, and a centered success or failure screen
-  shows the result and any installer output with a scrollable body.
+  the operation reports its progress, and a centered result screen shows the
+  outcome with a scrollable body. A successful install shows its confirmation
+  message and **Close**; a failed or cancelled operation also shows the
+  installer output and **Copy output**.
 - Updates are managed by the user outside SattLint, by updating the plugin in
   the active Python environment or reinstalling an updated source. The view
   does not check for updates or update plugins automatically.
@@ -339,7 +341,9 @@ listed as removable plugins.
   the currently open configuration. Other project files must be updated
   separately.
 - The inventory refreshes when the Plugins view opens and after plugin
-  operations. Plugin actions stay disabled until a plugin row is selected.
+  operations. **Disable** and **Remove** stay disabled until a plugin row is
+  selected, while **Install** stays available except while another operation is
+  running.
 - Installing or removing modifies the environment with `uv pip` when available,
   otherwise `<sys.executable> -m pip`. System, base, and externally managed
   (PEP 668) interpreters are refused. Installing and verification run in child

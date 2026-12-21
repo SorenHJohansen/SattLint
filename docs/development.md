@@ -366,17 +366,21 @@ Contract:
 
 - the entry point must point to a zero-argument callable that registers one or
   more analyzers before it returns;
-- every analyzer must declare a non-empty report cache `version`, and that
-  version changes when the analyzer's findings change;
+- `register_analyzer` requires a non-empty report cache `version` keyword
+  argument, and that version changes when the analyzer's findings change;
 - `category` is `correctness`, `heuristic`, or `style`; `scope` is `per-target`
   or `per-run`;
-- the key must not collide with a built-in analyzer or another plugin analyzer;
-- kinds named in `kind_metadata` must also appear in `kinds`; plugin kinds and
-  labels must not collide with built-in or other plugin kinds, and a plugin
-  finds its per-kind severity and label through the same finding-kind table as
-  built-in analyzers;
-- entry points are discovered once per process, in entry point name order, and
-  a broken entry point fails explicitly instead of being skipped;
+- the analyzer key must be non-empty and must not collide with a built-in
+  analyzer or another plugin analyzer (matched case-insensitively);
+- every kind listed in `kinds` is registered for the analyzer. Kinds named in
+  `kind_metadata` must also appear in `kinds`, and kinds without metadata use
+  the analyzer's `default_severity`. Plugin kinds and labels must not collide
+  with built-in or other plugin kinds, and a plugin finds its per-kind severity
+  and label through the same finding-kind table as built-in analyzers;
+- entry points are discovered once per process in
+  `(distribution_key, entry_point_name, entry_point_value)` order, and a
+  broken entry point is recorded as a failure with its partial registrations
+  rolled back instead of being skipped;
 - plugin analyzers run in every process that needs the catalogue, including the
   interactive shell's analysis child process, because discovery happens in the
   registry rather than in a wrapper;
@@ -423,9 +427,15 @@ A project file never installs, activates, removes, or loads a plugin. The
 manager refuses system and externally managed Python environments, protects
 SattLint and its runtime dependency closure from dependency changes, verifies
 new installations in a short-lived subprocess, and requires a restart after
-environment or activation changes. Installation and verification are not a
-security sandbox: plugins are third-party Python code and may execute during
-installation and loading. See [Interactive UI](interactive-ui.md#plugins-view).
+environment or activation changes. SattLint does not check for plugin updates
+or update installed plugins automatically. To update a plugin, install the new
+version again from its source directory, Git URL, or package requirement. The
+disabled plugin record keeps the analyzer and settings metadata that was
+available when it was disabled, so a plugin installed outside the Plugins view
+still keeps its analyzers and settings namespaces after a restart.
+Installation and verification are not a security sandbox: plugins are
+third-party Python code and may execute during installation and loading. See
+[Interactive UI](interactive-ui.md#plugins-view).
 
 #### In-process analyzer registration
 

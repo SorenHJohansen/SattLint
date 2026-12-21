@@ -167,6 +167,58 @@ def test_plugin_mixin_row_detail_and_refresh(monkeypatch: pytest.MonkeyPatch) ->
     asyncio.run(_run())
 
 
+def test_plugin_mixin_selection_highlight_survives_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _run() -> None:
+        current_records: list[tuple[PluginRecord, ...]] = [
+            (_record(), _record(key="second-plugin", distribution="Second-Plugin"))
+        ]
+        monkeypatch.setattr(plugins_ui, "build_inventory", lambda **kwargs: current_records[0])
+        app_instance = support.make_textual_app()
+        async with app_instance.run_test(size=support.MINIMUM_TERMINAL_SIZE) as pilot:
+            await pilot.press("ctrl+6")
+            await pilot.pause()
+            list_view = app_instance.query_one("#plugins-listview", plugins_ui.ListView)
+            assert len(list_view.children) == 2
+            list_view.index = 1
+            await pilot.pause()
+            assert app_instance._plugins_selected_key == "second-plugin"
+            assert [child.has_class("-highlight") for child in list_view.children] == [False, True]
+
+            existing_items = tuple(list_view.children)
+            plugins_ui._plugins_refresh_view(app_instance)
+            await pilot.pause()
+            await pilot.pause()
+            assert tuple(list_view.children) == existing_items
+            assert list_view.index == 1
+            assert app_instance._plugins_selected_key == "second-plugin"
+            assert [child.has_class("-highlight") for child in list_view.children] == [False, True]
+
+            current_records[0] = (
+                _record(status="disabled", enabled=False),
+                _record(key="second-plugin", distribution="Second-Plugin", status="disabled", enabled=False),
+            )
+            plugins_ui._plugins_refresh_view(app_instance)
+            for _ in range(10):
+                await pilot.pause()
+                if list_view.index == 1:
+                    break
+            assert app_instance._plugins_selected_key == "second-plugin"
+            assert list_view.index == 1
+            assert [child.has_class("-highlight") for child in list_view.children] == [False, True]
+
+            list_view.index = 0
+            await pilot.pause()
+            assert app_instance._plugins_selected_key == "fixture-plugin"
+            assert [child.has_class("-highlight") for child in list_view.children] == [True, False]
+            detail = support.query_any_screen(app_instance, "#plugins-detail")
+            assert "Fixture-Plugin" in str(detail.renderable)
+            assert app_instance.query_one("#plugins-disable", plugins_ui.Button).disabled is False
+            plugins_ui._apply_plugins_list_index(list_view, 99)
+            assert list_view.index == 0
+
+    asyncio.run(_run())
+
+
 def test_plugin_mixin_empty_state_disables_actions(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _run() -> None:
         monkeypatch.setattr(plugins_ui, "build_inventory", lambda **kwargs: ())
@@ -287,16 +339,60 @@ def test_plugin_mixin_install_finished_sets_restart_state(monkeypatch: pytest.Mo
     asyncio.run(_run())
 
 
+def test_plugin_worker_success_through_install_finished_sets_single_line_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(plugins_ui, "install_plugin_source", lambda *args, **kwargs: _outcome())
+    modal = _WorkerInstallModal()
+    modal._install_source = "source"
+    modal._operation_worker(threading.Event())
+    result = modal.results[-1]
+    assert result.ok is True
+    assert result.status_message == "Plugin installed. Restart SattLint before running another analysis."
+    assert "Contributed analyzers:" in result.message
+
+    async def _run() -> None:
+        monkeypatch.setattr(plugins_ui, "build_inventory", lambda **kwargs: (_record(),))
+        app_instance = support.make_textual_app()
+        pushed: list[object] = []
+        monkeypatch.setattr(
+            app_instance,
+            "push_screen",
+            lambda screen, callback=None: pushed.append(screen),
+        )
+        async with app_instance.run_test(size=support.MINIMUM_TERMINAL_SIZE) as pilot:
+            await pilot.press("ctrl+6")
+            await pilot.pause()
+            plugins_ui._plugins_install_finished(app_instance, result)
+            await pilot.pause()
+            assert "?" not in app_instance._status_message
+            assert app_instance._status_message.startswith("Plugin installed")
+            assert app_instance._status_message_level == "success"
+            assert isinstance(pushed[-1], plugins_ui._PluginResultModal)
+
+            fallback = plugins_ui._PluginInstallModalResult(
+                ok=False,
+                title="Installation failed",
+                message="First failure line.\nSecond failure line.",
+            )
+            plugins_ui._plugins_install_finished(app_instance, fallback)
+            await pilot.pause()
+            assert app_instance._status_message == "First failure line. Second failure line."
+
+    asyncio.run(_run())
+
+
 def test_plugin_mixin_disable_enable_and_remove_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _run() -> None:
         records = (_record(),)
         monkeypatch.setattr(plugins_ui, "build_inventory", lambda **kwargs: records)
-        state_calls: list[tuple[str, bool]] = []
-        monkeypatch.setattr(
-            plugins_ui.service,
-            "set_plugin_disabled",
-            lambda key, disabled: state_calls.append((key, disabled)) or object(),
-        )
+        state_calls: list[tuple[str, bool, str]] = []
+
+        def _set_plugin_disabled(key: str, disabled: bool, *, record: plugins_ui.PluginRecord | None = None) -> object:
+            state_calls.append((key, disabled, "" if record is None else record.distribution_key))
+            return object()
+
+        monkeypatch.setattr(plugins_ui.service, "set_plugin_disabled", _set_plugin_disabled)
         monkeypatch.setattr(
             plugins_ui.service,
             "remove_plugin_record",
@@ -318,7 +414,7 @@ def test_plugin_mixin_disable_enable_and_remove_cleanup(monkeypatch: pytest.Monk
             assert request is not None
             app_instance._resolve_request(request, True)
             await pilot.pause()
-            assert state_calls == [("fixture-plugin", True)]
+            assert state_calls == [("fixture-plugin", True, "fixture-plugin")]
             assert app_instance._plugins_restart_required is True
 
             choice = plugins_ui._PluginRemoveChoice(remove_analyzer_keys=True, remove_settings_namespaces=True)
@@ -635,6 +731,53 @@ def test_plugin_mixin_remove_action_and_operation_thread(monkeypatch: pytest.Mon
     asyncio.run(_run())
 
 
+def test_plugin_mixin_remove_reports_unexpected_error_and_state_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _run() -> None:
+        monkeypatch.setattr(plugins_ui, "build_inventory", lambda **kwargs: (_record(),))
+        monkeypatch.setattr(plugins_ui.installer, "reverse_dependencies", lambda name, requirements=None: ())
+        app_instance = support.make_textual_app()
+        errors: list[tuple[str, str]] = []
+        app_instance._report_error = lambda title, message: errors.append((title, message))
+        monkeypatch.setattr(
+            plugins_ui.service,
+            "remove_plugin_record",
+            lambda record: (_ for _ in ()).throw(RuntimeError("boom")),
+        )
+        async with app_instance.run_test(size=support.MINIMUM_TERMINAL_SIZE) as pilot:
+            await pilot.press("ctrl+6")
+            await pilot.pause()
+            app_instance._plugins_select_index(0)
+            plugins_ui._plugins_remove_confirmed(
+                app_instance,
+                _record(),
+                plugins_ui._PluginRemoveChoice(False, False),
+            )
+            for _ in range(40):
+                await pilot.pause()
+                if not app_instance._plugins_operation_running:
+                    break
+            assert errors == [("Plugin removal failed", "Removal failed: RuntimeError: boom")]
+            app_instance._report_error = lambda title, message: None
+            plugins_ui._plugins_remove_finished(
+                app_instance,
+                _record(),
+                plugins_ui._PluginRemoveChoice(False, False),
+                PluginOperationResult(
+                    True,
+                    False,
+                    "removed",
+                    changed_environment=True,
+                    state_error="Plugin was removed, but its management record could not be cleared: OSError: full",
+                ),
+            )
+            await pilot.pause()
+            assert app_instance._plugins_restart_required is True
+            assert app_instance._status_message_level == "warning"
+            assert "could not be cleared" in app_instance._status_message
+
+    asyncio.run(_run())
+
+
 def test_plugin_mixin_busy_and_cancel_edge_cases(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _run() -> None:
         monkeypatch.setattr(plugins_ui, "build_inventory", lambda **kwargs: (_record(),))
@@ -722,6 +865,14 @@ def test_plugin_modal_wrappers_and_result_modal(monkeypatch: pytest.MonkeyPatch,
             )
             app_instance.push_screen(modal, callback=results.append)
             await pilot.pause()
+            short_body = modal.query_one("#plugin-result-body", plugins_ui.VerticalScroll)
+            short_height = short_body.region.height
+            await pilot.resize_terminal(140, 50)
+            await pilot.pause()
+            await pilot.pause()
+            assert short_body.region.height == short_height
+            await pilot.resize_terminal(*support.MINIMUM_TERMINAL_SIZE)
+            await pilot.pause()
             with pytest.raises(NoMatches):
                 modal.query_one("#plugin-result-output")
             with pytest.raises(NoMatches):
@@ -762,9 +913,11 @@ def test_plugin_modal_wrappers_and_result_modal(monkeypatch: pytest.MonkeyPatch,
             assert close.region.height == 3
             assert actions.region.bottom == dialog.content_region.bottom
             assert close.region.bottom <= scrolling.size.height
+            long_height = body.region.height
             await pilot.resize_terminal(140, 50)
             await pilot.pause()
             await pilot.pause()
+            assert body.region.height > long_height
             assert close.region.height == 3
             assert actions.region.bottom == dialog.content_region.bottom
             assert close.region.bottom <= scrolling.size.height
@@ -825,6 +978,25 @@ def test_plugin_modal_wrappers_and_result_modal(monkeypatch: pytest.MonkeyPatch,
         assert modal3.results[-1].ok is False
         assert modal3.results[-1].title == "Plugin verification failed"
         assert modal3.results[-1].environment_changed is True
+
+        state_error_outcome = InstallOutcome(
+            result=PluginOperationResult(
+                True,
+                False,
+                "ok",
+                changed_environment=True,
+                state_error="Plugin was installed, but its management record could not be saved: OSError: full",
+            ),
+            verification=None,
+            distribution_key="fixture-plugin",
+        )
+        monkeypatch.setattr(plugins_ui, "install_plugin_source", lambda *args, **kwargs: state_error_outcome)
+        modal3._operation_worker(threading.Event())
+        assert modal3.results[-1].ok is False
+        assert modal3.results[-1].title == "Plugin state could not be saved"
+        assert modal3.results[-1].environment_changed is True
+        assert "\nRestart SattLint" in modal3.results[-1].message
+        assert "?" not in modal3.results[-1].status_message
 
         cancelled_install = InstallOutcome(
             result=PluginOperationResult(
@@ -929,7 +1101,7 @@ def test_plugin_mixin_remaining_action_branches(monkeypatch: pytest.MonkeyPatch)
             monkeypatch.setattr(
                 plugins_ui.service,
                 "set_plugin_disabled",
-                lambda key, disabled: (_ for _ in ()).throw(OSError("disk full")),
+                lambda key, disabled, **kwargs: (_ for _ in ()).throw(OSError("disk full")),
             )
             app_instance._report_error = lambda title, message: setattr(app_instance, "_error_modal_active", True)
             app_instance._resolve_request(request, True)

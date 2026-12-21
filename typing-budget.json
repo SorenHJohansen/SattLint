@@ -177,7 +177,7 @@
   "src/sattlint/analyzers/framework/_shared_analysis.py": {
     "any": 0,
     "cast": 1,
-    "object": 3,
+    "object": 4,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1787,7 +1787,7 @@
   "tests/app/test_app_textual_plugins.py": {
     "any": 0,
     "cast": 0,
-    "object": 38,
+    "object": 40,
     "pyright": 1,
     "type_ignore": 4
   },
@@ -2480,7 +2480,7 @@
   "tests/plugins/test_plugin_inventory_state.py": {
     "any": 0,
     "cast": 0,
-    "object": 1,
+    "object": 3,
     "pyright": 0,
     "type_ignore": 1
   },

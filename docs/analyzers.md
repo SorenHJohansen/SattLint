@@ -27,7 +27,7 @@ exactly like built-in analyzers, and they share the same per-target analysis
 artifacts so neither built-in nor plugin code repeats derived work. See
 [Development](development.md#analyzer-plugins) for the plugin contract and
 packaging, and [Interactive UI](interactive-ui.md#plugins-view) for installing,
-updating, disabling, and removing plugins from the Textual shell. Plugin
+disabling, and removing plugins from the Textual shell. Plugin
 installation changes the active Python environment, activation is stored in
 user-level plugin state, selection stays in the `.slproj`, and settings live in
 `[analysis.plugin_settings]`.
