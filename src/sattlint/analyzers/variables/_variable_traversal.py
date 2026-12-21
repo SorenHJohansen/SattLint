@@ -22,7 +22,7 @@ from sattlint.parser_api import (
 )
 from sattlint.parser_api import Sequence as SFCSequence
 
-from ...resolution.scope import ScopeContext
+from ...resolution import ScopeContext
 from ._variable_traversal_support import (
     _handle_function_call,
     _mark_var_by_basename,

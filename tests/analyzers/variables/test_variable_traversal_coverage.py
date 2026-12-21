@@ -63,7 +63,7 @@ from sattlint.parser_api import (
     VarTail,
 )
 from sattlint.reporting.variables_report import RecordComponentOrderIssue
-from sattlint.resolution.scope import ScopeContext
+from sattlint.resolution import ScopeContext
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import hdr as _hdr
 
@@ -565,6 +565,22 @@ def test_record_component_field_name_rejects_datatypes_without_fields(
     )
 
     assert field_name == expected
+
+
+def test_record_component_field_name_without_a_record_graph_returns_none() -> None:
+    variable = Variable(name="GraphlessRec", datatype="PayloadRecord")
+
+    field_name = support_module._record_component_field_name(
+        cast(VariablesAnalyzer, object()),
+        variable=variable,
+        field_path="",
+        component_index=1,
+        fn_name="GetRecordComponent",
+        syntactic_ref="GraphlessRec",
+        path=["Root"],
+    )
+
+    assert field_name is None
 
 
 def test_record_component_issue_is_skipped_when_the_kind_is_not_selected() -> None:

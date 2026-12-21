@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -13,7 +12,7 @@ from sattlint.parser_api import BasePicture, FrameModule, ModuleTypeDef, ModuleT
 from ..cache.decoding import as_object_list, as_object_mapping
 from ..config.types import ConfigDict
 from ..models.project_graph import ProjectGraph
-from ..resolution.common import resolve_moduletype_def_strict
+from ..resolution import SemanticSession
 from ..runs import (
     DEFAULT_RUN_HISTORY_LIMIT,
     RunAnalyzerRecord,
@@ -103,16 +102,7 @@ def _unit_stem_key(origin_file: str) -> str:
 
 
 def snapshot_module_tree(base_picture: BasePicture, graph: ProjectGraph, target_name: str) -> RunModuleRecord:
-    definitions: dict[str, list[ModuleTypeDef]] = {}
-    for definition in (*(base_picture.moduletype_defs or []), *graph.moduletype_defs.values()):
-        bucket = definitions.setdefault(identifier_key(definition.name), [])
-        if all(definition is not existing for existing in bucket):
-            bucket.append(definition)
-
-    # A module type is resolved once per (name, library, file) instead of once per
-    # instance: the same instance type recurs throughout a project's tree, and the
-    # strict resolution is O(defined types) per call. The name and library are
-    # SattLine identifiers; the source file is a path, keyed by its own rule.
+    session = SemanticSession(base_picture, graph=graph)
     resolved_types: dict[tuple[str, str, str], ModuleTypeDef | None] = {}
 
     def resolve_type(module: ModuleTypeInstance, library: str | None, source_file: str | None) -> ModuleTypeDef | None:
@@ -123,15 +113,11 @@ def snapshot_module_tree(base_picture: BasePicture, graph: ProjectGraph, target_
         )
         if cache_key in resolved_types:
             return resolved_types[cache_key]
-        definition: ModuleTypeDef | None = None
-        with suppress(ValueError):
-            definition = resolve_moduletype_def_strict(
-                base_picture,
-                module.moduletype_name,
-                current_library=library,
-                current_file=source_file,
-                moduletype_index=definitions,
-            )
+        definition = session.resolve_moduletype(
+            module.moduletype_name,
+            current_library=library,
+            current_file=source_file,
+        ).moduletype
         resolved_types[cache_key] = definition
         return definition
 

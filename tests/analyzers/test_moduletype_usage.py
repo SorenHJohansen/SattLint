@@ -202,7 +202,10 @@ def test_module_type_usage_reports_an_in_file_only_type_without_a_consumer() -> 
 def test_module_type_usage_external_invocation_is_a_use() -> None:
     library = _picture()
     consumer = _picture("Consumer", definitions=[], instances=[_instance("ProgramInstance")])
-    graph = ProjectGraph(ast_by_name={"EquipmentLib": library, "Consumer": consumer})
+    graph = ProjectGraph(
+        ast_by_name={"EquipmentLib": library, "Consumer": consumer},
+        source_dependencies={"CONSUMER": {"EQUIPMENTLIB"}},
+    )
 
     assert analyze_moduletype_usage(library, AnalysisContext(library, graph)).issues == []
 
@@ -210,7 +213,10 @@ def test_module_type_usage_external_invocation_is_a_use() -> None:
 def test_module_type_usage_counts_consumer_graph_invocations() -> None:
     library = _picture()
     consumer = _picture("Consumer", definitions=[], instances=[_instance("EquipmentInstance")])
-    graph = ProjectGraph(ast_by_name={"EquipmentLib": library, "Consumer": consumer})
+    graph = ProjectGraph(
+        ast_by_name={"EquipmentLib": library, "Consumer": consumer},
+        source_dependencies={"CONSUMER": {"EQUIPMENTLIB"}},
+    )
 
     report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
 
@@ -238,6 +244,7 @@ def test_module_type_usage_keeps_same_named_library_types_separate() -> None:
     graph = ProjectGraph(
         ast_by_name={"EquipmentLib": library, "OtherLib": other_library, "Consumer": consumer},
         library_dependencies={"CONSUMER": {"OTHERLIB"}},
+        source_dependencies={"CONSUMER": {"OTHERLIB"}},
     )
 
     report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
@@ -458,6 +465,9 @@ def test_in_file_invocations_never_count_as_a_consumer(invocations: int) -> None
 def test_a_single_invocation_from_another_file_means_the_type_is_used() -> None:
     library = _picture(instances=[])
     consumer = _picture("Consumer", definitions=[], instances=[_instance("ProgramInstance")])
-    graph = ProjectGraph(ast_by_name={"EquipmentLib": library, "Consumer": consumer})
+    graph = ProjectGraph(
+        ast_by_name={"EquipmentLib": library, "Consumer": consumer},
+        source_dependencies={"CONSUMER": {"EQUIPMENTLIB"}},
+    )
 
     assert analyze_moduletype_usage(library, AnalysisContext(library, graph)).issues == []

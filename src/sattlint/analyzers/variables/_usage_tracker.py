@@ -11,7 +11,7 @@ from ...resolution.paths import CanonicalPathKey
 if TYPE_CHECKING:
     from sattlint.parser_api import Variable
 
-    from ...resolution.scope import ScopeContext
+    from ...resolution import ScopeContext
 
 
 class UsageTracker:

@@ -35,7 +35,7 @@ from ...reporting.variables_report import (
     VariableIssue,
     WriteWithoutEffectIssue,
 )
-from ...resolution.scope import ScopeContext
+from ...resolution import ScopeContext
 from ...utils.casefolding import identifier_key
 from ..reset_contamination import detect_reset_contamination
 from ..shared._walk_utils import NestedModule
@@ -255,7 +255,7 @@ def _reset_analysis_state(self: VariablesAnalyzer) -> None:
     self._param_mapping_issue_indexes = {}
     context_builder = getattr(self, "context_builder", None)
     if context_builder is not None:
-        context_builder.issues = self._issues
+        context_builder.issues = cast(list[object], self._issues)
     _clear_or_set("_analysis_warnings", [])
     _clear_or_set("_warned_ambiguous_types", set[str]())
     self._last_status_message = None
@@ -405,16 +405,21 @@ def _has_sequences(self: VariablesAnalyzer, node: object, seen: set[str] | None 
     code = getattr(node, "modulecode", None)
     if getattr(code, "sequences", None):
         return True
-    index = cast(dict[str, tuple[ModuleTypeDef, ...]], getattr(self, "typedef_index", None) or {})
     for child in cast(list[NestedModule], getattr(node, "submodules", None) or []):
         if isinstance(child, ModuleTypeInstance):
             key = identifier_key(child.moduletype_name)
             if key in visited:
                 continue
             visited.add(key)
-            for resolved in index.get(key, ()):
-                if _has_sequences(self, resolved, visited):
-                    return True
+            builder = getattr(self, "context_builder", None)
+            if builder is not None:
+                resolved = builder.resolve_moduletype(child.moduletype_name)
+            else:
+                legacy_index = cast(dict[str, tuple[ModuleTypeDef, ...]], getattr(self, "typedef_index", None) or {})
+                matches = legacy_index.get(key, ())
+                resolved = matches[0] if matches else None
+            if resolved is not None and _has_sequences(self, resolved, visited):
+                return True
             continue
         if _has_sequences(self, child, visited):
             return True
@@ -514,7 +519,7 @@ def _analyze_library_dependency_typedef_usage(self: VariablesAnalyzer) -> None:
 
     self._issues = temp_issues
     self._param_mapping_issue_indexes = {}
-    self.context_builder.issues = temp_issues
+    self.context_builder.issues = cast(list[object], temp_issues)
     consumers = _consumer_moduletype_names(self)
     collect_secure_candidates = _should_collect_issue_kind(self, IssueKind.SECURE_CANDIDATE)
     try:
@@ -839,7 +844,12 @@ reset_analysis_state = _reset_analysis_state
 
 
 def _is_external_typename(self: VariablesAnalyzer, typename: str) -> bool:
-    return identifier_key(typename) not in self.typedef_index
+    bp = cast(BasePicture | None, getattr(self, "bp", None))
+    if bp is None:
+        legacy_index = cast(dict[str, object], getattr(self, "typedef_index", None) or {})
+        return identifier_key(typename) not in legacy_index
+    wanted = identifier_key(typename)
+    return not any(identifier_key(moduletype.name) == wanted for moduletype in (bp.moduletype_defs or []))
 
 
 def _analyze_typedef(self: VariablesAnalyzer, mt: ModuleTypeDef, path: list[str]) -> None:

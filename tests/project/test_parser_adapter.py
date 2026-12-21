@@ -39,6 +39,7 @@ from sattlint.project.parser_adapter import (
     load_parser_project,
     load_parser_projects,
     read_dependency_names,
+    with_load_options,
 )
 
 _SMALL_PROGRAM = (
@@ -764,6 +765,19 @@ def test_a_binding_without_a_cache_dir_loads_hermetically(monkeypatch: pytest.Mo
     load_parser_project(_recording_binding(Path("/p"), None), ["Main"])
 
     assert captured["cache_dir"] is None
+    assert captured["load_graphics"] is True
+    assert captured["load_distribution"] is False
+
+
+def test_with_load_options_returns_the_binding_when_options_match() -> None:
+    binding = _recording_binding(Path("/p"), None)
+
+    assert with_load_options(binding) is binding
+    assert with_load_options(binding, load_graphics=True) is binding
+    disabled = with_load_options(binding, load_graphics=False)
+    assert disabled.load_graphics is False
+    assert disabled.load_distribution is False
+    assert with_load_options(disabled, load_graphics=False) is disabled
 
 
 def test_a_binding_with_a_cache_dir_passes_it_to_the_parser(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

@@ -22,7 +22,6 @@ from sattlint.config.types import AnalysisConfigOverride, ConfigDict, ConfigOver
 from sattlint.models.load_diagnostics import LoadDiagnostics
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.reporting.icf_report import ICFEntry, ICFValidationIssue, ICFValidationReport
-from sattlint.utils.casefolding import identifier_key
 
 _DEFAULT_TARGETS = ["ProgramA", "ProgramB", "ProgramC", "AlphaUnitA", "AlphaUnitB", "Program", "Missing"]
 
@@ -632,22 +631,23 @@ def test_loaded_graph_moduletypes_reach_validation(monkeypatch: pytest.MonkeyPat
 
     def _graph_loader(cfg: ConfigDict, program_name: str) -> tuple[BasePicture, ProjectGraph]:
         del cfg
-        return picture, ProjectGraph(ast_by_name={program_name: picture})
+        graph = ProjectGraph(ast_by_name={program_name: picture})
+        graph.index_from_basepic(picture, program_name=program_name)
+        return picture, graph
 
-    seen_indexes: list[dict[str, list[ModuleTypeDef]] | None] = []
+    seen_moduletypes: list[list[ModuleTypeDef]] = []
 
     def _validate(
-        _base_picture_arg: BasePicture,
+        base_picture_arg: BasePicture,
         _entries: list[ICFEntry],
         *,
         expected_program: str,
         debug: bool = False,
-        moduletype_index: dict[str, list[ModuleTypeDef]] | None = None,
         unavailable_libraries: object = None,
         **_kwargs: object,
     ) -> ICFValidationReport:
         del expected_program, debug, unavailable_libraries
-        seen_indexes.append(moduletype_index)
+        seen_moduletypes.append(list(base_picture_arg.moduletype_defs or []))
         return _report()
 
     monkeypatch.setattr(analyzer_module, "validate_icf_program_entries", _validate)
@@ -658,7 +658,7 @@ def test_loaded_graph_moduletypes_reach_validation(monkeypatch: pytest.MonkeyPat
         program_ast_loader=_graph_loader,
     )
 
-    assert seen_indexes == [{identifier_key("TankType"): [moduletype]}]
+    assert seen_moduletypes == [[moduletype]]
 
 
 def test_icf_is_registered_and_selectable() -> None:

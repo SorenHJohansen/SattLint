@@ -19,12 +19,7 @@ from sattline_parser.ast import FuncCall, FuncCallStmt, VarTail
 
 from sattlint.change_review import _snippet_fn, compute_relevance, compute_semantic_diff
 from sattlint.change_review import loader as loader_module
-from sattlint.change_review._ast_normalize import (
-    _field_pairs,
-    _field_value,
-    normalize_ast_value,
-    statement_shape,
-)
+from sattlint.change_review._ast_normalize import normalize_ast_value, statement_shape
 from sattlint.change_review._code_model import BlockModel
 from sattlint.change_review.artifacts import artifact_base_name, write_review_artifact
 from sattlint.change_review.facts import SymbolFact
@@ -164,55 +159,46 @@ def test_declaration_snippet_prefers_the_span_then_falls_back_to_the_line(tmp_pa
 # ---------------------------------------------------------------------------
 
 
+def test_parser_fingerprint_rejects_values_outside_the_model() -> None:
+    with pytest.raises(TypeError):
+        normalize_ast_value(b"x")
+
+
 @dataclass(frozen=True)
-class _Point:
-    x: int
-
-
-def test_opaque_values_and_dataclass_types_get_an_other_fingerprint() -> None:
-    assert normalize_ast_value(b"x") == ("other", "bytes", "b'x'")
-    assert normalize_ast_value(_Point) == ("other", "type", repr(_Point))
-
-
-def test_field_pairs_ignore_non_sequences_and_malformed_entries() -> None:
-    assert _field_pairs("not-fields") == []
-    assert _field_pairs(((1, 2, 3), ("name", "v"))) == [("name", "v")]
-
-
-def test_field_value_returns_none_when_the_name_is_absent() -> None:
-    assert _field_value((("a", 1), ("b", 2)), "c") is None
-    assert _field_value("not-fields", "c") is None
-    assert _field_value((("a", 1),), "a") == 1
+class _UnregisteredModel:
+    value: int
 
 
 def test_statement_shape_collapses_leaf_values_to_their_type() -> None:
     assert statement_shape(7) == ("value", "int")
-    assert statement_shape(()) == ("value", "tuple")
+    assert statement_shape(()) == ("tuple", ())
+    assert statement_shape(b"x") == ("other", "bytes")
 
 
 def test_statement_shape_of_a_call_statement_keeps_the_call_skeleton() -> None:
     statement = FuncCallStmt(call=FuncCall(name="GetTime", args=()))
 
-    assert statement_shape(normalize_ast_value(statement)) == (
+    assert statement_shape(statement) == (
         "callstmt",
-        ("call", ("prim", "str", "GetTime"), 2),
+        ("call", "GetTime", 0),
     )
 
 
 def test_statement_shape_of_an_unrecognized_dataclass_keeps_its_kind() -> None:
     tail = VarTail(direction="in", value="X")
 
-    assert statement_shape(normalize_ast_value(tail)) == (
+    assert statement_shape(tail) == (
         "dc",
         "VarTail",
-        (("other", "prim"), ("other", "prim")),
+        (("direction", ("value", "str")), ("value", ("value", "str"))),
     )
+    assert statement_shape(_UnregisteredModel(3)) == ("dc", "_UnregisteredModel", (("value", ("value", "int")),))
 
 
 def test_statement_shape_of_a_mapping_sorts_its_entries() -> None:
-    assert statement_shape(normalize_ast_value({"k": "v"})) == (
+    assert statement_shape({"k": "v"}) == (
         "dict",
-        ((("other", "prim"), ("other", "prim")),),
+        ((("value", "str"), ("value", "str")),),
     )
 
 
@@ -220,7 +206,7 @@ def test_statement_shape_of_an_enum_keeps_the_type_name_only() -> None:
     class _Mode(StrEnum):
         OFFICIAL = "official"
 
-    assert statement_shape(normalize_ast_value(_Mode.OFFICIAL)) == ("enum", "_Mode")
+    assert statement_shape(_Mode.OFFICIAL) == ("enum", "_Mode")
 
 
 # ---------------------------------------------------------------------------

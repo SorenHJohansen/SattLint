@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 
 from sattlint.parser_api import FuncCall, VarRef, walk
-from sattlint.resolution.scope import ScopeContext
+from sattlint.resolution import ScopeContext
 
 from ...core.call_signatures import resolve_call_signature
 from ...utils.casefolding import identifier_key

@@ -14,12 +14,14 @@ SUBMODULES
    Writer Invocation
       ( 0.0 , 0.0 , 0.0 , 0.4 , 0.4
        ) : MODULEDEFINITION DateCode_ 1
+   MODULEPARAMETERS
+      SharedValue: integer;
    ModuleDef
    ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )
    ModuleCode
    EQUATIONBLOCK Write COORD 0.0, 0.0 OBJSIZE 1.0, 1.0 :
       SharedValue = 1;
-   ENDDEF (*Writer*);
+   ENDDEF (*Writer*) ( SharedValue => SharedValue );
 
 ModuleDef
 ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )

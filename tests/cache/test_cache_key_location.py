@@ -16,7 +16,6 @@ import pytest
 
 from sattlint import cache as cache_module
 from sattlint.cache import AnalysisReportCache
-from sattlint.cache.classes import ASTCache
 
 
 def _source(tmp_path: Path) -> Path:
@@ -45,10 +44,6 @@ def test_a_planted_untrusted_key_is_refused_and_left_in_place(tmp_path: Path) ->
     report_cache = AnalysisReportCache(tmp_path / "caches")
     assert report_cache.save("key", report={"report": True}, files=[source]) is False
     assert report_cache.load("key") is None
-
-    ast_cache = ASTCache(tmp_path / "caches")
-    with pytest.raises(OSError):
-        ast_cache.save("key", project={"generation": 1}, files=[source])
 
     assert key_path.exists()
     assert key_path.read_bytes() == planted

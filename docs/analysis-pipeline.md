@@ -65,10 +65,10 @@ settings. A failure aborts the run before a target is loaded.
 
 For every configured target, the project application loads a target:
 
-1. The loader checks the AST cache.
-2. A valid cached graph is returned with cache metadata.
-3. Otherwise the parser loads the target closure and the loader indexes it.
-4. The graph records failures, warnings, unavailable libraries, and timings.
+1. The loader builds the parser binding with its per-file AST cache directory.
+2. The parser loads the target closure and SattLint indexes it.
+3. The graph records failures, warnings, unavailable libraries, timings, and
+   the report-cache manifest.
 
 A target that cannot be loaded is recorded as a load failure. The run continues
 to other targets so the user sees every failure. When at least one target loads,

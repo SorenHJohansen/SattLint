@@ -307,7 +307,8 @@ FRAME_MODULE_STRING_SOURCE = """"Syntax version 2.23, date: 2026-06-19-12:00:00.
 BasePicture Invocation
    ( 0.0 , 0.0 , 0.0 , 1.0 , 1.0
     ) : MODULEDEFINITION DateCode_ 1
-
+LOCALVARIABLES
+   FrameText: string := "ParentView";
 SUBMODULES
    FrameRoot Invocation
       ( 0.0 , 0.0 , 0.0 , 1.0 , 1.0
@@ -336,12 +337,15 @@ def test_inference_reads_string_assignments_inside_sequence_steps() -> None:
     assert result.texts == ("InitView",)
 
 
-def test_inference_resolves_frame_module_locals() -> None:
+def test_inference_resolves_frame_scope_through_the_parent_declaration() -> None:
     base_picture = parser_core_parse_source_text(FRAME_MODULE_STRING_SOURCE)
+    engine = _engine(base_picture)
 
-    result = _engine(base_picture).infer("FrameText", module_path=("BasePicture", "FrameRoot"))
+    root_result = engine.infer("FrameText", module_path=("BasePicture",))
+    frame_result = engine.infer("FrameText", module_path=("BasePicture", "FrameRoot"))
 
-    assert result.texts == ("FrameView",)
+    assert root_result.texts == ("FrameView",)
+    assert frame_result.texts == ("FrameView",)
 
 
 def test_inference_stops_when_string_values_are_stable_even_if_an_integer_counter_grows() -> None:

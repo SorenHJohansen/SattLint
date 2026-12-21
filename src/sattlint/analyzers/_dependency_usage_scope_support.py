@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 # pyright: reportPrivateUsage=false
-from typing import Protocol
+from typing import Protocol, cast
 
 from sattlint.parser_api import (
     BasePicture,
@@ -15,9 +15,7 @@ from sattlint.parser_api import (
     VarRef,
 )
 
-from ..resolution.common import resolve_moduletype_def_strict, varname_base
-from ..resolution.context_builder import build_frame_scope
-from ..resolution.scope import ScopeContext
+from ..resolution import ScopeContext, SemanticSession, build_frame_scope, varname_base
 from ..utils.casefolding import identifier_key
 from .shared.variable_utils import matches_root_origin
 
@@ -186,17 +184,24 @@ class DependencyUsageScopeSupportMixin:
         parent_context: ScopeContext,
         child_path: list[str],
     ) -> None:
-        try:
-            moduletype = resolve_moduletype_def_strict(
-                self.bp,
+        builder = getattr(self, "context_builder", None)
+        if builder is not None:
+            moduletype = builder.resolve_moduletype(
                 instance.moduletype_name,
                 current_library=parent_context.current_library,
                 current_file=getattr(parent_context, "current_file", None),
-                unavailable_libraries=self._unavailable_libraries,
-                library_dependencies=getattr(self, "library_dependencies", None),
-                source_dependencies=getattr(self, "source_dependencies", None),
             )
-        except ValueError:
+        else:
+            session = cast(SemanticSession | None, getattr(self, "_semantic_session", None))
+            if session is None:
+                session = SemanticSession(self.bp)
+                object.__setattr__(self, "_semantic_session", session)
+            moduletype = session.resolve_moduletype(
+                instance.moduletype_name,
+                current_library=parent_context.current_library,
+                current_file=getattr(parent_context, "current_file", None),
+            ).moduletype
+        if moduletype is None:
             return
 
         if not self._is_from_root_origin(

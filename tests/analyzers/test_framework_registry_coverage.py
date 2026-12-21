@@ -12,11 +12,13 @@ from sattlint.analyzers.framework import (
     AnalysisContext,
     Issue,
     SimpleReport,
+    VariableAnalysisArtifacts,
     build_analysis_context,
     format_report_header,
 )
 from sattlint.models.load_diagnostics import LoadDiagnostics
 from sattlint.models.project_graph import ProjectGraph
+from sattlint.parser_api import RecordGraph
 
 
 def _hdr(name: str) -> ModuleHeader:
@@ -137,3 +139,15 @@ def test_analysis_context_unavailable_libraries_defaults_to_empty_without_a_grap
     context = AnalysisContext(base_picture=_base_picture())
 
     assert context.unavailable_libraries == set()
+
+
+def test_variable_analysis_artifacts_exposes_the_record_graph_as_type_graph() -> None:
+    graph = RecordGraph.from_datatypes(())
+    artifacts = VariableAnalysisArtifacts(
+        record_graph=graph,
+        dependency_library_display_names={"lib": "Library"},
+        root_env={},
+        any_var_index={},
+    )
+
+    assert artifacts.type_graph is graph

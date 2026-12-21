@@ -1,23 +1,24 @@
 # pyright: reportPrivateUsage=false
-"""Semantic code model built from a ``SemanticSnapshot``.
+"""Semantic code model built from parser resolved facts.
 
 The Change Review is driven by semantic structure, not raw text. This module
-walks the merged ``BasePicture`` module tree exactly once and records, per
-module, the code statements (with span-normalized fingerprints, original source
+walks one version's ``BasePicture`` module tree once and records, per module,
+the code statements (with span-normalized fingerprints, original source
 locations, referenced definition keys, and produced/assigned definition keys),
 the instance parameter connections, and the sequence structure (for
 state/transition context). Dependencies are derived from each module's own
-resolved statement references, never from shared source lines.
+matches against parser resolved definitions and references, never from shared
+source lines.
 
-The walk mirrors the reference-recording traversal used by the semantic index
-builder (``ModuleTypeInstance`` code is attributed through its typedef) so the
-resulting indexes line up with the snapshot's reference index.
+``ModuleTypeInstance`` code is attributed through its resolved module type, so
+the model's definition keys line up with the resolved parser definitions.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from sattlint.parser_api import (
     Assignment,
@@ -33,6 +34,7 @@ from sattlint.parser_api import (
     ParameterMapping,
     SFCAlternative,
     SFCBodyItem,
+    SFCFork,
     SFCParallel,
     SFCStep,
     SFCSubsequence,
@@ -53,36 +55,20 @@ from sattlint.parser_api import (
     Sequence as ParserSequence,
 )
 
-from ..core._semantic_helpers import source_file_key
-from ..core._semantic_snapshot import ReferenceOccurrence, SemanticSnapshot
 from ..core.ast_tools import iter_variable_refs
 from ..core.origin import is_root_origin
 from ..models.project_graph import program_identity
 from ..utils.casefolding import identifier_key
-from ._ast_normalize import AstFragment, normalize_ast_value
+from ._ast_normalize import AstFragment, StatementShape, normalize_ast_value, statement_shape
+from ._project_view import ProjectVersionView
 from .source import SourceKey, source_key
 
 _StatementKey = tuple[str | int, ...]
 _DefinitionKey = tuple[str, ...]
 
-
-@dataclass(frozen=True)
-class _SequenceFork:
-    """Semantic fingerprint of a ``SEQFORK`` suffix.
-
-    Forks are attributes of a step or transition instead of sequence items, so
-    they are recorded as their own review statement to keep jump changes
-    visible even when guards and actions are unchanged.
-    """
-
-    targets: tuple[str, ...]
-    has_break: bool
-    span: SourceSpan | None = field(default=None, metadata={"layout": True})
-
-
 #: One item the sequence/equation walk yields for review: a code statement, an
-#: SFC guard expression, or the semantic fingerprint of a ``SEQFORK`` suffix.
-type _ReviewedCodeNode = CodeItem | SLExpression | _SequenceFork | None
+#: SFC guard expression, or a parser ``SFCFork`` representation of a jump.
+type _ReviewedCodeNode = CodeItem | SLExpression | SFCFork | None
 
 #: One reviewed item together with its statement key, node kind, and span.
 type _ReviewedCodeEntry = tuple[_StatementKey, _ReviewedCodeNode, str, SourceSpan | None]
@@ -102,6 +88,7 @@ class StatementModel:
     source_library: str | None = None
     statement_kind: StatementKind | None = None
     expression_kind: ExpressionKind | None = None
+    shape: StatementShape = ()
 
 
 @dataclass(frozen=True)
@@ -145,6 +132,7 @@ class BlockModel:
     last_span: SourceSpan | None
     source_file: str | None
     source_library: str | None = None
+    declaration_span: SourceSpan | None = None
 
     @property
     def identity(self) -> tuple[tuple[str, ...], str, str]:
@@ -269,10 +257,9 @@ def _iter_sfc_items(path: _StatementKey, items: list[SFCBodyItem] | None) -> Ite
             if item.fork is not None:
                 yield (
                     (*path, "fork", "step", item.name or ""),
-                    _SequenceFork(
+                    SFCFork(
                         targets=tuple(identifier_key(target) for target in item.fork.targets),
                         has_break=item.fork.has_break,
-                        span=item.span,
                     ),
                     "fork",
                     item.span,
@@ -291,10 +278,9 @@ def _iter_sfc_items(path: _StatementKey, items: list[SFCBodyItem] | None) -> Ite
             if item.fork is not None:
                 yield (
                     (*path, "fork", "transition", index),
-                    _SequenceFork(
+                    SFCFork(
                         targets=tuple(identifier_key(target) for target in item.fork.targets),
                         has_break=item.fork.has_break,
-                        span=item.span,
                     ),
                     "fork",
                     item.span,
@@ -387,30 +373,6 @@ def _iter_assignment_targets(node: object) -> Iterator[VarRef]:
             yield event.node.target
 
 
-def _build_ref_line_index(
-    references_by_file: dict[str, tuple[ReferenceOccurrence, ...]],
-) -> dict[str, dict[int, list[ReferenceOccurrence]]]:
-    index: dict[str, dict[int, list[ReferenceOccurrence]]] = {}
-    for file_key, occurrences in references_by_file.items():
-        line_index: dict[int, list[ReferenceOccurrence]] = {}
-        for occurrence in occurrences:
-            line_index.setdefault(occurrence.line, []).append(occurrence)
-        index[file_key] = line_index
-    return index
-
-
-def _resolve_ref_keys(
-    ref_line_index: dict[str, dict[int, list[ReferenceOccurrence]]],
-    file_key: str,
-    span: SourceSpan,
-) -> frozenset[_DefinitionKey]:
-    keys: set[_DefinitionKey] = set()
-    for occurrence in ref_line_index.get(file_key, {}).get(span.line, ()):
-        if occurrence.matches(span.line, span.column):
-            keys.update(occurrence.definition_keys)
-    return frozenset(keys)
-
-
 def _node_declared_variables(
     node: BasePicture | SingleModule | FrameModule | ModuleTypeDef,
 ) -> list[Variable]:
@@ -449,14 +411,15 @@ def _resolve_var_ref(
     ref: VarRef,
     *,
     scope_keys: dict[str, _DefinitionKey],
-    ref_line_index: dict[str, dict[int, list[ReferenceOccurrence]]],
-    file_key: str,
+    view: ProjectVersionView | None = None,
+    source_file: str | None = None,
+    source_library: str | None = None,
 ) -> frozenset[_DefinitionKey]:
     """Resolve one variable reference to definition keys.
 
     Scope resolution is tried first (the variable declared by the code's owning
-    module); the reference-occurrence index is the fallback for references to
-    variables outside the owning scope.
+    module); the parser's resolved references are the fallback for references
+    to variables outside the owning scope.
     """
     span = getattr(ref, "span", None)
     if not isinstance(span, SourceSpan):
@@ -467,7 +430,14 @@ def _resolve_var_ref(
         if segments and segments[0] in scope_keys:
             base = scope_keys[segments[0]]
             return frozenset({(*base, *segments[1:])})
-    return _resolve_ref_keys(ref_line_index, file_key, span)
+    if view is None:
+        return frozenset()
+    keys: set[_DefinitionKey] = set()
+    for occurrence in view.references_at(source_file, source_library, span):
+        canonical = view.canonical_key_for_parser_key(occurrence.target_key)
+        if canonical is not None:
+            keys.add(canonical)
+    return frozenset(keys)
 
 
 def _iter_sfc_steps(items: list[SFCBodyItem] | None) -> Iterator[str]:
@@ -542,13 +512,13 @@ def _collect_statements(
     *,
     source_file: str | None,
     source_library: str | None,
-    ref_line_index: dict[str, dict[int, list[ReferenceOccurrence]]],
     scope_keys: dict[str, _DefinitionKey],
+    view: ProjectVersionView | None = None,
 ) -> tuple[tuple[StatementModel, ...], frozenset[tuple[str, int, int]], frozenset[str]]:
     statements: list[StatementModel] = []
     ref_sites: set[tuple[str, int, int]] = set()
     files: set[str] = set()
-    file_key = source_file_key(source_file) if source_file is not None else None
+    file_key = identifier_key(Path(source_file).name) if source_file is not None else None
 
     for key, node, node_type, span_override in _iter_code_statements(code_node):
         span = span_override if isinstance(span_override, SourceSpan) else getattr(node, "span", None)
@@ -564,8 +534,9 @@ def _collect_statements(
                         _resolve_var_ref(
                             ref,
                             scope_keys=scope_keys,
-                            ref_line_index=ref_line_index,
-                            file_key=file_key,
+                            view=view,
+                            source_file=source_file,
+                            source_library=source_library,
                         )
                     )
             for target in _iter_assignment_targets(node):
@@ -573,8 +544,9 @@ def _collect_statements(
                     _resolve_var_ref(
                         target,
                         scope_keys=scope_keys,
-                        ref_line_index=ref_line_index,
-                        file_key=file_key,
+                        view=view,
+                        source_file=source_file,
+                        source_library=source_library,
                     )
                 )
         statements.append(
@@ -589,6 +561,7 @@ def _collect_statements(
                 source_library=source_library,
                 statement_kind=_node_statement_kind(node),
                 expression_kind=_node_expression_kind(node),
+                shape=statement_shape(node),
             )
         )
         if source_file is not None:
@@ -597,11 +570,26 @@ def _collect_statements(
     return tuple(statements), frozenset(ref_sites), frozenset(files)
 
 
+def _collect_block_spans(module_code: ModuleCode | None) -> dict[tuple[str, str], SourceSpan]:
+    """Map each equation or sequence name to its parser declaration span."""
+    spans: dict[tuple[str, str], SourceSpan] = {}
+    if module_code is None:
+        return spans
+    for item in _module_code_items(module_code):
+        key = ("equation", item.name or "") if isinstance(item, Equation) else ("sequence", item.name or "")
+        span = item.declaration_span
+        if isinstance(span, SourceSpan):
+            spans.setdefault(key, span)
+    return spans
+
+
 def _group_blocks(
     module_path: tuple[str, ...],
     statements: tuple[StatementModel, ...],
     source_file: str | None,
     source_library: str | None,
+    *,
+    block_spans: dict[tuple[str, str], SourceSpan] | None = None,
 ) -> tuple[BlockModel, ...]:
     """Group statements into their containing equation blocks and sequences."""
     groups: dict[tuple[str, str], list[StatementModel]] = {}
@@ -632,6 +620,7 @@ def _group_blocks(
                 last_span=last_span,
                 source_file=source_file,
                 source_library=source_library,
+                declaration_span=None if block_spans is None else block_spans.get((kind, name)),
             )
         )
     blocks.sort(key=lambda block: (block.kind, identifier_key(block.name)))
@@ -639,15 +628,11 @@ def _group_blocks(
 
 
 class _ModuleTreeWalker:
-    def __init__(self, snapshot: SemanticSnapshot, *, include_dependency_modules: bool = True):
-        self._snapshot = snapshot
+    def __init__(self, view: ProjectVersionView, *, include_dependency_modules: bool = True):
+        self._view = view
         self._include_dependency_modules = include_dependency_modules
-        self._root_origin_file = snapshot.base_picture.origin_file or snapshot.entry_file.name
-        self._root_origin_library = snapshot.base_picture.origin_lib
-        self._typedef_index: dict[str, list[ModuleTypeDef]] = {}
-        for moduletype in snapshot.base_picture.moduletype_defs or []:
-            self._typedef_index.setdefault(identifier_key(moduletype.name), []).append(moduletype)
-        self._ref_line_index = _build_ref_line_index(snapshot._references_by_file)
+        self._root_origin_file = view.root_origin_file
+        self._root_origin_library = view.root_origin_library
         self._modules: list[ModuleModel] = []
         self._produced_keys_by_module: dict[tuple[str, ...], set[_DefinitionKey]] = {}
         # Every instance of the same typedef shares its statement models and
@@ -683,8 +668,8 @@ class _ModuleTreeWalker:
                     node.modulecode,
                     source_file=origin_file,
                     source_library=origin_library,
-                    ref_line_index=self._ref_line_index,
                     scope_keys=_node_scope_keys(node, module_path),
+                    view=self._view,
                 )[0]
                 self._typedef_statements[id(node)] = statements
         else:
@@ -692,13 +677,19 @@ class _ModuleTreeWalker:
                 getattr(node, "modulecode", None),
                 source_file=origin_file,
                 source_library=origin_library,
-                ref_line_index=self._ref_line_index,
                 scope_keys=_node_scope_keys(node, module_path),
+                view=self._view,
             )[0]
         produced: set[_DefinitionKey] = set()
         for statement in statements:
             produced.update(statement.produced_keys)
-        blocks = _group_blocks(module_path, statements, origin_file, origin_library)
+        blocks = _group_blocks(
+            module_path,
+            statements,
+            origin_file,
+            origin_library,
+            block_spans=_collect_block_spans(getattr(node, "modulecode", None)),
+        )
         self._produced_keys_by_module[module_path] = produced
         graph_objects = self._typedef_graph_objects.get(id(node))
         if graph_objects is None:
@@ -841,52 +832,32 @@ class _ModuleTreeWalker:
                 )
 
     def _resolve_typedef(self, instance: ModuleTypeInstance) -> ModuleTypeDef | None:
-        matches = self._typedef_index.get(identifier_key(instance.moduletype_name), [])
-        if len(matches) == 1:
-            return matches[0]
-        if not matches:
-            return None
-        # Same-named types from different libraries are legitimate, but only a
-        # root-origin definition describes code the review can diff. When more
-        # than one root definition shares the name, no choice is safe, so fail
-        # loudly instead of diffing an arbitrary one.
-        root_matches = [
-            candidate for candidate in matches if self._is_root_origin(candidate.origin_file, candidate.origin_lib)
-        ]
-        if len(root_matches) == 1:
-            return root_matches[0]
-        if len(root_matches) > 1:
-            libraries = ", ".join(sorted({candidate.origin_lib or "" for candidate in root_matches}))
-            raise ValueError(
-                f"Ambiguous module type '{instance.moduletype_name}' in {libraries or 'the analyzed project'}: "
-                "more than one definition matches."
-            )
-        # Every match belongs to a dependency library, so the instance's code is
-        # outside the reviewed origin regardless of which one is chosen. Returning
-        # None keeps the instance as connection-only context without pretending an
-        # arbitrary definition is the right one.
+        resolved = self._view.resolve_moduletype(instance.moduletype_name)
+        if resolved is not None:
+            return resolved
         return None
 
     def build(self) -> CodeModel:
-        root = self._snapshot.base_picture
+        root = self._view.root_picture
         # The review diffs two versions of one configured unit, so the root
         # module path is the loader unit name. A source header may carry a
         # different spelling, and following it would make identical code look
         # like one module removed and another added.
-        root_path = (self._snapshot.project_graph.program_name_for(root),)
-        root_file = root.origin_file or self._snapshot.entry_file.name
+        root_path = (self._view.root_name,)
+        root_file = root.origin_file or self._view.entry_file.name
+        root_library = root.origin_lib or self._view.root_origin_library
         self._add_module(
             root,
             module_path=root_path,
             kind="BP",
             origin_file=root_file,
-            origin_library=root.origin_lib,
+            origin_library=root_library,
         )
         self._walk_submodules(
             root.submodules or [],
             module_path=root_path,
             origin_file=root_file,
-            origin_library=root.origin_lib,
+            origin_library=root_library,
         )
 
         producers_by_key: dict[_DefinitionKey, set[tuple[str, ...]]] = {}
@@ -935,15 +906,12 @@ class _ModuleTreeWalker:
 
         record_fields: dict[tuple[SourceKey, int], RecordFieldOwner] = {}
         declared_record_fields: list[RecordFieldModel] = []
-        for datatype in root.datatype_defs:
-            for variable in datatype.var_list:
-                owner = RecordFieldOwner(datatype.name, variable.name, datatype.origin_lib)
-                if datatype.origin_file is not None and variable.declaration_span is not None:
-                    record_fields[
-                        (source_key(datatype.origin_file, datatype.origin_lib), variable.declaration_span.start)
-                    ] = owner
-                if self._is_root_origin(datatype.origin_file, datatype.origin_lib):
-                    declared_record_fields.append(_record_field_model(owner, variable, datatype.origin_file))
+        for datatype_name, variable, origin_file, origin_lib in self._view.record_field_declarations:
+            owner = RecordFieldOwner(datatype_name, variable.name, origin_lib)
+            if origin_file is not None and variable.declaration_span is not None:
+                record_fields[(source_key(origin_file, origin_lib), variable.declaration_span.start)] = owner
+            if self._is_root_origin(origin_file, origin_lib):
+                declared_record_fields.append(_record_field_model(owner, variable, origin_file))
 
         return CodeModel(
             modules=tuple(modules),
@@ -953,7 +921,7 @@ class _ModuleTreeWalker:
             blocks_touching_key={key: tuple(identities) for key, identities in blocks_touching_key.items()},
             type_definitions=tuple(
                 definition.name
-                for definition in root.moduletype_defs
+                for definition in self._view.moduletype_nodes
                 if self._is_root_origin(definition.origin_file, definition.origin_lib)
             ),
             record_fields=record_fields,
@@ -961,6 +929,6 @@ class _ModuleTreeWalker:
         )
 
 
-def build_code_model(snapshot: SemanticSnapshot, *, include_dependency_modules: bool = True) -> CodeModel:
+def build_code_model(view: ProjectVersionView, *, include_dependency_modules: bool = True) -> CodeModel:
     """Build the per-module semantic code model for one project version."""
-    return _ModuleTreeWalker(snapshot, include_dependency_modules=include_dependency_modules).build()
+    return _ModuleTreeWalker(view, include_dependency_modules=include_dependency_modules).build()

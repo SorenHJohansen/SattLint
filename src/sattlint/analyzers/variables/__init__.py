@@ -8,20 +8,21 @@ from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from contextlib import contextmanager
-from typing import Any, ClassVar, Protocol
+from typing import Any, ClassVar, Protocol, cast
 
 from sattlint.parser_api import (
     BasePicture,
     FrameModule,
     ModuleTypeInstance,
     ParameterMapping,
+    RecordGraph,
     SingleModule,
     Variable,
 )
 
 from ...config.string_capacities import resolve_string_capacities
 from ...core.timings import PhaseTiming
-from ...models.project_graph import EMPTY_GRAPHICS_ATTACHMENTS, GraphicsAttachments
+from ...models.project_graph import EMPTY_GRAPHICS_ATTACHMENTS, GraphicsAttachments, ProjectGraph
 from ...reporting.variables_report import (
     DATATYPE_FIELD_ANALYSIS_KINDS,
     DEFAULT_VARIABLE_ANALYSIS_KINDS,
@@ -36,10 +37,7 @@ from ...reporting.variables_report import (
     VariablesReport,
     VariableTargetIssue,
 )
-from ...resolution import AmbiguousRecordError, CanonicalSymbolTable, TypeGraph
-from ...resolution.context_builder import ContextBuilder
-from ...resolution.moduletype_index import build_moduletype_index
-from ...resolution.scope import ScopeContext
+from ...resolution import AmbiguousRecordInfo, ContextBuilder, ScopeContext, SemanticSession
 from ...utils.casefolding import identifier_key
 from ..framework import (
     AnalysisContext,
@@ -99,16 +97,18 @@ def _collect_module_vars_for_artifacts(module: object, any_var_index: dict[str, 
         return
 
 
-def _build_variable_analysis_artifacts(base_picture: BasePicture) -> VariableAnalysisArtifacts:
+def _build_variable_analysis_artifacts(
+    base_picture: BasePicture,
+    *,
+    graph: object | None = None,
+) -> VariableAnalysisArtifacts:
     dependency_library_display_names: dict[str, str] = {}
 
     root_origin_lib = getattr(base_picture, "origin_lib", None)
     if root_origin_lib:
         dependency_library_display_names[identifier_key(root_origin_lib)] = root_origin_lib
 
-    # The analyzed picture already carries the definitions the loader merged
-    # into it, so the index follows the picture and never the project graph.
-    typedef_index = build_moduletype_index(base_picture, None, include_graph=False, dedupe_artifacts=False)
+    session = SemanticSession(base_picture, graph=graph)  # type: ignore[arg-type]
 
     for moduletype in base_picture.moduletype_defs or []:
         if moduletype.origin_lib:
@@ -134,8 +134,7 @@ def _build_variable_analysis_artifacts(base_picture: BasePicture) -> VariableAna
             any_var_index.setdefault(identifier_key(variable.name), []).append(variable)
 
     return VariableAnalysisArtifacts(
-        type_graph=TypeGraph.from_basepicture(base_picture),
-        typedef_index={key: tuple(values) for key, values in typedef_index.items()},
+        record_graph=session.record_graph,
         dependency_library_display_names=dict(dependency_library_display_names),
         root_env=dict(root_env),
         any_var_index={key: tuple(values) for key, values in any_var_index.items()},
@@ -212,6 +211,7 @@ def analyze_variables(
         source_dependencies=(
             getattr(analysis_context.graph, "source_dependencies", None) if analysis_context is not None else None
         ),
+        graph=(analysis_context.graph if analysis_context is not None else None),
         field_usage_only=field_usage_only,
     )
     init_duration_ms = round((time.perf_counter() - init_started_at) * 1000, 3)
@@ -324,10 +324,12 @@ class VariablesAnalyzer(
         shared_artifacts: AnalysisSharedArtifacts | None,
     ) -> VariableAnalysisArtifacts:
         if shared_artifacts is None:
-            variable_artifacts = _build_variable_analysis_artifacts(self.bp)
+            variable_artifacts = _build_variable_analysis_artifacts(self.bp, graph=self._graph)
             return variable_artifacts
 
-        variable_artifacts = shared_artifacts.ensure_foundation(lambda: _build_variable_analysis_artifacts(self.bp))
+        variable_artifacts = shared_artifacts.ensure_foundation(
+            lambda: _build_variable_analysis_artifacts(self.bp, graph=self._graph)
+        )
         return variable_artifacts
 
     @property
@@ -368,7 +370,6 @@ class VariablesAnalyzer(
         self,
         variable_artifacts: VariableAnalysisArtifacts,
     ) -> None:
-        self.typedef_index = {key: list(values) for key, values in variable_artifacts.typedef_index.items()}
         self._used_dependency_libraries: set[str] = set()
         self._dependency_library_display_names = dict(variable_artifacts.dependency_library_display_names)
         self.used_params_by_typedef: dict[TypedefUsageKey, set[str]] = {}
@@ -399,9 +400,9 @@ class VariablesAnalyzer(
         self._root_env = dict(variable_artifacts.root_env)
         self._any_var_index = {key: list(values) for key, values in variable_artifacts.any_var_index.items()}
         self._analyzing_typedefs: set[TypedefUsageKey] = set()
-        self.datatype_leaf_index_cache: dict[tuple[str, str], tuple[TypeGraph, LeafPathIndex]] = {}
+        self.datatype_leaf_index_cache: dict[tuple[str, str], tuple[RecordGraph, LeafPathIndex]] = {}
 
-        self._contract_validator = ContractMappingValidator(self.type_graph)
+        self._contract_validator = ContractMappingValidator(self.record_graph)
         self._min_max_validator = MinMaxValidator()
         self._string_validator = StringMappingValidator(resolve_string_capacities(self._config))
 
@@ -421,9 +422,11 @@ class VariablesAnalyzer(
         graphics_attachments: GraphicsAttachments | None = None,
         library_dependencies: Mapping[str, Iterable[str]] | None = None,
         source_dependencies: Mapping[str, Iterable[str]] | None = None,
+        graph: ProjectGraph | None = None,
         field_usage_only: bool = False,
     ):
         self.bp = base_picture
+        self._graph = graph
         self._field_usage_only = field_usage_only
         self.graphics_attachments = graphics_attachments or EMPTY_GRAPHICS_ATTACHMENTS
         self.library_dependencies = library_dependencies
@@ -455,16 +458,14 @@ class VariablesAnalyzer(
 
         variable_artifacts = self._resolve_variable_artifacts(shared_artifacts)
 
-        self.type_graph = variable_artifacts.type_graph
-        # Analyzer resolution goes through ScopeContext env/mappings; the
-        # symbol table is consumed by semantic snapshots, not by analyzers.
-        self.symbol_table = CanonicalSymbolTable(collect=False)
+        self.record_graph = variable_artifacts.record_graph
+        self.type_graph = self.record_graph
         self.context_builder = ContextBuilder(
             base_picture=self.bp,
-            symbol_table=self.symbol_table,
-            type_graph=self.type_graph,
-            issues=self._issues,
+            type_graph=self.record_graph,
+            issues=cast(list[object], self._issues),
             global_lookup_fn=self._lookup_global_variable,
+            graph=graph,
         )
         self._initialize_artifact_state(
             variable_artifacts,
@@ -479,7 +480,7 @@ class VariablesAnalyzer(
     def warn(self, message: str) -> None:
         self._warn(message)
 
-    def _warn_ambiguous_record(self, error: AmbiguousRecordError) -> None:
+    def _warn_ambiguous_record(self, error: AmbiguousRecordInfo) -> None:
         """Report an undecidable record name once per type.
 
         More than one library declares the type and nothing selects a layout,
@@ -500,7 +501,7 @@ class VariablesAnalyzer(
         temp_issues: list[VariableIssue] = []
         self._issues = temp_issues
         self._param_mapping_issue_indexes = {}
-        self.context_builder.issues = temp_issues
+        self.context_builder.issues = cast(list[object], temp_issues)
         self._suppress_param_mapping_validation_depth += 1
         self._issue_collection_diversion_depth += 1
         try:

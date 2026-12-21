@@ -102,7 +102,7 @@ class LibraryContractIdentityChecker:
         module_path: list[str],
         moduletype: ModuleTypeDef,
     ) -> None:
-        value = self._resolver.parameter_value(instance, moduletype, "Name")
+        value = self._resolver.parameter_value(instance, moduletype, "Name", module_path=module_path)
         if not value.is_literal:
             return
         instance_name = instance.header.name
@@ -132,7 +132,7 @@ class LibraryContractIdentityChecker:
         module_path: list[str],
         moduletype: ModuleTypeDef,
     ) -> None:
-        value = self._resolver.parameter_value(instance, moduletype, "Usage")
+        value = self._resolver.parameter_value(instance, moduletype, "Usage", module_path=module_path)
         if not value.is_literal:
             return
         if value.value in _DISPHEADER_USAGE_VALUES:

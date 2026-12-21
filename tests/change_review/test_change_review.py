@@ -39,19 +39,17 @@ from sattlint.change_review import (
     generate_change_review,
     review_to_markdown,
 )
-from sattlint.change_review._code_model import BlockModel, _iter_code_statements, build_code_model
+from sattlint.change_review._code_model import _iter_code_statements, build_code_model
+from sattlint.change_review._project_view import ProjectVersionView
 from sattlint.change_review.artifacts import write_review_artifact
 from sattlint.change_review.review import (
     ChangeReview,
     ReviewMetadata,
     ReviewSizeStats,
     _end_line_for_span,
-    _expand_block_start,
 )
 from sattlint.change_review.serialization.json_serializer import review_to_json
 from sattlint.change_review.source import SourceTextProvider, source_key
-from sattlint.core.semantic import build_snapshot_from_loaded_project
-from sattlint.models.project_graph import ProjectGraph
 from tests.helpers.change_review_support import (
     CONNECTION_PROGRAM,
     CONNECTION_PROGRAM_ALT_SOURCE,
@@ -502,15 +500,14 @@ def test_change_review_snapshot_can_exclude_dependency_moduletypes(tmp_path: Pat
         origin_lib="DemoLib",
     )
 
-    snapshot = build_snapshot_from_loaded_project(
+    view = ProjectVersionView.from_picture(
         bp,
-        ProjectGraph(),
         entry_file=tmp_path / "Demo.s",
         workspace_root=tmp_path,
         include_dependency_modules=False,
     )
 
-    paths = {definition.canonical_path for definition in snapshot.definitions}
+    paths = {definition.canonical_path for definition in view.definitions}
     assert any(path.startswith("RootType") for path in paths)
     assert not any(path.startswith("DependencyType") for path in paths)
 
@@ -723,16 +720,15 @@ def test_ambiguous_root_module_type_fails_instead_of_picking_one(tmp_path: Path)
         origin_file="Demo.s",
         origin_lib="DemoLib",
     )
-    snapshot = build_snapshot_from_loaded_project(
+    view = ProjectVersionView.from_picture(
         bp,
-        ProjectGraph(),
         entry_file=tmp_path / "Demo.s",
         workspace_root=tmp_path,
         include_dependency_modules=False,
     )
 
     with pytest.raises(ValueError, match="Ambiguous module type 'Dup'"):
-        build_code_model(snapshot, include_dependency_modules=False)
+        build_code_model(view, include_dependency_modules=False)
 
 
 def _review_with_timestamp(generated_at: str):
@@ -856,37 +852,6 @@ def test_refused_directory_narrowing_does_not_abort_generation(tmp_path: Path, m
 
     assert html_path.is_file()
     assert stat.S_IMODE(html_path.stat().st_mode) == 0o600
-
-
-def test_block_header_search_is_case_insensitive_and_prefers_the_nearest_match():
-    source = {
-        1: "EQUATIONBLOCK Main COORD 0.0, 0.0 OBJSIZE 1.0, 1.0 :",
-        2: "   X = 1;",
-        3: "   equationblock main COORD 0.0, 0.0 OBJSIZE 1.0, 1.0 :",
-        4: "   X = 2;",
-        6: "   X = 3;",
-    }
-
-    class _Provider(SourceTextProvider):
-        def lines(
-            self, file_name: str | None, start_line: int, end_line: int, *, library: str | None = None
-        ) -> str | None:
-            return source.get(start_line, "")
-
-    block = BlockModel(
-        module_path=(),
-        kind="equation",
-        name="Main",
-        statements=(),
-        reads_keys=frozenset(),
-        writes_keys=frozenset(),
-        line_start=6,
-        last_span=None,
-        source_file="Demo.x",
-        source_library=None,
-    )
-
-    assert _expand_block_start(_Provider({}), block) == 3
 
 
 def _span_provider(tmp_path: Path, text: str) -> SourceTextProvider:

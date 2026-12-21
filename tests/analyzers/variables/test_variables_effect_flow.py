@@ -20,8 +20,7 @@ from sattlint.analyzers.variables import _variables_effect_flow as effect_flow_m
 from sattlint.analyzers.variables import _variables_effect_sources as effect_sources_module
 from sattlint.analyzers.variables._variables_effect_flow import EffectFlowTracker
 from sattlint.core import call_signatures as call_signatures_module
-from sattlint.resolution import AccessKind
-from sattlint.resolution.scope import ScopeContext
+from sattlint.resolution import AccessKind, ScopeContext
 from sattlint.utils.casefolding import identifier_key
 
 

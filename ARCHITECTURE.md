@@ -72,9 +72,12 @@ does not own analysis logic, and analyzers do not import the project loader.
   each other's private models.
 - `src/sattlint/analyzers/` owns the analyzer implementations, the registry,
   and the framework contract (`AnalysisContext`, `AnalyzerSpec`, `Report`).
-- `src/sattlint/core/` and `src/sattlint/resolution/` own the semantic snapshot,
-  syntax helpers, symbol tables, type graph, and access graph.
-- `src/sattlint/cache/` owns the AST cache and analysis report cache;
+- `src/sattlint/core/` owns syntax and call-signature helpers, origin
+  matching, and shared low-level utilities.
+- `src/sattlint/resolution/` adapts the parser's semantic view for analyzers
+  and owns the analyzer access graph and path helpers.
+- `src/sattlint/cache/` owns the analysis report cache and its signed
+  manifests; the parser owns per-file parsed ASTs;
   `src/sattlint/runs/` owns run-history records and the baseline;
   `src/sattlint/change_review/` owns semantic diffing and review artifacts.
 - `src/sattlint/parser_api.py` is the only import surface for the external

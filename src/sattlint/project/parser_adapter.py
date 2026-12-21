@@ -34,7 +34,7 @@ Known behaviour approximations:
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from time import perf_counter
 from types import MappingProxyType
@@ -209,6 +209,11 @@ class ParserProjectBinding:
     #: it makes a target stop re-parsing programs an earlier target in the same run
     #: already parsed. ``None`` keeps the load hermetic.
     parser_cache_dir: Path | None = None
+    #: Whether the parser reads and parses graphics companions. Read-only
+    #: inspection paths that never touch companion data can turn this off.
+    load_graphics: bool = True
+    #: SattLint never inspects distribution companion contents.
+    load_distribution: bool = False
     # Session-scoped adapter state, shared across every load/visit in one
     # binding lifetime. These are the analogues of the old loader shell's
     # ``_visited`` / ``_lib_by_name`` / status dedupe, and are excluded from
@@ -235,6 +240,23 @@ class ParserProjectBinding:
             lookup = ProjectLookup(self.roots, self.parser_mode(), debug=self.debug_fn)
             object.__setattr__(self, "_lookup", lookup)
         return lookup
+
+
+def with_load_options(
+    binding: ParserProjectBinding,
+    *,
+    load_graphics: bool | None = None,
+) -> ParserProjectBinding:
+    """Return *binding* with companion-loading options adjusted.
+
+    Test doubles may replace the binding with a lightweight namespace; keep
+    those untouched so they do not need to mirror the parser-loading fields.
+    """
+    if not hasattr(binding, "load_graphics"):
+        return binding
+    if load_graphics is None or binding.load_graphics == load_graphics:
+        return binding
+    return replace(binding, load_graphics=load_graphics)
 
 
 def load_parser_project(
@@ -322,6 +344,8 @@ def _load_project(
             debug=binding.debug_fn,
             cache_dir=binding.parser_cache_dir,
             validate=validate,
+            load_graphics=binding.load_graphics,
+            load_distribution=binding.load_distribution,
         )
     except ModuleTypeCycleError as exc:
         # A self-instantiating module type is not a dependency cycle, so keep
@@ -642,4 +666,5 @@ __all__ = [
     "load_parser_projects",
     "read_dependency_names",
     "record_missing_library",
+    "with_load_options",
 ]

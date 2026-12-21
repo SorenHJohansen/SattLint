@@ -9,6 +9,7 @@ from sattlint.parser_api import (
     IntLiteral,
     ModuleTypeDef,
     ModuleTypeInstance,
+    RecordGraph,
     SFCFork,
     SingleModule,
     SLExpression,
@@ -18,9 +19,8 @@ from sattlint.parser_api import (
 )
 
 from ...core.call_signatures import resolve_call_signature
-from ...resolution import resolve_record
-from ...resolution.scope import ScopeContext
-from ...resolution.type_graph import TypeGraph
+from ...models.project_graph import ProjectGraph
+from ...resolution import ContextBuilder, ScopeContext, build_record_graph, resolve_record_type
 from ...utils.casefolding import identifier_key
 from ..framework import AnalysisContext, AnalysisSharedArtifacts, AnalyzerLifecycleMixin, Issue, SimpleReport
 from ..shared._array_builtins import get_dynamic_array_builtin_spec
@@ -59,16 +59,23 @@ class DataflowAnalyzer(
         unavailable_libraries: set[str] | None = None,
         analyzed_target_is_library: bool = False,
         shared_artifacts: AnalysisSharedArtifacts | None = None,
+        graph: ProjectGraph | None = None,
     ) -> None:
         self.bp = base_picture
         self._initialize_lifecycle(trace_namespace="dataflow", status_prefix="Analyzing dataflow")
         self._unavailable_libraries = unavailable_libraries or set()
         self._analyzed_target_is_library = analyzed_target_is_library
         variable_artifacts = shared_artifacts.variable_analysis if shared_artifacts is not None else None
-        self._type_graph = (
-            variable_artifacts.type_graph
+        self.record_graph: RecordGraph = (
+            variable_artifacts.record_graph
             if variable_artifacts is not None
-            else TypeGraph.from_basepicture(base_picture)
+            else build_record_graph(base_picture, graph=graph)
+        )
+        self._type_graph = self.record_graph
+        self.context_builder = ContextBuilder(
+            base_picture=base_picture,
+            type_graph=self.record_graph,
+            graph=graph,
         )
         self._issues: list[Issue] = []
         self._final_root_state: StateMap = {}
@@ -320,12 +327,13 @@ class DataflowAnalyzer(
         for field_name in (segment for segment in field_path.split(".") if segment):
             if current_datatype is None or not isinstance(current_datatype, str):
                 return resolved_state
-            record = resolve_record(self._type_graph, current_datatype, library=library)
-            field = record.fields_by_key.get(identifier_key(field_name)) if record is not None else None
+            record_graph = getattr(self, "record_graph", None) or getattr(self, "_type_graph", None)
+            record = resolve_record_type(record_graph, current_datatype, library=library)
+            field = record.field(field_name) if record is not None else None
             if record is None or field is None:
                 return resolved_state
             current_datatype = field.datatype
-            library = record.library
+            library = record.owner.library
             resolved_state = bool(resolved_state) or bool(field.state)
         return resolved_state
 
@@ -469,12 +477,14 @@ def analyze_dataflow(
     unavailable_libraries: set[str] | None = None,
     analyzed_target_is_library: bool = False,
     shared_artifacts: AnalysisSharedArtifacts | None = None,
+    graph: ProjectGraph | None = None,
 ) -> SimpleReport:
     analyzer = DataflowAnalyzer(
         base_picture,
         unavailable_libraries=unavailable_libraries,
         analyzed_target_is_library=analyzed_target_is_library,
         shared_artifacts=shared_artifacts,
+        graph=graph,
     )
     return SimpleReport(name=base_picture.header.name, issues=analyzer.run())
 
@@ -505,4 +515,5 @@ def run(context: AnalysisContext) -> SimpleReport:
         unavailable_libraries=context.unavailable_libraries,
         analyzed_target_is_library=context.target_is_library,
         shared_artifacts=context.shared_artifacts,
+        graph=context.graph,
     )

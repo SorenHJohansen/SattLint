@@ -3,7 +3,6 @@
 
 """Tests for canonical path resolution across parameter mappings."""
 
-import pytest
 from sattline_parser.ast import MappingSource
 from sattline_parser.models.ast_model import (
     BasePicture,
@@ -21,7 +20,6 @@ from sattline_parser.models.expressions import Assignment, VarRef
 from sattlint.analyzers.variables import VariablesAnalyzer
 from sattlint.resolution.access_graph import AccessEvent, AccessGraph, AccessKind
 from sattlint.resolution.paths import CanonicalPath, ModuleSegment, decorate_segment
-from sattlint.resolution.type_graph import TypeGraph
 
 
 def _varref(s: str) -> VarRef:
@@ -168,19 +166,3 @@ def test_resolution_path_helpers_cover_display_join_and_decorators():
     assert decorate_segment("TypeDef", "TD") == "TypeDef<TD>"
     assert decorate_segment("Base", "BP") == "Base<BP>"
     assert decorate_segment("Other", "MT") == "Other"
-
-
-def test_type_graph_reuses_cached_builtin_record_shells():
-    left = TypeGraph.from_datatypes(())
-    right = TypeGraph.from_datatypes(())
-
-    builtin_records = left._builtin_records()
-    assert builtin_records is right._builtin_records()
-    builtin_name = next(iter(builtin_records.values())).name
-
-    assert left.record(builtin_name) is right.record(builtin_name)
-
-
-def test_type_graph_rejects_non_datatype_definitions():
-    with pytest.raises(TypeError, match="DataType"):
-        TypeGraph.from_datatypes([object()])  # pyright: ignore[reportArgumentType]

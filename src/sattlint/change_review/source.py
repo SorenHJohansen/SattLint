@@ -25,12 +25,16 @@ project, which keeps single-library projects and fixtures simple.
 
 from __future__ import annotations
 
-import bisect
-import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from sattlint.parser_api import is_compressed, load_source_text, source_text_for_parse, split_source_lines
+from sattlint.parser_api import (
+    SourceDocument,
+    is_compressed,
+    preprocess_source,
+    source_text_for_parse,
+    split_source_lines,
+)
 from sattlint.utils.casefolding import unit_key
 
 #: ``(unit_key(library), unit_key(file_name))``. The empty library means the
@@ -41,15 +45,6 @@ SourceKey = tuple[str, str]
 #: text. The stored text is still shown, so the reader sees the source instead
 #: of a misleading partial excerpt.
 DISPLAY_DECODING_UNAVAILABLE = "[decoded source unavailable: showing stored text]"
-
-_LINE_BREAK_RE = re.compile(r"\r\n|\r|\n")
-
-
-def _line_starts(text: str) -> tuple[int, ...]:
-    """Return the character offset where every line starts, including line 1."""
-    starts = [0]
-    starts.extend(match.end() for match in _LINE_BREAK_RE.finditer(text))
-    return tuple(starts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +57,7 @@ class _DisplaySource:
     parse text; the caller then shows the stored text instead.
     """
 
+    document: SourceDocument | None
     decoded: bool
     lines: tuple[str, ...] = ()
 
@@ -76,7 +72,6 @@ class SourceTextProvider:
         self._source_files = dict(source_files)
         self._cache: dict[SourceKey, str] = {}
         self._lines_cache: dict[SourceKey, tuple[str, ...]] = {}
-        self._line_starts_cache: dict[SourceKey, tuple[int, ...]] = {}
         self._display_cache: dict[SourceKey, _DisplaySource] = {}
         by_name: dict[str, list[SourceKey]] = {}
         for key in self._source_files:
@@ -122,38 +117,40 @@ class SourceTextProvider:
         """Return the decoded display shape of one file, computed once.
 
         Only marker-compressed files carry text the parser deliberately leaves
-        as written, so every other file keeps span offsets for display.
+        as written, so every other file keeps span offsets for display too.
         """
         cached = self._display_cache.get(key)
         if cached is not None:
             return cached
         parse_text = self._text_for_key(key)
-        if parse_text is None or not is_compressed(parse_text):
-            display = _DisplaySource(decoded=False)
+        if parse_text is None:
+            display = _DisplaySource(document=None, decoded=False)
+        elif not is_compressed(parse_text):
+            display = _DisplaySource(document=SourceDocument.identity(parse_text), decoded=False)
         else:
-            display = _DisplaySource(decoded=True, lines=self._decoded_lines(key, parse_text))
+            try:
+                document = preprocess_source(parse_text)
+            except (OSError, ValueError):
+                display = _DisplaySource(document=None, decoded=True)
+            else:
+                if document.is_identity():
+                    display = _DisplaySource(document=document, decoded=False)
+                else:
+                    decoded_lines = split_source_lines(document.normalized_text)
+                    if len(decoded_lines) != len(split_source_lines(parse_text)):
+                        # Line mapping is only safe while both texts have the
+                        # same line structure; otherwise an excerpt would name
+                        # the wrong line.
+                        display = _DisplaySource(document=document, decoded=True)
+                    else:
+                        display = _DisplaySource(document=document, decoded=True, lines=decoded_lines)
         self._display_cache[key] = display
         return display
 
-    def _decoded_lines(self, key: SourceKey, parse_text: str) -> tuple[str, ...]:
-        """Decoded lines, or ``()`` when they cannot be mapped onto the parse text."""
-        try:
-            decoded = load_source_text(self._source_files[key])
-        except (OSError, ValueError):
-            return ()
-        decoded_lines = split_source_lines(decoded)
-        if len(decoded_lines) != len(split_source_lines(parse_text)):
-            # Line mapping is only safe while both texts have the same line
-            # structure; otherwise an excerpt would name the wrong line.
-            return ()
-        return decoded_lines
-
-    def _line_index_at(self, key: SourceKey, text: str, offset: int) -> int:
-        starts = self._line_starts_cache.get(key)
-        if starts is None:
-            starts = _line_starts(text)
-            self._line_starts_cache[key] = starts
-        return max(0, bisect.bisect_right(starts, offset) - 1)
+    def _line_index_at(self, display: _DisplaySource, offset: int) -> int:
+        if display.document is None:  # pragma: no cover - lines require a document
+            return 0
+        return max(0, display.document.line_col(offset)[0] - 1)
 
     def snippet(
         self,
@@ -177,10 +174,10 @@ class SourceTextProvider:
             return raw
         if not display.lines:
             return f"{raw}\n{DISPLAY_DECODING_UNAVAILABLE}"
-        first_line = self._line_index_at(key, text, start)
+        first_line = self._line_index_at(display, start)
         last_line = min(
             len(display.lines) - 1,
-            max(first_line, self._line_index_at(key, text, end - 1)),
+            max(first_line, self._line_index_at(display, end - 1)),
         )
         return "\n".join(display.lines[first_line : last_line + 1])
 

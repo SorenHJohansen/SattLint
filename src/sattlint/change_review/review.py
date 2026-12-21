@@ -9,14 +9,13 @@ presented (TUI, JSON, Markdown, or an AI consumer).
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
-from ..core._semantic_snapshot import SymbolDefinition
 from ..parser_api import split_source_lines
-from ..utils.casefolding import identifier_equal, identifier_key
+from ..utils.casefolding import identifier_key
 from ._code_model import BlockModel
+from ._project_view import ReviewDefinition
 from .facts import BlockContext, RelevanceResult, SymbolFact
 from .loader import VersionSnapshot
 from .semantic_diff import ChangeChange
@@ -108,42 +107,25 @@ def _end_line_for_span(
     return span_line + len(split_source_lines(span_text)) - 1
 
 
-_HEADER_PATTERN = re.compile(r"(EQUATIONBLOCK|SEQUENCE)\s+(\S+)", re.IGNORECASE)
-
-
-def _expand_block_start(
-    provider: SourceTextProvider,
-    block: BlockModel,
-) -> int:
-    """Walk up from the first code line to include the block header line.
-
-    The parser does not attach spans to ``EQUATIONBLOCK``/``SEQUENCE`` headers,
-    so the block source is anchored to its first statement. If the keyword
-    header appears within a few lines above, the slice is extended to include it
-    so the complete block is preserved. This is source-presentation only, never
-    semantic detection.
-    """
-    start_line = block.line_start
-    if start_line is None or block.source_file is None or block.kind not in {"equation", "sequence"}:
-        return start_line or 1
-    # Search downwards from the line just above the first statement so the
-    # nearest matching header wins.
-    for candidate in range(start_line - 1, max(0, start_line - 9), -1):
-        line = provider.lines(block.source_file, candidate, candidate, library=block.source_library)
-        if line is None:
-            break
-        match = _HEADER_PATTERN.search(line)
-        if match is not None and identifier_equal(match.group(2), block.name):
-            return candidate
-    return start_line
-
-
 def _block_source(
     provider: SourceTextProvider,
     block: BlockModel,
 ) -> tuple[str | None, str | None, int | None, int | None]:
     if block.source_file is None:
         return None, None, None, None
+    if block.declaration_span is not None:
+        start_line = block.declaration_span.line
+        computed_end = _end_line_for_span(
+            provider,
+            block.source_file,
+            block.declaration_span.line,
+            block.declaration_span.start,
+            block.declaration_span.end,
+            library=block.source_library,
+        )
+        end_line = start_line if computed_end is None else max(start_line, computed_end)
+        source = provider.lines(block.source_file, start_line, end_line, library=block.source_library)
+        return source, block.source_file, start_line, end_line
     spans = [statement.span for statement in block.statements if statement.span is not None]
     last_span = block.last_span
     if last_span is None and spans:
@@ -165,7 +147,6 @@ def _block_source(
         )
         if computed_end is not None:
             end_line = max(start_line, computed_end)
-    start_line = _expand_block_start(provider, block)
     source = provider.lines(block.source_file, start_line, end_line, library=block.source_library)
     return source, block.source_file, start_line, end_line
 
@@ -174,9 +155,9 @@ def _version_block(version: VersionSnapshot, identity: tuple[tuple[str, ...], st
     return version.code_model.blocks_by_key.get(identity)
 
 
-def _definition_map(version: VersionSnapshot) -> dict[tuple[str, ...], SymbolDefinition]:
-    definitions: dict[tuple[str, ...], SymbolDefinition] = {}
-    for definition in version.snapshot.definitions:
+def _definition_map(version: VersionSnapshot) -> dict[tuple[str, ...], ReviewDefinition]:
+    definitions: dict[tuple[str, ...], ReviewDefinition] = {}
+    for definition in version.definitions:
         key = tuple(identifier_key(segment) for segment in definition.canonical_path.split("."))
         definitions.setdefault(key, definition)
     return definitions
@@ -209,8 +190,8 @@ def _definition_source_map(
 def _variable_declaration_source(
     provider: SourceTextProvider,
     fact: SymbolFact,
-    official_definitions: dict[tuple[str, ...], SymbolDefinition],
-    draft_definitions: dict[tuple[str, ...], SymbolDefinition],
+    official_definitions: dict[tuple[str, ...], ReviewDefinition],
+    draft_definitions: dict[tuple[str, ...], ReviewDefinition],
 ) -> str | None:
     """Return the actual declaration line(s) of a variable, if available.
 
@@ -418,7 +399,7 @@ def build_change_review(
     contextual_count = len(context) - changed_count
 
     metadata = ReviewMetadata(
-        project=official.snapshot.entry_file.stem or official.snapshot.base_picture.name,
+        project=official.entry_file.stem or official.program_name,
         official_revision=official.label,
         draft_revision=draft.label,
         generated_at=datetime.now(UTC).isoformat(timespec="microseconds"),

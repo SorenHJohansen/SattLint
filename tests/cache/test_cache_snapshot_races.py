@@ -14,7 +14,6 @@ from typing import TypeIs
 
 from sattlint import cache as cache_module
 from sattlint.cache import AnalysisReportCache
-from sattlint.cache.classes import ASTCache
 from sattlint.models.cache_provenance import CacheProvenance
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.project.cache import run_with_analysis_report_cache
@@ -28,45 +27,6 @@ def _source(tmp_path: Path, text: str = "x := 1;") -> Path:
 
 def _stored_payload(value: object) -> TypeIs[dict[str, object]]:
     return isinstance(value, dict)
-
-
-def _payload(cache: ASTCache, key: str) -> dict[str, object] | None:
-    payload = cache.load_validated(key)
-    return payload if _stored_payload(payload) else None
-
-
-def test_an_ast_entry_is_refused_when_a_source_changed_after_the_snapshot(tmp_path: Path) -> None:
-    source = _source(tmp_path, "x := 1;")
-    cache = ASTCache(tmp_path / "caches")
-    # The parse read these bytes; the graph below describes them.
-    snapshot = cache_module._snapshot_manifest([source])
-    assert snapshot is not None
-
-    source.write_text("y := 2;", encoding="utf-8")
-    cache.save("key", project={"generation": 1}, files=[source], snapshot=snapshot)
-
-    assert cache.has_payload("key") is False
-    assert cache.has_cache_artifact("key") is False
-    assert _payload(cache, "key") is None
-
-    # The next run starts from the bytes on disk and writes a coherent entry.
-    current = cache_module._snapshot_manifest([source])
-    assert current is not None
-    cache.save("key", project={"generation": 2}, files=[source], snapshot=current)
-    payload = _payload(cache, "key")
-    assert payload is not None and payload["project"] == {"generation": 2}
-
-
-def test_an_ast_entry_with_an_unchanged_snapshot_is_written(tmp_path: Path) -> None:
-    source = _source(tmp_path)
-    cache = ASTCache(tmp_path / "caches")
-    snapshot = cache_module._snapshot_manifest([source])
-
-    cache.save("key", project={"generation": 1}, files=[source], snapshot=snapshot)
-
-    payload = _payload(cache, "key")
-    assert payload is not None and payload["project"] == {"generation": 1}
-    assert cache.manifest_paths("key") == {source}
 
 
 def test_a_report_entry_is_refused_when_a_source_changed_after_the_snapshot(tmp_path: Path) -> None:

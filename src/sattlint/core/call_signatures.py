@@ -71,16 +71,6 @@ class CallSignature:
         return self.builtin.name
 
 
-@dataclass(frozen=True, slots=True)
-class CallSignatureOccurrence:
-    name: str
-    call_kind: str
-    module_path: tuple[str, ...]
-    source_file: str | None
-    source_library: str | None
-    signature: CallSignature
-
-
 def resolve_call_signature(name: str | None) -> CallSignature | None:
     if not name:
         return None
@@ -93,6 +83,5 @@ def resolve_call_signature(name: str | None) -> CallSignature | None:
 __all__ = [
     "CallParameter",
     "CallSignature",
-    "CallSignatureOccurrence",
     "resolve_call_signature",
 ]

@@ -109,11 +109,23 @@ def test_module_localvar_alias_prefix_uses_source_fields_only():
     # Parent module owns Dv; child module parameter 'control' is mapped to Dv.empty.
     # The child writes control.Cmd, which should be reported as Dv.empty.cmd.
     # It must NOT show up as Dv.control.*
+    empty_record = DataType(
+        name="EmptyRecord",
+        description=None,
+        datecode=None,
+        var_list=[Variable(name="Cmd", datatype=ScalarDatatype.STRING)],
+    )
+    dv_record = DataType(
+        name="DvRecord",
+        description=None,
+        datecode=None,
+        var_list=[Variable(name="empty", datatype="EmptyRecord")],
+    )
 
     child = SingleModule(
         header=_hdr("Child"),
         moduledef=None,
-        moduleparameters=[Variable(name="control", datatype=ScalarDatatype.STRING)],
+        moduleparameters=[Variable(name="control", datatype="EmptyRecord")],
         localvariables=[],
         submodules=[],
         modulecode=ModuleCode(
@@ -144,7 +156,7 @@ def test_module_localvar_alias_prefix_uses_source_fields_only():
         header=_hdr("StartMaster"),
         moduledef=None,
         moduleparameters=[],
-        localvariables=[Variable(name="Dv", datatype=ScalarDatatype.STRING)],
+        localvariables=[Variable(name="Dv", datatype="DvRecord")],
         submodules=[child],
         modulecode=None,
         parametermappings=[],
@@ -152,7 +164,7 @@ def test_module_localvar_alias_prefix_uses_source_fields_only():
 
     bp = BasePicture(
         header=_hdr("BasePicture"),
-        datatype_defs=[],
+        datatype_defs=[empty_record, dv_record],
         moduletype_defs=[],
         localvariables=[],
         submodules=[parent],

@@ -15,7 +15,6 @@ import hashlib
 import hmac
 import json
 import os
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -129,22 +128,20 @@ def test_an_entry_whose_descriptor_cannot_be_inspected_is_a_miss(
     assert cache_module._read_regular_entry(entry, read_limit=7) is None
 
 
-def test_a_payload_that_vanished_before_the_budget_check_is_skipped(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    present = tmp_path / "present.pickle"
-    present.write_bytes(b"x" * 20)
-    missing = tmp_path / "gone.pickle"
-    monkeypatch.setattr(cache_module, "CACHE_PAYLOAD_BUDGET_BYTES", 10)
-    monkeypatch.setattr(cache_module, "CACHE_EVICTION_MIN_AGE_SECONDS", 0)
-
-    dropped = cache_module.payloads_over_budget([missing, present], time.time() + 1)
-
-    assert dropped == [present]
-
-
 def test_a_source_that_cannot_be_read_has_no_digest(tmp_path: Path) -> None:
     assert cache_module._source_digest(tmp_path / "missing.sl") is None
+
+
+def test_a_directory_digest_tracks_its_entry_names(tmp_path: Path) -> None:
+    directory = tmp_path / "icf"
+    directory.mkdir()
+    (directory / "one.icf").write_text("one", encoding="utf-8")
+    before = cache_module._source_digest(directory)
+    assert before is not None
+
+    (directory / "two.icf").write_text("two", encoding="utf-8")
+
+    assert cache_module._source_digest(directory) != before
 
 
 def test_a_snapshot_without_a_digest_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

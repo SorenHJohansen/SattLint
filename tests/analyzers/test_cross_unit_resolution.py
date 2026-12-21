@@ -21,16 +21,12 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-import pytest
-
 from sattlint.analyzers.shared.instance_paths import scoped_analysis_basepicture
 from sattlint.application.project import load_project as load_analyzed_target
 from sattlint.models.project_graph import ProjectGraph
-from sattlint.parser_api import BasePicture, ModuleTypeDef
+from sattlint.parser_api import BasePicture, ModuleTypeDef, expand_leaf_paths
 from sattlint.project.io import load_project as load_project_file
-from sattlint.resolution.common import resolve_moduletype_def_strict
-from sattlint.resolution.moduletype_index import build_moduletype_index
-from sattlint.resolution.type_graph import TypeGraph
+from sattlint.resolution import SemanticSession, resolve_moduletype_def
 from tests.corpus.corpus_rules import analyzer_id_for_label
 from tests.corpus.project_harness import (
     ProjectManifest,
@@ -74,14 +70,12 @@ def _resolve(
     current_library: str | None = None,
     current_file: str | None = None,
 ) -> ModuleTypeDef:
-    return resolve_moduletype_def_strict(
+    return resolve_moduletype_def(
         loaded.base_picture,
         name,
         current_library=loaded.base_picture.origin_lib if current_library is None else current_library,
         current_file=loaded.base_picture.origin_file if current_file is None else current_file,
-        moduletype_index=build_moduletype_index(loaded.base_picture, loaded.graph),
-        library_dependencies=loaded.graph.library_dependencies,
-        source_dependencies=loaded.graph.source_dependencies,
+        graph=loaded.graph,
     )
 
 
@@ -108,12 +102,17 @@ def test_chain_loads_the_leaf_library_through_the_middle_library() -> None:
     assert "Data" not in _local_names(middle)
 
 
-def test_chain_nested_record_leaves_resolve_from_the_program_picture() -> None:
+def test_chain_nested_record_leaves_resolve_from_the_owning_dependency_graph() -> None:
     loaded = _load_target("chain", "App")
 
-    type_graph = TypeGraph.from_basepicture(loaded.base_picture, root_library=loaded.base_picture.origin_lib)
+    session = SemanticSession(loaded.base_picture, graph=loaded.graph)
+    # The target sees only its direct dependency's types, not a transitive
+    # library's record names as if they were declared locally.
+    assert not session.record_graph.lookup_record("LeafStatus").resolved
 
-    leaves = set(type_graph.iter_leaf_field_paths("LeafStatus", library="libs_leaf"))
+    assert session.index is not None
+    middle_graph = session.index.type_graph("MiddleLib")
+    leaves = {tuple(leaf.path) for leaf in expand_leaf_paths(middle_graph, "LeafStatus", library="libs_leaf").leaves}
 
     assert leaves == {("Code",), ("Detail", "Count")}
 
@@ -137,29 +136,32 @@ def test_private_public_selects_the_public_definition() -> None:
     }
 
 
-def test_private_only_does_not_resolve_to_another_units_private_type() -> None:
+def test_private_only_resolves_with_its_declaration_marker() -> None:
     loaded = _load_target("private-only", "App")
 
-    with pytest.raises(ValueError, match="private to another unit") as exc_info:
-        _resolve(loaded, "Internal")
+    resolved = _resolve(loaded, "Internal")
 
-    message = str(exc_info.value)
-    assert "Internal" in message
-    assert "LibOwner.s" in message
+    # The parser's ordered resolver uses the PRIVATE_ marker as metadata and
+    # resolves through direct dependency visibility.
+    assert (resolved.name, resolved.origin_lib, resolved.origin_file, resolved.is_private) == (
+        "Internal",
+        "libs_owner",
+        "LibOwner.s",
+        True,
+    )
 
     scoped = scoped_analysis_basepicture(loaded.base_picture, graph=loaded.graph)
     assert [(moduletype.name, moduletype.is_private) for moduletype in scoped.moduletype_defs] == [("Internal", True)]
 
 
-def test_two_roots_declaring_one_name_report_ambiguity() -> None:
+def test_two_roots_declaring_one_name_use_ordered_selection() -> None:
     loaded = _load_target("ambiguous", "App")
 
-    with pytest.raises(ValueError, match="Ambiguous moduletype 'Shared'") as exc_info:
-        _resolve(loaded, "Shared")
+    resolved = _resolve(loaded, "Shared")
 
-    message = str(exc_info.value)
-    assert "LibA.s" in message
-    assert "LibB.s" in message
+    # Ordered resolution picks the first dependency root in lookup order rather
+    # than treating two library declarations as ambiguous.
+    assert (resolved.origin_lib, resolved.origin_file) == ("libs_second", "LibB.s")
 
     scoped = scoped_analysis_basepicture(loaded.base_picture, graph=loaded.graph)
     # The parser's ordered resolver reads dependency roots in reverse

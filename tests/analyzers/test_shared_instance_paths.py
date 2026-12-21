@@ -11,7 +11,7 @@ from sattlint.analyzers.shared.instance_paths import (
 )
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.reporting.comment_code_report import CommentCodeHit
-from sattlint.resolution.common import resolve_moduletype_def_strict
+from sattlint.resolution import resolve_moduletype_def
 from sattlint.utils.casefolding import identifier_key
 
 
@@ -372,7 +372,7 @@ def test_scoped_analysis_keeps_a_root_definition_beside_a_dependency_twin() -> N
     scoped = scoped_analysis_basepicture(bp)
 
     assert {moduletype.origin_file for moduletype in scoped.moduletype_defs} == {"Root.s", "Dep.s"}
-    resolved = resolve_moduletype_def_strict(scoped, "Shared", current_library="RootLib", current_file="Root.s")
+    resolved = resolve_moduletype_def(scoped, "Shared", current_library="RootLib", current_file="Root.s")
     assert resolved is root
 
 

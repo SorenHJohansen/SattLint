@@ -141,8 +141,7 @@ def _frame_picture(
         moduletype_name="Meter",
         parametermappings=[_mapping("Input", "Signal")],
     )
-    frame_child = SingleModule(header=_hdr("Wrap"), submodules=[instance])
-    panel = FrameModule(header=_hdr("Panel"), submodules=[frame_child])
+    panel = FrameModule(header=_hdr("Panel"), submodules=[instance])
     vessel = SingleModule(
         header=_hdr("Vessel"),
         localvariables=[actual],
@@ -271,15 +270,15 @@ def test_reference_in_a_frame_descendant_credits_the_mapped_ancestor_parameter()
     actual = Variable(name="Signal", datatype=ScalarDatatype.INTEGER)
     middle_formal = Variable(name="Signal", datatype=ScalarDatatype.INTEGER)
     observed = Variable(name="Observed", datatype=ScalarDatatype.INTEGER)
-    leaf = SingleModule(
+    leaf = FrameModule(
         header=_hdr("Leaf"),
-        localvariables=[observed],
         modulecode=ModuleCode(equationblocks=[_equation("Read", "Observed", _varref("Signal"))]),
     )
     frame = FrameModule(header=_hdr("Panel"), submodules=[leaf])
     middle = SingleModule(
         header=_hdr("Middle"),
         moduleparameters=[middle_formal],
+        localvariables=[observed],
         parametermappings=[_mapping("Signal", "Signal")],
         submodules=[frame],
     )

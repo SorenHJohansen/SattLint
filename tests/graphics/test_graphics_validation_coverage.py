@@ -97,6 +97,28 @@ def test_existing_scr_asset_produces_no_message(tmp_path: Path) -> None:
     assert [row.raw_text for row in record.path_rows] == ["scr:logo.png"]
 
 
+def test_variable_path_rows_are_not_asset_checked(tmp_path: Path) -> None:
+    record = GraphicsPictureDisplayRecord(
+        record_index=1,
+        start_line=3,
+        end_line=4,
+        path_rows=(
+            GraphicsPathRow(
+                record_index=1,
+                index_token="0",
+                index_value=0,
+                kind="variable",
+                raw_text="PathVar",
+                span=SourceSpan(start=0, end=7, line=3, column=2),
+            ),
+        ),
+    )
+
+    result = validate_graphics_model(GraphicsModel(picture_display_records=(record,)), tmp_path / "Root.g")
+
+    assert result.messages == ()
+
+
 def test_candidates_survive_a_path_resolution_error(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

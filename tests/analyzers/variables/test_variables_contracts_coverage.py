@@ -21,8 +21,7 @@ from sattline_parser.models.ast_model import (
 from sattlint.analyzers.variables import VariablesAnalyzer
 from sattlint.analyzers.variables import _variables_contracts as contracts_module
 from sattlint.reporting.variables_report import IssueKind
-from sattlint.resolution import AmbiguousRecordError
-from sattlint.resolution.scope import ScopeContext
+from sattlint.resolution import AmbiguousRecordInfo, ScopeContext
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import hdr
 
@@ -264,7 +263,7 @@ def test_source_issue_metadata_reports_ambiguous_field_record_once(
     analyzer = VariablesAnalyzer(_base_picture())
 
     def _raise_ambiguous(*_args: object, **_kwargs: object) -> None:
-        raise AmbiguousRecordError("AmbigRecord", ("LibA", "LibB"))
+        raise AmbiguousRecordInfo("AmbigRecord", ("LibA", "LibB"))
 
     monkeypatch.setattr(contracts_module, "_resolve_variable_field_datatype", _raise_ambiguous)
 

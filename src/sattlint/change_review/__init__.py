@@ -13,8 +13,8 @@ reviewed as first-class changes alongside code statements and declarations.
 
 This capability is intentionally independent of static analysis: no analyzers
 run, no diagnostics are collected, and the review never depends on analyzer
-results. It reuses SattLint's existing ``SemanticSnapshot`` and per-module
-semantic code model as the source of truth.
+results. It reuses the loaded parser project's resolved index and the
+per-module semantic code model as the source of truth.
 """
 
 from __future__ import annotations

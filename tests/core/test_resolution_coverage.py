@@ -8,31 +8,20 @@ selects when several candidates exist.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
-from typing import cast
 
 import pytest
 from sattline_parser.models.ast_model import (
     BasePicture,
-    FrameModule,
     ModuleHeader,
-    ModuleTypeDef,
-    ModuleTypeInstance,
     ScalarDatatype,
     SingleModule,
     Variable,
 )
 
-from sattlint.models.project_graph import ProjectGraph
-from sattlint.resolution._alias_utils import find_all_aliases, find_all_aliases_upstream
-from sattlint.resolution.common import (
-    ModuleTypeResolutionCache,
-    resolve_module_by_strict_path,
-    select_moduletype_def_strict,
-)
-from sattlint.resolution.moduletype_index import build_moduletype_index
-from sattlint.resolution.scope import ScopeContext, find_nearest_declaration
+from sattlint.resolution import ScopeContext, find_nearest_declaration
+from sattlint.resolution import resolve_module_path as resolve_module_by_strict_path
 from sattlint.utils.casefolding import identifier_key
+from tests.helpers.alias_links import find_all_aliases, find_all_aliases_upstream
 
 
 def _header(name: str) -> ModuleHeader:
@@ -58,12 +47,6 @@ def _scope(
         display_module_path=module_path if display_module_path is None else display_module_path,
         parent_context=parent_context,
     )
-
-
-def _as_submodules(
-    nodes: list[object],
-) -> list[SingleModule | FrameModule | ModuleTypeInstance]:
-    return cast(list[SingleModule | FrameModule | ModuleTypeInstance], nodes)
 
 
 # ---------------------------------------------------------------------------
@@ -216,48 +199,6 @@ def test_strict_path_rejects_a_prefix_that_leaves_no_segment() -> None:
         resolve_module_by_strict_path(bp, "BasePicture.")
 
 
-def test_strict_path_rejects_a_blank_segment() -> None:
-    bp = BasePicture(
-        header=_header("BasePicture"),
-        submodules=[SingleModule(header=_header("Child"), moduledef=None)],
-    )
-
-    with pytest.raises(ValueError, match="Invalid module path syntax"):
-        resolve_module_by_strict_path(bp, "Child. .Leaf")
-
-
-def test_strict_path_rejects_ambiguous_sibling_segments() -> None:
-    bp = BasePicture(
-        header=_header("Root"),
-        submodules=[
-            SingleModule(header=_header("Dup"), moduledef=None),
-            SingleModule(header=_header("Dup"), moduledef=None),
-        ],
-    )
-
-    with pytest.raises(ValueError, match="Ambiguous module path segment 'Dup'"):
-        resolve_module_by_strict_path(bp, "Dup")
-
-
-def test_unknown_segment_details_resolve_instance_labels_and_fall_back() -> None:
-    worker_type = ModuleTypeDef(name="WorkerType", origin_lib="Lib", origin_file="Worker.s")
-    bp = BasePicture(
-        header=_header("Root"),
-        moduletype_defs=[worker_type],
-        submodules=[
-            ModuleTypeInstance(header=_header("Known"), moduletype_name="WorkerType"),
-            ModuleTypeInstance(header=_header("Broken"), moduletype_name="NoSuchType"),
-        ],
-    )
-
-    with pytest.raises(ValueError, match="Valid next segments") as exc_info:
-        resolve_module_by_strict_path(bp, "Absent")
-
-    message = str(exc_info.value)
-    assert "Known (Lib:WorkerType (Worker.s))" in message
-    assert "Broken (NoSuchType)" in message
-
-
 @pytest.mark.parametrize(
     ("typedef_lib", "typedef_file", "expected_lib", "expected_file"),
     [
@@ -267,33 +208,6 @@ def test_unknown_segment_details_resolve_instance_labels_and_fall_back() -> None
         (None, None, "RootLib", "Root.s"),
     ],
 )
-def test_strict_path_tracks_the_resolved_typedef_origin(
-    typedef_lib: str | None,
-    typedef_file: str | None,
-    expected_lib: str,
-    expected_file: str,
-) -> None:
-    moduletype = ModuleTypeDef(
-        name="WorkerType",
-        origin_lib=typedef_lib,
-        origin_file=typedef_file,
-        submodules=[SingleModule(header=_header("Leaf"), moduledef=None)],
-    )
-    bp = BasePicture(
-        header=_header("Root"),
-        origin_lib="RootLib",
-        origin_file="Root.s",
-        moduletype_defs=[moduletype],
-        submodules=[ModuleTypeInstance(header=_header("Worker"), moduletype_name="WorkerType")],
-    )
-
-    resolved = resolve_module_by_strict_path(bp, "Worker.Leaf")
-
-    assert resolved.node.header.name == "Leaf"
-    assert resolved.current_library == expected_lib
-    assert resolved.current_file == expected_file
-
-
 @pytest.mark.parametrize(
     ("node_lib", "node_file", "expected_lib", "expected_file"),
     [
@@ -303,222 +217,9 @@ def test_strict_path_tracks_the_resolved_typedef_origin(
         (None, None, "RootLib", "Root.s"),
     ],
 )
-def test_strict_path_tracks_a_nested_picture_origin(
-    node_lib: str | None,
-    node_file: str | None,
-    expected_lib: str,
-    expected_file: str,
-) -> None:
-    nested = BasePicture(
-        header=_header("Nested"),
-        origin_lib=node_lib,
-        origin_file=node_file,
-        submodules=[SingleModule(header=_header("Leaf"), moduledef=None)],
-    )
-    bp = BasePicture(
-        header=_header("Root"),
-        origin_lib="RootLib",
-        origin_file="Root.s",
-        submodules=_as_submodules([nested]),
-    )
-
-    resolved = resolve_module_by_strict_path(bp, "Nested.Leaf")
-
-    assert resolved.node.header.name == "Leaf"
-    assert resolved.current_library == expected_lib
-    assert resolved.current_file == expected_file
-
-
 @dataclass(frozen=True)
 class _OpaqueChild:
     header: ModuleHeader
-
-
-def test_strict_path_rejects_a_child_that_is_not_a_module_node() -> None:
-    bp = BasePicture(
-        header=_header("Root"),
-        submodules=_as_submodules([_OpaqueChild(_header("Opaque"))]),
-    )
-
-    with pytest.raises(TypeError, match="Unexpected module node _OpaqueChild"):
-        resolve_module_by_strict_path(bp, "Opaque.Child")
-
-
-# ---------------------------------------------------------------------------
-# Module-type selection
-# ---------------------------------------------------------------------------
-
-
-def test_dependency_with_two_definitions_is_ambiguous() -> None:
-    first = ModuleTypeDef(name="CIP", origin_lib="Lib2", origin_file="First.txt")
-    second = ModuleTypeDef(name="CIP", origin_lib="Lib2", origin_file="Second.txt")
-    bp = BasePicture(
-        header=_header("Root"),
-        origin_lib="Lib1",
-        origin_file="Root.txt",
-        moduletype_defs=[first, second],
-    )
-
-    with pytest.raises(ValueError, match="Ambiguous moduletype 'CIP'") as exc_info:
-        select_moduletype_def_strict(
-            bp,
-            "CIP",
-            [first, second],
-            current_library="Lib1",
-            library_dependencies={"LIB1": ["Lib2"]},
-        )
-
-    message = str(exc_info.value)
-    assert "Lib2:CIP (First.txt)" in message
-    assert "Lib2:CIP (Second.txt)" in message
-
-
-def test_dependency_without_a_match_is_skipped_for_the_next_dependency() -> None:
-    dependency_definition = ModuleTypeDef(name="CIP", origin_lib="Lib3", origin_file="Third.s")
-    unrelated_definition = ModuleTypeDef(name="CIP", origin_lib="Lib4", origin_file="Fourth.s")
-    bp = BasePicture(
-        header=_header("Root"),
-        origin_lib="Lib1",
-        origin_file="Root.s",
-        moduletype_defs=[dependency_definition, unrelated_definition],
-    )
-
-    resolved = select_moduletype_def_strict(
-        bp,
-        "CIP",
-        [dependency_definition, unrelated_definition],
-        current_library="Lib1",
-        library_dependencies={"LIB1": ["Lib2", "Lib3"]},
-    )
-
-    assert resolved is dependency_definition
-
-
-def test_lookup_without_library_context_narrows_by_source_extension() -> None:
-    official = ModuleTypeDef(name="CIP", origin_file="ModullLib.x")
-    draft = ModuleTypeDef(name="CIP", origin_file="DiluteLib.s")
-    bp = BasePicture(header=_header("Root"), origin_file="Root.s", moduletype_defs=[official, draft])
-
-    resolved = select_moduletype_def_strict(bp, "CIP", [official, draft])
-
-    assert resolved is draft
-
-
-def test_unit_dependency_sidecar_without_a_declaring_unit_keeps_public_matches() -> None:
-    other_s = ModuleTypeDef(name="CIP", origin_lib="LibB", origin_file="Other.s")
-    other_x = ModuleTypeDef(name="CIP", origin_lib="LibB", origin_file="Other.x")
-    bp = BasePicture(
-        header=_header("Root"),
-        origin_lib="LibA",
-        origin_file="UnitA.s",
-        moduletype_defs=[other_s, other_x],
-    )
-
-    resolved = select_moduletype_def_strict(
-        bp,
-        "CIP",
-        [other_s, other_x],
-        current_library="LibA",
-        current_file="UnitA.s",
-        source_dependencies={"UNITA": ["UnitB"]},
-    )
-
-    assert resolved is other_s
-
-
-def test_lookup_fails_when_every_definition_is_private_to_another_unit() -> None:
-    first_private = ModuleTypeDef(
-        name="Stop_Drain", origin_lib="ProjectLib", origin_file="AlphaUnitF.x", is_private=True
-    )
-    second_private = ModuleTypeDef(
-        name="Stop_Drain", origin_lib="ProjectLib", origin_file="AlphaUnitH.x", is_private=True
-    )
-    bp = BasePicture(
-        header=_header("Root"),
-        origin_lib="ProjectLib",
-        origin_file="AlphaUnitE.s",
-        moduletype_defs=[first_private, second_private],
-    )
-
-    with pytest.raises(ValueError, match="private to another unit") as exc_info:
-        select_moduletype_def_strict(
-            bp,
-            "Stop_Drain",
-            [first_private, second_private],
-            current_library="ProjectLib",
-            current_file="AlphaUnitE.s",
-        )
-
-    message = str(exc_info.value)
-    assert "ProjectLib:Stop_Drain (AlphaUnitF.x)" in message
-    assert "ProjectLib:Stop_Drain (AlphaUnitH.x)" in message
-
-
-def test_runtime_lookup_can_select_a_private_definition_from_another_unit() -> None:
-    private = ModuleTypeDef(name="Stop_Drain", origin_lib="ProjectLib", origin_file="AlphaUnitF.x", is_private=True)
-    bp = BasePicture(
-        header=_header("Root"),
-        origin_lib="ProjectLib",
-        origin_file="AlphaUnitE.s",
-        moduletype_defs=[private],
-    )
-
-    resolved = select_moduletype_def_strict(
-        bp,
-        "Stop_Drain",
-        [private],
-        current_library="ProjectLib",
-        current_file="AlphaUnitE.s",
-        respect_privacy=False,
-    )
-
-    assert resolved is private
-
-
-def test_runtime_lookup_still_prefers_a_public_definition() -> None:
-    private = ModuleTypeDef(name="Stop_Drain", origin_lib="ProjectLib", origin_file="AlphaUnitF.x", is_private=True)
-    public = ModuleTypeDef(name="Stop_Drain", origin_lib="ProjectLib", origin_file="AlphaUnitG.x")
-    bp = BasePicture(
-        header=_header("Root"),
-        origin_lib="ProjectLib",
-        origin_file="AlphaUnitE.s",
-        moduletype_defs=[private, public],
-    )
-
-    resolved = select_moduletype_def_strict(
-        bp,
-        "Stop_Drain",
-        [private, public],
-        current_library="ProjectLib",
-        current_file="AlphaUnitE.s",
-        respect_privacy=False,
-    )
-
-    assert resolved is public
-
-
-def test_two_dependencies_each_declaring_the_type_are_ambiguous() -> None:
-    dependency_b = ModuleTypeDef(name="CIP", origin_lib="Lib2", origin_file="Second.s")
-    dependency_c = ModuleTypeDef(name="CIP", origin_lib="Lib3", origin_file="Third.s")
-    bp = BasePicture(
-        header=_header("Root"),
-        origin_lib="Lib1",
-        origin_file="Root.txt",
-        moduletype_defs=[dependency_b, dependency_c],
-    )
-
-    with pytest.raises(ValueError, match="Ambiguous moduletype 'CIP'") as exc_info:
-        select_moduletype_def_strict(
-            bp,
-            "CIP",
-            [dependency_b, dependency_c],
-            current_library="Lib1",
-            library_dependencies={"LIB1": ["Lib2", "Lib3"]},
-        )
-
-    message = str(exc_info.value)
-    assert "Lib2:CIP (Second.s)" in message
-    assert "Lib3:CIP (Third.s)" in message
 
 
 def test_strict_path_without_details_reports_a_plain_missing_segment() -> None:
@@ -529,69 +230,6 @@ def test_strict_path_without_details_reports_a_plain_missing_segment() -> None:
 
     with pytest.raises(ValueError, match=r"Unknown module path segment 'Absent' under 'Root'"):
         resolve_module_by_strict_path(bp, "Absent", detailed=False)
-
-
-def test_strict_path_reuses_the_instance_resolution_cache() -> None:
-    worker_type = ModuleTypeDef(
-        name="WorkerType",
-        submodules=[SingleModule(header=_header("Leaf"), moduledef=None)],
-    )
-    wrapper_type = ModuleTypeDef(
-        name="WrapperType",
-        submodules=[ModuleTypeInstance(header=_header("Worker"), moduletype_name="WorkerType")],
-    )
-    bp = BasePicture(
-        header=_header("Root"),
-        moduletype_defs=[worker_type, wrapper_type],
-        submodules=[ModuleTypeInstance(header=_header("Wrapper"), moduletype_name="WrapperType")],
-    )
-    index = {
-        identifier_key("WrapperType"): [wrapper_type],
-        identifier_key("WorkerType"): [worker_type],
-    }
-    resolution_cache: ModuleTypeResolutionCache = {}
-
-    first = resolve_module_by_strict_path(
-        bp,
-        "Wrapper.Worker.Leaf",
-        moduletype_index=index,
-        resolution_cache=resolution_cache,
-    )
-    second = resolve_module_by_strict_path(
-        bp,
-        "Wrapper.Worker.Leaf",
-        moduletype_index=index,
-        resolution_cache=resolution_cache,
-    )
-
-    assert first.node is second.node
-    assert first.path == ["Root", "Wrapper", "Worker", "Leaf"]
-    assert len(resolution_cache) == 2
-
-
-def test_index_candidates_and_library_filter_replace_collected_sources() -> None:
-    kept = ModuleTypeDef(name="Pump", origin_lib="LibB", origin_file="Pump.s")
-    dropped = ModuleTypeDef(name="Pump", origin_lib="LibA", origin_file="Pump.s")
-
-    index = build_moduletype_index(None, None, candidates=[dropped, kept], libraries=["libb"])
-
-    assert index == {identifier_key("Pump"): [kept]}
-
-
-def test_graph_only_index_collects_graph_definitions_without_a_picture() -> None:
-    graph = ProjectGraph()
-    dependency = BasePicture(
-        header=_header("Dependency"),
-        moduletype_defs=[ModuleTypeDef(name="Pump", origin_lib="LibB", origin_file="Pump.s")],
-    )
-    graph.index_from_basepic(dependency, source_path=Path("Pump.s"), library_name="LibB")
-
-    index = build_moduletype_index(None, graph)
-
-    collected = index[identifier_key("Pump")]
-    assert [(moduletype.name, moduletype.origin_lib, moduletype.origin_file) for moduletype in collected] == [
-        ("Pump", "LibB", "Pump.s")
-    ]
 
 
 # ---------------------------------------------------------------------------

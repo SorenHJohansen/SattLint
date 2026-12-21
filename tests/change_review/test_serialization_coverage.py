@@ -55,9 +55,9 @@ from sattlint.change_review._code_model import (
     _group_blocks,
     _node_scope_keys,
     _resolve_var_ref,
-    _SequenceFork,
     build_code_model,
 )
+from sattlint.change_review._project_view import ProjectVersionView
 from sattlint.change_review.facts import BlockContext, ChangeSemanticContext, SymbolFact
 from sattlint.change_review.review import (
     ChangeReview,
@@ -70,7 +70,6 @@ from sattlint.change_review.serialization.html_serializer import review_to_html
 from sattlint.change_review.serialization.json_serializer import review_to_json
 from sattlint.change_review.serialization.markdown_serializer import _code_block, review_to_markdown
 from sattlint.change_review.structure import ReviewChangeGroup
-from sattlint.core.semantic import build_source_snapshot_from_basepicture
 
 pytestmark = pytest.mark.unit
 
@@ -935,8 +934,13 @@ def _sfc_picture() -> BasePicture:
 
 
 def _model(tmp_path: Path, picture: BasePicture) -> CodeModel:
-    snapshot = build_source_snapshot_from_basepicture(picture, tmp_path / "Root.s", workspace_root=tmp_path)
-    return build_code_model(snapshot)
+    view = ProjectVersionView.from_picture(
+        picture,
+        entry_file=tmp_path / "Root.s",
+        workspace_root=tmp_path,
+        include_dependency_modules=True,
+    )
+    return build_code_model(view)
 
 
 def test_sequence_structure_and_steps_include_nested_and_empty_nodes(tmp_path: Path) -> None:
@@ -973,8 +977,8 @@ def test_step_and_transition_forks_are_recorded_as_their_own_statements(tmp_path
         ("sequence", "MainSeq", "fork", "step", "Start"),
         ("sequence", "MainSeq", "fork", "transition", 1),
     ]
-    assert forks[0].fingerprint == normalize_ast_value(_SequenceFork(targets=("NEXT",), has_break=True))
-    assert forks[1].fingerprint == normalize_ast_value(_SequenceFork(targets=("DONE",), has_break=False))
+    assert forks[0].fingerprint == normalize_ast_value(SFCFork(targets=("NEXT",), has_break=True))
+    assert forks[1].fingerprint == normalize_ast_value(SFCFork(targets=("DONE",), has_break=False))
 
 
 # --- Code model: modules, blocks, and indexes ---------------------------------
@@ -1104,9 +1108,14 @@ def test_same_named_type_resolves_to_the_single_root_definition(tmp_path: Path) 
         _moduletype("Shared", origin_file="Dependency.s", origin_lib="DependencyLib"),
         _moduletype("Shared", origin_file="Root.s", origin_lib="RootLib"),
     )
-    snapshot = build_source_snapshot_from_basepicture(picture, tmp_path / "Root.s", workspace_root=tmp_path)
+    view = ProjectVersionView.from_picture(
+        picture,
+        entry_file=tmp_path / "Root.s",
+        workspace_root=tmp_path,
+        include_dependency_modules=False,
+    )
 
-    model = build_code_model(snapshot, include_dependency_modules=False)
+    model = build_code_model(view, include_dependency_modules=False)
     instance = model.modules_by_path[("Root", "Valve")]
 
     assert instance.kind == "MT"
@@ -1118,9 +1127,14 @@ def test_type_defined_only_outside_the_root_origin_stays_connection_only(tmp_pat
         _moduletype("Shared", origin_file="First.s", origin_lib="FirstLib"),
         _moduletype("Shared", origin_file="Second.s", origin_lib="SecondLib"),
     )
-    snapshot = build_source_snapshot_from_basepicture(picture, tmp_path / "Root.s", workspace_root=tmp_path)
+    view = ProjectVersionView.from_picture(
+        picture,
+        entry_file=tmp_path / "Root.s",
+        workspace_root=tmp_path,
+        include_dependency_modules=False,
+    )
 
-    model = build_code_model(snapshot, include_dependency_modules=False)
+    model = build_code_model(view, include_dependency_modules=False)
     instance = model.modules_by_path[("Root", "Valve")]
 
     assert instance.kind == "MT"
@@ -1134,10 +1148,7 @@ def test_type_defined_only_outside_the_root_origin_stays_connection_only(tmp_pat
 def test_reference_without_a_span_resolves_to_no_definition_keys() -> None:
     reference = VarRef(name="Flow")
 
-    assert (
-        _resolve_var_ref(reference, scope_keys={"flow": ("demo", "flow")}, ref_line_index={}, file_key="demo.s")
-        == frozenset()
-    )
+    assert _resolve_var_ref(reference, scope_keys={"flow": ("demo", "flow")}) == frozenset()
 
 
 def test_reference_without_a_string_name_falls_back_to_the_occurrence_index() -> None:
@@ -1146,7 +1157,7 @@ def test_reference_without_a_string_name_falls_back_to_the_occurrence_index() ->
         span=SourceSpan(start=0, end=4, line=3, column=2),
     )
 
-    keys = _resolve_var_ref(reference, scope_keys={"flow": ("demo", "flow")}, ref_line_index={}, file_key="demo.s")
+    keys = _resolve_var_ref(reference, scope_keys={"flow": ("demo", "flow")})
 
     assert keys == frozenset()
 
@@ -1198,11 +1209,11 @@ def test_parameter_mapping_without_a_target_is_skipped() -> None:
 
 def test_group_blocks_ignores_statements_outside_equation_blocks_and_sequences() -> None:
     statements = (
-        StatementModel(key=(), node_type="statement", fingerprint=None, span=None, source_file=None),
+        StatementModel(key=(), node_type="statement", fingerprint=b"", span=None, source_file=None),
         StatementModel(
             key=("module", "Unit"),
             node_type="statement",
-            fingerprint=None,
+            fingerprint=b"",
             span=None,
             source_file=None,
         ),
@@ -1220,7 +1231,6 @@ def test_statements_without_a_source_file_skip_reference_resolution() -> None:
         code,
         source_file=None,
         source_library=None,
-        ref_line_index={},
         scope_keys={"X": ("DEMO", "X")},
     )
 
@@ -1240,7 +1250,6 @@ def test_spanless_references_still_record_the_source_file_but_no_sites() -> None
         code,
         source_file="Demo.s",
         source_library=None,
-        ref_line_index={},
         scope_keys={"X": ("DEMO", "X")},
     )
 

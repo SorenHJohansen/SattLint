@@ -17,7 +17,7 @@ from typing import cast
 
 import pytest
 
-from sattlint.cache import AnalysisReportCache, ASTCache
+from sattlint.cache import AnalysisReportCache
 from sattlint.config import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
 from sattlint.core.syntax import CodeMode
@@ -815,7 +815,6 @@ def _load_project(cfg: ConfigDict, target_name: str = "TargetA") -> tuple[BasePi
         cache_key_for_target_fn=lambda _cfg, _target: "cache-key",
         target_load_error_factory=None,
         get_cache_dir_fn=lambda: None,
-        ast_cache_cls=ASTCache,
     )
 
 
@@ -858,13 +857,11 @@ def _stub_program_batch(
     graph: object,
     *,
     cache_dir: Path | None = None,
-    cache: object = None,
 ) -> None:
     monkeypatch.setattr(loading_module, "build_parser_binding", lambda *_args, **_kwargs: SimpleNamespace())
     monkeypatch.setattr(loading_module, "_load_parser_graph", lambda *_args, **_kwargs: graph)
     monkeypatch.setattr(loading_module, "find_dependency_path", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(loading_module.cache_module, "get_cache_dir_or_none", lambda: cache_dir)
-    monkeypatch.setattr(loading_module.cache_module, "build_ast_cache", lambda *_args: cache)
 
 
 def test_a_program_missing_from_the_batch_graph_fails_the_batch(
@@ -877,50 +874,31 @@ def test_a_program_missing_from_the_batch_graph_fails_the_batch(
         loading_module.load_program_asts(_project_config(tmp_path, []), ["First", "Second"])
 
 
-class _BatchCacheStub:
-    def __init__(self, *, save_error: OSError | None = None) -> None:
-        self.save_error = save_error
-        self.saved: list[dict[str, object]] = []
-
-    def load_validated(self, _cache_key: str) -> object | None:
-        return None
-
-    def manifest_paths(self, _cache_key: str) -> frozenset[Path]:
-        return frozenset()
-
-    def save(self, cache_key: str, **payload: object) -> None:
-        if self.save_error is not None:
-            raise self.save_error
-        self.saved.append({"key": cache_key, **payload})
-
-
-def test_an_incomplete_batch_is_returned_without_being_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_incomplete_batch_is_returned_without_analysis_cache_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     graph = AnalysisGraphStub(ast_by_name={"First": named_object("First"), "Second": named_object("Second")})
     graph.diagnostics.unavailable_libraries.add(unit_key("MissingLib"))
-    cache = _BatchCacheStub()
-    _stub_program_batch(monkeypatch, graph, cache_dir=tmp_path / "cache", cache=cache)
+    _stub_program_batch(monkeypatch, graph, cache_dir=tmp_path / "cache")
 
     asts, returned = loading_module.load_program_asts(_project_config(tmp_path, []), ["First", "Second"])
 
     assert set(asts) == {"First", "Second"}
     assert returned is graph
-    assert cache.saved == []
     assert graph.cache_provenance.analysis_cache_key is None
 
 
-def test_a_batch_cache_write_failure_keeps_the_loaded_programs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    caplog.set_level(logging.DEBUG, logger="SattLint")
+def test_a_complete_batch_carries_report_cache_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     graph = AnalysisGraphStub(ast_by_name={"First": named_object("First"), "Second": named_object("Second")})
-    cache = _BatchCacheStub(save_error=OSError("disk full"))
-    _stub_program_batch(monkeypatch, graph, cache_dir=tmp_path / "cache", cache=cache)
+    _stub_program_batch(monkeypatch, graph, cache_dir=tmp_path / "cache")
+    monkeypatch.setattr(loading_module, "cache_manifest_files", lambda *_args, **_kwargs: {Path("First.s")})
 
     asts, returned = loading_module.load_program_asts(_project_config(tmp_path, []), ["First", "Second"])
 
     assert set(asts) == {"First", "Second"}
     assert returned is graph
-    assert "AST cache write failed for the program batch" in caplog.text
+    assert returned.cache_provenance.analysis_cache_key is not None
+    assert returned.cache_provenance.analysis_manifest_files == frozenset({Path("First.s")})
 
 
 def test_an_unavailable_cache_directory_skips_the_refresh(tmp_path: Path) -> None:
@@ -934,16 +912,14 @@ def test_an_unavailable_cache_directory_skips_the_refresh(tmp_path: Path) -> Non
     result = loading_module.ensure_ast_cache(
         _project_config(tmp_path, ["TargetA"]),
         get_analyzed_targets_fn=lambda _cfg: ["TargetA"],
-        cache_key_for_target_fn=lambda _cfg, _target: "cache-key",
         load_project_fn=load_project_fn,
-        ast_cache_cls=ASTCache,
         get_cache_dir_fn=lambda: None,
         emit_output_fn=emitted.append,
     )
 
     assert result is True
     assert loaded == []
-    assert emitted == ["AST cache is unavailable; skipping the cache refresh."]
+    assert emitted == ["Parser AST cache is unavailable; skipping the cache refresh."]
 
 
 def test_several_matching_origin_files_fall_through_to_the_target_name() -> None:

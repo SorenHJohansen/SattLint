@@ -21,7 +21,7 @@ _RESOLUTION_ROOT = Path(__file__).resolve().parents[2] / "src" / "sattlint" / "r
 
 #: Bump ``CACHE_FOUNDATION_VERSION`` and replace this digest with the one the
 #: failure reports when the resolution modules change.
-RESOLUTION_DIGEST = "29acd49be74ed8813950ac4b42203e728121d94f0cc566da09d03c89b7ef2584"
+RESOLUTION_DIGEST = "989527c658bcfed6eeb31e9173d49ad214e28fa57c75ecf0def63627db998bb6"
 
 
 def resolution_digest(root: Path) -> str:
@@ -36,7 +36,7 @@ def resolution_digest(root: Path) -> str:
 
 
 def test_a_resolution_change_requires_a_foundation_version_bump() -> None:
-    assert cache_module.CACHE_FOUNDATION_VERSION == 8, (
+    assert cache_module.CACHE_FOUNDATION_VERSION == 9, (
         "The resolution foundation version moved; re-pin RESOLUTION_DIGEST for the new generation."
     )
     assert resolution_digest(_RESOLUTION_ROOT) == RESOLUTION_DIGEST, (
@@ -57,7 +57,7 @@ def test_one_edited_resolution_module_moves_the_digest(tmp_path: Path) -> None:
     """Positive control: an edit that the pin would otherwise miss."""
     copied = tmp_path / "resolution"
     shutil.copytree(_RESOLUTION_ROOT, copied, ignore=shutil.ignore_patterns("__pycache__"))
-    edited = copied / "type_graph.py"
+    edited = copied / "adapter.py"
     edited.write_text(edited.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
 
     assert resolution_digest(copied) != RESOLUTION_DIGEST

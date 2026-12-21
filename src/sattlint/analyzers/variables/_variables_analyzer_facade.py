@@ -17,7 +17,7 @@ from sattlint.parser_api import (
 
 from ...models.usage import VariableUsage
 from ...reporting.variables_report import VariableIssue
-from ...resolution.scope import ScopeContext
+from ...resolution import ScopeContext
 from ._variables_facade_properties import VariablesAnalyzerFacadePropertiesMixin
 
 

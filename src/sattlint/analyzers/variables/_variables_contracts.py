@@ -3,10 +3,12 @@
 # pyright: reportPrivateUsage=false
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol, cast
 
 from sattlint.parser_api import (
+    BasePicture,
     FrameModule,
     ModuleTypeDef,
     ModuleTypeInstance,
@@ -16,18 +18,49 @@ from sattlint.parser_api import (
     Variable,
     VarRef,
 )
-from sattlint.parser_api import resolve_variable_field_datatype as _resolve_variable_field_datatype
 
 from ...reporting.variables_report import IssueKind
-from ...resolution import AmbiguousRecordError
-from ...resolution.common import resolve_moduletype_def_strict, varname_base, varname_full
-from ...resolution.scope import ScopeContext
+from ...resolution import (
+    AmbiguousRecordInfo,
+    ScopeContext,
+    resolve_record_field_datatype,
+    varname_base,
+    varname_full,
+)
 from ...utils.casefolding import identifier_key
 from ..shared._walk_utils import iter_nested_modules
 from ..shared.variable_utils import mapping_target_name
 
 if TYPE_CHECKING:
     from . import VariablesAnalyzer
+
+
+def _default_resolve_moduletype_def_strict(
+    base_picture: BasePicture,
+    moduletype_name: str,
+    *,
+    current_library: str | None = None,
+    current_file: str | None = None,
+    unavailable_libraries: set[str] | None = None,
+    moduletype_index: object | None = None,
+    library_dependencies: object | None = None,
+    source_dependencies: object | None = None,
+    respect_privacy: bool = True,
+) -> ModuleTypeDef:
+    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies, respect_privacy
+    from ...resolution import SemanticSession  # noqa: PLC0415
+
+    result = SemanticSession(base_picture).resolve_moduletype(
+        moduletype_name,
+        current_library=current_library,
+        current_file=current_file,
+    )
+    if result.moduletype is None:
+        raise ValueError(result.outcome.detail or f"Unknown moduletype {moduletype_name!r}")
+    return result.moduletype
+
+
+resolve_moduletype_def_strict = _default_resolve_moduletype_def_strict
 
 
 _PARAM_MAPPING_CHECK_ISSUE_KINDS: frozenset[IssueKind] = frozenset(
@@ -93,6 +126,23 @@ _should_collect_any_issue_kinds = should_collect_any_issue_kinds
 _explicitly_selected_issue_kinds = explicitly_selected_issue_kinds
 
 
+def _resolve_variable_field_datatype(
+    variable: Variable,
+    field_path: tuple[str, ...],
+    record_graph: object,
+    *,
+    library: str | None = None,
+    on_ambiguity: Callable[[AmbiguousRecordInfo], None] | None = None,
+) -> ScalarDatatype | str | None:
+    return resolve_record_field_datatype(
+        record_graph,
+        variable,
+        field_path,
+        library=library,
+        on_ambiguity=on_ambiguity,
+    )
+
+
 def _collect_module_vars(
     mods: list[SingleModule | FrameModule | ModuleTypeInstance],
     index: dict[str, list[Variable]],
@@ -148,20 +198,29 @@ def _check_param_mappings_for_type_instance(
     if not _should_collect_any_issue_kinds(self, _PARAM_MAPPING_CHECK_ISSUE_KINDS):
         return
 
-    try:
-        mt = resolve_moduletype_def_strict(
-            self.bp,
+    if resolve_moduletype_def_strict is not _default_resolve_moduletype_def_strict:
+        try:
+            mt = resolve_moduletype_def_strict(
+                self.bp,
+                inst.moduletype_name,
+                current_library=current_library,
+                current_file=getattr(parent_context, "current_file", None),
+                unavailable_libraries=self.unavailable_libraries,
+                moduletype_index=getattr(self, "typedef_index", None),
+                library_dependencies=getattr(self, "library_dependencies", None),
+                source_dependencies=getattr(self, "source_dependencies", None),
+                respect_privacy=False,
+            )
+        except ValueError:
+            return
+    else:
+        mt = self.context_builder.resolve_moduletype(
             inst.moduletype_name,
             current_library=current_library,
             current_file=getattr(parent_context, "current_file", None),
-            unavailable_libraries=self.unavailable_libraries,
-            moduletype_index=getattr(self, "typedef_index", None),
-            library_dependencies=getattr(self, "library_dependencies", None),
-            source_dependencies=getattr(self, "source_dependencies", None),
-            respect_privacy=False,
         )
-    except ValueError:
-        return
+        if mt is None:
+            return
     params_by_name = {identifier_key(v.name): v for v in (mt.moduleparameters or [])}
     for pm in inst.parametermappings or []:
         tgt_name = mapping_target_name(pm)
@@ -206,11 +265,14 @@ def _source_issue_metadata(
 
         field_segments = tuple(segment for segment in field_path.split(".") if segment)
         try:
-            datatype = _resolve_variable_field_datatype(variable, field_segments, self.type_graph)
-        except AmbiguousRecordError as exc:
-            # The parser helper walks without a library, so an undecidable
-            # record name leaves the field datatype unresolved. Report it once
-            # per type and keep the declaration's own datatype for the issue.
+            datatype = _resolve_variable_field_datatype(
+                variable,
+                field_segments,
+                self.record_graph,
+                library=source_context.current_library if source_context is not None else None,
+                on_ambiguity=self._warn_ambiguous_record,
+            )
+        except AmbiguousRecordInfo as exc:
             self._warn_ambiguous_record(exc)
             return variable
         return Variable(

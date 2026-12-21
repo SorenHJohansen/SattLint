@@ -15,44 +15,33 @@ unavailable.
 The directory is created on demand. Nothing is read from or migrated out of an
 older cache location.
 
-## Two caches
+## Caches
 
 ```mermaid
 flowchart LR
     Config["Configuration"] --> ProjectKey["Project cache key"]
-    ProjectKey --> AST["AST cache: parsed project graph"]
     ProjectKey --> ReportKey["Analyzer report key"]
     ReportKey --> Report["Analysis report cache: one report per analyzer"]
     Parser["Parser version"] --> ProjectKey
     Parser --> ReportKey
+    Parser --> FileCache["Parser-owned per-file AST cache"]
     Capacities["String capacities"] --> ProjectKey
     Settings["Analyzer settings"] --> ReportKey
 ```
 
-### AST cache
+### Parser AST cache
 
-The AST cache stores a validated loaded project graph for one target.
+The parser owns per-file parsed ASTs under the project cache root through its
+own `FileASTCache`. SattLint enables that cache with `parser_cache_dir`; no
+SattLint layer stores a second parsed project graph.
 
-- The key is derived from the parser version, the analysis target, and every
-  configuration key that affects loading: mode, roots, and string capacities.
-  The configured target list is not part of it: a target's parsed graph does not
-  depend on which other targets were selected, so filtering a run with
-  `--target` reuses the same entries.
-- The payload is a signed pickle containing the root picture and project graph.
-- The manifest is a signed JSON snapshot of every file that contributed to the
-  load: source files, graphics companions, distribution companions, dependency
-  sidecars, and the ICF directory and files. It carries its own magic and
-  HMAC-SHA256 signature, so a manifest rewritten without the key is a miss even
-  when the payload beside it is genuine.
-- A cached entry is reused only when its manifest still matches the files on
-  disk.
-- The cache refresh validates that snapshot before it reports an entry as
-  current, so a changed source rebuilds instead of a stale entry being reported
-  as OK.
-
-A manifest that includes a directory records the directory itself, so adding a
-new ICF file invalidates the entry even though the old file list has not
-changed.
+- Each entry is keyed by the source path and load mode and covers the parser
+  version, grammar fingerprint, runtime, and shipped parser files.
+- The parser filters on the file's modification time and size, then confirms
+  the entry with a SHA-256 digest of the exact bytes that were parsed, so a hit
+  is never stale.
+- A stale or missing entry is re-parsed; the project resolution and indexing
+  still run for the target.
 
 ### Analysis report cache
 
@@ -70,11 +59,11 @@ The analysis report cache stores one analyzer report per target and analyzer.
   an upgrade does not replay an old report. A test pins a digest of each
   analyzer's implementation, so editing one without bumping its marker fails
   the suite instead of shipping a stale cache.
-- The key also carries a resolution foundation version, because symbol tables,
-  the type graph, scope lookup, and the module-type index decide what a finding
-  means without changing the shape of a cached record. A test pins a digest of
-  the resolution modules, so a resolution change fails the suite until the
-  version is bumped.
+- The key also carries a resolution foundation version, because the analyzer
+  semantic adapter, scope lookup, record expansion, and module-type selection
+  decide what a finding means without changing the shape of a cached record. A
+  test pins a digest of the resolution modules, so a resolution change fails
+  the suite until the version is bumped.
 - The payload includes the report and a file manifest; the manifest is
   validated before the report is used.
 - The cache is stored under a directory named for the report schema version and
@@ -85,15 +74,15 @@ The semantic foundation is not persisted. It holds references to parser objects
 from one specific parse, so restoring it from disk would create identity
 mismatches. Reusing the parsed ASTs is the supported cold-start saving.
 
-### Parser per-file cache
-
-Below both of these sits the parser's own per-file cache. SattLint always
-enables it, for parsing and for a graph rebuild alike, because a hit cannot be
-stale: the parser filters on the file's modification time and size and then
-confirms the entry with a SHA-256 digest of the exact bytes that were parsed.
-The entry namespace also covers the parser version, the grammar fingerprint,
-the parser stack versions, and every file the parser ships. A rebuild therefore
-re-resolves and re-indexes the project without re-parsing unchanged files.
+The analysis report cache also tracks the parsed project key, whose manifest
+covers every file that contributed to the load: source files, graphics
+companions, distribution companions, dependency sidecars, and the ICF
+directory and files. The manifest is a signed JSON snapshot with its own magic
+and HMAC-SHA256 signature, so a manifest rewritten without the key is a miss
+even when the payload beside it is genuine. A report entry is reused only when
+its manifest still matches the files on disk. A manifest that includes a
+directory records the directory itself, so adding a new ICF file invalidates
+the entry even though the old file list has not changed.
 
 ## Cache safety
 
@@ -109,8 +98,9 @@ re-resolves and re-indexes the project without re-parsing unchanged files.
   Windows that field is the creation instant, so nothing a write does is visible
   in the stats; the memo is disabled there and every read hashes the files
   again.
-- The signing key lives one level above the cache root, so copying or clearing
-  the cache tree does not copy the key along with the data.
+- The signing key lives in a per-user signing directory inside the cache root,
+  so clearing a cache generation does not carry it along with the entries it
+  signs.
 - A missing key means a payload cannot be verified and is treated as a miss.
 - Manifests are signed with the same key as payloads, so replacing the manifest
   alone cannot pair a signed old payload with a new file snapshot.
@@ -152,26 +142,25 @@ tracks the exact set of files.
 The cache manager can:
 
 - prune stale entries, including entries from another cache generation;
-- clear all AST and report cache entries;
+- clear analysis report cache entries;
 - remove orphaned payloads or manifests.
 
-A startup prune removes entries that are structurally invalid or belong to
-another generation. It does not delete a valid entry just because it is old;
-freshness is decided by the manifest. A report generation directory written
-within the last hour is left alone, because a second process may still be
-writing it, and an older one is removed.
+A startup prune removes entries from another report-cache generation. It does
+not delete a valid entry just because it is old; freshness is decided by the
+manifest. A report generation directory written within the last hour is left
+alone, because a second process may still be writing it, and an older one is
+removed.
 
-The AST cache also enforces a payload budget after every save. Once the payload
-family exceeds 4 GiB, the least recently used entries are removed, and entries
-written within the last seven days are never evicted.
+The parser owns pruning of its per-file AST cache under the same cache root.
 
-The interactive shell exposes cache maintenance through its application flows.
-The headless CLI exposes two separate switches on `analyze`, one per decision:
+The interactive shell refreshes the parser AST cache by loading each target
+when a project is opened. The headless CLI exposes two separate switches on
+`analyze`, one per decision:
 
-- `--no-cache` ignores stored analyzer reports and re-runs every analyzer. The
-  parsed project graph is still reused.
-- `--refresh-ast` rebuilds each target's parsed project graph. The parser's
-  per-file cache is still reused, so only resolution and indexing are redone.
+- `--no-cache` ignores stored analyzer reports and re-runs every analyzer.
+- `--refresh-ast` loads each target through the parser instead of reporting a
+  cached target without loading its project. The parser still validates its
+  per-file AST cache against the source bytes.
 
 Neither switch changes which files are read: the parser verifies every cached
 parse against the source bytes.

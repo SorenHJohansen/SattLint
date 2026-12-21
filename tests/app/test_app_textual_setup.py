@@ -1056,7 +1056,7 @@ def test_textual_open_project_refreshes_ast_cache_before_interaction(
         project=False,
         ensure_ast_cache_fn=lambda _cfg, *, emit_output_fn=None: (
             refreshed_cfgs.append(_cfg),
-            emit_output_fn("Checking AST cache for Demo") if emit_output_fn is not None else None,
+            emit_output_fn("Loading Demo... (1/1)") if emit_output_fn is not None else None,
             True,
         )[2],
     )
@@ -1085,7 +1085,7 @@ def test_textual_open_project_refreshes_ast_cache_before_interaction(
 
     assert refreshed_cfgs == [app_instance._cfg]
 
-    result = app_textual_widgets_module._AstRefreshModalResult(ok=True, output="Checking AST cache for Demo")
+    result = app_textual_widgets_module._AstRefreshModalResult(ok=True, output="Loading Demo... (1/1)")
     callback(result)
 
     assert app_instance._ast_refresh_pending is False

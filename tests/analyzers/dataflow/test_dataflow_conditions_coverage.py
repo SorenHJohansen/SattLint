@@ -1,3 +1,5 @@
+# These tests deliberately exercise private analyzer seams.
+# pyright: reportPrivateUsage=false
 """Behavior coverage for the dataflow condition reader.
 
 The condition reader turns guards into boolean facts, evaluates literal
@@ -49,7 +51,8 @@ from sattlint.analyzers.dataflow._dataflow_condition_expr import (
     unary_op_operand,
     unary_op_operator,
 )
-from sattlint.resolution.scope import ScopeContext
+from sattlint.resolution import ScopeContext
+from sattlint.utils.casefolding import identifier_key
 
 
 def _hdr(name: str) -> ModuleHeader:
@@ -368,25 +371,54 @@ def test_a_child_mapping_projects_the_source_symbol_it_writes() -> None:
         header=_hdr("Unresolved"),
         parametermappings=[_mapping(_ref("Target"), _ref("Missing"))],
     )
+    global_child = FrameModule(
+        header=_hdr("Global"),
+        parametermappings=[
+            ParameterMapping(
+                target=_ref("Target"),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=True,
+                source=_ref("Shared"),
+                source_literal=None,
+            )
+        ],
+    )
+    missing_source_child = FrameModule(
+        header=_hdr("MissingSource"),
+        parametermappings=[
+            ParameterMapping(
+                target=_ref("Target"),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=False,
+                source=None,
+                source_literal=None,
+            )
+        ],
+    )
     module = SingleModule(
         header=_hdr("Child"),
-        submodules=[writable_child, blank_child, unresolved_child],
+        localvariables=[_shared],
+        submodules=[writable_child, blank_child, unresolved_child, global_child, missing_source_child],
         modulecode=ModuleCode(equationblocks=[], sequences=[]),
     )
 
     context = analyzer.build_single_context(module, parent, ["Root", "Child"])
 
-    assert context.submodule_mapped_source_keys == {("ROOT", "SHARED")}
+    assert context.submodule_mapped_source_keys == {("ROOT", "CHILD", "SHARED")}
 
 
-def test_parameter_mappings_drop_unusable_targets_and_accept_a_text_source() -> None:
+def test_parameter_mappings_drop_unusable_targets_and_unresolved_sources() -> None:
     analyzer, parent, shared = _root_scope()
-    # A mapping source can also reach the scope builder as a plain string; the
-    # builder resolves it like a reference name.
-    legacy_source = cast(VarRef, "Shared")
+    legacy_source = _ref("Shared")
     module = SingleModule(
         header=_hdr("Child"),
-        moduleparameters=[Variable(name="Target", datatype=ScalarDatatype.INTEGER)],
+        moduleparameters=[
+            Variable(name="Target", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Legacy", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Missing", datatype=ScalarDatatype.INTEGER),
+        ],
         modulecode=ModuleCode(equationblocks=[], sequences=[]),
         parametermappings=[
             # No usable target name, so the mapping is dropped.
@@ -400,4 +432,69 @@ def test_parameter_mappings_drop_unusable_targets_and_accept_a_text_source() -> 
     context = analyzer.build_single_context(module, parent, ["Root", "Child"])
 
     assert set(context.param_mappings) == {"LEGACY"}
-    assert context.param_mappings["LEGACY"] == (shared, "", ["Root"], ["Root"])
+    assert context.param_mappings["LEGACY"] == (shared, "", ["Root"], ["Root<BP>"])
+
+
+def test_parameter_mapping_builder_resolves_local_strings_and_globals() -> None:
+    analyzer, parent, shared = _root_scope()
+    mappings = [
+        _mapping(_ref("Target"), _ref("Shared")),
+        ParameterMapping(
+            target=_ref("TextTarget"),
+            source_type=MappingSource.VARIABLE,
+            is_duration=False,
+            is_source_global=False,
+            source=cast(VarRef, "Shared"),
+            source_literal=None,
+        ),
+        _mapping(_ref(""), _ref("Shared")),
+        ParameterMapping(
+            target=_ref("GlobalTarget"),
+            source_type=MappingSource.VARIABLE,
+            is_duration=False,
+            is_source_global=True,
+            source=_ref("Shared.Leaf"),
+            source_literal=None,
+        ),
+        _mapping(_ref("MissingTarget"), _ref("Missing")),
+        ParameterMapping(
+            target=_ref("EmptySource"),
+            source_type=MappingSource.VARIABLE,
+            is_duration=False,
+            is_source_global=False,
+            source=None,
+            source_literal=None,
+        ),
+    ]
+
+    resolved = analyzer._build_parameter_mappings(mappings, parent)
+
+    assert set(resolved) == {"TARGET", "TEXTTARGET", "GLOBALTARGET"}
+    assert resolved["TARGET"] == (shared, "", ["Root"], ["Root"])
+    assert resolved["TEXTTARGET"] == (shared, "", ["Root"], ["Root"])
+    assert resolved["GLOBALTARGET"] == (shared, "Leaf", ["Root"], ["Root"])
+
+
+def test_scope_context_marks_unmapped_interface_parameters_for_library_targets() -> None:
+    parameter = Variable(name="InterfaceParam", datatype=ScalarDatatype.INTEGER)
+    local = Variable(name="InterfaceLocal", datatype=ScalarDatatype.INTEGER)
+    analyzer = DataflowAnalyzer(
+        BasePicture(
+            header=_hdr("Root"),
+            localvariables=[parameter, local],
+            modulecode=ModuleCode(equationblocks=[], sequences=[]),
+        ),
+        analyzed_target_is_library=True,
+    )
+
+    context = analyzer._build_scope_context(
+        [parameter, local],
+        param_mappings={},
+        module_path=["Root"],
+        current_library="RootLib",
+        parent_context=None,
+        moduleparameter_keys=frozenset({identifier_key("InterfaceParam")}),
+    )
+
+    assert context.env[identifier_key("InterfaceParam")] is parameter
+    assert analyzer._unmapped_interface_parameter_ids == {id(parameter)}

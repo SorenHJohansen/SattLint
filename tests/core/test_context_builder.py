@@ -14,11 +14,7 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import VarRef
 
-from sattlint.models import VariableIssue
-from sattlint.resolution.context_builder import ContextBuilder
-from sattlint.resolution.scope import ScopeContext
-from sattlint.resolution.symbol_table import CanonicalSymbolTable, SymbolKind
-from sattlint.resolution.type_graph import TypeGraph
+from sattlint.resolution import ContextBuilder, ScopeContext
 from sattlint.utils.casefolding import identifier_key
 
 
@@ -26,13 +22,11 @@ def _hdr(name: str) -> ModuleHeader:
     return ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0))
 
 
-def _builder(base_picture: BasePicture) -> tuple[ContextBuilder, list[VariableIssue]]:
-    issues: list[VariableIssue] = []
+def _builder(base_picture: BasePicture) -> tuple[ContextBuilder, list[object]]:
+    issues: list[object] = []
     return (
         ContextBuilder(
             base_picture=base_picture,
-            symbol_table=CanonicalSymbolTable(),
-            type_graph=TypeGraph.from_basepicture(base_picture),
             issues=issues,
             global_lookup_fn=lambda _name: None,
         ),
@@ -253,8 +247,6 @@ def test_build_for_basepicture_uses_explicit_root_library() -> None:
     )
     builder = ContextBuilder(
         base_picture=base_picture,
-        symbol_table=CanonicalSymbolTable(),
-        type_graph=TypeGraph.from_basepicture(base_picture),
         issues=[],
         global_lookup_fn=lambda _name: None,
         root_library="ProjectLib",
@@ -277,21 +269,8 @@ def test_build_for_typedef_reuses_cached_template_for_equivalent_mappings() -> N
         moduledef=None,
     )
     builder, issues = _builder(base_picture)
-    parent_context = ScopeContext(
-        env={identifier_key("Outer"): outer},
-        param_mappings={},
-        module_path=["Root"],
-        display_module_path=["Root<BP>"],
-        current_library="ProjectLib",
-        parent_context=None,
-    )
-    calls = {"count": 0}
-
-    def _resolve_variable(_var_ref: str) -> tuple[Variable | None, str, list[str], list[str]]:
-        calls["count"] += 1
-        return outer, "", ["Root"], ["Root<BP>"]
-
-    parent_context.resolve_variable = _resolve_variable  # type: ignore[method-assign]
+    parent_context = builder.build_for_basepicture()
+    parent_context.current_library = "ProjectLib"
 
     moduletype = ModuleTypeDef(
         name="WorkerType",
@@ -331,7 +310,6 @@ def test_build_for_typedef_reuses_cached_template_for_equivalent_mappings() -> N
         display_module_path=["Root<BP>", "Worker<MT:WorkerType>"],
     )
 
-    assert calls["count"] == 1
     assert first.env is second.env
     assert first.param_mappings is second.param_mappings
     assert first.param_mappings[identifier_key("Input")][0] is outer
@@ -435,10 +413,6 @@ def test_build_for_frame_registers_declarations_and_shares_the_parent_scope() ->
     assert context.current_library == parent_context.current_library
     assert context.current_file == parent_context.current_file
 
-    setpoint_key = (identifier_key("Root"), identifier_key("Area"), identifier_key("Setpoint"))
-    actual_key = (identifier_key("Root"), identifier_key("Area"), identifier_key("Actual"))
-    assert builder.symbol_table.symbols_by_key[setpoint_key].kind is SymbolKind.PARAMETER
-    assert builder.symbol_table.symbols_by_key[actual_key].kind is SymbolKind.LOCAL
     assert issues == []
 
 
@@ -548,7 +522,12 @@ def test_build_for_single_skips_mappings_it_cannot_resolve() -> None:
     parent_context = builder.build_for_basepicture()
     module = SingleModule(
         header=_hdr("Worker"),
-        moduleparameters=[Variable(name="Input", datatype=ScalarDatatype.INTEGER)],
+        moduleparameters=[
+            Variable(name="Input", datatype=ScalarDatatype.INTEGER),
+            Variable(name="GlobalInput", datatype=ScalarDatatype.INTEGER),
+            Variable(name="NoneSource", datatype=ScalarDatatype.INTEGER),
+            Variable(name="MissingSource", datatype=ScalarDatatype.INTEGER),
+        ],
         localvariables=[],
         submodules=[],
         modulecode=None,
@@ -556,9 +535,9 @@ def test_build_for_single_skips_mappings_it_cannot_resolve() -> None:
         parametermappings=[
             _mapping("", "Outer"),
             _mapping("Undeclared", "Outer"),
-            _mapping("Input", "Outer", is_source_global=True),
-            _mapping("Input", None),
-            _mapping("Input", "Absent"),
+            _mapping("GlobalInput", "Outer", is_source_global=True),
+            _mapping("NoneSource", None),
+            _mapping("MissingSource", "Absent"),
             _mapping("Input", "Outer"),
         ],
     )
@@ -590,7 +569,12 @@ def test_build_for_typedef_skips_mappings_the_template_cannot_resolve() -> None:
     parent_context = builder.build_for_basepicture()
     moduletype = ModuleTypeDef(
         name="WorkerType",
-        moduleparameters=[Variable(name="Input", datatype=ScalarDatatype.INTEGER)],
+        moduleparameters=[
+            Variable(name="Input", datatype=ScalarDatatype.INTEGER),
+            Variable(name="GlobalInput", datatype=ScalarDatatype.INTEGER),
+            Variable(name="BlankSource", datatype=ScalarDatatype.INTEGER),
+            Variable(name="MissingSource", datatype=ScalarDatatype.INTEGER),
+        ],
         localvariables=[Variable(name="Buffer", datatype=ScalarDatatype.INTEGER)],
         submodules=[],
         moduledef=None,
@@ -602,9 +586,9 @@ def test_build_for_typedef_skips_mappings_the_template_cannot_resolve() -> None:
         parametermappings=[
             _mapping("", "Outer"),
             _mapping("Undeclared", "Outer"),
-            _mapping("Input", "Outer", is_source_global=True),
-            _mapping("Input", ""),
-            _mapping("Input", "Absent"),
+            _mapping("GlobalInput", "Outer", is_source_global=True),
+            _mapping("BlankSource", ""),
+            _mapping("MissingSource", "Absent"),
             _mapping("Input", "Outer"),
         ],
     )
@@ -617,7 +601,13 @@ def test_build_for_typedef_skips_mappings_the_template_cannot_resolve() -> None:
         display_module_path=["Root<BP>", "Worker<MT:WorkerType>"],
     )
 
-    assert set(context.env) == {identifier_key("Input"), identifier_key("Buffer")}
+    assert set(context.env) == {
+        identifier_key("Input"),
+        identifier_key("GlobalInput"),
+        identifier_key("BlankSource"),
+        identifier_key("MissingSource"),
+        identifier_key("Buffer"),
+    }
     assert list(context.param_mappings) == [identifier_key("Input")]
     assert context.param_mappings[identifier_key("Input")][0] is outer
     assert issues == []

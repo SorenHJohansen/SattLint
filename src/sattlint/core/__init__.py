@@ -1,17 +1,5 @@
-"""Canonical shared core for semantic indexing and snapshots."""
+"""Shared low-level helpers used across analyzers and application layers."""
 
-from .semantic import (
-    SemanticSnapshot,
-    SymbolDefinition,
-    SymbolReference,
-    build_source_snapshot_from_basepicture,
-    load_source_snapshot,
-)
+from __future__ import annotations
 
-__all__ = [
-    "SemanticSnapshot",
-    "SymbolDefinition",
-    "SymbolReference",
-    "build_source_snapshot_from_basepicture",
-    "load_source_snapshot",
-]
+__all__: list[str] = []

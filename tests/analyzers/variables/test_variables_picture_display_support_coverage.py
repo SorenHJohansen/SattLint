@@ -215,6 +215,22 @@ def test_build_child_context_restores_builder_issues_when_resolution_fails(
     assert analyzer.context_builder.issues is issues_before
 
 
+def test_build_child_context_rejects_an_unknown_instance_and_restores_builder_issues() -> None:
+    analyzer = VariablesAnalyzer(_base_picture())
+    parent_context = analyzer.context_builder.build_for_basepicture()
+    issues_before = analyzer.context_builder.issues
+
+    with pytest.raises(ValueError, match="Unknown moduletype 'MissingType'"):
+        picture_module._build_child_picture_display_context(
+            analyzer,
+            parent_context,
+            _instance("Inst", "MissingType"),
+            ["Root", "Inst"],
+        )
+
+    assert analyzer.context_builder.issues is issues_before
+
+
 def test_seed_picture_display_context_returns_none_for_a_foreign_or_shallow_path() -> None:
     analyzer = VariablesAnalyzer(_base_picture("Root"))
 
@@ -405,6 +421,20 @@ def test_runtime_picture_display_context_returns_none_for_a_missing_child() -> N
     analyzer = VariablesAnalyzer(_base_picture("Root"))
 
     assert picture_module._seed_runtime_picture_display_context(analyzer, ["Root", "Missing"]) is None
+
+
+def test_runtime_picture_display_context_returns_none_for_a_cached_unknown_instance() -> None:
+    analyzer = VariablesAnalyzer(_base_picture("Root", submodules=[_instance("Inst", "MissingType")]))
+    root_context = analyzer.context_builder.build_for_basepicture()
+    analyzer._contexts_by_module_path[("Root",)] = root_context
+    cached_context = analyzer.repath_context(
+        root_context,
+        module_path=["Root", "Inst"],
+        display_module_path=["Root<BP>", "Inst<MT:MissingType>"],
+    )
+    analyzer._contexts_by_module_path[("Root", "Inst")] = cached_context
+
+    assert picture_module._seed_runtime_picture_display_context(analyzer, ["Root", "Inst"]) is None
 
 
 def test_record_picture_display_variable_occurrences_marks_index_rows_and_bindings(

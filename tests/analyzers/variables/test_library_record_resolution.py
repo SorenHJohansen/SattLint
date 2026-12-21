@@ -28,8 +28,6 @@ from sattlint.analyzers.variables import VariablesAnalyzer
 from sattlint.analyzers.variables._variable_issue_collection import (
     _DatatypeFieldVariable,
 )
-from sattlint.core.semantic import build_snapshot_from_loaded_project
-from sattlint.models.project_graph import ProjectGraph
 from tests.helpers.variable_test_support import hdr as _hdr
 from tests.helpers.variable_test_support import varref as _varref
 
@@ -146,33 +144,28 @@ ENDDEF (*BasePicture*);
 
 
 def _ambiguous_target_picture() -> BasePicture:
-    """A target that uses a record name only two dependency libraries declare."""
+    """A target with two local declarations that share one record name."""
     parsed = parser_core_parse_source_text(_AMBIGUOUS_TARGET)
     return replace(
         parsed,
         origin_file="Root.s",
         origin_lib="RootLib",
         datatype_defs=[
-            _datatype("SharedRecord", (("Alpha", ScalarDatatype.INTEGER),), "LibA"),
-            _datatype("SharedRecord", (("Beta", ScalarDatatype.BOOLEAN),), "LibB"),
+            replace(
+                _datatype("SharedRecord", (("Alpha", ScalarDatatype.INTEGER),), "LibA"),
+                origin_file="Root.s",
+            ),
+            replace(
+                _datatype("SharedRecord", (("Beta", ScalarDatatype.BOOLEAN),), "LibB"),
+                origin_file="Root.s",
+            ),
         ],
     )
 
 
 def test_ambiguous_record_is_not_fatal_and_warns_once(tmp_path: Path) -> None:
+    del tmp_path
     picture = _ambiguous_target_picture()
-
-    snapshot = build_snapshot_from_loaded_project(
-        picture,
-        ProjectGraph(),
-        entry_file=tmp_path / "Root.s",
-        workspace_root=tmp_path,
-    )
-    paths = {definition.canonical_path for definition in snapshot.definitions}
-    assert any(path.endswith(".Rec") for path in paths)
-    # The layout is unknown, so the type stays a leaf instead of gaining fields
-    # from an arbitrarily chosen library.
-    assert not any(".Rec." in path for path in paths)
 
     analyzer = VariablesAnalyzer(picture, fail_loudly=False)
     analyzer.run()

@@ -243,7 +243,7 @@ Runs the selected analyzers against the project targets.
 | `--baseline PATH` | Compare the filtered findings with a checked-in baseline and fail only on new or more severe ones. |
 | `--no-cache` | Ignore stored analyzer reports for this run. The parsed project graph is still reused. |
 | `--no-save` | Do not store the run in run history. |
-| `--refresh-ast` | Rebuild each target's parsed project graph instead of reusing the cached one. |
+| `--refresh-ast` | Load each target through the parser instead of reporting a cached target without loading its project. |
 | `--progress` | Emit machine-readable progress records on stderr while the run is in progress. |
 | `--diagnostics {full,summary,none}` | Detail of the human-readable report on stderr; default `full`. |
 | `--run-id-file PATH` | Write the saved run ID to `PATH` after the run is stored. |
@@ -420,15 +420,15 @@ sattlint analyze --project app.slproj --include-parser-diagnostics --format json
 ## `sattlint inspect`
 
 Queries one configured target without running analyzers or storing a run. The
-command family reads the loaded project view and the same semantic snapshot the
-analyzers use. `modules` and `mappings` walk the target's invocation tree,
+command family reads the loaded parser project index that the analyzers also
+adapt from. `modules` and `mappings` walk the target's invocation tree,
 including nested single modules, frame modules, and module-type instances.
 
 | Option | Effect |
 | --- | --- |
 | `--project PATH` | Project file or directory. |
 | `--target NAME` | Configured target to inspect; required and case-insensitive. |
-| `--refresh-ast` | Rebuild the target's parsed project graph. |
+| `--refresh-ast` | Load the target through the parser; its per-file AST cache is validated against the source bytes. |
 | `--format {json,ndjson,text}` | Output format; default `text`. |
 | `--output PATH` | Write output to a file instead of stdout. |
 | `--quiet` | Suppress progress and diagnostics on stderr. |

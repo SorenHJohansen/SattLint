@@ -1,4 +1,4 @@
-"""Cache helpers for parsed ASTs and file manifests."""
+"""Analysis report cache and signed manifest helpers."""
 # pyright: reportUnusedFunction=false
 
 from __future__ import annotations
@@ -12,8 +12,7 @@ import pickle
 import secrets
 import stat
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Protocol, TypedDict, runtime_checkable
 
@@ -23,11 +22,10 @@ from ..types import JsonValue
 from ..utils.casefolding import unit_key
 from ..utils.decoding import as_int, as_mapping, as_object_collection, as_sequence, as_str
 from ..utils.env_paths import absolute_env_dir
-from .classes import AnalysisReportCache, ASTCache
+from .classes import AnalysisReportCache
 from .manager import (
     CacheManager,
     build_analysis_report_cache,
-    build_ast_cache,
     get_cache_manager,
 )
 
@@ -36,24 +34,19 @@ __all__ = [
     "CACHE_FOUNDATION_VERSION",
     "CACHE_KEY_SCHEMA_VERSION",
     "CACHE_MODEL_VERSION",
-    "CACHE_VERSION",
-    "ASTCache",
     "AnalysisReportCache",
     "CacheManager",
     "CacheManifest",
-    "CachePruneResult",
     "CacheableReport",
     "ManifestDocument",
     "ManifestEntry",
     "build_analysis_report_cache",
-    "build_ast_cache",
     "cache_dir_location",
     "cacheable_report_payload",
     "compute_analysis_report_cache_key",
     "get_cache_dir",
     "get_cache_dir_or_none",
     "get_cache_manager",
-    "payloads_over_budget",
     "snapshot_manifest",
 ]
 
@@ -77,23 +70,7 @@ class ManifestDocument(TypedDict):
     files: Mapping[str, ManifestEntry]
 
 
-CACHE_VERSION = (
-    21  # Bump when cached AST semantics, diagnostics detail, manifest entries, or companion record shapes change.
-)
-# Bumped to 9 with the blank-root fix: an entry built when an empty program_dir
-# searched the process working directory must not be replayed.
-# Bumped to 10 when the file snapshot moved into a signed manifest beside the
-# payload: an entry without one cannot be proven current before it is unpickled.
-# Bumped to 11 when the target completeness cache record gained parser diagnostic details.
 ANALYSIS_REPORT_CACHE_VERSION = 11
-#: A parsed project graph is tens to hundreds of megabytes and every distinct
-#: directory setting and target produces its own entry, so abandoned
-#: configurations would otherwise accumulate without limit. The least recently
-#: used payloads are dropped once the family exceeds this budget.
-CACHE_PAYLOAD_BUDGET_BYTES = 4 * 1024**3
-#: Entries written more recently than this are never evicted, so a working set
-#: that is being produced cannot lose its cache to a single oversized sibling.
-CACHE_EVICTION_MIN_AGE_SECONDS = 7 * 24 * 60 * 60
 _PICKLE_CACHE_MAGIC = b"SATTLINT-PICKLE-V1\n"
 _MANIFEST_CACHE_MAGIC = b"SATTLINT-MANIFEST-V2\n"
 _SIGNATURE_HEX_LENGTH = hashlib.sha256().digest_size * 2
@@ -104,7 +81,7 @@ _PICKLE_HMAC_KEY_NAME = ".sattlint-cache-key"
 _PICKLE_HMAC_KEY_DIR_NAME = "signing"
 _PICKLE_HMAC_SIZE = 32
 #: A single cache entry larger than this is refused instead of read into memory.
-#: An AST graph, a report, and a manifest are all far below it.
+#: A report and its manifest are both far below it.
 MAX_CACHE_ENTRY_BYTES = 64 * 1024 * 1024
 #: The descriptor flags every cache entry open uses. ``O_NONBLOCK`` makes the
 #: open return instead of waiting, so a FIFO entry is refused by the
@@ -121,13 +98,11 @@ _CACHE_ENTRY_FLAGS = (
     | getattr(os, "O_CLOEXEC", 0)
     | getattr(os, "O_NONBLOCK", 0)
 )
-#: How many bytes of a manifest the startup prune reads to see its header.
-_MANIFEST_HEAD_BYTES = len(_MANIFEST_CACHE_MAGIC) + _SIGNATURE_HEX_LENGTH + 1
 #: Windows reports a symlink or another reparse point through
 #: ``st_file_attributes``, where ``lstat`` alone cannot see a junction.
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 
-#: Module prefixes whose classes a cached project graph and report can hold.
+#: Module prefixes whose classes a cached report can hold.
 #: SattLint rewrites every cacheable model, so its own package is allowed.
 _ALLOWED_PICKLE_MODULE_PREFIXES = ("sattlint", "sattline_parser")
 #: Read size for a manifest digest. Hashing streams the file, so a rejected or
@@ -182,17 +157,6 @@ _ALLOWED_PICKLE_BUILTINS = frozenset(
         "tuple",
     }
 )
-
-
-@dataclass(frozen=True)
-class CachePruneResult:
-    ast_payload_entries: int = 0
-    ast_manifest_entries: int = 0
-    analysis_report_entries: int = 0
-
-    @property
-    def removed_entries(self) -> int:
-        return self.ast_payload_entries + self.ast_manifest_entries + self.analysis_report_entries
 
 
 def _as_mapping(value: object) -> Mapping[str, object] | None:
@@ -276,54 +240,6 @@ def _read_regular_entry(path: Path, *, read_limit: int, size_limit: int = MAX_CA
     finally:
         os.close(fd)
     return data
-
-
-def _manifest_has_expected_shape(path: Path) -> bool:
-    """Whether *path* holds a manifest header this module could have written.
-
-    The startup prune only needs to know that a payload is paired with
-    something that is a signed manifest, not that the signature verifies. A
-    manifest written for another key or recording an older snapshot is still a
-    real entry, and verifying every manifest made constructing the cache read
-    the whole family. The keyed read remains the only place a manifest is
-    trusted.
-    """
-    head = _read_regular_entry(path, read_limit=_MANIFEST_HEAD_BYTES)
-    if head is None:
-        return False
-    signature, _body = _read_signed_envelope(head, _MANIFEST_CACHE_MAGIC)
-    return signature is not None
-
-
-def payloads_over_budget(payloads: Sequence[Path], now: float) -> list[Path]:
-    """The least recently used payloads to drop so a cache family fits its budget.
-
-    ``payloads`` is the family's payload set. Entries written within
-    :data:`CACHE_EVICTION_MIN_AGE_SECONDS` are never returned, so a working set
-    being produced cannot be evicted by an unlucky total; when those alone
-    exceed the budget the cache stays over it until an entry ages out.
-    """
-    entries: list[tuple[float, int, Path]] = []
-    total = 0
-    for path in payloads:
-        stat_result = _safe_stat(path)
-        if stat_result is None:
-            continue
-        entries.append((stat_result.st_mtime, stat_result.st_size, path))
-        total += stat_result.st_size
-    if total <= CACHE_PAYLOAD_BUDGET_BYTES:
-        return []
-
-    eviction_cutoff = now - CACHE_EVICTION_MIN_AGE_SECONDS
-    over_budget: list[Path] = []
-    for modified_at, size, path in sorted(entries):
-        if total <= CACHE_PAYLOAD_BUDGET_BYTES:
-            break
-        if modified_at > eviction_cutoff:
-            continue
-        over_budget.append(path)
-        total -= size
-    return over_budget
 
 
 def _source_digest(path: Path) -> str | None:
@@ -424,7 +340,7 @@ def _load_manifest_payload(path: Path, *, cache_key: str) -> CacheManifest | Non
     The payload and the manifest are both signed, and both carry the cache key
     they belong to: otherwise a writer who can reach the cache directory could
     copy one target's entry onto another key and have the next run accept the
-    wrong graph. A missing or untrusted key, a bad magic, an entry for another
+    wrong report. A missing or untrusted key, a bad magic, an entry for another
     key, a wrong signature length, and a signature mismatch are all a cache
     miss, never an error.
     """
@@ -821,11 +737,7 @@ CACHE_MODEL_VERSION = 3
 #: version 5 lets runtime picture reconstruction opt out of source-level privacy
 #: when a private type is nested inside a public one; version 8 resolves quoted
 #: identifier segments through the parser's segment model.
-CACHE_FOUNDATION_VERSION = 8
-# The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
-# derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol
-# objects from a different parse than the one the analyzers hold, so identity-based lookups
-# silently miss. AST reuse is the supported cold-start saving.
+CACHE_FOUNDATION_VERSION = 9
 
 _SINGLE_PATH_CONFIG_KEYS = frozenset({"program_dir", "ABB_lib_dir", "icf_dir"})
 _PATH_LIST_CONFIG_KEYS = frozenset({"other_lib_dirs"})

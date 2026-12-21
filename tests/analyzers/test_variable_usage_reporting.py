@@ -19,7 +19,7 @@ from sattline_parser.models.ast_model import (
 
 from sattlint.models.usage import AccessKind, VariableUsage
 from sattlint.reporting.variables_report import IssueKind
-from sattlint.resolution.common import ResolvedModulePath
+from sattlint.resolution import ResolvedModulePath
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers import variable_usage_reporting as reporting
 

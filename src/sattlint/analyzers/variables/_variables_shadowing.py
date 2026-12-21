@@ -21,7 +21,6 @@ from sattlint.parser_api import (
 
 from ...models._variable_issues import DECLARATION_ROLE_LOCAL_VARIABLE
 from ...reporting.variables_report import ShadowingIssue
-from ...resolution.common import resolve_moduletype_def_strict
 from ...utils.casefolding import identifier_key
 
 if TYPE_CHECKING:
@@ -153,19 +152,11 @@ def _resolve_moduletype(
     current_library: str | None,
     current_file: str | None = None,
 ) -> ModuleTypeDef | None:
-    try:
-        return resolve_moduletype_def_strict(
-            bp,
-            inst.moduletype_name,
-            current_library=current_library,
-            current_file=current_file,
-            unavailable_libraries=getattr(self, "_unavailable_libraries", None) or set(),
-            library_dependencies=getattr(self, "library_dependencies", None),
-            source_dependencies=getattr(self, "source_dependencies", None),
-            respect_privacy=False,
-        )
-    except ValueError:
-        return None
+    return self.context_builder.resolve_moduletype(
+        inst.moduletype_name,
+        current_library=current_library,
+        current_file=current_file,
+    )
 
 
 def _check_shadowing(

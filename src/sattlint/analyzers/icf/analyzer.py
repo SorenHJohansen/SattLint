@@ -25,15 +25,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
-from sattlint.parser_api import BasePicture, ModuleTypeDef, ProjectLoadError
+from sattlint.parser_api import BasePicture, ProjectLoadError, RecordGraph
 
 from ...config.analysis import icf_byte_limit, icf_file_limit, icf_project_byte_limit
 from ...config.types import ConfigDict
-from ...models.project_graph import ProjectGraph, merge_project_basepicture, program_identity
+from ...models.project_graph import merge_project_basepicture, program_identity
 from ...project.support import configured_icf_files, get_analyzed_targets
 from ...reporting.icf_report import ICFEntry, ICFValidationIssue
-from ...resolution.moduletype_index import build_moduletype_index
-from ...resolution.type_graph import TypeGraph
 from ...utils.casefolding import identifier_equal, identifier_key
 from ..framework import AnalysisContext, Issue, ProgramAstBatchLoader, ProgramAstLoader, SimpleReport
 from . import (
@@ -91,21 +89,6 @@ def _issue_data(issue: ICFValidationIssue, program_name: str) -> dict[str, Any]:
     }
 
 
-def _moduletype_index_for(graph: ProjectGraph) -> dict[str, list[ModuleTypeDef]] | None:
-    """Every module type declared by a picture in the graph.
-
-    The per-program ICF pass receives a graph whose pictures are the source of
-    truth, so the candidate set walks those pictures rather than the graph's
-    flat definition map.
-    """
-    return build_moduletype_index(
-        None,
-        graph,
-        candidates=(moduletype for picture in graph.ast_by_name.values() for moduletype in picture.moduletype_defs),
-        dedupe_artifacts=False,
-    )
-
-
 @dataclass
 class _LoadedProgram:
     """One referenced program, loaded once per analysis session.
@@ -116,9 +99,8 @@ class _LoadedProgram:
     """
 
     base_picture: BasePicture
-    moduletype_index: dict[str, list[ModuleTypeDef]] | None
     unavailable_libraries: frozenset[str] = frozenset()
-    type_graph: TypeGraph | None = None
+    record_graph: RecordGraph | None = None
     module_path_cache: ModulePathCache = field(default_factory=new_module_path_cache)
 
 
@@ -191,7 +173,7 @@ def _load_referenced_program(
     # ``header.name`` is the literal ``BasePicture`` keyword, so the loaded
     # program's own name is the only usable identity here.
     if base_picture is not None and identifier_equal(program_identity(base_picture), key):
-        loaded = _LoadedProgram(base_picture=base_picture, moduletype_index=None)
+        loaded = _LoadedProgram(base_picture=base_picture)
     elif program_ast_loader is None:
         return None, RuntimeError(
             "the batch load did not provide this program and no single-program loader is available"
@@ -203,7 +185,6 @@ def _load_referenced_program(
             return None, exc
         loaded = _LoadedProgram(
             base_picture=merge_project_basepicture(program_bp, graph),
-            moduletype_index=_moduletype_index_for(graph),
             unavailable_libraries=frozenset(graph.diagnostics.unavailable_libraries),
         )
 
@@ -246,18 +227,17 @@ def _validate_icf_program(
             )
         ]
 
-    if loaded.type_graph is None:
-        loaded.type_graph = TypeGraph.from_basepicture(loaded.base_picture)
+    if loaded.record_graph is None:
+        loaded.record_graph = RecordGraph.from_basepicture(loaded.base_picture)
 
     report = validate_icf_program_entries(
         loaded.base_picture,
         entries,
         expected_program=program_name,
         debug=debug,
-        moduletype_index=loaded.moduletype_index,
         unavailable_libraries=loaded.unavailable_libraries,
         path_cache=loaded.module_path_cache,
-        type_graph=loaded.type_graph,
+        record_graph=loaded.record_graph,
     )
     return [_issue_for_program(issue, program_name) for issue in report.issues]
 
@@ -321,11 +301,9 @@ def _preload_referenced_programs(
         # A failed batch falls back to the per-program loader, which reports
         # the failure against the program it concerns.
         return
-    moduletype_index = _moduletype_index_for(graph)
     for program_name, program_bp in program_pictures.items():
         program_cache[identifier_key(program_name)] = _LoadedProgram(
             base_picture=merge_project_basepicture(program_bp, graph),
-            moduletype_index=moduletype_index,
             unavailable_libraries=frozenset(graph.diagnostics.unavailable_libraries),
         )
 

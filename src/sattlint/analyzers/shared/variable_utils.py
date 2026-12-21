@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Protocol
 from sattlint.parser_api import ParameterMapping, ScalarDatatype, Variable
 
 from ...core.string_inference.contexts import matches_root_origin, same_origin_file_stem
-from ...resolution.common import varname_base
+from ...resolution import varname_base
 from ...utils.casefolding import identifier_key
 
 if TYPE_CHECKING:

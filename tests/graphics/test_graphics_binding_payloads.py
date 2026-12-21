@@ -123,7 +123,7 @@ def test_var_payload_with_a_none_span_uses_the_binding_span(tmp_path: Path) -> N
     assert value.span == _BINDING_SPAN
 
 
-def test_record_field_binding_is_projected_when_not_in_the_top_level_list(tmp_path: Path) -> None:
+def test_record_fields_are_not_recollected_from_the_public_binding_list(tmp_path: Path) -> None:
     field = GraphicsFieldBinding(
         kind="var",
         written_kind="Var",
@@ -148,12 +148,7 @@ def test_record_field_binding_is_projected_when_not_in_the_top_level_list(tmp_pa
         tmp_path / "Root.g",
     )
 
-    (binding,) = result.bindings
-    assert binding.kind == "var"
-    assert binding.raw_text == "Flag"
-    assert isinstance(binding.value, VarRef)
-    assert binding.value.name == "Flag"
-    assert binding.value.span == binding.span
+    assert result.bindings == ()
 
 
 def test_uncertain_and_unparsed_graphics_bindings_produce_warnings(tmp_path: Path) -> None:

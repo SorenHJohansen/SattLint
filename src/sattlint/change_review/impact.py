@@ -18,9 +18,9 @@ come from the existing semantic code model — no text searches.
 
 from __future__ import annotations
 
-from ..core._semantic_snapshot import SymbolDefinition
 from ..utils.casefolding import identifier_key
 from ._code_model import BlockModel
+from ._project_view import ReviewDefinition
 from .facts import (
     PRIORITY_CALLEE,
     PRIORITY_DEPENDENCY,
@@ -44,10 +44,10 @@ def _block_symbol(block: BlockModel) -> str:
     return f"{_module_symbol(block.module_path)} ({block.kind} {block.name})"
 
 
-def _key_to_definition(snapshot: VersionSnapshot) -> dict[tuple[str, ...], SymbolDefinition]:
+def _key_to_definition(snapshot: VersionSnapshot) -> dict[tuple[str, ...], ReviewDefinition]:
     return {
         tuple(identifier_key(segment) for segment in definition.canonical_path.split(".")): definition
-        for definition in snapshot.snapshot.definitions
+        for definition in snapshot.definitions
     }
 
 
@@ -126,7 +126,7 @@ class _RelevanceBuilder:
         self._callees_by_version: dict[int, dict[tuple[str, ...], tuple[SymbolFact, ...]]] = {}
         for version in (official, draft):
             names_by_module: dict[tuple[str, ...], set[str]] = {}
-            for occurrence in version.snapshot.call_signatures:
+            for occurrence in version.calls:
                 names_by_module.setdefault(tuple(occurrence.module_path), set()).add(occurrence.name)
             self._callees_by_version[id(version)] = {
                 path: tuple(

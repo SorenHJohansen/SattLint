@@ -39,7 +39,7 @@ from sattlint.reporting.variables_report import (
     VariableIssue,
     VariableTargetIssue,
 )
-from sattlint.resolution.scope import ScopeContext
+from sattlint.resolution import ScopeContext
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import (
     UsageStub as _UsageStub,
@@ -1156,6 +1156,24 @@ def test_variable_issue_collection_records_nested_datatype_access() -> None:
     state.helper.bp.submodules = []
     variable_issue_collection_module._add_unused_datatype_field_issues(state.helper)
     assert state.issues == []
+
+
+def test_variable_issue_helpers_without_a_record_graph_leave_usage_unattributed() -> None:
+    graphless: Any = SimpleNamespace()
+    variable = Variable(name="PayloadVariable", datatype="PayloadRecord")
+    datatype_state: dict[Any, Any] = {}
+
+    variable_issue_collection_module._record_nested_datatype_access(
+        graphless,
+        datatype_state,
+        variable,
+        "Inner",
+    )
+
+    assert datatype_state == {}
+    assert variable_issue_collection_module._leaf_index(graphless, "PayloadRecord").leaf_keys == ()
+    assert graphless.datatype_leaf_index_cache == {}
+    assert variable_issue_collection_module._is_const_field(graphless, variable, "Inner") is False
 
 
 def test_variable_issue_collection_global_scope_and_magic_number_gates(

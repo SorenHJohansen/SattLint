@@ -73,12 +73,10 @@ def test_project_load_resolves_a_mixed_spelling_target(monkeypatch: pytest.Monke
     root_bp, _ = loading_module.load_project(
         _config(),
         "mixedtarget",
-        refresh_mode="ast-only",
         require_analyzed_targets_fn=lambda _cfg: ["MixedTarget"],
         cache_key_for_target_fn=lambda _cfg, _target: "cache-key",
         target_load_error_factory=None,
         get_cache_dir_fn=lambda: None,
-        ast_cache_cls=object,
     )
 
     assert root_bp is picture

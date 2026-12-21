@@ -20,13 +20,11 @@ from sattlint.analyzers.variables import VariablesAnalyzer
 from sattlint.analyzers.variables import _variables_access as variables_access_module
 from sattlint.analyzers.variables import _variables_contracts as variables_contracts_module
 from sattlint.core import call_signatures as call_signatures_module
-from sattlint.parser_api import BasePicture
+from sattlint.parser_api import BasePicture, RecordGraph
 from sattlint.reporting.variables_report import IssueKind
-from sattlint.resolution import AccessKind, CanonicalPath
-from sattlint.resolution._alias_utils import find_all_aliases
-from sattlint.resolution.scope import ScopeContext
-from sattlint.resolution.type_graph import TypeGraph
+from sattlint.resolution import AccessKind, CanonicalPath, ScopeContext, expand_leaf_paths_for
 from sattlint.utils.casefolding import identifier_key
+from tests.helpers.alias_links import find_all_aliases
 from tests.helpers.variable_access_contract_support import (
     DataflowAnalyzerType,
     dependency_scope_mixin_impl,
@@ -43,8 +41,8 @@ def _unused_parent_context() -> ScopeContext:
     return ScopeContext(env={}, param_mappings={}, module_path=["Root"], display_module_path=["Root"])
 
 
-def _type_graph(*records: tuple[str, tuple[tuple[str, ScalarDatatype | str], ...]]) -> TypeGraph:
-    return TypeGraph.from_datatypes(
+def _type_graph(*records: tuple[str, tuple[tuple[str, ScalarDatatype | str], ...]]) -> RecordGraph:
+    return RecordGraph.from_datatypes(
         [
             DataType(
                 name=name,
@@ -908,6 +906,35 @@ def test_variables_contracts_cover_guard_branches(monkeypatch: pytest.MonkeyPatc
     assert calls == ["checked"]
 
 
+def test_variables_contracts_skip_an_instance_whose_default_resolution_is_missing() -> None:
+    calls: list[str] = []
+
+    def _record_checked(*_args: object, **_kwargs: object) -> None:
+        calls.append("checked")
+
+    def _resolve_none(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    inst = _ns(moduletype_name="MissingType", parametermappings=[_ns(target={"var_name": "Required"})])
+    unknown_resolver = _ns(
+        _selected_issue_kinds={IssueKind.STRING_MAPPING_MISMATCH},
+        bp=_ns(),
+        unavailable_libraries=set(),
+        check_param_mapping=_record_checked,
+        context_builder=_ns(resolve_moduletype=_resolve_none),
+    )
+
+    variables_contracts_impl._check_param_mappings_for_type_instance(
+        unknown_resolver,
+        inst,
+        {},
+        _unused_parent_context(),
+        ["Root"],
+    )
+
+    assert calls == []
+
+
 def test_variables_contracts_cover_remaining_loop_and_guard_branches() -> None:
     guard_calls: list[str] = []
     mapped_parameter = Variable(name="Mapped", datatype=ScalarDatatype.INTEGER)
@@ -1019,9 +1046,9 @@ def test_leaf_path_expansion_is_shared_between_graph_and_strict_helper() -> None
         syntactic_ref="Ref",
         resolved_var_name="Demo",
     )
-    assert tuple(strict_paths) == tuple(graph.iter_leaf_field_paths("Outer"))
+    assert tuple(strict_paths) == tuple(expand_leaf_paths_for(graph, "Outer"))
 
-    assert tuple(graph.iter_leaf_field_paths("Loop")) == (("Self",),)
+    assert tuple(expand_leaf_paths_for(graph, "Loop")) == (("Self",),)
     with pytest.raises(ValueError, match="datatype cycle"):
         variables_access_impl._iter_leaf_field_paths_strict(
             helper,
@@ -1031,7 +1058,7 @@ def test_leaf_path_expansion_is_shared_between_graph_and_strict_helper() -> None
             resolved_var_name="Demo",
         )
 
-    assert tuple(graph.iter_leaf_field_paths("MissingRecord")) == ((),)
+    assert tuple(expand_leaf_paths_for(graph, "MissingRecord")) == ((),)
     with pytest.raises(ValueError, match="unknown record datatype"):
         variables_access_impl._iter_leaf_field_paths_strict(
             make_strict_access_helper(type_graph=graph, fail_loudly=True, unavailable_libraries=set()),

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..core._semantic_snapshot import SymbolDefinition
 from ..utils.casefolding import identifier_key
 from ._code_model import ModuleModel, RecordFieldOwner
+from ._project_view import ReviewDefinition
 from .loader import VersionSnapshot
 from .semantic_diff import ChangeChange, ChangeKind
 from .source import source_key
@@ -43,7 +43,7 @@ class _VersionStructure:
                     self._type_relative_modules.setdefault(relative, module)
         self._types = {identifier_key(name): name for name in version.code_model.type_definitions}
         self._definitions = {
-            identifier_key(definition.canonical_path): definition for definition in version.snapshot.definitions
+            identifier_key(definition.canonical_path): definition for definition in version.definitions
         }
         self._record_fields = version.code_model.record_fields
         self._module_groups: dict[tuple[str, ...], ReviewGroupPath] = {}
@@ -55,10 +55,10 @@ class _VersionStructure:
         }
         self.submodules = {_key(self.submodule_groups(path)) for path in self._modules if len(path) > 1}
 
-    def definition(self, symbol: str) -> SymbolDefinition | None:
+    def definition(self, symbol: str) -> ReviewDefinition | None:
         return self._definitions.get(identifier_key(symbol))
 
-    def record_field(self, definition: SymbolDefinition) -> RecordFieldOwner | None:
+    def record_field(self, definition: ReviewDefinition) -> RecordFieldOwner | None:
         if definition.field_path is None or definition.source_file is None or definition.declaration_span is None:
             return None
         source = source_key(definition.source_file, definition.source_library)
@@ -87,7 +87,7 @@ class _VersionStructure:
     def submodule_groups(self, path: tuple[str, ...]) -> ReviewGroupPath:
         return (*self.module_groups(path[:-1]), "Submodules", path[-1])
 
-    def declaration_key(self, definition: SymbolDefinition) -> tuple[tuple[str, ...], str, str]:
+    def declaration_key(self, definition: ReviewDefinition) -> tuple[tuple[str, ...], str, str]:
         owner = self.module_groups(definition.declaration_module_path)
         name = _declared_name(definition)
         return (_key(owner), definition.kind, identifier_key(name))
@@ -99,7 +99,7 @@ class _VersionStructure:
         return path[-1] if path else None
 
 
-def _declared_name(definition: SymbolDefinition) -> str:
+def _declared_name(definition: ReviewDefinition) -> str:
     owner = ".".join(definition.declaration_module_path)
     return definition.canonical_path[len(owner) + 1 :] if owner else definition.canonical_path
 

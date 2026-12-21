@@ -26,7 +26,7 @@ from sattlint.parser_api import (
 
 from ...models._variable_issues import DECLARATION_ROLE_LOCAL_VARIABLE
 from ...reporting.variables_report import ResetContaminationIssue, VariableIssue
-from ...resolution.common import resolve_moduletype_def_strict
+from ...resolution import SemanticSession
 from ...resolution.paths import path_startswith_casefold
 from ...types import VariableId
 from ...utils.casefolding import identifier_key
@@ -41,6 +41,31 @@ __all__ = [
     "detect_reset_contamination",
     "is_from_root_origin",
 ]
+
+
+def _default_resolve_moduletype_def_strict(
+    base_picture: BasePicture,
+    moduletype_name: str,
+    *,
+    current_library: str | None = None,
+    current_file: str | None = None,
+    unavailable_libraries: set[str] | None = None,
+    moduletype_index: object | None = None,
+    library_dependencies: Mapping[str, Iterable[str]] | None = None,
+    source_dependencies: Mapping[str, Iterable[str]] | None = None,
+) -> ModuleTypeDef:
+    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies
+    result = SemanticSession(base_picture).resolve_moduletype(
+        moduletype_name,
+        current_library=current_library,
+        current_file=current_file,
+    )
+    if result.moduletype is None:
+        raise ValueError(result.outcome.detail or f"Unknown moduletype {moduletype_name!r}")
+    return result.moduletype
+
+
+resolve_moduletype_def_strict = _default_resolve_moduletype_def_strict
 
 
 _RESET_NAME_KEY = identifier_key("reset")
@@ -192,17 +217,28 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
     ) -> None:
         if isinstance(mod, ModuleTypeInstance):
             mod_path = [*path, mod.header.name]
-            try:
-                moduletype = resolve_moduletype_def_strict(
-                    self.bp,
+            if resolve_moduletype_def_strict is not _default_resolve_moduletype_def_strict:
+                try:
+                    moduletype = resolve_moduletype_def_strict(
+                        self.bp,
+                        mod.moduletype_name,
+                        current_library=current_library,
+                        current_file=current_file,
+                        source_dependencies=self._source_dependencies,
+                    )
+                except ValueError:
+                    return
+            else:
+                session = cast("SemanticSession | None", getattr(self, "_semantic_session", None))
+                if session is None:
+                    session = SemanticSession(self.bp)
+                    self._semantic_session = session
+                moduletype = session.resolve_moduletype(
                     mod.moduletype_name,
                     current_library=current_library,
                     current_file=current_file,
-                    source_dependencies=self._source_dependencies,
-                )
-            except ValueError:
-                return
-            if not self._typedef_is_from_root(moduletype):
+                ).moduletype
+            if moduletype is None or not self._typedef_is_from_root(moduletype):
                 return
             self._check_for_typedef(
                 moduletype,

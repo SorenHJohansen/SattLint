@@ -41,6 +41,7 @@ from sattlint.change_review._code_model import (
     RecordFieldOwner,
     StatementModel,
 )
+from sattlint.change_review._project_view import ReviewDefinition
 from sattlint.change_review.facts import (
     BlockContext,
     RelevanceResult,
@@ -52,7 +53,6 @@ from sattlint.change_review.review import (
     _context_block_for,
     _definition_source_map,
     _end_line_for_span,
-    _expand_block_start,
     _variable_declaration_source,
 )
 from sattlint.change_review.semantic_diff import (
@@ -64,15 +64,13 @@ from sattlint.change_review.semantic_diff import (
     _DefinitionDiff,
     _dependency_display_name,
     _statement_context_label,
+    _statement_identity,
     _structural_context,
     _to_location,
 )
 from sattlint.change_review.source import SourceTextProvider, source_key
 from sattlint.change_review.structure import group_changes
-from sattlint.core._semantic_snapshot import SemanticSnapshot, SymbolDefinition
-from sattlint.models.project_graph import ProjectGraph
-from sattlint.parser_api import BasePicture, ExpressionKind, ModuleHeader, SourceSpan, StatementKind
-from sattlint.resolution import CanonicalSymbolTable, TypeGraph
+from sattlint.parser_api import ExpressionKind, SourceSpan, StatementKind
 from tests.helpers.change_review_support import (
     CONNECTION_PROGRAM,
     FUNCTION_BLOCK_OFFICIAL,
@@ -89,29 +87,9 @@ pytestmark = pytest.mark.unit
 # ---------------------------------------------------------------------------
 
 
-def _picture(name: str = "Demo") -> BasePicture:
-    return BasePicture(header=ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)))
-
-
-def _semantic_snapshot(
-    *,
-    definitions: tuple[SymbolDefinition, ...] = (),
-) -> SemanticSnapshot:
-    picture = _picture()
-    return SemanticSnapshot(
-        workspace_root=Path("/workspace"),
-        entry_file=Path("/workspace/Demo.s"),
-        base_picture=picture,
-        project_graph=ProjectGraph(),
-        symbol_table=CanonicalSymbolTable(),
-        type_graph=TypeGraph.from_basepicture(picture),
-        definitions=definitions,
-    )
-
-
 def _version(
     *,
-    definitions: tuple[SymbolDefinition, ...] = (),
+    definitions: tuple[ReviewDefinition, ...] = (),
     modules: tuple[ModuleModel, ...] = (),
     blocks: tuple[BlockModel, ...] = (),
     label: str = "draft",
@@ -119,7 +97,7 @@ def _version(
 ) -> VersionSnapshot:
     return VersionSnapshot(
         label=label,
-        snapshot=_semantic_snapshot(definitions=definitions),
+        definitions=definitions,
         code_model=CodeModel(
             modules=modules,
             modules_by_path={module.module_path: module for module in modules},
@@ -131,6 +109,7 @@ def _version(
         workspace_root=Path("/workspace"),
         source_files={},
         total_source_size=total_source_size,
+        program_name="Demo",
     )
 
 
@@ -190,9 +169,9 @@ def _definition(
     datatype: str | None = "integer",
     declaration_span: SourceSpan | None = None,
     source_file: str | None = "Demo.s",
-) -> SymbolDefinition:
+) -> ReviewDefinition:
     module_path = tuple(canonical_path.split(".")[:-1])
-    return SymbolDefinition(
+    return ReviewDefinition(
         canonical_path=canonical_path,
         kind=kind,
         datatype=datatype,
@@ -206,11 +185,12 @@ def _definition(
 def _statement(
     key: tuple[str | int, ...],
     *,
-    fingerprint: AstFragment = (),
+    fingerprint: AstFragment = b"",
     span: SourceSpan | None = None,
     source_file: str | None = "Demo.s",
     produced_keys: tuple[tuple[str, ...], ...] = (),
     node_type: str = "statement",
+    shape: tuple[object, ...] = (),
 ) -> StatementModel:
     return StatementModel(
         key=key,
@@ -219,6 +199,7 @@ def _statement(
         span=span,
         source_file=source_file,
         produced_keys=produced_keys,
+        shape=shape,
     )
 
 
@@ -246,6 +227,7 @@ def _block(
     line_start: int | None = 2,
     last_span: SourceSpan | None = None,
     source_file: str | None = "Demo.s",
+    declaration_span: SourceSpan | None = None,
 ) -> BlockModel:
     return BlockModel(
         module_path=("Demo",),
@@ -257,6 +239,7 @@ def _block(
         line_start=line_start,
         last_span=last_span,
         source_file=source_file,
+        declaration_span=declaration_span,
     )
 
 
@@ -459,8 +442,8 @@ def test_added_kindless_symbol_reports_kind_and_no_location():
 
 
 def test_replacement_run_pairs_statements_without_a_classifiable_shape():
-    official = [_statement(("equation", "Main", 0), fingerprint=None)]
-    draft = [_statement(("equation", "Main", 0), fingerprint=None)]
+    official = [_statement(("equation", "Main", 0), fingerprint=b"")]
+    draft = [_statement(("equation", "Main", 0), fingerprint=b"")]
 
     paired, removed, added = _align_replacement_run(official, draft)
 
@@ -470,7 +453,7 @@ def test_replacement_run_pairs_statements_without_a_classifiable_shape():
 
 
 def test_replacement_run_pairs_unknown_parser_nodes_of_one_type():
-    fingerprint = ("dc", "CustomNode", (("value", ("prim", "int", 1)),))
+    fingerprint = b"custom-node"
     official = [_statement(("equation", "Main", 0), fingerprint=fingerprint)]
     draft = [_statement(("equation", "Main", 0), fingerprint=fingerprint)]
 
@@ -482,19 +465,28 @@ def test_replacement_run_pairs_unknown_parser_nodes_of_one_type():
 
 
 def _assignment_fingerprint(target_node: str) -> AstFragment:
-    return (
-        "dc",
-        "Assignment",
-        (
-            ("target", ("dc", target_node, ())),
-            ("value", ("prim", "int", 1)),
-        ),
-    )
+    return f"assignment-{target_node}".encode()
+
+
+def _assignment_shape(target_node: str) -> tuple[object, ...]:
+    return ("assignment", ("dc", target_node, ()), ("value", "int"))
 
 
 def test_replacement_run_keeps_assignments_with_unknown_targets_apart():
-    official = [_statement(("equation", "Main", 0), fingerprint=_assignment_fingerprint("IndexedTarget"))]
-    draft = [_statement(("equation", "Main", 0), fingerprint=_assignment_fingerprint("MemberTarget"))]
+    official = [
+        _statement(
+            ("equation", "Main", 0),
+            fingerprint=_assignment_fingerprint("IndexedTarget"),
+            shape=_assignment_shape("IndexedTarget"),
+        )
+    ]
+    draft = [
+        _statement(
+            ("equation", "Main", 0),
+            fingerprint=_assignment_fingerprint("MemberTarget"),
+            shape=_assignment_shape("MemberTarget"),
+        )
+    ]
 
     paired, removed, added = _align_replacement_run(official, draft)
 
@@ -504,18 +496,52 @@ def test_replacement_run_keeps_assignments_with_unknown_targets_apart():
 
 
 def _call_statement_fingerprint(call_node: str) -> AstFragment:
-    return ("dc", "FuncCallStmt", (("call", ("dc", call_node, ())),))
+    return f"call-stmt-{call_node}".encode()
+
+
+def _call_statement_shape(call_node: str) -> tuple[object, ...]:
+    return ("callstmt", ("call", call_node, 0))
 
 
 def test_replacement_run_keeps_call_statements_with_unknown_calls_apart():
-    official = [_statement(("equation", "Main", 0), fingerprint=_call_statement_fingerprint("ProcCall"))]
-    draft = [_statement(("equation", "Main", 0), fingerprint=_call_statement_fingerprint("MethodCall"))]
+    official = [
+        _statement(
+            ("equation", "Main", 0),
+            fingerprint=_call_statement_fingerprint("ProcCall"),
+            shape=_call_statement_shape("ProcCall"),
+        )
+    ]
+    draft = [
+        _statement(
+            ("equation", "Main", 0),
+            fingerprint=_call_statement_fingerprint("MethodCall"),
+            shape=_call_statement_shape("MethodCall"),
+        )
+    ]
 
     paired, removed, added = _align_replacement_run(official, draft)
 
     assert paired == []
     assert removed == official
     assert added == draft
+
+
+def test_statement_identity_covers_assignments_calls_and_fallbacks() -> None:
+    assignment = _statement(("equation", "Main", 0), shape=("assignment", ("varref", "Flow"), ("value", "int")))
+    assignment_shape = _statement(("equation", "Main", 0), shape=("assignment", "not-a-target", ("value", "int")))
+    call = _statement(("equation", "Main", 0), shape=("callstmt", ("call", "Tick", 0)))
+    call_without_tuple = _statement(("equation", "Main", 0), shape=("callstmt", "not-a-call"))
+    conditional = _statement(("equation", "Main", 0), shape=("if", ("tuple", ())))
+    unknown = _statement(("equation", "Main", 0), shape=("dc", "CustomNode", ()))
+    other = _statement(("equation", "Main", 0), shape=("value", "int"))
+
+    assert _statement_identity(assignment) == ("assignment", "FLOW")
+    assert _statement_identity(assignment_shape) == ("assignment-shape", "not-a-target")
+    assert _statement_identity(call) == ("call", "TICK")
+    assert _statement_identity(call_without_tuple) == ("shape", ("callstmt", "not-a-call"))
+    assert _statement_identity(conditional) == ("if", "if")
+    assert _statement_identity(unknown) == ("dc", "CustomNode")
+    assert _statement_identity(other) == ("shape", ("value", "int"))
 
 
 def test_statement_without_a_block_key_has_no_block_identity():
@@ -830,31 +856,34 @@ def test_end_line_for_span_of_a_missing_file_returns_the_span_line(tmp_path: Pat
 
 
 # ---------------------------------------------------------------------------
-# Review: block header search
+# Review: parser declaration spans
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("block", "expected"),
-    [
-        (_block(kind="step", line_start=5), 5),
-        (_block(line_start=None), 1),
-    ],
-)
-def test_block_start_without_an_equatable_header_anchor(block: BlockModel, expected: int, tmp_path: Path):
-    assert _expand_block_start(_provider(tmp_path), block) == expected
+def test_block_source_uses_the_parser_declaration_span(tmp_path: Path) -> None:
+    block = _block(
+        line_start=3,
+        last_span=None,
+        declaration_span=SourceSpan(start=0, end=17, line=1, column=1),
+    )
+
+    source, file_name, line_start, line_end = _block_source(_provider(tmp_path), block)
+
+    assert (file_name, line_start, line_end) == ("Demo.s", 1, 2)
+    assert source == "line one\nline two"
 
 
-def test_block_start_search_breaks_when_a_line_cannot_be_read(tmp_path: Path):
-    block = _block(line_start=5, source_file="Missing.s")
+def test_block_source_without_declaration_span_uses_statement_extents(tmp_path: Path) -> None:
+    block = _block(
+        statements=(_statement(("equation", "Main", 0), span=SourceSpan(start=0, end=8, line=1, column=1)),),
+        line_start=None,
+        last_span=None,
+    )
 
-    assert _expand_block_start(_provider(tmp_path), block) == 5
+    source, file_name, line_start, line_end = _block_source(_provider(tmp_path), block)
 
-
-def test_block_start_stays_when_no_header_line_matches(tmp_path: Path):
-    block = _block(line_start=4)
-
-    assert _expand_block_start(_provider(tmp_path), block) == 4
+    assert (file_name, line_start, line_end) == ("Demo.s", 1, 1)
+    assert source == "line one"
 
 
 # ---------------------------------------------------------------------------
@@ -1153,7 +1182,7 @@ def test_statement_classification_uses_parser_statement_and_expression_kinds() -
     assignment = StatementModel(
         key=("equation", "Main", 0),
         node_type="statement",
-        fingerprint=(),
+        fingerprint=b"",
         span=None,
         source_file=None,
         statement_kind=StatementKind.ASSIGNMENT,
@@ -1161,7 +1190,7 @@ def test_statement_classification_uses_parser_statement_and_expression_kinds() -
     call = StatementModel(
         key=("equation", "Main", 0),
         node_type="statement",
-        fingerprint=(),
+        fingerprint=b"",
         span=None,
         source_file=None,
         statement_kind=StatementKind.FUNC_CALL_STMT,
@@ -1169,7 +1198,7 @@ def test_statement_classification_uses_parser_statement_and_expression_kinds() -
     compared = StatementModel(
         key=("equation", "Main", 0),
         node_type="statement",
-        fingerprint=(),
+        fingerprint=b"",
         span=None,
         source_file=None,
         statement_kind=StatementKind.ASSIGNMENT,
@@ -1178,7 +1207,7 @@ def test_statement_classification_uses_parser_statement_and_expression_kinds() -
     boolean = StatementModel(
         key=("equation", "Main", 0),
         node_type="statement",
-        fingerprint=(),
+        fingerprint=b"",
         span=None,
         source_file=None,
         statement_kind=StatementKind.ASSIGNMENT,

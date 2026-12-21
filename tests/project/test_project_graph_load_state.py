@@ -11,6 +11,7 @@ import pickle
 from pathlib import Path
 
 from sattlint.models.project_graph import ProjectFailure, ProjectGraph
+from sattlint.parser_api import SattLineProject
 
 
 def test_the_graph_owns_three_separate_load_values() -> None:
@@ -198,3 +199,14 @@ def test_a_round_trip_pickle_keeps_the_owned_values() -> None:
     assert restored.timings.load_stage_timings == {"index": 0.25}
     assert restored.diagnostics.missing == ["missing"]
     assert restored.cache_provenance.loaded_from_cache is True
+
+
+def test_a_live_parser_project_is_never_pickled_with_the_graph() -> None:
+    graph = ProjectGraph()
+    project = SattLineProject.from_programs({})
+    graph.parser_project = project
+
+    restored = pickle.loads(pickle.dumps(graph))
+
+    assert graph.parser_project is project
+    assert restored.parser_project is None

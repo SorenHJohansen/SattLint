@@ -15,14 +15,14 @@ flowchart LR
     Parser --> Adapter["convert_project_into_graph"]
     Adapter --> Graph["ProjectGraph"]
     Graph --> Picture["Root BasePicture"]
-    Graph --> Cache["AST cache validation and save"]
+    Graph --> Cache["Report cache manifest and provenance"]
 ```
 
 | Module | Responsibility |
 | --- | --- |
 | `project/loader_config.py` | Validate the loader keys and coerce them into a parser binding. |
 | `project/parser_adapter.py` | Call the parser, translate diagnostics, attach graphics, and index the result. |
-| `project/loading.py` | Orchestrate target selection, cache lookup, reverse consumers, and graph construction. |
+| `project/loading.py` | Orchestrate target selection, reverse consumers, parser cache wiring, and graph construction. |
 | `project/loading_support.py` | Failure recording, warning recording, timings, and debug summaries. |
 | `project/cache.py` | Bridge from the analysis report cache to the project loader. |
 | `project/support.py` | Target lists, ICF file discovery, cache keys, warning printing. |
@@ -52,8 +52,8 @@ The binding contains:
 The parser may keep its own per-file lookup and AST caches under the project
 cache root. It refuses a directory it cannot prove private to the user and
 falls back to an in-memory load, so the parser cache is an optimization rather
-than a correctness dependency. SattLint separately caches the resulting project
-graph and analyzer reports.
+than a correctness dependency. SattLint passes the configured cache directory
+to the parser binding on every load and separately caches analyzer reports.
 
 ## Load sequence
 
@@ -62,18 +62,17 @@ A target load follows this sequence:
 1. Validate the loader configuration.
 2. Resolve the configured targets and select the requested target, or the first
    configured target.
-3. Compute the project cache key.
-4. If caching is enabled, validate and load a cached graph.
-5. Build the parser binding.
-6. Load the target's complete declared closure through the parser.
-7. Record parser failures and warnings as typed graph state.
-8. For library targets, include reverse library consumers.
+3. Compute the project cache key and record it for report-cache provenance.
+4. Build the parser binding with the parser's per-file cache directory.
+5. Load the target's complete declared closure through the parser.
+6. Record parser failures and warnings as typed graph state.
+7. For library targets, include reverse library consumers.
+8. Merge the project view and attach the report-cache manifest.
 9. Merge module-type and datatype definitions into the target view.
-10. Build the cache manifest and store the graph when the load is complete.
+10. Build the report-cache manifest for the load.
 
-A cached graph is returned only when its file manifest still matches the files
-on disk. A cached entry also records that it came from cache so timing fields
-are not reported as fresh measurements.
+The parser validates its per-file AST cache entries against the files on disk;
+SattLint does not keep a second parsed project graph cache.
 
 ## Official and draft modes
 
@@ -180,22 +179,21 @@ analyzer.
 ICF validation references programs that are often not analysis targets. Loading
 them one at a time would parse a shared dependency closure once per program.
 
-`load_program_asts` loads a set of programs in one parser pass and caches the
-result against a synthetic identity built from the exact program set. The cache
-key includes the parser version, configuration, and string capacities, and the
-manifest tracks the source files involved.
+`load_program_asts` loads a set of programs in one parser pass. The parser's
+per-file AST cache keeps later runs from re-parsing unchanged sources, and the
+batch graph records report-cache provenance for the exact program set.
 
-## AST cache integration
+## Report cache integration
 
-The project loader uses `ASTCache` through the cache bridge:
+The project loader prepares the manifest for the analysis report cache:
 
-- the project cache key covers the parser version, load mode, roots, targets,
-  string capacities, and other load-affecting settings;
+- the project cache key covers the parser version, load mode, roots, string
+  capacities, and other load-affecting settings;
 - the manifest covers source files, graphics companions, distribution
   companions, dependency sidecars, and the ICF directory and files;
-- a manifest mismatch is a cache miss;
-- an incomplete graph with unavailable libraries or load failures is not saved;
-- a cache write failure is logged and the run continues.
+- a manifest mismatch is a report-cache miss;
+- an incomplete graph with unavailable libraries or load failures carries no
+  report-cache metadata.
 
 A failed load reports a bounded set of details: each list is capped at 12
 entries and the remainder is stated as a count. The typed failure record names

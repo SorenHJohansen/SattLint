@@ -4,7 +4,7 @@
 The cache directory is ordinary storage: anything that can write there can
 plant a symlink, a FIFO, or a file too large to hold. A read must treat all of
 them as a miss instead of allocating the file, following the link, or blocking
-the process forever, including while the cache is constructed.
+the process forever.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import pytest
 
 from sattlint import cache as cache_module
 from sattlint.cache import AnalysisReportCache
-from sattlint.cache.classes import ASTCache
+from sattlint.cache import classes as cache_classes
 
 
 def _source(tmp_path: Path) -> Path:
@@ -53,9 +53,9 @@ def test_an_oversized_payload_is_a_miss_without_being_read(tmp_path: Path, monke
 
 def test_an_oversized_manifest_is_a_miss_without_being_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = _source(tmp_path)
-    cache = ASTCache(tmp_path / "caches")
-    cache.save("key", project={"generation": 1}, files=[source])
-    manifest_path = cache.cache_dir / "key.manifest.json"
+    cache = AnalysisReportCache(tmp_path / "caches")
+    assert cache.save("key", report={"report": True}, files=[source]) is True
+    manifest_path = cache._manifest_path("key")
     _sparse_entry(manifest_path, 128 * 1024 * 1024)
 
     def fail_read(_descriptor: int, _size: int) -> bytes:
@@ -63,17 +63,16 @@ def test_an_oversized_manifest_is_a_miss_without_being_read(tmp_path: Path, monk
 
     monkeypatch.setattr(os, "read", fail_read)
 
-    assert cache.load_manifest("key") is None
-    assert cache.load_validated("key") is None
+    assert cache.load("key") is None
 
 
 @pytest.mark.skipif(os.name != "posix", reason="creating a symlink needs POSIX semantics")
 def test_a_symlinked_payload_and_manifest_are_misses(tmp_path: Path) -> None:
     source = _source(tmp_path)
-    cache = ASTCache(tmp_path / "caches")
-    cache.save("key", project={"generation": 1}, files=[source])
-    payload_path = cache.cache_dir / "key.pickle"
-    manifest_path = cache.cache_dir / "key.manifest.json"
+    cache = AnalysisReportCache(tmp_path / "caches")
+    assert cache.save("key", report={"report": True}, files=[source]) is True
+    payload_path = cache._path("key")
+    manifest_path = cache._manifest_path("key")
     outside_payload = tmp_path / "outside.pickle"
     outside_manifest = tmp_path / "outside.manifest.json"
     payload_path.replace(outside_payload)
@@ -83,8 +82,6 @@ def test_a_symlinked_payload_and_manifest_are_misses(tmp_path: Path) -> None:
     manifest_path.symlink_to(outside_manifest)
 
     assert cache.load("key") is None
-    assert cache.load_manifest("key") is None
-    assert cache.load_validated("key") is None
     # The link target keeps its bytes: a read never reaches it.
     assert outside_payload.exists()
     assert outside_manifest.exists()
@@ -99,31 +96,27 @@ def test_a_fifo_entry_is_a_miss_and_never_blocks(tmp_path: Path) -> None:
     safe too because a FIFO in the family must not stop startup.
     """
     cache_dir = tmp_path / "caches"
-    cache_dir.mkdir()
-    planted_payload = cache_dir / "planted.pickle"
-    planted_manifest = cache_dir / "planted.manifest.json"
+    fifo_dir = (
+        cache_dir
+        / "analysis_reports"
+        / f"v{cache_module.ANALYSIS_REPORT_CACHE_VERSION}-p{cache_classes.PARSER_VERSION}"
+    )
+    fifo_dir.mkdir(parents=True)
+    planted_payload = fifo_dir / "key.pickle"
+    planted_manifest = fifo_dir / "key.manifest.json"
     mkfifo = getattr(os, "mkfifo", None)
     if mkfifo is None:
         pytest.skip("FIFOs need POSIX semantics")
     mkfifo(planted_payload)
     mkfifo(planted_manifest)
 
-    read_key = cache_dir / "key.pickle"
-    read_manifest = cache_dir / "key.manifest.json"
-
     script = f"""
-import os
 from pathlib import Path
 
-from sattlint.cache.classes import ASTCache
+from sattlint.cache.classes import AnalysisReportCache
 
-cache_dir = Path({str(cache_dir)!r})
-cache = ASTCache(cache_dir)
-os.mkfifo(cache_dir / "key.pickle")
-os.mkfifo(cache_dir / "key.manifest.json")
+cache = AnalysisReportCache(Path({str(cache_dir)!r}))
 assert cache.load("key") is None
-assert cache.load_manifest("key") is None
-assert cache.load_validated("key") is None
 print("no-block")
 """
 
@@ -137,11 +130,6 @@ print("no-block")
 
     assert result.returncode == 0, result.stderr
     assert "no-block" in result.stdout
-    # The startup prune refused the planted pair instead of hanging on it, and
-    # the reads that follow left the entries alone.
-    assert not planted_payload.exists()
-    assert not planted_manifest.exists()
-    assert read_key.exists() and read_manifest.exists()
 
 
 def test_the_report_cache_validates_its_manifest_before_unpickling(

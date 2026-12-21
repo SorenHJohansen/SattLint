@@ -26,7 +26,7 @@ from sattlint.analyzers.icf import _icf_datatype_resolution as icf_datatype_modu
 from sattlint.analyzers.icf._icf_file_io import IcfFileTooLargeError
 from sattlint.config.analysis import DEFAULT_ICF_BYTE_LIMIT
 from sattlint.reporting.icf_report import ICFEntry, summarize_icf_unit_drift
-from sattlint.resolution.common import ResolvedModulePath
+from sattlint.resolution import ResolvedModulePath, build_record_graph
 from sattlint.utils.casefolding import identifier_key
 
 
@@ -335,6 +335,18 @@ def test_icf_helper_find_variable_and_path_description_edges(monkeypatch: pytest
     assert "bad root" in icf_module._describe_unresolved_icf_path(base_picture, "Program.Unit")
 
 
+def test_icf_entry_reference_case_requires_a_record_graph() -> None:
+    root_var = Variable(name="Payload", datatype="PayloadRecord")
+
+    with pytest.raises(TypeError, match="record_graph is required"):
+        icf_module._validate_entry_reference_case(
+            _entry("Field", "Program:Unit221A.Payload.Field"),
+            root_var=root_var,
+            variable_name="Payload",
+            field_segments=["Field"],
+        )
+
+
 def test_icf_helper_validation_edges_and_case_only_regression(monkeypatch: pytest.MonkeyPatch):
     signoff_log = DataType(
         name="ACSSignOffLOGData",
@@ -352,7 +364,7 @@ def test_icf_helper_validation_edges_and_case_only_regression(monkeypatch: pytes
         datatype_defs=[signoff_log],
         submodules=[unit],
     )
-    type_graph = icf_module.TypeGraph.from_basepicture(bp)
+    type_graph = build_record_graph(bp)
 
     ok, detail = icf_module._validate_field_path(type_graph, unit.localvariables[0], [])
     assert ok is False
@@ -518,6 +530,7 @@ def test_icf_helper_field_path_ambiguity_and_canonical_leaf_edges():
         name="DuplicateRecord",
         description=None,
         datecode=None,
+        origin_file="Program.s",
         origin_lib="LibA",
         var_list=[Variable(name="Field", datatype=ScalarDatatype.INTEGER)],
     )
@@ -525,11 +538,17 @@ def test_icf_helper_field_path_ambiguity_and_canonical_leaf_edges():
         name="DuplicateRecord",
         description=None,
         datecode=None,
+        origin_file="Program.s",
         origin_lib="LibB",
         var_list=[Variable(name="Field", datatype=ScalarDatatype.INTEGER)],
     )
-    bp = BasePicture(header=_header("Program"), datatype_defs=[alpha, beta])
-    type_graph = icf_module.TypeGraph.from_basepicture(bp)
+    bp = BasePicture(
+        header=_header("Program"),
+        origin_file="Program.s",
+        origin_lib="RootLib",
+        datatype_defs=[alpha, beta],
+    )
+    type_graph = build_record_graph(bp)
 
     ambiguous_ok, ambiguous_detail = icf_module._validate_field_path(
         type_graph,
@@ -562,7 +581,7 @@ def test_icf_helper_additional_path_and_field_validation_branches(monkeypatch: p
         var_list=[Variable(name="Value", datatype=ScalarDatatype.INTEGER)],
     )
     bp = BasePicture(header=_header("Program"), datatype_defs=[record, leaf], submodules=[])
-    type_graph = icf_module.TypeGraph.from_basepicture(bp)
+    type_graph = build_record_graph(bp)
     record_var = Variable(name="Rec", datatype="NestedRecord")
     simple_var = Variable(name="Count", datatype=ScalarDatatype.INTEGER)
     unknown_var = cast(Variable, SimpleNamespace(name="Mystery", datatype=None))

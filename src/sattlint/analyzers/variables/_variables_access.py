@@ -8,12 +8,26 @@ import difflib
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Protocol
 
-from sattlint.parser_api import ParameterMapping, ScalarDatatype, Tail, Variable
+from sattlint.parser_api import (
+    LeafExpansionIssue,
+    LeafIssueKind,
+    ParameterMapping,
+    RecordGraph,
+    ScalarDatatype,
+    Tail,
+    Variable,
+)
 
-from ...resolution import AccessKind, AmbiguousRecordError, CanonicalPath, resolve_record
-from ...resolution.common import varname_full
-from ...resolution.scope import ScopeContext, find_nearest_declaration
-from ...resolution.type_graph import LeafExpansionIssue, LeafExpansionPolicy
+from ...resolution import (
+    AccessKind,
+    AmbiguousRecordInfo,
+    CanonicalPath,
+    ScopeContext,
+    expand_leaf_paths_for,
+    find_nearest_declaration,
+    resolve_record_type,
+    varname_full,
+)
 from ...utils.casefolding import identifier_key, is_anytype_name
 from ..shared.variable_utils import matches_root_origin
 
@@ -253,6 +267,16 @@ def _pop_site(self: VariablesAnalyzer) -> None:
         self.site_stack.pop()
 
 
+def _record_graph_of(state: object) -> object:
+    graph = getattr(state, "record_graph", None)
+    if graph is not None:
+        return graph
+    legacy = getattr(state, "type_graph", None)
+    if legacy is not None:
+        return legacy
+    return RecordGraph.from_datatypes(())
+
+
 def _reference_library(context: ScopeContext) -> str | None:
     """Library whose code references a variable, or ``None`` when unknown.
 
@@ -300,9 +324,9 @@ def _strict_datatype_at_field_prefix(
         if identifier_key(str(current)) in self.opaque_builtin_types:
             return current
 
-        ambiguity: list[AmbiguousRecordError] = []
-        record_type = resolve_record(
-            self.type_graph,
+        ambiguity: list[AmbiguousRecordInfo] = []
+        record_type = resolve_record_type(
+            _record_graph_of(self),
             str(current),
             library=field_library,
             on_ambiguity=ambiguity.append,
@@ -335,9 +359,9 @@ def _strict_datatype_at_field_prefix(
                 f"uses unknown record datatype {str(current)!r}."
             )
 
-        field_def = record_type.fields_by_key.get(identifier_key(segment))
+        field_def = record_type.field(segment)
         if field_def is None:
-            available = sorted({field.name for field in record_type.fields_by_key.values()})
+            available = sorted(record_type.field_names)
             close = difflib.get_close_matches(segment, available, n=5, cutoff=0.6)
             site = _site_str(self)
             if self.unavailable_libraries or not self.fail_loudly:
@@ -358,7 +382,7 @@ def _strict_datatype_at_field_prefix(
             )
 
         current = field_def.datatype
-        field_library = record_type.library
+        field_library = record_type.owner.library
 
     return current
 
@@ -372,50 +396,55 @@ def _iter_leaf_field_paths_strict(
     resolved_var_name: str,
     library: str | None = None,
 ) -> list[tuple[str, ...]]:
+    def _is_opaque(type_name: str) -> bool:
+        return identifier_key(type_name) in self.opaque_builtin_types or is_anytype_name(type_name)
+
     def _on_issue(issue: LeafExpansionIssue) -> None:
-        if issue.kind == "cycle":
+        type_name = issue.record or issue.path[-1] if issue.path else (issue.record or str(root_type))
+        if _is_opaque(type_name):
+            return
+        if issue.kind is LeafIssueKind.CYCLE:
             raise ValueError(
                 f"{fn_name}: datatype cycle detected while expanding {resolved_var_name!r} "
-                f"(ref {syntactic_ref!r}) at record datatype {issue.type_name!r}."
+                f"(ref {syntactic_ref!r}) at record datatype {type_name!r}."
             )
-        if issue.kind == "ambiguous_record":
+        if issue.kind is LeafIssueKind.AMBIGUOUS_RECORD:
             if library is None:
                 decision = "no library is available to decide it."
             else:
                 decision = f"library {library!r} does not decide it."
             detail = (
                 f"{fn_name}: reference {syntactic_ref!r} resolves to {resolved_var_name!r} and "
-                f"uses record datatype {issue.type_name!r}, which several libraries declare; {decision}"
+                f"uses record datatype {type_name!r}, which several libraries declare; {decision}"
             )
             if self.fail_loudly:
                 raise ValueError(detail)
-            self._warn_ambiguous_record(AmbiguousRecordError(issue.type_name, issue.libraries))
+            self._warn_ambiguous_record(
+                AmbiguousRecordInfo(type_name, tuple(candidate.library for candidate in issue.candidates))
+            )
             return
         if self.unavailable_libraries:
             self.warn(
                 f"{fn_name}: reference {syntactic_ref!r} resolves to {resolved_var_name!r} and "
-                f"uses unknown record datatype {issue.type_name!r}. Treating as leaf due to unavailable libraries."
+                f"uses unknown record datatype {type_name!r}. Treating as leaf due to unavailable libraries."
             )
             return
         if self.fail_loudly:
             raise ValueError(
                 f"{fn_name}: reference {syntactic_ref!r} resolves to {resolved_var_name!r} and "
-                f"uses unknown record datatype {issue.type_name!r}."
+                f"uses unknown record datatype {type_name!r}."
             )
         self.warn(
             f"{fn_name}: reference {syntactic_ref!r} resolves to {resolved_var_name!r} and "
-            f"uses unknown record datatype {issue.type_name!r}. Treating as leaf."
+            f"uses unknown record datatype {type_name!r}. Treating as leaf."
         )
 
-    def _is_opaque(type_name: str) -> bool:
-        return identifier_key(type_name) in self.opaque_builtin_types or is_anytype_name(type_name)
-
-    return list(
-        self.type_graph.expand_leaf_paths(
-            root_type,
-            library=library,
-            policy=LeafExpansionPolicy(is_opaque=_is_opaque, on_issue=_on_issue),
-        )
+    return expand_leaf_paths_for(
+        _record_graph_of(self),
+        root_type,
+        library=library,
+        on_issue=_on_issue,
+        is_opaque=_is_opaque,
     )
 
 

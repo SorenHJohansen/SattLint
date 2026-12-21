@@ -1,26 +1,8 @@
+"""Test helpers for walking analyzer alias links."""
+
 from __future__ import annotations
 
-from sattlint.parser_api import Variable, VarRef
-
-from ..utils.casefolding import identifier_key
-
-
-def varname_base(var_dict_or_str: object) -> str | None:
-    """Extract base variable name from a variable reference or string."""
-    full = varname_full(var_dict_or_str)
-    if full is None:
-        return None
-    base, _separator, _tail = full.partition(".")
-    return identifier_key(base)
-
-
-def varname_full(var_dict_or_str: object) -> str | None:
-    """Extract full variable name from a variable reference or string."""
-    if isinstance(var_dict_or_str, VarRef):
-        return var_dict_or_str.name
-    if isinstance(var_dict_or_str, str):
-        return var_dict_or_str
-    return None
+from sattlint.parser_api import Variable
 
 
 def find_all_aliases(
@@ -28,17 +10,10 @@ def find_all_aliases(
     alias_links: list[tuple[Variable, Variable, str]],
     debug: bool = False,
 ) -> list[tuple[Variable, str]]:
-    """
-    Given a target variable and the analyzer's alias links, find all variables
-    that are transitively connected to it through parameter mappings.
-    Returns list of (Variable, field_prefix_to_prepend) tuples.
-    """
+    del debug
     aliases: list[tuple[Variable, str]] = []
     to_visit: list[tuple[Variable, str]] = [(target_var, "")]
     visited: list[tuple[Variable, str]] = []
-    # A mapped field can point back at its own source. That self-link adds one
-    # prefixed alias and then only extends the prefix forever, so it is walked
-    # once per mapping name rather than on every visit.
     traversed_self_links: set[tuple[int, str]] = set()
 
     while to_visit:
@@ -75,10 +50,6 @@ def find_all_aliases_upstream(
     target_var: Variable,
     alias_links: list[tuple[Variable, Variable, str]],
 ) -> list[tuple[Variable, str]]:
-    """
-    Find alias sources by walking parent links (child -> parent).
-    Returns (parent_var, field_prefix_to_strip) tuples.
-    """
     to_visit: list[tuple[Variable, str]] = [(target_var, "")]
     visited: list[tuple[Variable, str]] = []
 

@@ -179,14 +179,14 @@ def test_unresolved_instance_is_kept_out_of_the_runtime_tree() -> None:
     assert missing_slot.resolved_moduletype_name is None
 
 
-def test_ambiguous_moduletype_definitions_leave_the_instance_without_children() -> None:
+def test_ordered_moduletype_definitions_select_the_later_definition_for_the_instance() -> None:
     base_picture = BasePicture(
         header=_header("Root"),
         name="Root",
         moduledef=ModuleDef(),
         moduletype_defs=[
             _moduletype("Dup", library="Lib", file="A.s"),
-            _moduletype("Dup", library="Lib", file="B.s"),
+            _moduletype("Dup", library="Lib", file="B.s", submodules=[_module("Inner")]),
         ],
         submodules=[_instance("Slot", "Dup")],
     )
@@ -197,8 +197,9 @@ def test_ambiguous_moduletype_definitions_leave_the_instance_without_children() 
 
     slot = find_node(runtime_tree, ("Root", "Slot"))
     assert slot is not None
-    assert slot.children == ()
-    assert slot.resolved_moduletype_name is None
+    assert slot.resolved_moduletype_name == "Dup"
+    assert slot.current_file == "B.s"
+    assert [child.name for child in slot.children] == ["Inner"]
 
 
 def test_candidate_moduletype_defs_deduplicate_base_and_graph_entries() -> None:

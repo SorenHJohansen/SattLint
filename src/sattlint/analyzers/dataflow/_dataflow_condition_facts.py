@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 from sattlint.parser_api import SLExpression
 
-from ...resolution.scope import ScopeContext
+from ...resolution import ScopeContext
 from ._dataflow_common import ConditionFact, ScalarValue
 from ._dataflow_condition_expr import compare_left, compare_parts, is_compare
 

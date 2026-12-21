@@ -8,15 +8,13 @@ from typing import ClassVar, cast
 
 from sattlint.parser_api import (
     ParameterMapping,
+    RecordGraph,
     ScalarDatatype,
     Variable,
     VarRef,
 )
 from sattlint.parser_api import (
     infer_literal_datatype as _infer_literal_datatype,
-)
-from sattlint.parser_api import (
-    resolve_variable_field_datatype as _resolve_variable_field_datatype,
 )
 from sattlint.parser_api import (
     split_dotted_name as _split_dotted_name,
@@ -28,10 +26,18 @@ from ...reporting.variables_report import (
     MinMaxMappingMismatchIssue,
     StringMappingMismatchIssue,
 )
-from ...resolution import AmbiguousRecordError, TypeGraph
-from ...resolution.common import varname_full
+from ...resolution import resolve_record_field_datatype, varname_full
 
 log = logging.getLogger("SattLint")
+
+
+def _resolve_variable_field_datatype(
+    variable: Variable,
+    field_path: tuple[str, ...],
+    record_graph: RecordGraph,
+) -> ScalarDatatype | str | None:
+    """Resolve a variable field path through the parser record graph."""
+    return resolve_record_field_datatype(record_graph, variable, field_path)
 
 
 class StringMappingValidator:
@@ -201,9 +207,9 @@ class ContractMappingValidator:
 
     def __init__(
         self,
-        type_graph: TypeGraph,
+        record_graph: RecordGraph,
     ):
-        self._type_graph = type_graph
+        self._record_graph = record_graph
 
     def _resolve_target_datatype(
         self,
@@ -229,10 +235,7 @@ class ContractMappingValidator:
         nothing to compare, the same outcome as an unknown record, instead of
         guessing a layout.
         """
-        try:
-            return _resolve_variable_field_datatype(variable, field_path, self._type_graph)
-        except AmbiguousRecordError:
-            return None
+        return _resolve_variable_field_datatype(variable, field_path, self._record_graph)
 
     def resolve_target_datatype(
         self,

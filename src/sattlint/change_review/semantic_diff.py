@@ -1,10 +1,10 @@
 """Semantic diff between an official and a draft project version.
 
-The diff is driven entirely by the semantic model: ``SemanticSnapshot``
-definitions, the per-module code model, and call signatures. Raw text is only
-used as a presentation detail (source snippets attached by a provider). Parser
-noise from formatting or layout never becomes a change because comparison uses
-span-normalized fingerprints.
+The diff is driven entirely by the semantic model: resolved parser
+definitions, the per-module code model, and resolved parser calls. Raw text is
+only used as a presentation detail (source snippets attached by a provider).
+Parser noise from formatting or layout never becomes a change because
+comparison uses span-normalized fingerprints.
 """
 
 from __future__ import annotations
@@ -14,11 +14,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from enum import StrEnum
+from typing import TypeGuard
 
-from ..core._semantic_snapshot import SymbolDefinition
 from ..utils.casefolding import identifier_key
-from ._ast_normalize import AstFragment, normalize_ast_value, statement_shape
+from ._ast_normalize import AstFragment, normalize_ast_value
 from ._code_model import ConnectionModel, GraphObjectModel, ModuleModel, RecordFieldOwner, StatementModel
+from ._project_view import ReviewDefinition
 from .facts import ChangeSemanticContext
 from .loader import VersionSnapshot
 
@@ -73,6 +74,37 @@ class ChangeChange:
     block_name: str | None = None
     semantic_context: ChangeSemanticContext | None = None
     record_field: RecordFieldOwner | None = None
+
+
+def _module_semantic_key(module: ModuleModel) -> tuple[object, ...]:
+    """Stable semantic module projection for versions without parser fingerprints."""
+    statements = tuple(
+        (
+            statement.key,
+            statement.node_type,
+            statement.fingerprint,
+            statement.referenced_keys,
+            statement.produced_keys,
+            statement.statement_kind,
+            statement.expression_kind,
+            statement.shape,
+        )
+        for statement in module.statements
+    )
+    connections = tuple(_connection_signature(connection) for connection in module.connections)
+    return (
+        module.module_path,
+        module.kind,
+        module.name,
+        module.origin_file,
+        module.origin_library,
+        statements,
+        module.dependency_keys,
+        module.sequence_structure,
+        module.sequence_steps,
+        connections,
+        module.type_definition,
+    )
 
 
 def _canonical_key(path: str) -> tuple[str, ...]:
@@ -169,7 +201,7 @@ def _to_location(source_file: str | None, span: object) -> SourceLocation | None
     )
 
 
-def _declaration_signature(definition: SymbolDefinition) -> tuple[str | tuple[str, ...] | None, ...]:
+def _declaration_signature(definition: ReviewDefinition) -> tuple[str | tuple[str, ...] | None, ...]:
     """Case-insensitive declaration identity.
 
     Keywords, datatypes, field names, and modifiers are SattLine identifiers or
@@ -185,7 +217,7 @@ def _declaration_signature(definition: SymbolDefinition) -> tuple[str | tuple[st
     )
 
 
-def _declaration_repr(definition: SymbolDefinition) -> str | None:
+def _declaration_repr(definition: ReviewDefinition) -> str | None:
     parts: list[str] = []
     if definition.modifiers:
         parts.append(" ".join(modifier.upper() for modifier in definition.modifiers))
@@ -204,8 +236,8 @@ class _DefinitionDiff:
         self._draft = draft
 
     @staticmethod
-    def _index(snapshot: VersionSnapshot) -> dict[tuple[str, ...], SymbolDefinition]:
-        return {_canonical_key(definition.canonical_path): definition for definition in snapshot.snapshot.definitions}
+    def _index(snapshot: VersionSnapshot) -> dict[tuple[str, ...], ReviewDefinition]:
+        return {_canonical_key(definition.canonical_path): definition for definition in snapshot.definitions}
 
     def changes(self) -> list[ChangeChange]:
         official_by_key = self._index(self._official)
@@ -275,7 +307,7 @@ class _DefinitionDiff:
         return changes
 
     @staticmethod
-    def _definition_location(definition: SymbolDefinition) -> SourceLocation | None:
+    def _definition_location(definition: ReviewDefinition) -> SourceLocation | None:
         span = definition.declaration_span
         line = getattr(span, "line", None)
         column = getattr(span, "column", None)
@@ -292,7 +324,7 @@ class _DefinitionDiff:
         )
 
     @staticmethod
-    def _containing_symbol(definition: SymbolDefinition) -> str | None:
+    def _containing_symbol(definition: ReviewDefinition) -> str | None:
         if len(definition.declaration_module_path) <= 1:
             return None
         return ".".join(definition.declaration_module_path)
@@ -335,28 +367,26 @@ def _container_key(key: tuple[str | int, ...]) -> tuple[str | int, ...]:
     return key[:-1] if key and isinstance(key[-1], int) else key
 
 
-def _as_tuple(value: AstFragment) -> tuple[AstFragment, ...] | None:
-    if isinstance(value, tuple):  # pragma: no cover - callers pass tuple shapes
-        return value
-    return None  # pragma: no cover - callers pass tuple shapes
+def _is_statement_shape(value: object) -> TypeGuard[tuple[object, ...]]:
+    return isinstance(value, tuple)
 
 
-def _statement_identity(statement: StatementModel) -> tuple[str, AstFragment]:
+def _statement_identity(statement: StatementModel) -> tuple[str, object]:
     """Identity used to align replacement runs without pairing unrelated statements."""
     if statement.node_type in {"transition", "fork"}:
         return ("transition", statement.node_type)
-    shape = _as_tuple(statement_shape(statement.fingerprint))
-    if shape is None or len(shape) == 0:  # pragma: no cover - statement_shape always returns a tuple
+    shape = statement.shape if statement.shape else ()
+    if not shape:
         return ("shape", shape)
     kind = str(shape[0])
     if kind == "assignment" and len(shape) >= 2:
-        target = _as_tuple(shape[1])
-        if target is not None and len(target) >= 2 and target[0] == "varref":
+        target = shape[1]
+        if _is_statement_shape(target) and len(target) >= 2 and target[0] == "varref":
             return ("assignment", identifier_key(str(target[1])))
         return ("assignment-shape", shape[1])
     if kind == "callstmt" and len(shape) >= 2:
-        call = _as_tuple(shape[1])
-        if call is not None and len(call) >= 2 and call[0] == "call":
+        call = shape[1]
+        if _is_statement_shape(call) and len(call) >= 2 and call[0] == "call":
             return ("call", identifier_key(str(call[1])))
     if kind == "if":
         return ("if", "if")
@@ -607,9 +637,7 @@ def _classify_statement_change(official_statement: StatementModel, draft_stateme
         and official_statement.expression_kind is not draft_statement.expression_kind
     ):
         return ChangeKind.STATEMENT_CHANGED
-    official_shape = statement_shape(official_statement.fingerprint)
-    draft_shape = statement_shape(draft_statement.fingerprint)
-    if official_shape == draft_shape:
+    if official_statement.shape == draft_statement.shape:
         return ChangeKind.EXPRESSION_CHANGED
     return ChangeKind.STATEMENT_CHANGED
 
@@ -828,12 +856,12 @@ def _diff_calls(
     draft: VersionSnapshot,
 ) -> list[ChangeChange]:
     official_by_module: dict[tuple[str, ...], set[str]] = {}
-    for occurrence in official.snapshot.call_signatures:
+    for occurrence in official.calls:
         official_by_module.setdefault(_canonical_module_path(tuple(occurrence.module_path)), set()).add(
             identifier_key(occurrence.name)
         )
     draft_by_module: dict[tuple[str, ...], set[str]] = {}
-    for occurrence in draft.snapshot.call_signatures:
+    for occurrence in draft.calls:
         draft_by_module.setdefault(_canonical_module_path(tuple(occurrence.module_path)), set()).add(
             identifier_key(occurrence.name)
         )
@@ -899,12 +927,10 @@ def _diff_dependencies(
     }
     display_paths = _module_display_paths(official) | _module_display_paths(draft)
     official_names = {
-        _canonical_key(definition.canonical_path): definition.canonical_path
-        for definition in official.snapshot.definitions
+        _canonical_key(definition.canonical_path): definition.canonical_path for definition in official.definitions
     }
     draft_names = {
-        _canonical_key(definition.canonical_path): definition.canonical_path
-        for definition in draft.snapshot.definitions
+        _canonical_key(definition.canonical_path): definition.canonical_path for definition in draft.definitions
     }
 
     code_source = _code_source_by_path(official, draft)
@@ -1020,7 +1046,7 @@ def compute_semantic_diff(
         if (
             official_fingerprint is None
             and draft_fingerprint is None
-            and normalize_ast_value(official_module) == normalize_ast_value(draft_module)
+            and _module_semantic_key(official_module) == _module_semantic_key(draft_module)
         ):
             continue
         changes.extend(

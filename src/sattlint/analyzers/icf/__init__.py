@@ -10,6 +10,7 @@ from sattlint.parser_api import (
     FrameModule,
     ModuleTypeDef,
     ModuleTypeInstance,
+    RecordGraph,
     ScalarDatatype,
     SingleModule,
     Variable,
@@ -28,13 +29,12 @@ from ...reporting.icf_report import (
     ICFValidationReport,
     summarize_icf_unit_drift,
 )
-from ...resolution.common import (
-    ModuleTypeResolutionCache,
+from ...resolution import (
+    AmbiguousRecordInfo,
     ResolvedModulePath,
-    resolve_module_by_strict_path,
-    resolve_moduletype_def_strict,
+    SemanticSession,
+    resolve_module_path,
 )
-from ...resolution.type_graph import AmbiguousRecordError, TypeGraph, resolve_record
 from ...utils.casefolding import identifier_equal, identifier_key
 from ._icf_datatype_resolution import resolve_leaf_datatype, resolve_record_datatype
 from ._icf_file_io import (
@@ -52,6 +52,46 @@ from ._icf_file_io import (
 from ._icf_file_io import (
     parse_icf_file as _parse_icf_file,
 )
+
+#: Analyzer-facing compatibility names used by tests and module-path helpers.
+type ModuleTypeResolutionCache = dict[tuple[int, str | None, str | None], object]
+
+
+def resolve_module_by_strict_path(
+    base_picture: BasePicture,
+    module_path: str,
+    *,
+    moduletype_index: object | None = None,
+    resolution_cache: object | None = None,
+    detailed: bool = True,
+) -> ResolvedModulePath:
+    del moduletype_index, resolution_cache
+    return resolve_module_path(base_picture, module_path, detailed=detailed)
+
+
+def resolve_moduletype_def_strict(
+    base_picture: BasePicture,
+    moduletype_name: str,
+    *,
+    current_library: str | None = None,
+    current_file: str | None = None,
+    unavailable_libraries: set[str] | None = None,
+    moduletype_index: object | None = None,
+    library_dependencies: object | None = None,
+    source_dependencies: object | None = None,
+    respect_privacy: bool = True,
+) -> ModuleTypeDef:
+    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies, respect_privacy
+    result = SemanticSession(base_picture).resolve_moduletype(
+        moduletype_name,
+        current_library=current_library,
+        current_file=current_file,
+    )
+    if result.moduletype is None:
+        detail = result.outcome.detail or f"Unknown moduletype {moduletype_name!r}"
+        raise ValueError(detail)
+    return result.moduletype
+
 
 _GROUP_SUFFIX_RULES: dict[str, dict[str, tuple[tuple[str, ...], ...]]] = {
     "journaldata_dcstomes": {
@@ -296,21 +336,16 @@ def _find_variable_in_module_scope(
         return None
 
     if isinstance(module_def, ModuleTypeInstance):
-        mt: ModuleTypeDef | None = None
-        if moduletype_index is not None:
-            matches = moduletype_index.get(identifier_key(module_def.moduletype_name), [])
-            if len(matches) == 1:
-                mt = matches[0]
-        if mt is None:
-            try:
-                mt = resolve_moduletype_def_strict(
-                    base_picture,
-                    module_def.moduletype_name,
-                    current_library=current_library,
-                    current_file=current_file,
-                )
-            except ValueError:
-                return None
+        del moduletype_index
+        try:
+            mt = resolve_moduletype_def_strict(
+                base_picture,
+                module_def.moduletype_name,
+                current_library=current_library,
+                current_file=current_file,
+            )
+        except ValueError:
+            return None
         for v in mt.localvariables or []:
             if identifier_key(v.name) == var_key:
                 return v
@@ -504,7 +539,7 @@ def _describe_unresolved_icf_path(
 
 
 def _validate_field_path(
-    type_graph: TypeGraph,
+    record_graph: RecordGraph,
     root_var: Variable,
     field_segments: list[str],
     *,
@@ -524,21 +559,21 @@ def _validate_field_path(
         if isinstance(current_type, ScalarDatatype):
             return False, f"datatype {current_type.value} has no field {field!r}"
 
-        ambiguity: list[AmbiguousRecordError] = []
-        record = resolve_record(
-            type_graph,
-            str(current_type),
-            library=field_library,
-            on_ambiguity=ambiguity.append,
-        )
-        if ambiguity:
-            return False, str(ambiguity[0])
-        field_def = record.fields_by_key.get(identifier_key(field)) if record is not None else None
+        resolution = record_graph.lookup_record(str(current_type), library=field_library)
+        if resolution.ambiguous:
+            return False, str(
+                AmbiguousRecordInfo(
+                    str(current_type),
+                    tuple(candidate.library for candidate in resolution.candidates),
+                )
+            )
+        record = resolution.record
+        field_def = record.field(field) if record is not None else None
         if record is None or field_def is None:
             return False, f"field {field!r} not found in datatype {current_type}"
 
         current_type = field_def.datatype
-        field_library = record.library
+        field_library = record.owner.library
 
     if isinstance(current_type, ScalarDatatype):
         return True, None
@@ -549,7 +584,7 @@ def _validate_field_path(
 
 
 def _resolve_canonical_leaf_name(
-    type_graph: TypeGraph,
+    record_graph: RecordGraph,
     root_var: Variable,
     field_segments: list[str],
     *,
@@ -565,14 +600,15 @@ def _resolve_canonical_leaf_name(
         if isinstance(current_type, ScalarDatatype):
             return None
 
-        record = resolve_record(type_graph, str(current_type), library=field_library)
-        field_def = record.fields_by_key.get(identifier_key(field)) if record is not None else None
+        resolution = record_graph.lookup_record(str(current_type), library=field_library)
+        record = resolution.record
+        field_def = record.field(field) if record is not None else None
         if record is None or field_def is None:
             return None
 
         resolved_name = field_def.name
         current_type = field_def.datatype
-        field_library = record.library
+        field_library = record.owner.library
 
     return resolved_name
 
@@ -580,14 +616,18 @@ def _resolve_canonical_leaf_name(
 def _validate_entry_reference_case(
     entry: ICFEntry,
     *,
-    type_graph: TypeGraph,
+    record_graph: RecordGraph | None = None,
+    type_graph: RecordGraph | None = None,
     root_var: Variable,
     variable_name: str,
     field_segments: list[str],
     library: str | None = None,
 ) -> ICFValidationIssue | None:
+    graph = record_graph if record_graph is not None else type_graph
+    if graph is None:
+        raise TypeError("record_graph is required")
     reference_name = field_segments[-1] if field_segments else variable_name
-    resolved_name = _resolve_canonical_leaf_name(type_graph, root_var, field_segments, library=library)
+    resolved_name = _resolve_canonical_leaf_name(graph, root_var, field_segments, library=library)
     if resolved_name is None or reference_name == resolved_name or not identifier_equal(reference_name, resolved_name):
         return None
     return ICFValidationIssue(
@@ -817,7 +857,7 @@ def validate_icf_program_entries(  # noqa: PLR0915
     unavailable_libraries: AbstractSet[str] | None = None,
     *,
     path_cache: ModulePathCache | None = None,
-    type_graph: TypeGraph | None = None,
+    record_graph: RecordGraph | None = None,
 ) -> ICFValidationReport:
     """Validate one program's entries, excluding file-local checks.
 
@@ -825,7 +865,7 @@ def validate_icf_program_entries(  # noqa: PLR0915
     that reference the same program. The file-local checks are added by
     :func:`validate_icf_entries_against_program`.
     """
-    graph = TypeGraph.from_basepicture(base_picture) if type_graph is None else type_graph
+    graph = RecordGraph.from_basepicture(base_picture) if record_graph is None else record_graph
     resolution_cache: ModuleTypeResolutionCache = {}
     issues: list[ICFValidationIssue] = []
     resolved_entries: list[ICFResolvedEntry] = []
@@ -962,7 +1002,7 @@ def validate_icf_program_entries(  # noqa: PLR0915
 
         key_case_issue = _validate_entry_reference_case(
             entry,
-            type_graph=graph,
+            record_graph=graph,
             root_var=var,
             variable_name=var.name,
             field_segments=field_segments,
@@ -1005,7 +1045,7 @@ def validate_icf_entries_against_program(
     unavailable_libraries: AbstractSet[str] | None = None,
     *,
     path_cache: ModulePathCache | None = None,
-    type_graph: TypeGraph | None = None,
+    record_graph: RecordGraph | None = None,
 ) -> ICFValidationReport:
     """Validate one program's entries and add the file-local checks.
 
@@ -1021,7 +1061,7 @@ def validate_icf_entries_against_program(
         moduletype_index,
         unavailable_libraries,
         path_cache=path_cache,
-        type_graph=type_graph,
+        record_graph=record_graph,
     )
     context_issues = validate_icf_file_context(entries)
     if context_issues:

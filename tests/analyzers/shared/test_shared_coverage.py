@@ -40,7 +40,7 @@ from sattlint.analyzers.shared.statement_sites import iter_statement_sites
 from sattlint.analyzers.shared.variable_utils import external_mapping_usage
 from sattlint.config.string_capacities import STANDARD_STRING_CAPACITIES
 from sattlint.models.project_graph import ProjectGraph
-from sattlint.resolution.type_graph import FieldDef, RecordDef, TypeGraph
+from sattlint.parser_api import DataType, RecordGraph
 from sattlint.utils.casefolding import identifier_key
 
 
@@ -197,20 +197,25 @@ def test_non_string_literal_does_not_narrow_a_string_mapping() -> None:
 
 
 def test_ambiguous_record_field_resolution_is_treated_as_unknown() -> None:
-    field = FieldDef(name="Field", datatype=ScalarDatatype.INTEGER)
-    graph = TypeGraph(
-        {
-            ("liba", identifier_key("Shared")): RecordDef(
+    graph = RecordGraph.from_datatypes(
+        [
+            DataType(
                 name="Shared",
-                fields_by_key={identifier_key("Field"): field},
-                library="LibA",
+                description=None,
+                datecode=None,
+                origin_file="LibA.s",
+                origin_lib="LibA",
+                var_list=[Variable(name="Field", datatype=ScalarDatatype.INTEGER)],
             ),
-            ("libb", identifier_key("Shared")): RecordDef(
+            DataType(
                 name="Shared",
-                fields_by_key={identifier_key("Field"): field},
-                library="LibB",
+                description=None,
+                datecode=None,
+                origin_file="LibB.s",
+                origin_lib="LibB",
+                var_list=[Variable(name="Field", datatype=ScalarDatatype.INTEGER)],
             ),
-        }
+        ]
     )
     validator = validators_module.ContractMappingValidator(graph)
     variable = Variable(name="Value", datatype="Shared")

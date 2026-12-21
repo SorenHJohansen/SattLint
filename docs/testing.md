@@ -85,7 +85,7 @@ describe.
 | `tests/app/` | CLI routing, headless payloads, Textual shell, menus, analysis workflows, configuration UI. |
 | `tests/cache/` | Cache keys, integrity, resilience, payload classes. |
 | `tests/change_review/` | Semantic diff, normalization, review generation. |
-| `tests/core/` | Semantic snapshot, symbol table, type graph, call signatures, syntax, profiling, origin matching. |
+| `tests/core/` | Semantic adapter, call signatures, syntax, profiling, origin matching. |
 | `tests/corpus/` | Analyzer, workspace, and project corpus families, crash sweeps, production imports. |
 | `tests/graphics/` | Graphics companion paths, PictureDisplay assets and runtime. |
 | `tests/models/` | Issue model records. |
@@ -125,7 +125,7 @@ Start with the owning suite:
 | ICF or graphics | `python -m pytest -k "icf or graphics"` |
 | Cache keys or cache integrity | `tests/cache/` |
 | Change Review | `tests/change_review/` |
-| Semantic snapshot or resolution | `tests/core/` |
+| Semantic adapter or resolution | `tests/analyzers/` and `tests/core/` |
 | Corpus analyzer or cross-unit resolution | `tests/corpus/` and `tests/analyzers/test_cross_unit_resolution.py` |
 | Run store | `tests/runs/` |
 

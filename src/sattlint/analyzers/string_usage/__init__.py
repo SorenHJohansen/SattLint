@@ -26,7 +26,7 @@ from ...core.string_inference import (
     StringModuleContext,
     is_in_analyzed_origin,
 )
-from ...resolution import TypeGraph
+from ...resolution import build_record_graph
 from ..framework import AnalysisContext, Issue, SimpleReport
 from ._checks import (
     collect_copy_findings,
@@ -43,8 +43,13 @@ if TYPE_CHECKING:
 __all__ = ["analyze_string_capacity", "analyze_string_style", "run_string_capacity", "run_string_style"]
 
 
-def _types(base_picture: BasePicture, capacities: StringCapacities) -> SlotTypes:
-    return SlotTypes(capacities=capacities, type_graph=TypeGraph.from_basepicture(base_picture))
+def _types(
+    base_picture: BasePicture,
+    capacities: StringCapacities,
+    *,
+    graph: ProjectGraph | None = None,
+) -> SlotTypes:
+    return SlotTypes(capacities=capacities, record_graph=build_record_graph(base_picture, graph=graph))
 
 
 def _engine(
@@ -97,7 +102,7 @@ def analyze_string_capacity(
     graph: ProjectGraph | None = None,
     analyzed_target_is_library: bool = False,
 ) -> SimpleReport:
-    types = _types(base_picture, string_capacities)
+    types = _types(base_picture, string_capacities, graph=graph)
     engine = _engine(
         base_picture,
         capacities=string_capacities,
@@ -124,7 +129,7 @@ def analyze_string_style(
     graph: ProjectGraph | None = None,
     analyzed_target_is_library: bool = False,
 ) -> SimpleReport:
-    types = _types(base_picture, string_capacities)
+    types = _types(base_picture, string_capacities, graph=graph)
     engine = _engine(
         base_picture,
         capacities=string_capacities,

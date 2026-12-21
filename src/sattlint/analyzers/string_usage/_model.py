@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from sattlint.parser_api import ModuleTypeDef, ScalarDatatype, resolve_variable_field_datatype
+from sattlint.parser_api import ModuleTypeDef, RecordGraph, ScalarDatatype
 
 from ...config.string_capacities import StringCapacities
 from ...core.string_inference import (
@@ -15,7 +15,6 @@ from ...core.string_inference import (
     is_string_datatype,
 )
 from ...models.finding_span import FindingSpan
-from ...resolution import AmbiguousRecordError, TypeGraph
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,16 +22,23 @@ class SlotTypes:
     """Resolve a slot's leaf datatype through record fields."""
 
     capacities: StringCapacities
-    type_graph: TypeGraph
+    record_graph: RecordGraph
+
+    @property
+    def type_graph(self) -> RecordGraph:
+        return self.record_graph
 
     def datatype(self, slot: StringSlot) -> ScalarDatatype | str | None:
         field_path = slot.key.field_path
         if not field_path:
             return slot.variable.datatype
-        try:
-            return resolve_variable_field_datatype(slot.variable, tuple(field_path.split(".")), self.type_graph)
-        except AmbiguousRecordError:
+        resolution = self.record_graph.lookup_field_path(
+            slot.variable.datatype,
+            tuple(segment for segment in field_path.split(".") if segment),
+        )
+        if not resolution.resolved or not resolution.fields:
             return None
+        return resolution.fields[-1].datatype
 
     def capacity(self, slot: StringSlot) -> int | None:
         return capacity_for_datatype(self.capacities, self.datatype(slot))

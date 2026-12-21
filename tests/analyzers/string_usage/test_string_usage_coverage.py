@@ -7,6 +7,8 @@ literal-flow state (observed lengths and tainted slots).
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from sattline_parser.ast import MappingSource
 from sattline_parser.models.ast_model import (
     Assignment,
@@ -45,8 +47,8 @@ from sattlint.analyzers.string_usage._checks import collect_declarations, dataty
 from sattlint.analyzers.string_usage._literal_flow import LiteralFlowResult
 from sattlint.analyzers.string_usage._model import SlotTypes
 from sattlint.config.string_capacities import STANDARD_STRING_CAPACITIES
-from sattlint.resolution import TypeGraph
-from sattlint.resolution.scope import ScopeContext
+from sattlint.parser_api import RecordGraph
+from sattlint.resolution import ScopeContext
 from sattlint.utils.casefolding import identifier_key
 
 
@@ -134,7 +136,7 @@ def _flow(base_picture: BasePicture) -> LiteralFlowResult:
     engine = ExactStringInferenceEngine(base_picture, capacities=STANDARD_STRING_CAPACITIES)
     types = SlotTypes(
         capacities=STANDARD_STRING_CAPACITIES,
-        type_graph=TypeGraph.from_basepicture(base_picture),
+        record_graph=RecordGraph.from_basepicture(base_picture),
     )
     return analyze_literal_flow(engine.module_contexts(), types=types)
 
@@ -151,6 +153,13 @@ def _slot_key(
         assert slot is not None
         return slot.key
     raise AssertionError(f"no context at {module_path!r}")
+
+
+def test_slot_types_exposes_the_record_graph_as_type_graph() -> None:
+    graph = RecordGraph.from_datatypes(())
+    types = SlotTypes(capacities=STANDARD_STRING_CAPACITIES, record_graph=graph)
+
+    assert types.type_graph is graph
 
 
 def test_datatype_label_names_scalar_record_and_unknown_datatypes() -> None:
@@ -203,7 +212,7 @@ def test_a_declaration_resolving_to_another_module_is_not_collected() -> None:
         (context,),
         types=SlotTypes(
             capacities=STANDARD_STRING_CAPACITIES,
-            type_graph=TypeGraph.from_basepicture(base_picture),
+            record_graph=RecordGraph.from_basepicture(base_picture),
         ),
     )
 
@@ -237,7 +246,7 @@ def test_a_dotted_declaration_name_is_not_collected_as_a_local() -> None:
         (context,),
         types=SlotTypes(
             capacities=STANDARD_STRING_CAPACITIES,
-            type_graph=TypeGraph.from_basepicture(base_picture),
+            record_graph=RecordGraph.from_basepicture(base_picture),
         ),
     )
 
@@ -412,14 +421,19 @@ def test_an_ambiguous_record_field_datatype_is_not_treated_as_a_string() -> None
             name="PayloadType",
             description=None,
             datecode=None,
+            origin_file="Program.s",
             origin_lib=origin_lib,
             var_list=[Variable(name="Name", datatype=ScalarDatatype.STRING)],
         )
 
-    bp = _base_picture(
-        variables=[Variable(name="Payload", datatype="PayloadType")],
-        datatype_defs=[_record("LibA"), _record("LibB")],
-        code=[Assignment(target=_varref("Payload.Name"), value="x" * 50)],
+    bp = replace(
+        _base_picture(
+            variables=[Variable(name="Payload", datatype="PayloadType")],
+            datatype_defs=[_record("LibA"), _record("LibB")],
+            code=[Assignment(target=_varref("Payload.Name"), value="x" * 50)],
+        ),
+        origin_file="Program.s",
+        origin_lib="RootLib",
     )
 
     report = analyze_string_capacity(bp, string_capacities=STANDARD_STRING_CAPACITIES)

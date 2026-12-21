@@ -1,8 +1,8 @@
 """Read-only ``sattlint inspect`` commands.
 
 Each subcommand loads one configured target through the production project
-loader and returns typed records from the semantic snapshot or the parsed module
-tree. Nothing here runs an analyzer, changes source files, or stores a run.
+loader and returns typed records from the loaded parser project's resolved
+index. Nothing here runs an analyzer, changes source files, or stores a run.
 """
 
 from __future__ import annotations
@@ -17,14 +17,15 @@ from ..application.inspect import (
     InspectMappingRecord,
     InspectModuleRecord,
     InspectTarget,
-    build_snapshot,
     collect_inspect_facts,
+    definition_canonical_path,
+    find_calls,
+    find_definitions,
+    find_references,
     load_inspect_target,
 )
 from ..config.types import ConfigDict
-from ..core.call_signatures import CallSignatureOccurrence
-from ..core.semantic import SemanticSnapshot, SymbolDefinition, SymbolReference
-from ..parser_api import ProjectLoadError
+from ..parser_api import ProjectLoadError, ResolvedCall, ResolvedDefinition, ResolvedReference
 from ..project.parser_adapter import CircularDependencyError
 from ..project.support import TargetLoadError
 from ..utils.casefolding import identifier_key
@@ -82,11 +83,11 @@ def run_inspect(args: argparse.Namespace) -> int:
 
     command = str(args.inspect_command)
     if command == "symbol":
-        return _run_symbol(args, options, str(project.path), selected_target, build_snapshot(target))
+        return _run_symbol(args, options, str(project.path), selected_target, target)
     if command == "references":
-        return _run_references(args, options, str(project.path), selected_target, build_snapshot(target))
+        return _run_references(args, options, str(project.path), selected_target, target)
     if command == "calls":
-        return _run_calls(args, options, str(project.path), selected_target, build_snapshot(target))
+        return _run_calls(args, options, str(project.path), selected_target, target)
     if command == "modules":
         return _run_modules(args, options, str(project.path), selected_target, target)
     if command == "mappings":
@@ -108,10 +109,10 @@ def _run_symbol(
     options: _InspectOptions,
     project_path: str,
     target_name: str,
-    snapshot: SemanticSnapshot,
+    target: InspectTarget,
 ) -> int:
     query = str(args.name).strip()
-    definitions = snapshot.find_definitions(query)
+    definitions = find_definitions(target, query)
     if not definitions:
         raise CliError(
             f"No symbol matched {query!r} in target {target_name!r}.",
@@ -140,10 +141,10 @@ def _run_references(
     options: _InspectOptions,
     project_path: str,
     target_name: str,
-    snapshot: SemanticSnapshot,
+    target: InspectTarget,
 ) -> int:
     query = str(args.name).strip()
-    definitions = snapshot.find_definitions(query, limit=1)
+    definitions = find_definitions(target, query, limit=1)
     if not definitions:
         raise CliError(
             f"No symbol matched {query!r} in target {target_name!r}.",
@@ -151,8 +152,9 @@ def _run_references(
             exit_code=2,
             details={"query": query, "target": target_name},
         )
-    references = snapshot.find_references_to(query, limit=_limit(args))
-    records = [_reference_payload(reference) for reference in references]
+    definition = definitions[0]
+    references = find_references(target, definition, limit=_limit(args))
+    records = [_reference_payload(definition, reference) for reference in references]
     payload: InspectPayload[InspectReferencePayload] = {
         "schema_version": SCHEMA_VERSION,
         "command": "inspect references",
@@ -171,10 +173,10 @@ def _run_calls(
     options: _InspectOptions,
     project_path: str,
     target_name: str,
-    snapshot: SemanticSnapshot,
+    target: InspectTarget,
 ) -> int:
     query = str(args.name).strip()
-    occurrences = snapshot.find_call_signatures(query, limit=_limit(args))
+    occurrences = find_calls(target, query, limit=_limit(args))
     records = [_call_payload(occurrence) for occurrence in occurrences]
     payload: InspectPayload[InspectCallPayload] = {
         "schema_version": SCHEMA_VERSION,
@@ -252,29 +254,59 @@ def _limit(args: argparse.Namespace) -> int | None:
     return int(value)
 
 
-def _symbol_payload(definition: SymbolDefinition) -> InspectSymbolPayload:
-    span = definition.declaration_span
+def _symbol_payload(definition: ResolvedDefinition) -> InspectSymbolPayload:
+    span = definition.span
     return {
-        "canonical_path": definition.canonical_path,
-        "kind": definition.kind,
+        "canonical_path": definition_canonical_path(definition),
+        "kind": _symbol_kind(definition.kind),
         "datatype": definition.datatype,
-        "declaration_module_path": list(definition.declaration_module_path),
-        "display_module_path": list(definition.display_module_path),
-        "field_path": definition.field_path,
-        "source_file": definition.source_file,
-        "source_library": definition.source_library,
+        "declaration_module_path": list(_module_path(definition)),
+        "display_module_path": list(_module_path(definition)),
+        "field_path": ".".join(definition.field_path) if definition.field_path else None,
+        "source_file": definition.file,
+        "source_library": definition.library,
         "line": None if span is None else span.line,
         "column": None if span is None else span.column,
-        "initializer": definition.initializer,
+        "initializer": _initializer_text(definition.initializer),
         "modifiers": list(definition.modifiers),
     }
 
 
-def _reference_payload(reference: SymbolReference) -> InspectReferencePayload:
+def _module_path(definition: ResolvedDefinition) -> tuple[str, ...]:
+    path = list(definition.module_path)
+    if not any(segment.startswith("TypeDef:") for segment in path):
+        return tuple(path)
+    if len(path) > 1 and not path[0].startswith("TypeDef:"):
+        path = path[1:]
+    return tuple(segment.split(":", 1)[1] if segment.startswith("TypeDef:") else segment for segment in path)
+
+
+def _symbol_kind(kind: object) -> str:
+    name = str(kind)
+    if name == "variable":
+        return "local"
+    if name == "datatype":
+        return "record"
+    return name
+
+
+def _initializer_text(value: object) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, int | float):
+        return str(value)
+    if isinstance(value, str):
+        return f'"{value}"'
+    return str(value)
+
+
+def _reference_payload(definition: ResolvedDefinition, reference: ResolvedReference) -> InspectReferencePayload:
     return {
-        "canonical_path": reference.canonical_path,
-        "source_file": reference.source_file,
-        "source_library": reference.source_library,
+        "canonical_path": definition_canonical_path(definition),
+        "source_file": reference.file,
+        "source_library": reference.library,
         "line": reference.line,
         "column": reference.column,
         "length": reference.length,
@@ -282,21 +314,22 @@ def _reference_payload(reference: SymbolReference) -> InspectReferencePayload:
     }
 
 
-def _call_payload(occurrence: CallSignatureOccurrence) -> InspectCallPayload:
+def _call_payload(occurrence: ResolvedCall) -> InspectCallPayload:
+    signature = occurrence.signature
     parameters: list[InspectCallParameterPayload] = [
         {
             "name": parameter.name,
             "datatype": parameter.datatype,
             "direction": parameter.direction,
         }
-        for parameter in occurrence.signature.parameters
+        for parameter in (() if signature is None else signature.parameters)
     ]
     return {
         "name": occurrence.name,
-        "call_kind": occurrence.call_kind,
+        "call_kind": occurrence.call_kind.value,
         "module_path": list(occurrence.module_path),
-        "source_file": occurrence.source_file,
-        "source_library": occurrence.source_library,
+        "source_file": occurrence.file,
+        "source_library": occurrence.library,
         "parameters": parameters,
     }
 

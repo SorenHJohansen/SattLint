@@ -18,9 +18,15 @@ from pathlib import Path
 
 import pytest
 import sattline_parser
+import sattline_parser.api as parser_core_api
 import sattline_parser.project as parser_project
 from sattline_parser import ast as parser_ast
+from sattline_parser import outcomes as parser_outcomes
 from sattline_parser import parse_source_text
+from sattline_parser import preprocessing as parser_preprocessing
+from sattline_parser import review as parser_review
+from sattline_parser import semantics as parser_semantics
+from sattline_parser import source_slice as parser_source_slice
 from sattline_parser.ast import (
     AssignClause,
     BasePicture,
@@ -249,3 +255,30 @@ def test_semantic_and_graphics_surface_reexports_parser_objects() -> None:
     assert parser_api.GraphicsModuleEnvironment is parser_project.GraphicsModuleEnvironment
     assert parser_api.GraphicsModulePath is parser_project.GraphicsModulePath
     assert parser_api.parse_identifier_segments is parser_ast.parse_identifier_segments
+
+
+def test_project_and_source_surface_reexports_parser_objects() -> None:
+    assert parser_api.ProjectIndex is parser_project.ProjectIndex
+    assert parser_api.ProjectSession is parser_project.ProjectSession
+    assert parser_api.ResolvedDefinition is parser_project.ResolvedDefinition
+    assert parser_api.ResolvedReference is parser_project.ResolvedReference
+    assert parser_api.ResolvedCall is parser_project.ResolvedCall
+    assert parser_api.ResolvedAccess is parser_project.ResolvedAccess
+    assert parser_api.module_contract is parser_project.module_contract
+    assert parser_api.query_facts is parser_project.query_facts
+    assert parser_api.discover_targets is parser_project.discover_targets
+    assert parser_api.ordered_lookup_bases is parser_project.ordered_lookup_bases
+    assert parser_api.SourceDocument is parser_preprocessing.SourceDocument
+    assert parser_api.preprocess_source is parser_preprocessing.preprocess_source
+    assert parser_api.review_source_picture is parser_review.review_source_picture
+    assert parser_api.review_source_text is parser_review.review_source_text
+    assert parser_api.source_slice is parser_source_slice.source_slice
+    assert parser_api.SourceSliceResult is parser_source_slice.SourceSliceResult
+    assert parser_api.parse_and_validate_file is parser_core_api.parse_and_validate_file
+    assert parser_api.PARSE_FAILURES is parser_core_api.PARSE_FAILURES
+    assert parser_api.RecordGraph is parser_semantics.RecordGraph
+    assert parser_api.ScopeGraph is parser_semantics.ScopeGraph
+    assert parser_api.expand_leaf_paths is parser_semantics.expand_leaf_paths
+    assert parser_api.ResolutionOutcome is parser_outcomes.ResolutionOutcome
+    assert parser_api.OutcomeKind is parser_outcomes.OutcomeKind
+    assert parser_api.OutcomeReason is parser_outcomes.OutcomeReason
