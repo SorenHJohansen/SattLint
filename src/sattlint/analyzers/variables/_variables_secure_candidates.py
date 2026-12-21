@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from sattlint.parser_api import ScalarDatatype, Variable
 
 from ...models._variable_issues import DECLARATION_ROLE_LOCAL_VARIABLE, SecureCandidateIssue
-from ...resolution.scope import ScopeContext
+from ...resolution import ScopeContext
 from ...utils.casefolding import identifier_equal, identifier_key
 
 _SECURE_CANDIDATE_DATATYPES: frozenset[ScalarDatatype] = frozenset(

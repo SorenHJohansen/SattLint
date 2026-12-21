@@ -1,25 +1,59 @@
-"""Resolution layer: canonical symbol paths, type graph, and access graph."""
+"""Analyzer resolution adapters over the parser's shared semantic APIs."""
 
 from .access_graph import AccessEvent, AccessGraph, AccessKind
-from .context_builder import ContextBuilder
-from .paths import CanonicalPath, CanonicalPathKey, ModuleSegment, decorate_segment
-from .symbol_table import CanonicalSymbolTable, SymbolDef, SymbolKind
-from .type_graph import AmbiguityCallback, AmbiguousRecordError, TypeGraph, resolve_record
+from .adapter import (
+    AmbiguousRecordInfo,
+    ContextBuilder,
+    ResolvedModulePath,
+    ScopeContext,
+    SemanticSession,
+    build_frame_scope,
+    build_record_graph,
+    expand_leaf_paths_for,
+    find_nearest_declaration,
+    find_var_in_scope,
+    moduletype_label,
+    resolve_module_path,
+    resolve_moduletype_def,
+    resolve_record_field_datatype,
+    resolve_record_type,
+    varname_base,
+    varname_full,
+)
+from .paths import (
+    CanonicalPath,
+    CanonicalPathKey,
+    ModuleSegment,
+    decorate_segment,
+    is_external_to_module,
+    path_startswith_casefold,
+)
 
 __all__ = [
     "AccessEvent",
     "AccessGraph",
     "AccessKind",
-    "AmbiguityCallback",
-    "AmbiguousRecordError",
+    "AmbiguousRecordInfo",
     "CanonicalPath",
     "CanonicalPathKey",
-    "CanonicalSymbolTable",
     "ContextBuilder",
     "ModuleSegment",
-    "SymbolDef",
-    "SymbolKind",
-    "TypeGraph",
+    "ResolvedModulePath",
+    "ScopeContext",
+    "SemanticSession",
+    "build_frame_scope",
+    "build_record_graph",
     "decorate_segment",
-    "resolve_record",
+    "expand_leaf_paths_for",
+    "find_nearest_declaration",
+    "find_var_in_scope",
+    "is_external_to_module",
+    "moduletype_label",
+    "path_startswith_casefold",
+    "resolve_module_path",
+    "resolve_moduletype_def",
+    "resolve_record_field_datatype",
+    "resolve_record_type",
+    "varname_base",
+    "varname_full",
 ]

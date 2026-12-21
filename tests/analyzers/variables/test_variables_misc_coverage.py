@@ -44,7 +44,7 @@ from sattlint.reporting.variables_report import (
     UnsafeBooleanDefaultIssue,
     VariableIssue,
 )
-from sattlint.resolution.scope import ScopeContext
+from sattlint.resolution import ScopeContext
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import UsageStub as _UsageStub
 from tests.helpers.variable_test_support import hdr as _hdr

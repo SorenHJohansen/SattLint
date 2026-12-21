@@ -23,6 +23,17 @@ from tests.helpers.variable_test_support import (
 )
 
 
+def _mapping(target_name: str, source_name: str) -> ParameterMapping:
+    return ParameterMapping(
+        target=_varref(target_name),
+        source_type=MappingSource.VARIABLE,
+        is_duration=False,
+        is_source_global=False,
+        source=_varref(source_name),
+        source_literal=None,
+    )
+
+
 def test_write_without_effect_detected_for_internal_value_chain():
     child = SingleModule(
         header=_hdr("Worker"),
@@ -205,7 +216,7 @@ def test_hidden_global_coupling_is_reported_for_sibling_modules_using_root_globa
     writer = SingleModule(
         header=_hdr("Writer"),
         moduledef=None,
-        moduleparameters=[],
+        moduleparameters=[Variable(name="SharedValue", datatype=ScalarDatatype.INTEGER)],
         localvariables=[],
         submodules=[],
         modulecode=ModuleCode(
@@ -219,12 +230,12 @@ def test_hidden_global_coupling_is_reported_for_sibling_modules_using_root_globa
             ],
             sequences=[],
         ),
-        parametermappings=[],
+        parametermappings=[_mapping("SharedValue", "SharedValue")],
     )
     reader = SingleModule(
         header=_hdr("Reader"),
         moduledef=None,
-        moduleparameters=[],
+        moduleparameters=[Variable(name="SharedValue", datatype=ScalarDatatype.INTEGER)],
         localvariables=[Variable(name="Observed", datatype=ScalarDatatype.INTEGER)],
         submodules=[],
         modulecode=ModuleCode(
@@ -238,7 +249,7 @@ def test_hidden_global_coupling_is_reported_for_sibling_modules_using_root_globa
             ],
             sequences=[],
         ),
-        parametermappings=[],
+        parametermappings=[_mapping("SharedValue", "SharedValue")],
     )
 
     bp = BasePicture(
@@ -354,13 +365,13 @@ def test_global_scope_minimization_is_reported_for_root_global_confined_to_one_m
     worker = SingleModule(
         header=_hdr("Worker"),
         moduledef=None,
-        moduleparameters=[],
+        moduleparameters=[Variable(name="ConfinedValue", datatype=ScalarDatatype.INTEGER)],
         localvariables=[Variable(name="Observed", datatype=ScalarDatatype.INTEGER)],
         submodules=[
             SingleModule(
                 header=_hdr("Nested"),
                 moduledef=None,
-                moduleparameters=[],
+                moduleparameters=[Variable(name="ConfinedValue", datatype=ScalarDatatype.INTEGER)],
                 localvariables=[],
                 submodules=[],
                 modulecode=ModuleCode(
@@ -374,7 +385,7 @@ def test_global_scope_minimization_is_reported_for_root_global_confined_to_one_m
                     ],
                     sequences=[],
                 ),
-                parametermappings=[],
+                parametermappings=[_mapping("ConfinedValue", "ConfinedValue")],
             )
         ],
         modulecode=ModuleCode(
@@ -388,7 +399,7 @@ def test_global_scope_minimization_is_reported_for_root_global_confined_to_one_m
             ],
             sequences=[],
         ),
-        parametermappings=[],
+        parametermappings=[_mapping("ConfinedValue", "ConfinedValue")],
     )
 
     bp = BasePicture(
@@ -419,7 +430,7 @@ def test_global_scope_minimization_is_not_reported_for_root_global_used_in_root_
     worker = SingleModule(
         header=_hdr("Worker"),
         moduledef=None,
-        moduleparameters=[],
+        moduleparameters=[Variable(name="ConfinedValue", datatype=ScalarDatatype.INTEGER)],
         localvariables=[],
         submodules=[],
         modulecode=ModuleCode(
@@ -433,7 +444,7 @@ def test_global_scope_minimization_is_not_reported_for_root_global_used_in_root_
             ],
             sequences=[],
         ),
-        parametermappings=[],
+        parametermappings=[_mapping("ConfinedValue", "ConfinedValue")],
     )
 
     bp = BasePicture(

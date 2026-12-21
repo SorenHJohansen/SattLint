@@ -13,9 +13,16 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sattlint.parser_api import BasePicture, ModuleTypeDef, ModuleTypeInstance
+from sattlint.parser_api import (
+    BasePicture,
+    ContractAccessStatus,
+    ContractQueryError,
+    ModuleTypeDef,
+    ModuleTypeInstance,
+    module_contract,
+)
 
-from ...resolution.common import varname_full
+from ...resolution import SemanticSession, varname_full
 from ...utils.casefolding import identifier_key
 from ..framework import published_variable_analyzer
 from .variable_utils import mapping_target_name
@@ -145,29 +152,29 @@ def _analyzed_usage(
     shared_artifacts: AnalysisSharedArtifacts | None,
     debug: bool,
 ) -> DependencyParameterUsage:
-    from ..variables import VariablesAnalyzer  # noqa: PLC0415
-    from ..variables._variables_contracts import typedef_usage_key  # noqa: PLC0415
-    from ..variables._variables_picture_display_support import build_typedef_root_context  # noqa: PLC0415
-
-    analyzer = VariablesAnalyzer(
-        base_picture,
-        debug=debug,
-        fail_loudly=False,
-        unavailable_libraries=unavailable_libraries,
-        analyzed_target_is_library=analyzed_target_is_library,
-        include_dependency_moduletype_usage=True,
-        shared_artifacts=shared_artifacts,
-    )
-    context_path = [base_picture.header.name, f"TypeDef:{moduletype.name}"]
-    context = build_typedef_root_context(analyzer, moduletype, context_path)
-    with analyzer.divert_issue_collection():
-        analyzer.analyze_typedef_with_context(moduletype, context, context_path)
-
-    key = typedef_usage_key(moduletype)
-    return DependencyParameterUsage(
-        reads=_parameter_keys(analyzer.param_reads_by_typedef.get(key)),
-        writes=_parameter_keys(analyzer.param_writes_by_typedef.get(key)),
-    )
+    del unavailable_libraries, analyzed_target_is_library, shared_artifacts, debug
+    session = SemanticSession(base_picture)
+    index = session.index
+    if index is not None:
+        for selector in (f"TypeDef:{moduletype.name}", moduletype.name):
+            try:
+                contract = module_contract(
+                    index,
+                    unit=session.unit_name,
+                    module_path=selector,
+                )
+            except ContractQueryError:
+                continue
+            reads: set[str] = set()
+            writes: set[str] = set()
+            for formal in contract.formals:
+                key = identifier_key(formal.name)
+                if formal.access in {ContractAccessStatus.READ, ContractAccessStatus.READ_WRITE}:
+                    reads.add(key)
+                if formal.access in {ContractAccessStatus.WRITE, ContractAccessStatus.READ_WRITE}:
+                    writes.add(key)
+            return DependencyParameterUsage(reads=frozenset(reads), writes=frozenset(writes))
+    return DependencyParameterUsage(reads=frozenset(), writes=frozenset())
 
 
 def _parameter_keys(names: set[str] | None) -> frozenset[str]:

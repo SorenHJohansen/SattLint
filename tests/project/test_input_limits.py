@@ -9,7 +9,7 @@ from typing import cast
 import pytest
 from sattline_parser.models.ast_model import BasePicture
 
-from sattlint.cache import ASTCache, compute_cache_key
+from sattlint.cache import compute_cache_key
 from sattlint.config.analysis import (
     DEFAULT_ICF_BYTE_LIMIT,
     DEFAULT_ICF_BYTE_LIMIT_CEILING,
@@ -125,7 +125,6 @@ def test_source_file_over_the_limit_fails_before_parsing(tmp_path: Path) -> None
             cache_key_for_target_fn=_unexpected_cache_key,
             target_load_error_factory=None,
             get_cache_dir_fn=_unexpected_cache_dir,
-            ast_cache_cls=object,
         )
 
     message = str(excinfo.value)
@@ -168,7 +167,6 @@ def test_project_total_over_the_limit_fails_with_the_total(tmp_path: Path) -> No
             cache_key_for_target_fn=_unexpected_cache_key,
             target_load_error_factory=None,
             get_cache_dir_fn=_unexpected_cache_dir,
-            ast_cache_cls=object,
         )
 
     message = str(excinfo.value)
@@ -231,10 +229,10 @@ def test_source_limit_fails_only_the_oversized_target(tmp_path: Path) -> None:
         refresh_ast: bool,
         collect_stage_timings: bool,
     ) -> tuple[BasePicture, ProjectGraph]:
+        del refresh_ast
         return load_project(
             load_cfg,
             target_name,
-            refresh_ast=refresh_ast,
             collect_stage_timings=collect_stage_timings,
             require_analyzed_targets_fn=require_analyzed_targets,
             cache_key_for_target_fn=lambda key_cfg, name: cache_key_for_target(
@@ -244,7 +242,6 @@ def test_source_limit_fails_only_the_oversized_target(tmp_path: Path) -> None:
             ),
             target_load_error_factory=None,
             get_cache_dir_fn=lambda: None,
-            ast_cache_cls=ASTCache,
         )
 
     emitted: list[str] = []

@@ -6,22 +6,33 @@ import logging
 
 from sattlint.analyzers.shared._walk_utils import iter_nested_modules
 from sattlint.analyzers.variables import VariablesAnalyzer
-from sattlint.core._semantic_helpers import format_moduletype_label
 from sattlint.parser_api import (
     BasePicture,
     FrameModule,
+    ModuleTypeDef,
     ModuleTypeInstance,
     SingleModule,
 )
-from sattlint.resolution.common import (
-    find_all_aliases,
-    resolve_module_by_strict_path,
-    resolve_moduletype_def_strict,
+from sattlint.resolution import (
+    SemanticSession,
+    moduletype_label,
+    resolve_module_path,
 )
 from sattlint.resolution.paths import path_startswith_casefold
 from sattlint.utils.casefolding import identifier_key
+from tests.helpers.alias_links import find_all_aliases
 
 log = logging.getLogger("SattLint")
+
+
+resolve_module_by_strict_path = resolve_module_path
+
+
+def resolve_moduletype_def_strict(base_picture: BasePicture, moduletype_name: str) -> ModuleTypeDef:
+    resolved = SemanticSession(base_picture).resolve_moduletype(moduletype_name)
+    if resolved.moduletype is None:
+        raise ValueError(resolved.outcome.detail or f"Unknown moduletype {moduletype_name!r}")
+    return resolved.moduletype
 
 
 def _find_module_instances(
@@ -237,7 +248,7 @@ def report_module_localvar_fields(  # noqa: PLR0915
         )
     elif isinstance(module_def, ModuleTypeInstance):
         mt = resolve_moduletype_def_strict(base_picture, module_def.moduletype_name)
-        module_type_info = format_moduletype_label(mt)
+        module_type_info = moduletype_label(mt)
         local_var = next(
             (v for v in (mt.localvariables or []) if identifier_key(v.name) == var_name_key),
             None,

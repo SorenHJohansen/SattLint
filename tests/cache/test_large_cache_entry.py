@@ -1,11 +1,5 @@
 # pyright: reportPrivateUsage=false
-"""Large cache payloads round-trip and save boundaries stay explicit.
-
-The cache entry ceiling must cover the default project source budget, and a
-valid payload above the old 64 MiB ceiling must persist through save, manifest
-validation, signature verification, and the restricted unpickler. Oversized
-writes are refused before touching a previous valid entry.
-"""
+"""Cache payload bounds and envelope round-trips stay explicit."""
 
 from __future__ import annotations
 
@@ -16,10 +10,6 @@ import pytest
 
 from sattlint import cache as cache_module
 from sattlint.cache import AnalysisReportCache
-from sattlint.cache.classes import ASTCache
-from sattlint.config.analysis import DEFAULT_PROJECT_BYTE_LIMIT
-
-_OLD_CEILING_BYTES = 64 * 1024 * 1024
 
 
 def _source(tmp_path: Path) -> Path:
@@ -35,11 +25,6 @@ def _payload_map(value: object) -> dict[str, object]:
         assert isinstance(key, str)
         result[key] = item
     return result
-
-
-def test_the_cache_entry_ceiling_covers_the_default_project_budget() -> None:
-    assert cache_module.MAX_CACHE_ENTRY_BYTES >= DEFAULT_PROJECT_BYTE_LIMIT
-    assert cache_module.MAX_CACHE_ENTRY_BYTES > _OLD_CEILING_BYTES
 
 
 def test_the_exact_envelope_boundary_saves_and_one_byte_over_is_refused(
@@ -66,32 +51,6 @@ def test_the_exact_envelope_boundary_saves_and_one_byte_over_is_refused(
     assert not over.exists()
 
 
-def test_an_oversized_ast_save_keeps_the_previous_entry_and_writes_no_temp(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    source = _source(tmp_path)
-    cache = ASTCache(tmp_path / "caches")
-    cache.save("key", project={"generation": 1}, files=[source])
-    payload_path = cache.cache_dir / "key.pickle"
-    manifest_path = cache.cache_dir / "key.manifest.json"
-    old_payload = payload_path.read_bytes()
-    old_manifest = manifest_path.read_bytes()
-    original_limit = cache_module.MAX_CACHE_ENTRY_BYTES
-
-    monkeypatch.setattr(cache_module, "MAX_CACHE_ENTRY_BYTES", 32)
-    with pytest.raises(OSError, match="read ceiling"):
-        cache.save("key", project={"generation": 2, "blob": "x" * 200}, files=[source])
-
-    assert payload_path.read_bytes() == old_payload
-    assert manifest_path.read_bytes() == old_manifest
-    assert list(cache.cache_dir.glob("*.tmp")) == []
-
-    monkeypatch.setattr(cache_module, "MAX_CACHE_ENTRY_BYTES", original_limit)
-    loaded = _payload_map(cache.load_validated("key"))
-    assert _payload_map(loaded["project"]) == {"generation": 1}
-
-
 def test_an_oversized_report_save_returns_false_and_keeps_the_previous_entry(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -115,22 +74,3 @@ def test_an_oversized_report_save_returns_false_and_keeps_the_previous_entry(
     monkeypatch.setattr(cache_module, "MAX_CACHE_ENTRY_BYTES", original_limit)
     loaded = _payload_map(cache.load("key"))
     assert loaded["report"] == {"report": "old"}
-
-
-def test_a_real_payload_larger_than_the_old_64_mib_ceiling_round_trips(tmp_path: Path) -> None:
-    source = _source(tmp_path)
-    cache = ASTCache(tmp_path / "caches")
-    large_blob = b"x" * (65 * 1024 * 1024)
-    cache.save("large", project={"generation": 1, "blob": large_blob}, files=[source])
-
-    payload_path = cache.cache_dir / "large.pickle"
-    assert payload_path.stat().st_size > _OLD_CEILING_BYTES
-    assert payload_path.stat().st_size <= cache_module.MAX_CACHE_ENTRY_BYTES
-
-    loaded = _payload_map(cache.load_validated("large"))
-    restored = _payload_map(loaded["project"])
-    restored_blob = cast(bytes, restored["blob"])
-    assert isinstance(restored_blob, bytes)
-    assert len(restored_blob) == len(large_blob)
-    assert restored_blob == large_blob
-    assert cache.manifest_paths("large") == {source}

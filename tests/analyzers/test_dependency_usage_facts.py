@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from sattlint.analyzers.shared._dependency_usage_facts import (
     DependencyUsageFactCollector,
     collect_statement_facts,
@@ -229,3 +231,71 @@ def test_declaring_context_lookup_falls_back_to_the_querying_scope() -> None:
 
     assert collector._find_declaring_context(child, ["Root"]) is parent
     assert collector._find_declaring_context(child, ["Elsewhere"]) is child
+
+
+def test_unknown_moduletype_instance_contributes_no_statement_facts() -> None:
+    bp = BasePicture(
+        header=_header("Root"),
+        submodules=[ModuleTypeInstance(header=_header("Missing"), moduletype_name="AbsentType", parametermappings=[])],
+    )
+
+    assert collect_statement_facts(bp) == []
+
+
+def test_moduletype_instance_resolution_prefers_a_context_builder_when_one_is_present() -> None:
+    moduletype = ModuleTypeDef(
+        name="ChildType",
+        moduleparameters=[],
+        localvariables=[Variable(name="Out", datatype=ScalarDatatype.INTEGER)],
+        submodules=[],
+        moduledef=None,
+        modulecode=ModuleCode(
+            equationblocks=[
+                Equation(
+                    name="Main",
+                    position=(0.0, 0.0),
+                    size=(1.0, 1.0),
+                    code=[Assignment(target=VarRef(name="Out"), value=1)],
+                )
+            ],
+            sequences=[],
+        ),
+        origin_file="Root.s",
+        origin_lib="RootLib",
+    )
+    bp = BasePicture(
+        header=_header("Root"),
+        origin_file="Root.s",
+        origin_lib="RootLib",
+        modulecode=None,
+    )
+    collector = DependencyUsageFactCollector(bp)
+    parent = collector._build_scope_context(
+        [],
+        moduleparameters=None,
+        param_mappings={},
+        module_path=["Root"],
+        current_library="RootLib",
+        parent_context=None,
+    )
+    calls: list[tuple[str, str | None, str | None]] = []
+
+    def resolve_moduletype(
+        name: str,
+        *,
+        current_library: str | None = None,
+        current_file: str | None = None,
+    ) -> ModuleTypeDef:
+        calls.append((name, current_library, current_file))
+        return moduletype
+
+    collector.context_builder = SimpleNamespace(resolve_moduletype=resolve_moduletype)  # type: ignore[attr-defined]
+    collector._walk_moduletype_instance(
+        ModuleTypeInstance(header=_header("Inst"), moduletype_name="ChildType", parametermappings=[]),
+        parent,
+        ["Root", "Inst"],
+    )
+
+    assert calls == [("ChildType", "RootLib", None)]
+    assert [fact.module_path for fact in collector._facts] == [("Root", "Inst")]
+    assert [write.base_display_name for fact in collector._facts for write in fact.writes] == ["Out"]

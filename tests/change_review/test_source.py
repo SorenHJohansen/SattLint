@@ -1,3 +1,4 @@
+# pyright: reportPrivateUsage=false
 """Tests for the Change Review original-source provider.
 
 The provider slices ``SourceSpan`` offsets out of the file text, so it must read
@@ -14,7 +15,13 @@ import pytest
 
 from sattlint.change_review import source as source_module
 from sattlint.change_review.source import DISPLAY_DECODING_UNAVAILABLE, SourceTextProvider, source_key
-from sattlint.parser_api import is_compressed, load_source_text, source_text_for_parse, split_source_lines
+from sattlint.parser_api import (
+    SourceDocument,
+    is_compressed,
+    load_source_text,
+    source_text_for_parse,
+    split_source_lines,
+)
 from tests.helpers.source_encoding import COMPRESSED_SOURCE, COMPRESSED_SOURCE_DECODED, encode_coded_stream
 
 pytestmark = pytest.mark.unit
@@ -98,6 +105,22 @@ def test_provider_returns_none_for_unreadable_file(tmp_path: Path):
 
     assert provider.text("Missing.s") is None
     assert provider.lines("Missing.s", 1, 1) is None
+    display = provider._display_source(source_key("Missing.s", None))
+    assert display.document is None
+    assert display.decoded is False
+
+
+def _identity_source_document(text: str) -> SourceDocument:
+    return SourceDocument.identity(text)
+
+
+def test_identity_compressed_document_keeps_the_stored_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _path, provider = _compressed_provider(tmp_path)
+    parse_text = provider.text("CompressedFixture.s")
+    assert parse_text is not None
+    monkeypatch.setattr(source_module, "preprocess_source", _identity_source_document)
+
+    assert provider.snippet("CompressedFixture.s", 0, 6) == parse_text[0:6]
 
 
 def test_repeated_line_reads_decode_the_file_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -195,12 +218,12 @@ def test_snippet_maps_a_compressed_span_onto_decoded_lines(tmp_path: Path) -> No
     assert provider.snippet("CompressedFixture.s", start, end) == "      Value = 1;"
 
 
-def _two_line_decoder(_path: Path) -> str:
-    return "one\ntwo"
+def _mismatched_source_document(_text: str) -> SourceDocument:
+    return SourceDocument("abcdef", "ab\ncd", (0, 1, 2, 3, 4))
 
 
 def test_lines_show_stored_text_when_decoded_lines_disagree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(source_module, "load_source_text", _two_line_decoder)
+    monkeypatch.setattr(source_module, "preprocess_source", _mismatched_source_document)
     _path, provider = _compressed_provider(tmp_path)
 
     stored = provider.lines("CompressedFixture.s", 10, 10)
@@ -211,7 +234,7 @@ def test_lines_show_stored_text_when_decoded_lines_disagree(tmp_path: Path, monk
 
 
 def test_snippet_marks_an_unmappable_decoded_span(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(source_module, "load_source_text", _two_line_decoder)
+    monkeypatch.setattr(source_module, "preprocess_source", _mismatched_source_document)
     _path, provider = _compressed_provider(tmp_path)
     parse_text = provider.text("CompressedFixture.s")
     assert parse_text is not None
@@ -225,10 +248,10 @@ def test_snippet_marks_an_unmappable_decoded_span(tmp_path: Path, monkeypatch: p
 
 
 def test_lines_show_stored_text_when_decoding_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def _raise(_path: Path) -> str:
+    def _raise(_text: str) -> SourceDocument:
         raise ValueError("malformed compressed source")
 
-    monkeypatch.setattr(source_module, "load_source_text", _raise)
+    monkeypatch.setattr(source_module, "preprocess_source", _raise)
     _path, provider = _compressed_provider(tmp_path)
 
     stored = provider.lines("CompressedFixture.s", 11, 11)
@@ -237,10 +260,10 @@ def test_lines_show_stored_text_when_decoding_fails(tmp_path: Path, monkeypatch:
 
 
 def test_plain_source_rendering_does_not_need_the_decoder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def _unexpected(_path: Path) -> str:
+    def _unexpected(_text: str) -> SourceDocument:
         raise AssertionError("plain text must not be decoded twice")
 
-    monkeypatch.setattr(source_module, "load_source_text", _unexpected)
+    monkeypatch.setattr(source_module, "preprocess_source", _unexpected)
     provider = _provider(tmp_path, "Value = 1;\nNext = 2;")
 
     assert provider.lines("Unit.s", 1, 2) == "Value = 1;\nNext = 2;"

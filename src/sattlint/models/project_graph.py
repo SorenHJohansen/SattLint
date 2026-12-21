@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, overload
 
-from ..parser_api import BasePicture, DataType, ModuleTypeDef
+from ..parser_api import BasePicture, DataType, ModuleTypeDef, SattLineProject
 from ..utils.casefolding import identifier_equal, unit_key
 from ..utils.decoding import as_object_dict, as_object_set, as_sequence
 from .cache_provenance import CacheProvenance
@@ -306,10 +306,19 @@ class ProjectGraph:
     timings: LoadTimings = field(default_factory=LoadTimings)
     # Program name -> SattLint's graphics view of that program.
     graphics_attachments: dict[str, GraphicsAttachments] = field(default_factory=_graphics_attachments_factory)
+    #: The parser project this graph was translated from, when the load kept it.
+    #: It stays out of the pickled AST cache; inspect and Change Review read it
+    #: directly from an uncached load.
+    parser_project: SattLineProject | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.ast_by_name, ProgramIndex):
             self.ast_by_name = ProgramIndex(self.ast_by_name)
+
+    def __getstate__(self) -> dict[str, object]:
+        state = dict(self.__dict__)
+        state["parser_project"] = None
+        return state
 
     def __setstate__(self, state: dict[str, object]) -> None:
         """Restore a graph, including one pickled before the load state was grouped.
@@ -322,6 +331,7 @@ class ProjectGraph:
         may hand over the source object's own dictionary.
         """
         state = dict(state)
+        state.setdefault("parser_project", None)
         timings_state = {name: state.pop(name) for name in _LOAD_TIMING_FIELDS if name in state}
         diagnostics_state = {name: state.pop(name) for name in _LOAD_DIAGNOSTIC_FIELDS if name in state}
         provenance_state = {name: state.pop(name) for name in _CACHE_PROVENANCE_FIELDS if name in state}

@@ -324,7 +324,7 @@ def test_reverse_consumers_are_visited_once_in_breadth_first_order(
 
 
 def test_refresh_timings_state_no_skips_for_a_full_load() -> None:
-    assert loading_support_module._format_refresh_stage_timings({}, refresh_mode="full") == "AST refresh stage totals: "
+    assert loading_support_module._format_refresh_stage_timings({}) == "AST refresh stage totals: "
 
 
 def test_project_failure_uses_the_wrapped_exception_position() -> None:

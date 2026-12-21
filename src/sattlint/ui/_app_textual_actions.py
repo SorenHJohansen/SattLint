@@ -1579,7 +1579,9 @@ def _finish_project_ast_refresh(self: _ActionsHost, result: _AstRefreshModalResu
             with suppress(NoMatches, WrongType):
                 self._write_output(output)
         with suppress(NoMatches, WrongType):
-            self._write_output("AST cache refresh reported issues. You can continue; the cache will rebuild on demand.")
+            self._write_output(
+                "Parser AST cache refresh reported issues. You can continue; stale entries will rebuild on demand."
+            )
     self._refresh_summary()
     self._refresh_view()
     self._refresh_shell_state()

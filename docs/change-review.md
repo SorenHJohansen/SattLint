@@ -6,7 +6,7 @@ read without the full source tree.
 
 It is independent of static analysis. No analyzers run, no diagnostics are
 collected, and the review never depends on analyzer results. It reuses the same
-semantic snapshot and code model as the rest of SattLint.
+parser project index and code model as the rest of SattLint.
 
 ## Workflow
 
@@ -14,8 +14,8 @@ semantic snapshot and code model as the rest of SattLint.
 flowchart LR
     Config["Project configuration"] --> Official["Load official version"]
     Config --> Draft["Load draft version"]
-    Official --> SnapshotA["Semantic snapshot + code model"]
-    Draft --> SnapshotB["Semantic snapshot + code model"]
+    Official --> SnapshotA["Parser project index + code model"]
+    Draft --> SnapshotB["Parser project index + code model"]
     SnapshotA --> Diff["Semantic diff"]
     SnapshotB --> Diff
     Diff --> Impact["Relevance and context selection"]
@@ -37,12 +37,12 @@ Each version is loaded with the configured project roots:
 
 1. The official version is loaded with official mode.
 2. The draft version is loaded with draft mode.
-3. Each load produces a semantic snapshot and a per-module code model.
+3. Each load produces a parser project index and a per-module code model.
 4. The parsed tree and indexes that are no longer needed are released before
    the second version is loaded.
 
 Each version is parsed exactly once per review. The semantic diff, relevance
-analysis, and context extraction all reuse those snapshots.
+analysis, and context extraction all reuse those indexes.
 
 ## Semantic diff
 

@@ -26,6 +26,37 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Changed
 
+- Upgraded `sattline-parser` to `2026.12.1` and exposed its public project,
+  semantic, review, and source-slice surfaces through the single parser import
+  door.
+- Change Review now uses the parser's canonical semantic fingerprints for
+  statement and graph-object comparison, the parser's source document mapping
+  for compressed-source display, and parser declaration spans for equation and
+  sequence block source.
+- Graphical validation trusts the parser's authoritative and uncertain binding
+  lists instead of re-reading modelled record fields.
+- Root ordering now delegates duplicate-path and shadowed-library rules to the
+  parser.
+- Regular project and program loads skip distribution companion parsing.
+  Read-only inspect loads also skip graphics companion parsing and validation,
+  and keep that reduced graph out of the analysis graph cache.
+- `sattlint inspect` accepts projects with parser diagnostics because it loads
+  without validation findings, matching a read-only query rather than an
+  analysis run.
+- Removed the duplicate in-repo semantic index, symbol tables, scope and record
+  resolution, module-type index, and parsed-project cache. Analyzers, Change
+  Review, and `sattlint inspect` now read the parser's project index, scopes,
+  record layouts, contracts, module trees, and per-file AST cache.
+- Analyzer traversal now follows the parser's lexical scoping, global alias
+  handling, ordered module-type selection, and record ambiguity and leaf
+  behavior. A same-named module-type pair resolves to one ordered definition,
+  and dependency module types without an in-scope instance no longer produce
+  duplicate findings.
+- Refreshed analyzer report cache version markers and the resolution foundation
+  version for the semantic adoption.
+- Analyzer resolution reuses the loaded parser project's index instead of
+  rebuilding one per analyzer. Benchmark cache-state limits and the analyzer
+  budget are calibrated for the parser-owned per-file AST cache.
 - Analyzer plugin registration now requires a non-empty report cache `version`,
   validates declared finding kinds even without explicit metadata, and keeps
   shared artifacts keyed by identity rather than a display name.

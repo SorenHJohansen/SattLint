@@ -18,7 +18,7 @@ from sattlint.parser_api import (
     VarTail,
     walk,
 )
-from sattlint.resolution.scope import ScopeContext
+from sattlint.resolution import ScopeContext
 
 from ...core.call_signatures import resolve_call_signature
 from ...utils.casefolding import identifier_key

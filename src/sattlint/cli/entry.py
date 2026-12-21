@@ -191,7 +191,7 @@ def _build_analyze_parser(subparsers: _SubParserAction) -> None:
     parser.add_argument(
         "--refresh-ast",
         action="store_true",
-        help="Rebuild each target's parsed project graph instead of reusing the cached one.",
+        help="Load each target through the parser instead of reporting a cached target without loading its project.",
     )
     parser.add_argument("--no-save", action="store_true", help="Do not save the run to run history.")
     parser.add_argument(
@@ -330,7 +330,11 @@ def _add_inspect_target_args(parser: argparse.ArgumentParser) -> None:
         metavar="NAME",
         help="Configured target to inspect.",
     )
-    parser.add_argument("--refresh-ast", action="store_true", help="Rebuild the target's parsed project graph.")
+    parser.add_argument(
+        "--refresh-ast",
+        action="store_true",
+        help="Load the target through the parser; its per-file AST cache is validated against the source bytes.",
+    )
     _add_output_args(parser, formats=("json", "ndjson", "text"))
 
 

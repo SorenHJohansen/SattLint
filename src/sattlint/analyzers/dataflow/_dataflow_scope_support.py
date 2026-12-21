@@ -15,8 +15,7 @@ from sattlint.parser_api import (
     VarRef,
 )
 
-from ...resolution.common import varname_base
-from ...resolution.scope import ScopeContext
+from ...resolution import ScopeContext, varname_base
 from ...utils.casefolding import identifier_key
 from ._dataflow_common import StateMap
 
@@ -108,21 +107,53 @@ class DataflowScopeSupportMixin(Protocol):
             )
         ]
 
+    def _finish_scope_context(
+        self: DataflowAnalyzer,
+        context: ScopeContext,
+        *,
+        variables: list[Variable],
+        moduleparameter_keys: frozenset[str],
+        param_mappings: dict[str, tuple[Variable, str, list[str], list[str]]],
+        children: Iterable[SingleModule | FrameModule | ModuleTypeInstance] = (),
+    ) -> ScopeContext:
+        context.submodule_mapped_source_keys.update(self._child_mapped_source_keys(children, context))
+        if self._analyzed_target_is_library:
+            mapped_names = param_mappings.keys()
+            self._unmapped_interface_parameter_ids.update(
+                id(variable)
+                for variable in variables
+                if identifier_key(variable.name) in moduleparameter_keys
+                and identifier_key(variable.name) not in mapped_names
+            )
+        return context
+
+    def _build_root_scope_context(self: DataflowAnalyzer) -> ScopeContext:
+        variables = list(self.bp.localvariables or [])
+        context = self.context_builder.build_for_basepicture()
+        return self._finish_scope_context(
+            context,
+            variables=variables,
+            moduleparameter_keys=frozenset(
+                identifier_key(variable.name) for variable in self.bp.moduleparameters or []
+            ),
+            param_mappings=context.param_mappings,
+            children=self.bp.submodules or [],
+        )
+
     def _build_typedef_seed(
         self: DataflowAnalyzer,
         moduletype: ModuleTypeDef,
         module_path: list[str],
     ) -> tuple[ScopeContext, StateMap]:
         variables = [*(moduletype.moduleparameters or []), *(moduletype.localvariables or [])]
-        context = self._build_scope_context(
-            variables,
-            param_mappings={},
-            module_path=module_path,
-            current_library=moduletype.origin_lib or getattr(self.bp, "origin_lib", None),
-            parent_context=None,
+        context = self.context_builder.build_typedef_declaration(moduletype, module_path, module_path.copy())
+        context = self._finish_scope_context(
+            context,
+            variables=variables,
             moduleparameter_keys=frozenset(
                 identifier_key(variable.name) for variable in moduletype.moduleparameters or []
             ),
+            param_mappings=context.param_mappings,
             children=moduletype.submodules or [],
         )
         return context, self._seed_state({}, module_path, variables)
@@ -138,13 +169,13 @@ class DataflowScopeSupportMixin(Protocol):
         A frame declares its own parameters and locals but maps no parameters
         of its own, and names it does not declare fall through to the parent.
         """
-        return self._build_scope_context(
-            [*(frame.moduleparameters or []), *(frame.localvariables or [])],
-            param_mappings={},
-            module_path=module_path,
-            current_library=parent_context.current_library,
-            parent_context=parent_context,
+        variables = [*(frame.moduleparameters or []), *(frame.localvariables or [])]
+        context = self.context_builder.build_for_frame(frame, parent_context, module_path, module_path.copy())
+        return self._finish_scope_context(
+            context,
+            variables=variables,
             moduleparameter_keys=frozenset(identifier_key(variable.name) for variable in frame.moduleparameters or []),
+            param_mappings=context.param_mappings,
             children=frame.submodules or [],
         )
 
@@ -154,16 +185,13 @@ class DataflowScopeSupportMixin(Protocol):
         parent_context: ScopeContext,
         module_path: list[str],
     ) -> ScopeContext:
-        return self._build_scope_context(
-            [*(mod.moduleparameters or []), *(mod.localvariables or [])],
-            param_mappings=self._build_parameter_mappings(
-                mod.parametermappings or [],
-                parent_context,
-            ),
-            module_path=module_path,
-            current_library=parent_context.current_library,
-            parent_context=parent_context,
+        variables = [*(mod.moduleparameters or []), *(mod.localvariables or [])]
+        context = self.context_builder.build_for_single(mod, parent_context, module_path, module_path.copy())
+        return self._finish_scope_context(
+            context,
+            variables=variables,
             moduleparameter_keys=frozenset(identifier_key(variable.name) for variable in mod.moduleparameters or []),
+            param_mappings=context.param_mappings,
             children=mod.submodules or [],
         )
 
@@ -174,18 +202,21 @@ class DataflowScopeSupportMixin(Protocol):
         parent_context: ScopeContext,
         module_path: list[str],
     ) -> ScopeContext:
-        return self._build_scope_context(
-            [*(moduletype.moduleparameters or []), *(moduletype.localvariables or [])],
-            param_mappings=self._build_parameter_mappings(
-                instance.parametermappings or [],
-                parent_context,
-            ),
+        variables = [*(moduletype.moduleparameters or []), *(moduletype.localvariables or [])]
+        context = self.context_builder.build_for_typedef(
+            moduletype,
+            instance,
+            parent_context,
             module_path=module_path,
-            current_library=moduletype.origin_lib or parent_context.current_library,
-            parent_context=parent_context,
+            display_module_path=module_path.copy(),
+        )
+        return self._finish_scope_context(
+            context,
+            variables=variables,
             moduleparameter_keys=frozenset(
                 identifier_key(variable.name) for variable in moduletype.moduleparameters or []
             ),
+            param_mappings=context.param_mappings,
             children=moduletype.submodules or [],
         )
 

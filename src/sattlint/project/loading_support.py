@@ -30,7 +30,7 @@ def _format_named_timings(label: str, timings: Mapping[str, float]) -> str:
     return f"{label}: " + ", ".join(parts)
 
 
-def _format_refresh_stage_timings(stage_timings: dict[str, float], *, refresh_mode: str) -> str:
+def _format_refresh_stage_timings(stage_timings: dict[str, float]) -> str:
     labels = {
         "load_or_parse": "load_or_parse",
         "validate": "validate",
@@ -41,8 +41,6 @@ def _format_refresh_stage_timings(stage_timings: dict[str, float], *, refresh_mo
     for stage_name in _STAGE_ORDER:
         duration = stage_timings.get(stage_name)
         if duration is None:
-            if refresh_mode == "ast-only" and stage_name in {"attach_graphics", "index"}:
-                parts.append(f"{labels[stage_name]}=skipped")
             continue
         parts.append(f"{labels[stage_name]}={duration:.4f}s")
     return "AST refresh stage totals: " + ", ".join(parts)
@@ -66,7 +64,7 @@ def _emit_debug_load_summary(
     )
 
     if graph.timings.load_stage_timings:
-        emit_output_fn(_format_refresh_stage_timings(dict(graph.timings.load_stage_timings), refresh_mode="full"))
+        emit_output_fn(_format_refresh_stage_timings(dict(graph.timings.load_stage_timings)))
 
     if graph.timings.graphics_load_timings:
         emit_output_fn(_format_named_timings("Graphics load phase totals", dict(graph.timings.graphics_load_timings)))

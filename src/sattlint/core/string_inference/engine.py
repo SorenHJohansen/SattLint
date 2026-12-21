@@ -31,15 +31,12 @@ from sattlint.parser_api import (
     SLExpression,
     TernaryOp,
     UnaryOp,
-    Variable,
     VarRef,
     is_string_simple_type,
 )
 
 from ...config.string_capacities import StringCapacities
-from ...resolution.common import select_moduletype_def_strict, varname_base, varname_full
-from ...resolution.moduletype_index import build_moduletype_index
-from ...resolution.scope import ScopeContext
+from ...resolution import ContextBuilder, ScopeContext, varname_base, varname_full
 from ...utils.casefolding import identifier_key
 from .capacity import capacity_for_datatype
 from .contexts import (
@@ -142,7 +139,7 @@ class ExactStringInferenceEngine:
         self._progress_callback: Callable[[str], None] = (
             progress_callback if progress_callback is not None else _noop_progress
         )
-        self._moduletype_index = _candidate_moduletype_index(base_picture, graph)
+        self._context_builder = ContextBuilder(base_picture, graph=graph)
         self._contexts_by_path: dict[tuple[str, ...], StringModuleContext] = {}
         self._execution_contexts: list[StringModuleContext] = []
         # Every module type the tree resolves, keyed by declaration identity.
@@ -246,14 +243,7 @@ class ExactStringInferenceEngine:
         self._solved_state = state
 
     def _build_basepicture_context(self) -> StringModuleContext:
-        root_scope = ScopeContext(
-            env={identifier_key(variable.name): variable for variable in self.base_picture.localvariables or []},
-            param_mappings={},
-            module_path=[self.base_picture.header.name],
-            display_module_path=[self.base_picture.header.name],
-            current_library=getattr(self.base_picture, "origin_lib", None),
-            parent_context=None,
-        )
+        root_scope = self._context_builder.build_for_basepicture()
         root = StringModuleContext(
             path=(self.base_picture.header.name,),
             scope=root_scope,
@@ -267,19 +257,10 @@ class ExactStringInferenceEngine:
 
     def _build_typedef_root_context(self, moduletype: ModuleTypeDef) -> StringModuleContext:
         typedef_path = (self.base_picture.header.name, f"TypeDef:{moduletype.name}")
-        env = {
-            identifier_key(variable.name): variable
-            for variable in [*(moduletype.moduleparameters or []), *(moduletype.localvariables or [])]
-        }
-        param_keys = {identifier_key(variable.name) for variable in moduletype.moduleparameters or []}
-        scope = ScopeContext(
-            env=env,
-            param_mappings={},
-            module_path=list(typedef_path),
-            display_module_path=list(typedef_path),
-            moduleparameter_keys=frozenset(param_keys),
-            current_library=moduletype.origin_lib or getattr(self.base_picture, "origin_lib", None),
-            parent_context=self._root_context.scope,
+        scope = self._context_builder.build_typedef_declaration(
+            moduletype,
+            list(typedef_path),
+            list(typedef_path),
         )
         context = StringModuleContext(
             path=typedef_path,
@@ -299,7 +280,12 @@ class ExactStringInferenceEngine:
     ) -> StringModuleContext:
         child_path = (*parent.path, child.header.name)
         if isinstance(child, SingleModule):
-            scope = _build_single_scope(child, parent.scope, child_path)
+            scope = self._context_builder.build_for_single(
+                child,
+                parent.scope,
+                list(child_path),
+                list(child_path),
+            )
             context = StringModuleContext(
                 path=child_path,
                 scope=scope,
@@ -314,19 +300,11 @@ class ExactStringInferenceEngine:
             return context
 
         if isinstance(child, FrameModule):
-            frame_env = {
-                identifier_key(variable.name): variable
-                for variable in [*(child.moduleparameters or []), *(child.localvariables or [])]
-            }
-            frame_param_keys = {identifier_key(variable.name) for variable in child.moduleparameters or []}
-            scope = ScopeContext(
-                env=frame_env,
-                param_mappings={},
-                module_path=list(child_path),
-                display_module_path=list(child_path),
-                moduleparameter_keys=frozenset(frame_param_keys),
-                current_library=parent.scope.current_library,
-                parent_context=parent.scope,
+            scope = self._context_builder.build_for_frame(
+                child,
+                parent.scope,
+                list(child_path),
+                list(child_path),
             )
             context = StringModuleContext(
                 path=child_path,
@@ -341,21 +319,31 @@ class ExactStringInferenceEngine:
             )
             return context
 
-        resolved_typedef = _resolve_typedef_for_instance(
-            self.base_picture,
-            child,
-            parent.scope.current_library,
-            self._moduletype_index,
+        resolved_typedef = self._context_builder.resolve_moduletype(
+            child.moduletype_name,
+            current_library=parent.scope.current_library,
+            current_file=getattr(parent.scope, "current_file", None),
         )
         if resolved_typedef is None:
-            scope = ScopeContext(
-                env={},
-                param_mappings={},
-                module_path=list(child_path),
-                display_module_path=list(child_path),
-                current_library=parent.scope.current_library,
-                parent_context=parent.scope,
-            )
+            scope = self._context_builder.session.scope_at_logical(list(child_path))
+            if scope is None:
+                scope = ScopeContext(
+                    env={},
+                    param_mappings={},
+                    module_path=list(child_path),
+                    display_module_path=list(child_path),
+                    current_library=parent.scope.current_library,
+                    parent_context=parent.scope,
+                )
+            else:
+                scope = ScopeContext(
+                    session=self._context_builder.session,
+                    primary=scope,
+                    module_path=list(child_path),
+                    display_module_path=list(child_path),
+                    current_library=parent.scope.current_library,
+                    parent_context=parent.scope,
+                )
             return StringModuleContext(
                 path=child_path,
                 scope=scope,
@@ -371,7 +359,13 @@ class ExactStringInferenceEngine:
         ):
             # Keep the instance's scope so a mapping in the analyzed unit still
             # resolves, but do not walk the foreign body.
-            scope = _build_typedef_scope(resolved_typedef, child, parent.scope, child_path)
+            scope = self._context_builder.build_for_typedef(
+                resolved_typedef,
+                child,
+                parent.scope,
+                module_path=list(child_path),
+                display_module_path=list(child_path),
+            )
             return StringModuleContext(
                 path=child_path,
                 scope=scope,
@@ -382,7 +376,13 @@ class ExactStringInferenceEngine:
             )
 
         self._resolved_typedefs.setdefault(_typedef_identity(resolved_typedef), resolved_typedef)
-        scope = _build_typedef_scope(resolved_typedef, child, parent.scope, child_path)
+        scope = self._context_builder.build_for_typedef(
+            resolved_typedef,
+            child,
+            parent.scope,
+            module_path=list(child_path),
+            display_module_path=list(child_path),
+        )
         self._context_build_depth += 1
         if self.debug:
             log.debug(
@@ -899,107 +899,12 @@ def _stabilize_unknown_flags(state: _AbstractState, next_state: _AbstractState) 
     return _AbstractState(string_values=string_values, int_values=int_values)
 
 
-def _candidate_moduletype_index(
-    base_picture: BasePicture,
-    graph: ProjectGraph | None,
-) -> dict[str, tuple[ModuleTypeDef, ...]]:
-    index = build_moduletype_index(base_picture, graph)
-    return {key: tuple(value) for key, value in index.items()}
-
-
 def _typedef_identity(moduletype: ModuleTypeDef) -> tuple[str, str, str]:
     return (
         identifier_key(moduletype.name),
         identifier_key(moduletype.origin_lib or ""),
         identifier_key(moduletype.origin_file or ""),
     )
-
-
-def _resolve_typedef_for_instance(
-    base_picture: BasePicture,
-    instance: ModuleTypeInstance,
-    current_library: str | None,
-    moduletype_index: dict[str, tuple[ModuleTypeDef, ...]],
-) -> ModuleTypeDef | None:
-    matches = list(moduletype_index.get(identifier_key(instance.moduletype_name), ()))
-    if not matches:
-        return None
-    try:
-        return select_moduletype_def_strict(
-            base_picture,
-            instance.moduletype_name,
-            matches,
-            current_library=current_library,
-            current_file=None,
-        )
-    except ValueError:
-        return None
-
-
-def _build_single_scope(mod: SingleModule, parent_scope: ScopeContext, module_path: tuple[str, ...]) -> ScopeContext:
-    env = {
-        identifier_key(variable.name): variable
-        for variable in [*(mod.moduleparameters or []), *(mod.localvariables or [])]
-    }
-    param_keys = {identifier_key(variable.name) for variable in mod.moduleparameters or []}
-    param_mappings = _field_aware_param_mappings(mod.parametermappings, parent_scope, param_keys)
-    return ScopeContext(
-        env=env,
-        param_mappings=param_mappings,
-        module_path=list(module_path),
-        display_module_path=list(module_path),
-        moduleparameter_keys=frozenset(param_keys),
-        current_library=parent_scope.current_library,
-        parent_context=parent_scope,
-    )
-
-
-def _build_typedef_scope(
-    moduletype: ModuleTypeDef,
-    instance: ModuleTypeInstance,
-    parent_scope: ScopeContext,
-    module_path: tuple[str, ...],
-) -> ScopeContext:
-    env = {
-        identifier_key(variable.name): variable
-        for variable in [*(moduletype.moduleparameters or []), *(moduletype.localvariables or [])]
-    }
-    param_keys = {identifier_key(variable.name) for variable in moduletype.moduleparameters or []}
-    param_mappings = _field_aware_param_mappings(instance.parametermappings, parent_scope, param_keys)
-    return ScopeContext(
-        env=env,
-        param_mappings=param_mappings,
-        module_path=list(module_path),
-        display_module_path=list(module_path),
-        moduleparameter_keys=frozenset(param_keys),
-        current_library=moduletype.origin_lib or parent_scope.current_library,
-        parent_context=parent_scope,
-    )
-
-
-def _field_aware_param_mappings(
-    mappings: list[ParameterMapping] | None,
-    parent_scope: ScopeContext,
-    param_keys: set[str],
-) -> dict[str, tuple[Variable, str, list[str], list[str]]]:
-    resolved: dict[str, tuple[Variable, str, list[str], list[str]]] = {}
-    for parameter_mapping in mappings or []:
-        target_name = varname_base(parameter_mapping.target)
-        if not target_name or parameter_mapping.is_source_global:
-            continue
-        target_key = identifier_key(target_name)
-        if target_key not in param_keys:
-            continue
-        full_source = varname_full(parameter_mapping.source)
-        if not full_source:
-            continue
-        source_var, source_field_prefix, source_decl_path, source_decl_display_path = parent_scope.resolve_variable(
-            full_source
-        )
-        if source_var is None:
-            continue
-        resolved[target_key] = (source_var, source_field_prefix, source_decl_path, source_decl_display_path)
-    return resolved
 
 
 def _literal_bindings_for_mappings(
@@ -1030,7 +935,7 @@ def _declaration_slot(module_path: tuple[str, ...], variable_name: str) -> Strin
 
 
 def _local_slot_key(module_path: tuple[str, ...], ref_name: str) -> StringSlotKey | None:
-    if not ref_name:  # pragma: no cover - callers pass a resolved target name
+    if not ref_name:
         return None
     base_name, _, field_path = ref_name.partition(".")
     return StringSlotKey(

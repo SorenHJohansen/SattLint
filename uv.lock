@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.13"
 
 [[package]]
@@ -1317,15 +1317,15 @@ wheels = [
 
 [[package]]
 name = "sattline-parser"
-version = "2026.12.0"
+version = "2026.12.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "lark", extra = ["interegular"] },
     { name = "regex" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/9b/06/2585a172bceb2322bcb8be0079284114f80cd408cb2610f0407688e3993c/sattline_parser-2026.12.0.tar.gz", hash = "sha256:2527b8188a66cd36c3c3de9fcc6fbf6c73812e1a1b71c73be900fdb185e8a85c", size = 1384042, upload-time = "2026-12-17T10:10:51.053Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f1/5d/144003140da2b3b8e98f2cc2566557ef479c054c8f1763369176cd754ab3/sattline_parser-2026.12.1.tar.gz", hash = "sha256:d28acd062e09171ac1b6a68c0449a955d1cdac8cc4dbdfac9458ad6a85885190", size = 1754753, upload-time = "2026-12-20T13:30:26.094Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/da/a0/c119bdb58ca6e110cdeb7b7ac76bc3f508bec9ac737a437c2391d57b56e5/sattline_parser-2026.12.0-py3-none-any.whl", hash = "sha256:03f23b52833280bc0d30a82d40ecf17e766cda86dbd29f873feb9d40f1582b01", size = 584115, upload-time = "2026-12-17T10:10:49.466Z" },
+    { url = "https://files.pythonhosted.org/packages/ad/03/86ca2e4073f5f1cb5459e3fce4a3eb29f820a6f76b00c5b5cfcdb0f80c42/sattline_parser-2026.12.1-py3-none-any.whl", hash = "sha256:9878cd08bb6ab4ab005de41200e24747201b6e1780cb1f3e0efb83671331ed9f", size = 753697, upload-time = "2026-12-20T13:30:24.322Z" },
 ]
 
 [[package]]
@@ -1379,7 +1379,7 @@ requires-dist = [
     { name = "pytest-xdist", marker = "extra == 'test'", specifier = ">=3.6.0" },
     { name = "rich", specifier = ">=13.9.0,<16" },
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.17.7" },
-    { name = "sattline-parser", specifier = "==2026.12.0" },
+    { name = "sattline-parser", specifier = "==2026.12.1" },
     { name = "sattlint", extras = ["test"], marker = "extra == 'dev'" },
     { name = "textual", specifier = ">=8.2.7,<9" },
     { name = "tomli-w", specifier = ">=1.2.0" },

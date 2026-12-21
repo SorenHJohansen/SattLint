@@ -2,6 +2,8 @@
 # pyright: reportPrivateUsage=false
 
 from collections.abc import Callable
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from sattline_parser.ast import MappingSource
@@ -27,6 +29,7 @@ from sattlint.analyzers import alarm_integrity as alarm_integrity_module
 from sattlint.analyzers.alarm_integrity import analyze_alarm_integrity
 from sattlint.analyzers.framework import AnalysisContext, Issue
 from sattlint.analyzers.registry import get_default_analyzers
+from sattlint.parser_api import ContractMapping, MappingSourceKind
 from sattlint.utils.casefolding import identifier_key
 
 
@@ -621,6 +624,98 @@ def test_alarm_integrity_resolves_parameter_mappings_and_defaults() -> None:
         ).status
         == "not_configured"
     )
+
+
+def test_alarm_integrity_contract_parameter_value_handles_missing_formals_and_unset_defaults(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    analyzer = _root_alarm_analyzer()
+    instance = _mapped_detector_instance()
+    module_path = ["Root", "AlarmA"]
+
+    def install_formals(formals: tuple[SimpleNamespace, ...]) -> None:
+        def fake_contract(*_args: object, **_kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(mappings=(), formals=formals)
+
+        monkeypatch.setattr(alarm_integrity_module, "module_contract", fake_contract)
+
+    install_formals(())
+    no_type = analyzer._contract_parameter_value(instance, None, {}, "Tag", module_path=module_path)
+    assert no_type == alarm_integrity_module._ParameterValue(status="unknown")
+
+    typedef = _event_detector_typedef(with_default_priority=True)
+    missing_formal = analyzer._contract_parameter_value(instance, typedef, {}, "Tag", module_path=module_path)
+    assert missing_formal == alarm_integrity_module._ParameterValue(status="unknown")
+
+    install_formals((SimpleNamespace(name="Tag", initializer=None),))
+    unset_formal = analyzer._contract_parameter_value(instance, typedef, {}, "Tag", module_path=module_path)
+    assert unset_formal is not None
+    assert unset_formal.status == "not_configured"
+
+    install_formals((SimpleNamespace(name="Tag", initializer="  Area.Alarm  "),))
+    defaulted = analyzer._contract_parameter_value(instance, typedef, {}, "Tag", module_path=module_path)
+    assert defaulted is not None
+    assert defaulted.status == "resolved"
+    assert defaulted.value == "  Area.Alarm  "
+    assert defaulted.source == "default parameter value on EventDetector1"
+
+
+def test_alarm_integrity_contract_mapping_value_handles_literal_and_reference_edges() -> None:
+    analyzer = _root_alarm_analyzer()
+
+    def mapping(
+        *,
+        source_kind: MappingSourceKind,
+        source_path: tuple[str, ...] = (),
+        source_text: str | None = None,
+        literal_value: object | None = None,
+        source_literal: object | None = None,
+    ) -> SimpleNamespace:
+        return SimpleNamespace(
+            source_kind=source_kind,
+            source_path=source_path,
+            source_text=source_text,
+            literal_value=literal_value,
+            source_literal=source_literal,
+        )
+
+    empty_literal = analyzer._contract_mapping_value(
+        cast(ContractMapping, mapping(source_kind=MappingSourceKind.LITERAL)),
+        {},
+    )
+    assert empty_literal == alarm_integrity_module._ParameterValue(status="unresolved_mapping")
+
+    empty_reference = analyzer._contract_mapping_value(
+        cast(ContractMapping, mapping(source_kind=MappingSourceKind.VARIABLE)),
+        {},
+    )
+    assert empty_reference == alarm_integrity_module._ParameterValue(status="unresolved_mapping")
+
+    local_variable = Variable(name="AlarmFlag", datatype=ScalarDatatype.BOOLEAN, init_value=True)
+    env = {identifier_key("AlarmFlag"): local_variable}
+    from_initializer = analyzer._contract_mapping_value(
+        cast(
+            ContractMapping,
+            mapping(source_kind=MappingSourceKind.VARIABLE, source_text="AlarmFlag"),
+        ),
+        env,
+    )
+    assert from_initializer.status == "resolved"
+    assert from_initializer.value is True
+    assert from_initializer.source == "init value of variable AlarmFlag"
+    assert from_initializer.reference_kind == "local"
+
+    dotted_reference = analyzer._contract_mapping_value(
+        cast(
+            ContractMapping,
+            mapping(source_kind=MappingSourceKind.VARIABLE, source_text="Alarm.Flag"),
+        ),
+        env,
+    )
+    assert dotted_reference.status == "reference"
+    assert dotted_reference.source == "mapped variable reference Alarm.Flag"
+    assert dotted_reference.signature == identifier_key("Alarm.Flag")
+    assert dotted_reference.reference_kind == "local"
 
 
 def test_alarm_integrity_formats_tag_priority_and_condition_labels() -> None:

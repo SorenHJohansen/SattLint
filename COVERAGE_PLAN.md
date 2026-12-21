@@ -344,24 +344,22 @@ a fragment no longer appears on a coverage pragma line.
 | `utils/_comment_scanning.py` | 295 | `next_ch` equals a non-empty quote, so the None arc cannot occur; the guard narrows the helper argument. | 1 |
 | `reporting/variables_report.py` | 421 | The unknown-parameter-target kind is retired data: preserved for stored runs, deliberately omitted from the summary. The existing contract test asserts no section is shown. | 1 |
 | `__main__.py` | 5 | `python -m sattlint` entry guard; a subprocess test proves the exit path but the parent coverage run cannot record it. | 7 |
-| `core/_semantic_snapshot.py` | 224 | This lookup seam always receives a source path; the guard exists to narrow the Optional return. | 3 |
-| `core/_semantic_index_reference_support.py` | 177 | Definition keys come from the same occurrence's padded segment list, so a miss cannot occur. | 3 |
 | `analyzers/dataflow/_dataflow_conditions.py` | 164, 196, 226, 315 | Defensive fallbacks for a compare operator, UNKNOWN literal, raw float, and a ternary-parts disagreement that no producer creates. | 4 |
 | `analyzers/dataflow/_dataflow_condition_facts.py` | 36, 68 | Produced compare facts use only `==` and `<>`. | 4 |
 | `analyzers/dataflow/_dataflow_issue_reporting.py` | 144 | Every grouped entry is created with one of its three lists populated. | 4 |
 | `analyzers/dataflow/_dataflow_state.py` | 247 | Pending writes are filtered before the pop; nothing mutates the map in between. | 4 |
-| `analyzers/dataflow/_dataflow_traversal.py` | 464 | The repeat lookup uses the scope that just resolved the variable. | 4 |
-| `analyzers/icf/__init__.py` | 187, 924 | Resolved non-empty paths end on a module node; validation already proved the leaf datatype resolves. | 5 |
-| `analyzers/shared/_validators.py` | 104 | The bounded-literal arm is reachable only for `str` literals, which take the preceding branch. | 5 |
+| `analyzers/dataflow/_dataflow_traversal.py` | 454 | The repeat lookup uses the scope that just resolved the variable. | 4 |
+| `analyzers/icf/__init__.py` | 227, 964 | Resolved non-empty paths end on a module node; validation already proved the leaf datatype resolves. | 5 |
+| `analyzers/shared/_validators.py` | 110 | The bounded-literal arm is reachable only for `str` literals, which take the preceding branch. | 5 |
 | `analyzers/string_usage/_checks.py` | 263 | String declarations always resolve a capacity. | 5 |
-| `analyzers/reset_contamination/__init__.py` | 124 | The visited-set guard is populated before the active-set guard. | 5 |
-| `analyzers/same_cycle.py` | 180, 300 | Every walked path is registered; root typedefs are unique. | 5 |
-| `analyzers/_dependency_usage_scope_support.py` | 130 | A parameter mapping always names a target. | 5 |
+| `analyzers/reset_contamination/__init__.py` | 149 | The visited-set guard is populated before the active-set guard. | 5 |
+| `analyzers/same_cycle.py` | 178, 298 | Every walked path is registered; root typedefs are unique. | 5 |
+| `analyzers/_dependency_usage_scope_support.py` | 128 | A parameter mapping always names a target. | 5 |
 | `analyzers/_registry_dispatch.py` | 70, 71 | Registry wrapper exercised through the registry entry point. | 5 |
-| `core/string_inference/engine.py` | 459, 483, 839, 1033 | Literal bindings always carry a target name, contexts are built from module code, unary operators are `+` or `-`, and callers pass a resolved target name. The guards narrow the Optional and enum types for the checker. | 5 |
-| `change_review/semantic_diff.py` | 339, 341, 349, 778, 806, 988 | Shapes are always tuples; connection and module unions guarantee one side; add/remove arms already returned. | 6 |
-| `change_review/review.py` | 106, 324, 329 | Earlier guards bound the span; one coalesced location and one block always exist. | 6 |
-| `change_review/source.py` | 216 | `split_source_lines` always yields at least one line. | 6 |
+| `core/string_inference/engine.py` | 459, 483, 839 | Literal bindings always carry a target name, contexts are built from module code, and unary operators are `+` or `-`. The guards narrow the Optional and enum types for the checker. | 5 |
+| `change_review/semantic_diff.py` | 806, 834, 1014 | Connection and module unions guarantee one side; add/remove arms already returned. | 6 |
+| `change_review/review.py` | 105, 305, 310 | Earlier guards bound the span; one coalesced location and one block always exist. | 6 |
+| `change_review/source.py` | 151, 213 | Lines require a display document; `split_source_lines` always yields at least one line. | 6 |
 | `change_review/impact.py` | 275, 280, 302, 338 | Touch-index identities and block maps come from one version; a context always names a containing object. | 6 |
 | `project/targets.py` | `ordered roots drop duplicate real paths`, `same file reached through two roots` | Ordered roots drop a root whose real path repeats an earlier one, and the same file can be reached through two roots. | 6 |
 | `project/models.py` | 108 | `to_config_dict` always supplies an `analysis` mapping. | 6 |

@@ -9,8 +9,7 @@ from typing import ClassVar, Protocol, cast
 from sattlint.parser_api import Variable
 
 from ...reporting.variables_report import VariableIssue
-from ...resolution import AccessGraph
-from ...resolution.scope import ScopeContext
+from ...resolution import AccessGraph, ScopeContext
 from ..shared._validators import ContractMappingValidator, MinMaxValidator, StringMappingValidator
 from ._variables_contracts import TypedefUsageKey
 from ._variables_effect_flow import EffectFlowTracker

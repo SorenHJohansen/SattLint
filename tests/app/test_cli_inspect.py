@@ -11,11 +11,9 @@ from typing import Any, cast
 import pytest
 
 from sattlint.application.inspect import (
-    InspectTarget,
-    _FactsCollector,
-    _InstanceResolver,
     _resolve_entry_file,
     _source_literal,
+    _strip_global_prefix,
 )
 from sattlint.cli import _inspect as inspect_module
 from sattlint.cli._inspect import _location, _selected_target_name
@@ -24,10 +22,6 @@ from sattlint.cli.entry import build_cli_parser, run_cli
 from sattlint.config.types import ConfigDict
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.parser_api import (
-    MappingSource,
-    ParameterMapping,
-    Variable,
-    VarRef,
     parse_source_text,
 )
 
@@ -483,7 +477,7 @@ def test_inspect_rejects_an_unknown_subcommand_reached_directly(tmp_path: Path) 
     assert excinfo.value.code == "usage_error"
 
 
-def test_inspect_helper_fallbacks_cover_source_paths_mapping_and_selection(
+def test_inspect_helper_fallbacks_cover_source_paths_and_mapping_values(
     tmp_path: Path,
 ) -> None:
     base_picture = parse_source_text(_PROGRAM)
@@ -494,46 +488,9 @@ def test_inspect_helper_fallbacks_cover_source_paths_mapping_and_selection(
 
     assert _resolve_entry_file("Demo", base_picture, graph, workspace) == tmp_path / "Demo.x"
     assert _resolve_entry_file("Missing", base_picture, ProjectGraph(), workspace) == workspace / "Missing.s"
-
-    target = InspectTarget(
-        target_name="Demo",
-        base_picture=base_picture,
-        graph=ProjectGraph(),
-        entry_file=tmp_path / "Demo.x",
-        workspace_root=workspace,
-    )
-    resolver = _InstanceResolver(base_picture, ProjectGraph())
-    collector = _FactsCollector(target, resolver)
-
-    mapping = ParameterMapping(
-        target=VarRef(name="Input"),
-        source_type=MappingSource.VARIABLE,
-        is_duration=False,
-        is_source_global=False,
-        source=VarRef(name="SpeedRef"),
-    )
-    unknown_source = ParameterMapping(
-        target=VarRef(name="NoFormal"),
-        source_type=MappingSource.VARIABLE,
-        is_duration=False,
-        is_source_global=False,
-    )
-    records = collector._mapping_records(
-        [mapping, unknown_source],
-        formal_parameters=[Variable(name="Input", datatype="real")],
-        module_path=("Demo", "Plain"),
-        instance_name="Plain",
-        moduletype_name=None,
-        env_chain=({},),
-        resolver=None,
-        moduletype=None,
-        source_file="Demo.x",
-    )
-    assert records[0].target_direction == "unknown"
-    assert records[0].source_datatype is None
-    assert records[0].line is None and records[0].column is None
-    assert records[1].source_kind == "unknown"
-    assert records[1].declared_datatype is None
+    assert _strip_global_prefix("GLOBAL SpeedRef") == "SpeedRef"
+    assert _strip_global_prefix("SpeedRef") == "SpeedRef"
+    assert _strip_global_prefix(None) is None
     assert _source_literal(object())
 
 

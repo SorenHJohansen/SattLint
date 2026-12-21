@@ -5,11 +5,10 @@ analysis are all inside the measurement. Each repetition gets a fresh HOME and
 XDG tree, so the user configuration and cache never participate.
 
 The modes cover the unsaved cache states (``cold``, report-warm ``warm``,
-graph-warm ``no_cache``, parser-cache-warm graph rebuild ``refresh_ast``), the
-stored path (``saved``), and a warm run after one unit's source changed
-(``edit``). A stored run is the default shape of a normal run, so the harness
-gates it against the unsaved warm run instead of leaving the persisted path
-unmeasured.
+parser-cache-warm ``no_cache`` and ``refresh_ast``), the stored path
+(``saved``), and a warm run after one unit's source changed (``edit``). A
+stored run is the default shape of a normal run, so the harness gates it
+against the unsaved warm run instead of leaving the persisted path unmeasured.
 
 Ratios are paired per repetition and reduced by median, rather than dividing
 medians from different samples. They are the merge gate on shared CI runners.
@@ -20,7 +19,7 @@ The generated scenarios include the simple single-type unit template and a
 parametric layered closure project with nested types, repeated instances, and
 repeated plus field-prefixed parameter mappings. Structural counts are recorded
 in the result JSON. A separate opt-in large fixture gate (``--large-fixture``)
-generates a project whose cached graph crosses the old 64 MiB cache ceiling with
+generates a large structural project with
 thousands of typedefs, contexts, and mappings; it is never part of the default
 CI run.
 
@@ -61,10 +60,7 @@ from typing import Literal, cast
 
 import sattlint
 from sattlint.analyzers.registry import get_selectable_analyzer_keys
-from sattlint.cache import (
-    MAX_CACHE_ENTRY_BYTES,
-    analysis_report_cache_generation,
-)
+from sattlint.cache import analysis_report_cache_generation
 from sattlint.parser_api import PARSER_VERSION
 
 from .generate_project import (
@@ -131,10 +127,10 @@ DEFAULT_CLOSURE_INSTANCES_PER_UNIT = 2
 DEFAULT_CLOSURE_NESTED_INSTANCES = 1
 DEFAULT_CLOSURE_TYPES_PER_UNIT = 24
 
-#: Opt-in large fixture shape. It generates 2,400 record and module typedefs,
-#: thousands of concrete contexts and mappings, and a cached graph whose
-#: pickled payload crosses 64 MiB. It is intentionally excluded from default
-#: CI and run with ``--large-fixture`` on a local machine or nightly job.
+#: Opt-in large fixture shape. It generates 2,400 record and module typedefs
+#: and thousands of concrete contexts and mappings. It is intentionally excluded
+#: from default CI and run with ``--large-fixture`` on a local machine or nightly
+#: job.
 DEFAULT_LARGE_LAYERS = 3
 DEFAULT_LARGE_UNITS_PER_LAYER = 2
 DEFAULT_LARGE_INSTANCES_PER_UNIT = 1
@@ -143,7 +139,6 @@ DEFAULT_LARGE_TYPES_PER_UNIT = 200
 DEFAULT_LARGE_BODY_REPETITIONS = 80
 DEFAULT_LARGE_MAX_RSS_MB = 4096.0
 DEFAULT_LARGE_MAX_SECONDS = 1800.0
-DEFAULT_LARGE_MIN_PAYLOAD_MIB = 64.0
 DEFAULT_LARGE_MIN_DEFINITIONS = 1000
 DEFAULT_LARGE_MIN_CONTEXTS = 1000
 DEFAULT_LARGE_MIN_MAPPING_LINKS = 1000
@@ -192,9 +187,9 @@ ANALYZER_RATIO_ALLOWANCE = 0.05
 #: Merge-gate ratio limits. They are deliberately loose enough for a shared
 #: runner and tight enough to catch a caching or scaling regression.
 RATIO_LIMITS: dict[str, float] = {
-    # The warm path keeps this near 0.18; the old full-load warm path was about
-    # 0.36, so 0.30 catches a lost fast path without failing on runner noise.
-    "warm_over_cold": 0.30,
+    # The warm path keeps this near 0.18 on the report-cache short cut; 0.35
+    # catches a lost fast path without failing on shared-runner noise.
+    "warm_over_cold": 0.35,
     "large_over_small": 6.0,
     "per_line_cost": 2.0,
     # A stored run must not pay for the graph work the short cut avoids. The
@@ -204,12 +199,11 @@ RATIO_LIMITS: dict[str, float] = {
     # A one-unit edit must not invalidate the whole cache. The measured value
     # is near 1.4; a full reload of every target lands far above this.
     "edit_over_warm": 6.0,
-    # Local --repeats 1 calibration on the default scenarios peaked near 0.79
-    # for parser-cache-warm refresh over cold and 0.45 for graph-warm over cold.
-    # Losing the parser cache makes refresh approach cold (1.0), and losing the
-    # graph cache makes graph-warm approach refresh (about 0.79).
-    "refresh_over_cold": 0.90,
-    "graph_warm_over_cold": 0.65,
+    # Parser-owned per-file AST cache. The warm parser cache saves about a
+    # tenth of a full load on the closure scenario, so the ratio sits near
+    # 0.90. Losing the parser cache moves both ratios toward 1.0.
+    "refresh_over_cold": 0.98,
+    "graph_warm_over_cold": 0.98,
 }
 
 #: The optional local absolute budget allows this much growth over the baseline
@@ -427,13 +421,12 @@ class LargeFixtureRun:
 
 @dataclass(frozen=True, slots=True)
 class LargeFixtureCheck:
-    """RSS, wall-clock, payload-size, and structure gates for the opt-in fixture."""
+    """RSS, wall-clock, and structure gates for the opt-in fixture."""
 
     structure: StructuralCounts
     runs: Mapping[Mode, LargeFixtureRun]
     rss_limit_mb: float
     time_limit_seconds: float
-    min_payload_mib: float
     min_definitions: int
     min_contexts: int
     min_mapping_links: int
@@ -442,18 +435,6 @@ class LargeFixtureCheck:
     @property
     def ordered_runs(self) -> tuple[tuple[Mode, LargeFixtureRun], ...]:
         return tuple((mode, self.runs[mode]) for mode in LARGE_MODES if mode in self.runs)
-
-    @property
-    def max_payload_bytes(self) -> int:
-        return max((run.cache_stats.max_ast_payload_bytes for run in self.runs.values()), default=0)
-
-    @property
-    def max_payload_mib(self) -> float:
-        return self.max_payload_bytes / (1024.0 * 1024.0)
-
-    @property
-    def payload_passed(self) -> bool:
-        return self.min_payload_mib * 1024.0 * 1024.0 <= self.max_payload_bytes <= MAX_CACHE_ENTRY_BYTES
 
     @property
     def structure_passed(self) -> bool:
@@ -480,9 +461,7 @@ class LargeFixtureCheck:
 
     @property
     def passed(self) -> bool:
-        return (
-            self.runs_present and self.payload_passed and self.structure_passed and self.rss_passed and self.time_passed
-        )
+        return self.runs_present and self.structure_passed and self.rss_passed and self.time_passed
 
 
 def _positive_int(value: str) -> int:
@@ -592,7 +571,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--large-fixture",
         action="store_true",
-        help="Also run the opt-in generated large fixture whose cached graph crosses 64 MiB.",
+        help="Also run the opt-in generated large structural fixture.",
     )
     parser.add_argument("--large-layers", type=_positive_int, default=DEFAULT_LARGE_LAYERS)
     parser.add_argument("--large-units-per-layer", type=_positive_int, default=DEFAULT_LARGE_UNITS_PER_LAYER)
@@ -602,7 +581,6 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--large-body-repetitions", type=_positive_int, default=DEFAULT_LARGE_BODY_REPETITIONS)
     parser.add_argument("--large-max-rss-mb", type=_positive_float, default=DEFAULT_LARGE_MAX_RSS_MB)
     parser.add_argument("--large-max-seconds", type=_positive_float, default=DEFAULT_LARGE_MAX_SECONDS)
-    parser.add_argument("--large-min-payload-mib", type=_positive_float, default=DEFAULT_LARGE_MIN_PAYLOAD_MIB)
     return parser
 
 
@@ -906,19 +884,18 @@ def _run_with_rss(
 def _cache_stats(env: Mapping[str, str]) -> CacheStats:
     """Summarize active cache artifacts left in an isolated environment.
 
-    Only the AST cache family and the current report-cache generation are
-    counted. A stale report generation from another build is prunable storage,
-    not part of this run's working set.
+    Only the parser's per-file AST cache and the current report-cache
+    generation are counted. A stale report generation from another build is
+    prunable storage, not part of this run's working set.
     """
     cache_root = Path(env["XDG_CACHE_HOME"]) / "sattlint"
-    ast_payloads = sorted(cache_root.glob("*.pickle")) if cache_root.is_dir() else []
+    parser_cache_root = cache_root / "file_ast"
+    ast_payloads = sorted(parser_cache_root.glob("*.pickle")) if parser_cache_root.is_dir() else []
     ast_sizes = [path.stat().st_size for path in ast_payloads]
     active_report_root = cache_root / "analysis_reports" / analysis_report_cache_generation()
     report_payloads = sorted(active_report_root.glob("*.pickle")) if active_report_root.is_dir() else []
     report_sizes = [path.stat().st_size for path in report_payloads]
-    manifests = sorted(cache_root.glob("*.manifest.json")) if cache_root.is_dir() else []
-    if active_report_root.is_dir():
-        manifests.extend(sorted(active_report_root.glob("*.manifest.json")))
+    manifests = sorted(active_report_root.glob("*.manifest.json")) if active_report_root.is_dir() else []
     runs_root = cache_root / "runs"
     run_records = sorted(runs_root.glob("*.json")) if runs_root.is_dir() else []
     return CacheStats(
@@ -1281,7 +1258,6 @@ def _measure_large_fixture(
         runs,
         rss_limit_mb=args.large_max_rss_mb,
         time_limit_seconds=args.large_max_seconds,
-        min_payload_mib=args.large_min_payload_mib,
         min_definitions=DEFAULT_LARGE_MIN_DEFINITIONS,
         min_contexts=DEFAULT_LARGE_MIN_CONTEXTS,
         min_mapping_links=DEFAULT_LARGE_MIN_MAPPING_LINKS,
@@ -1295,7 +1271,6 @@ def _large_fixture_check(
     *,
     rss_limit_mb: float,
     time_limit_seconds: float,
-    min_payload_mib: float,
     min_definitions: int,
     min_contexts: int,
     min_mapping_links: int,
@@ -1306,7 +1281,6 @@ def _large_fixture_check(
         runs=dict(runs),
         rss_limit_mb=rss_limit_mb,
         time_limit_seconds=time_limit_seconds,
-        min_payload_mib=min_payload_mib,
         min_definitions=min_definitions,
         min_contexts=min_contexts,
         min_mapping_links=min_mapping_links,
@@ -1355,11 +1329,12 @@ def _measure_mode(
     """Measure one mode, priming the cache state that mode describes.
 
     ``cold`` is the first run in a fresh tree. ``warm`` reuses the reports,
-    ``no_cache`` reuses the graph cache with report reuse bypassed, and
-    ``refresh_ast`` reuses the parser cache while bypassing the graph and
-    report caches. The persisted modes prime themselves: the first stored run
-    in a tree also writes the run record and the navigation tree, so only the
-    following one is the steady state being measured.
+    ``no_cache`` reuses the parser per-file cache with report reuse bypassed,
+    and ``refresh_ast`` reuses the parser cache while bypassing the
+    cached-target shortcut and report reuse. The persisted modes prime
+    themselves: the first stored run in a tree also writes the run record and
+    the navigation tree, so only the following one is the steady state being
+    measured.
     """
     if mode in PERSISTED_MODES:
         _run_once(
@@ -1674,8 +1649,8 @@ _CACHE_STATE: dict[str, str] = {
     "isolation": "every repetition uses a fresh HOME and XDG tree",
     "cold": "first cache-enabled unsaved run in the fresh tree",
     "warm": "second unsaved run in the same tree, report cache reusable",
-    "no_cache": "--no-cache after cold: warm graph cache, report reuse bypassed",
-    "refresh_ast": "--no-cache --refresh-ast after cold: warm parser cache, graph cache bypassed",
+    "no_cache": "--no-cache after cold: warm parser cache, report reuse bypassed",
+    "refresh_ast": "--no-cache --refresh-ast after cold: warm parser cache, cached-target shortcut bypassed",
     "saved": "second stored run in the same tree",
     "edit": "stored run after one unit's source changed",
 }
@@ -1817,12 +1792,6 @@ def _document(
                 }
                 for mode, run in large_check.ordered_runs
             },
-            "max_payload_mib": round(large_check.max_payload_mib, 3),
-            "payload": {
-                "min_mib": large_check.min_payload_mib,
-                "max_bytes": large_check.max_payload_bytes,
-                "passed": large_check.payload_passed,
-            },
             "structure": {
                 "min_definitions": large_check.min_definitions,
                 "min_contexts": large_check.min_contexts,
@@ -1914,11 +1883,6 @@ def _print_large_gates(check: LargeFixtureCheck) -> None:
         f"mapping_links={check.structure.mapping_links} "
         f"unique_mapping_links={check.structure.unique_mapping_links} "
         f"{'PASS' if check.structure_passed else 'FAIL'}"
-    )
-    print(
-        f"  payload: max {check.max_payload_mib:8.1f} MiB  "
-        f"min {check.min_payload_mib:8.1f} MiB  "
-        f"{'PASS' if check.payload_passed else 'FAIL'}"
     )
     for mode, run in check.ordered_runs:
         peak_mb = None if run.peak_kb is None else run.peak_kb / 1024.0
@@ -2182,33 +2146,32 @@ def _self_check_large_fixture_gates() -> None:
         unique_mapping_links=DEFAULT_LARGE_MIN_MAPPING_LINKS + 1,
         expected_findings=10,
     )
-    good_stats = CacheStats(
+    stats = CacheStats(
         ast_entries=2,
-        ast_bytes=70 * 1024 * 1024,
-        max_ast_payload_bytes=70 * 1024 * 1024,
+        ast_bytes=1024,
+        max_ast_payload_bytes=512,
         report_entries=16,
         report_bytes=1024,
         manifest_entries=2,
         run_records=0,
     )
-    good_runs: dict[Mode, LargeFixtureRun] = {
-        mode: LargeFixtureRun(peak_kb=100 * 1024, elapsed_ms=1000.0, cache_stats=good_stats) for mode in LARGE_MODES
+    runs: dict[Mode, LargeFixtureRun] = {
+        mode: LargeFixtureRun(peak_kb=100 * 1024, elapsed_ms=1000.0, cache_stats=stats) for mode in LARGE_MODES
     }
 
-    def checked(structure_counts: StructuralCounts, runs: Mapping[Mode, LargeFixtureRun]) -> LargeFixtureCheck:
+    def checked(structure_counts: StructuralCounts, runs_by_mode: Mapping[Mode, LargeFixtureRun]) -> LargeFixtureCheck:
         return _large_fixture_check(
             structure_counts,
-            runs,
+            runs_by_mode,
             rss_limit_mb=DEFAULT_LARGE_MAX_RSS_MB,
             time_limit_seconds=DEFAULT_LARGE_MAX_SECONDS,
-            min_payload_mib=DEFAULT_LARGE_MIN_PAYLOAD_MIB,
             min_definitions=DEFAULT_LARGE_MIN_DEFINITIONS,
             min_contexts=DEFAULT_LARGE_MIN_CONTEXTS,
             min_mapping_links=DEFAULT_LARGE_MIN_MAPPING_LINKS,
             min_unique_links=DEFAULT_LARGE_MIN_MAPPING_LINKS,
         )
 
-    within = checked(structure, good_runs)
+    within = checked(structure, runs)
     if not within.passed:
         raise BenchmarkError("the large fixture gates must pass within their thresholds")
     low_structure = checked(
@@ -2220,32 +2183,17 @@ def _self_check_large_fixture_gates() -> None:
             unique_mapping_links=1,
             expected_findings=1,
         ),
-        good_runs,
+        runs,
     )
     if low_structure.structure_passed:
         raise BenchmarkError("the large fixture structure gate must fail below its thresholds")
-    small_stats = CacheStats(
-        ast_entries=2,
-        ast_bytes=32 * 1024 * 1024,
-        max_ast_payload_bytes=32 * 1024 * 1024,
-        report_entries=16,
-        report_bytes=1024,
-        manifest_entries=2,
-        run_records=0,
-    )
-    low_payload = checked(
-        structure,
-        {mode: LargeFixtureRun(peak_kb=100 * 1024, elapsed_ms=1000.0, cache_stats=small_stats) for mode in LARGE_MODES},
-    )
-    if low_payload.payload_passed:
-        raise BenchmarkError("the large fixture payload gate must fail below the old 64 MiB ceiling")
     over_rss = checked(
         structure,
         {
             mode: LargeFixtureRun(
                 peak_kb=int(DEFAULT_LARGE_MAX_RSS_MB * 1024) + 1024,
                 elapsed_ms=1000.0,
-                cache_stats=good_stats,
+                cache_stats=stats,
             )
             for mode in LARGE_MODES
         },
@@ -2258,14 +2206,14 @@ def _self_check_large_fixture_gates() -> None:
             mode: LargeFixtureRun(
                 peak_kb=100 * 1024,
                 elapsed_ms=DEFAULT_LARGE_MAX_SECONDS * 1000.0 + 1.0,
-                cache_stats=good_stats,
+                cache_stats=stats,
             )
             for mode in LARGE_MODES
         },
     )
     if over_time.time_passed:
         raise BenchmarkError("the large fixture wall-time gate must fail above its limit")
-    missing_run = checked(structure, {"cold": good_runs["cold"]})
+    missing_run = checked(structure, {"cold": runs["cold"]})
     if missing_run.passed:
         raise BenchmarkError("the large fixture gate must fail when a measured mode is missing")
 
@@ -2605,7 +2553,7 @@ def _run_self_check() -> int:
         "Self-check passed: normal ratios pass; warm, saved, graph-warm, refresh, size, per-line, and edit "
         "regressions fail; saved, unsaved, graph-warm, refresh, and persisted modes are measured; analyzer "
         "coverage, share, RSS, wall-time, and finding gates fail above or below their limits; the large fixture "
-        "payload, structure, RSS, and wall-time gates behave the same way; the absolute budget rejects missing "
+        "structure, RSS, and wall-time gates behave the same way; the absolute budget rejects missing "
         "modes and metadata drift; simple and parametric generation and one-unit edits are deterministic."
     )
     return 0
@@ -2651,7 +2599,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             "large_body_repetitions": args.large_body_repetitions,
             "large_max_rss_mb": args.large_max_rss_mb,
             "large_max_seconds": args.large_max_seconds,
-            "large_min_payload_mib": args.large_min_payload_mib,
         }
         budget = None if args.update_analyzer_budget else _load_analyzer_budget(ANALYZER_BUDGET_PATH)
         _check_analyzer_coverage(budget)

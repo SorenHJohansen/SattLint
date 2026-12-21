@@ -55,12 +55,11 @@ from sattlint.analyzers._string_models import (
 from sattlint.analyzers.string_contexts import resolve_string_slot
 from sattlint.analyzers.string_inference import (
     ExactStringInferenceEngine,
-    _candidate_moduletype_index,
-    _field_aware_param_mappings,
-    _resolve_typedef_for_instance,
     _stabilize_unknown_flags,
 )
 from sattlint.config.string_capacities import STANDARD_STRING_CAPACITIES
+from sattlint.core.string_inference.engine import _local_slot_key
+from sattlint.utils.casefolding import identifier_key
 
 
 def _hdr(name: str) -> ModuleHeader:
@@ -272,22 +271,53 @@ def test_an_instance_of_an_unknown_type_keeps_a_scope_without_code() -> None:
     assert "Missing" in {context.path[-1] for context in engine.module_contexts()}
 
 
+def test_an_unknown_instance_inside_a_resolved_moduletype_gets_an_empty_scope() -> None:
+    typedef = ModuleTypeDef(
+        name="Unit",
+        localvariables=[Variable(name="Tag", datatype=ScalarDatatype.STRING)],
+        submodules=[ModuleTypeInstance(header=_hdr("Missing"), moduletype_name="Absent")],
+        moduledef=ModuleDef(),
+    )
+    bp = _base_picture(
+        moduletype_defs=[typedef],
+        submodules=[ModuleTypeInstance(header=_hdr("Inst"), moduletype_name="Unit")],
+    )
+    engine = _engine(bp)
+
+    context = next(context for context in engine.module_contexts() if context.path == ("Root", "Inst", "Missing"))
+
+    assert context.scope.env == {}
+    assert context.scope.module_path == ["Root", "Inst", "Missing"]
+    result = engine.infer("Tag", module_path=("Root", "Inst", "Missing"))
+    assert result.texts == ()
+    assert result.unknown_text is True
+
+
+def test_local_slot_key_rejects_an_empty_reference_and_casefolds_a_field_reference() -> None:
+    assert _local_slot_key(("Root", "Child"), "") is None
+    assert _local_slot_key(("Root", "Child"), "Rec.Field") == StringSlotKey(
+        module_path=(identifier_key("Root"), identifier_key("Child")),
+        variable_name=identifier_key("Rec"),
+        field_path=identifier_key("Field"),
+    )
+
+
 def test_resolve_typedef_for_instance_returns_none_when_no_definition_matches() -> None:
     bp = _base_picture()
-    instance = ModuleTypeInstance(header=_hdr("Missing"), moduletype_name="Absent")
+    engine = _engine(bp)
 
-    assert _resolve_typedef_for_instance(bp, instance, None, _candidate_moduletype_index(bp, None)) is None
+    assert engine._context_builder.resolve_moduletype("Absent") is None
 
 
-def test_resolve_typedef_for_instance_returns_none_when_the_selection_is_ambiguous() -> None:
+def test_resolve_typedef_for_instance_follows_the_parser_ordered_selection() -> None:
     first = ModuleTypeDef(name="Dup", moduledef=ModuleDef(), origin_file="a.s", origin_lib="LibA")
     second = ModuleTypeDef(name="Dup", moduledef=ModuleDef(), origin_file="b.s", origin_lib="LibB")
     bp = _base_picture(moduletype_defs=[first, second])
-    instance = ModuleTypeInstance(header=_hdr("Inst"), moduletype_name="Dup")
-    index = _candidate_moduletype_index(bp, None)
+    engine = _engine(bp)
 
-    assert len(index["DUP"]) == 2
-    assert _resolve_typedef_for_instance(bp, instance, None, index) is None
+    resolved = engine._context_builder.resolve_moduletype("Dup")
+
+    assert resolved is second
 
 
 def test_a_unique_definition_is_selected_for_an_instance() -> None:
@@ -297,11 +327,9 @@ def test_a_unique_definition_is_selected_for_an_instance() -> None:
         moduledef=ModuleDef(),
     )
     bp = _base_picture(moduletype_defs=[only])
-    instance = ModuleTypeInstance(header=_hdr("Inst"), moduletype_name="Unit")
+    engine = _engine(bp)
 
-    resolved = _resolve_typedef_for_instance(bp, instance, None, _candidate_moduletype_index(bp, None))
-
-    assert resolved is only
+    assert engine._context_builder.resolve_moduletype("Unit") is only
 
 
 def test_debug_mode_logs_moduletype_expansion(caplog: pytest.LogCaptureFixture) -> None:
@@ -758,33 +786,42 @@ def test_stabilizing_keeps_a_value_that_has_no_previous_entry() -> None:
 
 def test_field_aware_mappings_skip_mappings_that_cannot_alias_a_parameter() -> None:
     root_tag = Variable(name="RootTag", datatype=ScalarDatatype.STRING)
-    bp = _base_picture(variables=[root_tag])
-    scope = _engine(bp)._root_context.scope
-    param_keys = {"TAG"}
-    mappings = [
-        _param_mapping("", source="RootTag"),
-        _param_mapping("Tag", source="RootTag", is_source_global=True),
-        _param_mapping("Other", source="RootTag"),
-        _param_mapping("Tag", source="Absent"),
-    ]
+    tag = Variable(name="Tag", datatype=ScalarDatatype.STRING)
+    child = _child(
+        parameters=[tag],
+        mappings=[
+            _param_mapping("", source="RootTag"),
+            _param_mapping("Tag", source="RootTag", is_source_global=True),
+            _param_mapping("Other", source="RootTag"),
+            _param_mapping("Tag", source="Absent"),
+        ],
+    )
+    bp = _base_picture(variables=[root_tag], submodules=[child])
+    engine = _engine(bp)
+    context = next(context for context in engine.module_contexts() if context.path[-1] == "Child")
 
-    assert _field_aware_param_mappings(mappings, scope, param_keys) == {}
+    assert context.scope.param_mappings == {}
 
-    accepted = _field_aware_param_mappings([_param_mapping("Tag", source="RootTag")], scope, param_keys)
+    accepted_child = _child(parameters=[tag], mappings=[_param_mapping("Tag", source="RootTag")])
+    accepted_bp = _base_picture(variables=[root_tag], submodules=[accepted_child])
+    accepted_engine = _engine(accepted_bp)
+    accepted_context = next(context for context in accepted_engine.module_contexts() if context.path[-1] == "Child")
+    accepted = accepted_context.scope.param_mappings
 
     assert accepted["TAG"][0] is root_tag
     assert accepted["TAG"][1] == ""
     assert accepted["TAG"][2] == ["Root"]
+    assert accepted["TAG"][3] == ["Root<BP>"]
 
 
 @pytest.mark.parametrize(
     ("is_source_global", "expected_texts"),
     [
         pytest.param(False, ("child",), id="aliasing-mapping"),
-        pytest.param(True, ("root",), id="global-source-mapping"),
+        pytest.param(True, ("child",), id="global-source-mapping"),
     ],
 )
-def test_a_global_source_mapping_does_not_alias_the_child_parameter(
+def test_a_mapped_child_parameter_writes_through_to_its_source_variable(
     is_source_global: bool,
     expected_texts: tuple[str, ...],
 ) -> None:

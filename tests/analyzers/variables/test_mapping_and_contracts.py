@@ -18,8 +18,8 @@ from sattlint.analyzers.variables import (
     VariablesAnalyzer,
 )
 from sattlint.config.string_capacities import STANDARD_STRING_CAPACITIES
+from sattlint.parser_api import RecordGraph
 from sattlint.reporting.variables_report import UnusedIssue
-from sattlint.resolution.type_graph import TypeGraph
 from tests.helpers.variable_test_support import (
     hdr as _hdr,
 )
@@ -761,7 +761,7 @@ def test_validator_helper_branches_cover_string_and_minmax_helpers():
 
 
 def test_contract_mapping_validator_helper_branches(monkeypatch: pytest.MonkeyPatch) -> None:
-    validator = validators_module.ContractMappingValidator(TypeGraph({}))
+    validator = validators_module.ContractMappingValidator(RecordGraph.from_datatypes(()))
     source_var = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
     target_var = Variable(name="AnyParam", datatype="AnyType")
     mapping = ParameterMapping(
@@ -811,7 +811,7 @@ def test_contract_mapping_validator_helper_branches(monkeypatch: pytest.MonkeyPa
 
 
 def test_contract_mapping_validator_datatype_resolution_branches(monkeypatch: pytest.MonkeyPatch) -> None:
-    validator = validators_module.ContractMappingValidator(TypeGraph({}))
+    validator = validators_module.ContractMappingValidator(RecordGraph.from_datatypes(()))
     target_var = Variable(name="Target", datatype=ScalarDatatype.INTEGER)
     source_var = Variable(name="Source", datatype=ScalarDatatype.STRING)
     mapping = ParameterMapping(

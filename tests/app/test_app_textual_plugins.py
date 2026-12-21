@@ -904,6 +904,7 @@ def test_plugin_modal_wrappers_and_result_modal(monkeypatch: pytest.MonkeyPatch,
             )
             app_instance.push_screen(scrolling)
             await pilot.pause()
+            await pilot.pause()
             body = scrolling.query_one("#plugin-result-body", plugins_ui.VerticalScroll)
             dialog = scrolling.query_one("#plugin-result-dialog", plugins_ui.Vertical)
             actions = scrolling.query_one("#plugin-result-actions", plugins_ui.Horizontal)

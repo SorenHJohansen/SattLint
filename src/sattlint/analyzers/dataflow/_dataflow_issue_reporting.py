@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from sattlint.parser_api import CodeComment, SLExpression
 
-from ...resolution.scope import ScopeContext
+from ...resolution import ScopeContext
 from ...utils.casefolding import identifier_key
 from ..shared._dedupe import remember_once
 from ._dataflow_common import PendingWrite, ResolvedRef, ScalarValue, StateMap

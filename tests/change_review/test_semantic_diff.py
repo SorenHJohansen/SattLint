@@ -112,6 +112,8 @@ ModuleCode
    EQUATIONBLOCK FlowCalc COORD 0.0, 0.0 OBJSIZE 1.0, 1.0 :
       Flow = Level * 2;
       Backup = Level;
+   EQUATIONBLOCK FlowRead COORD 0.0, 0.5 OBJSIZE 1.0, 1.0 :
+      Log = Flow;
    EQUATIONBLOCK LevelSrc COORD 0.0, 1.0 OBJSIZE 1.0, 1.0 :
       Level = Status;
    EQUATIONBLOCK StatusLog COORD 0.0, 2.0 OBJSIZE 1.0, 1.0 :
@@ -505,8 +507,8 @@ def test_related_block_writing_changed_variable_included(tmp_path: Path):
 def test_related_block_reading_changed_variable_included(tmp_path: Path):
     _official, _draft, review = _context_review(tmp_path)
     blocks = {block.name: block for block in review.context}
-    assert "Measure" in blocks
-    assert any("Reads" in reason and "Flow" in reason for reason in blocks["Measure"].reasons)
+    assert "FlowRead" in blocks
+    assert any("Reads" in reason and "Flow" in reason for reason in blocks["FlowRead"].reasons)
 
 
 def test_unrelated_block_excluded(tmp_path: Path):
@@ -551,7 +553,7 @@ def test_shared_variable_definition_is_deduplicated(tmp_path: Path):
 def test_multiple_changes_union_of_context(tmp_path: Path):
     _official, _draft, review = _context_review(tmp_path)
     block_names = {block.name for block in review.context}
-    assert {"FlowCalc", "MainSeq", "Ctrl", "LevelSrc", "Measure"} <= block_names
+    assert {"FlowCalc", "FlowRead", "MainSeq", "Ctrl", "LevelSrc"} <= block_names
 
 
 def test_inclusion_reasons_are_explained(tmp_path: Path):
@@ -627,7 +629,7 @@ def test_relationship_terminology_is_precise(tmp_path: Path):
     flow = next(fact for fact in review.variable_definitions if fact.name == "Flow")
     assert flow.declared_by == "Demo"
     assert any("equation FlowCalc" in site for site in flow.written_by)
-    assert any("equation Measure" in site for site in flow.read_by)
+    assert any("equation FlowRead" in site for site in flow.read_by)
     running = next(fact for fact in review.variable_definitions if fact.name == "Running")
     assert running.declared_by == "ValveType"
 

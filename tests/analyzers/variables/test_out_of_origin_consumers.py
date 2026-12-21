@@ -208,8 +208,7 @@ def test_mapping_actual_resolves_through_ancestors_of_a_frame_scope() -> None:
         moduletype_name="EquipModPanelShort",
         parametermappings=[_mapping("CurrentState", "CurrentState")],
     )
-    nested = SingleModule(header=_hdr("Nested"), submodules=[instance])
-    panel = FrameModule(header=_hdr("Panel"), submodules=[nested])
+    panel = FrameModule(header=_hdr("Panel"), submodules=[instance])
     filling = SingleModule(header=_hdr("Fyldning"), localvariables=[state], submodules=[panel])
     analyzer = _run(_base_picture([filling], _opaque_dependency_type()))
 

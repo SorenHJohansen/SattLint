@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from sattline_parser.ast import MappingSource
 from sattline_parser.models.ast_model import (
     BasePicture,
     Equation,
     IntLiteral,
     ModuleCode,
     ModuleHeader,
+    ParameterMapping,
     ScalarDatatype,
     SingleModule,
     Variable,
@@ -25,7 +27,7 @@ def _child(name: str, value: int) -> SingleModule:
     return SingleModule(
         header=_hdr(name),
         moduledef=None,
-        moduleparameters=[],
+        moduleparameters=[Variable(name="SharedValue", datatype=ScalarDatatype.INTEGER)],
         localvariables=[],
         submodules=[],
         modulecode=ModuleCode(
@@ -39,7 +41,16 @@ def _child(name: str, value: int) -> SingleModule:
             ],
             sequences=[],
         ),
-        parametermappings=[],
+        parametermappings=[
+            ParameterMapping(
+                target=VarRef(name="SharedValue"),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=False,
+                source=VarRef(name="SharedValue"),
+                source_literal=None,
+            )
+        ],
     )
 
 

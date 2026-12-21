@@ -52,7 +52,7 @@ from sattlint.analyzers.dataflow._dataflow_common import (
     StateMap,
 )
 from sattlint.analyzers.framework import Issue
-from sattlint.resolution.scope import ScopeContext
+from sattlint.resolution import ScopeContext
 from sattlint.utils.casefolding import identifier_key
 
 

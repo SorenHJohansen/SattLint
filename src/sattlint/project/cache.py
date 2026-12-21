@@ -1,9 +1,9 @@
 """Analysis report cache orchestration.
 
 Builds and drives the :class:`AnalysisReportCache` used to memoize analyzer
-reports against a project's AST cache manifest. These helpers are
-orchestration over the ``cache`` subsystem, so they accept injected callables
-and stay independent of CLI/output concerns.
+reports against the file snapshot the loaded project recorded. These helpers
+are orchestration over the ``cache`` subsystem, so they accept injected
+callables and stay independent of CLI/output concerns.
 """
 
 from __future__ import annotations

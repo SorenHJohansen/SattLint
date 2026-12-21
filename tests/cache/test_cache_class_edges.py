@@ -1,24 +1,23 @@
 # pyright: reportPrivateUsage=false
-"""Startup pruning, generation cleanup, and report verdicts at their edges.
+"""Generation cleanup and report verdicts at their edges.
 
-These tests prove the decisions made around a stored entry: what a startup
-sweep removes and counts, which foreign generation is left alone, when a
-manifest verdict is remembered, and which payload is refused because it
-disagrees with the manifest that describes it.
+These tests prove the decisions made around a stored report entry: which
+foreign generation is left alone, when a manifest verdict is remembered, and
+which payload is refused because it disagrees with the manifest that
+describes it.
 """
 
 from __future__ import annotations
 
 import os
 import time
-from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
 from sattlint import cache as cache_module
 from sattlint.cache import classes as cache_classes
-from sattlint.cache.classes import AnalysisReportCache, ASTCache
+from sattlint.cache.classes import AnalysisReportCache
 
 
 def _source(tmp_path: Path, name: str = "mod.sl", text: str = "x := 1;") -> Path:
@@ -49,134 +48,6 @@ def test_a_dangling_entry_does_not_hide_the_generation_write_instant(tmp_path: P
     (generation / "dangling").symlink_to(tmp_path / "missing")
 
     assert cache_classes._newest_generation_write(generation) == generation.stat().st_mtime
-
-
-def test_a_prune_failure_after_a_successful_save_does_not_fail_the_save(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = _source(tmp_path)
-    cache = ASTCache(tmp_path / "caches")
-
-    def fail_prune(*, now: float | None = None) -> cache_module.CachePruneResult:
-        del now
-        raise OSError("the cache family is busy")
-
-    monkeypatch.setattr(cache, "prune_over_budget_entries", fail_prune)
-
-    cache.save("key", project={"generation": 1}, files=[source])
-
-    payload = cache.load_validated("key")
-    assert isinstance(payload, dict) and payload["project"] == {"generation": 1}
-
-
-def test_startup_prune_removes_a_payload_and_its_invalid_manifest(tmp_path: Path) -> None:
-    cache = ASTCache(tmp_path / "caches")
-    payload = cache.cache_dir / "key.pickle"
-    manifest = cache.cache_dir / "key.manifest.json"
-    payload.write_bytes(b"junk")
-    manifest.write_bytes(b"junk")
-
-    result = cache.prune_startup_entries()
-
-    assert result.ast_payload_entries == 1
-    assert result.ast_manifest_entries == 1
-    assert not payload.exists()
-    assert not manifest.exists()
-
-
-def test_startup_prune_removes_a_partial_write_without_counting_it(tmp_path: Path) -> None:
-    cache = ASTCache(tmp_path / "caches")
-    partial = cache.cache_dir / "entry.pickle.123.tmp"
-    partial.write_bytes(b"half a payload")
-
-    result = cache.prune_startup_entries()
-
-    assert not partial.exists()
-    assert result.removed_entries == 0
-
-
-def test_a_payload_that_cannot_be_removed_is_not_counted_but_its_manifest_is(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cache = ASTCache(tmp_path / "caches")
-    payload = cache.cache_dir / "key.pickle"
-    manifest = cache.cache_dir / "key.manifest.json"
-    payload.write_bytes(b"junk")
-    manifest.write_bytes(b"junk")
-    real_remove = cache_module._remove_file
-
-    def keep_payload(path: Path) -> bool:
-        return False if path == payload else real_remove(path)
-
-    monkeypatch.setattr(cache_module, "_remove_file", keep_payload)
-
-    result = cache.prune_startup_entries()
-
-    assert result.ast_payload_entries == 0
-    assert result.ast_manifest_entries == 1
-    assert payload.exists()
-    assert not manifest.exists()
-
-
-def test_a_stray_manifest_that_cannot_be_removed_is_left_uncounted(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cache = ASTCache(tmp_path / "caches")
-    first = cache.cache_dir / "first.manifest.json"
-    second = cache.cache_dir / "second.manifest.json"
-    first.write_bytes(b"{}")
-    second.write_bytes(b"{}")
-    real_remove = cache_module._remove_file
-
-    def fail_first(path: Path) -> bool:
-        return False if path == first else real_remove(path)
-
-    monkeypatch.setattr(cache_module, "_remove_file", fail_first)
-
-    result = cache.prune_startup_entries()
-
-    assert result.ast_manifest_entries == 1
-    assert first.exists()
-    assert not second.exists()
-
-
-def test_an_unremovable_payload_is_left_and_uncounted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    cache = ASTCache(tmp_path / "caches")
-    payload = cache.cache_dir / "old.pickle"
-    payload.write_bytes(b"x")
-
-    def over_budget(_payloads: Sequence[Path], _now: float) -> list[Path]:
-        return [payload]
-
-    def never_remove(_path: Path) -> bool:
-        return False
-
-    monkeypatch.setattr(cache_module, "payloads_over_budget", over_budget)
-    monkeypatch.setattr(cache_module, "_remove_file", never_remove)
-
-    result = cache.prune_over_budget_entries(now=time.time())
-
-    assert result.ast_payload_entries == 0
-    assert payload.exists()
-
-
-def test_a_pruned_payload_without_a_manifest_counts_only_the_payload(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cache = ASTCache(tmp_path / "caches")
-    payload = cache.cache_dir / "old.pickle"
-    payload.write_bytes(b"x")
-
-    def over_budget(_payloads: Sequence[Path], _now: float) -> list[Path]:
-        return [payload]
-
-    monkeypatch.setattr(cache_module, "payloads_over_budget", over_budget)
-
-    result = cache.prune_over_budget_entries(now=time.time())
-
-    assert result.ast_payload_entries == 1
-    assert result.ast_manifest_entries == 0
-    assert not payload.exists()
 
 
 def test_a_stray_file_at_the_report_root_is_left_when_it_cannot_be_removed(

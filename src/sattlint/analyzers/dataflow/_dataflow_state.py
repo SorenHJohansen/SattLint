@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 from sattlint.parser_api import CodeComment, SLExpression, Variable, VarRef, walk
 
-from ...resolution.scope import ScopeContext
+from ...resolution import ScopeContext
 from ._dataflow_common import (
     CONSTANT_TRACE_PREFIX,
     INITIALIZED,

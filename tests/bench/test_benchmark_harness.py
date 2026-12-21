@@ -55,7 +55,6 @@ def test_the_large_fixture_shape_meets_its_structural_floors() -> None:
     assert structure.concrete_contexts >= benchmark.DEFAULT_LARGE_MIN_CONTEXTS
     assert structure.mapping_links >= benchmark.DEFAULT_LARGE_MIN_MAPPING_LINKS
     assert structure.unique_mapping_links >= benchmark.DEFAULT_LARGE_MIN_MAPPING_LINKS
-    assert benchmark.DEFAULT_LARGE_MIN_PAYLOAD_MIB >= 64.0
 
 
 def test_parametric_generation_is_deterministic_and_edits_only_one_unit(tmp_path: Path) -> None:
@@ -180,9 +179,10 @@ def test_parametric_correctness_uses_the_structural_finding_floor() -> None:
 def test_cache_stats_counts_only_the_active_report_generation(tmp_path: Path) -> None:
     env = {"XDG_CACHE_HOME": str(tmp_path / "cache")}
     cache_root = tmp_path / "cache" / "sattlint"
-    cache_root.mkdir(parents=True)
-    (cache_root / "graph.pickle").write_bytes(b"g" * 10)
-    (cache_root / "graph.manifest.json").write_text("{}", encoding="utf-8")
+    parser_cache = cache_root / "file_ast"
+    parser_cache.mkdir(parents=True)
+    (parser_cache / "unit.pickle").write_bytes(b"g" * 10)
+    (cache_root / "graph.pickle").write_bytes(b"not-parser-cache")
     active = cache_root / "analysis_reports" / analysis_report_cache_generation()
     active.mkdir(parents=True)
     (active / "report.pickle").write_bytes(b"r" * 5)
@@ -201,7 +201,7 @@ def test_cache_stats_counts_only_the_active_report_generation(tmp_path: Path) ->
     assert stats.max_ast_payload_bytes == 10
     assert stats.report_entries == 1
     assert stats.report_bytes == 5
-    assert stats.manifest_entries == 2
+    assert stats.manifest_entries == 1
     assert stats.run_records == 1
 
 

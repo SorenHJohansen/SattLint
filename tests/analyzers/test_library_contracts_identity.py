@@ -19,7 +19,6 @@ from sattline_parser.models.expressions import VarRef
 
 from sattlint.analyzers.library_contracts import analyze_library_contracts
 from sattlint.analyzers.library_contracts._mappings import ContractResolver
-from sattlint.utils.casefolding import identifier_key
 
 type NestedModule = SingleModule | FrameModule | ModuleTypeInstance
 
@@ -295,13 +294,8 @@ def test_moduletype_identity_keeps_casefold_collisions_in_their_own_library() ->
 
     resolver = ContractResolver(picture)
 
-    # The two spellings are distinct parser identities, so the resolver keeps
-    # them in separate buckets instead of merging one library's type into the
-    # other's.
-    assert set(resolver._moduletype_index) == {identifier_key("Straße"), identifier_key("STRASSE")}
-    assert resolver._moduletype_index[identifier_key("Straße")] == [lower]
-    assert resolver._moduletype_index[identifier_key("STRASSE")] == [upper]
-
+    # The two spellings are distinct parser identities, so library selection
+    # resolves each instance to its own declaration.
     instance = _instance("Slot", "Straße")
     assert resolver.resolve_moduletype(instance, current_library="LibA") is lower
     upper_instance = _instance("Slot", "STRASSE")

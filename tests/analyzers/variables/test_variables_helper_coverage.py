@@ -30,8 +30,7 @@ from sattlint.reporting.variables_report import (
     VariableIssue,
     VariablesReport,
 )
-from sattlint.resolution import AccessKind, CanonicalPath
-from sattlint.resolution.scope import ScopeContext
+from sattlint.resolution import AccessKind, CanonicalPath, ScopeContext
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import UsageStub as _UsageStub
 from tests.helpers.variable_test_support import ns as _ns
@@ -483,8 +482,9 @@ def test_status_bindings_propagate_through_alias_links() -> None:
     source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
     target = Variable(name="Target", datatype=ScalarDatatype.INTEGER)
     unrelated = Variable(name="Unrelated", datatype=ScalarDatatype.INTEGER)
+    untracked_target = Variable(name="UntrackedTarget", datatype=ScalarDatatype.INTEGER)
     helper = _ns(
-        alias_links=[(source, target, ""), (unrelated, target, "")],
+        alias_links=[(source, target, ""), (unrelated, target, ""), (source, untracked_target, "")],
         status_channel_variable_ids={id(target)},
     )
 

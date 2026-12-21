@@ -3,17 +3,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 from sattline_parser.project import LoadValidation
 
 from bench.generate_project import generate_project
-from sattlint import cache as cache_module
 from sattlint.application import checks as checks_application
 from sattlint.application import checks_execution
-from sattlint.cache.classes import AnalysisReportCache, ASTCache
+from sattlint.cache.classes import AnalysisReportCache
 from sattlint.config.types import ConfigDict
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.parser_api import BasePicture
@@ -25,15 +24,11 @@ from sattlint.project.parser_adapter import ParserProjectBinding
 class _Spies:
     def __init__(self) -> None:
         self.parser_calls: list[str] = []
-        self.ast_loads: list[str] = []
-        self.ast_saves: list[str] = []
         self.report_loads: list[str] = []
         self.executed: list[str] = []
 
     def clear(self) -> None:
         self.parser_calls.clear()
-        self.ast_loads.clear()
-        self.ast_saves.clear()
         self.report_loads.clear()
         self.executed.clear()
 
@@ -42,8 +37,6 @@ class _Spies:
 def spies(monkeypatch: pytest.MonkeyPatch) -> _Spies:
     recorded = _Spies()
     real_parser_load = project_loading_module._load_parser_graph
-    real_ast_load = ASTCache.load_validated
-    real_ast_save = ASTCache.save
     real_report_load = AnalysisReportCache.load
     real_execute = checks_execution.execute_target
 
@@ -64,29 +57,6 @@ def spies(monkeypatch: pytest.MonkeyPatch) -> _Spies:
             validate=validate,
             index_program_view=index_program_view,
             extra_roots=extra_roots,
-        )
-
-    def ast_load(self: ASTCache, key: str) -> object | None:
-        recorded.ast_loads.append(key)
-        return real_ast_load(self, key)
-
-    def ast_save(
-        self: ASTCache,
-        key: str,
-        *,
-        project: object,
-        files: Iterable[Path],
-        snapshot: cache_module.CacheManifest | None = None,
-        reject_if_modified_since: int | None = None,
-    ) -> None:
-        recorded.ast_saves.append(key)
-        real_ast_save(
-            self,
-            key,
-            project=project,
-            files=files,
-            snapshot=snapshot,
-            reject_if_modified_since=reject_if_modified_since,
         )
 
     def report_load(self: AnalysisReportCache, key: str) -> object | None:
@@ -111,8 +81,6 @@ def spies(monkeypatch: pytest.MonkeyPatch) -> _Spies:
         )
 
     monkeypatch.setattr(project_loading_module, "_load_parser_graph", parser_load)
-    monkeypatch.setattr(ASTCache, "load_validated", ast_load)
-    monkeypatch.setattr(ASTCache, "save", ast_save)
     monkeypatch.setattr(AnalysisReportCache, "load", report_load)
     monkeypatch.setattr(checks_execution, "execute_target", execute_target)
     return recorded
@@ -176,8 +144,6 @@ def test_each_cache_state_takes_its_expected_path(
     cold_snapshot = _snapshot(cold)
     assert set(spies.parser_calls) == {"BenchUnit000", "BenchUnit001"}
     assert len(spies.parser_calls) == 2
-    assert len(spies.ast_loads) == 2
-    assert len(spies.ast_saves) == 2
     assert set(spies.executed) == {"BenchUnit000", "BenchUnit001"}
     assert len(spies.executed) == 2
 
@@ -185,25 +151,19 @@ def test_each_cache_state_takes_its_expected_path(
     warm = _run(cfg)
     assert _snapshot(warm) == cold_snapshot
     assert spies.parser_calls == []
-    assert spies.ast_loads == []
-    assert spies.ast_saves == []
     assert spies.executed == []
     assert len(spies.report_loads) >= 2
 
     spies.clear()
     graph_warm = _run(cfg, use_cache=False)
     assert _snapshot(graph_warm) == cold_snapshot
-    assert spies.parser_calls == []
-    assert len(spies.ast_loads) == 2
-    assert spies.ast_saves == []
+    assert len(spies.parser_calls) == 2
     assert len(spies.executed) == 2
 
     spies.clear()
     refreshed = _run(cfg, use_cache=False, refresh_ast=True)
     assert _snapshot(refreshed) == cold_snapshot
     assert len(spies.parser_calls) == 2
-    assert spies.ast_loads == []
-    assert len(spies.ast_saves) == 2
     assert len(spies.executed) == 2
 
 
@@ -219,7 +179,6 @@ def test_persisted_warm_run_reuses_reports_and_module_tree(
     first_trees = {target.target_name: target.module for target in first.targets if not target.is_pseudo}
     assert all(tree is not None for tree in first_trees.values())
     assert len(spies.parser_calls) == 2
-    assert len(spies.ast_saves) == 2
     assert len(spies.executed) == 2
 
     spies.clear()
@@ -227,7 +186,5 @@ def test_persisted_warm_run_reuses_reports_and_module_tree(
     assert _snapshot(warm) == first_snapshot
     assert {target.target_name: target.module for target in warm.targets if not target.is_pseudo} == first_trees
     assert spies.parser_calls == []
-    assert spies.ast_loads == []
-    assert spies.ast_saves == []
     assert spies.executed == []
     assert len(spies.report_loads) >= 2

@@ -6,12 +6,16 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from functools import partial
 from typing import TYPE_CHECKING, Protocol, cast
 
 from sattlint.parser_api import (
+    BasePicture,
     FrameModule,
+    LeafExpansionIssue,
+    LeafIssueKind,
+    ModuleTypeDef,
     ModuleTypeInstance,
+    RecordGraph,
     ScalarDatatype,
     SingleModule,
     SourceSpan,
@@ -40,9 +44,13 @@ from ...reporting.variables_report import (
     UnusedDatatypeFieldIssue,
     UnusedDatatypeIssue,
 )
-from ...resolution import AccessEvent, AccessKind, AmbiguousRecordError, resolve_record
-from ...resolution.common import resolve_moduletype_def_strict
-from ...resolution.type_graph import LeafExpansionIssue, LeafExpansionPolicy, TypeGraph
+from ...resolution import (
+    AccessEvent,
+    AccessKind,
+    AmbiguousRecordInfo,
+    expand_leaf_paths_for,
+    resolve_record_type,
+)
 from ...utils.casefolding import identifier_key
 from ._datatype_leaf_index import LeafPathIndex
 from ._variable_module_issue_scan import collect_issues_from_module
@@ -65,6 +73,34 @@ __all__ = [
     "_is_exempt_magic_number",
     "iter_variables_for_datatype_field_analysis",
 ]
+
+
+def _default_resolve_moduletype_def_strict(
+    base_picture: BasePicture,
+    moduletype_name: str,
+    *,
+    current_library: str | None = None,
+    current_file: str | None = None,
+    unavailable_libraries: object | None = None,
+    moduletype_index: object | None = None,
+    library_dependencies: object | None = None,
+    source_dependencies: object | None = None,
+    respect_privacy: bool = True,
+) -> ModuleTypeDef:
+    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies, respect_privacy
+    from ...resolution import SemanticSession  # noqa: PLC0415
+
+    result = SemanticSession(base_picture).resolve_moduletype(
+        moduletype_name,
+        current_library=current_library,
+        current_file=current_file,
+    )
+    if result.moduletype is None:
+        raise ValueError(result.outcome.detail or f"Unknown moduletype {moduletype_name!r}")
+    return result.moduletype
+
+
+resolve_moduletype_def_strict = _default_resolve_moduletype_def_strict
 
 
 def _empty_access_by_module() -> dict[tuple[str, ...], set[AccessKind]]:
@@ -320,7 +356,7 @@ def _find_datatype_state(
     name: str,
     library: str | None,
     *,
-    on_ambiguity: Callable[[AmbiguousRecordError], None] | None = None,
+    on_ambiguity: Callable[[AmbiguousRecordInfo], None] | None = None,
 ) -> _DatatypeDefinitionState | None:
     """Find a datatype definition's state, preferring the caller's library.
 
@@ -336,7 +372,7 @@ def _find_datatype_state(
     if len(candidates) == 1:
         return candidates[0]
     if len(candidates) > 1 and on_ambiguity is not None:
-        on_ambiguity(AmbiguousRecordError(name, tuple(state.library for state in candidates)))
+        on_ambiguity(AmbiguousRecordInfo(name, tuple(state.library for state in candidates)))
     return None
 
 
@@ -361,8 +397,11 @@ def _record_nested_datatype_access(
         if isinstance(current_type, ScalarDatatype):
             return
 
-        record_type = resolve_record(
-            self.type_graph,
+        record_graph = getattr(self, "record_graph", None) or getattr(self, "type_graph", None)
+        if record_graph is None:
+            return
+        record_type = resolve_record_type(
+            record_graph,
             str(current_type),
             library=library,
             on_ambiguity=self._warn_ambiguous_record,
@@ -370,19 +409,19 @@ def _record_nested_datatype_access(
         if record_type is None:
             return
 
-        field_def = record_type.fields_by_key.get(identifier_key(segment))
+        field_def = record_type.field(segment)
         if field_def is None:
             return
 
         current_type = field_def.datatype
-        library = record_type.library
+        library = record_type.owner.library
         if isinstance(current_type, ScalarDatatype):
             return
 
         state = _find_datatype_state(
             datatype_state,
             str(current_type),
-            record_type.library,
+            library,
             on_ambiguity=self._warn_ambiguous_record,
         )
         if state is None:
@@ -429,7 +468,7 @@ def _leaf_index(
     name. An undecidable name has no known layout, so the index stays empty
     and the ambiguity is reported once per type.
     """
-    cache: dict[tuple[str, str], tuple[TypeGraph, LeafPathIndex]] | None = getattr(
+    cache: dict[tuple[str, str], tuple[RecordGraph, LeafPathIndex]] | None = getattr(
         self, "datatype_leaf_index_cache", None
     )
     if cache is None:
@@ -437,22 +476,30 @@ def _leaf_index(
         self.datatype_leaf_index_cache = cache
 
     key = (identifier_key(library or ""), identifier_key(datatype_text))
-    type_graph = self.type_graph
+    record_graph = getattr(self, "record_graph", None) or getattr(self, "type_graph", None)
+    if record_graph is None:
+        return LeafPathIndex.empty()
     cached = cache.get(key)
-    if cached is not None and cached[0] is type_graph:
+    if cached is not None and cached[0] is record_graph:
         return cached[1]
 
     def _on_issue(issue: LeafExpansionIssue) -> None:
-        if issue.kind == "ambiguous_record":
-            self._warn_ambiguous_record(AmbiguousRecordError(issue.type_name, issue.libraries))
+        if issue.kind is LeafIssueKind.AMBIGUOUS_RECORD:
+            self._warn_ambiguous_record(
+                AmbiguousRecordInfo(
+                    issue.record or datatype_text,
+                    tuple(candidate.library for candidate in issue.candidates),
+                )
+            )
 
-    leaf_paths = type_graph.expand_leaf_paths(
+    leaf_paths = expand_leaf_paths_for(
+        record_graph,
         datatype_text,
         library=library,
-        policy=LeafExpansionPolicy(on_issue=_on_issue),
+        on_issue=_on_issue,
     )
     index = LeafPathIndex.from_paths(".".join(field_path) for field_path in leaf_paths if field_path)
-    cache[key] = (type_graph, index)
+    cache[key] = (record_graph, index)
     return index
 
 
@@ -580,19 +627,22 @@ def _is_const_field(
     for segment in field_path.split("."):
         if isinstance(datatype, ScalarDatatype):
             return False
-        record = resolve_record(
-            self.type_graph,
+        record_graph = getattr(self, "record_graph", None) or getattr(self, "type_graph", None)
+        if record_graph is None:
+            return False
+        record = resolve_record_type(
+            record_graph,
             str(datatype),
             library=library,
             on_ambiguity=self._warn_ambiguous_record,
         )
-        definition = record.fields_by_key.get(identifier_key(segment)) if record is not None else None
+        definition = record.field(segment) if record is not None else None
         if record is None or definition is None:
             return False
         if definition.const:
             return True
         datatype = definition.datatype
-        library = record.library
+        library = record.owner.library
     return False
 
 
@@ -1046,18 +1096,41 @@ def _collect_issues_from_module(
     current_library: str | None = None,
     current_file: str | None = None,
 ) -> None:
+    def _resolve_for_issue_scan(
+        bp: BasePicture,
+        name: str,
+        current_library: str | None = None,
+        current_file: str | None = None,
+        unavailable_libraries: object | None = None,
+    ) -> ModuleTypeDef:
+        if resolve_moduletype_def_strict is not _default_resolve_moduletype_def_strict:
+            return resolve_moduletype_def_strict(
+                bp,
+                name,
+                current_library=current_library,
+                current_file=current_file,
+                unavailable_libraries=unavailable_libraries,
+                library_dependencies=getattr(self, "library_dependencies", None),
+                source_dependencies=getattr(self, "source_dependencies", None),
+                respect_privacy=False,
+            )
+        resolved = self.context_builder.session.resolve_moduletype(
+            name,
+            current_library=current_library,
+            current_file=current_file,
+        )
+        definition = resolved.moduletype
+        if definition is None:
+            raise ValueError(resolved.outcome.detail or f"Unknown moduletype {name!r}")
+        return definition
+
     collect_issues_from_module(
         self,
         mod,
         path,
         current_library=current_library,
         current_file=current_file,
-        resolve_moduletype_def=partial(
-            resolve_moduletype_def_strict,
-            library_dependencies=getattr(self, "library_dependencies", None),
-            source_dependencies=getattr(self, "source_dependencies", None),
-            respect_privacy=False,
-        ),
+        resolve_moduletype_def=_resolve_for_issue_scan,
     )
 
 

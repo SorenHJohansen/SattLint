@@ -21,7 +21,7 @@ from sattlint.parser_api import (
     Variable,
 )
 
-from ..resolution.common import varname_full
+from ..resolution import varname_full
 from ..utils.casefolding import identifier_key
 
 _SET_BOOLEAN_VALUE = identifier_key("setbooleanvalue")

@@ -30,7 +30,7 @@ from ...core.string_inference import (
     resolve_string_target,
 )
 from ...models.finding_span import FindingSpan, span_from_parser
-from ...resolution.common import varname_full
+from ...resolution import varname_full
 from ...utils.casefolding import identifier_key
 from ._model import OverflowFact, SlotTypes, statement_path
 

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from sattlint.cache import ASTCache, compute_cache_key
+from sattlint.cache import compute_cache_key
 from sattlint.config import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
 from sattlint.models.project_graph import ProjectGraph
@@ -78,7 +78,6 @@ def _load(
     return loading_module.load_project(
         cfg,
         target,
-        refresh_ast=True,
         collect_stage_timings=False,
         require_analyzed_targets_fn=require_analyzed_targets,
         cache_key_for_target_fn=lambda key_cfg, name: cache_key_for_target(
@@ -88,31 +87,7 @@ def _load(
         ),
         target_load_error_factory=None,
         get_cache_dir_fn=lambda: cache_dir,
-        ast_cache_cls=ASTCache,
     )
-
-
-class _RecordingCache:
-    """A cache double that records successful saves."""
-
-    def __init__(self) -> None:
-        self.saved: list[dict[str, object]] = []
-
-    def load_validated(self, _key: str) -> object | None:
-        return None
-
-    def manifest_paths(self, _key: str) -> frozenset[Path]:
-        return frozenset()
-
-    def save(self, key: str, **kwargs: object) -> None:
-        self.saved.append({"key": key, **kwargs})
-
-
-def _install_cache(monkeypatch: pytest.MonkeyPatch, cache: _RecordingCache) -> None:
-    def build_cache(_cache_dir: Path, _ast_cache_cls: object) -> _RecordingCache:
-        return cache
-
-    monkeypatch.setattr(loading_module.cache_module, "build_ast_cache", build_cache)
 
 
 def _two_pass_baseline(
@@ -212,10 +187,8 @@ def test_combined_load_matches_the_separate_target_and_consumer_graph(
     _write_program(program_dir, "Shared")
     _write_program(program_dir, "Consumer", deps=("Selected",))
     cfg = _config(program_dir)
-    cache = _RecordingCache()
-    _install_cache(monkeypatch, cache)
 
-    _bp, combined = _load(cfg, cache_dir=tmp_path / "cache")
+    _bp, combined = _load(cfg)
     baseline, baseline_binding = _two_pass_baseline(cfg, "Selected", ("Consumer",))
     baseline_manifest = loading_module.cache_manifest_files(
         cfg,
@@ -224,15 +197,12 @@ def test_combined_load_matches_the_separate_target_and_consumer_graph(
     )
 
     assert _graph_signature(combined) == _graph_signature(baseline)
-    assert combined.cache_provenance.analysis_manifest_files == baseline_manifest
-    assert len(cache.saved) == 1
-    saved = cache.saved[0]
-    assert saved["key"] == cache_key_for_target(
+    assert combined.cache_provenance.analysis_cache_key == cache_key_for_target(
         cfg,
         "Selected",
         compute_cache_key_fn=compute_cache_key,
     )
-    assert cache.saved[0]["files"] == baseline_manifest
+    assert combined.cache_provenance.analysis_manifest_files == baseline_manifest
 
 
 def test_consumer_only_suppressed_diagnostics_match_the_separate_load(tmp_path: Path) -> None:
@@ -268,16 +238,13 @@ def test_a_broken_consumer_is_recorded_without_failing_the_target_or_healthy_con
     (program_dir / "Broken.s").write_text("THIS IS NOT VALID @@", encoding="utf-8")
     (program_dir / "Broken.l").write_text("Selected\n", encoding="utf-8")
     cfg = _config(program_dir)
-    cache = _RecordingCache()
-    _install_cache(monkeypatch, cache)
-
-    _bp, graph = _load(cfg, cache_dir=tmp_path / "cache")
+    _bp, graph = _load(cfg)
 
     assert set(graph.ast_by_name) == {"Selected", "Healthy"}
     failure = graph.diagnostics.failures["BROKEN"]
     assert failure.name == "Broken"
     assert "failed to parse" in failure.message
-    assert cache.saved == []
+    assert graph.cache_provenance.analysis_cache_key is None
 
 
 def test_a_missing_consumer_is_recorded_without_failing_the_target(
@@ -288,16 +255,13 @@ def test_a_missing_consumer_is_recorded_without_failing_the_target(
     _write_program(program_dir, "Selected")
     (program_dir / "Missing.l").write_text("Selected\n", encoding="utf-8")
     cfg = _config(program_dir)
-    cache = _RecordingCache()
-    _install_cache(monkeypatch, cache)
-
-    _bp, graph = _load(cfg, cache_dir=tmp_path / "cache")
+    _bp, graph = _load(cfg)
 
     assert set(graph.ast_by_name) == {"Selected"}
     failure = graph.diagnostics.failures["MISSING"]
     assert failure.name == "Missing"
     assert "missing code file" in failure.message
-    assert cache.saved == []
+    assert graph.cache_provenance.analysis_cache_key is None
 
 
 def test_a_cyclic_consumer_keeps_its_cycle_diagnostic_and_does_not_fail_the_target(
@@ -309,16 +273,13 @@ def test_a_cyclic_consumer_keeps_its_cycle_diagnostic_and_does_not_fail_the_targ
     _write_program(program_dir, "CycleA", deps=("Selected", "CycleB"))
     _write_program(program_dir, "CycleB", deps=("CycleA",))
     cfg = _config(program_dir)
-    cache = _RecordingCache()
-    _install_cache(monkeypatch, cache)
-
-    _bp, graph = _load(cfg, cache_dir=tmp_path / "cache")
+    _bp, graph = _load(cfg)
 
     assert set(graph.ast_by_name) == {"Selected"}
     for key in ("CYCLEA", "CYCLEB"):
         failure = graph.diagnostics.failures[key]
         assert "Circular dependency detected" in failure.message
-    assert cache.saved == []
+    assert graph.cache_provenance.analysis_cache_key is None
 
 
 def test_a_broken_target_does_not_convert_any_consumer(

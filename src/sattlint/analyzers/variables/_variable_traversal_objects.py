@@ -19,8 +19,7 @@ from sattlint.parser_api import (
     walk,
 )
 
-from ...resolution import AccessKind
-from ...resolution.scope import ScopeContext
+from ...resolution import AccessKind, ScopeContext
 from ...utils.casefolding import identifier_key
 
 if TYPE_CHECKING:

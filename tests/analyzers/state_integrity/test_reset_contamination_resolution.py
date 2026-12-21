@@ -12,6 +12,7 @@ from sattline_parser.models.ast_model import (
 
 import sattlint.analyzers.reset_contamination as reset_module
 from sattlint.analyzers.reset_contamination import detect_reset_contamination
+from sattlint.reporting.variables_report import VariableIssue
 
 
 def _header(name: str) -> ModuleHeader:
@@ -69,3 +70,29 @@ def test_reset_contamination_passes_file_and_source_dependencies(monkeypatch: py
     assert calls[0]["current_file"] == "AlphaUnitC.x"
     assert calls[0]["current_library"] == "ProjectLib"
     assert calls[0]["source_dependencies"] == {"alphaunitc": {"alphaunita"}}
+
+
+def test_reset_contamination_skips_an_instance_whose_resolver_rejects_the_type(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    def reject_missing_type(
+        bp: BasePicture,
+        moduletype_name: str,
+        **kwargs: object,
+    ) -> ModuleTypeDef:
+        del bp, kwargs
+        calls.append(moduletype_name)
+        raise ValueError("missing module type")
+
+    monkeypatch.setattr(reset_module, "resolve_moduletype_def_strict", reject_missing_type)
+
+    instance = ModuleTypeInstance(header=_header("Missing"), moduletype_name="AbsentType")
+    bp = BasePicture(header=_header("Root"), submodules=[instance])
+    issues: list[VariableIssue] = []
+
+    detect_reset_contamination(bp, issues)
+
+    assert calls == ["AbsentType"]
+    assert issues == []

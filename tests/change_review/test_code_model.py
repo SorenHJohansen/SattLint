@@ -4,13 +4,17 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import cast
 
 from sattline_parser.ast import (
     Assignment,
     BasePicture,
     DataType,
+    Equation,
     IfStmt,
     MappingSource,
+    ModuleCode,
+    ModuleDef,
     ModuleHeader,
     ModuleTypeDef,
     ModuleTypeInstance,
@@ -20,8 +24,17 @@ from sattline_parser.ast import (
     VarRef,
 )
 
-from sattlint.change_review._code_model import _iter_assignment_targets, build_code_model
-from sattlint.core.semantic import build_source_snapshot_from_basepicture
+from sattlint.change_review._code_model import _iter_assignment_targets, _resolve_var_ref, build_code_model
+from sattlint.change_review._project_view import ProjectVersionView
+
+
+def _view(picture: BasePicture, tmp_path: Path, *, include_dependency_modules: bool = True) -> ProjectVersionView:
+    return ProjectVersionView.from_picture(
+        picture,
+        entry_file=tmp_path / "Demo.s",
+        workspace_root=tmp_path,
+        include_dependency_modules=include_dependency_modules,
+    )
 
 
 def test_record_fields_keep_only_target_declarations_but_index_dependency_provenance(tmp_path: Path) -> None:
@@ -46,9 +59,9 @@ def test_record_fields_keep_only_target_declarations_but_index_dependency_proven
             ),
         ],
     )
-    snapshot = build_source_snapshot_from_basepicture(picture, tmp_path / "Demo.s", workspace_root=tmp_path)
+    view = _view(picture, tmp_path)
 
-    model = build_code_model(snapshot, include_dependency_modules=False)
+    model = build_code_model(view, include_dependency_modules=False)
 
     assert [field.owner.field for field in model.declared_record_fields] == ["LocalField"]
     assert [owner.field for owner in model.record_fields.values()] == ["RemoteField"]
@@ -106,13 +119,9 @@ def test_connection_only_instance_is_kept_when_typedef_is_unavailable(tmp_path: 
         modulecode=None,
         moduledef=None,
     )
-    snapshot = build_source_snapshot_from_basepicture(
-        base_picture,
-        tmp_path / "Demo.s",
-        workspace_root=tmp_path,
-    )
+    view = _view(base_picture, tmp_path)
 
-    model = build_code_model(snapshot, include_dependency_modules=False)
+    model = build_code_model(view, include_dependency_modules=False)
     instance_model = next(module for module in model.modules if module.module_path == ("Root", "Valve"))
 
     assert instance_model.statements == ()
@@ -154,14 +163,41 @@ def test_casefold_colliding_moduletype_pair_is_not_cross_attributed(tmp_path: Pa
         modulecode=None,
         moduledef=None,
     )
-    snapshot = build_source_snapshot_from_basepicture(
-        base_picture,
-        tmp_path / "Root.s",
-        workspace_root=tmp_path,
-    )
+    view = _view(base_picture, tmp_path)
 
-    model = build_code_model(snapshot)
+    model = build_code_model(view)
     by_path = {module.module_path: module for module in model.modules}
 
     assert (by_path[("Root", "AInst")].name, by_path[("Root", "AInst")].origin_library) == ("Straße", "LibA")
     assert (by_path[("Root", "BInst")].name, by_path[("Root", "BInst")].origin_library) == ("STRASSE", "LibB")
+
+
+class _NamelessReference:
+    def __init__(self, span: SourceSpan) -> None:
+        self.name: object = None
+        self.span = span
+
+
+def test_non_string_reference_name_falls_back_to_resolved_occurrences(tmp_path: Path) -> None:
+    span = SourceSpan(start=10, end=14, line=3, column=5)
+    assignment = Assignment(target=VarRef(name="Flow", span=span), value=1)
+    picture = BasePicture(
+        header=ModuleHeader(name="Demo", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
+        localvariables=[Variable(name="Flow", datatype="integer")],
+        modulecode=ModuleCode(equationblocks=[Equation(name="Main", code=[assignment])]),
+        moduledef=ModuleDef(),
+    )
+    view = _view(picture, tmp_path)
+    reference = next(item for item in view.index.references if item.text == "Flow" and item.span == span)
+    expected_key = view.canonical_key_for_parser_key(reference.target_key)
+    assert expected_key is not None
+
+    fallback = _resolve_var_ref(
+        cast(VarRef, _NamelessReference(span)),
+        scope_keys={"flow": ("DEMO", "FLOW")},
+        view=view,
+        source_file=reference.file,
+        source_library=reference.library,
+    )
+
+    assert fallback == frozenset({expected_key})

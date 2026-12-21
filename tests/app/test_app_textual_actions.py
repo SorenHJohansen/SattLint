@@ -1311,7 +1311,9 @@ def test_textual_ast_refresh_failure_reports_issues_without_output(
 
     app_instance._finish_project_ast_refresh(result)
 
-    assert written == ["AST cache refresh reported issues. You can continue; the cache will rebuild on demand."]
+    assert written == [
+        "Parser AST cache refresh reported issues. You can continue; stale entries will rebuild on demand."
+    ]
     assert app_instance._ast_refresh_pending is False
     assert len(refreshed) == 1
 
@@ -1333,7 +1335,7 @@ def test_textual_ast_refresh_failure_writes_the_child_output(
 
     assert written == [
         "cache line",
-        "AST cache refresh reported issues. You can continue; the cache will rebuild on demand.",
+        "Parser AST cache refresh reported issues. You can continue; stale entries will rebuild on demand.",
     ]
 
 

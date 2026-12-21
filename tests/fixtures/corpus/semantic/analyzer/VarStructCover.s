@@ -38,6 +38,8 @@ TYPEDEFINITIONS
    ENDDEF (*WorkerType*);
 
    WriterType = MODULEDEFINITION DateCode_ 1
+   MODULEPARAMETERS
+      SharedValue: integer;
    ModuleDef
    ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )
    ModuleCode
@@ -46,6 +48,8 @@ TYPEDEFINITIONS
    ENDDEF (*WriterType*);
 
    ReaderAType = MODULEDEFINITION DateCode_ 1
+   MODULEPARAMETERS
+      SharedValue: integer;
    LOCALVARIABLES
       Observed: integer  := 0;
    ModuleDef
@@ -56,6 +60,8 @@ TYPEDEFINITIONS
    ENDDEF (*ReaderAType*);
 
    ReaderBType = MODULEDEFINITION DateCode_ 1
+   MODULEPARAMETERS
+      SharedValue: integer;
    LOCALVARIABLES
       Observed: integer  := 0;
    ModuleDef
@@ -66,6 +72,8 @@ TYPEDEFINITIONS
    ENDDEF (*ReaderBType*);
 
    ReaderCType = MODULEDEFINITION DateCode_ 1
+   MODULEPARAMETERS
+      SharedValue: integer;
    LOCALVARIABLES
       Observed: integer  := 0;
    ModuleDef
@@ -85,16 +93,16 @@ SUBMODULES
       Shared => SharedValue);
    Writer Invocation
       ( 0.3 , 0.0 , 0.0 , 0.2 , 0.2
-       ) : WriterType;
+       ) : WriterType ( SharedValue => SharedValue );
    ReaderA Invocation
       ( 0.0 , 0.3 , 0.0 , 0.2 , 0.2
-         ) : ReaderAType;
+         ) : ReaderAType ( SharedValue => SharedValue );
    ReaderB Invocation
       ( 0.3 , 0.3 , 0.0 , 0.2 , 0.2
-         ) : ReaderBType;
+         ) : ReaderBType ( SharedValue => SharedValue );
    ReaderC Invocation
       ( 0.6 , 0.3 , 0.0 , 0.2 , 0.2
-         ) : ReaderCType;
+         ) : ReaderCType ( SharedValue => SharedValue );
 
 ModuleDef
 ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )

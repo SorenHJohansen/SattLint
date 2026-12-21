@@ -10,8 +10,8 @@ from sattline_parser.models.ast_model import DataType, ScalarDatatype, Variable
 
 from sattlint.analyzers.variables import _variables_access as access_module
 from sattlint.models.usage import VariableUsage
-from sattlint.resolution import AccessKind, AmbiguousRecordError
-from sattlint.resolution.type_graph import TypeGraph
+from sattlint.parser_api import RecordGraph
+from sattlint.resolution import AccessKind, AmbiguousRecordInfo
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_access_contract_support import make_strict_access_helper
 from tests.helpers.variable_test_support import ns as _ns
@@ -19,8 +19,8 @@ from tests.helpers.variable_test_support import ns as _ns
 _mixin: Any = access_module.VariablesAccessMixin
 
 
-def _ambiguous_type_graph() -> TypeGraph:
-    return TypeGraph.from_datatypes(
+def _ambiguous_type_graph() -> RecordGraph:
+    return RecordGraph.from_datatypes(
         [
             DataType(
                 name="SharedRecord",
@@ -48,10 +48,20 @@ def _ambiguous_helper(*, fail_loudly: bool, unavailable_libraries: set[str]) -> 
         fail_loudly=fail_loudly,
         unavailable_libraries=unavailable_libraries,
     )
-    warned: list[AmbiguousRecordError] = []
+    warned: list[AmbiguousRecordInfo] = []
     helper._warn_ambiguous_record = warned.append
     helper.ambiguous_warnings = warned
     return helper
+
+
+def test_record_graph_accessor_prefers_record_graph_then_type_graph_then_empty() -> None:
+    record_graph = RecordGraph.from_datatypes(())
+
+    assert access_module._record_graph_of(_ns(record_graph=record_graph)) is record_graph
+    assert access_module._record_graph_of(_ns(type_graph=record_graph)) is record_graph
+    fallback = access_module._record_graph_of(_ns())
+    assert isinstance(fallback, RecordGraph)
+    assert fallback is not record_graph
 
 
 def test_strict_datatype_treats_opaque_builtin_types_as_leaves() -> None:
@@ -283,7 +293,7 @@ def test_access_mixin_forwards_the_remaining_helpers() -> None:
         analyzed_target_is_library=False,
         is_from_root_origin=_is_from_root_origin,
         site_stack=[],
-        type_graph=TypeGraph({}),
+        type_graph=RecordGraph.from_datatypes(()),
         fail_loudly=False,
         unavailable_libraries=set(),
         opaque_builtin_types={"opaque"},

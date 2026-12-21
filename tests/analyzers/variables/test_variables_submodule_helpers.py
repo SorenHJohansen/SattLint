@@ -18,9 +18,10 @@ from sattline_parser.models.ast_model import (
     Variable,
 )
 
-from sattlint.analyzers.variables import VariableIssue
+from sattlint.analyzers.variables import VariableIssue, VariablesAnalyzer
 from sattlint.analyzers.variables import _variables_submodules as variables_submodules_module
 from sattlint.analyzers.variables._variables_effect_flow import MappingPropagation
+from sattlint.resolution import ScopeContext
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import ns as _ns
 
@@ -94,6 +95,47 @@ def test_submodule_mapping_and_display_helpers() -> None:
         "Root",
         variables_submodules_module.decorate_segment("Pump", "MT", moduletype_name="PumpType"),
     ]
+
+
+def test_build_header_context_uses_the_child_fallback_when_the_parent_has_no_session() -> None:
+    analyzer = VariablesAnalyzer(BasePicture(header=ModuleHeader(name="Root", invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0))))
+    child_context = analyzer.context_builder.build_for_basepicture()
+    legacy_parent = ScopeContext(
+        env={},
+        param_mappings={},
+        module_path=["Other"],
+        display_module_path=["Other"],
+        current_library="ParentLib",
+        current_file="Parent.s",
+    )
+
+    context = variables_submodules_module._build_header_context(
+        child_context,
+        legacy_parent,
+        ["Root", "Child"],
+        ["Root<BP>", "Child<SM>"],
+    )
+
+    assert context._fallback is child_context._fallback
+    assert context.current_library == "ParentLib"
+    assert context.current_file == "Parent.s"
+    assert context.parent_context is legacy_parent
+
+
+def test_build_header_context_ignores_a_non_scope_parent() -> None:
+    analyzer = VariablesAnalyzer(BasePicture(header=ModuleHeader(name="Root", invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0))))
+    child_context = analyzer.context_builder.build_for_basepicture()
+
+    context = variables_submodules_module._build_header_context(
+        child_context,
+        object(),
+        ["Root", "Child"],
+        ["Root<BP>", "Child<SM>"],
+    )
+
+    assert context._fallback is child_context._fallback
+    assert context.current_library == child_context.current_library
+    assert context.current_file == child_context.current_file
 
 
 def test_frame_module_subtree_walks_code_in_the_frame_scope(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -453,6 +495,42 @@ def test_missing_typedef_and_singlemodule_branch_gaps(monkeypatch: pytest.Monkey
 
     assert propagate_calls == ["MissingType"]
     assert alias_links == []
+
+
+def test_moduletype_instance_unknown_to_the_context_builder_is_treated_as_external() -> None:
+    analyzed: list[str] = []
+
+    def _no_external_name(_name: str) -> bool:
+        return False
+
+    def _resolve_none(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    def _record_analyzed(*_args: object, **_kwargs: object) -> None:
+        analyzed.append("typedef")
+
+    helper = _ns(
+        is_external_typename=_no_external_name,
+        context_builder=_ns(resolve_moduletype=_resolve_none),
+        analyze_typedef_with_context=_record_analyzed,
+        moduletype_resolution_cache={},
+    )
+    child = ModuleTypeInstance(
+        header=ModuleHeader(name="Unknown", invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0)),
+        moduletype_name="AbsentType",
+        parametermappings=[],
+    )
+
+    variables_submodules_module._walk_moduletype_instance_subtree(
+        helper,
+        child,
+        _ns(current_library=None, env={}),
+        ["Root"],
+        ["Root", "Unknown"],
+        ["Root", "Unknown"],
+    )
+
+    assert analyzed == []
 
 
 def test_internal_typedef_and_frame_duplication_branch_gaps(monkeypatch: pytest.MonkeyPatch) -> None:

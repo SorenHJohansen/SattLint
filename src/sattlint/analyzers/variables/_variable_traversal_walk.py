@@ -37,9 +37,7 @@ from sattlint.parser_api import (
 )
 from sattlint.parser_api import format_expr as _format_expr
 
-from ...resolution import AccessKind
-from ...resolution.common import varname_base, varname_full
-from ...resolution.scope import ScopeContext
+from ...resolution import AccessKind, ScopeContext, varname_base, varname_full
 from ._variable_traversal_support import (
     _var_name_of,
 )

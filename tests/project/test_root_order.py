@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from sattlint.utils.root_order import ordered_root_entries, ordered_roots
 
 
@@ -55,3 +57,19 @@ def test_named_entries_keep_their_kind_and_order(tmp_path: Path) -> None:
     )
 
     assert ordered_root_entries(entries) == ((programs, "program"), (first_library, "library"))
+
+
+def test_empty_roots_keep_an_empty_order() -> None:
+    assert ordered_roots([]) == ()
+
+
+def test_unresolvable_root_keeps_the_written_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _directory(tmp_path, "Libs")
+
+    def _fail_resolve(self: Path, strict: bool = False) -> Path:
+        del self, strict
+        raise RuntimeError("symlink loop")
+
+    monkeypatch.setattr(Path, "resolve", _fail_resolve)
+
+    assert ordered_roots([root]) == (root,)

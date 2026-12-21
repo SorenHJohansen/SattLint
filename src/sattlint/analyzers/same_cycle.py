@@ -24,10 +24,8 @@ from sattlint.parser_api import (
     VarRef,
 )
 
-from ..resolution import AccessKind, decorate_segment
-from ..resolution.common import resolve_moduletype_def_strict
+from ..resolution import AccessKind, ScopeContext, decorate_segment
 from ..resolution.paths import CanonicalPath
-from ..resolution.scope import ScopeContext
 from ..utils.casefolding import identifier_key
 from .framework import AnalysisContext, AnalysisSharedArtifacts, Issue, empty_issues, format_report_header
 from .sfc._sfc_guard_logic import conflict_rep, paths_conflict
@@ -313,14 +311,12 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         child_path: list[str],
         child_display_path: list[str],
     ) -> None:
-        try:
-            moduletype = resolve_moduletype_def_strict(
-                self.bp,
-                instance.moduletype_name,
-                current_library=parent_context.current_library,
-                unavailable_libraries=self.unavailable_libraries,
-            )
-        except ValueError:
+        moduletype = self.context_builder.resolve_moduletype(
+            instance.moduletype_name,
+            current_library=parent_context.current_library,
+            current_file=getattr(parent_context, "current_file", None),
+        )
+        if moduletype is None:
             return
 
         if not self._is_from_root_origin(

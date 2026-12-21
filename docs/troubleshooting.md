@@ -156,15 +156,17 @@ output.
 
 ### Results look outdated
 
-- The AST cache is validated against file manifests; changing a source file or a
-  companion file invalidates the entry.
-- The analysis report cache also depends on analyzer settings and analyzer
-  behavior versions.
+- The parser's per-file AST cache validates each entry against the source
+  bytes; changing a source file or a companion file re-parses or invalidates
+  the result.
+- The analysis report cache also depends on file manifests, analyzer settings,
+  and analyzer behavior versions.
 - If a stored analyzer report is suspect, delete the cache directory or run
   with `--no-cache` to ignore reports for one run. Add `--refresh-ast` only
-  when the parsed project graph itself is suspect.
-- In the UI, opening a project refreshes the parsed project; rerun the analysis
-  after a large change.
+  when you want the target loaded through the parser instead of using a warm
+  cached-report shortcut.
+- In the UI, opening a project refreshes the parser AST cache by loading each
+  target; rerun the analysis after a large change.
 
 See [Caching and runs](caching-and-runs.md).
 
@@ -268,11 +270,11 @@ Analysis is CPU-bound. To understand a slow run:
 - compare the target load stages with analyzer durations;
 - try a focused analyzer selection to isolate the cost;
 - run with `--no-cache` once to tell a stale analyzer report from an analyzer
-  that is genuinely slow, and with `--refresh-ast` only if the parsed graph is
-  in question.
+  that is genuinely slow, and with `--refresh-ast` to load each target through
+  the parser instead of using a warm cached-report shortcut.
 
-A first run is slower because it builds the cache. Later runs reuse the parsed
-project graph when its manifest is still valid.
+A first run is slower because it builds the caches. Later runs reuse the
+parser's verified per-file ASTs and stored analyzer reports.
 
 ## Getting help
 

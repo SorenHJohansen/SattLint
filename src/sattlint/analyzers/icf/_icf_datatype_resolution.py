@@ -1,51 +1,35 @@
 from __future__ import annotations
 
-from sattlint.parser_api import ScalarDatatype, Variable
-
-from ...resolution.type_graph import FieldDef, TypeGraph, resolve_record
-from ...utils.casefolding import identifier_key
+from sattlint.parser_api import RecordField, RecordGraph, ScalarDatatype, Variable
 
 
 def _field_def(
-    type_graph: TypeGraph,
+    record_graph: RecordGraph,
     record_type: str,
     field_name: str,
     library: str | None,
-) -> tuple[FieldDef, str | None] | None:
-    """Resolve one field and report the library that declares the record.
-
-    The returned library becomes the lookup scope for the field's own datatype,
-    because a field's type belongs to the library that declares the record. ICF
-    validation has no warning channel per entry, so an undecidable record name
-    leaves the field unresolved.
-    """
-    record = resolve_record(type_graph, record_type, library=library)
-    if record is None:
+) -> tuple[RecordField, str | None] | None:
+    """Resolve one field and report the library that declares the record."""
+    resolution = record_graph.lookup_field(record_type, field_name, library=library)
+    if not resolution.resolved or resolution.field is None or resolution.record is None:
         return None
-    field_def = record.fields_by_key.get(identifier_key(field_name))
-    if field_def is None:
-        return None
-    return field_def, record.library
+    return resolution.field, resolution.record.owner.library
 
 
 def resolve_leaf_datatype(
-    type_graph: TypeGraph,
+    record_graph: RecordGraph,
     root_var: Variable,
     field_segments: list[str],
     *,
     library: str | None = None,
 ) -> ScalarDatatype | str | None:
-    """Walk a reference down to its leaf datatype.
-
-    ``library`` is the library whose module the ICF entry addresses. An
-    undecidable record name has no known layout, so the leaf stays unresolved.
-    """
+    """Walk a reference down to its leaf datatype through the parser record graph."""
     current_type: ScalarDatatype | str = root_var.datatype
     field_library = library
     for field in field_segments:
         if isinstance(current_type, ScalarDatatype):
             return None
-        resolved = _field_def(type_graph, str(current_type), field, field_library)
+        resolved = _field_def(record_graph, str(current_type), field, field_library)
         if resolved is None:
             return None
         field_def, field_library = resolved
@@ -54,7 +38,7 @@ def resolve_leaf_datatype(
 
 
 def resolve_record_datatype(
-    type_graph: TypeGraph,
+    record_graph: RecordGraph,
     root_datatype: ScalarDatatype | str | None,
     field_segments: list[str],
     *,
@@ -64,11 +48,9 @@ def resolve_record_datatype(
     current_type: ScalarDatatype | str | None = root_datatype
     field_library = library
     for field in field_segments:
-        if isinstance(current_type, ScalarDatatype):
+        if isinstance(current_type, ScalarDatatype) or current_type is None:
             return None
-        if current_type is None:
-            return None
-        resolved = _field_def(type_graph, str(current_type), field, field_library)
+        resolved = _field_def(record_graph, str(current_type), field, field_library)
         if resolved is None:
             return None
         field_def, field_library = resolved

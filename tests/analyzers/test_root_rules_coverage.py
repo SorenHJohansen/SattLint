@@ -10,8 +10,10 @@ cyclomatic node counting, and library-contract parameter values.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import cast
 
+import pytest
 from sattline_parser.ast import MappingSource
 from sattline_parser.models.ast_model import (
     Assignment,
@@ -70,11 +72,13 @@ from sattlint.analyzers.comment_code import _comment_module_paths, _comment_stru
 from sattlint.analyzers.cyclomatic_complexity import analyze_cyclomatic_complexity
 from sattlint.analyzers.framework import AnalysisContext, Issue
 from sattlint.analyzers.library_contracts import LibraryContractsReport
+from sattlint.analyzers.library_contracts import _mappings as mappings_module
 from sattlint.analyzers.library_contracts._identity import LibraryContractIdentityChecker
 from sattlint.analyzers.library_contracts._mappings import ContractResolver
 from sattlint.analyzers.moduletype_usage import analyze_moduletype_usage
 from sattlint.models.load_diagnostics import LoadDiagnostics
 from sattlint.models.project_graph import ProjectGraph
+from sattlint.parser_api import MappingSourceKind
 from sattlint.utils.casefolding import identifier_key
 
 
@@ -752,6 +756,91 @@ def test_contract_parameter_value_keeps_a_global_reference_display() -> None:
         "reference",
         identifier_key("ConfiguredUsage"),
         "GLOBAL  ConfiguredUsage ",
+    )
+
+
+def test_contract_parameter_value_keeps_a_mapped_variable_reference_display() -> None:
+    moduletype = _contract_moduletype(parameters=[Variable(name="Usage", datatype=ScalarDatatype.IDENTSTRING)])
+    resolver = ContractResolver(BasePicture(header=_hdr("Root")))
+
+    value = resolver.parameter_value(
+        _contract_instance("Header1", [_reference_mapping("Usage", "ConfiguredUsage")]),
+        moduletype,
+        "Usage",
+    )
+
+    assert (value.kind, value.value, value.display) == (
+        "reference",
+        identifier_key("ConfiguredUsage"),
+        "ConfiguredUsage",
+    )
+
+
+def test_contract_parameter_value_uses_contract_formals_and_rejects_missing_or_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    moduletype = _contract_moduletype(parameters=[Variable(name="Usage", datatype=ScalarDatatype.IDENTSTRING)])
+    resolver = ContractResolver(BasePicture(header=_hdr("Root")))
+    instance = _contract_instance("Header1", [])
+
+    def install_formals(formals: tuple[SimpleNamespace, ...]) -> None:
+        def fake_contract(*_args: object, **_kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(mappings=(), formals=formals)
+
+        monkeypatch.setattr(mappings_module, "module_contract", fake_contract)
+
+    install_formals(())
+    missing = resolver.parameter_value(instance, moduletype, "Usage", module_path=["Root", "Header1"])
+    assert (missing.kind, missing.value, missing.display) == ("unknown", None, "Usage is not configured")
+
+    install_formals((SimpleNamespace(name="Usage", initializer=None),))
+    unset = resolver.parameter_value(instance, moduletype, "Usage", module_path=["Root", "Header1"])
+    assert (unset.kind, unset.value, unset.display) == ("unknown", None, "Usage is not configured")
+
+    install_formals((SimpleNamespace(name="Usage", initializer="  Auto  "),))
+    defaulted = resolver.parameter_value(instance, moduletype, "Usage", module_path=["Root", "Header1"])
+    assert (defaulted.kind, defaulted.value, defaulted.display) == ("default", "auto", "'  Auto  '")
+
+
+def test_contract_parameter_value_reports_empty_contract_mapping_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    moduletype = _contract_moduletype(parameters=[Variable(name="Usage", datatype=ScalarDatatype.IDENTSTRING)])
+    resolver = ContractResolver(BasePicture(header=_hdr("Root")))
+    instance = _contract_instance("Header1", [])
+
+    def mapping(
+        *,
+        source_kind: MappingSourceKind,
+        source_path: tuple[str, ...] = (),
+        source_text: str | None = None,
+    ) -> SimpleNamespace:
+        return SimpleNamespace(
+            target_name="Usage",
+            selected=True,
+            source_kind=source_kind,
+            literal_value=None,
+            source_literal=None,
+            source_path=source_path,
+            source_text=source_text,
+        )
+
+    def install_mapping(value: SimpleNamespace) -> None:
+        def fake_contract(*_args: object, **_kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(mappings=(value,), formals=())
+
+        monkeypatch.setattr(mappings_module, "module_contract", fake_contract)
+
+    install_mapping(mapping(source_kind=MappingSourceKind.LITERAL))
+    literal = resolver.parameter_value(instance, moduletype, "Usage", module_path=["Root", "Header1"])
+    assert (literal.kind, literal.value, literal.display) == ("unknown", None, "empty literal mapping")
+
+    install_mapping(mapping(source_kind=MappingSourceKind.VARIABLE, source_text=None))
+    reference = resolver.parameter_value(instance, moduletype, "Usage", module_path=["Root", "Header1"])
+    assert (reference.kind, reference.value, reference.display) == (
+        "unknown",
+        None,
+        "unmapped variable reference",
     )
 
 

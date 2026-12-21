@@ -24,7 +24,7 @@ flowchart TB
     subgraph Analysis["Analysis layer"]
         Registry["Analyzer registry"]
         Analyzers["Analyzers"]
-        Core["Semantic snapshot and resolution"]
+        Core["Parser semantic adapter and resolution"]
         Project["Project loading and cache"]
         Models["Project graph and issue models"]
         ChangeReview["Change Review"]
@@ -67,8 +67,8 @@ context.
 | `src/sattlint/findings/` | Neutral finding contract: framework issues, report protocol, per-kind metadata, and the analysis finding record shared by reporting, runs, CLI and UI. |
 | `src/sattlint/config/` | Configuration types, defaults, validation, TOML I/O, paths, string capacities, self-check. |
 | `src/sattlint/project/` | `.slproj` model and I/O, parser binding, parser adapter, loading orchestration, project support helpers, project cache bridge. |
-| `src/sattlint/core/` | Semantic snapshot, semantic index, syntax helpers, call signatures, origin matching, logging, profiling, timings, terminal utilities. |
-| `src/sattlint/resolution/` | Canonical paths and symbol table, record type graph, scope contexts, access graph, module-type resolution, alias helpers. |
+| `src/sattlint/core/` | Syntax and call-signature helpers, origin matching, logging, profiling, timings, terminal utilities. |
+| `src/sattlint/resolution/` | Parser semantic adapter, canonical paths, scope contexts, access graph, analyzer lookup helpers. |
 | `src/sattlint/analyzers/` | Analyzer implementations, registry, framework primitives, shared helpers, in-process analyzer registration, string inference. |
 | `src/sattlint/models/` | Project graph, variable issue models, validation notices, usage models. |
 | `src/sattlint/graphics/` | Graphics companion attachment, PictureDisplay path resolution, asset checks. |
@@ -76,7 +76,7 @@ context.
 | `src/sattlint/reporting/` | Report models and human-readable rendering. |
 | `src/sattlint/runs/` | Run record types, persistence, and stable finding acknowledgement keys. |
 | `src/sattlint/change_review/` | Semantic diff, impact selection, review model, serialization, artifacts. |
-| `src/sattlint/cache/` | AST cache, analysis report cache, cache key construction, pruning. |
+| `src/sattlint/cache/` | Analysis report cache, cache key construction, signed manifests, pruning. |
 | `src/sattlint/utils/` | Small shared utilities such as casefolding and comment scanning. |
 | `src/sattlint/parser_api.py` | The single import surface for the external parser package. |
 
@@ -110,7 +110,7 @@ flowchart LR
 The application layer is the seam shared by both surfaces:
 
 - `application/project.py` exposes project iteration, target loading, library
-  detection, source selection, and AST cache refresh.
+  detection, source selection, and parser AST cache refresh.
 - `application/analyze.py` exposes the public analysis actions.
 - `application/checks.py` owns a run: analyzer selection, self-check, target
   iteration, per-run analyzers, cancellation, and run persistence.
@@ -122,7 +122,7 @@ The application layer is the seam shared by both surfaces:
 - `application/findings.py` normalizes heterogeneous report issues into the
   single finding model.
 - `application/inspect.py` loads one target for read-only module, mapping, and
-  semantic snapshot queries behind the `inspect` command.
+  parser-index queries behind the `inspect` command.
 - `application/checks_records.py` converts a result into a stored run record.
 - `application/change_review.py` binds Change Review generation to the
   configured project for the UI.
@@ -200,13 +200,14 @@ count.
   names, warnings, typed failures, unavailable libraries, suppressed and root
   diagnostics), and `CacheProvenance` (cache key, manifest files, whether the
   graph came from cache).
-- `cache/` owns the AST cache and analysis report cache, their keys, manifests,
-  signatures, and pruning. It reads and writes bytes, never text.
+- `cache/` owns the analysis report cache, its keys, manifests, signatures, and
+  pruning; the parser owns per-file parsed ASTs. It reads and writes bytes,
+  never text.
 - `runs/` owns run records, sidecars, schema handling, pruning, and the
   checked-in baseline. It imports the finding model for serialization but does
   not import the analysis pipeline.
 - `change_review/` owns the semantic diff, impact selection, review model, and
-  HTML reports. It reuses `SemanticSnapshot` and the code model, runs
+  HTML reports. It reuses the parser project index and the code model, runs
   no analyzers, and never depends on analyzer results.
 
 ## Parser boundary
@@ -224,7 +225,7 @@ SattLint owns:
 
 - parser binding from configuration;
 - translation of parser diagnostics into SattLint policy;
-- semantic validation and indexing into `ProjectGraph`;
+- conversion of parser facts into `ProjectGraph`;
 - graphics attachment, workspace asset verification, and notice wording;
 - analyzers, reporting, run history, and presentation.
 
@@ -232,7 +233,7 @@ SattLint owns:
 symbols. This keeps an import boundary that tests can verify and makes a parser
 upgrade a deliberate, reviewable change.
 
-## Project graph and semantic snapshot
+## Project graph and parser semantic view
 
 Two related structures represent a loaded project:
 
@@ -244,16 +245,18 @@ Two related structures represent a loaded project:
 - library and source dependencies;
 - `diagnostics`, a `LoadDiagnostics` value with missing names, warnings, typed
   failures, unavailable libraries, and suppressed and root parser diagnostics;
-- `cache_provenance`, a `CacheProvenance` value with the cache key, manifest
-  files, and whether the graph was restored from cache;
+- `cache_provenance`, a `CacheProvenance` value with the cache key and manifest
+  files;
 - `timings`, a `LoadTimings` value with per-stage, per-program, and graphics
   durations;
-- graphics attachments.
+- graphics attachments;
+- the live parser project when the load kept it, excluded from pickled state.
 
-**`SemanticSnapshot`** is the query facade built from a loaded project. It
-holds canonical symbol definitions, a symbol table, a type graph, references,
-and call signatures. It is immutable, and its lookup methods are
-case-insensitive.
+**`ProjectIndex`** is the parser's query facade over the loaded project. It
+holds canonical definitions, references, calls, scopes, record layouts, module
+trees, and contracts. SattLint keeps only an analyzer-facing adapter and the
+access graph it records during analysis; it does not keep a second semantic
+snapshot.
 
 See [Project loading](project-loading.md) and
 [Resolution and semantics](resolution-and-semantics.md).

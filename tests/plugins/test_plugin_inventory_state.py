@@ -172,6 +172,35 @@ def test_plugin_state_concurrent_updates_keep_all_entries(tmp_path: Path) -> Non
     assert sorted(item.name for item in tmp_path.iterdir()) == ["plugins.json"]
 
 
+def test_plugin_state_lock_retries_transient_permission_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "plugins.json"
+    lock_path = tmp_path / "plugins.json.lock"
+    original_open = state_module.os.open
+    attempts = 0
+
+    def _open(
+        path_arg: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        flags: int,
+        mode: int = 0o777,
+    ) -> int:
+        nonlocal attempts
+        if path_arg == lock_path and attempts == 0:
+            attempts += 1
+            raise PermissionError("lock file is being deleted")
+        return original_open(path_arg, flags, mode)
+
+    monkeypatch.setattr(state_module.os, "open", _open)
+
+    state_module.save_plugin_state(PluginState(disabled=frozenset({"my-plugin"})), path)
+
+    assert attempts == 1
+    assert not lock_path.exists()
+    assert state_module.load_plugin_state(path).disabled == frozenset({"my-plugin"})
+
+
 def test_plugin_state_read_and_decode_errors_are_reported(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,

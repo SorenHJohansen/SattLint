@@ -9,9 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from sattlint.parser_api import BasePicture, ParameterMapping, SLExpression, Variable
-from sattlint.resolution import AccessKind, decorate_segment
-from sattlint.resolution.common import varname_base
-from sattlint.resolution.scope import ScopeContext, find_nearest_declaration
+from sattlint.resolution import AccessKind, ScopeContext, decorate_segment, find_nearest_declaration, varname_base
 
 from ...core.call_signatures import resolve_call_signature
 from ...utils.casefolding import identifier_key
@@ -545,14 +543,26 @@ class EffectFlowTracker:
         if decl_path:
             display_path.append(decorate_segment(decl_path[0], "BP"))
             display_path.extend(decl_path[1:])
-        use_context = ScopeContext(
-            env=parent_env,
-            param_mappings={},
-            module_path=decl_path.copy(),
-            display_module_path=display_path,
-            current_file=parent_context.current_file if parent_context is not None else None,
-            parent_context=None,
-        )
+        if parent_context is not None and parent_context.session is not None:
+            lexical = parent_context.session.scope_at_logical(decl_path)
+            use_context = ScopeContext(
+                session=parent_context.session,
+                primary=lexical,
+                module_path=decl_path.copy(),
+                display_module_path=display_path,
+                current_library=parent_context.current_library,
+                current_file=parent_context.current_file,
+                parent_context=None,
+            )
+        else:
+            use_context = ScopeContext(
+                env=parent_env,
+                param_mappings={},
+                module_path=decl_path.copy(),
+                display_module_path=display_path,
+                current_file=parent_context.current_file if parent_context is not None else None,
+                parent_context=None,
+            )
 
         usage = self._get_usage(src_var)
         if source_field_path:

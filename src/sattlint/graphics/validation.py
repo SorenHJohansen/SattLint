@@ -9,14 +9,12 @@ PictureDisplay asset verification.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, TypedDict, TypeIs
 
 from sattlint.parser_api import (
     GraphicsBinding,
-    GraphicsFieldBinding,
     GraphicsMessage,
     GraphicsModel,
     GraphicsPathRow,
@@ -268,70 +266,6 @@ def _graphics_binding(binding: GraphicsBinding) -> GraphicsBinding:
     return replace(binding, value=VarRef(name=raw_name, span=span))
 
 
-def _binding_from_field(field: GraphicsFieldBinding) -> GraphicsBinding | None:
-    """Project one parser record-field binding onto the public binding shape."""
-    if field.kind == "none":
-        return None
-    normalized = field.normalized_payload if field.normalized_payload is not None else (field.payload or "")
-    display_payload = normalized.rstrip()
-    if not display_payload:
-        return None
-    span = field.position_map.span(0, len(display_payload)) if field.position_map is not None else field.span
-    value = {"var_name": display_payload, "span": span} if field.kind == "var" else field.parsed_value
-    return GraphicsBinding(
-        kind=field.kind,
-        raw_text=display_payload,
-        value=value,
-        span=span,
-        stored_value=field.stored_value,
-        declared_length=field.declared_length,
-        separator=field.separator,
-        payload=field.payload,
-        payload_bytes=field.payload_bytes,
-        effective_text=field.effective_text,
-        expected_datatype=field.expected_datatype,
-        parsed_value=field.parsed_value,
-        conversion=field.conversion or "none",
-        normalized_payload=field.normalized_payload,
-        position_map=field.position_map,
-    )
-
-
-def _iter_record_bindings(model: GraphicsModel) -> Iterator[GraphicsFieldBinding]:
-    """Yield every binding field inside the records the parser models."""
-    for history in model.history_graphs:
-        yield history.enable
-        for curve in history.curves:
-            yield curve.variable
-            yield curve.journal_node
-            yield curve.journal_name
-            yield curve.journal_tag
-            yield from curve.colour_bindings
-    for bar in model.bar_graphs:
-        yield bar.enable
-    for selector in model.string_selectors:
-        yield selector.enable
-        yield selector.integer_selector
-        yield selector.display_colour_binding
-    for display in model.picture_display_records:
-        for binding in (
-            display.enable,
-            display.integer_index_binding,
-            display.display_colour_binding,
-            display.zoom_binding,
-        ):
-            if binding is not None:
-                yield binding
-        table = display.picture_table
-        if table is None:
-            continue
-        for entry in table.entries:
-            if entry.target.binding is not None:
-                yield entry.target.binding
-        if table.default_picture.binding is not None:
-            yield table.default_picture.binding
-
-
 def _binding_key(binding: GraphicsBinding) -> tuple[str, int | None, int | None, str]:
     span = binding.span
     return (
@@ -343,18 +277,10 @@ def _binding_key(binding: GraphicsBinding) -> tuple[str, int | None, int | None,
 
 
 def _collect_bindings(model: GraphicsModel) -> tuple[tuple[GraphicsBinding, ...], tuple[GraphicsBinding, ...]]:
+    """Split the parser's authoritative and uncertain binding lists."""
     authoritative: list[GraphicsBinding] = []
     seen: set[tuple[str, int | None, int | None, str]] = set()
     for binding in model.bindings:
-        key = _binding_key(binding)
-        if key in seen:
-            continue
-        seen.add(key)
-        authoritative.append(binding)
-    for field in _iter_record_bindings(model):
-        binding = _binding_from_field(field)
-        if binding is None:
-            continue
         key = _binding_key(binding)
         if key in seen:
             continue

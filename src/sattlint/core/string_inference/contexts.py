@@ -21,8 +21,7 @@ from sattlint.parser_api import (
     Variable,
 )
 
-from ...resolution.common import varname_full
-from ...resolution.scope import ScopeContext
+from ...resolution import ScopeContext, varname_full
 from ...utils.casefolding import identifier_key, unit_equal, unit_key
 from .models import StringSlot, StringSlotKey
 

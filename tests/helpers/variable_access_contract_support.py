@@ -8,7 +8,7 @@ from sattlint.analyzers import _dependency_usage_scope_support as dependency_sco
 from sattlint.analyzers.dataflow import DataflowAnalyzer
 from sattlint.analyzers.variables import _variables_access as variables_access_module
 from sattlint.analyzers.variables import _variables_contracts as variables_contracts_module
-from sattlint.resolution.type_graph import TypeGraph
+from sattlint.parser_api import RecordGraph
 
 variables_access_impl = variables_access_module
 variables_contracts_impl = variables_contracts_module
@@ -32,7 +32,7 @@ def make_strict_access_helper(
     fail_loudly: bool = False,
     unavailable_libraries: set[str] | None = None,
     opaque_builtin_types: set[str] | None = None,
-    type_graph: TypeGraph | None = None,
+    type_graph: RecordGraph | None = None,
     warnings: list[str] | None = None,
 ) -> Any:
     """Build the duck-typed access state the module-level helpers expect."""
@@ -40,7 +40,7 @@ def make_strict_access_helper(
         fail_loudly=fail_loudly,
         unavailable_libraries=set() if unavailable_libraries is None else unavailable_libraries,
         opaque_builtin_types=opaque_builtin_types or {"opaque"},
-        type_graph=type_graph or TypeGraph.from_datatypes([]),
+        type_graph=type_graph or RecordGraph.from_datatypes(()),
         site_stack=["site"],
         warn=(warnings if warnings is not None else []).append,
     )

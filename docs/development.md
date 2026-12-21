@@ -161,10 +161,10 @@ The explicit modes separate cache states:
 
 - `cold`: first cache-enabled unsaved run in the fresh tree.
 - `warm`: second unsaved run with reusable analyzer reports.
-- `no_cache`: `--no-cache` after cold, so graph cache reuse is exercised while
-  report reuse is bypassed.
+- `no_cache`: `--no-cache` after cold, so parser per-file cache reuse is
+  exercised while report reuse is bypassed.
 - `refresh_ast`: `--no-cache --refresh-ast` after cold, so the parser per-file
-  cache is warm, the graph cache is bypassed, and the graph is rebuilt.
+  cache is warm and the cached-target shortcut is bypassed.
 - `saved`: second stored run in the tree, priming the first stored run so the
   run record and history sidecars exist.
 - `edit`: stored run after one generated unit changed.
@@ -236,13 +236,10 @@ local run. The default shape has 3 layers, 2 units per layer, 200 module types
 per unit, 1 top-level instance, 1 nested instance, and 80 body repetitions per
 type. It reports 1,200 module-type definitions (2,400 record and module type
 definitions overall), 2,800 concrete contexts, 8,400 mapping links, and 8,400
-unique mapping links. A local parse/index probe with a lightweight per-target
-analyzer produced a 101.9 MB (97.2 MiB) cached graph payload per target and
-peaked around 1.47 GB RSS in 185 seconds, so the opt-in gate requires the
-largest cached AST payload to clear the old 64 MiB ceiling and remain within the
-cache entry ceiling, checks structural floors of at least 1,000 definitions,
-contexts, mapping links, and unique links, and uses generous 4,096 MB RSS and
-1,800 second per-run ceilings. It is never part of the default CI benchmark:
+unique mapping links. The opt-in gate checks structural floors of at least
+1,000 definitions, contexts, mapping links, and unique links, plus generous
+4,096 MB RSS and 1,800 second per-run ceilings. It is never part of the default
+CI benchmark:
 
 ```bash
 uv run python -m bench.run_benchmark --large-fixture --repeats 1 --json-out /tmp/benchmark-large.json
@@ -262,21 +259,20 @@ mapping in `bench/run_benchmark.py`:
 
 | Ratio | Limit | Catches |
 | --- | --- | --- |
-| `warm_over_cold` | 0.30 | Report cache not used on the second run. |
+| `warm_over_cold` | 0.35 | Report cache not used on the second run. |
 | `saved_over_unsaved` | 3.0 | A stored run rebuilding the graph the fast path avoids. |
-| `refresh_over_cold` | 0.90 | Parser per-file cache not reused during a graph rebuild. |
-| `graph_warm_over_cold` | 0.65 | AST graph cache rejected or bypassed with report cache off. |
+| `refresh_over_cold` | 0.98 | Parser per-file cache not reused during a load with report reuse bypassed. |
+| `graph_warm_over_cold` | 0.98 | Parser per-file cache rejected or bypassed with report reuse off. |
 | `large_over_small` | 6.0 | Superlinear scaling with the target count. |
 | `per_line_cost` | 2.0 | Superlinear scaling with the unit size. |
 | `edit_over_warm` | 6.0 | A one-unit edit invalidating the whole cache. |
 
-Local `--repeats 1` calibration on the default scenarios measured a worst-case
-`refresh_over_cold` of about 0.79 and `graph_warm_over_cold` of about 0.45;
-losing the parser cache moves refresh toward 1.0, and losing the graph cache
-moves graph-warm toward the refresh ratio. Ratios are recomputed from the
-current run on every CI run, so CI needs no checked-in timing baseline. A
-uniform slowdown keeps every ratio stable, so ratios alone do not catch it; the
-optional absolute comparison below is the local signal for that case.
+Local `--repeats 1` calibration on the default scenarios measured worst-case
+`refresh_over_cold` and `graph_warm_over_cold` ratios near 0.90; losing the
+parser cache moves both toward 1.0. Ratios are recomputed from the current run
+on every CI run, so CI needs no checked-in timing baseline. A uniform slowdown
+keeps every ratio stable, so ratios alone do not catch it; the optional
+absolute comparison below is the local signal for that case.
 
 ### Optional absolute comparison
 

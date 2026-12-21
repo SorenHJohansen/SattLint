@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from sattlint.resolution.common import ResolvedModulePath
+from sattlint.resolution import ResolvedModulePath
 from tests.analyzers.test_icf_helpers import (
     BasePicture,
     ModuleTypeDef,

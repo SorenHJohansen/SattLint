@@ -29,8 +29,7 @@ from sattlint.parser_api import (
 
 from ...core.call_signatures import resolve_call_signature
 from ...reporting.variables_report import IssueKind, RecordComponentOrderIssue
-from ...resolution import AccessKind, resolve_record
-from ...resolution.scope import ScopeContext
+from ...resolution import AccessKind, ScopeContext, resolve_record_type
 from ...utils.casefolding import identifier_key, is_anytype_name
 from ..shared._array_builtins import get_dynamic_array_builtin_spec
 from ._variable_traversal_objects import (
@@ -109,16 +108,7 @@ def _repath_context(
     module_path: list[str],
     display_module_path: list[str],
 ) -> ScopeContext:
-    return ScopeContext(
-        env=context.env,
-        param_mappings={},
-        module_path=module_path,
-        display_module_path=display_module_path,
-        moduleparameter_keys=context.moduleparameter_keys,
-        current_library=context.current_library,
-        current_file=context.current_file,
-        parent_context=context,
-    )
+    return context.with_path(module_path, display_module_path)
 
 
 def _handle_status_argument(
@@ -195,8 +185,11 @@ def _record_component_field_name(
     if not isinstance(current_type, str):
         return None
 
-    record_type = resolve_record(
-        self.type_graph,
+    record_graph = getattr(self, "record_graph", None) or getattr(self, "type_graph", None)
+    if record_graph is None:
+        return None
+    record_type = resolve_record_type(
+        record_graph,
         current_type,
         library=library,
         on_ambiguity=self._warn_ambiguous_record,
@@ -204,7 +197,7 @@ def _record_component_field_name(
     if record_type is None:
         return None
 
-    fields = list(record_type.fields_by_key.values())
+    fields = list(record_type.fields)
     if component_index > len(fields):
         return None
     return fields[component_index - 1].name

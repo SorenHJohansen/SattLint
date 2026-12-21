@@ -16,7 +16,6 @@ import pytest
 from sattlint import cache as cache_module
 from sattlint.cache import AnalysisReportCache
 from sattlint.cache import classes as cache_classes
-from sattlint.cache.classes import ASTCache
 from sattlint.models.cache_provenance import CacheProvenance
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.project.cache import run_with_analysis_report_cache
@@ -190,58 +189,3 @@ def test_a_memoized_verdict_does_not_survive_a_same_size_edit(tmp_path: Path) ->
         pytest.skip("this filesystem does not record a distinct change instant")
 
     assert cache.load("key") is None
-
-
-def test_ast_cache_construction_does_not_verify_every_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    source = _source(tmp_path)
-    cache = ASTCache(tmp_path / "caches")
-    for index in range(8):
-        cache.save(f"key-{index}", project={"generation": index}, files=[source])
-
-    reads: list[Path] = []
-    real_load = cache_module._load_manifest_payload
-
-    def counting_load(path: Path, *, cache_key: str) -> object:
-        reads.append(path)
-        return real_load(path, cache_key=cache_key)
-
-    monkeypatch.setattr(cache_module, "_load_manifest_payload", counting_load)
-
-    rebuilt = ASTCache(tmp_path / "caches")
-
-    assert reads == []
-    assert rebuilt.drain_startup_prune_result().ast_payload_entries == 0
-
-    monkeypatch.setattr(cache_module, "_load_manifest_payload", real_load)
-    # The keyed read still verifies the manifest fully.
-    assert rebuilt.has_cache_artifact("key-0") is True
-    assert rebuilt.load_validated("key-0") is not None
-
-
-def test_ast_cache_construction_still_removes_a_payload_without_a_manifest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = _source(tmp_path)
-    cache = ASTCache(tmp_path / "caches")
-    cache.save("key", project={"generation": 1}, files=[source])
-    (cache.cache_dir / "orphan.pickle").write_bytes(b"junk")
-    (cache.cache_dir / "stray.manifest.json").write_bytes(b"SATTLINT-MANIFEST-V2\n" + b"j" * 64 + b"\n{}")
-
-    reads: list[Path] = []
-    real_load = cache_module._load_manifest_payload
-
-    def fail_load(path: Path, *, cache_key: str) -> object:
-        reads.append(path)
-        raise AssertionError("startup must not verify a manifest")
-
-    monkeypatch.setattr(cache_module, "_load_manifest_payload", fail_load)
-
-    rebuilt = ASTCache(tmp_path / "caches")
-
-    assert reads == []
-    result = rebuilt.drain_startup_prune_result()
-    assert result.ast_payload_entries == 1
-    assert result.ast_manifest_entries == 1
-
-    monkeypatch.setattr(cache_module, "_load_manifest_payload", real_load)
-    assert rebuilt.load_validated("key") is not None

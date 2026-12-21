@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from sattlint.cache import ASTCache, compute_cache_key
+from sattlint.cache import compute_cache_key
 from sattlint.config import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
 from sattlint.core.progress import AnalysisProgressEvent, ProgressCallback, ProgressPhase
@@ -65,13 +65,13 @@ def _load(
     cfg: ConfigDict,
     *,
     target_name: str,
-    refresh_ast: bool,
-    collect_stage_timings: bool,
+    refresh_ast: bool = False,
+    collect_stage_timings: bool = False,
 ) -> tuple[BasePicture, ProjectGraph]:
+    del refresh_ast
     return loading_module.load_project(
         cfg,
         target_name,
-        refresh_ast=refresh_ast,
         collect_stage_timings=collect_stage_timings,
         require_analyzed_targets_fn=require_analyzed_targets,
         cache_key_for_target_fn=lambda key_cfg, name: cache_key_for_target(
@@ -80,10 +80,9 @@ def _load(
             compute_cache_key_fn=compute_cache_key,
         ),
         target_load_error_factory=None,
-        # A hermetic load: no AST cache, so the only file discovery in the test
-        # is the parser's own.
+        # A hermetic load: no parser cache, so the only file discovery in the
+        # test is the parser's own.
         get_cache_dir_fn=lambda: None,
-        ast_cache_cls=ASTCache,
     )
 
 
@@ -132,7 +131,7 @@ def test_session_writes_a_fresh_index_after_it_ends(tmp_path: Path, monkeypatch:
     assert len(created) == 1
     assert loading_module._LOAD_SESSIONS == []
 
-    _load(cfg, target_name="TargetA", refresh_ast=True, collect_stage_timings=False)
+    _load(cfg, target_name="TargetA", collect_stage_timings=False)
 
     # The ended session's index is gone, so the next load builds its own.
     assert len(created) == 2

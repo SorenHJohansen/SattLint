@@ -43,9 +43,8 @@ from sattlint.analyzers.variables._variables_effect_flow import (
 from sattlint.analyzers.variables._variables_execution import VariablesExecutionMixin
 from sattlint.analyzers.variables._variables_submodules import VariablesSubmodulesMixin
 from sattlint.models.usage import VariableUsage
-from sattlint.resolution import AccessKind
-from sattlint.resolution.scope import ScopeContext
-from sattlint.resolution.type_graph import TypeGraph
+from sattlint.parser_api import RecordGraph
+from sattlint.resolution import AccessKind, ScopeContext
 from sattlint.utils.casefolding import identifier_key
 from tests.analyzers.variables.test_variables_effect_flow import (
     _ResolveContext,
@@ -758,7 +757,7 @@ def test_leaf_index_reports_ambiguous_and_unknown_record_issues() -> None:
     warnings: list[object] = []
     ambiguous_helper = _ns(
         datatype_leaf_index_cache=None,
-        type_graph=TypeGraph.from_datatypes(_duplicate_datatypes()),
+        type_graph=RecordGraph.from_datatypes(_duplicate_datatypes()),
         _warn_ambiguous_record=warnings.append,
     )
 
@@ -771,7 +770,7 @@ def test_leaf_index_reports_ambiguous_and_unknown_record_issues() -> None:
     unknown_warnings: list[object] = []
     unknown_helper = _ns(
         datatype_leaf_index_cache=None,
-        type_graph=TypeGraph.from_datatypes([]),
+        type_graph=RecordGraph.from_datatypes([]),
         _warn_ambiguous_record=unknown_warnings.append,
     )
 
@@ -898,7 +897,7 @@ def test_field_asymmetry_skips_read_only_when_the_whole_record_is_written() -> N
 def test_is_const_field_rejects_a_path_through_a_scalar_field() -> None:
     inner = _record_type("Inner", ("Flag",))
     helper = _ns(
-        type_graph=TypeGraph.from_datatypes([inner]),
+        type_graph=RecordGraph.from_datatypes([inner]),
         _warn_ambiguous_record=_ignore,
     )
     record = Variable(name="Record", datatype="Inner")
@@ -1186,7 +1185,7 @@ def test_issue_collection_mixin_delegates_helpers() -> None:
         _trace=_ignore,
         trace=_ignore,
         access_graph=_ns(events=[]),
-        type_graph=TypeGraph.from_datatypes([]),
+        type_graph=RecordGraph.from_datatypes([]),
         datatype_leaf_index_cache=None,
         _warn_ambiguous_record=_ignore,
         get_usage=lambda _variable: _UsageStub(),

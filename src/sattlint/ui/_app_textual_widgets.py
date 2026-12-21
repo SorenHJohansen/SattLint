@@ -795,10 +795,10 @@ class _ProjectPickerScreenImpl(_ModalScreenBase[Path | tuple[str, Path] | None])
 
 
 class _AstRefreshModalScreenImpl(_ModalScreenBase[_AstRefreshModalResult | None]):
-    """Blocking modal that checks/rebuilds the opened project's cached ASTs.
+    """Blocking modal that refreshes the opened project's parser AST cache.
 
     Pushed on top of the main shell right after a project is opened, so the
-    user cannot interact with Analyze/Setup/Results until the cache check
+    user cannot interact with Analyze/Setup/Results until the parser load
     completes. Dismisses with an ``_AstRefreshModalResult``.
 
     A failed load reports every dependency it tried plus every warning it
@@ -820,7 +820,7 @@ class _AstRefreshModalScreenImpl(_ModalScreenBase[_AstRefreshModalResult | None]
     def __init__(self, *, refresh_fn: Callable[[Callable[..., None]], bool]) -> None:
         super().__init__()
         self._refresh_fn = refresh_fn
-        self._status_lines: list[str] = ["Starting cached AST refresh..."]
+        self._status_lines: list[str] = ["Starting parser AST cache refresh..."]
         self._activity_line: str | None = None
         self._refresh_failed = False
         self._refresh_exception: BaseException | None = None
@@ -828,9 +828,9 @@ class _AstRefreshModalScreenImpl(_ModalScreenBase[_AstRefreshModalResult | None]
 
     def compose(self) -> _ComposeResult:
         with _VerticalBase(id="ast-refresh-dialog"):
-            yield _CompatStatic("Refreshing cached ASTs", id="ast-refresh-title")
+            yield _CompatStatic("Refreshing parser AST cache", id="ast-refresh-title")
             yield _CompatStatic(
-                "Checking the cached configuration graphs before you can select analyses.",
+                "Loading each target so the parser can validate its per-file AST cache before you select analyses.",
                 id="ast-refresh-body",
             )
             with _VerticalScrollBase(id="ast-refresh-log"):
@@ -914,7 +914,7 @@ class _AstRefreshModalScreenImpl(_ModalScreenBase[_AstRefreshModalResult | None]
             # The user closed the modal while the rebuild was still running.
             # The report stays available from the next refresh, and the
             # result must not dismiss a screen that is already gone.
-            _LOGGER.info("AST cache refresh finished after the modal was closed (ok=%s)", ok)
+            _LOGGER.info("Parser AST cache refresh finished after the modal was closed (ok=%s)", ok)
             return
         result = _AstRefreshModalResult(ok=ok, output="\n".join(self._status_lines).strip("\n"))
         self._dismissed = True
@@ -928,7 +928,7 @@ class _AstRefreshModalScreenImpl(_ModalScreenBase[_AstRefreshModalResult | None]
         except Exception as exc:  # noqa: BLE001 - never let a worker traceback reach the TUI
             refresh_ok = False
             refresh_exception = exc
-            self._call_on_ui(self._update_status, f"AST cache refresh failed: {exc}")
+            self._call_on_ui(self._update_status, f"Parser AST cache refresh failed: {exc}")
         finally:
             self._call_on_ui(self._finish_refresh, ok=refresh_ok, exc=refresh_exception)
 

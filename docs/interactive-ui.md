@@ -239,8 +239,9 @@ Numeric settings open a small popup over the current view. The popup accepts a
 whole number and closes on Cancel without changing the stored value. The token
 list is entered as comma-separated text and must not be empty.
 
-Directory and target changes are saved back to the project file. A change that
-requires the parsed project to be refreshed marks the AST cache for refresh.
+Directory and target changes are saved back to the project file. Opening a
+project refreshes the parser's per-file AST cache by loading each target
+through the parser.
 
 The view does not rewrite the user configuration. Application settings belong to
 App Settings.

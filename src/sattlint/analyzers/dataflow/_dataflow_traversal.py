@@ -34,8 +34,7 @@ from sattlint.parser_api import (
 )
 
 from ...core.call_signatures import resolve_call_signature
-from ...resolution.common import resolve_moduletype_def_strict
-from ...resolution.scope import ScopeContext
+from ...resolution import ScopeContext
 from ...utils.casefolding import identifier_key
 from ..framework import Issue
 from ._dataflow_common import PendingWrite, StateMap
@@ -65,14 +64,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin, Protocol):
     def _walk_root_scope(self: DataflowAnalyzer) -> None:
         root_path = [self.bp.header.name]
         root_variables = list(self.bp.localvariables or [])
-        root_context = self._build_scope_context(
-            root_variables,
-            param_mappings={},
-            module_path=root_path,
-            current_library=getattr(self.bp, "origin_lib", None),
-            parent_context=None,
-            children=self.bp.submodules or [],
-        )
+        root_context = self._build_root_scope_context()
         root_state = self._seed_state({}, root_path, root_variables)
         root_state = self._walk_module_code(
             self.bp.modulecode,
@@ -171,14 +163,12 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin, Protocol):
         child_path: list[str],
         state: StateMap,
     ) -> StateMap:
-        try:
-            moduletype = resolve_moduletype_def_strict(
-                self.bp,
-                instance.moduletype_name,
-                current_library=parent_context.current_library,
-                unavailable_libraries=self._unavailable_libraries,
-            )
-        except ValueError:
+        moduletype = self.context_builder.resolve_moduletype(
+            instance.moduletype_name,
+            current_library=parent_context.current_library,
+            current_file=getattr(parent_context, "current_file", None),
+        )
+        if moduletype is None:
             return state
 
         if not self._is_from_root_origin(

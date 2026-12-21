@@ -54,64 +54,64 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-12-21-plugins-3",
-        "e9085b6b0bc04ea4b284d7e56ae6701b3bfbb7f61a3e968ef85b9c78894795b5",
+        "2026-12-21-parser-adoption-plugins-2",
+        "459aa135388e936f23eab506311e8a47c68d1e73519fc24e3c73b719785fe816",
     ),
     "comment-code": (
-        "2026-12-21-plugins-3",
-        "5b344291a8dd6216b1ec7a3310e9cda96b96f30e53d850d4d86f7c9fe45cc6ea",
+        "2026-12-21-parser-adoption-plugins-2",
+        "84383b05e5395e18de42cd525c4eb8d3e6fb9cd048c19e5555d67ac341779a1e",
     ),
     "cyclomatic-complexity": (
-        "2026-12-21-plugins-3",
-        "f6ed3fe82aa2db7a0da5bac475113a3372d109e8e118090364e4ee57a9095b84",
+        "2026-12-21-parser-adoption-plugins-2",
+        "4e9b83593a36a0889cc99d27f555cab8dea9179433867759821a9ef5e7770d87",
     ),
     "dataflow": (
-        "2026-12-21-plugins-3",
-        "79253430ba9b0cf563bdae223ef6311140cc1f7a77b93aa30cacfb52f5c75ada",
+        "2026-12-21-parser-adoption-plugins-2",
+        "e03e594d301bcbc08c2b5ee2829fa1674219789ebd1a18c914c93fba3ad8ef9e",
     ),
     "datatype-fields": (
-        "2026-12-21-plugins-3",
-        "ac6cfcd73f09fbf3a10babf248fcdefbf951be98910ac89b9a70f1f5bbea3d77",
+        "2026-12-21-parser-adoption-plugins-2",
+        "e4cfc25adbfe46de54c004dde46323fdb6c6607bfc29ee0e55828601865f2fdc",
     ),
     "icf": (
-        "2026-12-21-plugins-3",
-        "63878f66999d7413eb301436d553e87b695bab35ecdd2451aac2727338684f1a",
+        "2026-12-21-parser-adoption-plugins-2",
+        "308a12dddfd5d06c04b9e254b706e7a1ee0ec1ae622ec502e93e3b34f5e93997",
     ),
     "library-contracts": (
-        "2026-12-21-plugins-3",
-        "ac5c7a7c73a6c41e5b429a882354919754d82b587b8632c702270a44b41f2864",
+        "2026-12-21-parser-adoption-plugins-2",
+        "912a0b0fb98ffdc5eba54e8817de8e0b2401bb8dd8e77b9be5a7e04e1ed96678",
     ),
     "module-layout": (
-        "2026-12-21-plugins-3",
-        "1b69d8155fda83ece790891c45b5b09326fc8a69ea34b3f6e59e01ff4144886d",
+        "2026-12-21-parser-adoption-plugins-2",
+        "d1847d2e0df51d9ffd2bd2591ebb52d8be6a98ceda445281549076c2e39692c0",
     ),
     "moduletype-usage": (
-        "2026-12-21-plugins-3",
-        "6559d5a8ff93326d44f45fe239c6cc07145ebd031d7c177a3bd3cb0de5c27f83",
+        "2026-12-21-parser-adoption-plugins-2",
+        "cdf57e53b2e2673cc6863f96138e0fc382c575fd44cfb0e33ad74b41eba571c0",
     ),
     "picture-display-paths": (
-        "2026-12-21-plugins-3",
-        "79d3d607f31f154783d96f29e6b3b546c8cf8fc77791c26bb3aacc8a0afcf729",
+        "2026-12-21-parser-adoption-plugins-2",
+        "c4bdc3a04095603b783134809dd2d6cfb32240e7411ec2e37ec045e2ce393405",
     ),
     "same-cycle": (
-        "2026-12-21-plugins-3",
-        "024b8cfc4e134273c3b4e6d7805f206aab909937faf95d3e2c6d9768fdcbaf1f",
+        "2026-12-21-parser-adoption-plugins-2",
+        "790f1f3dd5f26095bc08f3f89aadea975fd3238565e4232d2346b2df07210c6f",
     ),
     "sfc": (
-        "2026-12-21-plugins-3",
-        "65a0555c0a451426e25f9f1b247e40481d51f3b43f58f0cccd8bb3e55b5aa260",
+        "2026-12-21-parser-adoption-plugins-2",
+        "ec548eb8578a6fa19e9c7ba9ce245b584c814f6fb0637a78b3c3213cf747858b",
     ),
     "string-capacity": (
-        "2026-12-21-plugins-3",
-        "8d083ba8eb62b1e5310c275e8fb6d90ea66d61626b3abf7d37dcf5f4ade0d896",
+        "2026-12-21-parser-adoption-plugins-2",
+        "e7c53776bea02e7e69d6440b139600d51c9b98c1941afed37283365c2061d0ae",
     ),
     "string-style": (
-        "2026-12-21-plugins-3",
-        "8d083ba8eb62b1e5310c275e8fb6d90ea66d61626b3abf7d37dcf5f4ade0d896",
+        "2026-12-21-parser-adoption-plugins-2",
+        "e7c53776bea02e7e69d6440b139600d51c9b98c1941afed37283365c2061d0ae",
     ),
     "variables": (
-        "2026-12-21-plugins-3",
-        "88f1ea597c40c3d2f56ade08946183d0153b524e46e9ff11dcb762db2bf85866",
+        "2026-12-21-parser-adoption-plugins-2",
+        "a69f26356694686aa5e4d433d521be4ad408cf32c7f51fa3694516abf583aa69",
     ),
 }
 

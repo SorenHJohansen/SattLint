@@ -1,53 +1,44 @@
-"""The one root ordering rule that discovery, validation, and preflight share.
+"""The root ordering rule shared by discovery, validation, and preflight.
 
-The loader searches ``program_dir`` first, then ``other_lib_dirs``, then
-``ABB_lib_dir``. It resolves each root to its real path and keeps one library
-per directory name, folded by the language identity rule. A later root that
-repeats an earlier real path, or whose directory name repeats an earlier one,
-is never reached for any unit. Every SattLint path that lists, validates, or
-sizes roots must apply this rule, or it describes a different root set than the
-one the loader reads.
+The parser owns the lookup order: earlier roots win, a repeated resolved path is
+dropped, and a later root whose directory name matches an earlier library name
+under the language fold is shadowed. This module keeps the caller's original
+entry values (for example the configured kind) while applying that parser rule.
 """
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from .casefolding import unit_key
+from sattlint.parser_api import ordered_lookup_bases
 
 __all__ = ["ordered_root_entries", "ordered_roots", "search_order"]
 
 
-def search_order[T](items: Iterable[T], root_of: Callable[[T], Path]) -> tuple[T, ...]:
-    """Return ``items`` in loader order, dropping repeated and shadowed roots.
+def _resolved_path(root: Path) -> Path:
+    try:
+        return root.resolve()
+    except (OSError, RuntimeError):
+        return root
 
-    ``root_of`` selects the configured path an item carries. The original item
-    is kept, so a caller can preserve the kind or any other attribute beside
-    the path.
+
+def search_order[T](items: Iterable[T], root_of: Callable[[T], Path]) -> tuple[T, ...]:
+    """Return ``items`` in parser lookup order, keeping each original item.
+
+    ``root_of`` selects the configured path an item carries. The parser owns
+    path resolution, duplicate-path removal, and shadowed-library removal; this
+    wrapper maps the surviving paths back to the caller's entries.
     """
-    ordered: list[T] = []
-    seen_paths: set[str] = set()
-    seen_names: set[str] = set()
-    for item in items:
-        root = root_of(item)
-        try:
-            resolved = root.resolve()
-        except (OSError, RuntimeError):
-            resolved = root
-        path_key = os.path.normcase(os.path.realpath(str(resolved)))
-        if path_key in seen_paths:
-            continue
-        name = resolved.name
-        if name:
-            name_key = unit_key(name)
-            if name_key in seen_names:
-                continue
-            seen_names.add(name_key)
-        seen_paths.add(path_key)
-        ordered.append(item)
-    return tuple(ordered)
+    all_items = list(items)
+    if not all_items:
+        return ()
+    survivors = ordered_lookup_bases([root_of(item) for item in all_items])
+    by_path: dict[Path, T] = {}
+    for item in all_items:
+        resolved = _resolved_path(root_of(item))
+        by_path.setdefault(resolved, item)
+    return tuple(by_path[path] for path in survivors)
 
 
 def ordered_roots(roots: Iterable[Path]) -> tuple[Path, ...]:

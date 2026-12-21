@@ -48,12 +48,6 @@ def test_create_analysis_report_cache_returns_none_for_unusable_directory(tmp_pa
     assert cache is None
 
 
-def test_build_ast_cache_returns_none_for_unusable_directory(tmp_path: Path) -> None:
-    blocked = _blocked_cache_dir(tmp_path)
-
-    assert cache_module.build_ast_cache(blocked) is None
-
-
 def test_build_analysis_report_cache_returns_none_for_unusable_directory(tmp_path: Path) -> None:
     blocked = _blocked_cache_dir(tmp_path)
 

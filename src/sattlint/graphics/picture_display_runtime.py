@@ -9,14 +9,13 @@ from typing import TYPE_CHECKING, cast
 from sattlint.parser_api import BasePicture, FrameModule, ModuleTypeDef, ModuleTypeInstance, SingleModule
 from sattlint.parser_api import constants as const
 
-from ..resolution.common import select_moduletype_def_strict
+from ..resolution import SemanticSession
 from ..utils.casefolding import unit_key
 from .picture_display_runtime_helpers import (
     CompositePlaceholder,
     CompositeRecordOccurrence,
     RuntimeModuleNode,
     RuntimeTree,
-    _candidate_moduletype_index,
     _CompositePlaceholder,
     _index_runtime_tree,
     _is_local_moduletype_def,
@@ -58,28 +57,15 @@ def _resolve_runtime_moduletype(
     current_library: str | None,
     current_file: str | None,
     graph: ProjectGraph | None,
-    candidate_moduletype_index: dict[str, tuple[ModuleTypeDef, ...]],
+    session: SemanticSession,
     inside_moduletype: bool,
 ) -> ModuleTypeDef | None:
-    matches = list(candidate_moduletype_index.get(unit_key(child.moduletype_name), ()))
-    try:
-        return select_moduletype_def_strict(
-            base_picture,
-            child.moduletype_name,
-            matches,
-            current_library=current_library,
-            current_file=current_file,
-            unavailable_libraries=(graph.diagnostics.unavailable_libraries if graph is not None else None),
-            library_dependencies=(graph.library_dependencies if graph is not None else None),
-            source_dependencies=(graph.source_dependencies if graph is not None else None),
-            # A private dependency type is legal when it is instantiated inside
-            # a module type: the compiled runtime picture contains that instance
-            # wherever the enclosing module type is used. A direct instantiation
-            # in a program or library still enforces the language rule.
-            respect_privacy=not inside_moduletype,
-        )
-    except ValueError:
-        return None
+    del base_picture, graph, inside_moduletype
+    return session.resolve_moduletype(
+        child.moduletype_name,
+        current_library=current_library,
+        current_file=current_file,
+    ).moduletype
 
 
 def correlate_composite_records(
@@ -113,7 +99,7 @@ def collect_concrete_composite_placeholders(  # noqa: PLR0915
 ) -> tuple[_CompositePlaceholder, ...]:
     placeholders: list[_CompositePlaceholder] = []
     local_instance_resolution_paths: dict[tuple[str, tuple[str, ...]], tuple[tuple[str, ...], int]] = {}
-    candidate_moduletype_index = _candidate_moduletype_index(base_picture, graph)
+    session = SemanticSession(base_picture, graph=graph)
     record_index = 0
     root_path = (base_picture.header.name,)
 
@@ -243,7 +229,7 @@ def collect_concrete_composite_placeholders(  # noqa: PLR0915
             current_library=current_library,
             current_file=current_file,
             graph=graph,
-            candidate_moduletype_index=candidate_moduletype_index,
+            session=session,
             inside_moduletype=inside_moduletype,
         )
 
@@ -350,7 +336,7 @@ def build_runtime_tree(base_picture: BasePicture, *, graph: ProjectGraph | None)
     root_path = (base_picture.header.name,)
     current_library = getattr(base_picture, "origin_lib", None)
     current_file = getattr(base_picture, "origin_file", None)
-    candidate_moduletype_index = _candidate_moduletype_index(base_picture, graph)
+    session = SemanticSession(base_picture, graph=graph)
     children = [
         *[
             _build_moduletype_node(
@@ -359,7 +345,7 @@ def build_runtime_tree(base_picture: BasePicture, *, graph: ProjectGraph | None)
                 path=(*root_path, moduletype.name),
                 graph=graph,
                 active_moduletype_keys=set(),
-                candidate_moduletype_index=candidate_moduletype_index,
+                session=session,
             )
             for moduletype in _local_moduletype_defs(base_picture)
         ],
@@ -372,7 +358,7 @@ def build_runtime_tree(base_picture: BasePicture, *, graph: ProjectGraph | None)
                 current_library=current_library,
                 current_file=current_file,
                 active_moduletype_keys=set(),
-                candidate_moduletype_index=candidate_moduletype_index,
+                session=session,
                 inside_moduletype=False,
             )
             for child in base_picture.submodules or []
@@ -397,7 +383,7 @@ def _build_moduletype_node(
     path: tuple[str, ...],
     graph: ProjectGraph | None,
     active_moduletype_keys: set[tuple[str, str, str]],
-    candidate_moduletype_index: dict[str, tuple[ModuleTypeDef, ...]],
+    session: SemanticSession,
 ) -> RuntimeModuleNode:
     children = tuple(
         _build_runtime_child(
@@ -408,7 +394,7 @@ def _build_moduletype_node(
             current_library=moduletype.origin_lib or base_picture.origin_lib,
             current_file=moduletype.origin_file or base_picture.origin_file,
             active_moduletype_keys=active_moduletype_keys.copy(),
-            candidate_moduletype_index=candidate_moduletype_index,
+            session=session,
             inside_moduletype=True,
         )
         for child in moduletype.submodules or []
@@ -432,7 +418,7 @@ def _build_runtime_child(
     current_library: str | None,
     current_file: str | None,
     active_moduletype_keys: set[tuple[str, str, str]],
-    candidate_moduletype_index: dict[str, tuple[ModuleTypeDef, ...]],
+    session: SemanticSession,
     inside_moduletype: bool,
 ) -> RuntimeModuleNode:
     if isinstance(child, SingleModule | FrameModule):
@@ -445,7 +431,7 @@ def _build_runtime_child(
                 current_library=current_library,
                 current_file=current_file,
                 active_moduletype_keys=active_moduletype_keys.copy(),
-                candidate_moduletype_index=candidate_moduletype_index,
+                session=session,
                 inside_moduletype=inside_moduletype,
             )
             for nested in child.submodules or []
@@ -465,7 +451,7 @@ def _build_runtime_child(
         current_library=current_library,
         current_file=current_file,
         graph=graph,
-        candidate_moduletype_index=candidate_moduletype_index,
+        session=session,
         inside_moduletype=inside_moduletype,
     )
 
@@ -505,7 +491,7 @@ def _build_runtime_child(
             current_library=resolved_moduletype.origin_lib or current_library,
             current_file=resolved_moduletype.origin_file or current_file,
             active_moduletype_keys=nested_keys.copy(),
-            candidate_moduletype_index=candidate_moduletype_index,
+            session=session,
             inside_moduletype=True,
         )
         for nested in resolved_moduletype.submodules or []

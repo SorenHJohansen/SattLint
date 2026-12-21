@@ -56,7 +56,7 @@ def test_textual_ast_refresh_modal_keeps_a_large_failure_report_on_screen() -> N
     results: list[object] = []
 
     def _refresh(emit_status: Callable[..., None]) -> bool:
-        emit_status("Checking AST cache for Demo... (1/1)")
+        emit_status("Loading Demo... (1/1)")
         emit_status("\n".join(f"  - dependency{index}" for index in range(300)))
         release_refresh.wait(timeout=10)
         return False
@@ -153,7 +153,7 @@ def test_textual_ast_refresh_modal_ignores_a_result_after_close(monkeypatch: pyt
 
     assert dismissed == [None]
     assert modal._refresh_failed is True
-    assert modal._render_status_text() == "Starting cached AST refresh..."
+    assert modal._render_status_text() == "Starting parser AST cache refresh..."
 
 
 def test_textual_ast_refresh_modal_records_exception_and_dismisses(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -179,7 +179,7 @@ def test_textual_ast_refresh_modal_records_exception_and_dismisses(monkeypatch: 
     assert len(dismissed) == 1
     result = dismissed[0]
     assert getattr(result, "ok", True) is False
-    assert "AST cache refresh failed: boom" in getattr(result, "output", "")
+    assert "Parser AST cache refresh failed: boom" in getattr(result, "output", "")
     assert modal._refresh_failed is True
     assert isinstance(modal._refresh_exception, RuntimeError)
 
@@ -1628,7 +1628,7 @@ def test_textual_ast_refresh_emit_status_ignores_empty_payloads(monkeypatch: pyt
 
     modal._emit_status()
     modal._emit_status(None, "   ")
-    assert modal._status_lines == ["Starting cached AST refresh..."]
+    assert modal._status_lines == ["Starting parser AST cache refresh..."]
     assert updates == {}
 
     modal._emit_status("Loaded", "  target Alpha \n")

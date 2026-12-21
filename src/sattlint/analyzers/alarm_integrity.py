@@ -5,21 +5,27 @@ from dataclasses import dataclass
 
 from sattlint.parser_api import (
     BasePicture,
+    ContractMapping,
+    ContractQueryError,
     FrameModule,
     MappingSource,
+    MappingSourceKind,
     ModuleCode,
     ModuleTypeDef,
     ModuleTypeInstance,
     ParameterMapping,
     SingleModule,
     Variable,
+    module_contract,
 )
 
-from ..resolution.common import (
-    format_moduletype_label,
-    resolve_moduletype_def_strict,
+from ..resolution import (
+    SemanticSession,
     varname_base,
     varname_full,
+)
+from ..resolution import (
+    moduletype_label as format_moduletype_label,
 )
 from ..utils.casefolding import casefold_key, identifier_equal, identifier_key
 from . import _alarm_path_traversal as _alarm_path_traversal_module
@@ -63,6 +69,33 @@ _ALARM_SOURCE_MODULETYPE_NAMES: frozenset[str] = frozenset(
         "eventdetector2",
     }
 )
+
+
+def _default_resolve_moduletype_def_strict(
+    base_picture: BasePicture,
+    moduletype_name: str,
+    *,
+    current_library: str | None = None,
+    current_file: str | None = None,
+    unavailable_libraries: set[str] | None = None,
+    moduletype_index: object | None = None,
+    library_dependencies: object | None = None,
+    source_dependencies: object | None = None,
+    respect_privacy: bool = True,
+) -> ModuleTypeDef:
+    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies, respect_privacy
+    result = SemanticSession(base_picture).resolve_moduletype(
+        moduletype_name,
+        current_library=current_library,
+        current_file=current_file,
+    )
+    if result.moduletype is None:
+        raise ValueError(result.outcome.detail or f"Unknown moduletype {moduletype_name!r}")
+    return result.moduletype
+
+
+resolve_moduletype_def_strict = _default_resolve_moduletype_def_strict
+
 
 _AlarmBooleanWriteSummary = _alarm_path_traversal_module.AlarmBooleanWriteSummary
 _as_bool_literal = _alarm_path_traversal_module.as_bool_literal
@@ -147,6 +180,7 @@ class AlarmIntegrityAnalyzer:
         analyzed_target_is_library: bool = False,
     ) -> None:
         self.bp = base_picture
+        self._semantic = SemanticSession(base_picture)
         self._unavailable_libraries = unavailable_libraries or set()
         self._analyzed_target_is_library = analyzed_target_is_library
         self._issues: list[Issue] = []
@@ -332,12 +366,18 @@ class AlarmIntegrityAnalyzer:
         priority_name = self._pick_parameter_name(parameter_names, _PRIORITY_PARAMETER_NAMES)
         condition_name = self._pick_parameter_name(parameter_names, _CONDITION_PARAMETER_NAMES)
 
-        tag_value = self._get_parameter_value(inst, mt_def, env, tag_name) if tag_name else _ParameterValue("unknown")
+        tag_value = (
+            self._get_parameter_value(inst, mt_def, env, tag_name, module_path=module_path)
+            if tag_name
+            else _ParameterValue("unknown")
+        )
         priority_value = (
-            self._get_parameter_value(inst, mt_def, env, priority_name) if priority_name else _ParameterValue("unknown")
+            self._get_parameter_value(inst, mt_def, env, priority_name, module_path=module_path)
+            if priority_name
+            else _ParameterValue("unknown")
         )
         condition_value = (
-            self._get_parameter_value(inst, mt_def, env, condition_name)
+            self._get_parameter_value(inst, mt_def, env, condition_name, module_path=module_path)
             if condition_name
             else _ParameterValue("unknown")
         )
@@ -380,7 +420,7 @@ class AlarmIntegrityAnalyzer:
         for group in rule.groups:
             if not all(identifier_key(name) in parameter_names for name in group):
                 continue
-            values = [self._get_parameter_value(inst, mt_def, env, name) for name in group]
+            values = [self._get_parameter_value(inst, mt_def, env, name, module_path=module_path) for name in group]
             parts = [
                 CompositeTagPart(
                     status=value.status,
@@ -412,15 +452,20 @@ class AlarmIntegrityAnalyzer:
         inst: ModuleTypeInstance,
         current_library: str | None,
     ) -> ModuleTypeDef | None:
-        try:
-            return resolve_moduletype_def_strict(
-                self.bp,
-                inst.moduletype_name,
-                current_library=current_library,
-                unavailable_libraries=self._unavailable_libraries,
-            )
-        except ValueError:
-            return None
+        if resolve_moduletype_def_strict is not _default_resolve_moduletype_def_strict:
+            try:
+                return resolve_moduletype_def_strict(
+                    self.bp,
+                    inst.moduletype_name,
+                    current_library=current_library,
+                    unavailable_libraries=self._unavailable_libraries,
+                )
+            except ValueError:
+                return None
+        return self._semantic.resolve_moduletype(
+            inst.moduletype_name,
+            current_library=current_library,
+        ).moduletype
 
     def _parameter_names(
         self,
@@ -452,7 +497,18 @@ class AlarmIntegrityAnalyzer:
         mt_def: ModuleTypeDef | None,
         env: dict[str, Variable],
         parameter_name: str,
+        *,
+        module_path: list[str] | None = None,
     ) -> _ParameterValue:
+        contract_value = self._contract_parameter_value(
+            inst,
+            mt_def,
+            env,
+            parameter_name,
+            module_path=module_path,
+        )
+        if contract_value is not None:
+            return contract_value
         mapping = self._find_parameter_mapping(inst.parametermappings, parameter_name)
         if mapping is not None:
             resolved = self._resolve_mapping_value(mapping, env)
@@ -474,6 +530,93 @@ class AlarmIntegrityAnalyzer:
                 signature=self._literal_signature(param.init_value),
             )
         return _ParameterValue(status="not_configured")
+
+    def _contract_parameter_value(
+        self,
+        inst: ModuleTypeInstance,
+        mt_def: ModuleTypeDef | None,
+        env: dict[str, Variable],
+        parameter_name: str,
+        *,
+        module_path: list[str] | None,
+    ) -> _ParameterValue | None:
+        index = self._semantic.index
+        if index is None or module_path is None:
+            return None
+        try:
+            contract = module_contract(
+                index,
+                unit=self._semantic.unit_name,
+                instance_path=self._semantic.module_tree_path(module_path),
+            )
+        except ContractQueryError:
+            return None
+        wanted = identifier_key(parameter_name)
+        mapping = next(
+            (item for item in contract.mappings if item.selected and identifier_key(item.target_name) == wanted),
+            None,
+        )
+        if mapping is not None:
+            return self._contract_mapping_value(mapping, env)
+        if mt_def is None:
+            return _ParameterValue(status="unknown")
+        formal = next(
+            (item for item in contract.formals if identifier_key(item.name) == wanted),
+            None,
+        )
+        if formal is None:
+            return _ParameterValue(status="unknown")
+        if formal.initializer is not None:
+            return _ParameterValue(
+                status="resolved",
+                value=formal.initializer,
+                source=f"default parameter value on {format_moduletype_label(mt_def)}",
+                signature=self._literal_signature(formal.initializer),
+            )
+        return _ParameterValue(status="not_configured")
+
+    def _contract_mapping_value(
+        self,
+        mapping: ContractMapping,
+        env: dict[str, Variable],
+    ) -> _ParameterValue:
+        if mapping.source_kind is MappingSourceKind.LITERAL:
+            value = mapping.literal_value if mapping.literal_value is not None else mapping.source_literal
+            if value is None:
+                return _ParameterValue(status="unresolved_mapping")
+            return _ParameterValue(
+                status="resolved",
+                value=value,
+                source="literal parameter mapping",
+                signature=self._literal_signature(value),
+            )
+        full_ref = ".".join(mapping.source_path) if mapping.source_path else (mapping.source_text or "")
+        if not full_ref:
+            return _ParameterValue(status="unresolved_mapping")
+        signature = identifier_key(full_ref)
+        if mapping.source_kind is MappingSourceKind.GLOBAL:
+            return _ParameterValue(
+                status="reference",
+                source=f"GLOBAL {full_ref}",
+                signature=signature,
+                reference_kind="global",
+            )
+        if "." not in full_ref and ":" not in full_ref:
+            variable = env.get(identifier_key(full_ref))
+            if variable is not None and variable.init_value is not None:
+                return _ParameterValue(
+                    status="resolved",
+                    value=variable.init_value,
+                    source=f"init value of variable {variable.name}",
+                    signature=signature,
+                    reference_kind="local",
+                )
+        return _ParameterValue(
+            status="reference",
+            source=f"mapped variable reference {full_ref}",
+            signature=signature,
+            reference_kind="local",
+        )
 
     def _find_parameter_mapping(
         self,

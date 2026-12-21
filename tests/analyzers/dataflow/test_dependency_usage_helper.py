@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import pytest
 from sattline_parser.ast import MappingSource
 from sattline_parser.models.ast_model import (
     BasePicture,
@@ -17,6 +18,7 @@ from sattline_parser.models.ast_model import (
 from sattline_parser.models.expressions import Assignment, VarRef
 
 from sattlint.analyzers.framework import AnalysisSharedArtifacts, build_analysis_context
+from sattlint.analyzers.shared import dependency_moduletype_usage as dependency_usage_module
 from sattlint.analyzers.shared.dependency_moduletype_usage import (
     DependencyParameterUsage,
     DependencyUsageKey,
@@ -182,3 +184,28 @@ def test_dependency_parameter_usage_reads_a_second_lookup_from_the_cache() -> No
     second = dependency_parameter_usage(bp, bp.moduletype_defs[0], cache=cache)
 
     assert second is first
+
+
+def test_dependency_parameter_usage_is_empty_when_the_moduletype_has_no_contract() -> None:
+    bp = _base_picture()
+    absent = ModuleTypeDef(name="AbsentType")
+
+    usage = dependency_parameter_usage(bp, absent)
+
+    assert usage == DependencyParameterUsage(reads=frozenset(), writes=frozenset())
+    assert usage.is_empty() is True
+
+
+def test_dependency_parameter_usage_is_empty_when_the_semantic_session_has_no_index(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bp = _base_picture()
+
+    def session_without_index(_bp: BasePicture) -> SimpleNamespace:
+        return SimpleNamespace(index=None)
+
+    monkeypatch.setattr(dependency_usage_module, "SemanticSession", session_without_index)
+
+    usage = dependency_parameter_usage(bp, bp.moduletype_defs[0])
+
+    assert usage == DependencyParameterUsage(reads=frozenset(), writes=frozenset())

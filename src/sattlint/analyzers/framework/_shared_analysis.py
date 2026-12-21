@@ -6,9 +6,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 
-from sattlint.parser_api import BasePicture, ModuleCode, ModuleTypeDef, Variable
+from sattlint.parser_api import BasePicture, ModuleCode, RecordGraph, Variable
 
-from ...resolution import TypeGraph
 from ..shared.module_code_walk import (
     ModuleCodeEntry,
     build_modulecode_index,
@@ -54,11 +53,15 @@ def iter_modulecodes_shared(
 
 @dataclass(frozen=True, slots=True)
 class VariableAnalysisArtifacts:
-    type_graph: TypeGraph
-    typedef_index: dict[str, tuple[ModuleTypeDef, ...]]
+    record_graph: RecordGraph
     dependency_library_display_names: dict[str, str]
     root_env: dict[str, Variable]
     any_var_index: dict[str, tuple[Variable, ...]]
+
+    @property
+    def type_graph(self) -> RecordGraph:
+        """Compatibility name for the parser record graph."""
+        return self.record_graph
 
 
 @runtime_checkable

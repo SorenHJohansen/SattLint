@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Protocol
 from sattlint.parser_api import Variable, VarRef
 
 from ...core.call_signatures import resolve_call_signature
-from ...resolution.scope import ScopeContext
+from ...resolution import ScopeContext
 from ...utils.casefolding import identifier_key
 from ._variables_mapping_refs import ordered_alias_links
 

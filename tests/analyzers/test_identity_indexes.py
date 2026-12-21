@@ -13,10 +13,9 @@ from __future__ import annotations
 from sattline_parser import parse_source_text
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader, ModuleTypeDef, ModuleTypeInstance
 
-from sattlint.analyzers.string_inference import _candidate_moduletype_index
 from sattlint.analyzers.variables import analyze_variables
 from sattlint.reporting.variables_report import IssueKind
-from sattlint.resolution.common import resolve_moduletype_def_strict
+from sattlint.resolution import resolve_moduletype_def
 from sattlint.utils.casefolding import identifier_key
 
 
@@ -92,13 +91,10 @@ def test_casefold_equal_non_ascii_names_share_one_key_without_duplicates() -> No
     )
 
     # Unicode folding and language identity agree here, so the two spellings
-    # are one name and one index key, not two candidate buckets.
+    # are one name; the parser's ordered definition selection keeps one binding.
     assert identifier_key("œ") == identifier_key("Œ")
-    index = _candidate_moduletype_index(base_picture, None)
-    assert list(index) == [identifier_key("œ")]
-    # Same identity, library, and file, so the index keeps one definition
-    # instead of listing the spelling twice.
-    assert index[identifier_key("Œ")] == (first,)
+    assert resolve_moduletype_def(base_picture, "œ") is second
+    assert resolve_moduletype_def(base_picture, "Œ") is second
 
 
 def test_casefold_colliding_moduletypes_resolve_by_library_without_ambiguity() -> None:
@@ -118,14 +114,13 @@ def test_casefold_colliding_moduletypes_resolve_by_library_without_ambiguity() -
     )
     base_picture = BasePicture(header=_hdr("Root"), moduletype_defs=[lower, upper], submodules=[])
 
-    assert resolve_moduletype_def_strict(base_picture, "Straße", current_library="LibA").origin_lib == "LibA"
-    assert resolve_moduletype_def_strict(base_picture, "STRASSE", current_library="LibB").origin_lib == "LibB"
+    assert resolve_moduletype_def(base_picture, "Straße", current_library="LibA").origin_lib == "LibA"
+    assert resolve_moduletype_def(base_picture, "STRASSE", current_library="LibB").origin_lib == "LibB"
 
-    # Without a library only the identity's own spelling matches, so no
-    # ambiguous-module-type error is raised.
-    resolved = resolve_moduletype_def_strict(base_picture, "straße")
+    # Without a library the parser still selects by ordered name identity.
+    resolved = resolve_moduletype_def(base_picture, "straße")
     assert resolved.name == "Straße"
-    assert resolve_moduletype_def_strict(base_picture, "strasse").name == "STRASSE"
+    assert resolve_moduletype_def(base_picture, "strasse").name == "STRASSE"
 
 
 def test_casefold_colliding_moduletypes_do_not_cross_attribute_instance_parameters() -> None:
@@ -148,6 +143,6 @@ def test_casefold_colliding_moduletypes_do_not_cross_attribute_instance_paramete
 
     # The instance carries its own library through resolution; the pair never
     # collapses into one ambiguous definition.
-    resolved = resolve_moduletype_def_strict(base_picture, instance.moduletype_name, current_library="LibA")
+    resolved = resolve_moduletype_def(base_picture, instance.moduletype_name, current_library="LibA")
     assert resolved.origin_lib == "LibA"
     assert resolved is lower

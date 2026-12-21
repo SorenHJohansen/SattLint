@@ -1,18 +1,15 @@
 # pyright: reportPrivateUsage=false
 from __future__ import annotations
 
-import contextlib
 import os
-import time
 from collections import defaultdict
-from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from stat import S_ISREG
 from threading import get_ident
-from typing import Any, cast
 
 from sattlint.parser_api import (
     BasePicture,
@@ -48,7 +45,6 @@ from ..utils.casefolding import unit_key
 from ..utils.root_order import ordered_roots
 from .loader_config import build_parser_binding, validate_loader_config
 from .loading_support import (
-    ReverseConsumerDiscovery,
     _attach_analysis_cache_metadata,
     _collect_analysis_timings,
     _emit_debug_load_summary,
@@ -68,6 +64,7 @@ from .parser_adapter import (
     load_parser_project_batch,
     load_parser_projects,
     read_dependency_names,
+    with_load_options,
 )
 from .support import LoadFailureDetail, configured_icf_files, describe_load_failure, get_analyzed_targets
 
@@ -197,8 +194,8 @@ def _enforce_input_limits(
     An oversized file that belongs to another configured target fails only
     that target, so one bad program does not erase the rest of the run. An
     oversized file that belongs to no configured target could be a dependency,
-    so it fails every target. ``load_project`` calls this before the cache
-    lookup and before the parser binding is built.
+    so it fails every target. ``load_project`` calls this before the parser
+    binding is built.
     """
     roots = _configured_source_roots(cfg)
     if not roots:
@@ -722,6 +719,7 @@ def _load_parser_graph(
             lib_names=lib_names,
             index_program_view=index_program_view,
         )
+        graph.parser_project = batch.target_project
         # A target that failed its root validation leaves no root in the graph;
         # the caller reports that target failure and no consumer may be added.
         if graph.program_for(target_name) is None:
@@ -753,6 +751,7 @@ def _load_parser_graph(
         extra_roots=extra_roots,
         index_program_view=index_program_view,
     )
+    graph.parser_project = project
     return graph
 
 
@@ -822,27 +821,22 @@ def load_project(  # noqa: PLR0915
     cfg: ConfigDict,
     target_name: str | None = None,
     *,
-    refresh_ast: bool = False,
-    refresh_mode: str = "full",
     collect_stage_timings: bool = False,
+    load_graphics: bool = True,
+    validate: LoadValidation | None = None,
     require_analyzed_targets_fn: Callable[[ConfigDict], list[str]],
     cache_key_for_target_fn: Callable[[ConfigDict, str], str],
     target_load_error_factory: Callable[..., Exception] | None,
     get_cache_dir_fn: Callable[[], Path | None],
-    ast_cache_cls: type[Any],
     status_update_fn: Callable[[str], None] | None = None,
 ) -> tuple[BasePicture, ProjectGraph]:
     validate_loader_config(cfg)
     targets = require_analyzed_targets_fn(cfg)
     selected_target = target_name or targets[0]
     _enforce_input_limits(cfg, target_name=selected_target, target_names=targets)
-    ast_only = str(refresh_mode).strip().lower() == "ast-only"
     cache_dir = get_cache_dir_fn()
-    cache = None if cache_dir is None else cache_module.build_ast_cache(cache_dir, ast_cache_cls)
 
     def build_project_view(root_bp: BasePicture, graph: ProjectGraph) -> BasePicture:
-        if ast_only:
-            return root_bp
         project_bp = merge_project_basepicture(root_bp, graph)
         root_origin = graph.root_origin_for_basepicture(project_bp)
         if root_origin is not None:
@@ -853,38 +847,6 @@ def load_project(  # noqa: PLR0915
         return project_bp
 
     key = cache_key_for_target_fn(cfg, selected_target)
-    # ``refresh_ast`` rebuilds this target's parsed project graph instead of
-    # trusting the cached one. Only this layer is bypassed: the parser's
-    # per-file caches are verified against the source bytes, so re-parsing them
-    # would be pure waste. The analysis report cache has its own switch.
-    if not refresh_ast and cache is not None:
-        cached = cache.load_validated(key)
-        payload_map = cast(Mapping[str, object], cached) if isinstance(cached, Mapping) else None
-        cached_project = payload_map.get("project") if payload_map is not None else None
-        cached_project_tuple = cast(tuple[object, ...], cached_project) if isinstance(cached_project, tuple) else None
-        if cached_project_tuple is not None and len(cached_project_tuple) == 2:
-            root_bp, graph = cast(tuple[BasePicture, ProjectGraph], cached_project_tuple)
-            # The cached entry carries the timings of the load that produced it;
-            # reporting them as this run's stages would be a fabricated number.
-            # Test doubles may use slotted stubs without some of these diagnostic
-            # fields, so each one is guarded on its own.
-            with contextlib.suppress(AttributeError):
-                graph.cache_provenance.loaded_from_cache = True
-            with contextlib.suppress(AttributeError):
-                graph.timings.load_stage_timings = {}
-            with contextlib.suppress(AttributeError):
-                graph.timings.load_stage_timings_by_program = {}
-            with contextlib.suppress(AttributeError):
-                graph.timings.graphics_load_timings = {}
-            with contextlib.suppress(AttributeError):
-                graph.timings.graphics_load_timings_by_program = {}
-            _attach_analysis_cache_metadata(
-                graph,
-                cache_key=key,
-                manifest_files=cache.manifest_paths(key),
-            )
-            return build_project_view(root_bp, graph), graph
-
     stage_timings: dict[str, float] = {}
     stage_timings_by_program: dict[str, dict[str, float]] = defaultdict(dict)
     graphics_timings: dict[str, float] = {}
@@ -907,9 +869,10 @@ def load_project(  # noqa: PLR0915
         graphics_timing_sink=record_graphics_timing if collect_stage_timings else None,
         # Always on. The parser verifies every entry against the source bytes it
         # was parsed from, so a hit is never stale and skipping it can only cost
-        # a re-parse. A graph rebuild below still reuses these per-file parses.
+        # a re-parse.
         parser_cache_dir=cache_dir,
     )
+    binding = with_load_options(binding, load_graphics=load_graphics if not load_graphics else None)
     # Every target of a run resolves the same roots, so reuse the discovery
     # index the session built for the first one instead of rescanning them.
     # Only the index is shared: the per-load program memo and indexed-name set
@@ -918,30 +881,24 @@ def load_project(  # noqa: PLR0915
     if session_lookup is not None:
         binding = replace(binding, _lookup=session_lookup)
     lib_names: dict[str, str] = {}
-    # Captured before the discovery scan and parser read any source file. The
-    # AST save refuses to bless this graph when a manifest file was touched
-    # since then, because that parse may have read the older bytes.
-    parse_started_ns = time.time_ns()
-    reverse_discovery: ReverseConsumerDiscovery | None = None
-    reverse_consumers: tuple[str, ...] = ()
-    if not ast_only:
-        reverse_discovery = discover_reverse_library_consumers(
-            cfg,
-            selected_target=selected_target,
-            find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
-            read_dependency_names_fn=lambda deps_path: (
-                list(read_dependency_names(deps_path)) if deps_path is not None else []
-            ),
-            require_analyzed_targets_fn=require_analyzed_targets_fn,
-        )
-        reverse_consumers = tuple(name for name, _directory in reverse_discovery.load_targets)
+    reverse_discovery = discover_reverse_library_consumers(
+        cfg,
+        selected_target=selected_target,
+        find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
+        read_dependency_names_fn=lambda deps_path: (
+            list(read_dependency_names(deps_path)) if deps_path is not None else []
+        ),
+        require_analyzed_targets_fn=require_analyzed_targets_fn,
+    )
+    reverse_consumers = tuple(name for name, _directory in reverse_discovery.load_targets)
+    load_validation = validate or LoadValidation.INVOKED
     if reverse_consumers:
         graph = _load_parser_graph(
             binding,
             selected_target,
             lib_names=lib_names,
-            validate=LoadValidation.NONE if ast_only else LoadValidation.INVOKED,
-            index_program_view=not ast_only,
+            validate=load_validation,
+            index_program_view=True,
             reverse_consumers=reverse_consumers,
         )
     else:
@@ -949,8 +906,8 @@ def load_project(  # noqa: PLR0915
             binding,
             selected_target,
             lib_names=lib_names,
-            validate=LoadValidation.NONE if ast_only else LoadValidation.INVOKED,
-            index_program_view=not ast_only,
+            validate=load_validation,
+            index_program_view=True,
         )
     root_bp = graph.program_for(selected_target)
     deps_path = find_dependency_path(binding, selected_target)
@@ -976,9 +933,6 @@ def load_project(  # noqa: PLR0915
             graphics_by_program=graphics_timings_by_program,
         )
 
-    if ast_only:
-        return root_bp, graph
-
     _include_reverse_library_consumers(
         cfg,
         selected_target=selected_target,
@@ -998,33 +952,19 @@ def load_project(  # noqa: PLR0915
         cfg,
         graph,
         find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
-        workspace_dependency_files=(
-            reverse_discovery.workspace_dependency_files if reverse_discovery is not None else None
-        ),
+        workspace_dependency_files=reverse_discovery.workspace_dependency_files,
     )
     if graph.diagnostics.unavailable_libraries or getattr(graph.diagnostics, "failures", None):
         # A dependency that is absent now can appear as a file later, and the
-        # manifest cannot see a file that does not exist yet. Persisting this
-        # graph would replay the unresolved or failed result after the cause is
-        # fixed, so load again next run instead. The graph carries no
-        # report-cache metadata either, so a caller cannot key a report cache
-        # against it.
+        # manifest cannot see a file that does not exist yet. The graph carries
+        # no report-cache metadata either, so a caller cannot key a report
+        # cache against it; the next run reloads it after the cause is fixed.
         return project_bp, graph
     _attach_analysis_cache_metadata(
         graph,
         cache_key=key,
         manifest_files=manifest_files,
     )
-    if cache is not None:
-        try:
-            cache.save(
-                key,
-                project=(root_bp, graph),
-                files=manifest_files,
-                reject_if_modified_since=parse_started_ns,
-            )
-        except OSError as exc:
-            log.debug("AST cache write failed for %s: %s", selected_target, exc)
     return project_bp, graph
 
 
@@ -1032,14 +972,13 @@ def load_project_with_live_status(
     cfg: ConfigDict,
     target_name: str | None = None,
     *,
-    refresh_ast: bool = False,
-    refresh_mode: str,
     collect_stage_timings: bool,
+    load_graphics: bool = True,
+    validate: LoadValidation | None = None,
     require_analyzed_targets_fn: Callable[[ConfigDict], list[str]],
     cache_key_for_target_fn: Callable[[ConfigDict, str], str],
     target_load_error_factory: Callable[..., Exception] | None,
     get_cache_dir_fn: Callable[[], Path | None],
-    ast_cache_cls: type[Any],
     live_status_line_factory: Callable[[], AbstractContextManager[Callable[[str], None]]],
 ) -> tuple[BasePicture, ProjectGraph]:
     return _with_status_line(
@@ -1047,14 +986,13 @@ def load_project_with_live_status(
         run_fn=lambda status_update_fn: load_project(
             cfg,
             target_name=target_name,
-            refresh_ast=refresh_ast,
-            refresh_mode=refresh_mode,
             collect_stage_timings=collect_stage_timings,
+            load_graphics=load_graphics,
+            validate=validate,
             require_analyzed_targets_fn=require_analyzed_targets_fn,
             cache_key_for_target_fn=cache_key_for_target_fn,
             target_load_error_factory=target_load_error_factory,
             get_cache_dir_fn=get_cache_dir_fn,
-            ast_cache_cls=ast_cache_cls,
             status_update_fn=status_update_fn,
         ),
     )
@@ -1075,10 +1013,13 @@ def load_program_ast(
     _enforce_input_limits(cfg, target_name=program_name, target_names=get_analyzed_targets(cfg))
     # The parser's per-file cache verifies every entry against the source bytes,
     # so a program the ICF per-run pass loads again is parsed at most once.
-    binding = build_parser_binding(
-        cfg,
-        status_update_fn=status_update_fn,
-        parser_cache_dir=cache_module.get_cache_dir_or_none(),
+    binding = with_load_options(
+        build_parser_binding(
+            cfg,
+            status_update_fn=status_update_fn,
+            parser_cache_dir=cache_module.get_cache_dir_or_none(),
+        ),
+        load_graphics=False,
     )
 
     lib_names: dict[str, str] = {}
@@ -1128,12 +1069,12 @@ def load_program_asts(
     *,
     status_update_fn: Callable[[str], None] | None = None,
 ) -> tuple[dict[str, BasePicture], ProjectGraph]:
-    """Load several referenced programs in one parser pass, reusing the AST cache.
+    """Load several referenced programs in one parser pass.
 
     ICF files reference programs that are often not analysis targets. Loading
     them one at a time parsed their shared dependency closure once per program.
-    A single parser call parses that closure once, and the batch result is
-    cached against the exact program set so later runs skip the parse entirely.
+    A single parser call parses that closure once, and the parser's per-file
+    cache keeps later runs from re-parsing unchanged sources.
     """
     names = list(dict.fromkeys(name for name in program_names if name))
     if not names:
@@ -1146,41 +1087,13 @@ def load_program_asts(
         _enforce_input_limits(cfg, target_name=name, target_names=tuple(names))
 
     cache_dir = cache_module.get_cache_dir_or_none()
-    cache = None if cache_dir is None else cache_module.build_ast_cache(cache_dir, cache_module.ASTCache)
     key = cache_module.compute_cache_key(cfg, analysis_target=_program_batch_cache_target(names))
-    if cache is not None:
-        cached = cache.load_validated(key)
-        payload_map = cast(Mapping[str, object], cached) if isinstance(cached, Mapping) else None
-        cached_project = payload_map.get("project") if payload_map is not None else None
-        cached_project_tuple = cast(tuple[object, ...], cached_project) if isinstance(cached_project, tuple) else None
-        if cached_project_tuple is not None and len(cached_project_tuple) == 2:
-            cached_asts, cached_graph = cast(tuple[dict[str, BasePicture], ProjectGraph], cached_project_tuple)
-            with contextlib.suppress(AttributeError):
-                cached_graph.cache_provenance.loaded_from_cache = True
-            with contextlib.suppress(AttributeError):
-                cached_graph.timings.load_stage_timings = {}
-            with contextlib.suppress(AttributeError):
-                cached_graph.timings.load_stage_timings_by_program = {}
-            with contextlib.suppress(AttributeError):
-                cached_graph.timings.graphics_load_timings = {}
-            with contextlib.suppress(AttributeError):
-                cached_graph.timings.graphics_load_timings_by_program = {}
-            _attach_analysis_cache_metadata(
-                cached_graph,
-                cache_key=key,
-                manifest_files=cache.manifest_paths(key),
-            )
-            return dict(cached_asts), cached_graph
-
     binding = build_parser_binding(
         cfg,
         status_update_fn=status_update_fn,
         parser_cache_dir=cache_dir,
     )
     lib_names: dict[str, str] = {}
-    # Same pre-parse guard as a target load: the batch result is only saved
-    # when no manifest file was touched while the parser was reading.
-    parse_started_ns = time.time_ns()
     graph = _load_parser_graph(
         binding,
         names[0],
@@ -1207,21 +1120,10 @@ def load_program_asts(
         include_icf_inputs=False,
     )
     if graph.diagnostics.unavailable_libraries or getattr(graph.diagnostics, "failures", None):
-        # An incomplete batch must not be replayed after the missing dependency
-        # appears; the caller still gets this load.
-
+        # An incomplete batch must not carry report-cache metadata; the caller
+        # still gets this load.
         return asts, graph
     _attach_analysis_cache_metadata(graph, cache_key=key, manifest_files=manifest_files)
-    if cache is not None:
-        try:
-            cache.save(
-                key,
-                project=(asts, graph),
-                files=manifest_files,
-                reject_if_modified_since=parse_started_ns,
-            )
-        except OSError as exc:
-            log.debug("AST cache write failed for the program batch: %s", exc)
     return asts, graph
 
 
@@ -1229,63 +1131,46 @@ def ensure_ast_cache(
     cfg: ConfigDict,
     *,
     get_analyzed_targets_fn: Callable[[ConfigDict], list[str]],
-    cache_key_for_target_fn: Callable[[ConfigDict, str], str],
     load_project_fn: Callable[..., tuple[BasePicture, ProjectGraph]],
-    ast_cache_cls: type[Any],
     get_cache_dir_fn: Callable[[], Path | None],
     emit_output_fn: Callable[..., None],
 ) -> bool:
+    """Warm the parser's per-file AST cache for every configured target.
+
+    The parser owns the AST cache and validates every entry against the source
+    bytes, so a normal target load is the refresh: stale entries re-parse and
+    missing entries are written. No separate SattLint graph store is kept.
+    """
     _reset_source_size_snapshot()
     targets = get_analyzed_targets_fn(cfg)
     if not targets:
         return True
 
-    cache_dir = get_cache_dir_fn()
-    cache = None if cache_dir is None else cache_module.build_ast_cache(cache_dir, ast_cache_cls)
-    if cache is None:
-        emit_output_fn("AST cache is unavailable; skipping the cache refresh.")
+    if get_cache_dir_fn() is None:
+        emit_output_fn("Parser AST cache is unavailable; skipping the cache refresh.")
         return True
     ok = True
     total_targets = len(targets)
-    emit_output_fn(f"Refreshing AST caches for {total_targets} target(s)...")
+    emit_output_fn(f"Refreshing parser AST cache for {total_targets} target(s)...")
     # One discovery index for the whole refresh, exactly like an analysis run.
     with parser_discovery_session(cfg, targets=targets):
         for index, target_name in enumerate(targets, start=1):
-            emit_output_fn(f"\nChecking AST cache for {target_name}... ({index}/{total_targets})")
-            key = cache_key_for_target_fn(cfg, target_name)
-            has_payload = cache.has_payload(key)
-            has_manifest = cache.has_manifest(key)
-            if has_payload:
-                # Presence is not currentness: a warm-up reports the entry only
-                # after the manifest still matches the bytes on disk.
-                is_valid = cache.has_current_entry(key)
-                if is_valid:
-                    emit_output_fn("✔ AST cache OK")
-                    continue
-
-                if has_manifest:
-                    emit_output_fn("AST cache stale; rebuilding (this may take a while)...")
-                else:
-                    emit_output_fn("AST cache missing file manifest; rebuilding (this may take a while)...")
-            else:
-                emit_output_fn("AST cache missing; building (this may take a while)...")
-
+            emit_output_fn(f"\nLoading {target_name}... ({index}/{total_targets})")
             try:
                 load_project_fn(
                     cfg,
                     target_name=target_name,
-                    refresh_ast=True,
                     status_update_fn=emit_output_fn,
                 )
-                emit_output_fn("✔ AST cache updated")
+                emit_output_fn("✔ Parser AST cache refreshed")
             except (OSError, RuntimeError, ValueError, ProjectLoadError) as exc:
                 log_load_failure(
-                    f"Failed to rebuild AST cache for {target_name!r}",
+                    f"Failed to refresh parser AST cache for {target_name!r}",
                     exc=exc,
                     logger=log,
                     debug=debug_enabled(cfg),
                 )
-                emit_output_fn(f"❌ Failed to build AST cache for {target_name}: {exc}")
+                emit_output_fn(f"❌ Failed to refresh parser AST cache for {target_name}: {exc}")
                 ok = False
 
     return ok

@@ -83,8 +83,8 @@ The registry of selectable analyzers. The CLI, UI, reporting, and run history
 read from it.
 
 **AST cache**
-A cache of a parsed project graph for one target, validated against a manifest
-of the files that contributed to the load.
+The parser-owned per-file cache of parsed ASTs, validated against each source
+file's exact bytes.
 
 **Change Review**
 A semantic comparison of an official and a draft project version that produces

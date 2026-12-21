@@ -1,5 +1,6 @@
 """Submodule traversal helpers for variable analysis."""
 
+# pyright: reportPrivateUsage=false
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -18,10 +19,8 @@ from sattlint.parser_api import (
 )
 
 from ...reporting.variables_report import NestedRecordCandidateIssue
-from ...resolution import decorate_segment
-from ...resolution.common import resolve_moduletype_def_strict, varname_base, varname_full
+from ...resolution import ScopeContext, decorate_segment, varname_base, varname_full
 from ...resolution.paths import path_startswith_casefold
-from ...resolution.scope import ScopeContext
 from ...utils.casefolding import identifier_key
 from ..shared.variable_utils import external_mapping_usage, mapping_target_name
 from ._variables_contracts import typedef_usage_key
@@ -29,6 +28,35 @@ from ._variables_effect_flow import MappingPropagation
 
 if TYPE_CHECKING:
     from . import VariablesAnalyzer
+
+
+def _default_resolve_moduletype_def_strict(
+    base_picture: object,
+    moduletype_name: str,
+    *,
+    current_library: str | None = None,
+    current_file: str | None = None,
+    unavailable_libraries: set[str] | None = None,
+    moduletype_index: object | None = None,
+    library_dependencies: object | None = None,
+    source_dependencies: object | None = None,
+    respect_privacy: bool = True,
+) -> ModuleTypeDef:
+    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies, respect_privacy
+    from ...resolution import SemanticSession  # noqa: PLC0415
+
+    result = SemanticSession(base_picture).resolve_moduletype(  # type: ignore[arg-type]
+        moduletype_name,
+        current_library=current_library,
+        current_file=current_file,
+    )
+    if result.moduletype is None:
+        raise ValueError(result.outcome.detail or f"Unknown moduletype {moduletype_name!r}")
+    return result.moduletype
+
+
+resolve_moduletype_def_strict = _default_resolve_moduletype_def_strict
+
 
 type ResolveVariableFn = Callable[[str], tuple[Variable | None, str, list[str], list[str]]]
 
@@ -86,6 +114,33 @@ def _walk_submodule_headers(
         walk_header_groupconn(child.header, inst_context, path=child_path)
 
 
+def _build_header_context(
+    child_context: object,
+    parent_context: object,
+    child_path: list[str],
+    child_display_path: list[str],
+) -> ScopeContext:
+    """Resolve invocation-header references in the child and caller scopes."""
+    if not isinstance(child_context, ScopeContext) or child_context._legacy or child_context.session is None:
+        return cast(ScopeContext, child_context)
+    parent_primary = None
+    if isinstance(parent_context, ScopeContext) and not parent_context._legacy:
+        parent_primary = parent_context._primary
+    fallback = parent_primary if parent_primary is not None else child_context._fallback
+    parent_current_library = parent_context.current_library if isinstance(parent_context, ScopeContext) else None
+    parent_current_file = parent_context.current_file if isinstance(parent_context, ScopeContext) else None
+    return ScopeContext(
+        session=child_context.session,
+        primary=child_context._primary,
+        fallback=fallback,
+        module_path=child_path,
+        display_module_path=child_display_path,
+        current_library=child_context.current_library or parent_current_library,
+        current_file=child_context.current_file or parent_current_file,
+        parent_context=cast(ScopeContext, parent_context),
+    )
+
+
 def _walk_singlemodule_subtree(
     self: VariablesAnalyzer,
     child: SingleModule,
@@ -102,7 +157,13 @@ def _walk_singlemodule_subtree(
     )
     self.contexts_by_module_path[tuple(child_path)] = child_context
 
-    _walk_submodule_headers(self, child, child_context, child_path)
+    header_context = _build_header_context(
+        child_context,
+        parent_context,
+        child_path,
+        child_display_path,
+    )
+    _walk_submodule_headers(self, child, header_context, child_path)
     self.walk_moduledef(child.moduledef, child_context, child_path)
     self.walk_module_code(child.modulecode, child_context, child_path)
     _walk_submodules(self, child.submodules or [], child_context, child_path)
@@ -221,7 +282,7 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
             moduletype = resolution_cache[resolution_key]
             if moduletype is None:
                 external = True
-        else:
+        elif resolve_moduletype_def_strict is not _default_resolve_moduletype_def_strict:
             try:
                 moduletype = resolve_moduletype_def_strict(
                     self.bp,
@@ -236,6 +297,15 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
                 )
             except ValueError:
                 moduletype = None
+                external = True
+            resolution_cache[resolution_key] = moduletype
+        else:
+            moduletype = self.context_builder.resolve_moduletype(
+                child.moduletype_name,
+                current_library=parent_context.current_library,
+                current_file=current_file,
+            )
+            if moduletype is None:
                 external = True
             resolution_cache[resolution_key] = moduletype
 
@@ -269,7 +339,6 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
             display_module_path=child_display_path,
         )
         self.contexts_by_module_path[tuple(child_path)] = typedef_context
-        _walk_submodule_headers(self, child, typedef_context, child_path)
 
         # The first instance records the type uses and collects the type-level
         # findings. Every later instance must still record its own access
@@ -391,7 +460,13 @@ def _walk_submodules(
                 module_path=child_path,
                 display_module_path=child_display_path,
             )
-            _walk_submodule_headers(self, child, frame_context, child_path)
+            header_context = _build_header_context(
+                frame_context,
+                parent_context,
+                child_path,
+                child_display_path,
+            )
+            _walk_submodule_headers(self, child, header_context, child_path)
             _walk_framemodule_subtree(self, child, frame_context, child_path)
         else:
             inst_context = self.repath_context(

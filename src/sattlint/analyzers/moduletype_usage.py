@@ -9,7 +9,7 @@ from pathlib import Path
 from sattlint.parser_api import BasePicture, ModuleTypeDef, ModuleTypeInstance
 
 from ..models.project_graph import ProjectGraph
-from ..resolution.common import dedupe_moduletype_defs, select_moduletype_def_strict
+from ..resolution import SemanticSession
 from ..utils.casefolding import unit_equal, unit_key
 from .framework import AnalysisContext, Issue, format_report_header
 from .shared._walk_utils import iter_nested_modules
@@ -51,10 +51,18 @@ def _collect_definitions(
         for picture in pictures
     ):
         pictures.append(base_picture)
-    definitions = dedupe_moduletype_defs(
-        [definition for picture in [base_picture, *pictures] for definition in picture.moduletype_defs]
-        + ([] if graph is None else list(graph.moduletype_defs.values()))
+    collected = [definition for picture in [base_picture, *pictures] for definition in picture.moduletype_defs] + (
+        [] if graph is None else list(graph.moduletype_defs.values())
     )
+    unique: dict[tuple[str, str, str], ModuleTypeDef] = {}
+    for definition in collected:
+        key = (
+            unit_key(definition.name),
+            unit_key(definition.origin_lib or ""),
+            unit_key(definition.origin_file or ""),
+        )
+        unique.setdefault(key, definition)
+    definitions = list(unique.values())
     index: dict[str, list[ModuleTypeDef]] = defaultdict(list)
     for definition in definitions:
         index[unit_key(definition.name)].append(definition)
@@ -69,6 +77,7 @@ def _collect_invocations(
     definitions: list[ModuleTypeDef],
     index: dict[str, list[ModuleTypeDef]],
     target_type_names: set[str],
+    session: SemanticSession,
 ) -> dict[int, list[_Invocation]]:
     invocations: dict[int, list[_Invocation]] = defaultdict(list)
     seen: set[tuple[int, str, str, tuple[str, ...]]] = set()
@@ -84,16 +93,15 @@ def _collect_invocations(
                 continue
             if graph is not None and unit_key(module.moduletype_name) not in target_type_names:
                 continue
-            definition = select_moduletype_def_strict(
-                base_picture if isinstance(scope, ModuleTypeDef) else scope,
+            resolution = session.resolve_moduletype(
                 module.moduletype_name,
-                index.get(unit_key(module.moduletype_name), []),
                 current_library=scope.origin_lib,
                 current_file=scope.origin_file,
-                unavailable_libraries=None if graph is None else graph.diagnostics.unavailable_libraries,
-                library_dependencies=None if graph is None else graph.library_dependencies,
-                source_dependencies=None if graph is None else graph.source_dependencies,
             )
+            definition = resolution.moduletype
+            if definition is None:
+                detail = resolution.outcome.detail
+                raise ValueError(f"Unknown moduletype {module.moduletype_name!r}" + (f": {detail}" if detail else ""))
             invocation_key = (
                 id(definition),
                 unit_key(scope.origin_lib or ""),
@@ -145,6 +153,7 @@ def analyze_moduletype_usage(
         definitions=definitions,
         index=index,
         target_type_names=target_type_names,
+        session=SemanticSession(base_picture, graph=graph),
     )
     consumer_units = _consumer_units(graph)
     declared_units_by_origin = _declared_units_by_origin(graph)

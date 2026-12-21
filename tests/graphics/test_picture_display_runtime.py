@@ -121,9 +121,11 @@ def test_runtime_tree_expands_a_private_dependency_moduletype() -> None:
     assert [child.name for child in panel.children] == ["L1"]
 
 
-def test_runtime_tree_does_not_expand_a_direct_private_dependency_moduletype() -> None:
+def test_runtime_tree_expands_a_direct_private_dependency_moduletype() -> None:
     tree = build_runtime_tree(_direct_private_dependency_picture(), graph=None)
 
     outer = find_node(tree, ("Root", "Outer"))
     assert outer is not None
-    assert outer.children == ()
+    # The parser's ordered resolver treats the PRIVATE_ marker as metadata.
+    assert outer.resolved_moduletype_name == "Panel"
+    assert [child.name for child in outer.children] == ["L1"]

@@ -436,8 +436,10 @@ def shared_variable_analysis(context: AnalysisContext) -> VariableAnalysisArtifa
 
     shared = context.shared_artifacts
     if shared is None:
-        return build_variable_analysis_artifacts(context.base_picture)
-    return shared.ensure_foundation(lambda: build_variable_analysis_artifacts(context.base_picture))
+        return build_variable_analysis_artifacts(context.base_picture, graph=context.graph)
+    return shared.ensure_foundation(
+        lambda: build_variable_analysis_artifacts(context.base_picture, graph=context.graph)
+    )
 
 
 def shared_published_variable_analyzer(context: AnalysisContext) -> PublishedVariableAnalyzer | None:

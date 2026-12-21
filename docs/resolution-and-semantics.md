@@ -1,114 +1,106 @@
 # Resolution and Semantics
 
-SattLint analyzers agree on one semantic view of a loaded project. That view is
-built once from the parsed project and shared read-only. It provides canonical
-symbols, record layouts, scopes, aliases, accesses, and call signatures.
+SattLint analyzers agree on one semantic view of a loaded project. The parser
+owns that view: `sattline-parser` builds the project index, lexical scopes,
+record layouts, aliases, references, calls, and module trees. SattLint adapts
+those public results to analyzer traversal and keeps the analysis-local pieces
+it needs.
 
-## Semantic snapshot
+## Parser semantic view
 
-`SemanticSnapshot` is the query facade built from a loaded project. It contains:
+`sattline-parser` exposes the semantic view through its loaded project
+(`SattLineProject`) and `ProjectIndex`. It contains:
 
-- the workspace root and entry file;
-- the root base picture;
-- the project graph;
-- a canonical symbol table;
-- a record type graph;
-- a tuple of canonical symbol definitions;
-- call signature occurrences;
-- reference indexes used by editor-style queries.
+- the loaded programs and libraries with their source ownership;
+- canonical symbol definitions and references;
+- module types, datatypes, and resolved records;
+- lexical scopes and variable storage with aliases and parameter mappings;
+- resolved calls and accesses;
+- module trees and instance expansion;
+- semantic fingerprints used by Change Review.
 
-It is immutable. Nested indexes are build artifacts that callers treat as
-read-only after construction.
+The parser owns these facts and their lookup rules. SattLint does not keep a
+second symbol table, type graph, or semantic snapshot. A loaded `ProjectGraph`
+carries the live parser project for read-only surfaces such as `sattlint
+inspect` and Change Review; it is excluded from pickled state.
 
 ### Definitions and references
 
-A `SymbolDefinition` records:
+The parser records resolved definitions with:
 
 - the canonical path;
-- the symbol kind;
-- the datatype;
-- the declaration module path;
-- the display module path;
+- the symbol kind and datatype;
+- the declaration module path and display path;
 - an optional field path;
 - the source file and library;
 - the declaration span;
-- the initializer;
-- modifiers.
+- the initializer and modifiers.
 
-A `SymbolReference` records the canonical path and the source location of one
-use. References are indexed by library-qualified source file and by definition
-key.
+Resolved references record the target definition key and source location.
+Lookups use the parser's language identifier fold, so every spelling the
+language treats as one name agrees.
 
 ### Queries
 
-The snapshot supports:
+The parser index supports the read-only queries SattLint uses:
 
-- listing symbols by substring;
-- finding definitions by canonical path or suffix;
-- finding definitions at a source position;
-- finding references to a definition or query;
-- finding references at a source position;
-- finding call signatures by name or source file;
-- serializing the symbol state for invariant checks.
-
-Lookups are case-insensitive because SattLine identifiers are case-insensitive.
-Canonical paths use a normalized form so two spellings of the same symbol agree.
+- listing definitions by name or path suffix;
+- finding definitions and references at a source location;
+- finding calls and their argument facts;
+- walking module trees and parameter mappings;
+- resolving record fields, variable storage, and module types.
 
 ## Canonical paths
 
-`resolution/paths.py` owns path helpers and `resolution/symbol_table.py` owns the
-case-insensitive symbol table. A canonical path is the stable name of a symbol:
-module path segments plus the variable or field path, normalized for case.
+`resolution/paths.py` owns SattLint's path helpers and canonical path wrapper.
+The canonical path is the stable name of a symbol: module path segments plus
+the variable or field path, normalized with the parser's language identity
+rule.
 
 Two rules follow from this:
 
-- a lookup by any case spelling resolves to the same definition;
-- comparisons use `casefold`, never raw string equality.
+- a lookup by any spelling the language treats as equal resolves to the same
+  definition;
+- comparisons use the parser's identifier key, not Unicode case folding or raw
+  string equality.
 
-## Record type graph
+## Record layouts
 
-`TypeGraph` resolves record datatypes and their leaf fields. It indexes records
-by `(library, name)` so two libraries can declare the same record name with
-different layouts.
+The parser's `RecordGraph` resolves record datatypes and their leaf fields. It
+indexes records by library and name so two libraries can declare the same
+record name with different layouts.
 
-Resolution order for a lookup with a known library:
-
-1. the exact `(library, name)` record;
-2. the type graph's root library, meaning the library of the analyzed picture;
-3. the sole remaining definition.
-
-If a name is declared by several libraries and no library disambiguates it,
-production code reports an undecidable name and treats the type as a leaf
-instead of guessing a layout. The type graph also expands nested records into
-leaf paths and detects cycles and unknown record names.
+Resolution prefers the exact library record, then the analyzed root library,
+then the sole remaining definition. If a name is declared by several libraries
+and no library disambiguates it, the parser reports an undecidable name and
+SattLint treats the type as a leaf instead of guessing a layout. Record
+expansion also detects cycles and unknown record names.
 
 Built-in record specifications form a separate, library-agnostic tier that only
 answers when no loaded library declares the name.
 
-## Scope contexts
+## Analyzer scope adaptation
 
-`ScopeContext` models one lexical scope:
+`resolution/adapter.py` provides the analyzer-facing view over parser scopes.
+`ScopeContext` translates the parser's lexical scopes into the shape analyzer
+traversal expects:
 
 - direct variable declarations;
 - parameter mappings from a parameter name to its source variable and field
   prefix;
-- the module path and display path;
+- the logical module path and display path;
 - module-parameter keys;
-- the current library;
-- the parent scope;
-- a small resolution cache.
+- the current library and source file;
+- the parent context;
+- a small resolution cache for repeated references.
 
 `resolve_variable` reconstructs the full field path through a parameter
 mapping. For example, a reference `signal.value` mapped to `Dv.I.WT001`
 resolves to the source variable with the path `I.WT001.value`.
 
-Resolution order:
-
-1. a parameter mapping in the current scope;
-2. a direct variable in the current scope;
-3. an absolute module-path reference against the nearest matching ancestor;
-4. the parent scope;
-5. unresolved.
+The parser decides lexical visibility, `GLOBAL` climbing, and mapping
+resolution. SattLint adds the declaration-path and display-path translation
+needed by existing analyzer records and source reports.
 
 A separate nearest-declaration lookup walks scopes without following aliases.
 That distinction matters when an analyzer needs the declaration a reference
@@ -119,26 +111,22 @@ which is how an explicit global lookup behaves.
 
 ## Access graph
 
-`AccessGraph` records canonical read and write events. It lets analyzers reason
-about:
+`resolution/access_graph.py` records canonical read and write events emitted by
+analyzer traversal. It lets analyzers reason about:
 
 - which module read or wrote a symbol;
 - whether an access is a read, a write, or both;
 - the order of accesses within a scope.
 
-The access graph is built from a loaded project's semantic model. An analyzer
+The access graph is built from the loaded project's semantic model. An analyzer
 that needs it builds one for its target; it is not a required artifact another
 analyzer must have produced.
 
 ## Call signatures
 
-`resolution` and `core/call_signatures.py` record call sites with:
-
-- the call name;
-- the call kind;
-- the module path;
-- the source file and library;
-- parameter information.
+The parser resolves call sites and their argument facts. SattLint's
+`core/call_signatures.py` provides analyzer helpers for builtin and procedure
+call signatures and parameter information.
 
 Call signatures let analyzers inspect connection semantics without re-walking
 the AST.
@@ -156,19 +144,19 @@ This is how root-only analysis stays honest:
 - dependency modules are still available where a check needs workspace context,
   such as module-type usage and datatype-field usage.
 
-Origin comparisons are case-insensitive and library-aware.
+Origin comparisons use the parser's language identity rule and remain
+library-aware.
 
 ## Module-type resolution
 
-Module-type definitions are keyed by library, name, and file. Resolution
-prefers:
+Module-type selection uses the parser's ordered resolution over local and
+visible definitions. Definitions are ranked by the parser's visibility order,
+and duplicate folded names follow that order deterministically. SattLint does
+not maintain a separate module-type index or reject a definition as ambiguous
+when the parser selects one.
 
-1. the exact definition in the current library and file;
-2. the current library;
-3. the remaining unambiguous definition.
-
-A name declared by several libraries without a disambiguating context is
-reported as ambiguous instead of silently selecting one.
+The analyzer adapter resolves module types through the loaded parser project
+and records whether the selected definition belongs to the analyzed origin.
 
 ## Datatype leaf indexing
 
@@ -176,7 +164,7 @@ The variable analyzer builds a compact prefix index over datatype leaf fields.
 It normalizes a field path and answers membership questions without expanding a
 record per query.
 
-Leaf expansion uses an explicit policy:
+Leaf expansion uses the parser's explicit policy:
 
 - some types are intentionally opaque and stop as leaves without reporting;
 - cycles, unknown records, and ambiguous records terminate at the current prefix;
@@ -187,9 +175,9 @@ Leaf expansion uses an explicit policy:
 
 Per-target analyzers may receive an `AnalysisSharedArtifacts` holder for their
 target. It memoizes work derived from the parsed project, such as the
-variable-analysis foundation (type graph, indices, root environment, and
-any-variable index), local-variable environments, the module-code index that
-the state-flow passes walk, and named artifacts declared with
+variable-analysis foundation (resolved records, indices, root environment,
+and any-variable index), local-variable environments, the module-code index
+that the state-flow passes walk, and named artifacts declared with
 `SharedArtifactKey`, with performance counters for diagnostics. Built-in and
 plugin analyzers share the same holder and the same helpers, so derived work is
 built once per target and reused across analyzers.

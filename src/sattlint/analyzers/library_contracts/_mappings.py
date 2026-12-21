@@ -2,21 +2,25 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 from sattlint.parser_api import (
     BasePicture,
+    ContractMapping,
+    ContractQueryError,
     MappingSource,
+    MappingSourceKind,
     ModuleTypeDef,
     ModuleTypeInstance,
     ParameterMapping,
     Variable,
+    module_contract,
 )
 
 from ...models.project_graph import ProjectGraph
-from ...resolution.common import resolve_moduletype_def_strict, varname_base, varname_full
-from ...resolution.moduletype_index import build_moduletype_index
+from ...resolution import SemanticSession, varname_base, varname_full
 from ...utils.casefolding import identifier_key
 
 type ParameterValueKind = Literal["literal", "reference", "default", "unknown"]
@@ -57,38 +61,38 @@ class ContractResolver:
     ) -> None:
         self._base_picture = base_picture
         self._unavailable_libraries = set(unavailable_libraries or ())
-        # Both sources are kept in full: the strict selector decides which
-        # definition wins, and it owns the deduplication of repeated artifacts.
-        self._moduletype_index = build_moduletype_index(base_picture, graph, dedupe_artifacts=False)
-        self._library_dependencies = graph.library_dependencies if graph is not None else None
-        self._source_dependencies = graph.source_dependencies if graph is not None else None
+        self._semantic = SemanticSession(base_picture, graph=graph)
 
     def resolve_moduletype(
         self,
         instance: ModuleTypeInstance,
         current_library: str | None = None,
     ) -> ModuleTypeDef | None:
-        """The instance's module type, or ``None`` when it is unknown or ambiguous."""
-        try:
-            return resolve_moduletype_def_strict(
-                self._base_picture,
-                instance.moduletype_name,
-                current_library=current_library,
-                unavailable_libraries=self._unavailable_libraries,
-                moduletype_index=self._moduletype_index,
-                library_dependencies=self._library_dependencies,
-                source_dependencies=self._source_dependencies,
-            )
-        except ValueError:
-            return None
+        """The instance's module type, or ``None`` when it is unknown."""
+        return self._semantic.resolve_moduletype(
+            instance.moduletype_name,
+            current_library=current_library,
+            current_file=self._base_picture.origin_file,
+        ).moduletype
 
     def parameter_value(
         self,
         instance: ModuleTypeInstance,
         moduletype: ModuleTypeDef,
         parameter_name: str,
+        *,
+        module_path: Sequence[str] | None = None,
     ) -> ParameterValue:
-        """Resolve one parameter: explicit mapping first, then its default."""
+        """Resolve one parameter through the parser contract, then the AST fallback."""
+        contract_value = self._contract_parameter_value(
+            instance,
+            moduletype,
+            parameter_name,
+            module_path=module_path,
+        )
+        if contract_value is not None:
+            return contract_value
+
         mapping = _find_mapping(instance.parametermappings, parameter_name)
         if mapping is not None:
             return _mapping_value(mapping)
@@ -98,6 +102,46 @@ class ContractResolver:
             return ParameterValue(kind="unknown", display=f"{parameter_name} is not configured")
         return ParameterValue(
             kind="default", value=_normalized(parameter.init_value), display=repr(parameter.init_value)
+        )
+
+    def _contract_parameter_value(
+        self,
+        instance: ModuleTypeInstance,
+        moduletype: ModuleTypeDef,
+        parameter_name: str,
+        *,
+        module_path: Sequence[str] | None = None,
+    ) -> ParameterValue | None:
+        index = self._semantic.index
+        if index is None or module_path is None:
+            return None
+        try:
+            contract = module_contract(
+                index,
+                unit=self._semantic.unit_name,
+                instance_path=self._semantic.module_tree_path(module_path),
+            )
+        except ContractQueryError:
+            return None
+        wanted = identifier_key(parameter_name)
+        mapping = next(
+            (item for item in contract.mappings if item.selected and identifier_key(item.target_name) == wanted),
+            None,
+        )
+        if mapping is not None:
+            return _contract_mapping_value(mapping)
+        formal = next(
+            (item for item in contract.formals if identifier_key(item.name) == wanted),
+            None,
+        )
+        if formal is None:
+            return ParameterValue(kind="unknown", display=f"{parameter_name} is not configured")
+        if formal.initializer is None:
+            return ParameterValue(kind="unknown", display=f"{parameter_name} is not configured")
+        return ParameterValue(
+            kind="default",
+            value=_normalized(formal.initializer),
+            display=repr(formal.initializer),
         )
 
 
@@ -128,6 +172,25 @@ def _mapping_value(mapping: ParameterMapping) -> ParameterValue:
         return ParameterValue(kind="unknown", display="unmapped variable reference")
     normalized = identifier_key(full_reference.strip())
     if mapping.is_source_global:
+        return ParameterValue(kind="reference", value=normalized, display=f"GLOBAL {full_reference}")
+    return ParameterValue(kind="reference", value=normalized, display=full_reference)
+
+
+def _contract_mapping_value(mapping: ContractMapping) -> ParameterValue:
+    if mapping.source_kind is MappingSourceKind.LITERAL:
+        value = mapping.literal_value if mapping.literal_value is not None else mapping.source_literal
+        if value is None:
+            return ParameterValue(kind="unknown", display="empty literal mapping")
+        return ParameterValue(
+            kind="literal",
+            value=_normalized(value),
+            display=_display_literal(value),
+        )
+    full_reference = ".".join(mapping.source_path) if mapping.source_path else (mapping.source_text or "")
+    if not full_reference:
+        return ParameterValue(kind="unknown", display="unmapped variable reference")
+    normalized = identifier_key(full_reference.strip())
+    if mapping.source_kind is MappingSourceKind.GLOBAL:
         return ParameterValue(kind="reference", value=normalized, display=f"GLOBAL {full_reference}")
     return ParameterValue(kind="reference", value=normalized, display=full_reference)
 

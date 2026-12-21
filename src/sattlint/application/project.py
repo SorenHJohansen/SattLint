@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from sattlint.parser_api import BasePicture
+from sattlint.parser_api import BasePicture, LoadValidation
 
 from .. import cache as cache_module
 from .. import console as console_module
@@ -27,7 +27,6 @@ from ..project.loading import is_within_directory
 from ..project.support import LoadFailureDetail
 from ..utils.casefolding import unit_equal, unit_key
 
-ASTCache = cache_module.ASTCache
 AnalysisReportCache = cache_module.AnalysisReportCache
 get_cache_dir: Callable[[], Path | None] = cache_module.get_cache_dir_or_none
 LoadedProject = tuple[str, BasePicture, ProjectGraph]
@@ -124,39 +123,42 @@ def load_project(
     target_name: str | None = None,
     *,
     refresh_ast: bool = False,
-    refresh_mode: str = "full",
     collect_stage_timings: bool = False,
+    load_graphics: bool = True,
+    validate: LoadValidation | None = None,
     require_analyzed_targets_fn: Callable[[ConfigDict], list[str]] = _require_analyzed_targets,
     cache_key_for_target_fn: Callable[[ConfigDict, str], str] = _cache_key_for_target,
     target_load_error_factory: Callable[..., Exception] | None = support_module.TargetLoadError,
     get_cache_dir_fn: Callable[[], Path | None] = get_cache_dir,
     status_update_fn: Callable[[str], None] | None = None,
 ) -> tuple[BasePicture, ProjectGraph]:
+    # ``refresh_ast`` stays on the facade for the CLI/inspect callers. The
+    # parser validates its own per-file AST cache against the source bytes on
+    # every load, so no SattLint graph cache is bypassed or refreshed here.
+    del refresh_ast
     if status_update_fn is not None:
         return analysis_loading_module.load_project(
             cfg,
             target_name=target_name,
-            refresh_ast=refresh_ast,
-            refresh_mode=refresh_mode,
             collect_stage_timings=collect_stage_timings,
+            load_graphics=load_graphics,
+            validate=validate,
             require_analyzed_targets_fn=require_analyzed_targets_fn,
             cache_key_for_target_fn=cache_key_for_target_fn,
             target_load_error_factory=target_load_error_factory,
             get_cache_dir_fn=get_cache_dir_fn,
-            ast_cache_cls=ASTCache,
             status_update_fn=status_update_fn,
         )
     return analysis_loading_module.load_project_with_live_status(
         cfg,
         target_name=target_name,
-        refresh_ast=refresh_ast,
-        refresh_mode=refresh_mode,
         collect_stage_timings=collect_stage_timings,
+        load_graphics=load_graphics,
+        validate=validate,
         require_analyzed_targets_fn=require_analyzed_targets_fn,
         cache_key_for_target_fn=cache_key_for_target_fn,
         target_load_error_factory=target_load_error_factory,
         get_cache_dir_fn=get_cache_dir_fn,
-        ast_cache_cls=ASTCache,
         live_status_line_factory=console_module.live_status_line,
     )
 
@@ -176,9 +178,7 @@ def ensure_ast_cache(
     cfg: ConfigDict,
     *,
     get_analyzed_targets_fn: Callable[[ConfigDict], list[str]] = _get_analyzed_targets,
-    cache_key_for_target_fn: Callable[[ConfigDict, str], str] = _cache_key_for_target,
     load_project_fn: Callable[..., tuple[BasePicture, ProjectGraph]] = load_project,
-    ast_cache_cls: type[ASTCache] = ASTCache,
     get_cache_dir_fn: Callable[[], Path | None] = get_cache_dir,
     emit_output_fn: Callable[..., None] | None = None,
 ) -> bool:
@@ -186,9 +186,7 @@ def ensure_ast_cache(
     return analysis_loading_module.ensure_ast_cache(
         cfg,
         get_analyzed_targets_fn=get_analyzed_targets_fn,
-        cache_key_for_target_fn=cache_key_for_target_fn,
         load_project_fn=load_project_fn,
-        ast_cache_cls=ast_cache_cls,
         get_cache_dir_fn=get_cache_dir_fn,
         emit_output_fn=resolved_emit_output_fn,
     )

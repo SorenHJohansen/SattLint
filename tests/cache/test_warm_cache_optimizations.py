@@ -12,7 +12,6 @@ import pytest
 from sattlint import cache as cache_module
 from sattlint.cache import AnalysisReportCache, ManifestSnapshot, manifest_snapshot_still_current
 from sattlint.cache import classes as cache_classes
-from sattlint.cache.classes import ASTCache
 from sattlint.models.cache_provenance import CacheProvenance
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.project.cache import ManifestSnapshotCache, run_with_analysis_report_cache
@@ -257,27 +256,3 @@ def test_save_if_changed_skips_an_unchanged_metadata_entry(tmp_path: Path, monke
     assert writes == 2
     assert cache.save_if_changed("meta", report={"value": 2}, files=[source], presented=False) is True
     assert writes == 3
-
-
-def test_an_ast_cache_manifest_paths_reads_the_validated_manifest_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = _source(tmp_path)
-    cache = ASTCache(tmp_path / "caches")
-    cache.save("key", project={"generation": 1}, files=[source])
-
-    reads = 0
-    real_load = cache_module._load_manifest_payload
-
-    def counting_load(path: Path, *, cache_key: str) -> object:
-        nonlocal reads
-        reads += 1
-        return real_load(path, cache_key=cache_key)
-
-    monkeypatch.setattr(cache_module, "_load_manifest_payload", counting_load)
-
-    assert cache.load_validated("key") is not None
-    assert cache.manifest_paths("key") == frozenset({source})
-    assert reads == 1
-    cache.clear("key")
-    assert cache._verified_manifest is None

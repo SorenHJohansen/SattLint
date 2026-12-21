@@ -1,4 +1,4 @@
-"""Cache helpers for parsed ASTs and file manifests."""
+"""Analysis report cache and signed manifest helpers."""
 # pyright: reportUnusedFunction=false
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import re
 import secrets
 import stat
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, TypedDict, runtime_checkable
@@ -24,11 +24,10 @@ from ..types import JsonValue
 from ..utils.casefolding import unit_key
 from ..utils.decoding import as_int, as_mapping, as_object_collection, as_sequence, as_str
 from ..utils.env_paths import absolute_env_dir
-from .classes import AnalysisReportCache, ASTCache
+from .classes import AnalysisReportCache
 from .manager import (
     CacheManager,
     build_analysis_report_cache,
-    build_ast_cache,
     get_cache_manager,
 )
 
@@ -37,19 +36,15 @@ __all__ = [
     "CACHE_FOUNDATION_VERSION",
     "CACHE_KEY_SCHEMA_VERSION",
     "CACHE_MODEL_VERSION",
-    "CACHE_VERSION",
-    "ASTCache",
     "AnalysisReportCache",
     "CacheManager",
     "CacheManifest",
-    "CachePruneResult",
     "CacheableReport",
     "ManifestDocument",
     "ManifestEntry",
     "ManifestSnapshot",
     "analysis_report_cache_generation",
     "build_analysis_report_cache",
-    "build_ast_cache",
     "cache_dir_location",
     "cacheable_report_payload",
     "capture_manifest_snapshot",
@@ -58,7 +53,6 @@ __all__ = [
     "get_cache_dir_or_none",
     "get_cache_manager",
     "manifest_snapshot_still_current",
-    "payloads_over_budget",
     "snapshot_manifest",
 ]
 
@@ -111,23 +105,7 @@ class AnalysisReportKeyTokens:
     version: str
 
 
-CACHE_VERSION = (
-    21  # Bump when cached AST semantics, diagnostics detail, manifest entries, or companion record shapes change.
-)
-# Bumped to 9 with the blank-root fix: an entry built when an empty program_dir
-# searched the process working directory must not be replayed.
-# Bumped to 10 when the file snapshot moved into a signed manifest beside the
-# payload: an entry without one cannot be proven current before it is unpickled.
-# Bumped to 11 when the target completeness cache record gained parser diagnostic details.
 ANALYSIS_REPORT_CACHE_VERSION = 11
-#: A parsed project graph is tens to hundreds of megabytes and every distinct
-#: directory setting and target produces its own entry, so abandoned
-#: configurations would otherwise accumulate without limit. The least recently
-#: used payloads are dropped once the family exceeds this budget.
-CACHE_PAYLOAD_BUDGET_BYTES = 4 * 1024**3
-#: Entries written more recently than this are never evicted, so a working set
-#: that is being produced cannot lose its cache to a single oversized sibling.
-CACHE_EVICTION_MIN_AGE_SECONDS = 7 * 24 * 60 * 60
 _PICKLE_CACHE_MAGIC = b"SATTLINT-PICKLE-V1\n"
 _MANIFEST_CACHE_MAGIC = b"SATTLINT-MANIFEST-V2\n"
 _SIGNATURE_HEX_LENGTH = hashlib.sha256().digest_size * 2
@@ -138,10 +116,8 @@ _PICKLE_HMAC_KEY_NAME = ".sattlint-cache-key"
 _PICKLE_HMAC_KEY_DIR_NAME = "signing"
 _PICKLE_HMAC_SIZE = 32
 #: A single cache entry larger than this is refused instead of read into memory.
-#: Project graphs are larger than their source tree, and the default source
-#: project budget is 512 MiB, so the entry ceiling matches it instead of
-#: rejecting large but valid warm graphs. A manifest is far below the ceiling.
-MAX_CACHE_ENTRY_BYTES = 512 * 1024 * 1024
+#: A report and its manifest are both far below it.
+MAX_CACHE_ENTRY_BYTES = 64 * 1024 * 1024
 #: The descriptor flags every cache entry open uses. ``O_NONBLOCK`` makes the
 #: open return instead of waiting, so a FIFO entry is refused by the
 #: regular-file check instead of blocking the process. ``O_NOFOLLOW`` is absent
@@ -157,13 +133,11 @@ _CACHE_ENTRY_FLAGS = (
     | getattr(os, "O_CLOEXEC", 0)
     | getattr(os, "O_NONBLOCK", 0)
 )
-#: How many bytes of a manifest the startup prune reads to see its header.
-_MANIFEST_HEAD_BYTES = len(_MANIFEST_CACHE_MAGIC) + _SIGNATURE_HEX_LENGTH + 1
 #: Windows reports a symlink or another reparse point through
 #: ``st_file_attributes``, where ``lstat`` alone cannot see a junction.
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 
-#: Module prefixes whose classes a cached project graph and report can hold.
+#: Module prefixes whose classes a cached report can hold.
 #: SattLint rewrites every cacheable model, so its own package is allowed.
 _ALLOWED_PICKLE_MODULE_PREFIXES = ("sattlint", "sattline_parser")
 #: Read size for a manifest digest. Hashing streams the file, so a rejected or
@@ -218,17 +192,6 @@ _ALLOWED_PICKLE_BUILTINS = frozenset(
         "tuple",
     }
 )
-
-
-@dataclass(frozen=True)
-class CachePruneResult:
-    ast_payload_entries: int = 0
-    ast_manifest_entries: int = 0
-    analysis_report_entries: int = 0
-
-    @property
-    def removed_entries(self) -> int:
-        return self.ast_payload_entries + self.ast_manifest_entries + self.analysis_report_entries
 
 
 def _as_mapping(value: object) -> Mapping[str, object] | None:
@@ -328,54 +291,6 @@ def _regular_cache_entry_is_available(path: Path, *, size_limit: int = MAX_CACHE
     if _is_symlink_or_reparse_point(info) or not stat.S_ISREG(info.st_mode):
         return False
     return 0 < info.st_size <= size_limit
-
-
-def _manifest_has_expected_shape(path: Path) -> bool:
-    """Whether *path* holds a manifest header this module could have written.
-
-    The startup prune only needs to know that a payload is paired with
-    something that is a signed manifest, not that the signature verifies. A
-    manifest written for another key or recording an older snapshot is still a
-    real entry, and verifying every manifest made constructing the cache read
-    the whole family. The keyed read remains the only place a manifest is
-    trusted.
-    """
-    head = _read_regular_entry(path, read_limit=_MANIFEST_HEAD_BYTES)
-    if head is None:
-        return False
-    signature, _body = _read_signed_envelope(head, _MANIFEST_CACHE_MAGIC)
-    return signature is not None
-
-
-def payloads_over_budget(payloads: Sequence[Path], now: float) -> list[Path]:
-    """The least recently used payloads to drop so a cache family fits its budget.
-
-    ``payloads`` is the family's payload set. Entries written within
-    :data:`CACHE_EVICTION_MIN_AGE_SECONDS` are never returned, so a working set
-    being produced cannot be evicted by an unlucky total; when those alone
-    exceed the budget the cache stays over it until an entry ages out.
-    """
-    entries: list[tuple[float, int, Path]] = []
-    total = 0
-    for path in payloads:
-        stat_result = _safe_stat(path)
-        if stat_result is None:
-            continue
-        entries.append((stat_result.st_mtime, stat_result.st_size, path))
-        total += stat_result.st_size
-    if total <= CACHE_PAYLOAD_BUDGET_BYTES:
-        return []
-
-    eviction_cutoff = now - CACHE_EVICTION_MIN_AGE_SECONDS
-    over_budget: list[Path] = []
-    for modified_at, size, path in sorted(entries):
-        if total <= CACHE_PAYLOAD_BUDGET_BYTES:
-            break
-        if modified_at > eviction_cutoff:
-            continue
-        over_budget.append(path)
-        total -= size
-    return over_budget
 
 
 def _source_digest(path: Path) -> str | None:
@@ -509,7 +424,7 @@ def _load_manifest_payload(path: Path, *, cache_key: str) -> CacheManifest | Non
     The payload and the manifest are both signed, and both carry the cache key
     they belong to: otherwise a writer who can reach the cache directory could
     copy one target's entry onto another key and have the next run accept the
-    wrong graph. A missing or untrusted key, a bad magic, an entry for another
+    wrong report. A missing or untrusted key, a bad magic, an entry for another
     key, a wrong signature length, and a signature mismatch are all a cache
     miss, never an error.
     """
@@ -890,7 +805,7 @@ def _normalize_cache_dir(cache_dir: Path) -> Path:
 # own; bump this tag only when the key's inputs or their encoding change.
 # Version 2 adds the project's [string_capacities] table to the key.
 # Version 3 adds the cached model version and the signed manifest.
-# Version 4 adds generation and analyzer-version tokens so stale entries can be pruned automatically.
+# Version 4 adds analyzer-family and version tokens so stale entries can be pruned automatically.
 CACHE_KEY_SCHEMA_VERSION = 4
 #: The shape of the project and AST model a cache entry holds. A pickle is decoded
 #: against the classes loaded now, so an entry written by a build with a different
@@ -900,26 +815,20 @@ CACHE_KEY_SCHEMA_VERSION = 4
 #: moved the analyzer issue record into the findings package, which changes the
 #: module path a cached report pickles it under.
 CACHE_MODEL_VERSION = 3
-#: The resolution foundation a cached entry was resolved with: symbol tables, the
-#: type graph, scope lookup, and the module-type index. A change there changes the
-#: findings without changing the shape of a cached record, so it needs its own
-#: version rather than a model bump. Bump this when the modules under
-#: ``sattlint/resolution`` change behavior; ``tests/cache/test_resolution_cache_versions.py``
-#: pins their digest and fails until this is bumped. Version 1 introduced it;
-#: version 2 added the diagnostic-free probe for callers that test prefixes;
-#: version 3 keeps every same-named module-type definition visible to resolution;
-#: version 4 lets a compiled runtime picture expand a private dependency type;
-#: version 5 lets runtime picture reconstruction opt out of source-level privacy
-#: when a private type is nested inside a public one; version 8 resolves quoted
-#: identifier segments through the parser's segment model; version 9 caches
-#: parsed identifier reference segments per scope lookup; version 10 caches
-#: scope path tuples, nearest declarations, typedef static envs, and bounds the
-#: canonical-path key cache.
-CACHE_FOUNDATION_VERSION = 11
-# The analysis foundation (type graph + typedef/moduletype/datatype indices + symbol skeleton) is
-# derived per run from the parsed ASTs and is not persisted: a restored foundation holds symbol
-# objects from a different parse than the one the analyzers hold, so identity-based lookups
-# silently miss. AST reuse is the supported cold-start saving.
+#: The resolution foundation a cached entry was resolved with: the analyzer
+#: semantic adapter, scope lookup, record expansion, and module-type selection.
+#: A change there changes the findings without changing the shape of a cached
+#: record, so it needs its own version rather than a model bump. Bump this when
+#: the modules under ``sattlint/resolution`` change behavior;
+#: ``tests/cache/test_resolution_cache_versions.py`` pins their digest and fails
+#: until this is bumped. Version 9 adopted the parser semantic APIs;
+#: version 10 bounded the canonical-path key cache; version 11 caches the
+#: folded segment key on each canonical path; version 12 reuses the loaded
+#: parser project index from the resolution adapter.
+CACHE_FOUNDATION_VERSION = 12
+# The variable-analysis foundation is derived per run from the parsed project and is
+# not persisted: restored state holds objects from a different parse or analysis run,
+# so identity-based lookups would silently miss.
 
 _SINGLE_PATH_CONFIG_KEYS = frozenset({"program_dir", "ABB_lib_dir", "icf_dir"})
 _PATH_LIST_CONFIG_KEYS = frozenset({"other_lib_dirs"})
@@ -927,14 +836,9 @@ _PATH_LIST_CONFIG_KEYS = frozenset({"other_lib_dirs"})
 #: The analyzer scope generation folded into report keys. Bump when the report
 #: input view changes without changing the cached model shape.
 ANALYSIS_SCOPE_VERSION = 3
-_GRAPH_KEY_PREFIX = "g1"
 _ANALYSIS_REPORT_KEY_PREFIX = "r1"
 _KEY_TOKEN_LENGTH = 16
 _CACHE_KEY_DIGEST_LENGTH = 64
-_GRAPH_KEY_PATTERN = re.compile(
-    rf"^{_GRAPH_KEY_PREFIX}\.([0-9a-f]{{{_KEY_TOKEN_LENGTH}}})\.([0-9a-f]{{{_CACHE_KEY_DIGEST_LENGTH}}})$"
-)
-_LEGACY_GRAPH_KEY_PATTERN = re.compile(rf"^[0-9a-f]{{{_CACHE_KEY_DIGEST_LENGTH}}}$")
 _ANALYSIS_REPORT_KEY_PATTERN = re.compile(
     rf"^{_ANALYSIS_REPORT_KEY_PREFIX}\.([0-9a-f]{{{_KEY_TOKEN_LENGTH}}})"
     rf"\.([0-9a-f]{{{_KEY_TOKEN_LENGTH}}})\.([0-9a-f]{{{_CACHE_KEY_DIGEST_LENGTH}}})$"
@@ -944,20 +848,6 @@ _ANALYSIS_REPORT_KEY_PATTERN = re.compile(
 def _key_token(value: str) -> str:
     """A short stable token used for grouping cache entries by generation."""
     return hashlib.sha256(value.encode("utf-8")).hexdigest()[:_KEY_TOKEN_LENGTH]
-
-
-def _graph_cache_generation() -> str:
-    return _key_token(
-        ":".join(
-            (
-                str(CACHE_VERSION),
-                str(CACHE_KEY_SCHEMA_VERSION),
-                str(CACHE_MODEL_VERSION),
-                str(CACHE_FOUNDATION_VERSION),
-                parser_api.PARSER_VERSION,
-            )
-        )
-    )
 
 
 def analysis_report_cache_generation() -> str:
@@ -970,23 +860,6 @@ def analysis_report_cache_generation() -> str:
         f"-a{ANALYSIS_SCOPE_VERSION}"
         f"-p{parser_api.PARSER_VERSION}"
     )
-
-
-def _graph_cache_key_generation(key: str) -> str | None:
-    match = _GRAPH_KEY_PATTERN.fullmatch(key)
-    return None if match is None else match.group(1)
-
-
-def _graph_cache_key_is_unreachable(key: str) -> bool:
-    """Whether a graph-cache key cannot be read by this build.
-
-    Structured keys carry the generation that wrote them; a plain 64-digit key
-    is a legacy entry from before the token was added.
-    """
-    generation = _graph_cache_key_generation(key)
-    if generation is not None:
-        return generation != _graph_cache_generation()
-    return _LEGACY_GRAPH_KEY_PATTERN.fullmatch(key) is not None
 
 
 def _analysis_report_cache_key_tokens(key: str) -> AnalysisReportKeyTokens | None:
@@ -1078,7 +951,7 @@ def compute_cache_key(cfg: Mapping[str, object], *, analysis_target: str | None 
         else:
             payload[key] = _canonical_cache_value(raw_value)
     payload["root_state"] = _root_state_fingerprint(cfg)
-    return f"{_GRAPH_KEY_PREFIX}.{_graph_cache_generation()}.{_cache_key_digest(payload)}"
+    return _cache_key_digest(payload)
 
 
 def _root_state_fingerprint(cfg: Mapping[str, object]) -> list[list[JsonValue]]:

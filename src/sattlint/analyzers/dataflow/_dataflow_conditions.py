@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 from sattlint.parser_api import BinOp, CodeComment, FloatLiteral, FuncCall, IntLiteral, SLExpression
 
-from ...resolution.scope import ScopeContext
+from ...resolution import ScopeContext
 from ._dataflow_common import (
     UNKNOWN,
     ConditionFact,

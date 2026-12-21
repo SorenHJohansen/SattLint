@@ -16,13 +16,64 @@ from sattlint.parser_api import (
 )
 
 from ...graphics.picture_display_runtime import correlate_composite_records
-from ...resolution import AccessKind, decorate_segment
-from ...resolution.common import resolve_moduletype_def_strict
-from ...resolution.scope import ScopeContext
+from ...resolution import AccessKind, ScopeContext, decorate_segment
 from ...utils.casefolding import identifier_equal, identifier_key
 
 if TYPE_CHECKING:
     from . import VariablesAnalyzer
+
+
+def _default_resolve_moduletype_def_strict(
+    base_picture: object,
+    moduletype_name: str,
+    *,
+    current_library: str | None = None,
+    current_file: str | None = None,
+    unavailable_libraries: set[str] | None = None,
+    moduletype_index: object | None = None,
+    library_dependencies: object | None = None,
+    source_dependencies: object | None = None,
+    respect_privacy: bool = True,
+) -> ModuleTypeDef:
+    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies, respect_privacy
+    from ...resolution import SemanticSession  # noqa: PLC0415
+
+    result = SemanticSession(base_picture).resolve_moduletype(  # type: ignore[arg-type]
+        moduletype_name,
+        current_library=current_library,
+        current_file=current_file,
+    )
+    if result.moduletype is None:
+        raise ValueError(result.outcome.detail or f"Unknown moduletype {moduletype_name!r}")
+    return result.moduletype
+
+
+resolve_moduletype_def_strict = _default_resolve_moduletype_def_strict
+
+
+def _resolve_for_context(
+    self: VariablesAnalyzer,
+    moduletype_name: str,
+    *,
+    current_library: str | None,
+    current_file: str | None,
+) -> ModuleTypeDef | None:
+    if resolve_moduletype_def_strict is not _default_resolve_moduletype_def_strict:
+        return resolve_moduletype_def_strict(
+            self.bp,
+            moduletype_name,
+            current_library=current_library,
+            current_file=current_file,
+            unavailable_libraries=self.unavailable_libraries,
+            library_dependencies=getattr(self, "library_dependencies", None),
+            source_dependencies=getattr(self, "source_dependencies", None),
+            respect_privacy=False,
+        )
+    return self.context_builder.resolve_moduletype(
+        moduletype_name,
+        current_library=current_library,
+        current_file=current_file,
+    )
 
 
 _GRAPHICS_EXPR_FALLBACK_IDENTIFIER_RE = re.compile(r"(?<![\w.])([^\W\d]\w*(?:\.[^\W\d]\w*)*)(?![\w.])", re.UNICODE)
@@ -35,20 +86,28 @@ def build_typedef_root_context(
     path: list[str],
 ) -> ScopeContext:
     display_path = [decorate_segment(path[0], "BP"), decorate_segment(path[1], "TD")]
-    env = {identifier_key(variable.name): variable for variable in moduletype.moduleparameters or []}
-    env.update({identifier_key(variable.name): variable for variable in moduletype.localvariables or []})
-    context = ScopeContext(
-        env=env,
-        param_mappings={},
-        module_path=path.copy(),
-        display_module_path=display_path,
-        moduleparameter_keys=frozenset(
-            identifier_key(variable.name) for variable in (moduletype.moduleparameters or [])
-        ),
-        current_library=moduletype.origin_lib,
-        current_file=moduletype.origin_file,
-        parent_context=None,
-    )
+    builder = getattr(self, "context_builder", None)
+    if builder is not None:
+        context = builder.build_typedef_declaration(
+            moduletype,
+            path.copy(),
+            display_path,
+        )
+    else:
+        env = {identifier_key(variable.name): variable for variable in moduletype.moduleparameters or []}
+        env.update({identifier_key(variable.name): variable for variable in moduletype.localvariables or []})
+        context = ScopeContext(
+            env=env,
+            param_mappings={},
+            module_path=path.copy(),
+            display_module_path=display_path,
+            moduleparameter_keys=frozenset(
+                identifier_key(variable.name) for variable in (moduletype.moduleparameters or [])
+            ),
+            current_library=moduletype.origin_lib,
+            current_file=moduletype.origin_file,
+            parent_context=None,
+        )
     self._contexts_by_module_path[tuple(path)] = context
     return context
 
@@ -105,16 +164,14 @@ def _build_child_picture_display_context(
     diverted_context_issues = self.context_builder.issues
     self.context_builder.issues = []
     try:
-        resolved_moduletype = resolve_moduletype_def_strict(
-            self.bp,
+        resolved_moduletype = _resolve_for_context(
+            self,
             child.moduletype_name,
             current_library=current_context.current_library,
             current_file=getattr(current_context, "current_file", None),
-            unavailable_libraries=self.unavailable_libraries,
-            library_dependencies=getattr(self, "library_dependencies", None),
-            source_dependencies=getattr(self, "source_dependencies", None),
-            respect_privacy=False,
         )
+        if resolved_moduletype is None:
+            raise ValueError(f"Unknown moduletype {child.moduletype_name!r}")
         child_context = self.context_builder.build_for_typedef(
             resolved_moduletype,
             child,
@@ -174,19 +231,15 @@ def seed_picture_display_context(self: VariablesAnalyzer, module_path: list[str]
             self._contexts_by_module_path[tuple(child_path)] = child_context
         else:
             if isinstance(child, ModuleTypeInstance):
-                try:
-                    current_node = resolve_moduletype_def_strict(
-                        self.bp,
-                        child.moduletype_name,
-                        current_library=current_context.current_library,
-                        current_file=getattr(current_context, "current_file", None),
-                        unavailable_libraries=self.unavailable_libraries,
-                        library_dependencies=getattr(self, "library_dependencies", None),
-                        source_dependencies=getattr(self, "source_dependencies", None),
-                        respect_privacy=False,
-                    )
-                except ValueError:
+                resolved_node = _resolve_for_context(
+                    self,
+                    child.moduletype_name,
+                    current_library=current_context.current_library,
+                    current_file=getattr(current_context, "current_file", None),
+                )
+                if resolved_node is None:
                     return None
+                current_node = resolved_node
             else:
                 current_node = child
 
@@ -229,16 +282,15 @@ def _seed_runtime_picture_display_context(self: VariablesAnalyzer, module_path: 
             self._contexts_by_module_path[tuple(child_path)] = child_context
         else:
             if isinstance(child, ModuleTypeInstance):
-                next_node = resolve_moduletype_def_strict(
-                    self.bp,
+                resolved_node = _resolve_for_context(
+                    self,
                     child.moduletype_name,
                     current_library=current_context.current_library,
                     current_file=getattr(current_context, "current_file", None),
-                    unavailable_libraries=self.unavailable_libraries,
-                    library_dependencies=getattr(self, "library_dependencies", None),
-                    source_dependencies=getattr(self, "source_dependencies", None),
-                    respect_privacy=False,
                 )
+                if resolved_node is None:
+                    return None
+                next_node = resolved_node
             else:
                 next_node = child
 
