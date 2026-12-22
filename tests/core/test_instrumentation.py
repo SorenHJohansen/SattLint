@@ -8,16 +8,10 @@ from sattlint.core.instrumentation import (
     Instrumentation,
     ScanCounters,
     StageTimer,
-    capture_counters,
-    current_instrumentation,
     instrumentation_session,
-    record_ast_decode_ms,
-    record_ast_freeze_ms,
     record_counter_stage_timings,
     record_entry_stated,
     record_file_hashed,
-    record_parser_cache_counters,
-    record_parser_cache_info,
     record_parser_load_stats,
     record_report_probe,
     record_root_listing,
@@ -36,17 +30,8 @@ from sattlint.models.measurements import (
 pytestmark = pytest.mark.unit
 
 
-class _FakeParserCacheInfo:
-    def __init__(self) -> None:
-        self.enabled = True
-        self.ast_hits = 7
-        self.ast_misses = 2
-        self.lookup_hits = 5
-        self.lookup_misses = 3
-
-
 class _FakeParserLoadStats:
-    def __init__(self) -> None:
+    def __init__(self, *, decode_seconds: float = 0.25, freeze_seconds: float = -0.5) -> None:
         self.root_listings = 4
         self.files_stat_ed = 11
         self.sidecar_reads = 3
@@ -55,8 +40,8 @@ class _FakeParserLoadStats:
         self.ast_misses = 2
         self.lookup_hits = 5
         self.lookup_misses = 3
-        self.decode_seconds = 0.25
-        self.freeze_seconds = -0.5
+        self.decode_seconds = decode_seconds
+        self.freeze_seconds = freeze_seconds
 
 
 def test_stage_timings_merge_repeated_stages_and_report_missing_as_zero() -> None:
@@ -118,43 +103,13 @@ def test_counter_values_clamp_negative_inputs_and_round_durations() -> None:
     assert snapshot.ast_freeze_ms == 0.0
     assert snapshot.parser_cache_enabled is True
     assert snapshot.to_dict()["files_hashed"] == 2
-    assert ParserCounterDelta.from_counters(snapshot).as_mapping() == snapshot.to_dict()
-
-
-def test_nested_collectors_receive_events_and_outer_collectors_see_load_events() -> None:
-    outer = ScanCounters()
-    with capture_counters(outer), capture_counters() as inner:
-        record_file_hashed(12)
-        record_entry_stated()
-        record_root_listing()
-        record_sidecar_read()
-        record_report_probe()
-        record_ast_decode_ms(3.5)
-        record_ast_freeze_ms(-1.0)
-        record_ast_freeze_ms(2.25)
-        record_parser_cache_info(_FakeParserCacheInfo())
-
-    assert outer.snapshot() == inner.snapshot()
-    assert inner.files_hashed == 1
-    assert inner.bytes_hashed == 12
-    assert inner.entries_stated == 1
-    assert inner.root_listings == 1
-    assert inner.sidecar_reads == 1
-    assert inner.report_probes == 1
-    assert inner.ast_decode_ms == 3.5
-    assert inner.ast_freeze_ms == 2.25
-    assert inner.ast_cache_hits == 7
-    assert inner.ast_cache_misses == 2
-    assert inner.parser_lookup_hits == 5
-    assert inner.parser_lookup_misses == 3
-    assert inner.parser_cache_enabled is True
 
 
 def test_parser_load_stats_feed_parser_counters_and_ast_durations() -> None:
-    with capture_counters() as counters:
+    with instrumentation_session() as instrumentation:
         record_parser_load_stats(_FakeParserLoadStats(), cache_enabled=True)
 
-    snapshot = counters.snapshot()
+    snapshot = instrumentation.counters.snapshot()
     assert snapshot.bytes_hashed == 4096
     assert snapshot.entries_stated == 11
     assert snapshot.root_listings == 4
@@ -169,35 +124,26 @@ def test_parser_load_stats_feed_parser_counters_and_ast_durations() -> None:
 
 
 def test_helpers_are_noops_without_an_active_session() -> None:
-    assert current_instrumentation() is None
     record_file_hashed(1)
     record_entry_stated()
     record_root_listing()
     record_sidecar_read()
     record_report_probe()
-    record_ast_decode_ms(1.0)
-    record_ast_freeze_ms(1.0)
-    record_parser_cache_counters(ParserCounterDelta(ast_cache_hits=1))
-    record_parser_cache_info(_FakeParserCacheInfo())
     record_parser_load_stats(_FakeParserLoadStats())
-    record_parser_load_stats(_FakeParserLoadStats(), cache_enabled=False)
     record_counter_stage_timings()
     with track_stage(PipelineStage.LOAD):
-        assert current_instrumentation() is None
+        pass
 
 
 def test_instrumentation_session_records_stages_and_counter_stage_totals() -> None:
     with instrumentation_session() as instrumentation:
-        assert current_instrumentation() is instrumentation
+        assert isinstance(instrumentation, Instrumentation)
         with track_stage(PipelineStage.LOAD):
-            record_ast_decode_ms(4.0)
-            record_ast_freeze_ms(6.0)
+            record_parser_load_stats(_FakeParserLoadStats(decode_seconds=0.004, freeze_seconds=0.006))
         record_counter_stage_timings()
         snapshot = instrumentation.snapshot()
         elapsed = instrumentation.elapsed_ms
-        assert isinstance(instrumentation, Instrumentation)
 
-    assert current_instrumentation() is None
     assert snapshot is not None
     assert isinstance(snapshot, MeasurementSnapshot)
     stages = snapshot.stage_timings.to_dict()
@@ -205,6 +151,7 @@ def test_instrumentation_session_records_stages_and_counter_stage_totals() -> No
     assert stages["ast_cache_decode"] == 4.0
     assert stages["ast_cache_freeze"] == 6.0
     assert snapshot.counters.ast_decode_ms == 4.0
+    assert snapshot.counters.ast_freeze_ms == 6.0
     assert elapsed >= 0.0
     payload = snapshot.to_payload()
     assert set(payload) == {"stage_timings_ms", "counters"}
@@ -213,10 +160,9 @@ def test_instrumentation_session_records_stages_and_counter_stage_totals() -> No
 
 def test_counter_stage_timings_record_only_new_parser_durations() -> None:
     with instrumentation_session() as instrumentation:
-        record_ast_decode_ms(4.0)
-        record_ast_freeze_ms(2.0)
+        record_parser_load_stats(_FakeParserLoadStats(decode_seconds=0.004, freeze_seconds=0.002))
         record_counter_stage_timings()
-        record_ast_decode_ms(1.5)
+        record_parser_load_stats(_FakeParserLoadStats(decode_seconds=0.0015, freeze_seconds=0.0))
         record_counter_stage_timings()
         record_counter_stage_timings()
         stages = instrumentation.snapshot().stage_timings.to_dict()
@@ -225,20 +171,28 @@ def test_counter_stage_timings_record_only_new_parser_durations() -> None:
     assert stages["ast_cache_freeze"] == 2.0
 
 
-def test_nested_sessions_record_shared_stage_events_and_custom_timers() -> None:
+def test_nested_sessions_record_shared_events_and_custom_timers() -> None:
     outer_stages = StageTimer()
-    inner_counters = ScanCounters()
-    with instrumentation_session(stages=outer_stages) as outer:
-        with instrumentation_session(counters=inner_counters) as inner:
-            assert current_instrumentation() is inner
+    outer_counters = ScanCounters()
+    with instrumentation_session(stages=outer_stages, counters=outer_counters) as outer:
+        with instrumentation_session() as inner:
+            assert outer is not inner
             with track_stage(PipelineStage.QUERY):
                 record_file_hashed(5)
+                record_entry_stated()
+                record_root_listing()
+                record_sidecar_read()
+                record_report_probe()
             record_counter_stage_timings()
-        assert current_instrumentation() is outer
-    assert outer is not inner
-    assert "query" in outer.stages.finish().to_dict()
-    assert "query" in inner.stages.finish().to_dict()
-    assert outer.counters.files_hashed == 1
-    assert inner.counters.files_hashed == 1
-    assert inner_counters.snapshot().bytes_hashed == 5
-    assert current_instrumentation() is None
+            inner_snapshot = inner.snapshot()
+        outer_snapshot = outer.snapshot()
+
+    assert "query" in outer_snapshot.stage_timings.to_dict()
+    assert "query" in inner_snapshot.stage_timings.to_dict()
+    assert outer_snapshot.counters.files_hashed == 1
+    assert inner_snapshot.counters.files_hashed == 1
+    assert inner_snapshot.counters.bytes_hashed == 5
+    assert inner_snapshot.counters.entries_stated == 1
+    assert inner_snapshot.counters.root_listings == 1
+    assert inner_snapshot.counters.sidecar_reads == 1
+    assert inner_snapshot.counters.report_probes == 1

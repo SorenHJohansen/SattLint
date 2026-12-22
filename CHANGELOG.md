@@ -37,6 +37,9 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   adoption: analyzers share parser sessions and dependency facts, inspect
   filters records before materialization, and project startup leaves parser AST
   validation to the loads that need files.
+- Dependency mapping replay keeps each concrete instance's overrides separate,
+  so mapped field usage is attributed to the correct actual. Analyzer report
+  cache version markers are refreshed for that change.
 - The benchmark suite always runs a structural fixture with 600 module types and
   600 records, including inspect and startup gates with hard RSS and wall limits.
 - Upgraded `sattline-parser` to `2026.12.1` and exposed its public project,

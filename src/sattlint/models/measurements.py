@@ -7,7 +7,6 @@ them.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -144,38 +143,3 @@ class ParserCounterDelta:
     ast_decode_ms: float = 0.0
     ast_freeze_ms: float = 0.0
     parser_cache_enabled: bool | None = None
-
-    @classmethod
-    def from_counters(cls, snapshot: CounterSnapshot) -> ParserCounterDelta:
-        return cls(
-            files_hashed=snapshot.files_hashed,
-            bytes_hashed=snapshot.bytes_hashed,
-            entries_stated=snapshot.entries_stated,
-            root_listings=snapshot.root_listings,
-            sidecar_reads=snapshot.sidecar_reads,
-            report_probes=snapshot.report_probes,
-            ast_cache_hits=snapshot.ast_cache_hits,
-            ast_cache_misses=snapshot.ast_cache_misses,
-            parser_lookup_hits=snapshot.parser_lookup_hits,
-            parser_lookup_misses=snapshot.parser_lookup_misses,
-            ast_decode_ms=snapshot.ast_decode_ms,
-            ast_freeze_ms=snapshot.ast_freeze_ms,
-            parser_cache_enabled=snapshot.parser_cache_enabled,
-        )
-
-    def as_mapping(self) -> Mapping[str, int | float | bool | None]:
-        return CounterSnapshot(
-            files_hashed=self.files_hashed,
-            bytes_hashed=self.bytes_hashed,
-            entries_stated=self.entries_stated,
-            root_listings=self.root_listings,
-            sidecar_reads=self.sidecar_reads,
-            report_probes=self.report_probes,
-            ast_cache_hits=self.ast_cache_hits,
-            ast_cache_misses=self.ast_cache_misses,
-            parser_lookup_hits=self.parser_lookup_hits,
-            parser_lookup_misses=self.parser_lookup_misses,
-            ast_decode_ms=self.ast_decode_ms,
-            ast_freeze_ms=self.ast_freeze_ms,
-            parser_cache_enabled=self.parser_cache_enabled,
-        ).to_dict()

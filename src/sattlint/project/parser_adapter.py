@@ -55,7 +55,7 @@ from sattlint.parser_api import (
 from sattlint.parser_api import read_dependency_names as parser_read_dependency_names
 
 from ..config.string_capacities import STANDARD_STRING_CAPACITIES, StringCapacities
-from ..core.instrumentation import record_sidecar_read, track_stage
+from ..core.instrumentation import record_parser_load_stats, record_sidecar_read, track_stage
 from ..core.syntax import CodeMode
 from ..graphics.graphics_helpers import attach_graphics_companion
 from ..models.load_diagnostics import SuppressedParserDiagnostic
@@ -308,7 +308,7 @@ def _load_parser_project_many(
     validate: LoadValidation,
 ) -> dict[str, TargetLoadResult]:
     with track_stage(PipelineStage.PARSER_LOAD):
-        return SattLineProject.load_many(
+        results = SattLineProject.load_many(
             roots=binding.roots,
             mode=binding.parser_mode(),
             targets=targets,
@@ -318,6 +318,12 @@ def _load_parser_project_many(
             load_graphics=binding.load_graphics,
             load_distribution=binding.load_distribution,
         )
+    for result in results.values():
+        project = result.project
+        if project is not None:
+            record_parser_load_stats(project.load_stats, cache_enabled=project.cache_info.enabled)
+            break
+    return results
 
 
 def _normalized_consumer_result(target: str, result: TargetLoadResult | None) -> TargetLoadResult:
@@ -417,7 +423,7 @@ def _load_project(
 ) -> SattLineProject:
     try:
         with track_stage(PipelineStage.PARSER_LOAD):
-            return SattLineProject.load(
+            project = SattLineProject.load(
                 roots=binding.roots,
                 mode=binding.parser_mode(),
                 targets=targets,
@@ -427,6 +433,8 @@ def _load_project(
                 load_graphics=binding.load_graphics,
                 load_distribution=binding.load_distribution,
             )
+        record_parser_load_stats(project.load_stats, cache_enabled=project.cache_info.enabled)
+        return project
     except ModuleTypeCycleError as exc:
         # A self-instantiating module type is not a dependency cycle, so keep
         # the parser's own explanation and only reuse the SattLint type.
@@ -598,26 +606,25 @@ def _index_program(
         if not index_program_view:
             return
 
-        if is_root:
-            _emit_status(binding, f"Loading {name}: checking graphics companion")
-            _emit_status(binding, f"Loading {name}: processing graphics companion")
+        _emit_status(binding, f"Loading {name}: checking graphics companion")
+        _emit_status(binding, f"Loading {name}: processing graphics companion")
 
-            def _status_cb(msg: str) -> None:
-                _emit_status(binding, f"Loading {name}: {msg}")
+        def _status_cb(msg: str) -> None:
+            _emit_status(binding, f"Loading {name}: {msg}")
 
-            graphics_ext = program.format.graphics_ext
-            graphics_path = code_path.with_suffix(graphics_ext) if graphics_ext is not None else None
-            graph.graphics_attachments[name] = attach_graphics_companion(
-                program.code,
-                graphics=program.graphics,
-                companion_path=graphics_path,
-                code_path=code_path,
-                graph=graph,
-                owner_name=name,
-                capacities=binding.string_capacities,
-                timing_sink=binding.graphics_timing_sink,
-                status_callback=_status_cb,
-            )
+        graphics_ext = program.format.graphics_ext
+        graphics_path = code_path.with_suffix(graphics_ext) if graphics_ext is not None else None
+        graph.graphics_attachments[name] = attach_graphics_companion(
+            program.code,
+            graphics=program.graphics,
+            companion_path=graphics_path,
+            code_path=code_path,
+            graph=graph,
+            owner_name=name,
+            capacities=binding.string_capacities,
+            timing_sink=binding.graphics_timing_sink,
+            status_callback=_status_cb,
+        )
         _emit_status(binding, f"Loading {name}: recording library")
         library_name = program.library or code_path.parent.name
         _emit_status(binding, f"Loading {name}: adding deps")

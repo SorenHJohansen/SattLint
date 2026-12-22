@@ -273,8 +273,9 @@ Selection rules:
 - An empty filter value is a usage error.
 
 Analyzers run in the parent process, one at a time, in the run's declared order.
-The `variables` and `datatype-fields` pair stays adjacent and in that order, so
-the second pass reuses the work the first one published.
+The `variables`, `datatype-fields`, and `same-cycle` group stays adjacent in
+producer order with `variables` first, so the later passes reuse the work the
+first one published.
 
 Severity thresholds:
 

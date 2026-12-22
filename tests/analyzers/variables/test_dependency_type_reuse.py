@@ -368,6 +368,57 @@ def test_dependency_mapping_resolves_global_source_field() -> None:
     assert any(tuple(location) == ("Root", "GlobalInstance") for location in usage.field_writes["Field"])
 
 
+def test_mapping_source_cache_keeps_each_instance_override_actual() -> None:
+    payload = _record_type("Payload", origin_file="Root.s", origin_lib="Root")
+    writer = _writer_type()
+    wrapper_input = Variable(name="Input", datatype="Payload")
+    wrapper = ModuleTypeDef(
+        name="Wrapper",
+        moduleparameters=[wrapper_input],
+        localvariables=[],
+        submodules=[
+            ModuleTypeInstance(
+                header=_hdr("NestedWriter"),
+                moduletype_name="Writer",
+                parametermappings=[_mapping("Output", "Input")],
+            )
+        ],
+        modulecode=ModuleCode(equationblocks=[], sequences=[]),
+        origin_file="Dep.s",
+        origin_lib="DepLib",
+    )
+    first_actual = Variable(name="FirstActual", datatype="Payload")
+    second_actual = Variable(name="SecondActual", datatype="Payload")
+    bp = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[payload],
+        moduletype_defs=[writer, wrapper],
+        localvariables=[first_actual, second_actual],
+        submodules=[
+            ModuleTypeInstance(
+                header=_hdr("WrapperOne"),
+                moduletype_name="Wrapper",
+                parametermappings=[_mapping("Input", first_actual.name)],
+            ),
+            ModuleTypeInstance(
+                header=_hdr("WrapperTwo"),
+                moduletype_name="Wrapper",
+                parametermappings=[_mapping("Input", second_actual.name)],
+            ),
+        ],
+        modulecode=ModuleCode(equationblocks=[], sequences=[]),
+        origin_file="Root.s",
+        origin_lib="Root",
+    )
+    analyzer = VariablesAnalyzer(bp, selected_issue_kinds=frozenset(DATATYPE_FIELD_ANALYSIS_KINDS))
+
+    analyzer.run()
+
+    for instance_name, actual in (("WrapperOne", first_actual), ("WrapperTwo", second_actual)):
+        usage = analyzer.get_usage(actual)
+        assert any(tuple(location) == ("Root", instance_name) for location in usage.field_writes["Field"])
+
+
 def test_nested_dependency_field_write_reaches_enclosing_formal() -> None:
     payload = _record_type("Payload", origin_file="Root.s", origin_lib="Root")
     writer = _writer_type()

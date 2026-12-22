@@ -11,10 +11,12 @@ import pytest
 from sattlint import cache as cache_module
 from sattlint.application.inspect import load_inspect_target
 from sattlint.cache.classes import AnalysisReportCache
-from sattlint.core.instrumentation import capture_counters, instrumentation_session
+from sattlint.core.instrumentation import instrumentation_session
 from sattlint.models.measurements import CounterSnapshot
 from sattlint.models.project_graph import ProjectGraph
+from sattlint.project.loader_config import build_parser_binding
 from sattlint.project.loading import load_program_ast
+from sattlint.project.parser_adapter import load_parser_projects
 from tests.helpers.equivalence_harness import config_for_project, write_equivalence_project
 
 pytestmark = pytest.mark.unit
@@ -29,8 +31,9 @@ def test_manifest_capture_and_validation_count_files_bytes_stats_and_listings(tm
     directory.mkdir()
     (directory / "one.txt").write_text("x", encoding="utf-8")
 
-    with capture_counters() as counters, instrumentation_session() as instrumentation:
+    with instrumentation_session() as instrumentation:
         snapshot = cache_module.capture_manifest_snapshot([first, second, directory])
+        counters = instrumentation.counters
 
     assert snapshot is not None
     assert counters.files_hashed == 2
@@ -39,10 +42,11 @@ def test_manifest_capture_and_validation_count_files_bytes_stats_and_listings(tm
     assert counters.root_listings == 1
     assert "cache_manifest" in instrumentation.snapshot().stage_timings.to_dict()
 
-    with capture_counters() as validation_counters:
+    with instrumentation_session() as validation_session:
         assert cache_module.manifest_snapshot_still_current(snapshot)
         assert cache_module._validate_manifest(snapshot.manifest)
 
+    validation_counters = validation_session.counters
     assert validation_counters.files_hashed == 2
     assert validation_counters.bytes_hashed == 14
     assert validation_counters.entries_stated >= 6
@@ -52,12 +56,12 @@ def test_manifest_capture_and_validation_count_files_bytes_stats_and_listings(tm
 def test_report_cache_loads_and_validation_record_report_probes(tmp_path: Path) -> None:
     report_cache = AnalysisReportCache(tmp_path / "cache")
 
-    with capture_counters() as counters:
+    with instrumentation_session() as instrumentation:
         assert report_cache.load("missing") is None
         assert report_cache.load_many_if_current(("first", "second")) is None
         assert report_cache.validate({"version": cache_module.ANALYSIS_REPORT_CACHE_VERSION}) is False
 
-    assert counters.report_probes == 3
+    assert instrumentation.counters.report_probes == 3
 
 
 def test_production_load_retains_scan_counters_and_parser_cache_counters(tmp_path: Path) -> None:
@@ -68,7 +72,6 @@ def test_production_load_retains_scan_counters_and_parser_cache_counters(tmp_pat
         first = load_inspect_target(cfg, project.program_target)
     first_stages = instrumentation.snapshot().stage_timings.to_dict()
 
-    assert first.load_counters == first.graph.counters
     assert first.graph.counters.root_listings > 0
     assert first.graph.counters.entries_stated > 0
     assert first.graph.counters.sidecar_reads > 0
@@ -89,6 +92,25 @@ def test_production_load_retains_scan_counters_and_parser_cache_counters(tmp_pat
     _picture, review_graph = load_program_ast(cfg, project.program_target)
     assert review_graph.counters.parser_cache_enabled is True
     assert review_graph.counters.ast_cache_hits > 0
+
+
+def test_parser_adapter_batch_records_parser_load_stats(tmp_path: Path) -> None:
+    project = write_equivalence_project(tmp_path / "project")
+    cfg = config_for_project(project)
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir(mode=0o700)
+    binding = build_parser_binding(cfg, parser_cache_dir=cache_dir)
+
+    with instrumentation_session() as instrumentation:
+        results = load_parser_projects(binding, [project.program_target, project.library_target])
+
+    assert all(result.project is not None for result in results.values())
+    counters = instrumentation.counters
+    assert counters.bytes_hashed > 0
+    assert counters.entries_stated > 0
+    assert counters.root_listings > 0
+    assert counters.ast_cache_hits + counters.ast_cache_misses > 0
+    assert counters.parser_cache_enabled is True
 
 
 def test_graph_counters_survive_pickle_and_legacy_state_gets_the_default() -> None:

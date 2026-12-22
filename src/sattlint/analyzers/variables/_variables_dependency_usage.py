@@ -240,6 +240,7 @@ def _resolve_mapping_source(
             id(direct_var),
             full_source_name,
             str(parent_context.current_library or ""),
+            id(parent_context),
         )
         cached = cache.get(cache_key)
         if cached is not None:

@@ -190,13 +190,14 @@ worker paid for setup the parent had already done. There is no pooled path.
 
 - the graph and analysis context are built once per target and reused by every
   analyzer;
-- analyzers that share work are grouped so the second one reuses what the first
-  published instead of recomputing it (`variables` and `datatype-fields` run
-  adjacent, in that order);
+- analyzers that share work are grouped so later members reuse what earlier
+  members published instead of recomputing it (`variables`, `datatype-fields`,
+  and `same-cycle` run together with `variables` first);
 - the declared analyzer order is the execution order, except that the grouped
-  `variables` and `datatype-fields` pair is hoisted to the first member's
-  position so the second pass reuses the first, and the printed sections and
-  stored run record stay deterministic;
+  `variables`, `datatype-fields`, and `same-cycle` members are hoisted to the
+  first selected member's position in producer order so later passes reuse the
+  earlier work, and the printed sections and stored run record stay
+  deterministic;
 - an analyzer that raises becomes a failure record and the run continues;
 - cancelling interrupts the current analyzer and the next one does not start.
 

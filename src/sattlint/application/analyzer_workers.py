@@ -8,9 +8,10 @@ the parent had already done, so there is no pooled path.
 
 Analyzers may read each other's shared artifacts as an optional memoization
 (the ``variables`` collector publishes views for derived analyzers). The
-``variables`` and ``datatype-fields`` analyzers stay in one group and run next
-to each other, in that order, so the second pass reuses what the first one
-published instead of repeating the variable traversal.
+``variables``, ``datatype-fields``, and ``same-cycle`` analyzers stay in one
+group and run in producer order with ``variables`` first, so later passes reuse
+the published foundation and dependency facts instead of repeating the variable
+traversal.
 """
 
 from __future__ import annotations

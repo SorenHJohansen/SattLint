@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import ClassVar
 
 import pytest
@@ -22,6 +23,7 @@ from sattline_parser.models.ast_model import BasePicture, DataType, ModuleTypeDe
 from sattline_parser.project import (
     CacheDisabledReason,
     DependencyCycleError,
+    LoadStats,
     ProjectLoadError,
     SattLineProgram,
     SattLineProject,
@@ -751,9 +753,12 @@ class _RecordingProject:
     captured: ClassVar[dict[str, object]] = {}
 
     @staticmethod
-    def load(**kwargs: object) -> str:
+    def load(**kwargs: object) -> SimpleNamespace:
         _RecordingProject.captured.update(kwargs)
-        return "project"
+        return SimpleNamespace(
+            load_stats=LoadStats(),
+            cache_info=SimpleNamespace(enabled=False),
+        )
 
 
 def _record_parser_load(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:

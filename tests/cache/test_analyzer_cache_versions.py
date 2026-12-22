@@ -54,64 +54,64 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-12-22-parser-adoption-plugins-4",
-        "bae3ce5352ad4af42dfe8f4651c3bb4519cf0feb64fb7e67030243326d48802c",
+        "2026-12-22-parser-adoption-plugins-5",
+        "7b455355d226fb445959e936db67082fcafabfb7ae2766145d11a44bc82fe788",
     ),
     "comment-code": (
-        "2026-12-22-parser-adoption-plugins-4",
-        "153c47f840fd5b9f77fd1d7d3dd9748bbe28d47d1af60594b5195df7c5db10e1",
+        "2026-12-22-parser-adoption-plugins-5",
+        "6eb66def43f33a20d862903c9481e0deb6be93752bbd783f8e2d0bb2632aaa45",
     ),
     "cyclomatic-complexity": (
-        "2026-12-22-parser-adoption-plugins-4",
-        "52dc6f5e67627917fdd5e52a963e0ab96b330619e9b1c52d0d1ba129f1e20684",
+        "2026-12-22-parser-adoption-plugins-5",
+        "3706d3d77770a8fc4f1927cc748762ba31edbcf60b1c396db4e134de443d6298",
     ),
     "dataflow": (
-        "2026-12-22-parser-adoption-plugins-4",
-        "8b233d374ce7c186baff5b20ed1e59baa5683c3b86b6e8e7fea1ccd3cb583ef2",
+        "2026-12-22-parser-adoption-plugins-5",
+        "8781aefa93768535095e1ff57c6564c44408053178d114fd14b14422b2f864dc",
     ),
     "datatype-fields": (
-        "2026-12-22-parser-adoption-plugins-4",
-        "b0e23c7aa62e6422ffd2565609da3157dd2a36212a4b6ca7033e3f022dbd0071",
+        "2026-12-22-parser-adoption-plugins-5",
+        "2c1050f5c48c6ae268ae1000f02e00ef698b76e507d45505f01b7a117fec81ec",
     ),
     "icf": (
-        "2026-12-22-parser-adoption-plugins-4",
-        "cdaa7d4ac52371e52144669d4e71a54c11710795ee9b51be21986b10b9bcc973",
+        "2026-12-22-parser-adoption-plugins-5",
+        "af8705d199eed74c2f3378af23057ae178f73e6bdc7c6955c765cb5e2c14a6a1",
     ),
     "library-contracts": (
-        "2026-12-22-parser-adoption-plugins-4",
-        "45366f66fedec493441cca34dc4850048b3f091828d74d5fac45c2899b61c13a",
+        "2026-12-22-parser-adoption-plugins-5",
+        "5f73c59e27a35abd50a090d7df1bce9a0fc9abc8d31a31febfd2f8e5c58ec806",
     ),
     "module-layout": (
-        "2026-12-22-parser-adoption-plugins-4",
-        "bda37242365b7ab1213b88277ac4d334a5d0d53fc8db1fb53a5a8fef33dec292",
+        "2026-12-22-parser-adoption-plugins-5",
+        "748705c41544e5f0837fe9beac94693a21b96a62b7d6a9f32d640a2ee81f1175",
     ),
     "moduletype-usage": (
-        "2026-12-22-parser-adoption-plugins-4",
-        "905f7c1fb269070a8cc63f82ea6c5f53ae8012103ad7ca836365bc481e9ba239",
+        "2026-12-22-parser-adoption-plugins-5",
+        "fc7d2b4a5dbf0373c91f67d4faca544818f0ead4d7090d3e595cee5dcab7c8d0",
     ),
     "picture-display-paths": (
-        "2026-12-22-parser-adoption-plugins-4",
-        "5d28b22e835997f0e48643556ae42e3ba1ddb75936ca7b13b9d6d9d5561b117a",
+        "2026-12-22-parser-adoption-plugins-5",
+        "73e26d7d64f264ac15bb385a88d834726d0b5f92bff20305ac4011f8d27290d9",
     ),
     "same-cycle": (
-        "2026-12-22-parser-adoption-plugins-4",
-        "79f571caeb6b44d2f1358445ae9e47eb504e59cee2c622f00cda2686fab13bcf",
+        "2026-12-22-parser-adoption-plugins-5",
+        "4c79bc6a52fb3932c826115db5b84eecc2447b2b11a54c3a154db093140a75c0",
     ),
     "sfc": (
-        "2026-12-22-parser-adoption-plugins-4",
-        "eef274774e621e7faf3ca88fd7357179906d6752b706263989d2d4ce10edf10b",
+        "2026-12-22-parser-adoption-plugins-5",
+        "3d72d93be2d6614e3eb4e69a9985eb8113bfcb5a855f516f31d8cdd1295642e3",
     ),
     "string-capacity": (
-        "2026-12-22-parser-adoption-plugins-4",
-        "fa68079ad3fb5a08f23323d98e6bad8d6e271bf389463a7e91d9c25f179146df",
+        "2026-12-22-parser-adoption-plugins-5",
+        "ef555ad72013f2bd5dab710f2c391dc1fdc76b25b780b04f93762c3112f07424",
     ),
     "string-style": (
-        "2026-12-22-parser-adoption-plugins-4",
-        "fa68079ad3fb5a08f23323d98e6bad8d6e271bf389463a7e91d9c25f179146df",
+        "2026-12-22-parser-adoption-plugins-5",
+        "ef555ad72013f2bd5dab710f2c391dc1fdc76b25b780b04f93762c3112f07424",
     ),
     "variables": (
-        "2026-12-22-parser-adoption-plugins-4",
-        "c64bf7692cd8f4833dc31be95f7b72d4fd547874125e4f87825e99bb16fb04d4",
+        "2026-12-22-parser-adoption-plugins-5",
+        "ebea14332e40582606bab57be46875f18c4bd97d36dd4efcc1a56c22b5d64ca7",
     ),
 }
 

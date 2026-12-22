@@ -1,11 +1,11 @@
 """Runtime collection of pipeline stage timings and scan counters.
 
-Collection is opt-in through context managers. Instrumentation helpers are
-no-ops when no session is active, so ordinary runs pay no measurement overhead
-beyond one context lookup. Nested collectors all receive the same events, which
-lets a loader retain one load's counters while an enclosing inspect or review
-operation observes the whole operation. All collectors are in-process and
-scoped to one thread or async context.
+Loads, inspect, and review open an instrumentation scope so profile events can
+report counters and stage timings when profiling is enabled. Nested scopes all
+receive the same events, which lets a loader retain one load's counters while
+an enclosing inspect or review operation observes the whole operation. Helpers
+are no-ops outside a scope. All state is in-process and scoped to one thread or
+async context.
 """
 
 from __future__ import annotations
@@ -28,46 +28,20 @@ from ..models.measurements import (
 
 __all__ = [
     "Instrumentation",
-    "ParserCacheInfoSource",
     "ParserLoadStatsSource",
     "PipelineStage",
     "ScanCounters",
     "StageTimer",
-    "capture_counters",
-    "current_instrumentation",
     "instrumentation_session",
-    "record_ast_decode_ms",
-    "record_ast_freeze_ms",
     "record_counter_stage_timings",
     "record_entry_stated",
     "record_file_hashed",
-    "record_parser_cache_counters",
-    "record_parser_cache_info",
     "record_parser_load_stats",
     "record_report_probe",
     "record_root_listing",
     "record_sidecar_read",
     "track_stage",
 ]
-
-
-class ParserCacheInfoSource(Protocol):
-    """The cache fields a parser load exposes for SattLint counters."""
-
-    @property
-    def enabled(self) -> bool: ...
-
-    @property
-    def ast_hits(self) -> int: ...
-
-    @property
-    def ast_misses(self) -> int: ...
-
-    @property
-    def lookup_hits(self) -> int: ...
-
-    @property
-    def lookup_misses(self) -> int: ...
 
 
 class ParserLoadStatsSource(Protocol):
@@ -227,17 +201,6 @@ _ACTIVE_INSTRUMENTATIONS: ContextVar[tuple[Instrumentation, ...]] = ContextVar(
 
 
 @contextmanager
-def capture_counters(collector: ScanCounters | None = None) -> Generator[ScanCounters]:
-    """Record scan events into *collector* and every enclosing collector."""
-    resolved = ScanCounters() if collector is None else collector
-    token = _COUNTER_STACK.set((*_COUNTER_STACK.get(), resolved))
-    try:
-        yield resolved
-    finally:
-        _COUNTER_STACK.reset(token)
-
-
-@contextmanager
 def instrumentation_session(
     *,
     counters: ScanCounters | None = None,
@@ -256,12 +219,6 @@ def instrumentation_session(
     finally:
         _ACTIVE_INSTRUMENTATIONS.reset(instrumentation_token)
         _COUNTER_STACK.reset(counter_token)
-
-
-def current_instrumentation() -> Instrumentation | None:
-    """The innermost active instrumentation scope, or ``None`` when not collecting."""
-    active = _ACTIVE_INSTRUMENTATIONS.get()
-    return None if not active else active[-1]
 
 
 @contextmanager
@@ -309,56 +266,27 @@ def record_report_probe() -> None:
         collector.report_probes += 1
 
 
-def record_ast_decode_ms(duration_ms: float) -> None:
-    for collector in _active_collectors():
-        collector.ast_decode_ms += max(duration_ms, 0.0)
-
-
-def record_ast_freeze_ms(duration_ms: float) -> None:
-    for collector in _active_collectors():
-        collector.ast_freeze_ms += max(duration_ms, 0.0)
-
-
-def record_parser_cache_counters(delta: ParserCounterDelta) -> None:
-    """Attach parser-owned load-session counters to every active collector."""
-    for collector in _active_collectors():
-        collector.add_parser_counters(delta)
-
-
-def record_parser_cache_info(info: ParserCacheInfoSource) -> None:
-    """Attach the parser release's current cache counters."""
-    record_parser_cache_counters(
-        ParserCounterDelta(
-            ast_cache_hits=info.ast_hits,
-            ast_cache_misses=info.ast_misses,
-            parser_lookup_hits=info.lookup_hits,
-            parser_lookup_misses=info.lookup_misses,
-            parser_cache_enabled=info.enabled,
-        )
-    )
-
-
 def record_parser_load_stats(
     stats: ParserLoadStatsSource,
     *,
     cache_enabled: bool | None = None,
 ) -> None:
     """Attach one parser load's work counters and AST cache durations."""
-    record_parser_cache_counters(
-        ParserCounterDelta(
-            bytes_hashed=stats.bytes_hashed,
-            entries_stated=stats.files_stat_ed,
-            root_listings=stats.root_listings,
-            sidecar_reads=stats.sidecar_reads,
-            ast_cache_hits=stats.ast_hits,
-            ast_cache_misses=stats.ast_misses,
-            parser_lookup_hits=stats.lookup_hits,
-            parser_lookup_misses=stats.lookup_misses,
-            ast_decode_ms=max(stats.decode_seconds, 0.0) * 1000.0,
-            ast_freeze_ms=max(stats.freeze_seconds, 0.0) * 1000.0,
-            parser_cache_enabled=cache_enabled,
-        )
+    delta = ParserCounterDelta(
+        bytes_hashed=stats.bytes_hashed,
+        entries_stated=stats.files_stat_ed,
+        root_listings=stats.root_listings,
+        sidecar_reads=stats.sidecar_reads,
+        ast_cache_hits=stats.ast_hits,
+        ast_cache_misses=stats.ast_misses,
+        parser_lookup_hits=stats.lookup_hits,
+        parser_lookup_misses=stats.lookup_misses,
+        ast_decode_ms=max(stats.decode_seconds, 0.0) * 1000.0,
+        ast_freeze_ms=max(stats.freeze_seconds, 0.0) * 1000.0,
+        parser_cache_enabled=cache_enabled,
     )
+    for collector in _active_collectors():
+        collector.add_parser_counters(delta)
 
 
 def record_counter_stage_timings() -> None:

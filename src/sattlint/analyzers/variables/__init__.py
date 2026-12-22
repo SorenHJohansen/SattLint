@@ -469,7 +469,9 @@ class VariablesAnalyzer(
         self._dependency_application_seen: set[tuple[int, str, AccessKind, bool]] = set()
         self._mapping_datatype_cache: dict[tuple[str, str, str], ScalarDatatype | str | None] = {}
         self._field_datatype_cache: dict[tuple[str, str, str], ScalarDatatype | str | None] = {}
-        self._mapping_source_resolution_cache: dict[tuple[int, str, str], tuple[Variable | None, str, list[str]]] = {}
+        self._mapping_source_resolution_cache: dict[
+            tuple[int, str, str, int], tuple[Variable | None, str, list[str]]
+        ] = {}
         self._dependency_mapping_application_seen: set[tuple[int, int, str, str]] = set()
         self._typedef_issue_scan_usage_already_recorded: bool = False
         self.moduletype_resolution_cache: dict[tuple[str, str, str], ModuleTypeDef | None] = {}

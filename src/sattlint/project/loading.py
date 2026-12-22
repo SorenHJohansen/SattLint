@@ -37,7 +37,6 @@ from ..core.instrumentation import (
     instrumentation_session,
     record_counter_stage_timings,
     record_entry_stated,
-    record_parser_load_stats,
     record_root_listing,
     track_stage,
 )
@@ -738,10 +737,6 @@ def _load_parser_graph(
             index_program_view=index_program_view,
         )
         loaded_projects = [batch.target_project]
-        record_parser_load_stats(
-            batch.target_project.load_stats,
-            cache_enabled=batch.target_project.cache_info.enabled,
-        )
         # A target that failed its root validation leaves no root in the graph;
         # the caller reports that target failure and no consumer may be added.
         if graph.program_for(target_name) is None:
@@ -767,7 +762,6 @@ def _load_parser_graph(
         graph.parser_project = SattLineProject.combine(loaded_projects)
         return graph
     project = load_parser_project(binding, [target_name, *extra_roots], validate=validate)
-    record_parser_load_stats(project.load_stats, cache_enabled=project.cache_info.enabled)
     convert_project_into_graph(
         project,
         graph,

@@ -149,10 +149,12 @@ work derived from the parsed project is built once and reused across built-in
 and plugin analyzers.
 
 Selection is exact: the analyzers that run are the ones selected. Execution
-order is the declared order, except that the `variables` and `datatype-fields`
-pair is kept adjacent so the second pass can reuse the first one's work. That
-grouping is a performance detail; every analyzer can run standalone, no
-analyzer reads another analyzer's report, and there is no `requires` contract.
+order is the declared order, except that the `variables`, `datatype-fields`,
+and `same-cycle` group runs together in producer order with `variables` first,
+so the two consumer passes reuse the variable analysis foundation and published
+dependency facts. That grouping is a performance detail; every analyzer can run
+standalone, no analyzer reads another analyzer's report, and there is no
+`requires` contract.
 
 `Report` exposes an `issues` sequence and a `summary()` string. Issues satisfy
 the typed `ReportIssue` protocol:

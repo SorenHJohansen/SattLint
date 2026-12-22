@@ -339,8 +339,9 @@ def _iter_analyzer_executions(
     """Yield one execution per analyzer, in the run's declared order.
 
     The run executes in this process, one analyzer at a time. The
-    ``variables`` and ``datatype-fields`` group stays adjacent and in that
-    order, so the second pass reuses the artifact the first one published.
+    ``variables``, ``datatype-fields``, and ``same-cycle`` group stays adjacent
+    in producer order with ``variables`` first, so later passes reuse the
+    artifact the first one published.
     """
     specs_by_key = {spec.key: spec for spec in specs}
     ordered_keys = [key for job in analyzer_workers.analyzer_jobs(tuple(specs_by_key)) for key in job]
@@ -545,17 +546,13 @@ def execute_target(
     target_started_at = perf_counter()
     analyzer_timings_ms: dict[str, float] = {}
     analyzer_phase_timings_ms: dict[str, tuple[PhaseTiming, ...]] = {}
-    stage_timings_ms = profiling_module.normalize_named_timings_ms(
-        getattr(graph.timings, "load_stage_timings", None), scale=1000.0
-    )
+    stage_timings_ms = profiling_module.normalize_named_timings_ms(graph.timings.load_stage_timings, scale=1000.0)
     graphics_timings_ms = profiling_module.normalize_named_timings_ms(
-        getattr(graph.timings, "graphics_load_timings", None),
+        graph.timings.graphics_load_timings,
         scale=1000.0,
     )
-    raw_counters = getattr(graph, "counters", None)
-    counter_snapshot = raw_counters if isinstance(raw_counters, CounterSnapshot) else None
-    raw_stage_timings = getattr(graph, "stage_timings", None)
-    pipeline_stages = raw_stage_timings if isinstance(raw_stage_timings, StageTimings) and raw_stage_timings else None
+    counter_snapshot = graph.counters
+    pipeline_stages = graph.stage_timings or None
     is_library = execution.target_is_library_fn(execution.cfg, project_bp, graph)
     module_tree = (
         snapshot_module_tree(project_bp, graph, target_name)

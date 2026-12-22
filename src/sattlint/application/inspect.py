@@ -9,7 +9,7 @@ project, and they add no stored findings.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, cast
 
@@ -35,7 +35,7 @@ from sattlint.parser_api import MappingSourceKind as ParserMappingSourceKind
 
 from ..config.types import ConfigDict
 from ..core.instrumentation import track_stage
-from ..models.measurements import CounterSnapshot, PipelineStage
+from ..models.measurements import PipelineStage
 from ..models.project_graph import ProjectGraph
 from ..types import JsonValue
 from ..utils.casefolding import identifier_key, unit_key
@@ -69,9 +69,6 @@ class _ExpandedInstance(Protocol):
     def moduletype_key(self) -> str | None: ...
 
     @property
-    def moduletype_owner(self) -> str | None: ...
-
-    @property
     def span(self) -> SourceSpan | None: ...
 
     @property
@@ -94,7 +91,6 @@ class InspectTarget:
     entry_file: Path
     workspace_root: Path
     project: SattLineProject
-    load_counters: CounterSnapshot = field(default_factory=CounterSnapshot)
 
     @property
     def index(self) -> ProjectIndex:
@@ -174,7 +170,6 @@ def load_inspect_target(
         entry_file=entry_file,
         workspace_root=workspace_root,
         project=project,
-        load_counters=graph.counters,
     )
 
 
