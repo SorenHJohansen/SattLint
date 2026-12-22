@@ -35,6 +35,7 @@ from sattlint.resolution import (
 )
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.alias_links import find_all_aliases, find_all_aliases_upstream
+from tests.helpers.parser_project_graph import attach_parser_project
 
 _resolve_module_by_strict_path = resolve_module_path
 
@@ -134,18 +135,20 @@ def test_analyzer_uses_library_scoped_moduletype_defs():
         datatype_defs=[dt_lib2],
         moduletype_defs=[cip_lib2],
     )
-    graph = ProjectGraph()
-    for name, picture, lib, file_name in [
+    picture_roots = [
         ("App", app_picture, "AppLib", "Root.x"),
         ("Lib1", lib1_picture, "Lib1", "Lib1.x"),
         ("Lib2", lib2_picture, "Lib2", "Lib2.x"),
-    ]:
-        graph.ast_by_name[name] = picture
-        graph.index_from_basepic(picture, source_path=Path(file_name), library_name=lib, program_name=name)
+    ]
+    graph = ProjectGraph(ast_by_name={name: picture for name, picture, _lib, _file in picture_roots})
     graph.source_dependencies["APP"] = {"LIB1", "LIB2"}
     graph.source_dependencies["LIB1"] = {"LIB2"}
     graph.source_dependencies["LIB2"] = set()
-    bp = merge_project_basepicture(app_picture, graph)
+    attach_parser_project(graph)
+    for name, _picture, lib, file_name in picture_roots:
+        picture = graph.ast_by_name[name]
+        graph.index_from_basepic(picture, source_path=Path(file_name), library_name=lib, program_name=name)
+    bp = merge_project_basepicture(graph.ast_by_name["App"], graph)
 
     analyzer = VariablesAnalyzer(bp, debug=False, fail_loudly=False, graph=graph)
     analyzer.run()
@@ -245,9 +248,23 @@ def _library_dependency_picture() -> tuple[BasePicture, ProjectGraph]:
         moduletype_defs=[lib1, lib2],
         submodules=[ModuleTypeInstance(header=_header("CIPInst"), moduletype_name="CIP")],
     )
-    graph = ProjectGraph()
+    lib1_picture = BasePicture(
+        header=_header("Lib1"),
+        origin_lib="Lib1",
+        origin_file="Lib1.x",
+        moduletype_defs=[lib1],
+    )
+    lib2_picture = BasePicture(
+        header=_header("Lib2"),
+        origin_lib="Lib2",
+        origin_file="Lib2.x",
+        moduletype_defs=[lib2],
+    )
+    graph = ProjectGraph(ast_by_name={"Root": bp, "Lib1": lib1_picture, "Lib2": lib2_picture})
+    graph.source_dependencies["ROOT"] = {"LIB1", "LIB2"}
     graph.add_library_dependencies("AppLib", ["Lib2"])
-    return bp, graph
+    attach_parser_project(graph)
+    return graph.ast_by_name["Root"], graph
 
 
 def test_analyzer_resolves_dependency_moduletype_from_graph_dependencies():
@@ -328,8 +345,16 @@ def test_variables_submodule_resolution_passes_file_and_source_dependencies(
         moduletype_defs=[definition],
         submodules=[instance],
     )
-    graph = ProjectGraph()
+    unit_a = BasePicture(
+        header=_header("AlphaUnitA"),
+        origin_lib="ProjectLib",
+        origin_file="AlphaUnitA.x",
+        moduletype_defs=[definition],
+    )
+    graph = ProjectGraph(ast_by_name={"AlphaUnitC": bp, "AlphaUnitA": unit_a})
     graph.source_dependencies["alphaunitc"] = {"alphaunita"}
+    attach_parser_project(graph)
+    bp = graph.ast_by_name["AlphaUnitC"]
 
     variables_module.analyze_variables(bp, AnalysisContext(bp, graph))
 

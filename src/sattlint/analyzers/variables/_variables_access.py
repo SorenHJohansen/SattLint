@@ -445,7 +445,6 @@ def _iter_leaf_field_paths_strict(
         root_type,
         library=library,
         on_issue=_on_issue,
-        is_opaque=_is_opaque,
     )
 
 

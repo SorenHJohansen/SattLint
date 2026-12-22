@@ -33,6 +33,12 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Changed
 
+- Analysis, inspect, and warm-cache performance are restored after the parser
+  adoption: analyzers share parser sessions and dependency facts, inspect
+  filters records before materialization, and project startup leaves parser AST
+  validation to the loads that need files.
+- The benchmark suite always runs a structural fixture with 600 module types and
+  600 records, including inspect and startup gates with hard RSS and wall limits.
 - Upgraded `sattline-parser` to `2026.12.1` and exposed its public project,
   semantic, review, and source-slice surfaces through the single parser import
   door.

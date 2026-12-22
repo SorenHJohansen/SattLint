@@ -83,7 +83,17 @@ class ContractResolver:
         *,
         module_path: Sequence[str] | None = None,
     ) -> ParameterValue:
-        """Resolve one parameter through the parser contract, then the AST fallback."""
+        """Resolve one parameter from its explicit mapping, contract, or default."""
+        mapping = _find_mapping(instance.parametermappings, parameter_name)
+        if mapping is not None:
+            return _mapping_value(mapping)
+
+        parameter = _find_variable(moduletype.moduleparameters, parameter_name)
+        if parameter is not None and parameter.init_value is not None:
+            return ParameterValue(
+                kind="default", value=_normalized(parameter.init_value), display=repr(parameter.init_value)
+            )
+
         contract_value = self._contract_parameter_value(
             instance,
             moduletype,
@@ -93,16 +103,7 @@ class ContractResolver:
         if contract_value is not None:
             return contract_value
 
-        mapping = _find_mapping(instance.parametermappings, parameter_name)
-        if mapping is not None:
-            return _mapping_value(mapping)
-
-        parameter = _find_variable(moduletype.moduleparameters, parameter_name)
-        if parameter is None or parameter.init_value is None:
-            return ParameterValue(kind="unknown", display=f"{parameter_name} is not configured")
-        return ParameterValue(
-            kind="default", value=_normalized(parameter.init_value), display=repr(parameter.init_value)
-        )
+        return ParameterValue(kind="unknown", display=f"{parameter_name} is not configured")
 
     def _contract_parameter_value(
         self,

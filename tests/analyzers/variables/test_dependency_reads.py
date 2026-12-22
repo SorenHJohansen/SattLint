@@ -19,6 +19,7 @@ from sattlint.analyzers.variables import (
 from sattlint.analyzers.variables import (
     _variable_issue_collection as variable_issue_collection_module,
 )
+from sattlint.parser_api import RecordGraph
 from sattlint.reporting.variables_report import (
     DATATYPE_FIELD_ANALYSIS_KINDS,
     VariableIssue,
@@ -112,11 +113,7 @@ def test_unused_datatype_fields_include_context_only_variable_usage():
         id(context_var): _UsageStub(field_reads={"CleanCycle": [object()]}),
     }
 
-    def _leaf_field_paths(_datatype: object, library: object = None, policy: object = None) -> list[tuple[str, ...]]:
-        return [("CleanCycle",), ("WaitCleanCycle",)]
-
-    def _no_record(_datatype: object, library: object = None) -> None:
-        return None
+    record_graph = RecordGraph.from_datatypes([record_type])
 
     def _usage_for(variable: Variable) -> _UsageStub:
         return usage_by_id[id(variable)]
@@ -134,11 +131,7 @@ def test_unused_datatype_fields_include_context_only_variable_usage():
                 param_mappings={"steptext": (root_var, "", ["BasePicture"], ["BasePicture"])},
             )
         },
-        type_graph=_ns(
-            iter_leaf_field_paths=_leaf_field_paths,
-            expand_leaf_paths=_leaf_field_paths,
-            record=_no_record,
-        ),
+        type_graph=record_graph,
         _warn_ambiguous_record=_ignore_ambiguity,
         is_from_root_origin=_always_root_origin,
         get_usage=_usage_for,

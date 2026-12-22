@@ -29,6 +29,7 @@ from ..models.measurements import (
 __all__ = [
     "Instrumentation",
     "ParserCacheInfoSource",
+    "ParserLoadStatsSource",
     "PipelineStage",
     "ScanCounters",
     "StageTimer",
@@ -42,6 +43,7 @@ __all__ = [
     "record_file_hashed",
     "record_parser_cache_counters",
     "record_parser_cache_info",
+    "record_parser_load_stats",
     "record_report_probe",
     "record_root_listing",
     "record_sidecar_read",
@@ -66,6 +68,40 @@ class ParserCacheInfoSource(Protocol):
 
     @property
     def lookup_misses(self) -> int: ...
+
+
+class ParserLoadStatsSource(Protocol):
+    """The parser load counters SattLint adds to its own measurements."""
+
+    @property
+    def root_listings(self) -> int: ...
+
+    @property
+    def files_stat_ed(self) -> int: ...
+
+    @property
+    def sidecar_reads(self) -> int: ...
+
+    @property
+    def bytes_hashed(self) -> int: ...
+
+    @property
+    def ast_hits(self) -> int: ...
+
+    @property
+    def ast_misses(self) -> int: ...
+
+    @property
+    def lookup_hits(self) -> int: ...
+
+    @property
+    def lookup_misses(self) -> int: ...
+
+    @property
+    def decode_seconds(self) -> float: ...
+
+    @property
+    def freeze_seconds(self) -> float: ...
 
 
 @dataclass(slots=True)
@@ -157,6 +193,8 @@ class Instrumentation:
     stages: StageTimer
     counters: ScanCounters
     started_at: float
+    _decode_recorded_ms: float = 0.0
+    _freeze_recorded_ms: float = 0.0
 
     @property
     def elapsed_ms(self) -> float:
@@ -164,6 +202,21 @@ class Instrumentation:
 
     def snapshot(self) -> MeasurementSnapshot:
         return MeasurementSnapshot(stage_timings=self.stages.finish(), counters=self.counters.snapshot())
+
+    def record_parser_stage_deltas(self) -> None:
+        """Record parser AST cache durations not yet added to the stage timer."""
+        decode_ms = self.counters.ast_decode_ms
+        freeze_ms = self.counters.ast_freeze_ms
+        self.stages.record(
+            PipelineStage.AST_CACHE_DECODE,
+            max(decode_ms - self._decode_recorded_ms, 0.0),
+        )
+        self.stages.record(
+            PipelineStage.AST_CACHE_FREEZE,
+            max(freeze_ms - self._freeze_recorded_ms, 0.0),
+        )
+        self._decode_recorded_ms = decode_ms
+        self._freeze_recorded_ms = freeze_ms
 
 
 _COUNTER_STACK: ContextVar[tuple[ScanCounters, ...]] = ContextVar("sattlint_scan_counters", default=())
@@ -285,12 +338,33 @@ def record_parser_cache_info(info: ParserCacheInfoSource) -> None:
     )
 
 
+def record_parser_load_stats(
+    stats: ParserLoadStatsSource,
+    *,
+    cache_enabled: bool | None = None,
+) -> None:
+    """Attach one parser load's work counters and AST cache durations."""
+    record_parser_cache_counters(
+        ParserCounterDelta(
+            bytes_hashed=stats.bytes_hashed,
+            entries_stated=stats.files_stat_ed,
+            root_listings=stats.root_listings,
+            sidecar_reads=stats.sidecar_reads,
+            ast_cache_hits=stats.ast_hits,
+            ast_cache_misses=stats.ast_misses,
+            parser_lookup_hits=stats.lookup_hits,
+            parser_lookup_misses=stats.lookup_misses,
+            ast_decode_ms=max(stats.decode_seconds, 0.0) * 1000.0,
+            ast_freeze_ms=max(stats.freeze_seconds, 0.0) * 1000.0,
+            parser_cache_enabled=cache_enabled,
+        )
+    )
+
+
 def record_counter_stage_timings() -> None:
-    """Move collected decode and freeze durations into every active stage timer."""
+    """Move newly collected decode and freeze durations into active stage timers."""
     active = _ACTIVE_INSTRUMENTATIONS.get()
     if not active:
         return
-    counters = active[0].counters.snapshot()
     for instrumentation in active:
-        instrumentation.stages.record(PipelineStage.AST_CACHE_DECODE, counters.ast_decode_ms)
-        instrumentation.stages.record(PipelineStage.AST_CACHE_FREEZE, counters.ast_freeze_ms)
+        instrumentation.record_parser_stage_deltas()

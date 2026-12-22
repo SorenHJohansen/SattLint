@@ -1,5 +1,7 @@
+# pyright: reportPrivateUsage=false
 from __future__ import annotations
 
+import pytest
 from sattline_parser.ast import MappingSource
 from sattline_parser.models.ast_model import (
     BasePicture,
@@ -14,7 +16,7 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import VarRef
 
-from sattlint.resolution import ContextBuilder, ScopeContext
+from sattlint.resolution import ContextBuilder, SemanticSession
 from sattlint.utils.casefolding import identifier_key
 
 
@@ -35,17 +37,6 @@ def _builder(base_picture: BasePicture) -> tuple[ContextBuilder, list[object]]:
 
 
 def test_build_for_single_skips_empty_non_global_sources() -> None:
-    base_picture = BasePicture(
-        header=_hdr("Root"),
-        datatype_defs=[],
-        moduletype_defs=[],
-        localvariables=[Variable(name="Outer", datatype=ScalarDatatype.INTEGER)],
-        submodules=[],
-        modulecode=None,
-        moduledef=None,
-    )
-    builder, issues = _builder(base_picture)
-    parent_context = builder.build_for_basepicture()
     module = SingleModule(
         header=_hdr("Worker"),
         moduledef=None,
@@ -64,6 +55,18 @@ def test_build_for_single_skips_empty_non_global_sources() -> None:
             )
         ],
     )
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[],
+        localvariables=[Variable(name="Outer", datatype=ScalarDatatype.INTEGER)],
+        submodules=[module],
+        modulecode=None,
+        moduledef=None,
+        origin_file="Root.s",
+    )
+    builder, issues = _builder(base_picture)
+    parent_context = builder.build_for_basepicture()
 
     context = builder.build_for_single(
         module,
@@ -100,16 +103,6 @@ def test_build_for_basepicture_registers_moduleparameters() -> None:
 
 
 def test_build_for_typedef_without_parent_context_skips_source_resolution() -> None:
-    base_picture = BasePicture(
-        header=_hdr("Root"),
-        datatype_defs=[],
-        moduletype_defs=[],
-        localvariables=[],
-        submodules=[],
-        modulecode=None,
-        moduledef=None,
-    )
-    builder, issues = _builder(base_picture)
     moduletype = ModuleTypeDef(
         name="WorkerType",
         moduleparameters=[Variable(name="Input", datatype=ScalarDatatype.INTEGER)],
@@ -117,6 +110,7 @@ def test_build_for_typedef_without_parent_context_skips_source_resolution() -> N
         submodules=[],
         moduledef=None,
         modulecode=None,
+        origin_file="Root.s",
     )
     instance = ModuleTypeInstance(
         header=_hdr("Worker"),
@@ -132,6 +126,17 @@ def test_build_for_typedef_without_parent_context_skips_source_resolution() -> N
             )
         ],
     )
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[moduletype],
+        localvariables=[],
+        submodules=[instance],
+        modulecode=None,
+        moduledef=None,
+        origin_file="Root.s",
+    )
+    builder, issues = _builder(base_picture)
 
     context = builder.build_for_typedef(
         moduletype,
@@ -146,24 +151,6 @@ def test_build_for_typedef_without_parent_context_skips_source_resolution() -> N
 
 
 def test_build_for_typedef_uses_typedef_library_for_instance_context() -> None:
-    base_picture = BasePicture(
-        header=_hdr("Root"),
-        datatype_defs=[],
-        moduletype_defs=[],
-        localvariables=[],
-        submodules=[],
-        modulecode=None,
-        moduledef=None,
-    )
-    builder, issues = _builder(base_picture)
-    parent_context = ScopeContext(
-        env={},
-        param_mappings={},
-        module_path=["Root"],
-        display_module_path=["Root<BP>"],
-        current_library="ParentLib",
-        parent_context=None,
-    )
     moduletype = ModuleTypeDef(
         name="WorkerType",
         moduleparameters=[],
@@ -171,6 +158,7 @@ def test_build_for_typedef_uses_typedef_library_for_instance_context() -> None:
         submodules=[],
         moduledef=None,
         modulecode=None,
+        origin_file="Root.s",
         origin_lib="TypeLib",
     )
     instance = ModuleTypeInstance(
@@ -178,6 +166,19 @@ def test_build_for_typedef_uses_typedef_library_for_instance_context() -> None:
         moduletype_name="WorkerType",
         parametermappings=[],
     )
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[moduletype],
+        localvariables=[],
+        submodules=[instance],
+        modulecode=None,
+        moduledef=None,
+        origin_file="Root.s",
+        origin_lib="ParentLib",
+    )
+    builder, issues = _builder(base_picture)
+    parent_context = builder.build_for_basepicture()
 
     context = builder.build_for_typedef(
         moduletype,
@@ -192,24 +193,6 @@ def test_build_for_typedef_uses_typedef_library_for_instance_context() -> None:
 
 
 def test_build_for_typedef_falls_back_to_parent_library_when_typedef_has_none() -> None:
-    base_picture = BasePicture(
-        header=_hdr("Root"),
-        datatype_defs=[],
-        moduletype_defs=[],
-        localvariables=[],
-        submodules=[],
-        modulecode=None,
-        moduledef=None,
-    )
-    builder, _issues = _builder(base_picture)
-    parent_context = ScopeContext(
-        env={},
-        param_mappings={},
-        module_path=["Root"],
-        display_module_path=["Root<BP>"],
-        current_library="ParentLib",
-        parent_context=None,
-    )
     moduletype = ModuleTypeDef(
         name="WorkerType",
         moduleparameters=[],
@@ -217,12 +200,26 @@ def test_build_for_typedef_falls_back_to_parent_library_when_typedef_has_none() 
         submodules=[],
         moduledef=None,
         modulecode=None,
+        origin_file="Root.s",
     )
     instance = ModuleTypeInstance(
         header=_hdr("Worker"),
         moduletype_name="WorkerType",
         parametermappings=[],
     )
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[moduletype],
+        localvariables=[],
+        submodules=[instance],
+        modulecode=None,
+        moduledef=None,
+        origin_file="Root.s",
+        origin_lib="ParentLib",
+    )
+    builder, _issues = _builder(base_picture)
+    parent_context = builder.build_for_basepicture()
 
     context = builder.build_for_typedef(
         moduletype,
@@ -259,19 +256,6 @@ def test_build_for_basepicture_uses_explicit_root_library() -> None:
 
 def test_build_for_typedef_reuses_cached_template_for_equivalent_mappings() -> None:
     outer = Variable(name="Outer", datatype=ScalarDatatype.INTEGER)
-    base_picture = BasePicture(
-        header=_hdr("Root"),
-        datatype_defs=[],
-        moduletype_defs=[],
-        localvariables=[outer],
-        submodules=[],
-        modulecode=None,
-        moduledef=None,
-    )
-    builder, issues = _builder(base_picture)
-    parent_context = builder.build_for_basepicture()
-    parent_context.current_library = "ProjectLib"
-
     moduletype = ModuleTypeDef(
         name="WorkerType",
         moduleparameters=[Variable(name="Input", datatype=ScalarDatatype.INTEGER)],
@@ -279,6 +263,7 @@ def test_build_for_typedef_reuses_cached_template_for_equivalent_mappings() -> N
         submodules=[],
         moduledef=None,
         modulecode=None,
+        origin_file="Root.s",
     )
     instance = ModuleTypeInstance(
         header=_hdr("Worker"),
@@ -294,6 +279,19 @@ def test_build_for_typedef_reuses_cached_template_for_equivalent_mappings() -> N
             )
         ],
     )
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[moduletype],
+        localvariables=[outer],
+        submodules=[instance],
+        modulecode=None,
+        moduledef=None,
+        origin_file="Root.s",
+    )
+    builder, issues = _builder(base_picture)
+    parent_context = builder.build_for_basepicture()
+    parent_context.current_library = "ProjectLib"
 
     first = builder.build_for_typedef(
         moduletype,
@@ -377,17 +375,6 @@ def _mapping(
 
 
 def test_build_for_frame_registers_declarations_and_shares_the_parent_scope() -> None:
-    base_picture = BasePicture(
-        header=_hdr("Root"),
-        datatype_defs=[],
-        moduletype_defs=[],
-        localvariables=[Variable(name="Outer", datatype=ScalarDatatype.INTEGER)],
-        submodules=[],
-        modulecode=None,
-        moduledef=None,
-    )
-    builder, issues = _builder(base_picture)
-    parent_context = builder.build_for_basepicture()
     frame = FrameModule(
         header=_hdr("Area"),
         moduleparameters=[Variable(name="Setpoint", datatype=ScalarDatatype.INTEGER)],
@@ -395,6 +382,17 @@ def test_build_for_frame_registers_declarations_and_shares_the_parent_scope() ->
         submodules=[],
         moduledef=None,
     )
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[],
+        localvariables=[Variable(name="Outer", datatype=ScalarDatatype.INTEGER)],
+        submodules=[frame],
+        modulecode=None,
+        moduledef=None,
+    )
+    builder, issues = _builder(base_picture)
+    parent_context = builder.build_for_basepicture()
 
     context = builder.build_for_frame(
         frame,
@@ -446,7 +444,7 @@ def test_resolve_variable_in_scope_descends_through_a_frame_into_a_moduletype() 
         moduledef=None,
         modulecode=None,
         origin_lib="TypeLib",
-        origin_file="WorkerType.s",
+        origin_file="Root.s",
     )
     worker = ModuleTypeInstance(
         header=_hdr("Worker"),
@@ -473,6 +471,7 @@ def test_resolve_variable_in_scope_descends_through_a_frame_into_a_moduletype() 
         submodules=[decoy, frame],
         modulecode=None,
         moduledef=None,
+        origin_file="Root.s",
     )
     path = ["Root", "Area", "Worker", "Leaf"]
 
@@ -509,17 +508,6 @@ def test_resolve_variable_in_scope_returns_none_when_an_instance_type_is_unknown
 
 def test_build_for_single_skips_mappings_it_cannot_resolve() -> None:
     outer = Variable(name="Outer", datatype=ScalarDatatype.INTEGER)
-    base_picture = BasePicture(
-        header=_hdr("Root"),
-        datatype_defs=[],
-        moduletype_defs=[],
-        localvariables=[outer],
-        submodules=[],
-        modulecode=None,
-        moduledef=None,
-    )
-    builder, issues = _builder(base_picture)
-    parent_context = builder.build_for_basepicture()
     module = SingleModule(
         header=_hdr("Worker"),
         moduleparameters=[
@@ -541,6 +529,17 @@ def test_build_for_single_skips_mappings_it_cannot_resolve() -> None:
             _mapping("Input", "Outer"),
         ],
     )
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[],
+        localvariables=[outer],
+        submodules=[module],
+        modulecode=None,
+        moduledef=None,
+    )
+    builder, issues = _builder(base_picture)
+    parent_context = builder.build_for_basepicture()
 
     context = builder.build_for_single(
         module,
@@ -556,17 +555,6 @@ def test_build_for_single_skips_mappings_it_cannot_resolve() -> None:
 
 def test_build_for_typedef_skips_mappings_the_template_cannot_resolve() -> None:
     outer = Variable(name="Outer", datatype=ScalarDatatype.INTEGER)
-    base_picture = BasePicture(
-        header=_hdr("Root"),
-        datatype_defs=[],
-        moduletype_defs=[],
-        localvariables=[outer],
-        submodules=[],
-        modulecode=None,
-        moduledef=None,
-    )
-    builder, issues = _builder(base_picture)
-    parent_context = builder.build_for_basepicture()
     moduletype = ModuleTypeDef(
         name="WorkerType",
         moduleparameters=[
@@ -579,6 +567,7 @@ def test_build_for_typedef_skips_mappings_the_template_cannot_resolve() -> None:
         submodules=[],
         moduledef=None,
         modulecode=None,
+        origin_file="Root.s",
     )
     instance = ModuleTypeInstance(
         header=_hdr("Worker"),
@@ -592,6 +581,18 @@ def test_build_for_typedef_skips_mappings_the_template_cannot_resolve() -> None:
             _mapping("Input", "Outer"),
         ],
     )
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[moduletype],
+        localvariables=[outer],
+        submodules=[instance],
+        modulecode=None,
+        moduledef=None,
+        origin_file="Root.s",
+    )
+    builder, issues = _builder(base_picture)
+    parent_context = builder.build_for_basepicture()
 
     context = builder.build_for_typedef(
         moduletype,
@@ -608,34 +609,13 @@ def test_build_for_typedef_skips_mappings_the_template_cannot_resolve() -> None:
         identifier_key("MissingSource"),
         identifier_key("Buffer"),
     }
-    assert list(context.param_mappings) == [identifier_key("Input")]
+    assert set(context.param_mappings) == {identifier_key("Input"), identifier_key("GlobalInput")}
     assert context.param_mappings[identifier_key("Input")][0] is outer
+    assert context.param_mappings[identifier_key("GlobalInput")][0] is outer
     assert issues == []
 
 
 def test_typedef_context_shares_static_env_across_parent_scopes() -> None:
-    base_picture = BasePicture(
-        header=_hdr("Root"),
-        datatype_defs=[],
-        moduletype_defs=[],
-        localvariables=[],
-        submodules=[],
-        modulecode=None,
-        moduledef=None,
-    )
-    builder, issues = _builder(base_picture)
-    parent_a = ScopeContext(
-        env={},
-        param_mappings={},
-        module_path=["Root", "A"],
-        display_module_path=["Root<BP>", "A<SM>"],
-    )
-    parent_b = ScopeContext(
-        env={},
-        param_mappings={},
-        module_path=["Root", "B"],
-        display_module_path=["Root<BP>", "B<SM>"],
-    )
     moduletype = ModuleTypeDef(
         name="WorkerType",
         moduleparameters=[Variable(name="Input", datatype=ScalarDatatype.INTEGER)],
@@ -643,32 +623,47 @@ def test_typedef_context_shares_static_env_across_parent_scopes() -> None:
         submodules=[],
         moduledef=None,
         modulecode=None,
+        origin_file="Root.s",
     )
-    instance = ModuleTypeInstance(
-        header=_hdr("Worker"),
-        moduletype_name="WorkerType",
-        parametermappings=[
-            ParameterMapping(
-                target=VarRef(name="Input"),
-                source_type=MappingSource.VARIABLE,
-                is_duration=False,
-                is_source_global=False,
-                source=VarRef(name="Outer"),
-                source_literal=None,
-            )
-        ],
+    worker_a = ModuleTypeInstance(header=_hdr("Worker"), moduletype_name="WorkerType", parametermappings=[])
+    worker_b = ModuleTypeInstance(header=_hdr("Worker"), moduletype_name="WorkerType", parametermappings=[])
+    holder_a = SingleModule(header=_hdr("A"), moduledef=None, submodules=[worker_a])
+    holder_b = SingleModule(header=_hdr("B"), moduledef=None, submodules=[worker_b])
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[moduletype],
+        localvariables=[],
+        submodules=[holder_a, holder_b],
+        modulecode=None,
+        moduledef=None,
+        origin_file="Root.s",
+    )
+    builder, issues = _builder(base_picture)
+    root_context = builder.build_for_basepicture()
+    parent_a = builder.build_for_single(
+        holder_a,
+        root_context,
+        ["Root", "A"],
+        ["Root<BP>", "A<SM>"],
+    )
+    parent_b = builder.build_for_single(
+        holder_b,
+        root_context,
+        ["Root", "B"],
+        ["Root<BP>", "B<SM>"],
     )
 
     first = builder.build_for_typedef(
         moduletype,
-        instance,
+        worker_a,
         parent_context=parent_a,
         module_path=["Root", "A", "Worker"],
         display_module_path=["Root<BP>", "A<SM>", "Worker<MT:WorkerType>"],
     )
     second = builder.build_for_typedef(
         moduletype,
-        instance,
+        worker_b,
         parent_context=parent_b,
         module_path=["Root", "B", "Worker"],
         display_module_path=["Root<BP>", "B<SM>", "Worker<MT:WorkerType>"],
@@ -679,3 +674,361 @@ def test_typedef_context_shares_static_env_across_parent_scopes() -> None:
     assert second.param_mappings == {}
     assert first.module_path_tuple == ("Root", "A", "Worker")
     assert issues == []
+
+
+def test_moduletype_body_paths_reuse_parser_scopes_without_synthetic_sessions(  # noqa: PLR0915
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _var(name: str) -> Variable:
+        return Variable(name=name, datatype=ScalarDatatype.INTEGER)
+
+    inner_child = SingleModule(
+        header=_hdr("InnerChild"),
+        moduledef=None,
+        localvariables=[_var("InnerChildLocal")],
+    )
+    inner_type = ModuleTypeDef(
+        name="InnerType",
+        moduleparameters=[_var("InnerInput")],
+        localvariables=[_var("InnerLocal")],
+        submodules=[inner_child],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Root.s",
+    )
+    inner_instance = ModuleTypeInstance(
+        header=_hdr("InnerInstance"),
+        moduletype_name="InnerType",
+        parametermappings=[],
+    )
+    grandchild = SingleModule(
+        header=_hdr("Grandchild"),
+        moduledef=None,
+        localvariables=[_var("GrandchildLocal")],
+    )
+    child = SingleModule(
+        header=_hdr("Child"),
+        moduledef=None,
+        localvariables=[_var("ChildLocal")],
+        submodules=[grandchild],
+    )
+    in_frame = SingleModule(
+        header=_hdr("InFrame"),
+        moduledef=None,
+        localvariables=[_var("InFrameLocal")],
+    )
+    frame = FrameModule(
+        header=_hdr("Area"),
+        moduleparameters=[_var("AreaInput")],
+        localvariables=[_var("AreaLocal")],
+        submodules=[in_frame],
+    )
+    worker_type = ModuleTypeDef(
+        name="WorkerType",
+        moduleparameters=[_var("WorkerInput")],
+        localvariables=[_var("WorkerLocal")],
+        submodules=[child, frame, inner_instance],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Root.s",
+    )
+    worker_instance = ModuleTypeInstance(
+        header=_hdr("Worker"),
+        moduletype_name="WorkerType",
+        parametermappings=[
+            ParameterMapping(
+                target=VarRef(name="WorkerInput"),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=False,
+                source=VarRef(name="Outer"),
+                source_literal=None,
+            )
+        ],
+    )
+    outer = Variable(name="Outer", datatype=ScalarDatatype.INTEGER)
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[worker_type, inner_type],
+        localvariables=[outer],
+        submodules=[worker_instance],
+        modulecode=None,
+        moduledef=None,
+        origin_file="Root.s",
+    )
+    builder, _issues = _builder(base_picture)
+    session = builder.session
+
+    build_from_picture_calls = 0
+    original_build_from_picture = SemanticSession._build_from_picture
+
+    def _counting_build_from_picture(self: SemanticSession) -> None:
+        nonlocal build_from_picture_calls
+        build_from_picture_calls += 1
+        original_build_from_picture(self)
+
+    monkeypatch.setattr(SemanticSession, "_build_from_picture", _counting_build_from_picture)
+    base_context = builder.build_for_basepicture()
+    worker_context = builder.build_for_typedef(
+        worker_type,
+        worker_instance,
+        base_context,
+        module_path=["Root", "Worker"],
+        display_module_path=["Root<BP>", "Worker<MT:WorkerType>"],
+    )
+    child_context = builder.build_for_single(
+        child,
+        worker_context,
+        ["Root", "Worker", "Child"],
+        ["Root<BP>", "Worker<MT:WorkerType>", "Child<SM>"],
+    )
+    grandchild_context = builder.build_for_single(
+        grandchild,
+        child_context,
+        ["Root", "Worker", "Child", "Grandchild"],
+        ["Root<BP>", "Worker<MT:WorkerType>", "Child<SM>", "Grandchild<SM>"],
+    )
+    frame_context = builder.build_for_frame(
+        frame,
+        worker_context,
+        ["Root", "Worker", "Area"],
+        ["Root<BP>", "Worker<MT:WorkerType>", "Area<FM>"],
+    )
+    in_frame_context = builder.build_for_single(
+        in_frame,
+        frame_context,
+        ["Root", "Worker", "Area", "InFrame"],
+        ["Root<BP>", "Worker<MT:WorkerType>", "Area<FM>", "InFrame<SM>"],
+    )
+    inner_context = builder.build_for_typedef(
+        inner_type,
+        inner_instance,
+        worker_context,
+        module_path=["Root", "Worker", "InnerInstance"],
+        display_module_path=["Root<BP>", "Worker<MT:WorkerType>", "InnerInstance<MT:InnerType>"],
+    )
+    inner_child_context = builder.build_for_single(
+        inner_child,
+        inner_context,
+        ["Root", "Worker", "InnerInstance", "InnerChild"],
+        ["Root<BP>", "Worker<MT:WorkerType>", "InnerInstance<MT:InnerType>", "InnerChild<SM>"],
+    )
+
+    assert build_from_picture_calls == 0
+    contexts = (
+        worker_context,
+        child_context,
+        grandchild_context,
+        frame_context,
+        in_frame_context,
+        inner_context,
+        inner_child_context,
+    )
+    assert all(context.session is session for context in contexts)
+    child_primary = child_context._primary
+    grandchild_primary = grandchild_context._primary
+    frame_primary = frame_context._primary
+    in_frame_primary = in_frame_context._primary
+    inner_primary = inner_context._primary
+    inner_child_primary = inner_child_context._primary
+    assert child_primary is not None
+    assert grandchild_primary is not None
+    assert frame_primary is not None
+    assert in_frame_primary is not None
+    assert inner_primary is not None
+    assert inner_child_primary is not None
+    assert child_primary.kind.value == "single_module"
+    assert child_primary.module_path == ("WorkerType", "Child")
+    assert grandchild_primary.module_path == ("WorkerType", "Child", "Grandchild")
+    assert frame_primary.module_path == ("WorkerType", "Area")
+    assert in_frame_primary.module_path == ("WorkerType", "Area", "InFrame")
+    assert inner_primary.kind.value == "module_type_instance"
+    assert inner_primary.module_path == ("WorkerType", "InnerInstance")
+    assert inner_child_primary.kind.value == "single_module"
+    assert inner_child_primary.module_path == ("InnerType", "InnerChild")
+
+    child_local, field, decl_path, display_path = child_context.resolve_variable("ChildLocal")
+    assert child_local is child.localvariables[0]
+    assert field == ""
+    assert decl_path == ["Root", "Worker", "Child"]
+    assert display_path == ["Root<BP>", "Worker<MT:WorkerType>", "Child<SM>"]
+    worker_local, worker_field, worker_decl_path, worker_display_path = child_context.resolve_variable("WorkerLocal")
+    assert worker_local is worker_type.localvariables[0]
+    assert worker_field == ""
+    assert worker_decl_path == ["Root", "Worker"]
+    assert worker_display_path == ["Root<BP>", "Worker<MT:WorkerType>"]
+    grandchild_local = grandchild_context.resolve_variable("GrandchildLocal")[0]
+    assert grandchild_local is grandchild.localvariables[0]
+    inner_child_local = inner_child_context.resolve_variable("InnerChildLocal")[0]
+    assert inner_child_local is inner_child.localvariables[0]
+    assert worker_context.resolve_variable("WorkerInput")[0] is outer
+    assert inner_context.resolve_variable("InnerInput")[0] is not None
+
+
+def test_a_missing_parser_scope_fails_loudly() -> None:
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[],
+        localvariables=[],
+        submodules=[],
+        modulecode=None,
+        moduledef=None,
+    )
+    detached = SingleModule(
+        header=_hdr("Detached"),
+        moduledef=None,
+        localvariables=[Variable(name="DetachedLocal", datatype=ScalarDatatype.INTEGER)],
+    )
+    builder, _issues = _builder(base_picture)
+    root_context = builder.build_for_basepicture()
+
+    with pytest.raises(RuntimeError, match="parser scope missing for single module 'Detached'"):
+        builder.build_for_single(
+            detached,
+            root_context,
+            ["Root", "Detached"],
+            ["Root<BP>", "Detached<SM>"],
+        )
+
+
+def test_typedef_fallback_keeps_the_declaration_when_a_field_resolution_is_unproven() -> None:
+    list_variable = Variable(name="List", datatype="UnknownRecordType")
+    worker_type = ModuleTypeDef(
+        name="WorkerType",
+        moduleparameters=[],
+        localvariables=[list_variable],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Root.s",
+    )
+    worker_instance = ModuleTypeInstance(
+        header=_hdr("Worker"),
+        moduletype_name="WorkerType",
+        parametermappings=[],
+    )
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[worker_type],
+        localvariables=[],
+        submodules=[worker_instance],
+        modulecode=None,
+        moduledef=None,
+        origin_file="Root.s",
+    )
+    builder, _issues = _builder(base_picture)
+    base_context = builder.build_for_basepicture()
+    context = builder.build_for_typedef(
+        worker_type,
+        worker_instance,
+        base_context,
+        module_path=["Root", "Worker"],
+        display_module_path=["Root<BP>", "Worker<MT:WorkerType>"],
+    )
+
+    variable, field, decl_path, display_path = context.resolve_variable("List.StopTime")
+
+    assert variable is list_variable
+    assert field == "StopTime"
+    assert decl_path == ["Root", "Worker"]
+    assert display_path == ["Root<BP>", "Worker<MT:WorkerType>"]
+
+
+def test_missing_parser_scopes_fail_loudly_for_frame_and_instance_modules() -> None:
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[],
+        localvariables=[],
+        submodules=[],
+        modulecode=None,
+        moduledef=None,
+    )
+    detached_frame = FrameModule(header=_hdr("DetachedFrame"), moduledef=None)
+    detached_instance = ModuleTypeInstance(
+        header=_hdr("DetachedInstance"),
+        moduletype_name="MissingType",
+        parametermappings=[],
+    )
+    builder, _issues = _builder(base_picture)
+    root_context = builder.build_for_basepicture()
+
+    with pytest.raises(RuntimeError, match="parser scope missing for frame module 'DetachedFrame'"):
+        builder.build_for_frame(
+            detached_frame,
+            root_context,
+            ["Root", "DetachedFrame"],
+            ["Root<BP>", "DetachedFrame<FM>"],
+        )
+    with pytest.raises(RuntimeError, match="parser scope missing for module type instance 'DetachedInstance'"):
+        builder.build_for_unresolved_instance(
+            detached_instance,
+            root_context,
+            ["Root", "DetachedInstance"],
+            ["Root<BP>", "DetachedInstance<MT:MissingType>"],
+        )
+
+
+def test_build_for_typedef_without_a_parent_or_scope_fails_loudly() -> None:
+    moduletype = ModuleTypeDef(
+        name="WorkerType",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Root.s",
+    )
+    instance = ModuleTypeInstance(
+        header=_hdr("Worker"),
+        moduletype_name="WorkerType",
+        parametermappings=[],
+    )
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[moduletype],
+        localvariables=[],
+        submodules=[instance],
+        modulecode=None,
+        moduledef=None,
+        origin_file="Root.s",
+    )
+    builder, _issues = _builder(base_picture)
+
+    with pytest.raises(RuntimeError, match="parser scope missing for module type instance 'Worker'"):
+        builder.build_for_typedef(moduletype, instance)
+
+
+def test_build_for_single_finds_a_child_scope_in_the_parent_session() -> None:
+    child = SingleModule(
+        header=_hdr("Child"),
+        moduledef=None,
+        localvariables=[Variable(name="Local", datatype=ScalarDatatype.INTEGER)],
+    )
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[],
+        localvariables=[],
+        submodules=[child],
+        modulecode=None,
+        moduledef=None,
+    )
+    parent_builder, _parent_issues = _builder(base_picture)
+    parent_context = parent_builder.build_for_basepicture()
+    other_builder, _other_issues = _builder(base_picture)
+
+    context = other_builder.build_for_single(
+        child,
+        parent_context,
+        module_path=["Root", "StalePath"],
+        display_module_path=["Root<BP>", "Child<SM>"],
+    )
+
+    assert context.session is parent_builder.session
+    assert context._primary.kind.value == "single_module"
+    assert context._primary is not parent_context._primary

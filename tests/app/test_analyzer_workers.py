@@ -193,3 +193,12 @@ def test_unrelated_analyzers_stay_one_job_each() -> None:
     jobs = analyzer_workers.analyzer_jobs(("sfc", "same-cycle", "dataflow"))
 
     assert jobs == (("sfc",), ("same-cycle",), ("dataflow",))
+
+
+def test_same_cycle_is_grouped_after_variables_for_shared_artifacts() -> None:
+    jobs = analyzer_workers.analyzer_jobs(("sfc", "same-cycle", "variables"))
+
+    assert jobs == (("sfc",), ("variables", "same-cycle"))
+    assert analyzer_workers.analyzer_jobs(("variables", "datatype-fields", "same-cycle")) == (
+        ("variables", "datatype-fields", "same-cycle"),
+    )

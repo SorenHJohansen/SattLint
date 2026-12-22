@@ -74,11 +74,16 @@ def test_production_load_retains_scan_counters_and_parser_cache_counters(tmp_pat
     assert first.graph.counters.sidecar_reads > 0
     assert first.graph.counters.ast_cache_misses > 0
     assert first.graph.counters.parser_cache_enabled is True
-    assert {"parser_load", "validate", "index", "cache_manifest"} <= set(first_stages)
+    assert first.graph.counters.bytes_hashed > 0
+    assert first.graph.counters.ast_freeze_ms > 0
+    assert {"parser_load", "validate", "index", "cache_manifest", "ast_cache_decode", "ast_cache_freeze"} <= set(
+        first_stages
+    )
 
     with instrumentation_session() as second_instrumentation:
         second = load_inspect_target(cfg, project.program_target)
     assert second.graph.counters.ast_cache_hits > 0
+    assert second.graph.counters.ast_decode_ms > 0
     assert "parser_load" in second_instrumentation.snapshot().stage_timings.to_dict()
 
     _picture, review_graph = load_program_ast(cfg, project.program_target)

@@ -788,7 +788,9 @@ def cache_dir_location() -> Path:
 
 def get_cache_dir() -> Path:
     cache_dir = cache_dir_location()
-    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name == "posix":
+        cache_dir.chmod(0o700)
     return cache_dir
 
 
@@ -837,8 +839,11 @@ CACHE_MODEL_VERSION = 3
 #: until this is bumped. Version 9 adopted the parser semantic APIs;
 #: version 10 bounded the canonical-path key cache; version 11 caches the
 #: folded segment key on each canonical path; version 12 reuses the loaded
-#: parser project index from the resolution adapter.
-CACHE_FOUNDATION_VERSION = 12
+#: parser project index from the resolution adapter; version 13 resolves module
+#: types through the shared parser target view without building a scope graph;
+#: version 14 removes the legacy scope fallbacks and requires parser-backed
+#: contexts throughout.
+CACHE_FOUNDATION_VERSION = 14
 # The variable-analysis foundation is derived per run from the parsed project and is
 # not persisted: restored state holds objects from a different parse or analysis run,
 # so identity-based lookups would silently miss.

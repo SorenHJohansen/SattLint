@@ -17,6 +17,7 @@ from sattlint.parser_api import (
     LoadValidation,
     ProjectLoadError,
     ProjectLookup,
+    SattLineProject,
     code_ext_candidates,
 )
 
@@ -34,8 +35,9 @@ from ..core.debug import debug_enabled, log_load_failure
 from ..core.instrumentation import (
     ScanCounters,
     instrumentation_session,
+    record_counter_stage_timings,
     record_entry_stated,
-    record_parser_cache_info,
+    record_parser_load_stats,
     record_root_listing,
     track_stage,
 )
@@ -707,6 +709,11 @@ def cache_manifest_files(
     return manifest_files
 
 
+def _combine_graph_parser_project(graph: ProjectGraph, project: SattLineProject) -> None:
+    existing = graph.parser_project
+    graph.parser_project = project if existing is None else SattLineProject.combine((existing, project))
+
+
 def _load_parser_graph(
     binding: ParserProjectBinding,
     target_name: str,
@@ -730,11 +737,15 @@ def _load_parser_graph(
             lib_names=lib_names,
             index_program_view=index_program_view,
         )
-        graph.parser_project = batch.target_project
-        record_parser_cache_info(batch.target_project.cache_info)
+        loaded_projects = [batch.target_project]
+        record_parser_load_stats(
+            batch.target_project.load_stats,
+            cache_enabled=batch.target_project.cache_info.enabled,
+        )
         # A target that failed its root validation leaves no root in the graph;
         # the caller reports that target failure and no consumer may be added.
         if graph.program_for(target_name) is None:
+            graph.parser_project = batch.target_project
             return graph
         for consumer_name, result in batch.consumer_results:
             if result.project is None:
@@ -744,6 +755,7 @@ def _load_parser_graph(
                     result.error or ProjectLoadError(consumer_name, "target was not loaded"),
                 )
                 continue
+            loaded_projects.append(result.project)
             convert_project_into_graph(
                 result.project,
                 graph,
@@ -752,9 +764,10 @@ def _load_parser_graph(
                 lib_names=lib_names,
                 index_program_view=index_program_view,
             )
+        graph.parser_project = SattLineProject.combine(loaded_projects)
         return graph
     project = load_parser_project(binding, [target_name, *extra_roots], validate=validate)
-    record_parser_cache_info(project.cache_info)
+    record_parser_load_stats(project.load_stats, cache_enabled=project.cache_info.enabled)
     convert_project_into_graph(
         project,
         graph,
@@ -819,6 +832,7 @@ def _visit_targets_into_graph(
                 root_name=name,
                 lib_names=lib_names,
             )
+            _combine_graph_parser_project(graph, result.project)
         return
     convert_project_into_graph(
         project,
@@ -828,6 +842,7 @@ def _visit_targets_into_graph(
         lib_names=lib_names,
         extra_roots=tuple(names[1:]),
     )
+    _combine_graph_parser_project(graph, project)
 
 
 def _attach_load_measurements(graph: ProjectGraph, measurement: MeasurementSnapshot) -> None:
@@ -862,6 +877,7 @@ def load_project(
             get_cache_dir_fn=get_cache_dir_fn,
             status_update_fn=status_update_fn,
         )
+        record_counter_stage_timings()
         measurement = instrumentation.snapshot()
     _attach_load_measurements(graph, measurement)
     return project_bp, graph
@@ -1058,6 +1074,7 @@ def load_program_ast(
     collector = ScanCounters()
     with instrumentation_session(counters=collector) as instrumentation:
         project_bp, graph = _load_program_ast_measured(cfg, program_name, status_update_fn=status_update_fn)
+        record_counter_stage_timings()
         measurement = instrumentation.snapshot()
     _attach_load_measurements(graph, measurement)
     return project_bp, graph
@@ -1144,6 +1161,7 @@ def load_program_asts(
     collector = ScanCounters()
     with instrumentation_session(counters=collector) as instrumentation:
         asts, graph = _load_program_asts_measured(cfg, program_names, status_update_fn=status_update_fn)
+        record_counter_stage_timings()
         measurement = instrumentation.snapshot()
     _attach_load_measurements(graph, measurement)
     return asts, graph
@@ -1207,6 +1225,17 @@ def _load_program_asts_measured(
     return asts, graph
 
 
+def _parser_cache_initialized(cache_dir: Path) -> bool:
+    """Whether the parser has already established its AST cache here.
+
+    Once the parser cache exists, every load validates the per-file entries it
+    actually needs against the source bytes, so an eager startup pass over all
+    targets only repeats that work. The marker is written by the parser when it
+    opens the cache; a missing cache still takes the first-load warm-up path.
+    """
+    return (cache_dir / "file_ast" / ".parser-identity").is_file()
+
+
 def ensure_ast_cache(
     cfg: ConfigDict,
     *,
@@ -1226,8 +1255,12 @@ def ensure_ast_cache(
     if not targets:
         return True
 
-    if get_cache_dir_fn() is None:
+    cache_dir = get_cache_dir_fn()
+    if cache_dir is None:
         emit_output_fn("Parser AST cache is unavailable; skipping the cache refresh.")
+        return True
+    if _parser_cache_initialized(cache_dir):
+        emit_output_fn("Parser AST cache is ready; entries are validated on demand.")
         return True
     ok = True
     total_targets = len(targets)

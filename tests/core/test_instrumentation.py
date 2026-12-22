@@ -18,6 +18,7 @@ from sattlint.core.instrumentation import (
     record_file_hashed,
     record_parser_cache_counters,
     record_parser_cache_info,
+    record_parser_load_stats,
     record_report_probe,
     record_root_listing,
     record_sidecar_read,
@@ -42,6 +43,20 @@ class _FakeParserCacheInfo:
         self.ast_misses = 2
         self.lookup_hits = 5
         self.lookup_misses = 3
+
+
+class _FakeParserLoadStats:
+    def __init__(self) -> None:
+        self.root_listings = 4
+        self.files_stat_ed = 11
+        self.sidecar_reads = 3
+        self.bytes_hashed = 4096
+        self.ast_hits = 7
+        self.ast_misses = 2
+        self.lookup_hits = 5
+        self.lookup_misses = 3
+        self.decode_seconds = 0.25
+        self.freeze_seconds = -0.5
 
 
 def test_stage_timings_merge_repeated_stages_and_report_missing_as_zero() -> None:
@@ -135,6 +150,24 @@ def test_nested_collectors_receive_events_and_outer_collectors_see_load_events()
     assert inner.parser_cache_enabled is True
 
 
+def test_parser_load_stats_feed_parser_counters_and_ast_durations() -> None:
+    with capture_counters() as counters:
+        record_parser_load_stats(_FakeParserLoadStats(), cache_enabled=True)
+
+    snapshot = counters.snapshot()
+    assert snapshot.bytes_hashed == 4096
+    assert snapshot.entries_stated == 11
+    assert snapshot.root_listings == 4
+    assert snapshot.sidecar_reads == 3
+    assert snapshot.ast_cache_hits == 7
+    assert snapshot.ast_cache_misses == 2
+    assert snapshot.parser_lookup_hits == 5
+    assert snapshot.parser_lookup_misses == 3
+    assert snapshot.ast_decode_ms == 250.0
+    assert snapshot.ast_freeze_ms == 0.0
+    assert snapshot.parser_cache_enabled is True
+
+
 def test_helpers_are_noops_without_an_active_session() -> None:
     assert current_instrumentation() is None
     record_file_hashed(1)
@@ -146,6 +179,8 @@ def test_helpers_are_noops_without_an_active_session() -> None:
     record_ast_freeze_ms(1.0)
     record_parser_cache_counters(ParserCounterDelta(ast_cache_hits=1))
     record_parser_cache_info(_FakeParserCacheInfo())
+    record_parser_load_stats(_FakeParserLoadStats())
+    record_parser_load_stats(_FakeParserLoadStats(), cache_enabled=False)
     record_counter_stage_timings()
     with track_stage(PipelineStage.LOAD):
         assert current_instrumentation() is None
@@ -174,6 +209,20 @@ def test_instrumentation_session_records_stages_and_counter_stage_totals() -> No
     payload = snapshot.to_payload()
     assert set(payload) == {"stage_timings_ms", "counters"}
     assert MeasurementSnapshot().to_payload()["counters"] == CounterSnapshot().to_dict()
+
+
+def test_counter_stage_timings_record_only_new_parser_durations() -> None:
+    with instrumentation_session() as instrumentation:
+        record_ast_decode_ms(4.0)
+        record_ast_freeze_ms(2.0)
+        record_counter_stage_timings()
+        record_ast_decode_ms(1.5)
+        record_counter_stage_timings()
+        record_counter_stage_timings()
+        stages = instrumentation.snapshot().stage_timings.to_dict()
+
+    assert stages["ast_cache_decode"] == 5.5
+    assert stages["ast_cache_freeze"] == 2.0
 
 
 def test_nested_sessions_record_shared_stage_events_and_custom_timers() -> None:

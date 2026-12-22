@@ -163,6 +163,8 @@ def test_variables_execution_dependency_and_typedef_early_returns_cover_remainin
     field_never_read_only_helper = _ns(
         _limit_to_module_path=None,
         _selected_issue_kinds=frozenset({IssueKind.FIELD_NEVER_READ}),
+        param_reads_by_typedef={},
+        _typedef_issue_scan_usage_already_recorded=False,
         bp=BasePicture(
             header=_hdr("Root"),
             datatype_defs=[],
@@ -428,3 +430,21 @@ def test_variables_execution_run_debug_logs_phase_counts_and_aggregated_unresolv
     assert "Variables unresolved lookups: suppressed 16 ignored UI token hit(s)" in caplog.messages
     assert not any(message.startswith("  unresolved ") for message in caplog.messages)
     assert not any("Variable not found in scope:" in message for message in caplog.messages)
+
+
+def test_alias_back_propagation_skips_self_links() -> None:
+    shared = Variable(name="Shared", datatype=ScalarDatatype.INTEGER)
+    usage_lookups: list[str] = []
+
+    def _get_usage(variable: Variable) -> _UsageStub:
+        usage_lookups.append(variable.name)
+        return _UsageStub(read=True)
+
+    helper = _ns(
+        _alias_links=[(shared, shared, "")],
+        _get_usage=_get_usage,
+    )
+
+    variables_execution_impl._apply_alias_back_propagation(helper)
+
+    assert usage_lookups == []

@@ -186,6 +186,38 @@ def test_dependency_parameter_usage_reads_a_second_lookup_from_the_cache() -> No
     assert second is first
 
 
+def test_dependency_parameter_usage_collects_read_and_write_formals() -> None:
+    dependency = ModuleTypeDef(
+        name="DepReadWrite",
+        moduleparameters=[
+            Variable(name="In", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Out", datatype=ScalarDatatype.INTEGER),
+        ],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=ModuleCode(
+            equationblocks=[
+                Equation(
+                    name="Copy",
+                    position=(0.0, 0.0),
+                    size=(1.0, 1.0),
+                    code=[Assignment(target=_varref("Out"), value=_varref("In"))],
+                )
+            ],
+            sequences=[],
+        ),
+        origin_file="Dependency.s",
+        origin_lib="DependencyLib",
+    )
+    bp = BasePicture(header=_hdr("Root"), moduletype_defs=[dependency])
+
+    usage = dependency_parameter_usage(bp, dependency)
+
+    assert usage.reads == frozenset({identifier_key("In")})
+    assert usage.writes == frozenset({identifier_key("Out")})
+
+
 def test_dependency_parameter_usage_is_empty_when_the_moduletype_has_no_contract() -> None:
     bp = _base_picture()
     absent = ModuleTypeDef(name="AbsentType")
@@ -196,7 +228,7 @@ def test_dependency_parameter_usage_is_empty_when_the_moduletype_has_no_contract
     assert usage.is_empty() is True
 
 
-def test_dependency_parameter_usage_is_empty_when_the_semantic_session_has_no_index(
+def test_dependency_parameter_usage_requires_a_parser_project_index(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     bp = _base_picture()
@@ -207,6 +239,5 @@ def test_dependency_parameter_usage_is_empty_when_the_semantic_session_has_no_in
 
     monkeypatch.setattr(dependency_usage_module, "SemanticSession", session_without_index)
 
-    usage = dependency_parameter_usage(bp, bp.moduletype_defs[0])
-
-    assert usage == DependencyParameterUsage(reads=frozenset(), writes=frozenset())
+    with pytest.raises(RuntimeError, match="requires a parser project index"):
+        dependency_parameter_usage(bp, bp.moduletype_defs[0])

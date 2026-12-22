@@ -36,6 +36,7 @@ from sattlint.models.project_graph import ProjectGraph
 from sattlint.parser_api import BasePicture, ModuleHeader, ModuleTypeDef, ModuleTypeInstance
 from sattlint.project.support import LoadFailureDetail
 from sattlint.runs import RunRecord, list_runs, save_run
+from tests.helpers.parser_project_graph import attach_parser_project
 
 
 def _header(name: str) -> ModuleHeader:
@@ -150,7 +151,11 @@ def test_snapshot_module_tree_guards_unresolved_and_recursive_types() -> None:
         ],
     )
 
-    snapshot = checks_records.snapshot_module_tree(root, ProjectGraph(), "Root")
+    graph = ProjectGraph(ast_by_name={"Root": root})
+    attach_parser_project(graph)
+    root = graph.ast_by_name["Root"]
+
+    snapshot = checks_records.snapshot_module_tree(root, graph, "Root")
 
     assert [child.name for child in snapshot.children] == ["First", "Second", "Missing"]
     first, second, missing = snapshot.children

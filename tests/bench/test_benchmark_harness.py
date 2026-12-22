@@ -39,22 +39,26 @@ def test_default_scenarios_include_the_parametric_closure_shape() -> None:
     assert structure == {
         "targets": 2,
         "module_type_definitions": 96,
+        "record_definitions": 96,
         "concrete_contexts": 288,
         "mapping_links": 864,
         "unique_mapping_links": 432,
+        "graphics_companions": 0,
         "expected_findings": 390,
     }
 
 
 def test_the_large_fixture_shape_meets_its_structural_floors() -> None:
-    args = benchmark._build_parser().parse_args(["--large-fixture"])
+    args = benchmark._build_parser().parse_args([])
     shape = benchmark._large_fixture_shape(args)
     structure = generator._parametric_structure(shape)
     assert structure.targets >= 1
     assert structure.module_type_definitions >= benchmark.DEFAULT_LARGE_MIN_DEFINITIONS
+    assert structure.record_definitions >= benchmark.DEFAULT_LARGE_MIN_RECORD_DEFINITIONS
     assert structure.concrete_contexts >= benchmark.DEFAULT_LARGE_MIN_CONTEXTS
     assert structure.mapping_links >= benchmark.DEFAULT_LARGE_MIN_MAPPING_LINKS
-    assert structure.unique_mapping_links >= benchmark.DEFAULT_LARGE_MIN_MAPPING_LINKS
+    assert structure.unique_mapping_links >= benchmark.DEFAULT_LARGE_MIN_UNIQUE_LINKS
+    assert structure.graphics_companions >= benchmark.DEFAULT_LARGE_MIN_GRAPHICS_COMPANIONS
 
 
 def test_parametric_generation_is_deterministic_and_edits_only_one_unit(tmp_path: Path) -> None:
@@ -76,9 +80,11 @@ def test_parametric_generation_is_deterministic_and_edits_only_one_unit(tmp_path
     assert first.structure.as_dict() == {
         "targets": 1,
         "module_type_definitions": 4,
+        "record_definitions": 4,
         "concrete_contexts": 4,
         "mapping_links": 12,
         "unique_mapping_links": 12,
+        "graphics_companions": 0,
         "expected_findings": 15,
     }
 
@@ -227,3 +233,31 @@ def test_isolated_env_uses_only_fresh_paths_and_strips_profiling(
 
 def test_harness_self_check_passes() -> None:
     assert benchmark._run_self_check() == 0
+
+
+def test_graphics_companions_are_generated_within_the_structure(tmp_path: Path) -> None:
+    shape = generator.ParametricShape(
+        layers=2,
+        units_per_layer=1,
+        instances_per_unit=1,
+        nested_instances=1,
+        types_per_unit=1,
+        graphics_companions=2,
+    )
+    generated = generator.generate_parametric_project(tmp_path / "graphics", shape=shape)
+
+    companions = sorted(generated.root.rglob("*.g"))
+    assert len(companions) == 2
+    assert generated.structure.graphics_companions == 2
+    assert all("#" not in path.read_text(encoding="utf-8") for path in companions)
+
+    invalid = generator.ParametricShape(
+        layers=2,
+        units_per_layer=1,
+        instances_per_unit=1,
+        nested_instances=1,
+        types_per_unit=1,
+        graphics_companions=3,
+    )
+    with pytest.raises(ValueError, match="graphics_companions must be between 0 and 2"):
+        invalid.validated()

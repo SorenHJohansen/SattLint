@@ -9,6 +9,7 @@ test are the contracts the analyzers compose.
 
 from __future__ import annotations
 
+from sattline_parser.ast import MappingSource
 from sattline_parser.models.ast_model import (
     BasePicture,
     CodeItem,
@@ -20,11 +21,15 @@ from sattline_parser.models.ast_model import (
     ModuleHeader,
     ModuleTypeDef,
     ModuleTypeInstance,
+    ParameterMapping,
     ScalarDatatype,
     Sequence,
     SFCCodeBlocks,
+    SFCFork,
+    SFCParallel,
     SFCStep,
     SFCSubsequence,
+    SFCTransition,
     SingleModule,
     Variable,
 )
@@ -42,18 +47,19 @@ from sattline_parser.models.expressions import (
 )
 from sattline_parser.models.tails import VarTail
 
-from sattlint.analyzers.dataflow import DataflowAnalyzer, analyze_dataflow
+from sattlint.analyzers.dataflow import DataflowAnalyzer, analyze_dataflow, run
 from sattlint.analyzers.dataflow._dataflow_common import (
     CONSTANT_TRACE_PREFIX,
     INITIALIZED,
+    OLD_PREFIX,
     PENDING_PREFIX,
+    UNKNOWN,
     PendingWrite,
     ResolvedRef,
     StateMap,
 )
-from sattlint.analyzers.framework import Issue
+from sattlint.analyzers.framework import Issue, build_analysis_context
 from sattlint.resolution import ScopeContext
-from sattlint.utils.casefolding import identifier_key
 
 
 def _hdr(name: str) -> ModuleHeader:
@@ -111,13 +117,7 @@ def _analyzer(picture: BasePicture) -> DataflowAnalyzer:
 
 
 def _root_context(analyzer: DataflowAnalyzer) -> ScopeContext:
-    return analyzer._build_scope_context(
-        list(analyzer.bp.localvariables or []),
-        param_mappings={},
-        module_path=["Root"],
-        current_library=None,
-        parent_context=None,
-    )
+    return analyzer.context_builder.build_for_basepicture()
 
 
 def _issues_of_kind(picture: BasePicture, kind: str) -> list[Issue]:
@@ -273,22 +273,82 @@ def test_active_write_roots_skips_unresolved_targets_and_unknown_calls() -> None
     assert analyzer._active_write_roots(statements, context) == {("ROOT", "STATUS")}
 
 
-def test_external_scan_state_skips_a_parameter_that_does_not_resolve() -> None:
-    analyzer = _analyzer(_picture([], variables=[_variable("Real")]))
+def test_external_scan_state_invalidates_non_constant_moduleparameters() -> None:
     real = _variable("Real")
-    context = ScopeContext(
-        env={identifier_key("Real"): real},
-        param_mappings={},
-        module_path=["Root"],
-        display_module_path=["Root"],
-        moduleparameter_keys=frozenset({identifier_key("Real"), identifier_key("Ghost")}),
+    analyzer = _analyzer(
+        BasePicture(
+            header=_hdr("Root"),
+            moduleparameters=[real],
+            modulecode=ModuleCode(equationblocks=[], sequences=[]),
+        )
     )
+    context = _root_context(analyzer)
     state: StateMap = {("ROOT", "REAL"): 1, ("ROOT", "OTHER"): 2}
 
     result = analyzer._external_scan_state(context, state)
 
     assert ("ROOT", "REAL") not in result
     assert result == {("ROOT", "OTHER"): 2}
+
+
+def test_scan_boundary_keys_reuse_scope_results_and_ignore_constants() -> None:
+    shared = Variable(name="Shared", datatype=ScalarDatatype.INTEGER)
+    fixed_source = Variable(name="Fixed", datatype=ScalarDatatype.INTEGER, const=True)
+    local = Variable(name="Local", datatype=ScalarDatatype.INTEGER)
+    fixed_local = Variable(name="FixedLocal", datatype=ScalarDatatype.INTEGER, const=True)
+    module = SingleModule(
+        header=_hdr("Child"),
+        moduleparameters=[
+            Variable(name="Mapped", datatype=ScalarDatatype.INTEGER),
+            Variable(name="FixedMapped", datatype=ScalarDatatype.INTEGER),
+            local,
+            fixed_local,
+            Variable(name="Missing", datatype=ScalarDatatype.INTEGER),
+        ],
+        localvariables=[],
+        submodules=[],
+        modulecode=ModuleCode(equationblocks=[], sequences=[]),
+        parametermappings=[
+            ParameterMapping(
+                target=VarRef(name="Mapped"),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=False,
+                source=VarRef(name="Shared"),
+            ),
+            ParameterMapping(
+                target=VarRef(name="FixedMapped"),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=False,
+                source=VarRef(name="Fixed"),
+            ),
+        ],
+    )
+    root_variable = _variable("Real")
+    analyzer = _analyzer(
+        BasePicture(
+            header=_hdr("Root"),
+            moduleparameters=[root_variable],
+            localvariables=[shared, fixed_source],
+            submodules=[module],
+            modulecode=ModuleCode(equationblocks=[], sequences=[]),
+        )
+    )
+    parent = _root_context(analyzer)
+    context = analyzer.build_single_context(module, parent, ["Root", "Child"])
+    context.env.pop("MISSING")
+
+    keys = analyzer._external_scan_keys(context)
+
+    assert ("ROOT", "SHARED") in keys
+    assert ("ROOT", "REAL") in keys
+    assert ("ROOT", "CHILD", "LOCAL") in keys
+    assert ("ROOT", "CHILD", "FIXEDLOCAL") not in keys
+    assert ("ROOT", "FIXED") not in keys
+    assert ("ROOT", "CHILD", "MISSING") not in keys
+    assert analyzer._external_scan_keys(context) is keys
+    assert analyzer._scope_external_keys(context) is analyzer._scope_external_keys(context)
 
 
 def test_a_comment_node_in_a_sequence_contributes_no_site() -> None:
@@ -595,3 +655,80 @@ def test_walking_a_dependency_moduletype_instance_keeps_the_state() -> None:
     walked = analyzer._walk_moduletype_instance(instance, _root_context(analyzer), ["Root", "DepInst"], state)
 
     assert walked is state
+
+
+def test_read_old_value_uses_the_root_entry_and_rejects_initialized_values() -> None:
+    analyzer = _analyzer(_picture([]))
+    resolved = ResolvedRef(
+        key=("ROOT", "REC", "FIELD"),
+        root_key=("ROOT", "REC"),
+        symbol_key=("ROOT", "REC", "FIELD"),
+        symbol_root_key=("ROOT", "REC"),
+        display_name="Rec.Field:Old",
+        base_display_name="Rec.Field",
+        state_access="old",
+        is_state_variable=True,
+    )
+
+    assert analyzer._read_old_value(resolved, {("ROOT", "REC"): 5}) == 5
+    assert analyzer._read_old_value(resolved, {("ROOT", "REC"): INITIALIZED}) is UNKNOWN
+    assert analyzer._read_old_value(resolved, {}) is UNKNOWN
+
+
+def test_seeding_a_non_literal_initializer_marks_the_symbol_initialized() -> None:
+    variable = Variable(name="Timer", datatype="Duration", init_value={"Value": "5"})
+    analyzer = _analyzer(_picture([], variables=[variable]))
+
+    state = analyzer._seed_state({}, ["Root"], [variable])
+
+    assert state == {
+        ("ROOT", "TIMER"): INITIALIZED,
+        (*OLD_PREFIX, "ROOT", "TIMER"): INITIALIZED,
+    }
+
+
+def test_a_pending_write_for_another_root_does_not_count() -> None:
+    analyzer = _analyzer(_picture([]))
+    pending = PendingWrite(
+        key=("ROOT", "OTHER"),
+        root_key=("ROOT", "OTHER"),
+        display_name="Other",
+        sites=("EQ:Main",),
+    )
+    state: StateMap = {(*PENDING_PREFIX, *pending.key): pending}
+
+    assert analyzer._has_pending_write_for_symbol(state, _resolved_field()) is False
+
+
+def test_a_parallel_sequence_branch_and_a_forked_transition_are_walked() -> None:
+    sequence = Sequence(
+        name="SeqMain",
+        type="sequence",
+        position=(0.0, 0.0),
+        size=(1.0, 1.0),
+        code=[
+            SFCParallel(
+                branches=[
+                    [SFCStep(kind="step", name="Left", code=SFCCodeBlocks())],
+                    [SFCStep(kind="step", name="Right", code=SFCCodeBlocks())],
+                ]
+            ),
+            SFCTransition(
+                name="Forked",
+                condition=_compare("Mode", "==", 1),
+                fork=SFCFork(targets=("Left", "Right")),
+            ),
+        ],
+    )
+    picture = _picture([], variables=[_variable("Mode", init_value=1)], sequences=[sequence])
+
+    issues = analyze_dataflow(picture).issues
+
+    assert [issue.kind for issue in issues] == ["dataflow.condition_always_true"]
+
+
+def test_the_analyzer_run_entrypoint_returns_a_simple_report() -> None:
+    report = run(build_analysis_context(_picture([])))
+
+    assert report.issues == []
+    assert report.name == "Root"

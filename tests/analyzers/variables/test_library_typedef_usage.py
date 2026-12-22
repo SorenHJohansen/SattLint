@@ -51,8 +51,10 @@ from sattlint.analyzers.variables import (
     analyze_variables,
 )
 from sattlint.analyzers.variables._variables_contracts import TypedefUsageKey
+from sattlint.models.project_graph import ProjectGraph
 from sattlint.reporting.variables_report import DATATYPE_FIELD_ANALYSIS_KINDS
 from sattlint.utils.casefolding import identifier_key
+from tests.helpers.parser_project_graph import attach_parser_project
 from tests.helpers.variable_test_support import (
     hdr as _hdr,
 )
@@ -719,13 +721,36 @@ ENDDEF (*BasePicture*);
 
     bp = BasePicture(
         header=_hdr("Root"),
-        moduletype_defs=[reader_type, writer_type],
+        moduletype_defs=[],
         localvariables=[],
         submodules=[],
         modulecode=None,
         moduledef=None,
     )
-    analyzer = VariablesAnalyzer(bp, fail_loudly=False)
+    reader_picture = BasePicture(
+        header=_hdr("ReaderLib"),
+        moduletype_defs=[reader_type],
+        origin_lib="ReaderLib",
+        origin_file="ReaderLib.s",
+    )
+    writer_picture = BasePicture(
+        header=_hdr("WriterLib"),
+        moduletype_defs=[writer_type],
+        origin_lib="WriterLib",
+        origin_file="WriterLib.s",
+    )
+    graph = ProjectGraph(
+        ast_by_name={
+            "Root": bp,
+            "ReaderLib": reader_picture,
+            "WriterLib": writer_picture,
+        }
+    )
+    attach_parser_project(graph)
+    bp = graph.ast_by_name["Root"]
+    reader_type = graph.ast_by_name["ReaderLib"].moduletype_defs[0]
+    writer_type = graph.ast_by_name["WriterLib"].moduletype_defs[0]
+    analyzer = VariablesAnalyzer(bp, fail_loudly=False, graph=graph)
     analyzer._analyze_typedef(reader_type, ["Root", "TypeDef:SharedType"])
     analyzer._analyze_typedef(writer_type, ["Root", "TypeDef:SharedType"])
 

@@ -986,7 +986,7 @@ def test_recursive_module_type_does_not_overflow_the_non_state_scan() -> None:
         datatype_defs=[],
         moduletype_defs=[recursive],
         localvariables=[],
-        submodules=[ModuleTypeInstance(header=_hdr("Child"), moduletype_name="Recursive"), root_module],
+        submodules=[ModuleTypeInstance(header=_hdr("RecursiveChild"), moduletype_name="Recursive"), root_module],
         modulecode=ModuleCode(equationblocks=[], sequences=[]),
         moduledef=None,
     )

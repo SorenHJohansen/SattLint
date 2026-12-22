@@ -88,9 +88,8 @@ median of those ratios instead of dividing samples from different iterations.
 Each measured scenario records wall time, peak RSS, structural counts, and cache
 entries and payload bytes. The job also runs the harness self-check, which
 proves each synthetic ratio regression, the cache-state command flags, the
-fixture gates, the large-fixture evaluator, and the optional absolute evaluator
-reject failures. CI applies no absolute wall-clock limit, so shared-runner
-variance cannot flake the gate.
+fixture gates, the structural-fixture evaluator, and the optional absolute
+evaluator reject failures.
 
 The same job analyzes the committed branch-heavy performance corpus and gates
 peak RSS, wall time, and each analyzer's share of analyzer time. The fixture
@@ -106,16 +105,16 @@ library target can carry a much larger branch frontier than any single program.
 Each run is bounded at 256 MB peak RSS and 30 seconds, which is several times
 the measured 63 MB cold peak and 2 second cold run.
 
-The generated large fixture is opt-in with `--large-fixture` and is not run in
-default CI. It crosses the old 64 MiB cached-graph ceiling with thousands of
-definitions, contexts, and mappings; see
-[Development](development.md#large-opt-in-fixture) for the local and nightly
-command and its measured calibration.
-
-GitHub-hosted CI gates performance with within-run ratios and the self-check
-only. An absolute comparison is an optional local check: `--absolute-budget`
-needs an explicit `--baseline PATH` recorded on the same fixed machine, and it
-never runs in CI. See [Development](development.md).
+The default structural fixture gate generates a large project with 600
+module-type definitions, 600 record definitions, 4,800 concrete contexts,
+14,400 mapping links, and two graphics companions. It runs in every CI
+benchmark job and gates structure floors together with hard peak-RSS and
+wall-time ceilings for analyze, `inspect modules`, `inspect mappings`, and a
+startup `ensure_ast_cache` probe that must not eagerly load targets. See
+[Development](development.md#structural-fixture) for the local options and
+calibration. The optional local absolute baseline comparison remains separate;
+it needs an explicit `--baseline PATH` recorded on the same fixed machine and
+never runs in CI.
 
 ### Fuzz smoke
 

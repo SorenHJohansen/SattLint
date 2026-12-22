@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 from sattlint.parser_api import (
@@ -26,6 +27,7 @@ from sattlint.parser_api import (
     ModuleTypeDef,
     ModuleTypeInstance,
     ParameterMapping,
+    RecordGraph,
     ScalarDatatype,
     SingleModule,
     SLExpression,
@@ -125,11 +127,13 @@ class ExactStringInferenceEngine:
         origin_scope: AnalysisOriginScope | None = None,
         progress_callback: Callable[[str], None] | None = None,
         debug: bool = False,
+        include_foreign_contexts: bool = True,
     ):
         self.base_picture = base_picture
         self.graph = graph
         self.debug = debug
         self._capacities = capacities
+        self._include_foreign_contexts = include_foreign_contexts
         #: When set, module types outside the analyzed unit are not walked or
         #: expanded. Their instance keeps a scope for name resolution, but no
         #: code, so a dependency's declarations never reach the checks.
@@ -144,6 +148,7 @@ class ExactStringInferenceEngine:
         self._execution_contexts: list[StringModuleContext] = []
         # Every module type the tree resolves, keyed by declaration identity.
         self._resolved_typedefs: dict[tuple[str, str, str], ModuleTypeDef] = {}
+        self._moduletype_resolutions: dict[tuple[str, str | None, str | None], ModuleTypeDef | None] = {}
         if self.debug:
             log.debug(
                 "string-inference: building module context tree for root=%s (typedefs=%d)",
@@ -160,8 +165,16 @@ class ExactStringInferenceEngine:
                 len(self._execution_contexts),
                 len(self._resolved_typedefs),
             )
-        self._initial_state = self._build_initial_state()
         self._solved_state: _AbstractState | None = None
+
+    @cached_property
+    def _initial_state(self) -> _AbstractState:
+        return self._build_initial_state()
+
+    @property
+    def record_graph(self) -> RecordGraph:
+        """The parser record graph shared by the engine's scopes and its callers."""
+        return self._context_builder.type_graph
 
     def _build_reachable_typedef_roots(self) -> None:
         """Add a declaration-path context for every type the tree instantiates.
@@ -252,7 +265,7 @@ class ExactStringInferenceEngine:
             origin_file=getattr(self.base_picture, "origin_file", None),
             origin_lib=getattr(self.base_picture, "origin_lib", None),
         )
-        root.nested = tuple(self._build_child_context(root, child) for child in self.base_picture.submodules or [])
+        root.nested = self._nested_contexts(root, self.base_picture.submodules)
         return root
 
     def _build_typedef_root_context(self, moduletype: ModuleTypeDef) -> StringModuleContext:
@@ -270,14 +283,42 @@ class ExactStringInferenceEngine:
             origin_file=getattr(moduletype, "origin_file", None),
             origin_lib=getattr(moduletype, "origin_lib", None),
         )
-        context.nested = tuple(self._build_child_context(context, child) for child in moduletype.submodules or [])
+        context.nested = self._nested_contexts(context, moduletype.submodules)
         return context
+
+    def _nested_contexts(
+        self,
+        parent: StringModuleContext,
+        children: Sequence[SingleModule | FrameModule | ModuleTypeInstance] | None,
+    ) -> tuple[StringModuleContext, ...]:
+        built: list[StringModuleContext] = []
+        for child in children or []:
+            child_context = self._build_child_context(parent, child)
+            if child_context is not None:
+                built.append(child_context)
+        return tuple(built)
+
+    def _resolve_moduletype_for_instance(
+        self,
+        name: str,
+        parent_scope: ScopeContext,
+    ) -> ModuleTypeDef | None:
+        key = (name, parent_scope.current_library, parent_scope.current_file)
+        if key in self._moduletype_resolutions:
+            return self._moduletype_resolutions[key]
+        resolved = self._context_builder.resolve_moduletype(
+            name,
+            current_library=parent_scope.current_library,
+            current_file=parent_scope.current_file,
+        )
+        self._moduletype_resolutions[key] = resolved
+        return resolved
 
     def _build_child_context(
         self,
         parent: StringModuleContext,
         child: SingleModule | FrameModule | ModuleTypeInstance,
-    ) -> StringModuleContext:
+    ) -> StringModuleContext | None:
         child_path = (*parent.path, child.header.name)
         if isinstance(child, SingleModule):
             scope = self._context_builder.build_for_single(
@@ -294,9 +335,7 @@ class ExactStringInferenceEngine:
                 origin_file=parent.origin_file,
                 origin_lib=parent.origin_lib,
             )
-            context.nested = tuple(
-                self._build_child_context(context, grandchild) for grandchild in child.submodules or []
-            )
+            context.nested = self._nested_contexts(context, child.submodules)
             return context
 
         if isinstance(child, FrameModule):
@@ -314,36 +353,17 @@ class ExactStringInferenceEngine:
                 origin_file=parent.origin_file,
                 origin_lib=parent.origin_lib,
             )
-            context.nested = tuple(
-                self._build_child_context(context, grandchild) for grandchild in child.submodules or []
-            )
+            context.nested = self._nested_contexts(context, child.submodules)
             return context
 
-        resolved_typedef = self._context_builder.resolve_moduletype(
-            child.moduletype_name,
-            current_library=parent.scope.current_library,
-            current_file=getattr(parent.scope, "current_file", None),
-        )
+        resolved_typedef = self._resolve_moduletype_for_instance(child.moduletype_name, parent.scope)
         if resolved_typedef is None:
-            scope = self._context_builder.session.scope_at_logical(list(child_path))
-            if scope is None:
-                scope = ScopeContext(
-                    env={},
-                    param_mappings={},
-                    module_path=list(child_path),
-                    display_module_path=list(child_path),
-                    current_library=parent.scope.current_library,
-                    parent_context=parent.scope,
-                )
-            else:
-                scope = ScopeContext(
-                    session=self._context_builder.session,
-                    primary=scope,
-                    module_path=list(child_path),
-                    display_module_path=list(child_path),
-                    current_library=parent.scope.current_library,
-                    parent_context=parent.scope,
-                )
+            scope = self._context_builder.build_for_unresolved_instance(
+                child,
+                parent.scope,
+                list(child_path),
+                list(child_path),
+            )
             return StringModuleContext(
                 path=child_path,
                 scope=scope,
@@ -357,6 +377,8 @@ class ExactStringInferenceEngine:
             getattr(resolved_typedef, "origin_file", None),
             getattr(resolved_typedef, "origin_lib", None),
         ):
+            if not self._include_foreign_contexts:
+                return None
             # Keep the instance's scope so a mapping in the analyzed unit still
             # resolves, but do not walk the foreign body.
             scope = self._context_builder.build_for_typedef(
@@ -421,9 +443,7 @@ class ExactStringInferenceEngine:
             origin_file=getattr(resolved_typedef, "origin_file", None),
             origin_lib=getattr(resolved_typedef, "origin_lib", None),
         )
-        context.nested = tuple(
-            self._build_child_context(context, grandchild) for grandchild in resolved_typedef.submodules or []
-        )
+        context.nested = self._nested_contexts(context, resolved_typedef.submodules)
         self._context_build_depth -= 1
         return context
 

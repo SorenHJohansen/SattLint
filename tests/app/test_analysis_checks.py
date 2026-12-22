@@ -42,7 +42,9 @@ from sattlint.project import loading as project_loading_module
 from sattlint.project.support import LoadFailureDetail
 from sattlint.reporting import target_report as analysis_reporting_module
 from sattlint.runs import load_run
+from sattlint.utils.casefolding import unit_key
 from tests.helpers import AnalysisGraphStub, named_object
+from tests.helpers.parser_project_graph import attach_parser_project
 
 LoadedProjectParts = tuple[str, object, object]
 
@@ -80,13 +82,14 @@ def test_snapshot_module_tree_includes_empty_modules_and_instance_children() -> 
         ],
     )
 
-    graph = ProjectGraph()
-    graph.index_from_basepic(
-        BasePicture(
-            header=header("BetaProgram"),
-            moduletype_defs=[ModuleTypeDef(name="UnitHeader", origin_lib="AlphaLib", origin_file="BetaProgram.x")],
-        )
+    beta_program = BasePicture(
+        header=header("BetaProgram"),
+        moduletype_defs=[ModuleTypeDef(name="UnitHeader", origin_lib="AlphaLib", origin_file="BetaProgram.x")],
     )
+    graph = ProjectGraph(ast_by_name={"BasePicture": root, "BetaProgram": beta_program})
+    graph.source_dependencies[unit_key("BasePicture")] = {unit_key("BetaProgram")}
+    attach_parser_project(graph)
+    root = graph.ast_by_name["BasePicture"]
     snapshot = checks_records.snapshot_module_tree(root, graph, "AlphaLib")
 
     assert snapshot.name == "AlphaLib:BasePicture"
@@ -105,7 +108,9 @@ def test_snapshot_module_tree_keeps_distinct_name_identities_apart() -> None:
         return ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0))
 
     root = BasePicture(header=header("Straße"))
-    graph = ProjectGraph()
+    graph = ProjectGraph(ast_by_name={"Straße": root})
+    attach_parser_project(graph)
+    root = graph.ast_by_name["Straße"]
 
     same_identity = checks_records.snapshot_module_tree(root, graph, "straße")
     other_identity = checks_records.snapshot_module_tree(root, graph, "STRASSE")

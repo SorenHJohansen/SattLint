@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 # pyright: reportPrivateUsage=false
-from typing import Protocol, cast
+from typing import Protocol
 
 from sattlint.parser_api import (
     BasePicture,
@@ -9,14 +9,10 @@ from sattlint.parser_api import (
     ModuleCode,
     ModuleTypeDef,
     ModuleTypeInstance,
-    ParameterMapping,
     SingleModule,
-    Variable,
-    VarRef,
 )
 
-from ..resolution import ScopeContext, SemanticSession, build_frame_scope, varname_base
-from ..utils.casefolding import identifier_key
+from ..resolution import ContextBuilder, ScopeContext
 from .shared.variable_utils import matches_root_origin
 
 
@@ -24,7 +20,7 @@ class _DependencyUsageScopeState(Protocol):
     bp: BasePicture
     _analyzed_target_is_library: bool
     _unavailable_libraries: set[str]
-    _moduleparameter_keys_by_context: dict[int, set[str]]
+    context_builder: ContextBuilder
 
     def _walk_module_code(
         self,
@@ -46,24 +42,6 @@ class _DependencyUsageScopeState(Protocol):
         context: ScopeContext,
         module_path: list[str],
     ) -> None: ...
-
-    def _build_scope_context(
-        self,
-        variables: list[Variable],
-        *,
-        moduleparameters: list[Variable] | None,
-        param_mappings: dict[str, tuple[Variable, str, list[str], list[str]]],
-        module_path: list[str],
-        current_library: str | None,
-        parent_context: ScopeContext | None,
-        current_file: str | None = None,
-    ) -> ScopeContext: ...
-
-    def _build_parameter_mappings(
-        self,
-        mappings: list[ParameterMapping],
-        parent_context: ScopeContext,
-    ) -> dict[str, tuple[Variable, str, list[str], list[str]]]: ...
 
     def _walk_moduletype_instance(
         self,
@@ -90,58 +68,6 @@ class DependencyUsageScopeSupportMixin:
             )
         ]
 
-    def _build_scope_context(
-        self: _DependencyUsageScopeState,
-        variables: list[Variable],
-        *,
-        moduleparameters: list[Variable] | None,
-        param_mappings: dict[str, tuple[Variable, str, list[str], list[str]]],
-        module_path: list[str],
-        current_library: str | None,
-        parent_context: ScopeContext | None,
-        current_file: str | None = None,
-    ) -> ScopeContext:
-        context = ScopeContext(
-            env={identifier_key(variable.name): variable for variable in variables},
-            param_mappings=param_mappings,
-            module_path=module_path.copy(),
-            display_module_path=module_path.copy(),
-            current_library=current_library,
-            current_file=current_file,
-            parent_context=parent_context,
-        )
-        self._moduleparameter_keys_by_context[id(context)] = {
-            identifier_key(variable.name) for variable in (moduleparameters or [])
-        }
-        return context
-
-    def _build_parameter_mappings(
-        self: _DependencyUsageScopeState,
-        mappings: list[ParameterMapping],
-        parent_context: ScopeContext,
-    ) -> dict[str, tuple[Variable, str, list[str], list[str]]]:
-        resolved: dict[str, tuple[Variable, str, list[str], list[str]]] = {}
-        for mapping in mappings:
-            if mapping.is_source_global:
-                continue
-            target_name = varname_base(mapping.target)
-            if not target_name:  # pragma: no cover - a mapping always names a target
-                continue
-            source = mapping.source
-            if not isinstance(source, VarRef):
-                continue
-            full_source = source.name
-            source_var, field_prefix, decl_path, decl_display_path = parent_context.resolve_variable(full_source)
-            if source_var is None:
-                continue
-            resolved[identifier_key(target_name)] = (
-                source_var,
-                field_prefix,
-                decl_path,
-                decl_display_path,
-            )
-        return resolved
-
     def _walk_modules(
         self: _DependencyUsageScopeState,
         children: list[SingleModule | FrameModule | ModuleTypeInstance],
@@ -151,27 +77,23 @@ class DependencyUsageScopeSupportMixin:
         for child in children:
             child_path = [*parent_path, child.header.name]
             if isinstance(child, SingleModule):
-                child_context = self._build_scope_context(
-                    [*(child.moduleparameters or []), *(child.localvariables or [])],
-                    moduleparameters=child.moduleparameters or [],
-                    param_mappings=self._build_parameter_mappings(child.parametermappings or [], parent_context),
-                    module_path=child_path,
-                    current_library=parent_context.current_library,
-                    parent_context=parent_context,
-                    current_file=getattr(parent_context, "current_file", None),
+                child_context = self.context_builder.build_for_single(
+                    child,
+                    parent_context,
+                    child_path,
+                    child_path.copy(),
                 )
                 self._walk_module_code(child.modulecode, child_context, child_path)
                 self._walk_modules(child.submodules or [], child_context, child_path)
                 continue
 
             if isinstance(child, FrameModule):
-                frame_context = build_frame_scope(
+                frame_context = self.context_builder.build_for_frame(
                     child,
                     parent_context,
                     child_path,
                     child_path.copy(),
                 )
-                self._moduleparameter_keys_by_context[id(frame_context)] = set(frame_context.moduleparameter_keys)
                 self._walk_module_code(child.modulecode, frame_context, child_path)
                 self._walk_modules(child.submodules or [], frame_context, child_path)
                 continue
@@ -184,23 +106,11 @@ class DependencyUsageScopeSupportMixin:
         parent_context: ScopeContext,
         child_path: list[str],
     ) -> None:
-        builder = getattr(self, "context_builder", None)
-        if builder is not None:
-            moduletype = builder.resolve_moduletype(
-                instance.moduletype_name,
-                current_library=parent_context.current_library,
-                current_file=getattr(parent_context, "current_file", None),
-            )
-        else:
-            session = cast(SemanticSession | None, getattr(self, "_semantic_session", None))
-            if session is None:
-                session = SemanticSession(self.bp)
-                object.__setattr__(self, "_semantic_session", session)
-            moduletype = session.resolve_moduletype(
-                instance.moduletype_name,
-                current_library=parent_context.current_library,
-                current_file=getattr(parent_context, "current_file", None),
-            ).moduletype
+        moduletype = self.context_builder.resolve_moduletype(
+            instance.moduletype_name,
+            current_library=parent_context.current_library,
+            current_file=parent_context.current_file,
+        )
         if moduletype is None:
             return
 
@@ -210,14 +120,12 @@ class DependencyUsageScopeSupportMixin:
         ):
             return
 
-        typedef_context = self._build_scope_context(
-            [*(moduletype.moduleparameters or []), *(moduletype.localvariables or [])],
-            moduleparameters=moduletype.moduleparameters or [],
-            param_mappings=self._build_parameter_mappings(instance.parametermappings or [], parent_context),
+        typedef_context = self.context_builder.build_for_typedef(
+            moduletype,
+            instance,
+            parent_context,
             module_path=child_path,
-            current_library=moduletype.origin_lib or parent_context.current_library,
-            parent_context=parent_context,
-            current_file=moduletype.origin_file or parent_context.current_file,
+            display_module_path=child_path.copy(),
         )
         self._walk_typedef(moduletype, typedef_context, child_path)
 

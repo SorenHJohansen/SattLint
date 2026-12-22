@@ -86,28 +86,11 @@ def build_typedef_root_context(
     path: list[str],
 ) -> ScopeContext:
     display_path = [decorate_segment(path[0], "BP"), decorate_segment(path[1], "TD")]
-    builder = getattr(self, "context_builder", None)
-    if builder is not None:
-        context = builder.build_typedef_declaration(
-            moduletype,
-            path.copy(),
-            display_path,
-        )
-    else:
-        env = {identifier_key(variable.name): variable for variable in moduletype.moduleparameters or []}
-        env.update({identifier_key(variable.name): variable for variable in moduletype.localvariables or []})
-        context = ScopeContext(
-            env=env,
-            param_mappings={},
-            module_path=path.copy(),
-            display_module_path=display_path,
-            moduleparameter_keys=frozenset(
-                identifier_key(variable.name) for variable in (moduletype.moduleparameters or [])
-            ),
-            current_library=moduletype.origin_lib,
-            current_file=moduletype.origin_file,
-            parent_context=None,
-        )
+    context = self.context_builder.build_typedef_declaration(
+        moduletype,
+        path.copy(),
+        display_path,
+    )
     self._contexts_by_module_path[tuple(path)] = context
     return context
 

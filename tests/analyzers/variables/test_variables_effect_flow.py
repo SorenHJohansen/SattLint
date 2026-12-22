@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from sattline_parser.ast import (
@@ -22,8 +23,11 @@ from sattline_parser.ast import (
     VarTail,
 )
 from sattline_parser.models.ast_model import (
+    BasePicture,
+    FrameModule,
     ParameterMapping,
     ScalarDatatype,
+    SingleModule,
     Variable,
     VarRef,
 )
@@ -32,8 +36,9 @@ from sattlint.analyzers.variables import _variables_effect_flow as effect_flow_m
 from sattlint.analyzers.variables import _variables_effect_sources as effect_sources_module
 from sattlint.analyzers.variables._variables_effect_flow import EffectFlowTracker
 from sattlint.core import call_signatures as call_signatures_module
-from sattlint.resolution import AccessKind, ScopeContext
+from sattlint.resolution import AccessKind, ContextBuilder, ScopeContext
 from sattlint.utils.casefolding import identifier_key
+from tests.helpers.variable_test_support import hdr as _hdr
 
 
 def _varref(name: str) -> VarRef:
@@ -162,30 +167,116 @@ def scope_context(
     param_mappings: dict[str, tuple[Variable, str, list[str], list[str]]] | None = None,
     module_path: list[str] | None = None,
     parent_context: ScopeContext | None = None,
+    frame: bool = False,
 ) -> ScopeContext:
     path = module_path or ["Root"]
+    variables = list(env.values())
+    if len(path) == 1:
+        base_picture = BasePicture(
+            header=_hdr(path[0]),
+            datatype_defs=[],
+            moduletype_defs=[],
+            localvariables=variables,
+            submodules=[],
+            modulecode=None,
+            moduledef=None,
+        )
+        context = ContextBuilder(base_picture).build_for_basepicture()
+    else:
+        module_variables: dict[tuple[str, ...], list[Variable]] = {}
+        if parent_context is not None:
+            parent_path = tuple(parent_context.module_path)
+            if len(parent_path) > 1 and parent_path == tuple(path[: len(parent_path)]):
+                module_variables[parent_path] = list(parent_context.env.values())
+        module_variables[tuple(path)] = variables
+        module_objects: list[SingleModule | FrameModule] = []
+        child: SingleModule | FrameModule | None = None
+        for index in range(len(path) - 1, 0, -1):
+            prefix = tuple(path[: index + 1])
+            local_variables = module_variables.get(prefix, [])
+            if index == len(path) - 1:
+                if frame:
+                    child = FrameModule(
+                        header=_hdr(path[index]),
+                        moduledef=None,
+                        moduleparameters=[],
+                        localvariables=local_variables,
+                        submodules=[],
+                        modulecode=None,
+                    )
+                else:
+                    child = SingleModule(
+                        header=_hdr(path[index]),
+                        moduledef=None,
+                        moduleparameters=[],
+                        localvariables=local_variables,
+                        submodules=[],
+                        modulecode=None,
+                        parametermappings=[],
+                    )
+            else:
+                child = SingleModule(
+                    header=_hdr(path[index]),
+                    moduledef=None,
+                    moduleparameters=[],
+                    localvariables=local_variables,
+                    submodules=[cast(SingleModule | FrameModule, child)],
+                    modulecode=None,
+                    parametermappings=[],
+                )
+            module_objects.append(child)
+        top = module_objects[-1] if module_objects else None
+        if top is None:
+            raise RuntimeError("test context module chain is incomplete")
+        base_picture = BasePicture(
+            header=_hdr(path[0]),
+            datatype_defs=[],
+            moduletype_defs=[],
+            localvariables=[],
+            submodules=[top],
+            modulecode=None,
+            moduledef=None,
+        )
+        builder = ContextBuilder(base_picture)
+        context = builder.build_for_basepicture()
+        walked_path = [path[0]]
+        current_module: SingleModule | FrameModule = top
+        for segment in path[1:]:
+            walked_path.append(segment)
+            if isinstance(current_module, FrameModule):
+                context = builder.build_for_frame(
+                    current_module,
+                    context,
+                    list(walked_path),
+                    list(walked_path),
+                )
+            else:
+                context = builder.build_for_single(
+                    current_module,
+                    context,
+                    list(walked_path),
+                    list(walked_path),
+                )
+            if current_module.submodules:
+                next_module = current_module.submodules[0]
+                if not isinstance(next_module, (SingleModule, FrameModule)):
+                    raise RuntimeError("test context module chain contains a module type instance")
+                current_module = next_module
+        del module_objects
+    overrides = {identifier_key(name): value for name, value in (param_mappings or {}).items()} or None
+    if parent_context is None and overrides is None:
+        return context
     return ScopeContext(
-        env={identifier_key(name): variable for name, variable in env.items()},
-        param_mappings={identifier_key(name): value for name, value in (param_mappings or {}).items()},
+        session=context.session,
+        primary=context._primary,
+        fallback=context._fallback,
         module_path=path,
         display_module_path=path.copy(),
         parent_context=parent_context,
+        mapping_overrides=overrides,
+        current_library=context.current_library,
+        current_file=context.current_file,
     )
-
-
-class _ResolveContext(ScopeContext):
-    def __init__(self, result: tuple[Variable | None, str, list[str], list[str]]) -> None:
-        super().__init__(
-            env={},
-            param_mappings={},
-            module_path=["Root"],
-            display_module_path=["Root"],
-            parent_context=None,
-        )
-        self._result = result
-
-    def resolve_variable(self, var_ref: str) -> tuple[Variable | None, str, list[str], list[str]]:
-        return self._result
 
 
 def test_effect_source_helpers_cover_fallback_and_signature_paths(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -370,8 +461,8 @@ def test_effect_flow_tracker_resolve_and_assignment_helpers_cover_local_mapped_a
         param_mappings={"mapped": (mapped, "inner", ["Decl"], ["Decl"])},
     )
     resolved = Variable(name="Resolved", datatype=ScalarDatatype.INTEGER)
-    resolved_context = _ResolveContext((resolved, "deep", ["Decl"], ["Decl"]))
-    missing_context = _ResolveContext((None, "", ["Root"], ["Root"]))
+    resolved_context = scope_context(env={"resolved": resolved}, module_path=["Decl"])
+    missing_context = scope_context(env={})
 
     assert tracker.resolve_effect_key("Local.Member", context) == ("ROOT", "LOCAL")
     assert tracker.resolve_effect_key("Resolved.Member", resolved_context) == ("DECL", "RESOLVED")

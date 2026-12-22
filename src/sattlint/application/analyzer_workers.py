@@ -48,21 +48,24 @@ __all__ = [
 
 #: Analyzers that share work run next to each other, in the listed order.
 #:
-#: ``variables`` publishes the collected views that ``datatype-fields`` consumes,
-#: so separating them repeats the whole variable traversal. Run together, the
-#: second pass becomes field evidence only.
-SEQUENTIAL_GROUPS: tuple[tuple[str, ...], ...] = (("variables", "datatype-fields"),)
+#: ``variables`` publishes the collected views that ``datatype-fields`` and
+#: ``same-cycle`` consume, so separating them repeats the whole variable
+#: traversal or dependency contract lookups. Run together, the later passes
+#: reuse the published dependency facts and foundation.
+SEQUENTIAL_GROUPS: tuple[tuple[str, ...], ...] = (("variables", "datatype-fields", "same-cycle"),)
 
 
 def analyzer_jobs(analyzer_keys: Sequence[str]) -> tuple[tuple[str, ...], ...]:
     """Group the selected analyzer keys into the jobs the run executes.
 
-    A group is used only when every member is selected, and its members keep
-    their selection order. Everything else is one analyzer per job.
+    A group is used only when at least two of its members are selected, and its
+    members run in the group's declared dependency order so producers stay
+    ahead of consumers. Everything else is one analyzer per job.
     """
+    selected_keys = set(analyzer_keys)
     grouped: dict[str, tuple[str, ...]] = {}
     for group in SEQUENTIAL_GROUPS:
-        members = tuple(key for key in analyzer_keys if key in group)
+        members = tuple(key for key in group if key in selected_keys)
         if len(members) > 1:
             for key in members:
                 grouped[key] = members

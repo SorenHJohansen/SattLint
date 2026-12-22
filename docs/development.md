@@ -143,11 +143,13 @@ See [Testing](testing.md) for the owner-suite map.
 
 ## Performance benchmark
 
-The benchmark is opt in and never collected by the pytest suite. It generates
-deterministic SattLine projects in a temporary directory, runs the real
-`sattlint analyze` command in a subprocess, records per-mode wall time and peak
-RSS plus cache statistics, and evaluates paired within-run ratios over five
-scenarios:
+The benchmark harness is invoked directly or through the CI benchmark job; it
+is not a pytest plugin. It generates deterministic SattLine projects in a
+temporary directory, runs the real `sattlint analyze` command in a subprocess,
+records per-mode wall time and peak RSS plus cache statistics, and evaluates
+paired within-run ratios over five scenarios. A separate stress regression test
+under `tests/bench/` also runs the production CLI against a structural project
+during the full pytest suite:
 
 | Scenario | Shape | Purpose |
 | --- | --- | --- |
@@ -177,7 +179,8 @@ parametric closure project uses `--closure-layers`,
 `--closure-nested-instances`, and `--closure-types-per-unit`. The generated
 sources and project file are byte-identical for identical arguments, and each
 measured result records structural counts: targets, module-type definitions,
-concrete contexts, mapping links, unique mapping links, and expected findings.
+record definitions, concrete contexts, mapping links, unique mapping links,
+graphics companions, and expected findings.
 The unsaved `cold`, `warm`, `no_cache`, and `refresh_ast` modes pass `--no-save`.
 The persisted `saved` and `edit` modes omit it on purpose: they measure the
 default path that persists the run record and history sidecars. `saved` is
@@ -246,25 +249,36 @@ subprocesses with a private temporary cache root. It runs:
 The command supports `--json-out PATH`, `--keep-work-dir`, `--timeout SECONDS`,
 and `--self-check` for validating scenario shapes without running them.
 
-### Large opt-in fixture
+### Structural fixture
 
-`--large-fixture` adds a generated parametric project designed for a nightly or
-local run. The default shape has 3 layers, 2 units per layer, 200 module types
-per unit, 1 top-level instance, 1 nested instance, and 80 body repetitions per
-type. It reports 1,200 module-type definitions (2,400 record and module type
-definitions overall), 2,800 concrete contexts, 8,400 mapping links, and 8,400
-unique mapping links. The opt-in gate checks structural floors of at least
-1,000 definitions, contexts, mapping links, and unique links, plus generous
-4,096 MB RSS and 1,800 second per-run ceilings. It is never part of the default
-CI benchmark:
+Every default benchmark run generates a structural project with 2 layers, 1
+unit per layer, 4 top-level instances per type, 3 nested instances, 300 types
+per unit, and 2 graphics companions. That is 600 module-type definitions, 600
+record definitions, 4,800 concrete contexts, 14,400 mapping links, and 1,800
+unique mapping links. The gate requires at least 400 module-type definitions,
+400 record definitions, 3,000 concrete contexts, 3,000 mapping links, 1,000
+unique mapping links, and 2 graphics companions.
+
+The same gate runs three analyze modes (`cold`, `no_cache`, `warm`),
+`inspect modules`, `inspect mappings`, and a startup cache-readiness probe in a
+fresh HOME and XDG tree. Each analyze run must pass its correctness check and
+stay within 1,024 MB peak RSS and 120 seconds; each inspect command must stay
+within 1,024 MB peak RSS and 45 seconds; and the startup probe must stay within
+1,024 MB peak RSS and 15 seconds while reporting that no target load occurred.
+The generated result records the structural counts, per-mode and per-service
+peak RSS and wall time, cache entries and payload sizes, and every gate result
+under `large_fixture`.
+
+Tune the shape or ceilings locally with `--large-layers`,
+`--large-units-per-layer`, `--large-instances-per-unit`,
+`--large-nested-instances`, `--large-types-per-unit`,
+`--large-body-repetitions`, `--large-graphics-companions`,
+`--large-max-rss-mb`, `--large-max-seconds`,
+`--large-inspect-max-seconds`, and `--large-startup-max-seconds`:
 
 ```bash
-uv run python -m bench.run_benchmark --large-fixture --repeats 1 --json-out /tmp/benchmark-large.json
+uv run python -m bench.run_benchmark --repeats 1 --json-out /tmp/benchmark-structural.json
 ```
-
-The generated result records the structural counts, per-mode peak RSS, wall
-time, cache entries and payload sizes, and every gate result under
-`large_fixture`.
 
 ### Ratios are the merge gate
 
@@ -288,8 +302,9 @@ Local `--repeats 1` calibration on the default scenarios measured worst-case
 `refresh_over_cold` and `graph_warm_over_cold` ratios near 0.90; losing the
 parser cache moves both toward 1.0. Ratios are recomputed from the current run
 on every CI run, so CI needs no checked-in timing baseline. A uniform slowdown
-keeps every ratio stable, so ratios alone do not catch it; the optional
-absolute comparison below is the local signal for that case.
+keeps every ratio stable, so the structural fixture's absolute RSS and
+wall-clock ceilings catch it in CI; the optional absolute comparison below is
+the local signal across the ratio scenarios.
 
 ### Optional absolute comparison
 

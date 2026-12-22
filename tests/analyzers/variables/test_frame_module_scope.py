@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
 from sattline_parser import parse_source_text as parser_core_parse_source_text
 
 from sattlint.analyzers.variables import VariablesAnalyzer
@@ -91,3 +92,34 @@ def test_frame_scope_builder_keeps_the_frame_declarations_and_parent_chain() -> 
     assert context.moduleparameter_keys == frozenset()
     assert context.current_library is parent_context.current_library
     assert context.parent_context is parent_context
+
+
+def test_frame_scope_builder_finds_the_frame_below_the_parent_scope_when_the_path_is_stale() -> None:
+    base_picture = _parse_frame_scope()
+    _parent_variable, frame_variable = _scoped_variables(base_picture)
+    frame = (base_picture.submodules or [])[0]
+    assert isinstance(frame, FrameModule)
+    parent_context = ContextBuilder(
+        base_picture=base_picture,
+        issues=[],
+        global_lookup_fn=lambda _name: None,
+    ).build_for_basepicture()
+
+    context = build_frame_scope(frame, parent_context, [base_picture.header.name, "StalePath"], ["Panel"])
+
+    assert context.env[identifier_key("Scoped")] is frame_variable
+
+
+def test_frame_scope_builder_fails_loudly_for_a_frame_without_a_parser_scope() -> None:
+    base_picture = _parse_frame_scope()
+    frame = (base_picture.submodules or [])[0]
+    assert isinstance(frame, FrameModule)
+    parent_context = ContextBuilder(
+        base_picture=base_picture,
+        issues=[],
+        global_lookup_fn=lambda _name: None,
+    ).build_for_basepicture()
+    ghost = replace(frame, header=replace(frame.header, name="Ghost"))
+
+    with pytest.raises(RuntimeError, match="parser scope missing for frame module 'Ghost'"):
+        build_frame_scope(ghost, parent_context, [base_picture.header.name, "Ghost"], ["Ghost"])

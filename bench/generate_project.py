@@ -113,14 +113,18 @@ class StructuralCounts:
     mapping_links: int
     unique_mapping_links: int
     expected_findings: int
+    record_definitions: int = 0
+    graphics_companions: int = 0
 
     def as_dict(self) -> dict[str, int]:
         return {
             "targets": self.targets,
             "module_type_definitions": self.module_type_definitions,
+            "record_definitions": self.record_definitions,
             "concrete_contexts": self.concrete_contexts,
             "mapping_links": self.mapping_links,
             "unique_mapping_links": self.unique_mapping_links,
+            "graphics_companions": self.graphics_companions,
             "expected_findings": self.expected_findings,
         }
 
@@ -135,6 +139,7 @@ class ParametricShape:
     nested_instances: int = 1
     body_repetitions: int = 1
     types_per_unit: int = 1
+    graphics_companions: int = 0
 
     def validated(self) -> ParametricShape:
         for name, value in (
@@ -147,6 +152,9 @@ class ParametricShape:
         ):
             if value < 1:
                 raise ValueError(f"{name} must be one or greater, got {value}")
+        total_units = self.layers * self.units_per_layer
+        if self.graphics_companions < 0 or self.graphics_companions > total_units:
+            raise ValueError(f"graphics_companions must be between 0 and {total_units}, got {self.graphics_companions}")
         return self
 
 
@@ -309,10 +317,29 @@ TYPEDEFINITIONS
       Data: {record_name};
 {nested_submodules}   ModuleDef
    ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )
+   GraphObjects :
+      CompositeObject
    ModuleCode
    EQUATIONBLOCK Run COORD 0.0, 0.0 OBJSIZE 1.0, 1.0 :
 {body}   ENDDEF (*{type_name_value}*);
 
+"""
+
+
+def _graphics_companion_text() -> str:
+    return """\" Syntax version 2.23, date: 2026-01-01-00:00:00.000 N \"
+
+ 5
+ None  True  0.00000E+00 0.00000E+00
+  1.00000E+00 1.00000E+00
+ 0
+ 2
+ Var 0 6 Demand  Lit 0 2 -1     1
+1 0 Self
+ 0
+ None  True
+t
+           0
 """
 
 
@@ -356,6 +383,8 @@ SUBMODULES
 
 ModuleDef
 ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )
+GraphObjects :
+   CompositeObject
 
 ENDDEF (*BasePicture*);
 """
@@ -380,6 +409,8 @@ def _parametric_structure(shape: ParametricShape) -> StructuralCounts:
     findings_per_target = 3 + shape.types_per_unit * ((7 if shape.layers == 1 else 4) + 2 * shape.instances_per_unit)
     if shape.body_repetitions > 1:
         findings_per_target += 2 * shape.types_per_unit
+    if shape.graphics_companions > 0:
+        findings_per_target += 1
     return StructuralCounts(
         targets=targets,
         module_type_definitions=shape.layers * units_per_layer * shape.types_per_unit,
@@ -387,6 +418,8 @@ def _parametric_structure(shape: ParametricShape) -> StructuralCounts:
         mapping_links=mapping_links,
         unique_mapping_links=unique_links,
         expected_findings=targets * findings_per_target,
+        record_definitions=shape.layers * units_per_layer * shape.types_per_unit,
+        graphics_companions=shape.graphics_companions,
     )
 
 
@@ -459,6 +492,7 @@ def generate_parametric_project(
 
     total_lines = 0
     total_units = 0
+    companions_written = 0
     for layer in range(resolved_shape.layers):
         layer_path = root / parametric_layer_dir(layer)
         lower_names = ""
@@ -473,6 +507,11 @@ def generate_parametric_project(
             (layer_path / f"{unit_name_value}.s").write_text(text, encoding="utf-8", newline="\n")
             if lower_names:
                 (layer_path / f"{unit_name_value}.l").write_text(lower_names, encoding="utf-8", newline="\n")
+            if companions_written < resolved_shape.graphics_companions:
+                (layer_path / f"{unit_name_value}.g").write_text(
+                    _graphics_companion_text(), encoding="utf-8", newline="\n"
+                )
+                companions_written += 1
             total_lines += text.count("\n")
             total_units += 1
 

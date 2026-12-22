@@ -17,7 +17,8 @@ from ..application.inspect import (
     InspectMappingRecord,
     InspectModuleRecord,
     InspectTarget,
-    collect_inspect_facts,
+    collect_mapping_records,
+    collect_module_records,
     definition_canonical_path,
     find_calls,
     find_definitions,
@@ -228,12 +229,12 @@ def _run_modules(
     target: InspectTarget,
 ) -> int:
     with track_stage(PipelineStage.QUERY):
-        facts = collect_inspect_facts(target)
         patterns = _module_patterns(args.module)
-        modules = [record for record in facts.modules if _matches_any(record.module_path, patterns)]
-        limit = _limit(args)
-        if limit is not None:
-            modules = modules[:limit]
+        modules = collect_module_records(
+            target,
+            module_filter=None if not patterns else lambda path: _matches_any(path, patterns),
+            limit=_limit(args),
+        )
         records = [_module_payload(record) for record in modules]
         payload: InspectPayload[InspectModulePayload] = {
             "schema_version": SCHEMA_VERSION,
@@ -257,12 +258,12 @@ def _run_mappings(
     target: InspectTarget,
 ) -> int:
     with track_stage(PipelineStage.QUERY):
-        facts = collect_inspect_facts(target)
         patterns = _module_patterns(args.module)
-        mappings = [record for record in facts.mappings if _matches_any(record.module_path, patterns)]
-        limit = _limit(args)
-        if limit is not None:
-            mappings = mappings[:limit]
+        mappings = collect_mapping_records(
+            target,
+            module_filter=None if not patterns else lambda path: _matches_any(path, patterns),
+            limit=_limit(args),
+        )
         records = [_mapping_payload(record) for record in mappings]
         payload: InspectPayload[InspectMappingPayload] = {
             "schema_version": SCHEMA_VERSION,

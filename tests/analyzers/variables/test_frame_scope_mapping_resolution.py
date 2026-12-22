@@ -78,7 +78,12 @@ def test_propagate_mapping_resolves_an_ancestor_actual_with_its_declaration_path
     formal = Variable(name="Input", datatype=ScalarDatatype.INTEGER)
     tracker, edges, _external, usage_by_name, access_calls = build_tracker()
     vessel = scope_context(env={"signal": actual}, module_path=["Root", "Vessel"])
-    frame = scope_context(env={}, module_path=["Root", "Vessel", "Panel"], parent_context=vessel)
+    frame = scope_context(
+        env={},
+        module_path=["Root", "Vessel", "Panel"],
+        parent_context=vessel,
+        frame=True,
+    )
     child_context = scope_context(env={"input": formal}, module_path=["Root", "Vessel", "Panel", "Gauge"])
 
     tracker.propagate_mapping_to_parent(
@@ -108,7 +113,12 @@ def test_external_mapping_records_the_ancestor_declaration_path() -> None:
     actual = Variable(name="Signal", datatype=ScalarDatatype.INTEGER)
     tracker, _edges, _external, usage_by_name, access_calls = build_tracker()
     vessel = scope_context(env={"signal": actual}, module_path=["Root", "Vessel"])
-    frame = scope_context(env={}, module_path=["Root", "Vessel", "Panel"], parent_context=vessel)
+    frame = scope_context(
+        env={},
+        module_path=["Root", "Vessel", "Panel"],
+        parent_context=vessel,
+        frame=True,
+    )
 
     tracker.propagate_mapping_to_parent(
         MappingPropagation(
