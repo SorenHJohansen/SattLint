@@ -15,6 +15,7 @@ position instead of naming one of the statements the verdict was derived from.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sattlint.parser_api import BasePicture
@@ -26,15 +27,14 @@ from ...core.string_inference import (
     StringModuleContext,
     is_in_analyzed_origin,
 )
-from ...resolution import build_record_graph
-from ..framework import AnalysisContext, Issue, SimpleReport
+from ..framework import AnalysisContext, AnalysisSharedArtifacts, Issue, SharedArtifactKey, SimpleReport
 from ._checks import (
     collect_copy_findings,
     collect_declarations,
     collect_literal_findings,
     collect_rightsizing_findings,
 )
-from ._literal_flow import analyze_literal_flow
+from ._literal_flow import LiteralFlowResult, analyze_literal_flow
 from ._model import OverflowFact, SlotTypes, StringUsageFinding, dedupe_findings
 
 if TYPE_CHECKING:
@@ -43,13 +43,22 @@ if TYPE_CHECKING:
 __all__ = ["analyze_string_capacity", "analyze_string_style", "run_string_capacity", "run_string_style"]
 
 
+@dataclass(frozen=True, slots=True)
+class _StringAnalysisBundle:
+    types: SlotTypes
+    contexts: tuple[StringModuleContext, ...]
+    execution_contexts: tuple[StringModuleContext, ...]
+    flow: LiteralFlowResult
+
+
+_STRING_ANALYSIS_BUNDLE_KEY: SharedArtifactKey[_StringAnalysisBundle] = SharedArtifactKey("string-usage-analysis")
+
+
 def _types(
-    base_picture: BasePicture,
+    engine: ExactStringInferenceEngine,
     capacities: StringCapacities,
-    *,
-    graph: ProjectGraph | None = None,
 ) -> SlotTypes:
-    return SlotTypes(capacities=capacities, record_graph=build_record_graph(base_picture, graph=graph))
+    return SlotTypes(capacities=capacities, record_graph=engine.record_graph)
 
 
 def _engine(
@@ -68,6 +77,7 @@ def _engine(
             origin_lib=getattr(base_picture, "origin_lib", None),
             analyzed_target_is_library=analyzed_target_is_library,
         ),
+        include_foreign_contexts=False,
     )
 
 
@@ -95,6 +105,45 @@ def _scoped_contexts(
     )
 
 
+def _analysis_bundle(
+    base_picture: BasePicture,
+    *,
+    string_capacities: StringCapacities,
+    graph: ProjectGraph | None,
+    analyzed_target_is_library: bool,
+    shared_artifacts: AnalysisSharedArtifacts | None,
+) -> _StringAnalysisBundle:
+    def build() -> _StringAnalysisBundle:
+        engine = _engine(
+            base_picture,
+            capacities=string_capacities,
+            graph=graph,
+            analyzed_target_is_library=analyzed_target_is_library,
+        )
+        types = _types(engine, string_capacities)
+        contexts = _scoped_contexts(
+            base_picture,
+            engine.module_contexts(),
+            analyzed_target_is_library=analyzed_target_is_library,
+        )
+        execution_contexts = _scoped_contexts(
+            base_picture,
+            engine.execution_contexts(),
+            analyzed_target_is_library=analyzed_target_is_library,
+        )
+        flow = analyze_literal_flow(contexts, types=types)
+        return _StringAnalysisBundle(
+            types=types,
+            contexts=contexts,
+            execution_contexts=execution_contexts,
+            flow=flow,
+        )
+
+    if shared_artifacts is None:
+        return build()
+    return shared_artifacts.ensure_artifact(_STRING_ANALYSIS_BUNDLE_KEY, build)
+
+
 def analyze_string_capacity(
     base_picture: BasePicture,
     *,
@@ -102,22 +151,20 @@ def analyze_string_capacity(
     graph: ProjectGraph | None = None,
     analyzed_target_is_library: bool = False,
 ) -> SimpleReport:
-    types = _types(base_picture, string_capacities, graph=graph)
-    engine = _engine(
+    bundle = _analysis_bundle(
         base_picture,
-        capacities=string_capacities,
+        string_capacities=string_capacities,
         graph=graph,
         analyzed_target_is_library=analyzed_target_is_library,
+        shared_artifacts=None,
     )
-    contexts = _scoped_contexts(
-        base_picture,
-        engine.module_contexts(),
-        analyzed_target_is_library=analyzed_target_is_library,
-    )
-    flow = analyze_literal_flow(contexts, types=types)
+    return _capacity_report(base_picture, bundle)
+
+
+def _capacity_report(base_picture: BasePicture, bundle: _StringAnalysisBundle) -> SimpleReport:
     findings = [
-        *collect_literal_findings(contexts, types=types),
-        *[_overflow_finding(fact) for fact in flow.facts],
+        *collect_literal_findings(bundle.contexts, types=bundle.types),
+        *[_overflow_finding(fact) for fact in bundle.flow.facts],
     ]
     return _report(base_picture, findings)
 
@@ -129,34 +176,25 @@ def analyze_string_style(
     graph: ProjectGraph | None = None,
     analyzed_target_is_library: bool = False,
 ) -> SimpleReport:
-    types = _types(base_picture, string_capacities, graph=graph)
-    engine = _engine(
+    bundle = _analysis_bundle(
         base_picture,
-        capacities=string_capacities,
+        string_capacities=string_capacities,
         graph=graph,
         analyzed_target_is_library=analyzed_target_is_library,
+        shared_artifacts=None,
     )
-    contexts = _scoped_contexts(
-        base_picture,
-        engine.module_contexts(),
-        analyzed_target_is_library=analyzed_target_is_library,
-    )
-    declarations = collect_declarations(contexts, types=types)
-    flow = analyze_literal_flow(contexts, types=types)
+    return _style_report(base_picture, bundle)
+
+
+def _style_report(base_picture: BasePicture, bundle: _StringAnalysisBundle) -> SimpleReport:
+    declarations = collect_declarations(bundle.contexts, types=bundle.types)
     findings = [
-        *collect_copy_findings(
-            _scoped_contexts(
-                base_picture,
-                engine.execution_contexts(),
-                analyzed_target_is_library=analyzed_target_is_library,
-            ),
-            types=types,
-        ),
+        *collect_copy_findings(bundle.execution_contexts, types=bundle.types),
         *collect_rightsizing_findings(
-            contexts,
-            types=types,
+            bundle.contexts,
+            types=bundle.types,
             declarations=declarations,
-            flow=flow,
+            flow=bundle.flow,
         ),
     ]
     return _report(base_picture, findings)
@@ -217,19 +255,23 @@ def _report(
 
 def run_string_capacity(context: AnalysisContext) -> SimpleReport:
     """Run the capacity analyzer from the registry's single context contract."""
-    return analyze_string_capacity(
+    bundle = _analysis_bundle(
         context.base_picture,
         string_capacities=context.string_capacities,
         graph=context.graph,
         analyzed_target_is_library=context.target_is_library,
+        shared_artifacts=context.shared_artifacts,
     )
+    return _capacity_report(context.base_picture, bundle)
 
 
 def run_string_style(context: AnalysisContext) -> SimpleReport:
     """Run the style analyzer from the registry's single context contract."""
-    return analyze_string_style(
+    bundle = _analysis_bundle(
         context.base_picture,
         string_capacities=context.string_capacities,
         graph=context.graph,
         analyzed_target_is_library=context.target_is_library,
+        shared_artifacts=context.shared_artifacts,
     )
+    return _style_report(context.base_picture, bundle)

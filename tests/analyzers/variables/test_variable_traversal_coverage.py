@@ -64,7 +64,7 @@ from sattlint.parser_api import (
     VarTail,
 )
 from sattlint.reporting.variables_report import RecordComponentOrderIssue
-from sattlint.resolution import ScopeContext
+from sattlint.resolution import ContextBuilder, ScopeContext
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import hdr as _hdr
 
@@ -123,11 +123,34 @@ def _context(
     parent: ScopeContext | None = None,
     module_path: tuple[str, ...] = ("Root",),
 ) -> ScopeContext:
+    path = list(module_path)
+    variables = list((env or {}).values())
+    if parent is not None:
+        seen = {id(variable) for variable in variables}
+        for variable in parent.env.values():
+            if id(variable) not in seen:
+                seen.add(id(variable))
+                variables.append(variable)
+    base_picture = BasePicture(
+        header=_hdr(path[0]),
+        datatype_defs=[],
+        moduletype_defs=[],
+        localvariables=variables,
+        submodules=[],
+        modulecode=None,
+        moduledef=None,
+    )
+    context = ContextBuilder(base_picture).build_for_basepicture()
+    if parent is None and path == [context.module_path[0]]:
+        return context
     return ScopeContext(
-        env=dict(env or {}),
-        param_mappings={},
-        module_path=list(module_path),
-        display_module_path=list(module_path),
+        session=context.session,
+        primary=context._primary,
+        fallback=context._fallback,
+        module_path=path,
+        display_module_path=path.copy(),
+        current_library=context.current_library,
+        current_file=context.current_file,
         parent_context=parent,
     )
 
@@ -910,6 +933,38 @@ def test_typedef_groupconn_ignores_non_references_empty_and_unresolved_names() -
     )
 
     assert analyzer.access_graph.by_path_key == {}
+
+
+def test_header_groupconn_resolves_a_record_field_reference() -> None:
+    record = Variable(name="GroupRecord", datatype="GroupRecordType")
+    analyzer = _analyzer(datatype_defs=[_datatype("GroupRecordType", (("Member", ScalarDatatype.INTEGER),))])
+    context = _context(_env(record))
+
+    analyzer._walk_header_groupconn(
+        ModuleHeader(
+            name="Child",
+            invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0),
+            groupconn=VarRef("GroupRecord.Member"),
+        ),
+        context,
+        ["Root", "Child"],
+    )
+
+    assert analyzer._get_usage(record).field_reads == {"Member": [["Root", "Child"]]}
+
+
+def test_typedef_groupconn_resolves_a_record_field_reference() -> None:
+    record = Variable(name="GroupRecord", datatype="GroupRecordType")
+    analyzer = _analyzer(datatype_defs=[_datatype("GroupRecordType", (("Member", ScalarDatatype.INTEGER),))])
+    context = _context(_env(record))
+
+    analyzer._walk_typedef_groupconn(
+        ModuleTypeDef(name="ChildType", groupconn=VarRef("GroupRecord.Member")),
+        context,
+        ["Root", "TypeDef:ChildType"],
+    )
+
+    assert analyzer._get_usage(record).field_reads == {"Member": [["Root", "TypeDef:ChildType"]]}
 
 
 def test_graph_object_text_bindings_and_tails_are_ui_reads() -> None:

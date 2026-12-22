@@ -1,13 +1,13 @@
 # pyright: reportPrivateUsage=false
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 from sattline_parser.ast import MappingSource
 from sattline_parser.models.ast_model import (
     BasePicture,
+    DataType,
     FrameModule,
     ModuleTypeDef,
     ModuleTypeInstance,
@@ -20,8 +20,8 @@ from sattline_parser.models.ast_model import (
 
 from sattlint.analyzers.variables import VariablesAnalyzer
 from sattlint.analyzers.variables import _variables_contracts as contracts_module
-from sattlint.reporting.variables_report import IssueKind
-from sattlint.resolution import AmbiguousRecordInfo, ScopeContext
+from sattlint.reporting.variables_report import IssueKind, StringMappingMismatchIssue
+from sattlint.resolution import AmbiguousRecordInfo, ContextBuilder, ScopeContext
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import hdr
 
@@ -32,10 +32,11 @@ def _base_picture(
     localvariables: list[Variable] | None = None,
     submodules: list[SingleModule | FrameModule | ModuleTypeInstance] | None = None,
     moduletype_defs: list[ModuleTypeDef] | None = None,
+    datatype_defs: list[DataType] | None = None,
 ) -> BasePicture:
     return BasePicture(
         header=hdr(header),
-        datatype_defs=[],
+        datatype_defs=datatype_defs or [],
         moduletype_defs=moduletype_defs or [],
         localvariables=localvariables or [],
         submodules=submodules or [],
@@ -49,13 +50,14 @@ def _single_module(
     *,
     moduleparameters: list[Variable] | None = None,
     localvariables: list[Variable] | None = None,
+    submodules: list[SingleModule | FrameModule | ModuleTypeInstance] | None = None,
 ) -> SingleModule:
     return SingleModule(
         header=hdr(name),
         moduledef=None,
         moduleparameters=moduleparameters or [],
         localvariables=localvariables or [],
-        submodules=[],
+        submodules=submodules or [],
         modulecode=None,
         parametermappings=[],
     )
@@ -66,14 +68,44 @@ def _context(
     *,
     env: dict[str, Variable] | None = None,
     param_mappings: dict[str, tuple[Variable, str, list[str], list[str]]] | None = None,
-    moduleparameter_keys: frozenset[str] = frozenset(),
+    moduleparameter_keys: frozenset[str] | None = None,
 ) -> ScopeContext:
+    segments = list(module_path)
+    variables = list((env or {}).values())
+    if len(segments) == 1:
+        base_picture = _base_picture(segments[0], localvariables=variables)
+        context = ContextBuilder(base_picture).build_for_basepicture()
+    else:
+        child = _single_module(segments[-1], localvariables=variables)
+        for name in reversed(segments[1:-1]):
+            child = _single_module(name, submodules=[child])
+        base_picture = _base_picture(segments[0], submodules=[child])
+        builder = ContextBuilder(base_picture)
+        parent = builder.build_for_basepicture()
+        path = [segments[0]]
+        module = base_picture.submodules[0]
+        for segment in segments[1:]:
+            path.append(segment)
+            if not isinstance(module, SingleModule):
+                raise RuntimeError("test context path must contain only single modules")
+            context = builder.build_for_single(module, parent, list(path), list(path))
+            parent = context
+            if module.submodules:
+                module = module.submodules[0]
+        context = parent
+    if moduleparameter_keys is None and not param_mappings:
+        return context
     return ScopeContext(
-        env=env or {},
-        param_mappings=param_mappings or {},
-        module_path=list(module_path),
-        display_module_path=list(module_path),
+        session=context.session,
+        primary=context._primary,
+        fallback=context._fallback,
+        module_path=context.module_path,
+        display_module_path=context.display_module_path,
+        current_library=context.current_library,
+        current_file=context.current_file,
+        parent_context=context.parent_context,
         moduleparameter_keys=moduleparameter_keys,
+        mapping_overrides=dict(param_mappings or {}) or None,
     )
 
 
@@ -343,9 +375,7 @@ def test_check_param_mapping_skips_a_global_source() -> None:
     assert analyzer.issues == []
 
 
-def test_check_param_mapping_without_a_source_datatype_resolver_uses_the_declaration(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_check_param_mapping_uses_the_declared_source_datatype() -> None:
     source = Variable(name="SourceValue", datatype=ScalarDatatype.STRING)
     target = Variable(name="TargetValue", datatype=ScalarDatatype.IDENTSTRING)
     mapping = _mapping("SourceValue", "TargetValue")
@@ -353,9 +383,79 @@ def test_check_param_mapping_without_a_source_datatype_resolver_uses_the_declara
         _base_picture(localvariables=[source]),
         selected_issue_kinds={IssueKind.STRING_MAPPING_MISMATCH, IssueKind.MIN_MAX_MAPPING_MISMATCH},
     )
-    monkeypatch.setattr(analyzer, "_contract_validator", SimpleNamespace())
 
     contracts_module._check_param_mapping(analyzer, mapping, target, analyzer.root_env, None, ["Root"])
 
     assert [issue.kind for issue in analyzer.issues] == [IssueKind.STRING_MAPPING_MISMATCH]
     assert getattr(analyzer.issues[0], "source_variable", None) is source
+
+
+def test_source_issue_metadata_caches_field_datatypes_and_skips_empty_segments() -> None:
+    payload = DataType(
+        name="Payload",
+        description=None,
+        datecode=None,
+        var_list=[Variable(name="Field", datatype=ScalarDatatype.STRING)],
+    )
+    analyzer = VariablesAnalyzer(_base_picture(datatype_defs=[payload]))
+    local = Variable(name="Local", datatype="Payload")
+
+    first = contracts_module._source_issue_metadata(analyzer, None, VarRef(name="Local.Field"), local)
+    second = contracts_module._source_issue_metadata(analyzer, None, VarRef(name="Local.Field"), local)
+
+    assert isinstance(first.variable, Variable)
+    assert first.variable.datatype is ScalarDatatype.STRING
+    assert isinstance(second.variable, Variable)
+    assert second.variable.datatype is ScalarDatatype.STRING
+    assert len(analyzer._field_datatype_cache) == 1
+
+    no_segments = contracts_module._source_issue_metadata(analyzer, None, VarRef(name="Local.."), local)
+
+    assert no_segments.variable is local
+    assert no_segments.display_name == "Local"
+
+
+def test_mapping_datatype_helpers_reuse_their_cache_entries() -> None:
+    payload = DataType(
+        name="Payload",
+        description=None,
+        datecode=None,
+        var_list=[
+            Variable(name="Field", datatype=ScalarDatatype.STRING),
+            Variable(name="Other", datatype=ScalarDatatype.STRING),
+        ],
+    )
+    analyzer = VariablesAnalyzer(_base_picture(datatype_defs=[payload]))
+    target = Variable(name="Target", datatype="Payload")
+    source = Variable(name="Source", datatype="Payload")
+
+    target_result = contracts_module._cached_target_mapping_datatype(analyzer, "Target.Field", target)
+    assert contracts_module._cached_target_mapping_datatype(analyzer, "Target.Field", target) == target_result
+    assert target_result == (ScalarDatatype.STRING, "Field")
+
+    mapping = _mapping("Source.Other", "Target")
+    source_result = contracts_module._cached_source_mapping_datatype(analyzer, mapping, source)
+    assert contracts_module._cached_source_mapping_datatype(analyzer, mapping, source) == source_result
+    assert source_result == (ScalarDatatype.STRING, "Source.Other")
+
+    literal_mapping = _mapping(None, "Target", source_literal="text")
+    assert contracts_module._cached_source_mapping_datatype(analyzer, literal_mapping, source) == (
+        ScalarDatatype.STRING,
+        None,
+    )
+
+
+def test_check_param_mapping_prefers_a_qualified_source_display_name_on_fallback() -> None:
+    source = Variable(name="SourceText", datatype=ScalarDatatype.STRING)
+    target = Variable(name="TargetText", datatype=ScalarDatatype.IDENTSTRING)
+    mapping = _mapping("SourceText.Field", "TargetText")
+    analyzer = VariablesAnalyzer(
+        _base_picture(localvariables=[source]),
+        selected_issue_kinds={IssueKind.STRING_MAPPING_MISMATCH, IssueKind.MIN_MAX_MAPPING_MISMATCH},
+    )
+
+    contracts_module._check_param_mapping(analyzer, mapping, target, analyzer.root_env, None, ["Root"])
+
+    assert [issue.kind for issue in analyzer.issues] == [IssueKind.STRING_MAPPING_MISMATCH]
+    issue = cast(StringMappingMismatchIssue, analyzer.issues[0])
+    assert issue.source_display_name == "SourceText.Field"

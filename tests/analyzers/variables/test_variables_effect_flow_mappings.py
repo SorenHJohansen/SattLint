@@ -222,6 +222,10 @@ def test_effect_flow_tracker_propagates_lookup_global_fallbacks_and_field_extern
         source=string_source("Missing.Field"),
         source_literal=None,
     )
+    parent_context = scope_context(
+        env={"fallbackglobal": fallback_global},
+        module_path=["Root", "Parent"],
+    )
 
     tracker.propagate_mapping_to_parent(
         MappingPropagation(
@@ -233,6 +237,7 @@ def test_effect_flow_tracker_propagates_lookup_global_fallbacks_and_field_extern
             parent_env={},
             parent_path=["Root", "Parent"],
             external_typename="ExternalType",
+            parent_context=parent_context,
         )
     )
     tracker.propagate_mapping_to_parent(
@@ -245,6 +250,7 @@ def test_effect_flow_tracker_propagates_lookup_global_fallbacks_and_field_extern
             parent_env={},
             parent_path=["Root", "Parent"],
             external_typename="ExternalType",
+            parent_context=parent_context,
         )
     )
     tracker.propagate_mapping_to_parent(
@@ -257,6 +263,7 @@ def test_effect_flow_tracker_propagates_lookup_global_fallbacks_and_field_extern
             parent_env={},
             parent_path=["Root", "Parent"],
             external_typename=None,
+            parent_context=parent_context,
         )
     )
 
@@ -451,6 +458,7 @@ def test_effect_flow_tracker_propagates_global_and_external_mappings() -> None:
             parent_env={identifier_key("LocalSource"): local_source},
             parent_path=["Root", "Parent"],
             external_typename="ExternalType",
+            parent_context=parent_context,
         )
     )
     tracker.propagate_mapping_to_parent(
@@ -535,6 +543,7 @@ def test_mapping_propagation_without_a_usage_recorder_still_records_effect_flow(
         record_access_fn=lambda _kind, _path, _ctx, _ref: None,
     )
     child_context = scope_context(env={"input": formal}, module_path=["Root", "Child"])
+    parent_context = scope_context(env={}, module_path=["Root", "Parent"])
 
     for is_global, external_typename in ((False, None), (True, None), (False, "External")):
         tracker.propagate_mapping_to_parent(
@@ -554,8 +563,73 @@ def test_mapping_propagation_without_a_usage_recorder_still_records_effect_flow(
                 parent_env={identifier_key("Source"): source},
                 parent_path=["Root", "Parent"],
                 external_typename=external_typename,
+                parent_context=parent_context if external_typename is not None else None,
                 child_context=child_context,
             )
         )
 
     assert edges[("SOURCE", "SOURCE")] == {("ROOT", "CHILD", "INPUT")}
+
+
+def test_external_mapping_without_parser_scope_raises_before_recording_access() -> None:
+    source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
+    tracker, _edges, _external, usage_by_name, access_calls = build_tracker()
+    mapping = ParameterMapping(
+        target=_varref("INPUT"),
+        source_type=MappingSource.VARIABLE,
+        is_duration=False,
+        is_source_global=False,
+        source=_varref("Source.Field"),
+        source_literal=None,
+    )
+
+    with pytest.raises(RuntimeError, match="requires a parser scope context"):
+        tracker.propagate_mapping_to_parent(
+            MappingPropagation(
+                mapping=mapping,
+                child_used_reads={identifier_key("INPUT")},
+                child_ui_reads=set(),
+                child_non_ui_reads={identifier_key("INPUT")},
+                child_used_writes={identifier_key("INPUT")},
+                parent_env={identifier_key("Source"): source},
+                parent_path=["Root", "Parent"],
+                external_typename="ExternalType",
+                parent_context=None,
+            )
+        )
+
+    assert usage_by_name == {}
+    assert access_calls == []
+
+
+def test_global_mapping_without_context_uses_lookup_global_fallback() -> None:
+    resolved = Variable(name="GlobalSource", datatype=ScalarDatatype.INTEGER)
+    tracker, _edges, _external, usage_by_name, _access = build_tracker(
+        lookup_global=lambda name: resolved if name.casefold() == "globalsource" else None
+    )
+    mapping = ParameterMapping(
+        target=_varref("INPUT"),
+        source_type=MappingSource.VARIABLE,
+        is_duration=False,
+        is_source_global=True,
+        source=_varref("GlobalSource"),
+        source_literal=None,
+    )
+
+    tracker.propagate_mapping_to_parent(
+        MappingPropagation(
+            mapping=mapping,
+            child_used_reads={identifier_key("INPUT")},
+            child_ui_reads=set(),
+            child_non_ui_reads={identifier_key("INPUT")},
+            child_used_writes={identifier_key("INPUT")},
+            parent_env={},
+            parent_path=["Root", "Parent"],
+            external_typename=None,
+            parent_context=None,
+        )
+    )
+
+    usage = usage_by_name["GlobalSource"]
+    assert usage.read_paths == [("Root", "Parent")]
+    assert usage.write_paths == [("Root", "Parent")]

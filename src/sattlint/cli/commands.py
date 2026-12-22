@@ -1461,7 +1461,8 @@ def command_analyze(args: argparse.Namespace) -> int:
     _attach_baseline(payload, baseline_path, baseline_diff)
     if options.include_parser_diagnostics:
         payload["parser_diagnostics"] = _parser_diagnostics_payload(result)
-    _emit_findings(options.output, payload=payload, findings=findings, text_lines=_analyze_text(payload))
+    text_lines = _analyze_text(payload) if options.output.output_format == "text" else ()
+    _emit_findings(options.output, payload=payload, findings=findings, text_lines=text_lines)
     return _analyze_exit_code(
         findings=findings,
         fail_on=options.fail_on,

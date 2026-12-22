@@ -64,6 +64,7 @@ def dependency_parameter_usage(
     unavailable_libraries: set[str] | None = None,
     analyzed_target_is_library: bool = False,
     debug: bool = False,
+    session: SemanticSession | None = None,
 ) -> DependencyParameterUsage:
     """Return the parameter reads and writes of a dependency module type.
 
@@ -85,6 +86,7 @@ def dependency_parameter_usage(
             analyzed_target_is_library=analyzed_target_is_library,
             shared_artifacts=shared_artifacts,
             debug=debug,
+            session=session,
         )
 
     if cache is not None:
@@ -151,29 +153,31 @@ def _analyzed_usage(
     analyzed_target_is_library: bool,
     shared_artifacts: AnalysisSharedArtifacts | None,
     debug: bool,
+    session: SemanticSession | None,
 ) -> DependencyParameterUsage:
     del unavailable_libraries, analyzed_target_is_library, shared_artifacts, debug
-    session = SemanticSession(base_picture)
-    index = session.index
-    if index is not None:
-        for selector in (f"TypeDef:{moduletype.name}", moduletype.name):
-            try:
-                contract = module_contract(
-                    index,
-                    unit=session.unit_name,
-                    module_path=selector,
-                )
-            except ContractQueryError:
-                continue
-            reads: set[str] = set()
-            writes: set[str] = set()
-            for formal in contract.formals:
-                key = identifier_key(formal.name)
-                if formal.access in {ContractAccessStatus.READ, ContractAccessStatus.READ_WRITE}:
-                    reads.add(key)
-                if formal.access in {ContractAccessStatus.WRITE, ContractAccessStatus.READ_WRITE}:
-                    writes.add(key)
-            return DependencyParameterUsage(reads=frozenset(reads), writes=frozenset(writes))
+    effective_session = SemanticSession(base_picture) if session is None else session
+    index = effective_session.index
+    if index is None:
+        raise RuntimeError("dependency parameter usage requires a parser project index")
+    for selector in (f"TypeDef:{moduletype.name}", moduletype.name):
+        try:
+            contract = module_contract(
+                index,
+                unit=effective_session.unit_name,
+                module_path=selector,
+            )
+        except ContractQueryError:
+            continue
+        reads: set[str] = set()
+        writes: set[str] = set()
+        for formal in contract.formals:
+            key = identifier_key(formal.name)
+            if formal.access in {ContractAccessStatus.READ, ContractAccessStatus.READ_WRITE}:
+                reads.add(key)
+            if formal.access in {ContractAccessStatus.WRITE, ContractAccessStatus.READ_WRITE}:
+                writes.add(key)
+        return DependencyParameterUsage(reads=frozenset(reads), writes=frozenset(writes))
     return DependencyParameterUsage(reads=frozenset(), writes=frozenset())
 
 

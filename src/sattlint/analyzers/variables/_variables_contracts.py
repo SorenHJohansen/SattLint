@@ -18,7 +18,9 @@ from sattlint.parser_api import (
     Variable,
     VarRef,
 )
+from sattlint.parser_api import split_dotted_name as _split_dotted_name
 
+from ...core.string_inference import is_string_datatype
 from ...reporting.variables_report import IssueKind
 from ...resolution import (
     AmbiguousRecordInfo,
@@ -259,22 +261,37 @@ def _source_issue_metadata(
     source_ref: object,
     source_var: Variable | None,
 ) -> SourceIssueMetadata:
+    _missing = object()
+
     def _issue_variable(variable: Variable, field_path: str) -> Variable:
         if not field_path:
             return variable
 
         field_segments = tuple(segment for segment in field_path.split(".") if segment)
-        try:
-            datatype = _resolve_variable_field_datatype(
-                variable,
-                field_segments,
-                self.record_graph,
-                library=source_context.current_library if source_context is not None else None,
-                on_ambiguity=self._warn_ambiguous_record,
-            )
-        except AmbiguousRecordInfo as exc:
-            self._warn_ambiguous_record(exc)
+        if not field_segments:
             return variable
+        cache = self._field_datatype_cache
+        cache_key = (
+            str(variable.datatype),
+            ".".join(field_segments),
+            str(source_context.current_library or "") if source_context is not None else "",
+        )
+        cached = cache.get(cache_key, _missing)
+        if cached is not _missing:
+            datatype = cast(ScalarDatatype | str | None, cached)
+        else:
+            try:
+                datatype = _resolve_variable_field_datatype(
+                    variable,
+                    field_segments,
+                    self.record_graph,
+                    library=source_context.current_library if source_context is not None else None,
+                    on_ambiguity=self._warn_ambiguous_record,
+                )
+            except AmbiguousRecordInfo as exc:
+                self._warn_ambiguous_record(exc)
+                return variable
+            cache[cache_key] = datatype
         return Variable(
             name=f"{variable.name}.{field_path}",
             datatype=datatype or variable.datatype,
@@ -351,6 +368,53 @@ def _validation_source_metadata(
     return ValidationSourceMetadata(source_var, list(source_context.module_path))
 
 
+_MISSING_MAPPING_DATATYPE = object()
+
+
+def _cached_target_mapping_datatype(
+    self: VariablesAnalyzer,
+    target_name: str,
+    target_variable: Variable,
+) -> tuple[ScalarDatatype | str | None, str | None]:
+    _base_name, field_path = _split_dotted_name(target_name)
+    if not field_path:
+        return target_variable.datatype, None
+    resolver = self.contract_validator.resolve_target_datatype
+    field_text = ".".join(field_path)
+    cache = self._mapping_datatype_cache
+    key = ("field", str(target_variable.datatype), field_text)
+    cached = cache.get(key, _MISSING_MAPPING_DATATYPE)
+    if cached is not _MISSING_MAPPING_DATATYPE:
+        return cast(ScalarDatatype | str | None, cached), field_text
+    resolved = resolver(target_name, target_variable)
+    cache[key] = resolved[0]
+    return resolved[0], field_text
+
+
+def _cached_source_mapping_datatype(
+    self: VariablesAnalyzer,
+    mapping: ParameterMapping,
+    source_variable: Variable,
+) -> tuple[ScalarDatatype | str | None, str | None]:
+    resolver = self.contract_validator.resolve_source_datatype
+    source_name = varname_full(mapping.source)
+    if mapping.source_literal is not None or not source_name:
+        resolved = resolver(mapping, source_variable)
+        return resolved[0], source_name
+    _base_name, field_path = _split_dotted_name(source_name)
+    if not field_path:
+        return source_variable.datatype, source_name
+    field_text = ".".join(field_path)
+    cache = self._mapping_datatype_cache
+    key = ("field", str(source_variable.datatype), field_text)
+    cached = cache.get(key, _MISSING_MAPPING_DATATYPE)
+    if cached is not _MISSING_MAPPING_DATATYPE:
+        return cast(ScalarDatatype | str | None, cached), source_name
+    resolved = resolver(mapping, source_variable)
+    cache[key] = resolved[0]
+    return resolved[0], source_name
+
+
 def _check_param_mapping(
     self: VariablesAnalyzer,
     pm: ParameterMapping,
@@ -383,15 +447,7 @@ def _check_param_mapping(
         src_var = self.root_env.get(source_base) if source_base is not None else None
 
     target_name = varname_full(getattr(pm, "target", None)) or tgt_var.name
-    target_datatype: ScalarDatatype | str | None = None
-    target_field_path: str | None = None
-    resolve_target_datatype = getattr(self.contract_validator, "resolve_target_datatype", None)
-    if callable(resolve_target_datatype):
-        resolved_target = cast(
-            tuple[ScalarDatatype | str | None, str | None],
-            resolve_target_datatype(target_name, tgt_var),
-        )
-        target_datatype, target_field_path = resolved_target
+    target_datatype, target_field_path = _cached_target_mapping_datatype(self, target_name, tgt_var)
     target_issue_var = (
         Variable(name=target_name, datatype=target_datatype)
         if target_field_path and target_datatype is not None
@@ -417,58 +473,55 @@ def _check_param_mapping(
                 )
         return
 
-    current_source_datatype: ScalarDatatype | str | None = None
-    current_source_name: str | None = src_var.name
-    resolve_source_datatype = getattr(self.contract_validator, "resolve_source_datatype", None)
-    if callable(resolve_source_datatype):
-        resolved_source = cast(
-            tuple[ScalarDatatype | str | None, str | None],
-            resolve_source_datatype(pm, src_var),
+    current_source_var = src_var
+    string_issues = []
+    if is_string_datatype(target_issue_var.datatype):
+        current_source_datatype, current_source_name = _cached_source_mapping_datatype(self, pm, src_var)
+        current_source_var = (
+            Variable(
+                name=current_source_name,
+                datatype=src_var.datatype if current_source_datatype is None else current_source_datatype,
+            )
+            if current_source_name is not None
+            and (current_source_name != src_var.name or current_source_datatype not in {None, src_var.datatype})
+            else src_var
         )
-        current_source_datatype, current_source_name = resolved_source
-    current_source_var = (
-        Variable(
-            name=current_source_name,
-            datatype=src_var.datatype if current_source_datatype is None else current_source_datatype,
+        string_issues = self.string_validator.check_string_mapping(target_issue_var, current_source_var, path)
+    min_max_issues = self.min_max_validator.check_min_max_mapping(pm, tgt_var, src_var, path)
+    if string_issues:
+        source_metadata = _source_issue_metadata(self, source_context, source_ref, src_var)
+        validation_metadata = _validation_source_metadata(
+            self,
+            source_context,
+            source_ref,
+            current_source_var,
         )
-        if current_source_name is not None
-        and (current_source_name != src_var.name or current_source_datatype not in {None, src_var.datatype})
-        else src_var
-    )
+        source_issue_var = source_metadata.variable
+        source_display_name = source_metadata.display_name
+        preferred_source_issue_var = source_issue_var or current_source_var
+        if "." in current_source_var.name and (
+            source_issue_var is None
+            or "." not in source_issue_var.name
+            or source_issue_var.datatype_text == src_var.datatype_text
+        ):
+            preferred_source_issue_var = current_source_var
+            source_display_name = current_source_var.name
 
-    source_metadata = _source_issue_metadata(self, source_context, source_ref, src_var)
-    validation_metadata = _validation_source_metadata(
-        self,
-        source_context,
-        source_ref,
-        current_source_var,
-    )
-    source_issue_var = source_metadata.variable
-    source_display_name = source_metadata.display_name
-    preferred_source_issue_var = source_issue_var or current_source_var
-    if "." in current_source_var.name and (
-        source_issue_var is None
-        or "." not in source_issue_var.name
-        or source_issue_var.datatype_text == src_var.datatype_text
-    ):
-        preferred_source_issue_var = current_source_var
-        source_display_name = current_source_var.name
-
-    for issue in self.string_validator.check_string_mapping(target_issue_var, current_source_var, path):
-        self.append_param_mapping_issue(
-            pm,
-            replace(
-                issue,
-                source_variable=preferred_source_issue_var,
-                source_decl_module_path=source_metadata.declaration_path,
-                source_role=source_metadata.role,
-                source_display_name=source_display_name,
-                target_display_name=target_name,
-                validation_source_variable=validation_metadata.variable,
-                validation_source_module_path=validation_metadata.module_path,
-            ),
-        )
-    for issue in self.min_max_validator.check_min_max_mapping(pm, tgt_var, src_var, path):
+        for issue in string_issues:
+            self.append_param_mapping_issue(
+                pm,
+                replace(
+                    issue,
+                    source_variable=preferred_source_issue_var,
+                    source_decl_module_path=source_metadata.declaration_path,
+                    source_role=source_metadata.role,
+                    source_display_name=source_display_name,
+                    target_display_name=target_name,
+                    validation_source_variable=validation_metadata.variable,
+                    validation_source_module_path=validation_metadata.module_path,
+                ),
+            )
+    for issue in min_max_issues:
         self.append_param_mapping_issue(pm, issue)
 
 

@@ -80,6 +80,7 @@ from sattlint.models.load_diagnostics import LoadDiagnostics
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.parser_api import MappingSourceKind
 from sattlint.utils.casefolding import identifier_key
+from tests.helpers.parser_project_graph import attach_parser_project
 
 
 def _hdr(name: str) -> ModuleHeader:
@@ -375,6 +376,9 @@ def test_module_type_usage_closes_the_downstream_source_graph_with_cycles() -> N
         ),
     )
 
+    attach_parser_project(graph)
+    library = graph.ast_by_name["EquipmentLib"]
+
     report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
 
     assert len(report.issues) == 1
@@ -388,6 +392,8 @@ def test_module_type_usage_tolerates_a_root_origin_without_a_source_file() -> No
     library = _usage_picture()
     graph = ProjectGraph(ast_by_name={"EquipmentLib": library})
     graph.record_root_origin("EquipmentLib")
+    attach_parser_project(graph)
+    library = graph.ast_by_name["EquipmentLib"]
 
     report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
 

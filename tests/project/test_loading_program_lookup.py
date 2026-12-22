@@ -2,15 +2,16 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader
 
 from sattlint.config import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
+from sattlint.core.syntax import CodeMode
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.project import loading as loading_module
+from sattlint.project.parser_adapter import ParserProjectBinding
 
 
 def _config() -> ConfigDict:
@@ -28,8 +29,13 @@ def _graph_indexed_as(spelling: str) -> tuple[ProjectGraph, BasePicture]:
     return graph, picture
 
 
-def _fake_binding(*_args: object, **_kwargs: object) -> SimpleNamespace:
-    return SimpleNamespace()
+def _fake_binding(*_args: object, **_kwargs: object) -> ParserProjectBinding:
+    return ParserProjectBinding(
+        program_dir=Path("/tmp/programs"),
+        other_lib_dirs=(),
+        abb_lib_dir=None,
+        mode=CodeMode.DRAFT,
+    )
 
 
 def _parser_graph_factory(graph: ProjectGraph) -> Callable[..., ProjectGraph]:

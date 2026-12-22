@@ -167,9 +167,10 @@ valid entry just because it is old; freshness is decided by the manifest.
 
 The parser owns pruning of its per-file AST cache under the same cache root.
 
-The interactive shell refreshes the parser AST cache by loading each target
-when a project is opened. The headless CLI exposes two separate switches on
-`analyze`, one per decision:
+The interactive shell warms the parser AST cache on the first project open.
+Once the parser cache exists, opening a project leaves validation to the loads
+that need the files, so startup does not repeat a full pass over every target.
+The headless CLI exposes two separate switches on `analyze`, one per decision:
 
 - `--no-cache` ignores stored analyzer reports and re-runs every analyzer.
 - `--refresh-ast` loads each target through the parser instead of reporting a

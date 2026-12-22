@@ -41,13 +41,7 @@ def _analyzer() -> tuple[DataflowAnalyzer, list[Variable]]:
 
 def _chain_truth(first: int, second: int, third: int) -> bool | None:
     analyzer, variables = _analyzer()
-    context = analyzer.build_scope_context(
-        variables,
-        param_mappings={},
-        module_path=["Root"],
-        current_library=None,
-        parent_context=None,
-    )
+    context = analyzer.context_builder.build_for_basepicture()
     assignments: list[CodeItem] = [
         Assignment(target=_varref("A"), value=IntLiteral(first)),
         Assignment(target=_varref("B"), value=IntLiteral(second)),

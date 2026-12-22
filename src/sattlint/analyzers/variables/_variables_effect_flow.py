@@ -531,7 +531,6 @@ class EffectFlowTracker:
         source_field_path: str,
         decl_path: list[str],
         parent_context: ScopeContext | None,
-        parent_env: dict[str, Variable],
     ) -> None:
         """Conservatively treat an external mapping source as read and written."""
         if parent_context is not None:
@@ -543,26 +542,9 @@ class EffectFlowTracker:
         if decl_path:
             display_path.append(decorate_segment(decl_path[0], "BP"))
             display_path.extend(decl_path[1:])
-        if parent_context is not None and parent_context.session is not None:
-            lexical = parent_context.session.scope_at_logical(decl_path)
-            use_context = ScopeContext(
-                session=parent_context.session,
-                primary=lexical,
-                module_path=decl_path.copy(),
-                display_module_path=display_path,
-                current_library=parent_context.current_library,
-                current_file=parent_context.current_file,
-                parent_context=None,
-            )
-        else:
-            use_context = ScopeContext(
-                env=parent_env,
-                param_mappings={},
-                module_path=decl_path.copy(),
-                display_module_path=display_path,
-                current_file=parent_context.current_file if parent_context is not None else None,
-                parent_context=None,
-            )
+        if parent_context is None:
+            raise RuntimeError("external mapping propagation requires a parser scope context")
+        use_context = parent_context.with_path(decl_path.copy(), display_path)
 
         usage = self._get_usage(src_var)
         if source_field_path:
@@ -635,7 +617,6 @@ class EffectFlowTracker:
                     source_field_path=source_field_path,
                     decl_path=parent_path,
                     parent_context=parent_context,
-                    parent_env=parent_env,
                 )
                 return
 
@@ -713,7 +694,6 @@ class EffectFlowTracker:
                 source_field_path=source_field_path,
                 decl_path=decl_path,
                 parent_context=parent_context,
-                parent_env=parent_env,
             )
             return
 

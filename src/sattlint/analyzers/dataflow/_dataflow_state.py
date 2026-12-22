@@ -140,7 +140,7 @@ class _DataflowStateSurface(_DataflowStatePure, Protocol):
         return CONSTANT_TRACE_PREFIX + symbol_key
 
     def _is_constant_trace_key(self: DataflowAnalyzer, key: tuple[str, ...]) -> bool:
-        return key[: len(CONSTANT_TRACE_PREFIX)] == CONSTANT_TRACE_PREFIX
+        return bool(key) and key[0] == CONSTANT_TRACE_PREFIX[0]
 
     def _symbol_paths_overlap(
         self: DataflowAnalyzer,
@@ -156,13 +156,16 @@ class _DataflowStateSurface(_DataflowStatePure, Protocol):
         *,
         preserve_exact: bool = False,
     ) -> None:
-        for trace_key in tuple(state):
+        stale: list[tuple[str, ...]] = []
+        for trace_key in state:
             if not self._is_constant_trace_key(trace_key):
                 continue
             traced_symbol_key = trace_key[len(CONSTANT_TRACE_PREFIX) :]
             overlaps = self._symbol_paths_overlap(traced_symbol_key, symbol_key)
             if overlaps and not (preserve_exact and traced_symbol_key == symbol_key):
-                state.pop(trace_key, None)
+                stale.append(trace_key)
+        for trace_key in stale:
+            del state[trace_key]
 
     def _clear_write_effect_state(self: DataflowAnalyzer, state: StateMap) -> StateMap:
         """Drop write-effect bookkeeping that must not cross an SFC step phase.
@@ -174,11 +177,11 @@ class _DataflowStateSurface(_DataflowStatePure, Protocol):
         transition still sees what its enter and active code assigned; exit
         code runs after that guard fires.
         """
-        next_state = state.copy()
-        for key in tuple(next_state):
-            if self._is_pending_state_key(key) or self._is_constant_trace_key(key):
-                next_state.pop(key, None)
-        return next_state
+        return {
+            key: value
+            for key, value in state.items()
+            if not self._is_pending_state_key(key) and not self._is_constant_trace_key(key)
+        }
 
     def _track_constant_write(
         self: DataflowAnalyzer,
@@ -196,7 +199,7 @@ class _DataflowStateSurface(_DataflowStatePure, Protocol):
         state[trace_key] = ConstantTrace(last_value=value, read_since_write=False)
 
     def _mark_constant_trace_read(self: DataflowAnalyzer, state: StateMap, symbol_key: tuple[str, ...]) -> None:
-        for trace_key, trace in tuple(state.items()):
+        for trace_key, trace in state.items():
             if not self._is_constant_trace_key(trace_key) or not isinstance(trace, ConstantTrace):
                 continue
             traced_symbol_key = trace_key[len(CONSTANT_TRACE_PREFIX) :]
@@ -304,22 +307,19 @@ class _DataflowStateSurface(_DataflowStatePure, Protocol):
 
         A step boundary invalidates every module parameter in scope, and testing
         each of those against every tracked symbol made invalidation the largest
-        cost of the analyzer. Grouping the keys by their containing path lets one
-        pass answer all of them: a tracked key matches a key ``(*path, name)`` when
-        it starts with ``path`` and continues with ``name``.
+        cost of the analyzer. A tracked symbol matches a key when the key is one
+        of its prefixes, so testing the prefixes at the lengths present in the
+        key set answers every key in one pass instead of once per key.
         """
-        groups: dict[tuple[str, ...], set[str]] = {}
-        for key in keys:
-            if key:
-                groups.setdefault(key[:-1], set()).add(key[-1])
-        if not groups:
+        key_set = {key for key in keys if key}
+        if not key_set:
             return state
-        scopes = [(len(path), path, names) for path, names in groups.items()]
+        key_lengths = {len(key) for key in key_set}
         stale: list[tuple[str, ...]] = []
         for existing in state:
             existing_length = len(existing)
-            for path_length, path, names in scopes:
-                if existing_length > path_length and existing[path_length] in names and existing[:path_length] == path:
+            for key_length in key_lengths:
+                if key_length <= existing_length and existing[:key_length] in key_set:
                     stale.append(existing)
                     break
         if not stale:

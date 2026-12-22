@@ -5,6 +5,7 @@ from typing import cast
 
 from sattline_parser.ast import MappingSource
 from sattline_parser.models.ast_model import (
+    BasePicture,
     ParameterMapping,
     ScalarDatatype,
     SourceSpan,
@@ -38,10 +39,23 @@ from sattlint.reporting.variables_report import (
     VariablesReport,
     WriteWithoutEffectIssue,
 )
-from sattlint.resolution import ScopeContext
+from sattlint.resolution import ContextBuilder, ScopeContext
 from sattlint.types import VariableId
-from sattlint.utils.casefolding import identifier_key
+from tests.helpers.variable_test_support import hdr as _hdr
 from tests.helpers.variable_test_support import varref as _varref
+
+
+def _root_context(*variables: Variable) -> ScopeContext:
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[],
+        localvariables=list(variables),
+        submodules=[],
+        modulecode=None,
+        moduledef=None,
+    )
+    return ContextBuilder(base_picture).build_for_basepicture()
 
 
 def test_variables_report_coerces_visible_kinds_and_handles_unknown_selector_kind():
@@ -538,13 +552,7 @@ def test_effect_flow_tracker_computes_effective_outputs_via_reverse_edges():
 def test_effect_flow_tracker_copyvariable_inputs_only_include_source():
     source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
     target = Variable(name="Target", datatype=ScalarDatatype.INTEGER)
-    context = ScopeContext(
-        env={identifier_key("Source"): source, identifier_key("Target"): target},
-        param_mappings={},
-        module_path=["Root"],
-        display_module_path=["Root"],
-        parent_context=None,
-    )
+    context = _root_context(source, target)
     tracker = EffectFlowTracker(
         effect_flow_edges={},
         effect_flow_display_names={},
@@ -600,13 +608,7 @@ def test_effect_flow_tracker_records_copyvariable_output_edge():
     edges: defaultdict[tuple[str, ...], set[tuple[str, ...]]] = defaultdict(set)
     source = Variable(name="Source", datatype=ScalarDatatype.INTEGER)
     target = Variable(name="Target", datatype=ScalarDatatype.INTEGER)
-    context = ScopeContext(
-        env={identifier_key("Source"): source, identifier_key("Target"): target},
-        param_mappings={},
-        module_path=["Root"],
-        display_module_path=["Root"],
-        parent_context=None,
-    )
+    context = _root_context(source, target)
     tracker = EffectFlowTracker(
         effect_flow_edges=edges,
         effect_flow_display_names={},

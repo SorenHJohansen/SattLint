@@ -1,5 +1,5 @@
 """Shared models and lookup helpers for PictureDisplay runtime resolution."""
-# pyright: reportUnusedFunction=false, reportUnusedClass=false
+# pyright: reportPrivateUsage=false, reportUnusedFunction=false, reportUnusedClass=false
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 
 type _PathKey = tuple[str, ...]
+type _SuffixIndexKey = tuple[str, str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,7 +54,7 @@ class RuntimeTree:
     root: RuntimeModuleNode
     nodes_by_path: dict[_PathKey, RuntimeModuleNode]
     parents_by_path: dict[_PathKey, RuntimeModuleNode]
-    suffix_buckets: dict[_PathKey, tuple[RuntimeModuleNode, ...]]
+    suffix_index: dict[_SuffixIndexKey, tuple[RuntimeModuleNode, ...]]
     navigation: GraphicsModuleEnvironment
 
 
@@ -158,15 +159,15 @@ def _graphics_module_node(node: RuntimeModuleNode) -> GraphicsModuleNode:
 def _index_runtime_tree(root: RuntimeModuleNode) -> RuntimeTree:
     nodes_by_path: dict[_PathKey, RuntimeModuleNode] = {}
     parents_by_path: dict[_PathKey, RuntimeModuleNode] = {}
-    suffix_buckets: dict[_PathKey, list[RuntimeModuleNode]] = {}
+    suffix_index_lists: dict[_SuffixIndexKey, list[RuntimeModuleNode]] = {}
 
     def visit(node: RuntimeModuleNode, parent: RuntimeModuleNode | None) -> None:
         path_key = _path_key(node.path)
         nodes_by_path[path_key] = node
         if parent is not None:
             parents_by_path[path_key] = parent
-        for suffix_length in range(2, len(path_key) + 1):
-            suffix_buckets.setdefault(path_key[-suffix_length:], []).append(node)
+        if len(path_key) >= 2:
+            suffix_index_lists.setdefault((path_key[-2], path_key[-1]), []).append(node)
         for child in node.children:
             visit(child, node)
 
@@ -175,11 +176,11 @@ def _index_runtime_tree(root: RuntimeModuleNode) -> RuntimeTree:
         root=root,
         nodes_by_path=nodes_by_path,
         parents_by_path=parents_by_path,
-        suffix_buckets={
-            suffix: tuple(sorted(nodes, key=lambda node: (len(node.path), _path_key(node.path))))
-            for suffix, nodes in suffix_buckets.items()
-        },
         navigation=GraphicsModuleEnvironment(root=_graphics_module_node(root)),
+        suffix_index={
+            suffix: tuple(sorted(nodes, key=lambda node: (len(node.path), _path_key(node.path))))
+            for suffix, nodes in suffix_index_lists.items()
+        },
     )
 
 
@@ -238,15 +239,21 @@ def find_suffix_nodes(
     exclude_key = _path_key(exclude_path) if exclude_path is not None else None
     matches: list[RuntimeModuleNode] = []
     seen_paths: set[_PathKey] = set()
-    for suffix_length in range(len(path_key), 1, -1):
-        for candidate in runtime_tree.suffix_buckets.get(path_key[-suffix_length:], ()):
-            candidate_key = _path_key(candidate.path)
-            if exclude_key is not None and candidate_key == exclude_key:
-                continue
-            if candidate_key in seen_paths:
-                continue
-            seen_paths.add(candidate_key)
-            matches.append(candidate)
+    if len(path_key) < 2:
+        return ()
+    candidates = runtime_tree.suffix_index.get((path_key[-2], path_key[-1]), ())
+    ordered = sorted(
+        candidates,
+        key=lambda candidate: -_common_suffix_length(candidate.path, path),
+    )
+    for candidate in ordered:
+        candidate_key = _path_key(candidate.path)
+        if exclude_key is not None and candidate_key == exclude_key:
+            continue
+        if candidate_key in seen_paths:
+            continue
+        seen_paths.add(candidate_key)
+        matches.append(candidate)
     return tuple(matches)
 
 

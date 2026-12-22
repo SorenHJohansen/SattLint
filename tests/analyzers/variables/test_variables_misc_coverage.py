@@ -44,7 +44,7 @@ from sattlint.reporting.variables_report import (
     UnsafeBooleanDefaultIssue,
     VariableIssue,
 )
-from sattlint.resolution import ScopeContext
+from sattlint.resolution import ContextBuilder, ScopeContext
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import UsageStub as _UsageStub
 from tests.helpers.variable_test_support import hdr as _hdr
@@ -71,13 +71,43 @@ def _secure_facts(variable: Variable) -> secure_candidates_module.SecureCandidat
 
 
 def _declaring_context(*, moduleparameter_keys: set[str] | None = None) -> ScopeContext:
+    child = SingleModule(
+        header=_hdr("Unit"),
+        moduledef=None,
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        modulecode=None,
+        parametermappings=[],
+    )
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[],
+        localvariables=[],
+        submodules=[child],
+        modulecode=None,
+        moduledef=None,
+    )
+    builder = ContextBuilder(base_picture)
+    context = builder.build_for_single(
+        child,
+        builder.build_for_basepicture(),
+        ["Root", "Unit"],
+        ["Root", "Unit"],
+    )
+    if moduleparameter_keys is None:
+        return context
     return ScopeContext(
-        env={},
-        param_mappings={},
-        module_path=["Root", "Unit"],
-        display_module_path=["Root", "Unit"],
-        moduleparameter_keys=frozenset(moduleparameter_keys or set()),
-        current_library=None,
+        session=context.session,
+        primary=context._primary,
+        fallback=context._fallback,
+        module_path=context.module_path,
+        display_module_path=context.display_module_path,
+        current_library=context.current_library,
+        current_file=context.current_file,
+        parent_context=context.parent_context,
+        moduleparameter_keys=frozenset(moduleparameter_keys),
     )
 
 

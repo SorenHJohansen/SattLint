@@ -54,6 +54,8 @@ def sanitize_terminal_text(
     """
     if not text:
         return text
+    if text.isprintable():
+        return text
     return "".join(
         _REPLACEMENT if _is_removed(char, keep_newlines=keep_newlines, keep_tabs=keep_tabs) else char for char in text
     )

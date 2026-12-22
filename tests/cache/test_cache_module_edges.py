@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import json
 import os
+import stat
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -424,6 +425,18 @@ def test_get_cache_dir_creates_the_resolved_directory(tmp_path: Path, monkeypatc
     monkeypatch.setattr(cache_module, "get_cache_dir", _REAL_GET_CACHE_DIR)
     cache_dir = tmp_path / "nested" / "cache"
     monkeypatch.setattr(cache_module, "cache_dir_location", lambda: cache_dir)
+
+    assert cache_module.get_cache_dir() == cache_dir
+    assert cache_dir.is_dir()
+    if os.name == "posix":
+        assert stat.S_IMODE(cache_dir.stat().st_mode) == 0o700
+
+
+def test_get_cache_dir_skips_posix_chmod_off_posix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cache_module, "get_cache_dir", _REAL_GET_CACHE_DIR)
+    cache_dir = tmp_path / "nested" / "cache"
+    monkeypatch.setattr(cache_module, "cache_dir_location", lambda: cache_dir)
+    monkeypatch.setattr(cache_module, "os", SimpleNamespace(name="nt"))
 
     assert cache_module.get_cache_dir() == cache_dir
     assert cache_dir.is_dir()

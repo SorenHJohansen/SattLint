@@ -1,8 +1,8 @@
 {
   "bench/run_benchmark.py": {
     "any": 0,
-    "cast": 13,
-    "object": 51,
+    "cast": 17,
+    "object": 57,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -50,7 +50,7 @@
   },
   "src/sattlint/analyzers/_dependency_usage_scope_support.py": {
     "any": 0,
-    "cast": 1,
+    "cast": 0,
     "object": 0,
     "pyright": 1,
     "type_ignore": 0
@@ -106,7 +106,7 @@
   },
   "src/sattlint/analyzers/dataflow/__init__.py": {
     "any": 0,
-    "cast": 0,
+    "cast": 1,
     "object": 7,
     "pyright": 0,
     "type_ignore": 4
@@ -337,8 +337,8 @@
   },
   "src/sattlint/analyzers/variables/_variable_issue_collection.py": {
     "any": 0,
-    "cast": 4,
-    "object": 6,
+    "cast": 7,
+    "object": 10,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -386,8 +386,15 @@
   },
   "src/sattlint/analyzers/variables/_variables_contracts.py": {
     "any": 0,
-    "cast": 2,
+    "cast": 3,
     "object": 6,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "src/sattlint/analyzers/variables/_variables_dependency_usage.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -408,7 +415,7 @@
   "src/sattlint/analyzers/variables/_variables_execution.py": {
     "any": 0,
     "cast": 13,
-    "object": 9,
+    "object": 10,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -449,8 +456,8 @@
   },
   "src/sattlint/analyzers/variables/_variables_submodules.py": {
     "any": 0,
-    "cast": 6,
-    "object": 11,
+    "cast": 3,
+    "object": 7,
     "pyright": 1,
     "type_ignore": 1
   },
@@ -512,7 +519,7 @@
   },
   "src/sattlint/application/inspect.py": {
     "any": 0,
-    "cast": 2,
+    "cast": 1,
     "object": 2,
     "pyright": 0,
     "type_ignore": 0
@@ -842,7 +849,7 @@
   "src/sattlint/graphics/picture_display_runtime.py": {
     "any": 0,
     "cast": 2,
-    "object": 5,
+    "object": 7,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -981,10 +988,10 @@
   },
   "src/sattlint/resolution/adapter.py": {
     "any": 0,
-    "cast": 10,
-    "object": 24,
-    "pyright": 3,
-    "type_ignore": 1
+    "cast": 2,
+    "object": 9,
+    "pyright": 1,
+    "type_ignore": 0
   },
   "src/sattlint/runs/io.py": {
     "any": 0,
@@ -1128,7 +1135,7 @@
   },
   "tests/analyzers/dataflow/test_dataflow_conditions_coverage.py": {
     "any": 0,
-    "cast": 1,
+    "cast": 4,
     "object": 4,
     "pyright": 1,
     "type_ignore": 0
@@ -1137,6 +1144,13 @@
     "any": 0,
     "cast": 0,
     "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/analyzers/library_contracts/test_contract_resolver_fallback.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 5,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1292,7 +1306,7 @@
     "cast": 0,
     "object": 0,
     "pyright": 2,
-    "type_ignore": 1
+    "type_ignore": 0
   },
   "tests/analyzers/test_icf_analyzer.py": {
     "any": 0,
@@ -1394,8 +1408,8 @@
   },
   "tests/analyzers/test_same_cycle.py": {
     "any": 0,
-    "cast": 2,
-    "object": 2,
+    "cast": 3,
+    "object": 9,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1444,14 +1458,21 @@
   "tests/analyzers/variables/test_dependency_reads.py": {
     "any": 0,
     "cast": 0,
-    "object": 5,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/analyzers/variables/test_dependency_type_reuse.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/analyzers/variables/test_execution_and_issue_collection.py": {
     "any": 5,
     "cast": 0,
-    "object": 23,
+    "object": 17,
     "pyright": 2,
     "type_ignore": 0
   },
@@ -1535,7 +1556,7 @@
   "tests/analyzers/variables/test_variables_access_and_contract_helpers.py": {
     "any": 5,
     "cast": 1,
-    "object": 95,
+    "object": 83,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1548,14 +1569,14 @@
   },
   "tests/analyzers/variables/test_variables_contracts_coverage.py": {
     "any": 1,
-    "cast": 1,
+    "cast": 2,
     "object": 2,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/analyzers/variables/test_variables_effect_flow.py": {
     "any": 0,
-    "cast": 0,
+    "cast": 1,
     "object": 6,
     "pyright": 1,
     "type_ignore": 0
@@ -1591,12 +1612,12 @@
   "tests/analyzers/variables/test_variables_flow_coverage.py": {
     "any": 3,
     "cast": 1,
-    "object": 32,
+    "object": 31,
     "pyright": 3,
     "type_ignore": 0
   },
   "tests/analyzers/variables/test_variables_helper_coverage.py": {
-    "any": 3,
+    "any": 2,
     "cast": 0,
     "object": 20,
     "pyright": 1,
@@ -1619,7 +1640,7 @@
   "tests/analyzers/variables/test_variables_submodule_helpers.py": {
     "any": 0,
     "cast": 1,
-    "object": 60,
+    "object": 58,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1661,7 +1682,7 @@
   "tests/app/test_analysis_project_cache.py": {
     "any": 0,
     "cast": 2,
-    "object": 33,
+    "object": 37,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1927,9 +1948,9 @@
   "tests/app/test_cli_inspect_coverage.py": {
     "any": 1,
     "cast": 2,
-    "object": 3,
+    "object": 16,
     "pyright": 1,
-    "type_ignore": 0
+    "type_ignore": 5
   },
   "tests/app/test_cli_light_startup.py": {
     "any": 0,
@@ -2229,7 +2250,7 @@
     "any": 0,
     "cast": 0,
     "object": 2,
-    "pyright": 0,
+    "pyright": 1,
     "type_ignore": 0
   },
   "tests/core/test_core_infrastructure_coverage.py": {
@@ -2247,9 +2268,9 @@
     "type_ignore": 0
   },
   "tests/core/test_resolution_adapter_coverage.py": {
-    "any": 28,
-    "cast": 23,
-    "object": 36,
+    "any": 30,
+    "cast": 27,
+    "object": 29,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2362,6 +2383,13 @@
     "any": 0,
     "cast": 0,
     "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/graphics/test_picture_display_runtime_memoization.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 3,
     "pyright": 1,
     "type_ignore": 0
   },

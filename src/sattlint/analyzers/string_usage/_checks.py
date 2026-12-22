@@ -57,10 +57,7 @@ def collect_declarations(
 ) -> dict[StringSlotKey, Declaration]:
     declarations: dict[StringSlotKey, Declaration] = {}
     for context in sorted(contexts, key=lambda item: item.path):
-        aliases = frozenset(context.scope.param_mappings)
         for variable in declared_variables(context.node):
-            if identifier_key(variable.name) in aliases:
-                continue
             slot = resolve_string_slot(context.scope, variable.name)
             if slot is None or not types.is_string(slot):
                 continue
@@ -99,11 +96,11 @@ def collect_literal_findings(
             if not is_string_datatype(variable.datatype) or id(variable) in seen_declarations:
                 continue
             seen_declarations.add(id(variable))
-            if identifier_key(variable.name) in context.scope.param_mappings:
-                continue
             init_value = variable.init_value
             capacity = capacity_for_datatype(types.capacities, variable.datatype)
             if not isinstance(init_value, str) or capacity is None or len(init_value) <= capacity:
+                continue
+            if identifier_key(variable.name) in context.scope.param_mappings:
                 continue
             findings.append(
                 _literal_finding(

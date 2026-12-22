@@ -60,6 +60,7 @@ from ._variables_contracts import (
 from ._variables_contracts import (
     should_collect_issue_kind as _should_collect_issue_kind,
 )
+from ._variables_dependency_usage import walk_dependency_typedef_once
 from ._variables_mapping_refs import ordered_alias_links
 from ._variables_output_bindings import has_out_of_origin_consumer as _has_out_of_origin_consumer
 from ._variables_picture_display_support import (
@@ -300,6 +301,16 @@ def _reset_analysis_state(self: VariablesAnalyzer) -> None:  # noqa: PLR0915
     _clear_or_set("_contexts_by_module_path", {})
     _clear_or_set("moduletype_resolution_cache", {})
     _clear_or_set("_analyzing_typedefs", set[TypedefUsageKey]())
+    _clear_or_set("_analyzed_dependency_typedefs", set[TypedefUsageKey]())
+    _clear_or_set("_dependency_parameter_facts", {})
+    _clear_or_set("_dependency_declaration_contexts", {})
+    _clear_or_set("_walking_dependency_body_depth", 0)
+    _clear_or_set("_dependency_application_seen", set[tuple[int, str, object, bool]]())
+    _clear_or_set("_mapping_datatype_cache", {})
+    _clear_or_set("_field_datatype_cache", {})
+    _clear_or_set("_mapping_source_resolution_cache", {})
+    _clear_or_set("_dependency_mapping_application_seen", set[tuple[int, int, str, str]]())
+    _clear_or_set("_typedef_issue_scan_usage_already_recorded", False)
     _clear_or_set("datatype_leaf_index_cache", {})
     self._root_variable_access_summary_cache_token = None
     self._root_variable_access_summary_cache = {}
@@ -544,7 +555,7 @@ def _analyze_library_dependency_typedef_usage(self: VariablesAnalyzer) -> None:
                 continue
             _maybe_update_status(self, f"scanning dependency typedef {moduletype.name}")
             td_path = [self.bp.header.name, f"TypeDef:{moduletype.name}"]
-            self._analyze_typedef(moduletype, path=td_path)
+            walk_dependency_typedef_once(self, moduletype, td_path)
     finally:
         self._issues = diverted_issues
         self._param_mapping_issue_indexes = diverted_indexes
@@ -636,7 +647,13 @@ def _collect_typedef_issues(self: VariablesAnalyzer) -> None:
     for moduletype in root_moduletypes:
         _maybe_update_status(self, f"collecting typedef issues for {moduletype.name}")
         td_path = [self.bp.header.name, f"TypeDef:{moduletype.name}"]
-        self._analyze_typedef(moduletype, path=td_path)
+        already_recorded = typedef_usage_key(moduletype) in self.param_reads_by_typedef
+        previous_scan_flag = self._typedef_issue_scan_usage_already_recorded
+        self._typedef_issue_scan_usage_already_recorded = already_recorded
+        try:
+            self._analyze_typedef(moduletype, path=td_path)
+        finally:
+            self._typedef_issue_scan_usage_already_recorded = previous_scan_flag
 
     if collect_write_without_effect and root_moduletypes:
         self._effective_output_keys = self._compute_effective_output_keys()
@@ -932,6 +949,8 @@ def _apply_alias_back_propagation(self: VariablesAnalyzer) -> None:
     usage_tracker = getattr(self, "usage_tracker", None)
     peek_callable = usage_tracker.peek_usage if isinstance(usage_tracker, UsageTracker) else None
     for parent_var, child_var, field_prefix in ordered_alias_links(self._alias_links):
+        if parent_var is child_var:
+            continue
         child_usage = peek_callable(child_var) if peek_callable is not None else self._get_usage(child_var)
         if child_usage is None or not _usage_has_content(child_usage):
             continue

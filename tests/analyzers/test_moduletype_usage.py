@@ -26,6 +26,7 @@ from sattlint.models.load_diagnostics import LoadDiagnostics
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.project.loading_support import _include_reverse_library_consumers
 from sattlint.utils.casefolding import unit_key
+from tests.helpers.parser_project_graph import attach_parser_project
 
 
 def _header(name: str) -> ModuleHeader:
@@ -68,6 +69,11 @@ def _picture(
     )
 
 
+def _attach_parser(graph: ProjectGraph, target: str = "EquipmentLib") -> BasePicture:
+    attach_parser_project(graph)
+    return graph.ast_by_name[target]
+
+
 def _stop_drain_instance(name: str) -> ModuleTypeInstance:
     return ModuleTypeInstance(
         header=_header(name),
@@ -100,6 +106,7 @@ def test_versioned_origin_file_resolves_to_its_declared_unit_with_a_consumer() -
         source_dependencies={"CONSUMER": {"EQUIPMENTLIB"}},
     )
     graph.record_root_origin("EquipmentLib", source_path=Path("EquipmentLib_2.s"))
+    library = _attach_parser(graph)
 
     report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
 
@@ -110,6 +117,7 @@ def test_versioned_origin_file_without_a_consumer_still_reports_the_type() -> No
     library = _versioned_picture()
     graph = ProjectGraph(ast_by_name={"EquipmentLib": library})
     graph.record_root_origin("EquipmentLib", source_path=Path("EquipmentLib_2.s"))
+    library = _attach_parser(graph)
 
     report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
 
@@ -153,6 +161,7 @@ def test_same_library_duplicate_type_names_resolve_by_declaring_file() -> None:
     )
     graph = ProjectGraph(ast_by_name={"DiluteLib": library, "CIPXLib": consumer})
     graph.source_dependencies["CIPXLIB"] = {"MODULLIB"}
+    library = _attach_parser(graph, "DiluteLib")
 
     report = analyze_moduletype_usage(
         library,
@@ -177,6 +186,7 @@ def test_module_type_usage_suppresses_an_in_file_only_type_with_a_consumer(
         ast_by_name={"EquipmentLib": library, "Consumer": consumer},
         source_dependencies={"CONSUMER": {"EQUIPMENTLIB"}},
     )
+    library = _attach_parser(graph)
 
     report = analyze_moduletype_usage(
         library,
@@ -190,6 +200,7 @@ def test_module_type_usage_suppresses_an_in_file_only_type_with_a_consumer(
 def test_module_type_usage_reports_an_in_file_only_type_without_a_consumer() -> None:
     library = _picture()
     graph = ProjectGraph(ast_by_name={"EquipmentLib": library})
+    library = _attach_parser(graph)
 
     report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
 
@@ -206,6 +217,7 @@ def test_module_type_usage_external_invocation_is_a_use() -> None:
         ast_by_name={"EquipmentLib": library, "Consumer": consumer},
         source_dependencies={"CONSUMER": {"EQUIPMENTLIB"}},
     )
+    library = _attach_parser(graph)
 
     assert analyze_moduletype_usage(library, AnalysisContext(library, graph)).issues == []
 
@@ -217,6 +229,7 @@ def test_module_type_usage_counts_consumer_graph_invocations() -> None:
         ast_by_name={"EquipmentLib": library, "Consumer": consumer},
         source_dependencies={"CONSUMER": {"EQUIPMENTLIB"}},
     )
+    library = _attach_parser(graph)
 
     report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
 
@@ -227,6 +240,7 @@ def test_module_type_usage_counts_consumer_graph_invocations() -> None:
 def test_module_type_usage_deduplicates_library_ast_copies() -> None:
     library = _picture()
     graph = ProjectGraph(ast_by_name={"EquipmentLib": library, "RepeatedDependency": deepcopy(library)})
+    library = _attach_parser(graph)
 
     report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
 
@@ -246,6 +260,7 @@ def test_module_type_usage_keeps_same_named_library_types_separate() -> None:
         library_dependencies={"CONSUMER": {"OTHERLIB"}},
         source_dependencies={"CONSUMER": {"OTHERLIB"}},
     )
+    library = _attach_parser(graph)
 
     report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
 
@@ -258,7 +273,11 @@ def test_module_type_usage_counts_case_insensitive_nested_invocations() -> None:
     library = _picture()
     frame = FrameModule(header=_header("Plant"), submodules=[replace(_instance("Unit"), moduletype_name="equipment")])
     consumer = _picture("Consumer", definitions=[], instances=[frame])
-    graph = ProjectGraph(ast_by_name={"Consumer": consumer})
+    graph = ProjectGraph(
+        ast_by_name={"EquipmentLib": library, "Consumer": consumer},
+        source_dependencies={"CONSUMER": {"EQUIPMENTLIB"}},
+    )
+    library = _attach_parser(graph)
 
     assert analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True)).issues == []
 
@@ -280,6 +299,7 @@ def test_module_type_usage_counts_invocations_in_another_units_type_body() -> No
         ast_by_name={"EquipmentLib": library, "ConsumerLib": consumer_library},
         source_dependencies={"CONSUMERLIB": {"EQUIPMENTLIB"}},
     )
+    library = _attach_parser(graph)
 
     report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
 
@@ -350,6 +370,7 @@ def test_module_type_usage_ignores_missing_downstream_source() -> None:
             missing=["Dependent source is unavailable"],
         ),
     )
+    library = _attach_parser(graph)
 
     report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
 
@@ -435,6 +456,7 @@ def test_module_type_usage_loads_transitive_consumers_including_the_abb_root(
         visit_targets_fn=visit_consumers,
         require_analyzed_targets_fn=lambda config: config["analyzed_programs_and_libraries"],
     )
+    library = _attach_parser(graph)
     spec = next(spec for spec in get_selectable_analyzers() if spec.key == "moduletype-usage")
     report = spec.run(AnalysisContext(library, graph, target_is_library=True))
 
@@ -469,5 +491,6 @@ def test_a_single_invocation_from_another_file_means_the_type_is_used() -> None:
         ast_by_name={"EquipmentLib": library, "Consumer": consumer},
         source_dependencies={"CONSUMER": {"EQUIPMENTLIB"}},
     )
+    library = _attach_parser(graph)
 
     assert analyze_moduletype_usage(library, AnalysisContext(library, graph)).issues == []

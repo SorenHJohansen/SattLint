@@ -437,25 +437,46 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin, Protocol):
 
         return _StepStates(guard=guard_state, after_exit=current_state)
 
+    def _scope_external_keys(self: DataflowAnalyzer, context: ScopeContext) -> frozenset[tuple[str, ...]]:
+        cached = self._external_scope_keys_cache.get(context)
+        if cached is not None:
+            return cached
+        external_keys: set[tuple[str, ...]] = set()
+        mappings = context.param_mappings
+        for name in context.moduleparameter_keys | mappings.keys():
+            mapping = mappings.get(name)
+            if mapping is None:
+                variable = context.env.get(name)
+                if variable is None or variable.const:
+                    continue
+                external_keys.add(self._state_key(context.module_path, variable.name, ""))
+                continue
+            variable, field_path, decl_path, _ = mapping
+            if variable.const:
+                continue
+            external_keys.add(self._state_key(decl_path, variable.name, field_path))
+        external_keys.update(self._mapped_source_keys_for_scope(context))
+        keys = frozenset(external_keys)
+        self._external_scope_keys_cache[context] = keys
+        return keys
+
+    def _external_scan_keys(self: DataflowAnalyzer, context: ScopeContext) -> frozenset[tuple[str, ...]]:
+        cached = self._external_scan_keys_cache.get(context)
+        if cached is not None:
+            return cached
+        keys = self._scope_external_keys(context)
+        if context.parent_context is not None:
+            keys = keys | self._external_scan_keys(context.parent_context)
+        self._external_scan_keys_cache[context] = keys
+        return keys
+
     def _external_scan_state(self: DataflowAnalyzer, context: ScopeContext, state: StateMap) -> StateMap:
         # A parameter written by code outside this scope can change between scans, so
         # every non-constant parameter in the scope chain loses its tracked value,
         # along with the sources its submodules map in. They are collected first and
         # dropped in one pass: testing them one by one scanned the whole state once
         # per key.
-        external_keys: set[tuple[str, ...]] = set()
-        scope: ScopeContext | None = context
-        while scope is not None:
-            for name in scope.moduleparameter_keys | scope.param_mappings.keys():
-                variable, _, _, _ = scope.resolve_variable(name)
-                if variable is None or variable.const:
-                    continue
-                resolved = self._resolve_ref(VarRef(name=name), scope)
-                if resolved is not None:  # pragma: no branch - the same scope resolved the variable
-                    external_keys.add(resolved.symbol_key)
-            external_keys.update(scope.submodule_mapped_source_keys)
-            scope = scope.parent_context
-        return self._invalidate_symbols(state, external_keys)
+        return self._invalidate_symbols(state, self._external_scan_keys(context))
 
     def _active_write_roots(
         self: DataflowAnalyzer, statements: SequenceABC[CodeItem], context: ScopeContext

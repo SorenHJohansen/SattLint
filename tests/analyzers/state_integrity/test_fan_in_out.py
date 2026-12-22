@@ -567,18 +567,18 @@ def test_high_fan_in_out_counts_every_moduletype_instance() -> None:
             parametermappings=[],
         )
 
+    shared = Variable(name="G", datatype=ScalarDatatype.INTEGER)
     typedef = ModuleTypeDef(
         name="T",
         moduleparameters=[],
-        localvariables=[],
+        localvariables=[shared],
         submodules=[_reader("R1"), _reader("R2"), _reader("R3")],
         moduledef=None,
         modulecode=None,
     )
-    shared = Variable(name="G", datatype=ScalarDatatype.INTEGER)
     bp = BasePicture(
         header=_hdr("Root"),
-        localvariables=[shared],
+        localvariables=[],
         moduletype_defs=[typedef],
         submodules=[
             ModuleTypeInstance(header=_hdr("Inst1"), moduletype_name="T", parametermappings=[]),
@@ -588,14 +588,14 @@ def test_high_fan_in_out_counts_every_moduletype_instance() -> None:
         moduledef=None,
     )
 
-    analyzer = VariablesAnalyzer(bp)
+    analyzer = VariablesAnalyzer(bp, analyzed_target_is_library=True)
     analyzer.run()
 
     fan_in = [
         issue for issue in analyzer.issues if issue.kind is IssueKind.HIGH_FAN_IN_OUT and issue.variable is shared
     ]
-    assert len(fan_in) == 1
-    assert "high fan-in with 6 readers" in (fan_in[0].role or "")
+    assert [issue.module_path for issue in fan_in] == [["Root", "Inst1"], ["Root", "Inst2"]]
+    assert all("high fan-in with 3 readers" in (issue.role or "") for issue in fan_in)
     assert not any(
         issue.kind is IssueKind.GLOBAL_SCOPE_MINIMIZATION and issue.variable is shared for issue in analyzer.issues
     )

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence as SequenceABC
 from collections.abc import Set
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from sattlint.parser_api import (
     BasePicture,
@@ -27,7 +28,13 @@ from sattlint.parser_api import (
 from ..resolution import AccessKind, ScopeContext, decorate_segment
 from ..resolution.paths import CanonicalPath
 from ..utils.casefolding import identifier_key
-from .framework import AnalysisContext, AnalysisSharedArtifacts, Issue, empty_issues, format_report_header
+from .framework import (
+    AnalysisContext,
+    AnalysisSharedArtifacts,
+    Issue,
+    empty_issues,
+    format_report_header,
+)
 from .sfc._sfc_guard_logic import conflict_rep, paths_conflict
 from .shared.dependency_moduletype_usage import (
     DependencyParameterUsage,
@@ -38,6 +45,9 @@ from .shared.dependency_moduletype_usage import (
 from .shared.instance_paths import typedefs_to_walk_from_root
 from .variables import VariablesAnalyzer
 from .variables._variables_picture_display_support import build_typedef_root_context
+
+if TYPE_CHECKING:
+    from ..models.project_graph import ProjectGraph
 
 _SAME_CYCLE_PARALLEL_READ_WRITE_KIND = "same_cycle_parallel_read_write_hazard"
 _SAME_CYCLE_PARALLEL_WRITE_KIND = "sfc_parallel_write_race"
@@ -91,6 +101,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         analyzed_target_is_library: bool = False,
         selected_issue_kinds: Set[str] | None = None,
         shared_artifacts: AnalysisSharedArtifacts | None = None,
+        graph: ProjectGraph | None = None,
     ) -> None:
         super().__init__(
             base_picture,
@@ -100,6 +111,9 @@ class SameCycleAnalyzer(VariablesAnalyzer):
             analyzed_target_is_library=analyzed_target_is_library,
             include_dependency_moduletype_usage=analyzed_target_is_library,
             shared_artifacts=shared_artifacts,
+            graph=graph,
+            library_dependencies=None if graph is None else graph.library_dependencies,
+            source_dependencies=None if graph is None else graph.source_dependencies,
         )
         self._selected_same_cycle_issue_kinds = (
             None if selected_issue_kinds is None else frozenset(selected_issue_kinds)
@@ -276,7 +290,8 @@ class SameCycleAnalyzer(VariablesAnalyzer):
                 continue
 
             if isinstance(child, FrameModule):
-                frame_context = self.repath_context(
+                frame_context = self.context_builder.build_for_frame(
+                    child,
                     parent_context,
                     module_path=child_path,
                     display_module_path=child_display_path,
@@ -352,7 +367,15 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         parent_context: ScopeContext,
         child_path: list[str],
     ) -> None:
-        usage = dependency_parameter_usage(
+        if not self._parallel_stack:
+            return
+        usage = self._dependency_parameter_usage(moduletype)
+        for access in dependency_mapping_accesses(instance, usage):
+            kind = AccessKind.WRITE if access.is_write else AccessKind.READ
+            self._mark_ref_access(access.source_ref, parent_context, child_path, kind)
+
+    def _dependency_parameter_usage(self, moduletype: ModuleTypeDef) -> DependencyParameterUsage:
+        return dependency_parameter_usage(
             self.bp,
             moduletype,
             cache=self._dependency_param_usage_cache,
@@ -360,10 +383,8 @@ class SameCycleAnalyzer(VariablesAnalyzer):
             unavailable_libraries=self.unavailable_libraries,
             analyzed_target_is_library=self.analyzed_target_is_library,
             debug=self.debug,
+            session=self.context_builder.session,
         )
-        for access in dependency_mapping_accesses(instance, usage):
-            kind = AccessKind.WRITE if access.is_write else AccessKind.READ
-            self._mark_ref_access(access.source_ref, parent_context, child_path, kind)
 
     def _walk_module_code(
         self,
@@ -379,15 +400,6 @@ class SameCycleAnalyzer(VariablesAnalyzer):
             self._push_site(label)
             try:
                 self._walk_sequence(sequence, context, path)
-            finally:
-                self._pop_site()
-
-        for equation in modulecode.equationblocks or []:
-            label = f"EQ:{getattr(equation, 'name', '<unnamed>')}"
-            self._push_site(label)
-            try:
-                for statement in equation.code or []:
-                    self._walk_stmt_or_expr(statement, context, path)
             finally:
                 self._pop_site()
 
@@ -411,11 +423,12 @@ class SameCycleAnalyzer(VariablesAnalyzer):
                 continue
 
             if isinstance(node, SFCTransition):
-                self._push_site(f"TRANS:{node.name or '<unnamed>'}")
-                try:
-                    self._walk_stmt_or_expr(node.condition, context, path)
-                finally:
-                    self._pop_site()
+                if self._parallel_stack:
+                    self._push_site(f"TRANS:{node.name or '<unnamed>'}")
+                    try:
+                        self._walk_stmt_or_expr(node.condition, context, path)
+                    finally:
+                        self._pop_site()
                 continue
 
             if isinstance(node, SFCAlternative):
@@ -453,6 +466,8 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         context: ScopeContext,
         path: list[str],
     ) -> None:
+        if not self._parallel_stack:
+            return
         base = f"STEP:{step.name}"
         for phase, statements in (
             ("ENTER", step.code.enter or []),
@@ -581,7 +596,11 @@ def analyze_same_cycle(
     unavailable_libraries: set[str] | None = None,
     analyzed_target_is_library: bool = False,
     selected_issue_kinds: Set[str] | None = None,
+    graph: ProjectGraph | None = None,
 ) -> SameCycleReport:
+    effective_graph = graph
+    if effective_graph is None and analysis_context is not None:
+        effective_graph = analysis_context.graph
     analyzer = SameCycleAnalyzer(
         base_picture,
         debug=debug,
@@ -589,6 +608,7 @@ def analyze_same_cycle(
         analyzed_target_is_library=analyzed_target_is_library,
         selected_issue_kinds=selected_issue_kinds,
         shared_artifacts=(analysis_context.shared_artifacts if analysis_context is not None else None),
+        graph=effective_graph,
     )
     return analyzer.run()
 

@@ -7,18 +7,23 @@ selects when several candidates exist.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import pytest
+from sattline_parser.ast import MappingSource
 from sattline_parser.models.ast_model import (
     BasePicture,
+    DataType,
+    FrameModule,
     ModuleHeader,
+    ModuleTypeDef,
+    ModuleTypeInstance,
+    ParameterMapping,
     ScalarDatatype,
     SingleModule,
     Variable,
 )
+from sattline_parser.models.expressions import VarRef
 
-from sattlint.resolution import CanonicalPath, ScopeContext, find_nearest_declaration
+from sattlint.resolution import CanonicalPath, ContextBuilder, ScopeContext, SemanticSession, find_nearest_declaration
 from sattlint.resolution import resolve_module_path as resolve_module_by_strict_path
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.alias_links import find_all_aliases, find_all_aliases_upstream
@@ -28,25 +33,75 @@ def _header(name: str) -> ModuleHeader:
     return ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0))
 
 
-def _var(name: str) -> Variable:
-    return Variable(name=name, datatype=ScalarDatatype.INTEGER)
+def _var(name: str, datatype: ScalarDatatype | str = ScalarDatatype.INTEGER) -> Variable:
+    return Variable(name=name, datatype=datatype)
 
 
-def _scope(
-    *,
-    env: dict[str, Variable] | None = None,
-    param_mappings: dict[str, tuple[Variable, str, list[str], list[str]]] | None = None,
-    module_path: list[str],
-    display_module_path: list[str] | None = None,
-    parent_context: ScopeContext | None = None,
-) -> ScopeContext:
-    return ScopeContext(
-        env={} if env is None else env,
-        param_mappings={} if param_mappings is None else param_mappings,
-        module_path=module_path,
-        display_module_path=module_path if display_module_path is None else display_module_path,
-        parent_context=parent_context,
+def _single(name: str, *, locals_: list[Variable] | None = None) -> SingleModule:
+    return SingleModule(header=_header(name), moduledef=None, localvariables=locals_ or [])
+
+
+def _datatype(name: str, fields: list[Variable]) -> DataType:
+    return DataType(
+        name=name,
+        description=None,
+        datecode=None,
+        var_list=fields,
     )
+
+
+def _mapping(target: str, source: str) -> ParameterMapping:
+    return ParameterMapping(
+        target=VarRef(name=target),
+        source_type=MappingSource.VARIABLE,
+        is_duration=False,
+        is_source_global=False,
+        source=VarRef(name=source),
+        source_literal=None,
+    )
+
+
+def _worker_instance_context(
+    *,
+    parameters: list[Variable],
+    mappings: list[ParameterMapping],
+    root_variables: list[Variable],
+    datatypes: list[DataType] | None = None,
+) -> tuple[ContextBuilder, ScopeContext, ModuleTypeDef, ScopeContext]:
+    worker = ModuleTypeDef(
+        name="WorkerType",
+        moduleparameters=parameters,
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Root.s",
+    )
+    instance = ModuleTypeInstance(
+        header=_header("Inst"),
+        moduletype_name="WorkerType",
+        parametermappings=mappings,
+    )
+    picture = BasePicture(
+        header=_header("Root"),
+        datatype_defs=datatypes or [],
+        moduletype_defs=[worker],
+        localvariables=root_variables,
+        submodules=[instance],
+        modulecode=None,
+        moduledef=None,
+        origin_file="Root.s",
+    )
+    builder = ContextBuilder(picture)
+    root = builder.build_for_basepicture()
+    context = builder.build_for_typedef(
+        worker,
+        instance,
+        root,
+        module_path=["Root", "Inst"],
+        display_module_path=["Root<BP>", "Inst<MT:WorkerType>"],
+    )
+    return builder, root, worker, context
 
 
 def test_canonical_path_key_is_cached_and_matches_segment_identity() -> None:
@@ -65,9 +120,12 @@ def test_canonical_path_key_is_cached_and_matches_segment_identity() -> None:
 
 def test_parameter_mapping_rebuilds_the_field_prefix_in_every_combination() -> None:
     source = _var("Dv")
+    session = SemanticSession(BasePicture(header=_header("Root"), localvariables=[source]))
     declaration = ["Root"], ["Root<BP>"]
-    context = _scope(
-        param_mappings={
+    context = ScopeContext(
+        session=session,
+        primary=session.scope_graph.root,
+        mapping_overrides={
             identifier_key("Signal"): (source, "I.WT001", *declaration),
             identifier_key("Whole"): (source, "I.Mapped", *declaration),
             identifier_key("Bare"): (source, "", *declaration),
@@ -86,102 +144,159 @@ def test_parameter_mapping_rebuilds_the_field_prefix_in_every_combination() -> N
     assert context.resolve_variable("Bare") == (source, "", ["Root"], ["Root<BP>"])
 
 
-def test_scope_env_shadows_parent_and_unknown_names_walk_to_the_root() -> None:
+def test_single_module_scope_shadows_its_own_declarations_and_blocks_ancestors() -> None:
     outer = _var("Shared")
     inner = _var("Shared")
-    root = _scope(env={identifier_key("Shared"): outer}, module_path=["Root"], display_module_path=["Root<BP>"])
-    child = _scope(
-        env={identifier_key("Shared"): inner, identifier_key("Local"): _var("Local")},
-        module_path=["Root", "Child"],
-        display_module_path=["Root<BP>", "Child<SM>"],
-        parent_context=root,
+    local = _var("Local")
+    ancestor_only = _var("AncestorOnly")
+    child_module = _single("Child", locals_=[inner, local])
+    picture = BasePicture(
+        header=_header("Root"),
+        localvariables=[outer, ancestor_only],
+        submodules=[child_module],
+    )
+    builder = ContextBuilder(picture)
+    root = builder.build_for_basepicture()
+    child = builder.build_for_single(
+        child_module,
+        root,
+        ["Root", "Child"],
+        ["Root<BP>", "Child<SM>"],
     )
 
-    resolved, field_path, module_path, display_path = child.resolve_variable("Shared")
-    assert resolved is inner
-    assert field_path == ""
-    assert module_path == ["Root", "Child"]
-    assert display_path == ["Root<BP>", "Child<SM>"]
+    assert root.resolve_variable("Shared") == (outer, "", ["Root"], ["Root<BP>"])
+    assert root.resolve_variable("Missing") == (None, "", ["Root"], ["Root<BP>"])
 
-    # Not declared anywhere: the unresolved result propagates from the root.
-    assert child.resolve_variable("Missing") == (None, "", ["Root"], ["Root<BP>"])
-
-
-def test_absolute_module_path_reference_resolves_against_the_matching_ancestor() -> None:
-    root_var = _var("RootVar")
-    mid_var = _var("MidVar")
-    root = _scope(env={identifier_key("RootVar"): root_var}, module_path=["Root"])
-    mid = _scope(env={identifier_key("MidVar"): mid_var}, module_path=["Root", "Mid"], parent_context=root)
-    leaf = _scope(module_path=["Root", "Mid", "Leaf"], parent_context=mid)
-
-    assert leaf.resolve_variable("Root.Mid.MidVar")[0] is mid_var
-    assert leaf.resolve_variable("Root.RootVar")[0] is root_var
-
-    # A prefix that matches nothing falls through to the ordinary parent walk.
-    assert leaf.resolve_variable("Nope.LeafVar")[0] is None
-
-    # A matching prefix whose remainder is unresolved continues to the next
-    # ancestor instead of stopping.
-    unresolved = leaf.resolve_variable("Root.UnknownVar")
-    assert unresolved[0] is None
-    assert unresolved[1] == "UnknownVar"
-
-
-def test_scope_without_a_module_path_does_not_recurse_on_its_own_absolute_reference() -> None:
-    context = _scope(module_path=[], display_module_path=[])
-
-    assert context.resolve_variable("Outer.Inner") == (None, "Inner", [], [])
-
-
-def test_nearest_declaration_returns_the_declaring_scope_and_ignores_aliases() -> None:
-    outer = _var("RootOnly")
-    shadow_root = _var("Shared")
-    shadow_child = _var("Shared")
-    root = _scope(
-        env={identifier_key("RootOnly"): outer, identifier_key("Shared"): shadow_root},
-        module_path=["Root"],
-        display_module_path=["Root<BP>"],
-    )
-    alias_source = _var("AliasSource")
-    child = _scope(
-        env={identifier_key("Shared"): shadow_child},
-        param_mappings={identifier_key("Signal"): (alias_source, "", ["Root"], ["Root<BP>"])},
-        module_path=["Root", "Child"],
-        display_module_path=["Root<BP>", "Child<SM>"],
-        parent_context=root,
+    assert child.resolve_variable("Shared") == (inner, "", ["Root", "Child"], ["Root<BP>", "Child<SM>"])
+    assert child.resolve_variable("Local") == (local, "", ["Root", "Child"], ["Root<BP>", "Child<SM>"])
+    # A single module is a lookup boundary: parent locals are not visible.
+    assert child.resolve_variable("AncestorOnly") == (
+        None,
+        "",
+        ["Root", "Child"],
+        ["Root<BP>", "Child<SM>"],
     )
 
-    assert find_nearest_declaration(child, "Shared") == (shadow_child, ["Root", "Child"], ["Root<BP>", "Child<SM>"])
-    assert find_nearest_declaration(child, "rootonly") == (outer, ["Root"], ["Root<BP>"])
-    # An alias is not a declaration, so the nearest declaration lookup skips it
-    # while the mapping-aware resolution still follows it.
-    assert find_nearest_declaration(child, "Signal") is None
-    assert child.resolve_variable("Signal")[0] is alias_source
-    assert find_nearest_declaration(child, "Missing") is None
 
-    assert child.nearest_declaration("RootOnly") == (outer, ["Root"], ["Root<BP>"])
-    assert child.nearest_declaration("Missing") is None
-
-
-def test_resolve_global_name_searches_env_only_and_reports_its_own_location() -> None:
-    root_var = _var("RootOnly")
-    local_var = _var("Local")
-    mapping_source = _var("Mapped")
-    root = _scope(env={identifier_key("RootOnly"): root_var}, module_path=["Root"], display_module_path=["Root<BP>"])
-    child = _scope(
-        env={identifier_key("Local"): local_var},
-        param_mappings={identifier_key("Signal"): (mapping_source, "", ["Root"], ["Root<BP>"])},
-        module_path=["Root", "Child"],
-        display_module_path=["Root<BP>", "Child<SM>"],
-        parent_context=root,
+def test_frame_scope_lookup_delegates_to_the_parent_and_ignores_frame_locals() -> None:
+    outer = _var("Outer")
+    frame_parameter = _var("FrameParam")
+    frame_local = _var("FrameLocal")
+    frame = FrameModule(
+        header=_header("Area"),
+        moduleparameters=[frame_parameter],
+        localvariables=[frame_local],
+        submodules=[],
+    )
+    picture = BasePicture(
+        header=_header("Root"),
+        localvariables=[outer],
+        submodules=[frame],
+    )
+    builder = ContextBuilder(picture)
+    root = builder.build_for_basepicture()
+    context = builder.build_for_frame(
+        frame,
+        root,
+        ["Root", "Area"],
+        ["Root<BP>", "Area<FM>"],
     )
 
-    assert child.resolve_global_name("") == (None, ["Root", "Child"], ["Root<BP>", "Child<SM>"])
-    assert child.resolve_global_name("Local")[0] is local_var
-    assert child.resolve_global_name("RootOnly")[0] is root_var
-    # GLOBAL lookup ignores parameter mappings.
-    assert child.resolve_global_name("Signal")[0] is None
-    assert child.resolve_global_name("Missing")[0] is None
+    assert context.resolve_variable("Outer") == (outer, "", ["Root"], ["Root<BP>"])
+    assert context.resolve_variable("FrameParam") == (None, "", ["Root", "Area"], ["Root<BP>", "Area<FM>"])
+    assert context.resolve_variable("FrameLocal") == (None, "", ["Root", "Area"], ["Root<BP>", "Area<FM>"])
+
+
+def test_moduletype_instance_mapping_resolves_formal_references_to_caller_storage() -> None:
+    inner = _datatype("Inner", [_var("Leaf", ScalarDatatype.BOOLEAN)])
+    outer_type = _datatype("OuterRec", [_var("Field"), _var("Nested", "Inner")])
+    outer = _var("Outer", "OuterRec")
+    _builder, _root, _worker, context = _worker_instance_context(
+        parameters=[_var("Signal"), _var("NestedInput"), _var("Whole")],
+        mappings=[
+            _mapping("Signal", "Outer"),
+            _mapping("NestedInput", "Outer.Nested"),
+            _mapping("Whole", "Outer"),
+        ],
+        root_variables=[outer],
+        datatypes=[outer_type, inner],
+    )
+
+    assert context.param_mappings[identifier_key("Signal")][:2] == (outer, "")
+    assert context.param_mappings[identifier_key("NestedInput")][:2] == (outer, "Nested")
+
+    assert context.resolve_variable("Signal") == (outer, "", ["Root"], ["Root<BP>"])
+    assert context.resolve_variable("Signal.Field") == (outer, "Field", ["Root"], ["Root<BP>"])
+    assert context.resolve_variable("Whole.Leaf") == (outer, "Leaf", ["Root"], ["Root<BP>"])
+    assert context.resolve_variable("NestedInput.Leaf") == (outer, "Nested.Leaf", ["Root"], ["Root<BP>"])
+    assert context.resolve_variable("Signal.Missing") == (outer, "Missing", ["Root"], ["Root<BP>"])
+
+
+def test_scope_context_without_a_module_path_reports_empty_own_paths() -> None:
+    outer = _var("Outer")
+    session = SemanticSession(BasePicture(header=_header("Root"), localvariables=[outer]))
+    context = ScopeContext(
+        session=session,
+        primary=session.scope_graph.root,
+        module_path=[],
+        display_module_path=[],
+    )
+
+    assert context.resolve_variable("Outer") == (outer, "", [], [])
+    assert context.resolve_variable("Outer.Inner") == (outer, "Inner", [], [])
+    assert context.resolve_variable("Missing") == (None, "", [], [])
+
+
+def test_nearest_declaration_returns_the_declaring_parser_scope_and_skips_mapping_sources() -> None:
+    root_only = _var("RootOnly")
+    _builder, root, worker, context = _worker_instance_context(
+        parameters=[_var("Signal")],
+        mappings=[_mapping("Signal", "RootOnly")],
+        root_variables=[root_only],
+    )
+    formal = worker.moduleparameters[0]
+
+    assert find_nearest_declaration(context, "Signal") == (
+        formal,
+        ["Root", "Inst"],
+        ["Root<BP>", "Inst<MT:WorkerType>"],
+    )
+    assert find_nearest_declaration(context, "signal") == (
+        formal,
+        ["Root", "Inst"],
+        ["Root<BP>", "Inst<MT:WorkerType>"],
+    )
+    # A mapping source is not a declaration in the instance scope.
+    assert find_nearest_declaration(context, "RootOnly") is None
+    assert find_nearest_declaration(root, "RootOnly") == (root_only, ["Root"], ["Root<BP>"])
+    assert find_nearest_declaration(context, "Missing") is None
+
+    assert context.nearest_declaration("Signal") == (formal, ["Root", "Inst"], ["Root<BP>", "Inst<MT:WorkerType>"])
+    assert context.nearest_declaration("Missing") is None
+
+
+def test_resolve_global_name_climbs_declaration_scopes_and_ignores_mappings() -> None:
+    root_only = _var("RootOnly")
+    mapped_source = _var("Mapped")
+    _builder, root, worker, context = _worker_instance_context(
+        parameters=[_var("Signal")],
+        mappings=[_mapping("Signal", "Mapped")],
+        root_variables=[root_only, mapped_source],
+    )
+    formal = worker.moduleparameters[0]
+
+    assert root.resolve_global_name("") == (None, ["Root"], ["Root<BP>"])
+    assert root.resolve_global_name("RootOnly") == (root_only, ["Root"], ["Root<BP>"])
+    # GLOBAL climbs from a module-type instance to the caller scope.
+    assert context.resolve_global_name("RootOnly") == (root_only, ["Root"], ["Root<BP>"])
+    # The formal declaration wins; the mapping source is not returned.
+    assert context.resolve_global_name("Signal") == (
+        formal,
+        ["Root", "Inst"],
+        ["Root<BP>", "Inst<MT:WorkerType>"],
+    )
+    assert context.resolve_global_name("Mapped") == (mapped_source, ["Root"], ["Root<BP>"])
+    assert context.resolve_global_name("Missing") == (None, ["Root", "Inst"], ["Root<BP>", "Inst<MT:WorkerType>"])
 
 
 # ---------------------------------------------------------------------------
@@ -206,29 +321,6 @@ def test_strict_path_rejects_a_prefix_that_leaves_no_segment() -> None:
 
     with pytest.raises(ValueError, match="cannot point to BasePicture itself"):
         resolve_module_by_strict_path(bp, "BasePicture.")
-
-
-@pytest.mark.parametrize(
-    ("typedef_lib", "typedef_file", "expected_lib", "expected_file"),
-    [
-        ("TypeLib", "Type.s", "TypeLib", "Type.s"),
-        ("TypeLib", None, "TypeLib", "Root.s"),
-        (None, "Type.s", "RootLib", "Type.s"),
-        (None, None, "RootLib", "Root.s"),
-    ],
-)
-@pytest.mark.parametrize(
-    ("node_lib", "node_file", "expected_lib", "expected_file"),
-    [
-        ("NestedLib", "Nested.s", "NestedLib", "Nested.s"),
-        ("NestedLib", None, "NestedLib", "Root.s"),
-        (None, "Nested.s", "RootLib", "Nested.s"),
-        (None, None, "RootLib", "Root.s"),
-    ],
-)
-@dataclass(frozen=True)
-class _OpaqueChild:
-    header: ModuleHeader
 
 
 def test_strict_path_without_details_reports_a_plain_missing_segment() -> None:
@@ -309,10 +401,18 @@ def test_find_all_aliases_upstream_deduplicates_and_handles_empty_prefixes() -> 
 
 def test_scope_context_caches_path_tuples_and_nearest_declaration_lookups() -> None:
     shared = _var("Shared")
-    context = _scope(
-        env={identifier_key("Shared"): shared},
-        module_path=["Root", "Child"],
-        display_module_path=["Root<BP>", "Child<SM>"],
+    child_module = _single("Child", locals_=[shared])
+    picture = BasePicture(
+        header=_header("Root"),
+        submodules=[child_module],
+    )
+    builder = ContextBuilder(picture)
+    root = builder.build_for_basepicture()
+    context = builder.build_for_single(
+        child_module,
+        root,
+        ["Root", "Child"],
+        ["Root<BP>", "Child<SM>"],
     )
 
     assert context.module_path_tuple == ("Root", "Child")

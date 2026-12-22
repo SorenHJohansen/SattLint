@@ -247,13 +247,7 @@ def with_load_options(
     *,
     load_graphics: bool | None = None,
 ) -> ParserProjectBinding:
-    """Return *binding* with companion-loading options adjusted.
-
-    Test doubles may replace the binding with a lightweight namespace; keep
-    those untouched so they do not need to mirror the parser-loading fields.
-    """
-    if not hasattr(binding, "load_graphics"):
-        return binding
+    """Return *binding* with companion-loading options adjusted."""
     if load_graphics is None or binding.load_graphics == load_graphics:
         return binding
     return replace(binding, load_graphics=load_graphics)
@@ -318,6 +312,8 @@ def _load_parser_project_many(
         debug=binding.debug_fn,
         cache_dir=binding.parser_cache_dir,
         validate=validate,
+        load_graphics=binding.load_graphics,
+        load_distribution=binding.load_distribution,
     )
 
 
@@ -524,24 +520,32 @@ def convert_project_into_graph(
     indexed_names = binding._indexed_names
     root_names = [root_name, *extra_roots]
     root_keys = frozenset(unit_key(name) for name in root_names)
-    for program in project.programs().values():
-        if _graph_has_name(graph, program.name, indexed_names):
-            continue
-        if unit_key(program.name) in graph.diagnostics.failures:
-            # The unit already failed in this graph, for example as an earlier
-            # target's root. Indexing it again as a dependency would make the
-            # same unit both loaded and failed, so its recorded failure is the
-            # outcome the graph keeps.
-            continue
-        _index_program(
-            program,
-            graph,
-            binding=binding,
-            root_keys=root_keys,
-            lib_names=local_lib_names,
-            indexed_names=indexed_names,
-            index_program_view=index_program_view,
-        )
+    previous_parser_project = graph.parser_project
+    # Graphics correlation builds semantic sessions while programs are being
+    # indexed. Point the graph at the loaded parser project first so those
+    # sessions share its project index instead of rebuilding one per program.
+    graph.parser_project = project
+    try:
+        for program in project.programs().values():
+            if _graph_has_name(graph, program.name, indexed_names):
+                continue
+            if unit_key(program.name) in graph.diagnostics.failures:
+                # The unit already failed in this graph, for example as an earlier
+                # target's root. Indexing it again as a dependency would make the
+                # same unit both loaded and failed, so its recorded failure is the
+                # outcome the graph keeps.
+                continue
+            _index_program(
+                program,
+                graph,
+                binding=binding,
+                root_keys=root_keys,
+                lib_names=local_lib_names,
+                indexed_names=indexed_names,
+                index_program_view=index_program_view,
+            )
+    finally:
+        graph.parser_project = previous_parser_project
     for name in root_names:
         key = unit_key(name)
         # A root that is present but failed validation already has a failure
@@ -722,7 +726,6 @@ def _graph_has_name(graph: ProjectGraph, name: str, indexed_names: set[str]) -> 
     key = unit_key(name)
     if key in indexed_names:
         return True
-    # Fallback for graphs populated outside this binding (e.g. test doubles).
     return any(unit_equal(existing, name) for existing in graph.ast_by_name)
 
 

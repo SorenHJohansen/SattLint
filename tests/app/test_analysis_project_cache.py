@@ -744,6 +744,30 @@ def test_load_project_library_target_workspace_program_usage_suppresses_unused_d
     assert unused_fields == {"DrainPipe"}
 
 
+def test_ensure_ast_cache_skips_when_the_parser_cache_is_initialized(tmp_path: Path) -> None:
+    lines: list[str] = []
+    cache_dir = tmp_path / "cache-dir"
+    parser_cache = cache_dir / "file_ast"
+    parser_cache.mkdir(parents=True)
+    (parser_cache / ".parser-identity").write_text("identity", encoding="utf-8")
+    loaded: list[str] = []
+
+    def fail_load_project(*_args: object, **_kwargs: object) -> tuple[object, object]:
+        loaded.append("load")
+        raise AssertionError("initialized parser cache must skip the eager refresh")
+
+    ok = project_application.ensure_ast_cache(
+        _config(analyzed_programs_and_libraries=["Fresh"]),
+        load_project_fn=_load_project_double(fail_load_project),
+        get_cache_dir_fn=lambda: cache_dir,
+        emit_output_fn=lines.append,
+    )
+
+    assert ok is True
+    assert loaded == []
+    assert lines == ["Parser AST cache is ready; entries are validated on demand."]
+
+
 def test_ensure_ast_cache_loads_each_target_and_reports_failures(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     lines: list[str] = []
     load_calls: list[tuple[str, object]] = []

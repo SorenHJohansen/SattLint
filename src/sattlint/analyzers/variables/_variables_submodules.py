@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Protocol, cast
@@ -24,6 +23,11 @@ from ...resolution.paths import path_startswith_casefold
 from ...utils.casefolding import identifier_key
 from ..shared.variable_utils import external_mapping_usage, mapping_target_name
 from ._variables_contracts import typedef_usage_key
+from ._variables_dependency_usage import (
+    apply_dependency_parameter_facts,
+    build_dependency_instance_context,
+    walk_dependency_typedef_once,
+)
 from ._variables_effect_flow import MappingPropagation
 
 if TYPE_CHECKING:
@@ -115,29 +119,21 @@ def _walk_submodule_headers(
 
 
 def _build_header_context(
-    child_context: object,
-    parent_context: object,
+    child_context: ScopeContext,
+    parent_context: ScopeContext,
     child_path: list[str],
     child_display_path: list[str],
 ) -> ScopeContext:
     """Resolve invocation-header references in the child and caller scopes."""
-    if not isinstance(child_context, ScopeContext) or child_context._legacy or child_context.session is None:
-        return cast(ScopeContext, child_context)
-    parent_primary = None
-    if isinstance(parent_context, ScopeContext) and not parent_context._legacy:
-        parent_primary = parent_context._primary
-    fallback = parent_primary if parent_primary is not None else child_context._fallback
-    parent_current_library = parent_context.current_library if isinstance(parent_context, ScopeContext) else None
-    parent_current_file = parent_context.current_file if isinstance(parent_context, ScopeContext) else None
     return ScopeContext(
         session=child_context.session,
         primary=child_context._primary,
-        fallback=fallback,
+        fallback=parent_context._primary,
         module_path=child_path,
         display_module_path=child_display_path,
-        current_library=child_context.current_library or parent_current_library,
-        current_file=child_context.current_file or parent_current_file,
-        parent_context=cast(ScopeContext, parent_context),
+        current_library=child_context.current_library or parent_context.current_library,
+        current_file=child_context.current_file or parent_context.current_file,
+        parent_context=parent_context,
     )
 
 
@@ -314,6 +310,7 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
     non_ui_reads: set[str] | None = None
     writes: set[str] | None = None
     typedef_context: ScopeContext | None = None
+    effect_child_context: ScopeContext | None = None
     dependency_owned_moduletype = False
 
     if moduletype is not None and not self.is_from_root_origin(
@@ -331,51 +328,70 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
     ]
     if moduletype:
         mt_key = typedef_usage_key(moduletype)
-        typedef_context = self.context_builder.build_for_typedef(
-            moduletype,
-            child,
-            parent_context,
-            module_path=child_path,
-            display_module_path=child_display_path,
-        )
-        self.contexts_by_module_path[tuple(child_path)] = typedef_context
-
-        # The first instance records the type uses and collects the type-level
-        # findings. Every later instance must still record its own access
-        # events, or a global used by instance 2 looks unused or confined to
-        # instance 1. Suppress issue collection on those later walks so the
-        # findings stay per declaration, not per instance. A recursive type is
-        # already stopped by analyze_typedef_with_context's active-type guard.
-        first_walk = mt_key not in self.param_reads_by_typedef
-        if dependency_owned_moduletype or not first_walk:
-            # Traverse dependency typedefs for usage propagation, but keep
-            # findings on the edge mapping.
-            divert_issue_collection = getattr(self, "divert_issue_collection", None)
-            diversion: AbstractContextManager[object]
-            if callable(divert_issue_collection):
-                diversion = cast(AbstractContextManager[object], divert_issue_collection())
-            else:
-                diversion = nullcontext()
-            with diversion:
-                self.analyze_typedef_with_context(moduletype, typedef_context, path=child_path)
-        else:
-            self.analyze_typedef_with_context(moduletype, typedef_context, path=child_path)
-
-        for mapping, full_source_name, target_name in mapping_entries:
-            source_name = varname_base(full_source_name) if full_source_name is not None else None
-            resolve_variable = getattr(parent_context, "resolve_variable", None)
-
-            if full_source_name is None:
-                continue
-            if source_name and target_name and not mapping.is_source_global and callable(resolve_variable):
-                source_var, source_field_prefix, _decl_path, _decl_disp = parent_context.resolve_variable(
-                    full_source_name
+        if dependency_owned_moduletype:
+            typedef_path = [self.bp.header.name, f"TypeDef:{moduletype.name}"]
+            neutral_context = walk_dependency_typedef_once(self, moduletype, typedef_path)
+            typedef_context = build_dependency_instance_context(
+                neutral_context,
+                parent_context,
+                child_path,
+                child_display_path,
+            )
+            self.contexts_by_module_path[tuple(child_path)] = typedef_context
+            if not self._typedef_issue_scan_usage_already_recorded:
+                apply_dependency_parameter_facts(
+                    self,
+                    moduletype,
+                    parent_context,
+                    typedef_context,
+                    child_path,
+                    mapping_entries,
                 )
-                target_var = typedef_context.env.get(identifier_key(target_name))
+            # Effect-flow keys for a dependency type body are shared across
+            # its instances and keyed at the definition path captured during
+            # the one-time walk.
+            effect_child_context = neutral_context
+        else:
+            typedef_context = self.context_builder.build_for_typedef(
+                moduletype,
+                child,
+                parent_context,
+                module_path=child_path,
+                display_module_path=child_display_path,
+            )
+            self.contexts_by_module_path[tuple(child_path)] = typedef_context
+            effect_child_context = typedef_context
 
-                if source_var and target_var:
-                    mapping_name = source_field_prefix or ""
-                    self.alias_links.append((source_var, target_var, mapping_name))
+            # The first instance records the type uses and collects the type-level
+            # findings. Every later instance must still record its own access
+            # events, or a global used by instance 2 looks unused or confined to
+            # instance 1. Suppress issue collection on those later walks so the
+            # findings stay per declaration, not per instance. A recursive type is
+            # already stopped by analyze_typedef_with_context's active-type guard.
+            first_walk = mt_key not in self.param_reads_by_typedef
+            if not first_walk:
+                # Traverse dependency typedefs for usage propagation, but keep
+                # findings on the edge mapping.
+                with self.divert_issue_collection():
+                    self.analyze_typedef_with_context(moduletype, typedef_context, path=child_path)
+            else:
+                self.analyze_typedef_with_context(moduletype, typedef_context, path=child_path)
+
+        if not dependency_owned_moduletype:
+            for mapping, full_source_name, target_name in mapping_entries:
+                source_name = varname_base(full_source_name) if full_source_name is not None else None
+
+                if full_source_name is None:
+                    continue
+                if source_name and target_name and not mapping.is_source_global:
+                    source_var, source_field_prefix, _decl_path, _decl_disp = parent_context.resolve_variable(
+                        full_source_name
+                    )
+                    target_var = typedef_context.env.get(identifier_key(target_name))
+
+                    if source_var and target_var:
+                        mapping_name = source_field_prefix or ""
+                        self.alias_links.append((source_var, target_var, mapping_name))
 
         reads = self.param_reads_by_typedef.get(mt_key, set())
         ui_reads = self.param_ui_reads_by_typedef.get(mt_key, set())
@@ -417,7 +433,7 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
                     else None
                 ),
                 parent_context=parent_context,
-                child_context=typedef_context,
+                child_context=effect_child_context or typedef_context,
             ),
         )
 

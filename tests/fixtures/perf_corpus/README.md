@@ -96,14 +96,15 @@ Result JSON records structural counts, per-mode peak RSS, and cache entries and
 payload bytes. Use `--update-analyzer-budget` after intentionally retiming the
 checked-in fixture or changing analyzer performance shares.
 
-The opt-in large fixture is generated at runtime and is not part of the default
-CI run:
+The default structural fixture is generated at runtime and runs as part of
+every benchmark CI job:
 
 ```bash
-python -m bench.run_benchmark --large-fixture --repeats 1 --json-out /tmp/benchmark-large.json
+python -m bench.run_benchmark --repeats 1 --json-out /tmp/benchmark-structural.json
 ```
 
-Its default shape produces 1,200 module-type definitions (2,400 record and
-module type definitions), 2,800 concrete contexts, and 8,400 mapping links. The
-gate records structure, peak RSS, wall time, and cache entries per mode with
-generous ceilings.
+Its default shape produces 600 module-type definitions, 600 record
+definitions, 4,800 concrete contexts, 14,400 mapping links, 1,800 unique
+mapping links, and 2 graphics companions. It gates structure floors, analyze
+peak RSS and wall time, `inspect modules` and `inspect mappings` ceilings, and
+a startup cache-readiness probe that must not eagerly load targets.
