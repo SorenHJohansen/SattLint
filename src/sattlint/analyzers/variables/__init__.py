@@ -40,7 +40,7 @@ from ...reporting.variables_report import (
     VariablesReport,
     VariableTargetIssue,
 )
-from ...resolution import AccessKind, AmbiguousRecordInfo, ContextBuilder, ScopeContext, SemanticSession
+from ...resolution import AccessKind, AmbiguousRecordInfo, CanonicalPath, ContextBuilder, ScopeContext, SemanticSession
 from ...utils.casefolding import identifier_key
 from ..framework import (
     AnalysisContext,
@@ -59,7 +59,11 @@ from ._variable_traversal_objects import InteractObjectPlan
 from ._variable_traversal_walk import _current_statement_text
 from ._variables_access import VariablesAccessMixin
 from ._variables_analyzer_facade import VariablesAnalyzerFacadeMixin
-from ._variables_contracts import TypedefUsageKey, VariablesContractsMixin
+from ._variables_contracts import (
+    TypedefParameterUsageSnapshot,
+    TypedefUsageKey,
+    VariablesContractsMixin,
+)
 from ._variables_dependency_usage import DependencyParameterFacts
 from ._variables_effect_flow import EffectFlowTracker
 from ._variables_execution import VariablesExecutionMixin
@@ -444,6 +448,7 @@ class VariablesAnalyzer(
         self.param_non_ui_reads_by_typedef: dict[TypedefUsageKey, set[str]] = {}
         self.param_writes_by_typedef: dict[TypedefUsageKey, set[str]] = {}
         self._alias_links: AliasLinks = AliasLinks()
+        self._ordered_alias_link_cache: tuple[tuple[Variable, Variable, str], ...] | None = None
         self._effect_flow_edges: dict[tuple[str, ...], set[tuple[str, ...]]] = defaultdict(set)
         self._effect_flow_display_names: dict[tuple[str, ...], str] = {}
         self._external_effect_sinks: set[tuple[str, ...]] = set()
@@ -469,13 +474,14 @@ class VariablesAnalyzer(
         self._analyzed_dependency_typedefs: set[TypedefUsageKey] = set()
         self._dependency_parameter_facts: dict[TypedefUsageKey, dict[str, DependencyParameterFacts]] = {}
         self._dependency_declaration_contexts: dict[TypedefUsageKey, ScopeContext] = {}
+        self._typedef_parameter_usage_state: dict[TypedefUsageKey, tuple[TypedefParameterUsageSnapshot, ...]] = {}
+        self._secure_dependency_contexts: dict[TypedefUsageKey, ScopeContext] = {}
+        self._secure_only_dependency_depth: int = 0
         self._walking_dependency_body_depth: int = 0
         self._dependency_application_seen: set[tuple[int, str, AccessKind, bool]] = set()
         self._mapping_datatype_cache: dict[tuple[str, str, str], ScalarDatatype | str | None] = {}
         self._field_datatype_cache: dict[tuple[str, str, str], ScalarDatatype | str | None] = {}
-        self._mapping_source_resolution_cache: dict[
-            tuple[int, str, str, int], tuple[Variable | None, str, list[str]]
-        ] = {}
+        self._canonical_path_cache: dict[tuple[int, tuple[str, ...], str], CanonicalPath] = {}
         self._dependency_mapping_application_seen: set[tuple[int, int, str, str]] = set()
         self._typedef_issue_scan_usage_already_recorded: bool = False
         self.moduletype_resolution_cache: dict[tuple[str, str, str], ModuleTypeDef | None] = {}

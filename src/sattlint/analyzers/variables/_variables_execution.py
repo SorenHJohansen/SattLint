@@ -45,6 +45,7 @@ from ._usage_tracker import UsageTracker
 from ._variable_traversal_support import _IGNORED_GRAPHICS_TAIL_BASENAMES
 from ._variables_contracts import (
     IssueKindSelection,
+    TypedefParameterUsageSnapshot,
     TypedefUsageKey,
     typedef_usage_key,
 )
@@ -60,7 +61,7 @@ from ._variables_contracts import (
 from ._variables_contracts import (
     should_collect_issue_kind as _should_collect_issue_kind,
 )
-from ._variables_dependency_usage import walk_dependency_typedef_once
+from ._variables_dependency_usage import walk_dependency_typedef_once, walk_dependency_typedef_secure_only
 from ._variables_mapping_refs import ordered_alias_links
 from ._variables_output_bindings import has_out_of_origin_consumer as _has_out_of_origin_consumer
 from ._variables_picture_display_support import (
@@ -145,10 +146,28 @@ _FINAL_SYNTHESIS_ISSUE_KINDS: frozenset[IssueKind] = frozenset(
 )
 
 
-def _maybe_update_status(self: object, detail: str) -> None:
+_UNSET_STATUS_SINK = object()
+
+
+def _status_updates_enabled(self: object) -> bool:
+    """Whether the lifecycle status sink exists and will accept an update."""
     update_status = getattr(self, "_update_status", None)
-    if callable(update_status):
-        update_status(detail)
+    if not callable(update_status):
+        return False
+    sink = getattr(self, "_status_update_fn", _UNSET_STATUS_SINK)
+    if sink is _UNSET_STATUS_SINK:
+        return True
+    return sink is not None
+
+
+status_updates_enabled = _status_updates_enabled
+
+
+def _maybe_update_status(self: object, detail: str) -> None:
+    if not _status_updates_enabled(self):
+        return
+    update_status = cast(Callable[[str], None], getattr(self, "_update_status", None))
+    update_status(detail)
 
 
 def _format_selected_issue_kinds(self: IssueKindSelection) -> str:
@@ -288,6 +307,7 @@ def _reset_analysis_state(self: VariablesAnalyzer) -> None:  # noqa: PLR0915
     _clear_or_set("param_non_ui_reads_by_typedef", {})
     _clear_or_set("param_writes_by_typedef", {})
     _clear_or_set("_alias_links", [])
+    self._ordered_alias_link_cache = None
     _clear_or_set("_effect_flow_edges", defaultdict[tuple[str, ...], set[tuple[str, ...]]](set))
     effect_flow_tracker = getattr(self, "_effect_flow_tracker", None)
     if effect_flow_tracker is not None:
@@ -304,11 +324,14 @@ def _reset_analysis_state(self: VariablesAnalyzer) -> None:  # noqa: PLR0915
     _clear_or_set("_analyzed_dependency_typedefs", set[TypedefUsageKey]())
     _clear_or_set("_dependency_parameter_facts", {})
     _clear_or_set("_dependency_declaration_contexts", {})
+    _clear_or_set("_typedef_parameter_usage_state", {})
+    _clear_or_set("_secure_dependency_contexts", {})
+    _clear_or_set("_secure_only_dependency_depth", 0)
     _clear_or_set("_walking_dependency_body_depth", 0)
     _clear_or_set("_dependency_application_seen", set[tuple[int, str, object, bool]]())
     _clear_or_set("_mapping_datatype_cache", {})
     _clear_or_set("_field_datatype_cache", {})
-    _clear_or_set("_mapping_source_resolution_cache", {})
+    _clear_or_set("_canonical_path_cache", {})
     _clear_or_set("_dependency_mapping_application_seen", set[tuple[int, int, str, str]]())
     _clear_or_set("_typedef_issue_scan_usage_already_recorded", False)
     _clear_or_set("datatype_leaf_index_cache", {})
@@ -553,9 +576,13 @@ def _analyze_library_dependency_typedef_usage(self: VariablesAnalyzer) -> None:
                 and not (collect_secure_candidates and _has_sequences(self, moduletype))
             ):
                 continue
-            _maybe_update_status(self, f"scanning dependency typedef {moduletype.name}")
+            if status_updates_enabled(self):
+                _maybe_update_status(self, f"scanning dependency typedef {moduletype.name}")
             td_path = [self.bp.header.name, f"TypeDef:{moduletype.name}"]
-            walk_dependency_typedef_once(self, moduletype, td_path)
+            if consumers is not None and identifier_key(moduletype.name) not in consumers:
+                walk_dependency_typedef_secure_only(self, moduletype, td_path)
+            else:
+                walk_dependency_typedef_once(self, moduletype, td_path)
     finally:
         self._issues = diverted_issues
         self._param_mapping_issue_indexes = diverted_indexes
@@ -645,7 +672,8 @@ def _collect_typedef_issues(self: VariablesAnalyzer) -> None:
         )
     ]
     for moduletype in root_moduletypes:
-        _maybe_update_status(self, f"collecting typedef issues for {moduletype.name}")
+        if status_updates_enabled(self):
+            _maybe_update_status(self, f"collecting typedef issues for {moduletype.name}")
         td_path = [self.bp.header.name, f"TypeDef:{moduletype.name}"]
         already_recorded = typedef_usage_key(moduletype) in self.param_reads_by_typedef
         previous_scan_flag = self._typedef_issue_scan_usage_already_recorded
@@ -880,6 +908,40 @@ def _is_external_typename(self: VariablesAnalyzer, typename: str) -> bool:
     return not any(identifier_key(moduletype.name) == wanted for moduletype in (bp.moduletype_defs or []))
 
 
+def _publish_typedef_parameter_usage(
+    self: VariablesAnalyzer,
+    mt: ModuleTypeDef,
+) -> None:
+    """Publish a type's parameter usage sets only when its usage changed."""
+    mt_key = typedef_usage_key(mt)
+    usage_rows: list[TypedefParameterUsageSnapshot] = []
+    for variable in mt.moduleparameters or []:
+        usage = self._get_usage(variable)
+        usage_rows.append(
+            TypedefParameterUsageSnapshot(
+                name=identifier_key(variable.name),
+                read=usage.read,
+                ui_read=usage.ui_read,
+                non_ui_read=usage.non_ui_read,
+                written=usage.written,
+            )
+        )
+    state = tuple(usage_rows)
+    states = self._typedef_parameter_usage_state
+    if states.get(mt_key) == state:
+        return
+    states[mt_key] = state
+    used_reads = {row.name for row in state if row.read}
+    used_ui_reads = {row.name for row in state if row.ui_read}
+    used_non_ui_reads = {row.name for row in state if row.non_ui_read}
+    used_writes = {row.name for row in state if row.written}
+    self.used_params_by_typedef[mt_key] = used_reads | used_writes
+    self.param_reads_by_typedef[mt_key] = used_reads
+    self.param_ui_reads_by_typedef[mt_key] = used_ui_reads
+    self.param_non_ui_reads_by_typedef[mt_key] = used_non_ui_reads
+    self.param_writes_by_typedef[mt_key] = used_writes
+
+
 def _analyze_typedef(self: VariablesAnalyzer, mt: ModuleTypeDef, path: list[str]) -> None:
     mt_key = typedef_usage_key(mt)
     if mt_key in self._analyzing_typedefs:
@@ -888,12 +950,6 @@ def _analyze_typedef(self: VariablesAnalyzer, mt: ModuleTypeDef, path: list[str]
     self._analyzing_typedefs.add(mt_key)
 
     try:
-        params = list(mt.moduleparameters or [])
-        locals_ = list(mt.localvariables or [])
-
-        env = {identifier_key(variable.name): variable for variable in params}
-        env.update({identifier_key(variable.name): variable for variable in locals_})
-
         context = build_typedef_root_context(self, mt, path)
 
         self._walk_moduledef(mt.moduledef, context, path)
@@ -901,32 +957,7 @@ def _analyze_typedef(self: VariablesAnalyzer, mt: ModuleTypeDef, path: list[str]
         self._walk_submodules(mt.submodules or [], parent_context=context, parent_path=path)
         self._walk_typedef_groupconn(mt, context, path)
 
-        used_reads = {
-            identifier_key(variable.name) for variable in (mt.moduleparameters or []) if self._get_usage(variable).read
-        }
-        used_ui_reads = {
-            identifier_key(variable.name)
-            for variable in (mt.moduleparameters or [])
-            if self._get_usage(variable).ui_read
-        }
-        used_non_ui_reads = {
-            identifier_key(variable.name)
-            for variable in (mt.moduleparameters or [])
-            if self._get_usage(variable).non_ui_read
-        }
-        used_writes = {
-            identifier_key(variable.name)
-            for variable in (mt.moduleparameters or [])
-            if self._get_usage(variable).written
-        }
-
-        used_params = used_reads | used_writes
-        self.used_params_by_typedef[mt_key] = used_params
-        self.param_reads_by_typedef[mt_key] = used_reads
-        self.param_ui_reads_by_typedef[mt_key] = used_ui_reads
-        self.param_non_ui_reads_by_typedef[mt_key] = used_non_ui_reads
-        self.param_writes_by_typedef[mt_key] = used_writes
-
+        _publish_typedef_parameter_usage(self, mt)
     finally:
         self._analyzing_typedefs.discard(mt_key)
 
@@ -948,9 +979,11 @@ def _usage_has_content(usage: VariableUsage) -> bool:
 def _apply_alias_back_propagation(self: VariablesAnalyzer) -> None:
     usage_tracker = getattr(self, "usage_tracker", None)
     peek_callable = usage_tracker.peek_usage if isinstance(usage_tracker, UsageTracker) else None
-    for parent_var, child_var, field_prefix in ordered_alias_links(self._alias_links):
-        if parent_var is child_var:
-            continue
+    ordered_links = getattr(self, "_ordered_alias_link_cache", None)
+    if ordered_links is None:
+        ordered_links = tuple(ordered_alias_links(self._alias_links))
+        self._ordered_alias_link_cache = ordered_links
+    for parent_var, child_var, field_prefix in ordered_links:
         child_usage = peek_callable(child_var) if peek_callable is not None else self._get_usage(child_var)
         if child_usage is None or not _usage_has_content(child_usage):
             continue
@@ -959,7 +992,12 @@ def _apply_alias_back_propagation(self: VariablesAnalyzer) -> None:
         if callable(merge_alias_usage):
             merge_alias_usage(child_usage, field_prefix)
             continue
-        ui_read_locations = {tuple(location) for location in child_usage.ui_usage_locations}
+        ui_keys_getter = getattr(child_usage, "ui_read_location_keys", None)
+        ui_read_locations: set[tuple[str, ...]] = (
+            cast(set[tuple[str, ...]], ui_keys_getter())
+            if callable(ui_keys_getter)
+            else {tuple(location) for location in child_usage.ui_usage_locations}
+        )
 
         for field_path, locations in (child_usage.field_reads or {}).items():
             if field_prefix and field_path:
@@ -1044,35 +1082,17 @@ def _analyze_typedef_with_context(
     self._analyzing_typedefs.add(mt_key)
 
     try:
-        self._walk_moduledef(mt.moduledef, context, path)
+        secure_only = getattr(self, "_secure_only_dependency_depth", 0) > 0
+        if not secure_only:
+            self._walk_moduledef(mt.moduledef, context, path)
         self._walk_module_code(mt.modulecode, context, path)
         self._walk_submodules(mt.submodules or [], parent_context=context, parent_path=path)
-        self._walk_typedef_groupconn(mt, context, path)
+        if not secure_only:
+            self._walk_typedef_groupconn(mt, context, path)
+        if secure_only:
+            return
 
-        used_reads = {
-            identifier_key(variable.name) for variable in (mt.moduleparameters or []) if self._get_usage(variable).read
-        }
-        used_ui_reads = {
-            identifier_key(variable.name)
-            for variable in (mt.moduleparameters or [])
-            if self._get_usage(variable).ui_read
-        }
-        used_non_ui_reads = {
-            identifier_key(variable.name)
-            for variable in (mt.moduleparameters or [])
-            if self._get_usage(variable).non_ui_read
-        }
-        used_writes = {
-            identifier_key(variable.name)
-            for variable in (mt.moduleparameters or [])
-            if self._get_usage(variable).written
-        }
-
-        self.used_params_by_typedef[mt_key] = used_reads | used_writes
-        self.param_reads_by_typedef[mt_key] = used_reads
-        self.param_ui_reads_by_typedef[mt_key] = used_ui_reads
-        self.param_non_ui_reads_by_typedef[mt_key] = used_non_ui_reads
-        self.param_writes_by_typedef[mt_key] = used_writes
+        _publish_typedef_parameter_usage(self, mt)
     finally:
         self._analyzing_typedefs.discard(mt_key)
 

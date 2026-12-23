@@ -218,12 +218,14 @@ def test_find_references_and_calls_apply_filters_and_limits(tmp_path: Path) -> N
     assert len(references) > 1
     assert len(limited_references) == 1
     assert limited_references[0] == references[0]
+    assert find_references(target, status, limit=0) == ()
 
     calls = find_calls(target)
     assert [call.name for call in calls] == ["ABS", "SIN"]
     assert find_calls(target, "abs") == tuple(call for call in calls if call.name == "ABS")
     assert find_calls(target, "MissingFunc") == ()
     assert [call.name for call in find_calls(target, limit=1)] == ["ABS"]
+    assert find_calls(target, limit=0) == ()
 
 
 def test_source_file_for_instance_uses_file_and_entry_fallbacks(tmp_path: Path) -> None:

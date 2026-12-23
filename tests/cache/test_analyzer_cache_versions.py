@@ -54,64 +54,64 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-12-23-parser-contracts-1",
-        "0bce000579161007b6dfa46a5bfb6c5347e126560b33764796c6a9de44b96997",
+        "2026-12-23-analyzer-optimizations-1",
+        "bb4d4aed6a3039b9592d2e6433d0b12fa2a6b4fde3e29e15c2fcd473dbf307f0",
     ),
     "comment-code": (
-        "2026-12-23-project-state-1",
-        "8ff82ce69e437488ca5a7719bad143fdaee3a379027fa824d518702b47ca4ec3",
+        "2026-12-23-analyzer-optimizations-1",
+        "830c7d0cfac512cb08589a2fe53ba8e9bb706dcb0226f7cccbaf481a219769ea",
     ),
     "cyclomatic-complexity": (
-        "2026-12-23-project-state-1",
-        "197d2d3057fe94e8d8f64a1a127f6a42e17ea336984227fcb605b9020b27a6e9",
+        "2026-12-23-analyzer-optimizations-1",
+        "0ca2e0c3e40766de0164ee79acf59e97d020ea692198ee4cf4b95b25391cdf5a",
     ),
     "dataflow": (
-        "2026-12-23-project-state-1",
-        "d032ceacd0e503a21d3b2c44dbf04e46739d97aca2c487d1bcbdb19f75432fdb",
+        "2026-12-23-analyzer-optimizations-1",
+        "e06519549eb0abe41c1554942900001f8465991a65f71dfaab728b47cf251217",
     ),
     "datatype-fields": (
-        "2026-12-23-project-state-1",
-        "01e5ae9769ec1c9471dd923650fe4fc8ab471c4ab0e21985c9dc4e4df6616f1a",
+        "2026-12-23-analyzer-optimizations-1",
+        "22230b77178a916177af52f708140337696b44a054f474b9c67ad983ed9851c3",
     ),
     "icf": (
-        "2026-12-23-project-state-1",
-        "28415d3d321a15034fd24ffb41184cf7f14bbaaab2c7678aedc101fede1187f9",
+        "2026-12-23-analyzer-optimizations-1",
+        "12527ccd767aed17a075bb5dcab86a5b86e56774c31d181f3604320b66172e00",
     ),
     "library-contracts": (
-        "2026-12-23-parser-contracts-1",
-        "2fa2f6e932930277b2e87cab5d630f4b84fd24e509b6858bbb1e7875ec6cef92",
+        "2026-12-23-analyzer-optimizations-1",
+        "604c085e06e5302ddb8c617999a89285de6b267710c96b355d4217481ba4ace7",
     ),
     "module-layout": (
-        "2026-12-23-project-state-1",
-        "68de47ef93016f0971bf9c5655bffa436d87be9fed180a25e7a261521b7e388f",
+        "2026-12-23-analyzer-optimizations-1",
+        "fbfa1433a80260ae17dd1755e90e7cbd460cdeba09c4f67f7a3027ebfc310b92",
     ),
     "moduletype-usage": (
-        "2026-12-23-project-state-1",
-        "ecfc6ba6c5b707823dba14e22346c3f18b634f6f12b8d0c1169dc3cfe85a50c9",
+        "2026-12-23-analyzer-optimizations-1",
+        "e1fa11e1788b782ab434721422bca723dd2fb47efe14949cd710d284833d10b2",
     ),
     "picture-display-paths": (
-        "2026-12-23-project-state-1",
-        "2c6cb8f13c1a3c2595dc901ce6904c2989b8f56dbb86f80ea7286a3b493dcac7",
+        "2026-12-23-analyzer-optimizations-1",
+        "d2938ed730d230e537880fe79c827ab081c3100da0a9d349a1360546eea469e7",
     ),
     "same-cycle": (
-        "2026-12-23-project-state-1",
-        "358b74e792dd4ab6c9ce65e5a3dc352d73ef86d3ac1ab764757838c3118e4864",
+        "2026-12-23-analyzer-optimizations-1",
+        "a7893650fcff660500b8b3917b624c2bd9a0483946a7758b0f7fd2f2d1becf4c",
     ),
     "sfc": (
-        "2026-12-23-project-state-1",
-        "4fff7bdabec29d87cb3f1f3878c14e3a047bb0174bb66d8fdd91c017b139759f",
+        "2026-12-23-analyzer-optimizations-1",
+        "de05d7b4a511b14fb530bda49ef3dfa7a5d88fc857d9bb1c60c5ee73bd1ff7b2",
     ),
     "string-capacity": (
-        "2026-12-23-project-state-1",
-        "bf14e10db2349430af5ba54483f40d18ec3f677fdd30384783111e557b5fd3cb",
+        "2026-12-23-analyzer-optimizations-1",
+        "868dc935604eef1b28964b1cc7c78cec7cae8875b620b956df4157cca1f8c8e4",
     ),
     "string-style": (
-        "2026-12-23-project-state-1",
-        "bf14e10db2349430af5ba54483f40d18ec3f677fdd30384783111e557b5fd3cb",
+        "2026-12-23-analyzer-optimizations-1",
+        "868dc935604eef1b28964b1cc7c78cec7cae8875b620b956df4157cca1f8c8e4",
     ),
     "variables": (
-        "2026-12-23-project-state-1",
-        "4320b050502e792860fbe4661f1d88f7069e6603f76bb3e27eb034280c0c2e6d",
+        "2026-12-23-analyzer-optimizations-1",
+        "a24db3ea5c5116478ff4fbc711f4e88ee735e5178cbfe5685c9d9987e07eacb5",
     ),
 }
 

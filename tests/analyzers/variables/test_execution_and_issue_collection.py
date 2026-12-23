@@ -114,6 +114,7 @@ def _typedef_analysis_helper(
 
     return SimpleNamespace(
         _analyzing_typedefs={TypedefUsageKey("", identifier_key("ChildType"))},
+        _typedef_parameter_usage_state={},
         _contexts_by_module_path={},
         _append_issue=_record_collision,
         _get_usage=_usage_for,

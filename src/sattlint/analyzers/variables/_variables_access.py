@@ -41,9 +41,22 @@ def _canonical_path(
     variable: Variable,
     field_path: str | None,
 ) -> CanonicalPath:
+    cache = getattr(self, "_canonical_path_cache", None)
+    normalized_field_path = field_path or ""
+    if cache is not None:
+        cache_key = (id(variable), tuple(module_path), normalized_field_path)
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+        segments = [*list(module_path), variable.name]
+        if normalized_field_path:
+            segments.extend([part for part in normalized_field_path.split(".") if part])
+        canonical = CanonicalPath(tuple(segments))
+        cache[cache_key] = canonical
+        return canonical
     segments = [*list(module_path), variable.name]
-    if field_path:
-        segments.extend([part for part in field_path.split(".") if part])
+    if normalized_field_path:
+        segments.extend([part for part in normalized_field_path.split(".") if part])
     return CanonicalPath(tuple(segments))
 
 
@@ -97,6 +110,12 @@ def _mark_ref_access(
     *,
     is_ui_read: bool = False,
 ) -> None:
+    if getattr(self, "_secure_only_dependency_depth", 0) > 0:
+        variable, field_path, decl_module_path, decl_display = context.resolve_variable(full_ref)
+        if variable is not None:
+            _record_secure_candidate_access(self, variable, field_path, decl_module_path, decl_display, kind)
+        return
+
     base_name, separator, remainder = full_ref.partition(".")
     base = identifier_key(base_name)
     local_field_path = remainder if separator else ""
@@ -459,6 +478,10 @@ def _mark_record_wide_builtin_access(
     is_ui_read: bool = False,
 ) -> None:
     resolved_var, resolved_field_prefix, _decl_path, _decl_display = context.resolve_variable(syntactic_ref)
+    if getattr(self, "_secure_only_dependency_depth", 0) > 0:
+        if resolved_var is not None and isinstance(resolved_var.datatype, ScalarDatatype):
+            _mark_ref_access(self, syntactic_ref, context, path, kind, is_ui_read=is_ui_read)
+        return
     if resolved_var is None:
         site = _site_str(self)
         raise ValueError(

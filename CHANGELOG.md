@@ -33,6 +33,13 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Changed
 
+- Variable analysis now scans non-consumer dependency sequence types only for
+  secure-candidate facts, caches member paths, parameter usage, effect keys,
+  and canonical access paths per run, and resolves each mapping source and
+  function-call status signature once. Inspect queries pass limits into the
+  parser index and reuse cached module-type definitions, while analyzer status
+  updates skip formatting when the sink is disabled. Analyzer report cache
+  versions and the resolution foundation pin are refreshed.
 - Project loading now shares one parser load session and its lookup, sidecar,
   companion, and AST cache handles across a target run, reverse-consumer batch,
   read-only inspect load, and cache refresh. Root inventories, discovery plans,

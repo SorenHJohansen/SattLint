@@ -428,8 +428,8 @@
   },
   "src/sattlint/analyzers/variables/_variables_execution.py": {
     "any": 0,
-    "cast": 13,
-    "object": 10,
+    "cast": 15,
+    "object": 11,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -451,7 +451,7 @@
     "any": 0,
     "cast": 0,
     "object": 4,
-    "pyright": 0,
+    "pyright": 1,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variables_picture_display_support.py": {
@@ -470,8 +470,8 @@
   },
   "src/sattlint/analyzers/variables/_variables_submodules.py": {
     "any": 0,
-    "cast": 3,
-    "object": 7,
+    "cast": 5,
+    "object": 8,
     "pyright": 1,
     "type_ignore": 1
   },
@@ -1600,6 +1600,13 @@
     "cast": 0,
     "object": 22,
     "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/analyzers/variables/test_variables_analysis_behavior.py": {
+    "any": 0,
+    "cast": 26,
+    "object": 17,
+    "pyright": 2,
     "type_ignore": 0
   },
   "tests/analyzers/variables/test_variables_contracts_coverage.py": {

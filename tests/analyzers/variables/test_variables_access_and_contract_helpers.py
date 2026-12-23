@@ -857,6 +857,7 @@ def test_variables_contracts_cover_guard_branches(monkeypatch: pytest.MonkeyPatc
         _raise_missing_typedef,
     )
     missing_typedef_inst = _ns(
+        moduletype_resolution_cache={},
         _selected_issue_kinds={IssueKind.STRING_MAPPING_MISMATCH},
         bp=_ns(),
         unavailable_libraries=set(),
@@ -875,6 +876,7 @@ def test_variables_contracts_cover_guard_branches(monkeypatch: pytest.MonkeyPatc
         _resolve_typedef,
     )
     resolved_inst = _ns(
+        moduletype_resolution_cache={},
         _selected_issue_kinds={IssueKind.STRING_MAPPING_MISMATCH},
         bp=_ns(),
         unavailable_libraries=set(),
@@ -899,6 +901,7 @@ def test_variables_contracts_skip_an_instance_whose_default_resolution_is_missin
 
     inst = _ns(moduletype_name="MissingType", parametermappings=[_ns(target={"var_name": "Required"})])
     unknown_resolver = _ns(
+        moduletype_resolution_cache={},
         _selected_issue_kinds={IssueKind.STRING_MAPPING_MISMATCH},
         bp=_ns(),
         unavailable_libraries=set(),

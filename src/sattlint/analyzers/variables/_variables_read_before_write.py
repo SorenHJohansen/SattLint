@@ -82,9 +82,9 @@ def _analyze_module(
         reads = () if fact.block_kind is BlockKind.EQUATION else fact.reads
         for read in reads:
             if _is_read_before_write(read, module_path, initialized_roots):
-                if any(read.key[: len(key)] == key for key in supplied_writes):
+                if _has_write_prefix(supplied_writes, read.key):
                     continue
-                if context is not None and not any(read.key[: len(key)] == key for key in local_writes):
+                if context is not None and not _has_write_prefix(local_writes, read.key):
                     variable, _, _, _ = context.resolve_variable(read.base_display_name)
                     if variable is not None:
                         usage = self.get_usage(variable)
@@ -117,6 +117,11 @@ def _is_read_before_write(
     return read.root_key not in initialized_roots
 
 
+def _has_write_prefix(write_keys: set[tuple[str, ...]], read_key: tuple[str, ...]) -> bool:
+    """Whether any write key names *read_key* or one of its enclosing paths."""
+    return any(read_key[:length] in write_keys for length in range(len(read_key), -1, -1))
+
+
 def _report_issue(
     self: VariablesAnalyzer,
     module_path: tuple[str, ...],
@@ -135,4 +140,4 @@ def _report_issue(
     self.append_issue(issue)
 
 
-__all__ = ["collect_read_before_write_issues"]
+__all__ = ["_has_write_prefix", "collect_read_before_write_issues"]
