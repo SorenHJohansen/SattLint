@@ -2533,6 +2533,13 @@
     "pyright": 1,
     "type_ignore": 1
   },
+  "tests/project/test_batch_loading.py": {
+    "any": 0,
+    "cast": 3,
+    "object": 17,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/project/test_combined_consumer_loading.py": {
     "any": 0,
     "cast": 0,

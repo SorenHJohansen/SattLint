@@ -33,6 +33,11 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Changed
 
+- Headless analysis runs without streaming progress now load all configured
+  targets and their reverse consumers in one shared parser batch, preserving
+  per-target findings, failures, skipped targets, cache metadata, and
+  completeness records. Interactive and streaming progress paths keep
+  per-target loading.
 - Library contract identity checks and alarm integrity now read configured
   parameter values from parser module contracts and parameter bindings instead
   of AST fallbacks. Unresolved contract paths are treated as unconfigured, and

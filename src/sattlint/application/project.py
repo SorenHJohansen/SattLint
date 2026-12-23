@@ -104,12 +104,23 @@ def _iter_loaded_projects(
     emit_output_fn: Callable[..., None] | None = None,
     progress_fn: ProgressCallback | None = None,
 ) -> Iterator[LoadedProject]:
+    resolved_emit_output = emit_output if emit_output_fn is None else emit_output_fn
+    if load_project_fn is None and progress_fn is None:
+        return analysis_loading_module.iter_loaded_projects_batch(
+            cfg,
+            refresh_ast=refresh_ast,
+            require_analyzed_targets_fn=require_analyzed_targets_fn,
+            load_project_fn=load_project,
+            emit_output_fn=resolved_emit_output,
+            failure_sink=failure_sink,
+            get_cache_dir_fn=get_cache_dir,
+        )
     return analysis_loading_module.iter_loaded_projects(
         cfg,
         refresh_ast=refresh_ast,
         require_analyzed_targets_fn=require_analyzed_targets_fn,
         load_project_fn=load_project if load_project_fn is None else load_project_fn,
-        emit_output_fn=emit_output if emit_output_fn is None else emit_output_fn,
+        emit_output_fn=resolved_emit_output,
         failure_sink=failure_sink,
         progress_fn=progress_fn,
     )

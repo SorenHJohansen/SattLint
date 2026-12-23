@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import os
 from collections import defaultdict
-from collections.abc import Callable, Generator, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
@@ -17,6 +18,7 @@ from sattlint.parser_api import (
     LoadValidation,
     ProjectLoadError,
     ProjectLookup,
+    TargetLoadResult,
     code_ext_candidates,
 )
 
@@ -36,6 +38,7 @@ from ..core.instrumentation import (
     instrumentation_session,
     record_counter_stage_timings,
     record_entry_stated,
+    record_parser_load_stats,
     record_root_listing,
     track_stage,
 )
@@ -48,12 +51,19 @@ from ..graphics.graphics_context_helpers import (
     resolve_graphics_companion_path,
 )
 from ..graphics.validation import picture_display_asset_probe_paths
-from ..models.measurements import MeasurementSnapshot, PipelineStage
+from ..models.measurements import (
+    CounterSnapshot,
+    MeasurementSnapshot,
+    PipelineStage,
+    StageDuration,
+    StageTimings,
+)
 from ..models.project_graph import ProjectGraph
 from ..utils.casefolding import unit_key
 from ..utils.root_order import ordered_roots
 from .loader_config import build_parser_binding, validate_loader_config
 from .loading_support import (
+    ReverseConsumerDiscovery,
     _attach_analysis_cache_metadata,
     _collect_analysis_timings,
     _emit_debug_load_summary,
@@ -72,7 +82,10 @@ from .parser_adapter import (
     find_dependency_path,
     load_parser_project,
     load_parser_project_batch,
+    load_parser_project_results,
     load_parser_projects,
+    parser_project_batch_from_results,
+    parser_project_from_result,
     read_dependency_names,
     with_load_options,
 )
@@ -388,6 +401,222 @@ def _new_load_session(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _PreloadedTargetLoad:
+    """Parser outcomes one batch already produced for a target's load.
+
+    ``results`` holds the target and its reverse consumers keyed by the exact
+    target spelling the per-target loader requests. The owning load still
+    builds its own analysis graph, cache manifest, and diagnostics from these
+    immutable parser projects.
+    """
+
+    target_name: str
+    cache_dir: Path | None
+    reverse_discovery: ReverseConsumerDiscovery
+    results: Mapping[str, TargetLoadResult]
+
+
+_PRELOADED_TARGET_LOAD: ContextVar[_PreloadedTargetLoad | None] = ContextVar(
+    "sattlint_preloaded_target_load", default=None
+)
+
+
+@contextmanager
+def _using_preloaded_target_load(preloaded: _PreloadedTargetLoad) -> Generator[None]:
+    """Expose one preloaded target's parser outcomes to its load call."""
+    token = _PRELOADED_TARGET_LOAD.set(preloaded)
+    try:
+        yield
+    finally:
+        _PRELOADED_TARGET_LOAD.reset(token)
+
+
+def _active_preloaded_target_load(target_name: str) -> _PreloadedTargetLoad | None:
+    preloaded = _PRELOADED_TARGET_LOAD.get()
+    if preloaded is None or unit_key(preloaded.target_name) != unit_key(target_name):
+        return None
+    return preloaded
+
+
+def _discover_reverse_consumers(
+    cfg: ConfigDict,
+    *,
+    binding: ParserProjectBinding,
+    selected_target: str,
+    require_analyzed_targets_fn: Callable[[ConfigDict], list[str]],
+) -> ReverseConsumerDiscovery:
+    return discover_reverse_library_consumers(
+        cfg,
+        selected_target=selected_target,
+        find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
+        read_dependency_names_fn=lambda deps_path: (
+            list(read_dependency_names(deps_path)) if deps_path is not None else []
+        ),
+        require_analyzed_targets_fn=require_analyzed_targets_fn,
+    )
+
+
+def _record_preloaded_parser_stats(results: Sequence[TargetLoadResult | None]) -> None:
+    """Record the shared parser pass once in the observing preload scope."""
+    for result in results:
+        if result is None or result.project is None:
+            continue
+        project = result.project
+        record_parser_load_stats(project.load_stats, cache_enabled=project.cache_info.enabled)
+        return
+
+
+def _merge_counter_snapshots(first: CounterSnapshot, second: CounterSnapshot) -> CounterSnapshot:
+    """Sum two counter snapshots while keeping one parser-cache enablement flag."""
+    return CounterSnapshot(
+        files_hashed=first.files_hashed + second.files_hashed,
+        bytes_hashed=first.bytes_hashed + second.bytes_hashed,
+        entries_stated=first.entries_stated + second.entries_stated,
+        root_listings=first.root_listings + second.root_listings,
+        sidecar_reads=first.sidecar_reads + second.sidecar_reads,
+        report_probes=first.report_probes + second.report_probes,
+        ast_cache_hits=first.ast_cache_hits + second.ast_cache_hits,
+        ast_cache_misses=first.ast_cache_misses + second.ast_cache_misses,
+        parser_lookup_hits=first.parser_lookup_hits + second.parser_lookup_hits,
+        parser_lookup_misses=first.parser_lookup_misses + second.parser_lookup_misses,
+        ast_decode_ms=round(first.ast_decode_ms + second.ast_decode_ms, 3),
+        ast_freeze_ms=round(first.ast_freeze_ms + second.ast_freeze_ms, 3),
+        parser_cache_enabled=(
+            first.parser_cache_enabled if first.parser_cache_enabled is not None else second.parser_cache_enabled
+        ),
+    )
+
+
+def _merge_stage_timings(first: StageTimings, second: StageTimings) -> StageTimings:
+    """Sum stage durations, keeping each stage's first-seen order."""
+    totals: dict[PipelineStage, float] = {}
+    for entry in (*first.durations, *second.durations):
+        totals[entry.stage] = totals.get(entry.stage, 0.0) + entry.duration_ms
+    return StageTimings(
+        durations=tuple(
+            StageDuration(stage=stage, duration_ms=round(duration_ms, 3)) for stage, duration_ms in totals.items()
+        )
+    )
+
+
+def _attach_shared_load_measurement(graph: ProjectGraph, measurement: MeasurementSnapshot) -> None:
+    """Attach the one shared batch measurement to the first loaded target graph."""
+    graph.counters = _merge_counter_snapshots(measurement.counters, graph.counters)
+    graph.stage_timings = _merge_stage_timings(measurement.stage_timings, graph.stage_timings)
+
+
+def _preload_target_loads(
+    cfg: ConfigDict,
+    *,
+    target_names: Sequence[str],
+    skip_keys: frozenset[str],
+    require_analyzed_targets_fn: Callable[[ConfigDict], list[str]],
+    get_cache_dir_fn: Callable[[], Path | None],
+) -> dict[str, _PreloadedTargetLoad]:
+    """Load every non-skipped target and reverse consumer in one parser pass.
+
+    Targets that fail the size preflight or any setup check are left out so
+    their ordinary per-target load still reports the failure. A parser pass
+    that cannot produce outcomes returns an empty map and lets the caller use
+    the per-target load path for every target; that fallback preserves failure
+    isolation at the cost of the shared pass.
+    """
+    pending = [name for name in target_names if unit_key(name) not in skip_keys]
+    if not pending:
+        return {}
+    try:
+        validate_loader_config(cfg)
+    except (TypeError, ValueError):
+        return {}
+    preflight_targets: list[str] = []
+    for name in pending:
+        try:
+            _enforce_input_limits(cfg, target_name=name, target_names=target_names)
+        except (OSError, TypeError, ValueError):
+            continue
+        preflight_targets.append(name)
+    if not preflight_targets:
+        return {}
+    try:
+        cache_dir = get_cache_dir_fn()
+        binding = build_parser_binding(cfg, parser_cache_dir=cache_dir)
+        session_lookup = _active_session_lookup(binding)
+        if session_lookup is not None:
+            binding = replace(binding, _lookup=session_lookup)
+    except (OSError, TypeError, ValueError):
+        return {}
+    discoveries: dict[str, ReverseConsumerDiscovery] = {}
+    for name in preflight_targets:
+        discoveries[unit_key(name)] = _discover_reverse_consumers(
+            cfg,
+            binding=binding,
+            selected_target=name,
+            require_analyzed_targets_fn=require_analyzed_targets_fn,
+        )
+    requested_names: list[str] = []
+    requested_keys: set[str] = set()
+    for name in preflight_targets:
+        discovery = discoveries[unit_key(name)]
+        candidates = [name, *(consumer for consumer, _directory in discovery.load_targets)]
+        for candidate in candidates:
+            key = unit_key(candidate)
+            if key in requested_keys:
+                continue
+            requested_keys.add(key)
+            requested_names.append(candidate)
+    raw_results = load_parser_project_results(binding, requested_names, validate=LoadValidation.INVOKED)
+    _record_preloaded_parser_stats(list(raw_results.values()))
+    raw_by_key = {unit_key(name): result for name, result in raw_results.items()}
+
+    def result_for(name: str) -> TargetLoadResult:
+        result = raw_results.get(name)
+        if result is None:
+            result = raw_by_key.get(unit_key(name))
+        if result is None:
+            return TargetLoadResult(target=name, error=ProjectLoadError(name, "target was not loaded"))
+        if result.target != name:
+            return replace(result, target=name)
+        return result
+
+    preloaded: dict[str, _PreloadedTargetLoad] = {}
+    for name in preflight_targets:
+        discovery = discoveries[unit_key(name)]
+        results = {
+            candidate: result_for(candidate)
+            for candidate in (name, *(consumer for consumer, _directory in discovery.load_targets))
+        }
+        preloaded[unit_key(name)] = _PreloadedTargetLoad(
+            target_name=name,
+            cache_dir=cache_dir,
+            reverse_discovery=discovery,
+            results=results,
+        )
+    return preloaded
+
+
+def _report_target_load_failure(
+    cfg: ConfigDict,
+    target_name: str,
+    exc: BaseException,
+    *,
+    failure_sink: Callable[[str, LoadFailureDetail], None] | None,
+    emit_output_fn: Callable[..., None],
+) -> None:
+    detail = describe_load_failure(target_name, exc)
+    log_load_failure(
+        f"Failed to load analysis target {target_name!r}",
+        exc=exc,
+        logger=log,
+        debug=debug_enabled(cfg),
+    )
+    if failure_sink is not None:
+        failure_sink(target_name, detail)
+    emit_output_fn(f"\n=== Target: {target_name} ===")
+    emit_output_fn("? Failed to load target:")
+    emit_output_fn(detail.message)
+
+
 def validate_target_inputs(
     cfg: ConfigDict,
     *,
@@ -465,18 +694,13 @@ def iter_loaded_projects(
                     collect_stage_timings=_collect_analysis_timings(cfg),
                 )
             except (OSError, RuntimeError, ValueError, ProjectLoadError) as exc:
-                detail = describe_load_failure(target_name, exc)
-                log_load_failure(
-                    f"Failed to load analysis target {target_name!r}",
-                    exc=exc,
-                    logger=log,
-                    debug=debug_enabled(cfg),
+                _report_target_load_failure(
+                    cfg,
+                    target_name,
+                    exc,
+                    failure_sink=failure_sink,
+                    emit_output_fn=emit_output_fn,
                 )
-                if failure_sink is not None:
-                    failure_sink(target_name, detail)
-                emit_output_fn(f"\n=== Target: {target_name} ===")
-                emit_output_fn("? Failed to load target:")
-                emit_output_fn(detail.message)
                 if progress_fn is not None:
                     # A failed target still finishes: the status bar must move past
                     # it instead of counting it as outstanding work forever.
@@ -496,6 +720,79 @@ def iter_loaded_projects(
             # previous graph alive alongside it. The sampler decides whether the
             # allocator also needs a release; doing that per target cost more
             # time than the memory it returned.
+            del project_bp, graph
+            memory_sampler.release_if_grown()
+
+
+def iter_loaded_projects_batch(
+    cfg: ConfigDict,
+    *,
+    refresh_ast: bool,
+    require_analyzed_targets_fn: Callable[[ConfigDict], list[str]],
+    load_project_fn: Callable[..., tuple[BasePicture, ProjectGraph]],
+    emit_output_fn: Callable[..., None],
+    failure_sink: Callable[[str, LoadFailureDetail], None] | None = None,
+    get_cache_dir_fn: Callable[[], Path | None] | None = None,
+) -> Iterator[LoadedProject]:
+    """Load every analysis target in one parser pass, then yield each graph.
+
+    This path serves runs that do not stream per-target progress. The parser
+    shares discovery, parsing, and validation across the target roots and their
+    reverse consumers; each target still gets its own analysis graph, failure
+    record, cache manifest, and completeness state in configured order. Targets
+    proven current by the caller remain skipped.
+    """
+    _reset_source_size_snapshot()
+    target_names = require_analyzed_targets_fn(cfg)
+    skip_keys = _skip_keys_for(cfg, target_names)
+    resolve_cache_dir = cache_module.get_cache_dir_or_none if get_cache_dir_fn is None else get_cache_dir_fn
+    memory_sampler = MemoryReleaseSampler()
+    with parser_discovery_session(cfg, targets=target_names):
+        with instrumentation_session() as preload_instrumentation:
+            preloaded_by_key = _preload_target_loads(
+                cfg,
+                target_names=target_names,
+                skip_keys=skip_keys,
+                require_analyzed_targets_fn=require_analyzed_targets_fn,
+                get_cache_dir_fn=resolve_cache_dir,
+            )
+            record_counter_stage_timings()
+            preload_measurement = preload_instrumentation.snapshot()
+        shared_measurement: MeasurementSnapshot | None = preload_measurement if preloaded_by_key else None
+        for target_name in target_names:
+            if unit_key(target_name) in skip_keys:
+                continue
+            preloaded = preloaded_by_key.pop(unit_key(target_name), None)
+            try:
+                if preloaded is None:
+                    project_bp, graph = load_project_fn(
+                        cfg,
+                        target_name=target_name,
+                        refresh_ast=refresh_ast,
+                        collect_stage_timings=_collect_analysis_timings(cfg),
+                    )
+                else:
+                    with _using_preloaded_target_load(preloaded):
+                        project_bp, graph = load_project_fn(
+                            cfg,
+                            target_name=target_name,
+                            refresh_ast=refresh_ast,
+                            collect_stage_timings=_collect_analysis_timings(cfg),
+                        )
+            except (OSError, RuntimeError, ValueError, ProjectLoadError) as exc:
+                _report_target_load_failure(
+                    cfg,
+                    target_name,
+                    exc,
+                    failure_sink=failure_sink,
+                    emit_output_fn=emit_output_fn,
+                )
+                continue
+            if shared_measurement is not None:
+                _attach_shared_load_measurement(graph, shared_measurement)
+                shared_measurement = None
+            _emit_debug_load_summary(cfg, target_name=target_name, graph=graph, emit_output_fn=emit_output_fn)
+            yield target_name, project_bp, graph
             del project_bp, graph
             memory_sampler.release_if_grown()
 
@@ -726,8 +1023,12 @@ def _load_parser_graph(
 ) -> ProjectGraph:
     graph = ProjectGraph()
     root_names = [target_name, *extra_roots]
+    preloaded = _active_preloaded_target_load(target_name) if not extra_roots else None
     if reverse_consumers:
-        batch = load_parser_project_batch(binding, target_name, reverse_consumers, validate=validate)
+        if preloaded is not None:
+            batch = parser_project_batch_from_results(target_name, reverse_consumers, preloaded.results)
+        else:
+            batch = load_parser_project_batch(binding, target_name, reverse_consumers, validate=validate)
         if batch.target_project is None:
             raise batch.target_error or ProjectLoadError(target_name, "target was not loaded")
         build_project_analysis(
@@ -758,7 +1059,13 @@ def _load_parser_graph(
             )
             attach_parser_project(graph, result.project)
         return graph
-    project = load_parser_project(binding, root_names, validate=validate)
+    if preloaded is not None:
+        result = preloaded.results.get(target_name)
+        if result is None:
+            result = TargetLoadResult(target=target_name, error=ProjectLoadError(target_name, "target was not loaded"))
+        project = parser_project_from_result(result)
+    else:
+        project = load_parser_project(binding, root_names, validate=validate)
     build_project_analysis(
         project,
         graph,
@@ -866,7 +1173,7 @@ def load_project(
     return project_bp, graph
 
 
-def _load_project_measured(
+def _load_project_measured(  # noqa: PLR0915 - keeps the per-target load phases in one place
     cfg: ConfigDict,
     target_name: str | None = None,
     *,
@@ -883,7 +1190,8 @@ def _load_project_measured(
     targets = require_analyzed_targets_fn(cfg)
     selected_target = target_name or targets[0]
     _enforce_input_limits(cfg, target_name=selected_target, target_names=targets)
-    cache_dir = get_cache_dir_fn()
+    preloaded = _active_preloaded_target_load(selected_target)
+    cache_dir = preloaded.cache_dir if preloaded is not None else get_cache_dir_fn()
 
     def build_project_view(root_bp: BasePicture, graph: ProjectGraph) -> BasePicture:
         return _project_analysis_picture(root_bp, graph)
@@ -922,15 +1230,15 @@ def _load_project_measured(
     session_lookup = _active_session_lookup(binding)
     if session_lookup is not None:
         binding = replace(binding, _lookup=session_lookup)
-    reverse_discovery = discover_reverse_library_consumers(
-        cfg,
-        selected_target=selected_target,
-        find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
-        read_dependency_names_fn=lambda deps_path: (
-            list(read_dependency_names(deps_path)) if deps_path is not None else []
-        ),
-        require_analyzed_targets_fn=require_analyzed_targets_fn,
-    )
+    if preloaded is None:
+        reverse_discovery = _discover_reverse_consumers(
+            cfg,
+            binding=binding,
+            selected_target=selected_target,
+            require_analyzed_targets_fn=require_analyzed_targets_fn,
+        )
+    else:
+        reverse_discovery = preloaded.reverse_discovery
     reverse_consumers = tuple(name for name, _directory in reverse_discovery.load_targets)
     load_validation = validate or LoadValidation.INVOKED
     if reverse_consumers:

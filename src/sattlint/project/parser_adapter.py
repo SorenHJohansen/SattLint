@@ -302,14 +302,21 @@ class ParserProjectBatch:
     consumer_results: tuple[tuple[str, TargetLoadResult], ...]
 
 
-def _load_parser_project_many(
+def load_parser_project_results(
     binding: ParserProjectBinding,
     targets: Sequence[str],
     *,
-    validate: LoadValidation,
+    validate: LoadValidation = LoadValidation.INVOKED,
 ) -> dict[str, TargetLoadResult]:
+    """Load ``targets`` in one parser pass and return each raw target outcome.
+
+    The caller consumes each successful target's project inside its own load
+    instrumentation, so this seam does not record the shared parser load stats.
+    ``load_parser_project``, ``load_parser_project_batch``, and
+    ``load_parser_projects`` keep the ordinary single-pass stats recording.
+    """
     with track_stage(PipelineStage.PARSER_LOAD):
-        results = SattLineProject.load_many(
+        return SattLineProject.load_many(
             roots=binding.roots,
             mode=binding.parser_mode(),
             targets=targets,
@@ -319,12 +326,67 @@ def _load_parser_project_many(
             load_graphics=binding.load_graphics,
             load_distribution=binding.load_distribution,
         )
+
+
+def _load_parser_project_many(
+    binding: ParserProjectBinding,
+    targets: Sequence[str],
+    *,
+    validate: LoadValidation,
+) -> dict[str, TargetLoadResult]:
+    results = load_parser_project_results(binding, targets, validate=validate)
     for result in results.values():
         project = result.project
         if project is not None:
             record_parser_load_stats(project.load_stats, cache_enabled=project.cache_info.enabled)
             break
     return results
+
+
+def parser_project_from_result(result: TargetLoadResult) -> SattLineProject:
+    """Return the loaded project for a raw target result or raise its failure.
+
+    Parser cycle errors keep SattLint's :class:`CircularDependencyError` type,
+    matching the single-target ``load_parser_project`` contract.
+    """
+    if result.project is not None:
+        return result.project
+    error = result.error or ProjectLoadError(result.target, "target was not loaded")
+    cycle = _cycle_error_for(error)
+    if cycle is not None:
+        raise cycle
+    raise error
+
+
+def parser_project_batch_from_results(
+    target_name: str,
+    consumer_names: Sequence[str],
+    raw_results: Mapping[str, TargetLoadResult],
+) -> ParserProjectBatch:
+    """Build a parser batch outcome from already loaded raw target results."""
+    target_result = raw_results.get(target_name)
+    if target_result is None:
+        target_project: SattLineProject | None = None
+        target_error: ProjectLoadError | CircularDependencyError | None = ProjectLoadError(
+            target_name, "target was not loaded"
+        )
+    elif target_result.project is not None:
+        target_project = target_result.project
+        target_error = None
+    else:
+        target_project = None
+        raw_error = target_result.error or ProjectLoadError(target_name, "target was not loaded")
+        target_error = _cycle_error_for(raw_error) or raw_error
+    consumer_results = tuple(
+        (name, _normalized_consumer_result(name, raw_results.get(name)))
+        for name in consumer_names
+        if unit_key(name) != unit_key(target_name)
+    )
+    return ParserProjectBatch(
+        target_project=target_project,
+        target_error=target_error,
+        consumer_results=consumer_results,
+    )
 
 
 def _normalized_consumer_result(target: str, result: TargetLoadResult | None) -> TargetLoadResult:
@@ -383,29 +445,7 @@ def load_parser_project_batch(
         seen.add(key)
         names.append(name)
     raw = _load_parser_project_many(binding, names, validate=validate)
-    target_result = raw.get(target_name)
-    if target_result is None:
-        target_project: SattLineProject | None = None
-        target_error: ProjectLoadError | CircularDependencyError | None = ProjectLoadError(
-            target_name, "target was not loaded"
-        )
-    elif target_result.project is not None:
-        target_project = target_result.project
-        target_error = None
-    else:
-        target_project = None
-        raw_error = target_result.error or ProjectLoadError(target_name, "target was not loaded")
-        target_error = _cycle_error_for(raw_error) or raw_error
-    consumer_results = tuple(
-        (name, _normalized_consumer_result(name, raw.get(name)))
-        for name in consumer_names
-        if unit_key(name) != unit_key(target_name)
-    )
-    return ParserProjectBatch(
-        target_project=target_project,
-        target_error=target_error,
-        consumer_results=consumer_results,
-    )
+    return parser_project_batch_from_results(target_name, consumer_names, raw)
 
 
 def _cycle_error_for(error: ProjectLoadError) -> CircularDependencyError | None:
@@ -727,7 +767,10 @@ __all__ = [
     "find_dependency_path",
     "load_parser_project",
     "load_parser_project_batch",
+    "load_parser_project_results",
     "load_parser_projects",
+    "parser_project_batch_from_results",
+    "parser_project_from_result",
     "read_dependency_names",
     "record_missing_library",
     "with_load_options",

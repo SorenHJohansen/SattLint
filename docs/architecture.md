@@ -110,7 +110,9 @@ flowchart LR
 The application layer is the seam shared by both surfaces:
 
 - `application/project.py` exposes project iteration, target loading, library
-  detection, source selection, and parser AST cache refresh.
+  detection, source selection, and parser AST cache refresh. Headless runs
+  without streaming progress use the shared parser batch, while progress and
+  UI paths keep per-target iteration.
 - `application/analyze.py` exposes the public analysis actions.
 - `application/checks.py` owns a run: analyzer selection, self-check, target
   iteration, per-run analyzers, cancellation, and run persistence.

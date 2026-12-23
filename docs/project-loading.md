@@ -183,6 +183,21 @@ completeness can report them or `analyze --include-parser-diagnostics` can
 surface them. Structural findings that SattLint can prove are left to the owning
 analyzer.
 
+## Target batches for headless analysis
+
+A headless analysis run without streaming progress loads its configured targets
+in one parser `load_many` pass. The parser shares discovery, parsing, and
+validation across the target roots and their reverse consumers while every
+target keeps its own analysis graph, diagnostics, failures, cache manifest, and
+completeness record. A failed target never enters an analyzer as a complete
+project, and targets whose reports the run already proved current stay skipped
+before the batch starts.
+
+Interactive and streaming runs keep the per-target `iter_loaded_projects`
+loader so progress events and status updates still arrive in target order. The
+batch path only changes how those targets are parsed, not the reports,
+warnings, findings, or failure records they produce.
+
 ## Program batches for ICF
 
 ICF validation references programs that are often not analysis targets. Loading
