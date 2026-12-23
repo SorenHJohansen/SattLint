@@ -11,7 +11,8 @@
 ## Codebase Exploration
 
 - Use Semble for discovery before reading broadly or grepping: where something lives, who calls it, which analyzers or modules implement a behavior, which tests cover a seam, or what similar code already exists. Run one focused query, then navigate to the returned path and line instead of searching the same content again.
-- Use `read`, `grep`, and `glob` when the target is already known: a file named by the task or plan, a single symbol or literal, a config key, or when a Semble query misses. Do not force Semble for a one-line lookup, and do not repeat a search it already answered.
+- In Code Mode, call `tools.semble.search({ query, repo: "<active checkout or worktree path>", content: "all" })` through `execute`, then use `find_related` on the best hit only when callers, tests, or similar implementations are needed. Point `repo` at the checkout or worktree being edited so uncommitted code is indexed.
+- Use `read`, `grep`, `rg`, and `glob` when the target is already known: a file named by the task or plan, a single symbol or literal, a config key, or when a Semble query misses. Do not force Semble for a one-line lookup, and do not repeat a search it already answered.
 - When a change crosses modules, name the discovery query and its top hit in the change summary, so the route can be checked without redoing the search.
 
 ## Quick Reference
