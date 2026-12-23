@@ -59,5 +59,6 @@ Review for:
 7. Public repository: describe behavior, not origin. No internal identifiers,
    private names, rule IDs, or non-public project names in human-readable text.
 
-If the change is clean, state that plainly. If a claim needs execution, say which
-command the parent should run.
+Return only `severity path:line: issue` per finding, or exactly `No findings`.
+Do not restate clean checklist categories, file summaries, or parent verification
+commands. Mention a command only when it is required to explain a blocker.
