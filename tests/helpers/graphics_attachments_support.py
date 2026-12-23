@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from sattlint.graphics.picture_display_paths import PictureDisplayOccurrence, PictureDisplayPathDiagnostic
 from sattlint.graphics.validation import GraphicsCompositeRecord, PictureDisplayRecord
 from sattlint.models.project_graph import GraphicsAttachments, ProjectGraph
-from sattlint.parser_api import BasePicture, GraphicsBinding
+from sattlint.parser_api import BasePicture, GraphicsBinding, SattLineProgram, SattLineProject
 
 
 def graphics_attachments(
@@ -37,8 +37,9 @@ def graphics_attachments(
 
 
 def graph_with_attachments(base_picture: BasePicture, attachments: GraphicsAttachments) -> ProjectGraph:
-    program_name = base_picture.name or base_picture.header.name
-    graph = ProjectGraph(ast_by_name={program_name: base_picture})
+    program_name = base_picture.program_name or base_picture.name or base_picture.header.name
+    project = SattLineProject.from_programs({program_name: SattLineProgram(name=program_name, code=base_picture)})
+    graph = ProjectGraph(project=project)
     graph.graphics_attachments[program_name] = attachments
     return graph
 

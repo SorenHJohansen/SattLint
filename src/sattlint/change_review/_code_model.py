@@ -57,7 +57,7 @@ from sattlint.parser_api import (
 
 from ..core.ast_tools import iter_variable_refs
 from ..core.origin import is_root_origin
-from ..models.project_graph import program_identity
+from ..models.program_identity import program_identity
 from ..utils.casefolding import identifier_key
 from ._ast_normalize import AstFragment, StatementShape, normalize_ast_value, statement_shape
 from ._project_view import ProjectVersionView

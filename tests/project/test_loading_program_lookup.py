@@ -10,6 +10,7 @@ from sattlint.config import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
 from sattlint.core.syntax import CodeMode
 from sattlint.models.project_graph import ProjectGraph
+from sattlint.parser_api import SattLineProgram, SattLineProject
 from sattlint.project import loading as loading_module
 from sattlint.project.parser_adapter import ParserProjectBinding
 
@@ -23,10 +24,12 @@ def _header(name: str) -> ModuleHeader:
 
 
 def _graph_indexed_as(spelling: str) -> tuple[ProjectGraph, BasePicture]:
-    picture = BasePicture(header=_header("BasePicture"))
-    graph = ProjectGraph()
-    graph.ast_by_name[spelling] = picture
-    return graph, picture
+    picture = BasePicture(header=_header("BasePicture"), name=spelling, program_name=spelling)
+    project = SattLineProject.from_programs({spelling: SattLineProgram(name=spelling, code=picture)})
+    graph = ProjectGraph(project=project)
+    code = graph.program_for(spelling)
+    assert code is not None
+    return graph, code
 
 
 def _fake_binding(*_args: object, **_kwargs: object) -> ParserProjectBinding:
@@ -53,10 +56,6 @@ def _no_dependency_names(*_args: object, **_kwargs: object) -> list[str]:
     return []
 
 
-def _merge_unchanged(base_picture: BasePicture, _graph: ProjectGraph) -> BasePicture:
-    return base_picture
-
-
 def _no_manifest(*_args: object, **_kwargs: object) -> frozenset[Path]:
     return frozenset()
 
@@ -67,13 +66,12 @@ def loader_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(loading_module.cache_module, "get_cache_dir_or_none", lambda: None)
     monkeypatch.setattr(loading_module, "find_dependency_path", _no_dependency_path)
     monkeypatch.setattr(loading_module, "read_dependency_names", _no_dependency_names)
-    monkeypatch.setattr(loading_module, "merge_project_basepicture", _merge_unchanged)
     monkeypatch.setattr(loading_module, "cache_manifest_files", _no_manifest)
 
 
 @pytest.mark.usefixtures("loader_stubs")
 def test_project_load_resolves_a_mixed_spelling_target(monkeypatch: pytest.MonkeyPatch) -> None:
-    graph, picture = _graph_indexed_as("MixedTarget")
+    graph, _picture = _graph_indexed_as("MixedTarget")
     monkeypatch.setattr(loading_module, "_load_parser_graph", _parser_graph_factory(graph))
 
     root_bp, _ = loading_module.load_project(
@@ -85,7 +83,8 @@ def test_project_load_resolves_a_mixed_spelling_target(monkeypatch: pytest.Monke
         get_cache_dir_fn=lambda: None,
     )
 
-    assert root_bp is picture
+    assert root_bp is not None
+    assert root_bp.program_name == "MixedTarget"
 
 
 @pytest.mark.usefixtures("loader_stubs")
@@ -109,7 +108,7 @@ def test_program_batch_load_resolves_a_mixed_spelling(monkeypatch: pytest.Monkey
 
 
 def test_single_program_load_rejects_a_name_that_only_folds_in_unicode(monkeypatch: pytest.MonkeyPatch) -> None:
-    graph, _picture = _graph_indexed_as("Straße")
+    graph, _ = _graph_indexed_as("Straße")
     monkeypatch.setattr(loading_module, "build_parser_binding", _fake_binding)
     monkeypatch.setattr(loading_module.cache_module, "get_cache_dir_or_none", lambda: None)
     monkeypatch.setattr(loading_module, "_load_parser_graph", _parser_graph_factory(graph))

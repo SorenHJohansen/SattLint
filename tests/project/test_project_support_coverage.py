@@ -36,7 +36,8 @@ from sattlint.project.io import (
 from sattlint.project.parser_adapter import (
     CircularDependencyError,
     ParserProjectBinding,
-    convert_project_into_graph,
+    attach_parser_project,
+    build_project_analysis,
     find_dependency_path,
     load_parser_project,
     record_missing_library,
@@ -196,15 +197,12 @@ def test_find_dependency_path_without_a_code_file_is_none(tmp_path: Path) -> Non
 
 def test_a_program_without_a_source_path_is_skipped() -> None:
     graph = ProjectGraph()
+    project = SattLineProject.from_programs({"A": _program("A", None)})
 
-    convert_project_into_graph(
-        SattLineProject.from_programs({"A": _program("A", None)}),
-        graph,
-        binding=_binding(Path("/p")),
-        root_name="A",
-    )
+    build_project_analysis(project, graph, binding=_binding(Path("/p")), root_names=["A"])
+    attach_parser_project(graph, project)
 
-    assert graph.ast_by_name == {}
+    assert graph.view.program_names() == ()
     assert graph.diagnostics.missing == ["Missing code file for 'A' (draft)"]
 
 
@@ -246,12 +244,10 @@ def test_graphics_status_updates_reach_the_binding_sink(monkeypatch: pytest.Monk
 
     monkeypatch.setattr(parser_adapter_module, "attach_graphics_companion", fake_attach)
 
-    convert_project_into_graph(
-        SattLineProject.from_programs({"A": _program("A", Path("/p/A.s"))}),
-        ProjectGraph(),
-        binding=binding,
-        root_name="A",
-    )
+    project = SattLineProject.from_programs({"A": _program("A", Path("/p/A.s"))})
+    graph = ProjectGraph()
+    build_project_analysis(project, graph, binding=binding, root_names=["A"])
+    attach_parser_project(graph, project)
 
     assert "Loading A: companion ready" in seen
 

@@ -36,8 +36,9 @@ quality gates, validation map, and core beliefs.
   through `src/sattlint/cli/commands.py` into the shared app helpers, analyzers,
   reporting, and the parser-backed semantic loaders (project loads route
   through `loader_config.build_parser_binding` + `parser_adapter`
-  `load_parser_project`/`convert_project_into_graph`, resolving via
-  `sattline-parser`'s project layer and re-indexing into `ProjectGraph`).
+  `load_parser_project`/`attach_parser_project`/`build_project_analysis`,
+  resolving via `sattline-parser`'s project layer and attaching the loaded
+  `SattLineProject` to SattLint's `ProjectGraph` analysis state).
 - The interactive Textual menu also starts at `src/sattlint/cli/startup.py`
   (no subcommand) and runs the `ui/` shell; its UX contract is looser than the
   stable CLI commands.

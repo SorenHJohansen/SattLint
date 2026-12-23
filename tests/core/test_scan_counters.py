@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import pickle
 from pathlib import Path
 
 import pytest
@@ -113,10 +112,8 @@ def test_parser_adapter_batch_records_parser_load_stats(tmp_path: Path) -> None:
     assert counters.parser_cache_enabled is True
 
 
-def test_graph_counters_survive_pickle_and_legacy_state_gets_the_default() -> None:
+def test_graph_counters_are_owned_analysis_state() -> None:
     graph = ProjectGraph(counters=CounterSnapshot(files_hashed=2, bytes_hashed=9))
-    restored = pickle.loads(pickle.dumps(graph))
-    assert restored.counters == CounterSnapshot(files_hashed=2, bytes_hashed=9)
-    legacy = ProjectGraph.__new__(ProjectGraph)
-    legacy.__setstate__({"ast_by_name": {}})
-    assert legacy.counters == CounterSnapshot()
+    assert graph.counters == CounterSnapshot(files_hashed=2, bytes_hashed=9)
+    other = ProjectGraph()
+    assert other.counters == CounterSnapshot()

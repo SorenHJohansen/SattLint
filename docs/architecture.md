@@ -195,13 +195,14 @@ count.
 ## Project, cache, runs, and review boundaries
 
 - `project/` owns `.slproj` I/O, target scanning, parser binding, loading
-  orchestration, and conversion of the parser project into `ProjectGraph`. It
-  never runs analyzers.
-- `models/` owns `ProjectGraph` and the grouped load state:
-  `LoadTimings` (stage and graphics durations), `LoadDiagnostics` (missing
-  names, warnings, typed failures, unavailable libraries, suppressed and root
-  diagnostics), and `CacheProvenance` (cache key, manifest files, whether the
-  graph came from cache).
+  orchestration, and attaching the loaded parser project to SattLint's analysis
+  state. It never runs analyzers.
+- `models/` owns `ProjectGraph` (the SattLint analysis state beside the parser
+  project), `ProjectView` (derived views over the parser project), and the
+  grouped load state: `LoadTimings` (stage and graphics durations),
+  `LoadDiagnostics` (missing names, warnings, typed failures, unavailable
+  libraries, suppressed and root diagnostics), and `CacheProvenance` (cache
+  key, manifest files, whether the load came from cache).
 - `cache/` owns the analysis report cache, its keys, manifests, signatures, and
   pruning; the parser owns per-file parsed ASTs. It reads and writes bytes,
   never text.
@@ -227,7 +228,7 @@ SattLint owns:
 
 - parser binding from configuration;
 - translation of parser diagnostics into SattLint policy;
-- conversion of parser facts into `ProjectGraph`;
+- attachment of the loaded parser project and SattLint analysis state;
 - graphics attachment, workspace asset verification, and notice wording;
 - analyzers, reporting, run history, and presentation.
 
@@ -235,30 +236,31 @@ SattLint owns:
 symbols. This keeps an import boundary that tests can verify and makes a parser
 upgrade a deliberate, reviewable change.
 
-## Project graph and parser semantic view
+## Project state and parser semantic view
 
-Two related structures represent a loaded project:
+The parser's `SattLineProject` and `ProjectIndex` are the primary loaded model:
 
-**`ProjectGraph`** is the analysis index. It holds:
+**`SattLineProject`** owns the loaded programs, ASTs, dependency declarations,
+source snapshots, and the `ProjectIndex`. **`ProjectIndex`** is the parser's
+query facade over the loaded project. It holds canonical definitions,
+references, calls, scopes, record layouts, module trees, and contracts.
 
-- parsed base pictures by name;
-- root origins and source files;
-- module-type and datatype definitions keyed by library, name, and file;
-- library and source dependencies;
+**`ProjectGraph`** carries only SattLint's analysis state beside that project:
+
+- `project`, the loaded `SattLineProject`;
 - `diagnostics`, a `LoadDiagnostics` value with missing names, warnings, typed
   failures, unavailable libraries, and suppressed and root parser diagnostics;
 - `cache_provenance`, a `CacheProvenance` value with the cache key and manifest
   files;
 - `timings`, a `LoadTimings` value with per-stage, per-program, and graphics
   durations;
-- graphics attachments;
-- the live parser project when the load kept it, excluded from pickled state.
+- graphics attachments, instrumentation counters, and stage timings.
 
-**`ProjectIndex`** is the parser's query facade over the loaded project. It
-holds canonical definitions, references, calls, scopes, record layouts, module
-trees, and contracts. SattLint keeps only an analyzer-facing adapter and the
-access graph it records during analysis; it does not keep a second semantic
-snapshot.
+**`ProjectView`** is a small adapter that derives source files, origins,
+dependencies, loaded definitions, and the analyzer-facing base-picture view
+from the parser project on demand. It stores no second registry or definition
+map. SattLint keeps only the analyzer-facing resolution adapter and the access
+graph it records during analysis; it does not keep a second semantic snapshot.
 
 See [Project loading](project-loading.md) and
 [Resolution and semantics](resolution-and-semantics.md).

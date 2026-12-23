@@ -880,9 +880,8 @@ def test_same_cycle_forwards_graph_and_uses_one_parser_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     bp = _dependency_same_cycle_picture()
-    graph = ProjectGraph(ast_by_name={"Root": bp})
-    graph.parser_project = SattLineProject.from_programs(
-        {"Root": SattLineProgram(name="Root", code=bp, library=bp.origin_lib)}
+    graph = ProjectGraph(
+        project=SattLineProject.from_programs({"Root": SattLineProgram(name="Root", code=bp, library=bp.origin_lib)})
     )
 
     def _forbidden_semantic_session(*args: object, **kwargs: object) -> object:
@@ -903,9 +902,8 @@ def test_same_cycle_caches_dependency_contract_across_instances(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     bp = _dependency_same_cycle_picture()
-    graph = ProjectGraph(ast_by_name={"Root": bp})
-    graph.parser_project = SattLineProject.from_programs(
-        {"Root": SattLineProgram(name="Root", code=bp, library=bp.origin_lib)}
+    graph = ProjectGraph(
+        project=SattLineProject.from_programs({"Root": SattLineProgram(name="Root", code=bp, library=bp.origin_lib)})
     )
     calls: list[object] = []
     original_contract = dependency_usage_module.module_contract

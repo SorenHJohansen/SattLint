@@ -94,13 +94,13 @@ def test_icf_fixture_loads_the_referenced_program_and_its_library_chain() -> Non
     # units are dependencies, not extra requested programs.
     assert requested == ["IcfProgram"]
     assert graph is not None
-    assert {"IcfProgram", "MiddleLib", "InnerLib"} <= set(graph.ast_by_name)
-    assert {"IcfProgram.s", "MiddleLib.s", "InnerLib.s"} <= {path.name for path in graph.source_files}
+    assert {"IcfProgram", "MiddleLib", "InnerLib"} <= set(graph.view.program_names())
+    assert {"IcfProgram.s", "MiddleLib.s", "InnerLib.s"} <= {path.name for path in graph.view.source_files()}
 
     # The module types and the record are indexed from both hops.
-    moduletype_names = {key[1] for key in graph.moduletype_defs}
+    moduletype_names = {unit_key(item.name) for item in graph.view.loaded_moduletype_defs()}
     assert {unit_key("OuterType"), unit_key("InnerType")} <= moduletype_names
-    assert unit_key("InnerStatus") in {key[1] for key in graph.datatype_defs}
+    assert unit_key("InnerStatus") in {unit_key(item.name) for item in graph.view.loaded_datatype_defs()}
 
     # The fixture cannot silently stop being a multi-library test.
     assert "MiddleLib" in (FIXTURE_DIR / "programs" / "IcfProgram.l").read_text(encoding="utf-8").split()
@@ -186,7 +186,7 @@ def test_gap_fixture_reports_unresolved_path_and_reference_case_mismatch() -> No
 
     assert requested == ["GapProgram"]
     assert graph is not None
-    assert {"GapProgram", "GapLib"} <= set(graph.ast_by_name)
+    assert {"GapProgram", "GapLib"} <= set(graph.view.program_names())
 
     assert Counter(issue.kind for issue in report.issues) == Counter(
         {

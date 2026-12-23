@@ -54,9 +54,9 @@ def _resolve_entry_path(
     program_name: str,
     mode: CodeMode,
 ) -> Path:
-    root_origin = graph.root_origin_for_name(program_name)
-    if root_origin is not None and root_origin.source_path is not None:
-        return root_origin.source_path
+    source_path = graph.view.source_path_for_name(program_name)
+    if source_path is not None:
+        return source_path
     program_dir = Path(str(cfg["program_dir"]))
     return program_dir / f"{program_name}{code_ext(mode)}"
 
@@ -76,8 +76,8 @@ def load_version_snapshot(
     version_cfg["mode"] = normalized_mode.value
     with track_stage(PipelineStage.LOAD):
         _root_bp, graph = project_loading.load_program_ast(version_cfg, program_name)
-    project = graph.parser_project
-    if project is None:
+    project = graph.project
+    if not project.programs():
         raise RuntimeError(f"Change Review load did not retain a parser project for {program_name!r}.")
     entry_path = _resolve_entry_path(version_cfg, graph, program_name, normalized_mode)
     workspace_root = Path(str(version_cfg["program_dir"]))
@@ -105,8 +105,9 @@ def load_version_snapshot(
     source_files: dict[SourceKey, Path] = {}
     total_size = 0
     with track_stage(PipelineStage.SNAPSHOT_QUERY_BUILD):
-        for path in graph.source_files:
-            library = graph.source_file_libraries.get(path)
+        source_file_libraries = graph.view.source_file_libraries()
+        for path in graph.view.source_files():
+            library = source_file_libraries.get(path)
             source_files[source_key(path.name, library)] = path
             try:
                 total_size += path.stat().st_size

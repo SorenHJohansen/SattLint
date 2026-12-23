@@ -104,7 +104,7 @@ def test_load_project_attaches_report_cache_metadata_after_successful_merge(monk
     monkeypatch.setattr(analysis_loading_module, "_load_parser_graph", lambda *_args, **_kwargs: graph)
     monkeypatch.setattr(analysis_loading_module, "find_dependency_path", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(analysis_loading_module, "read_dependency_names", lambda *_args, **_kwargs: [])
-    monkeypatch.setattr(analysis_loading_module, "merge_project_basepicture", lambda bp, graph: "merged")
+    monkeypatch.setattr(analysis_loading_module, "_project_analysis_picture", lambda bp, graph: "merged")
 
     result = project_application.load_project(
         _config(
@@ -153,7 +153,7 @@ def test_load_project_runs_when_the_cache_directory_is_unusable(monkeypatch: pyt
     monkeypatch.setattr(analysis_loading_module, "_load_parser_graph", lambda *_args, **_kwargs: graph)
     monkeypatch.setattr(analysis_loading_module, "find_dependency_path", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(analysis_loading_module, "read_dependency_names", lambda *_args, **_kwargs: [])
-    monkeypatch.setattr(analysis_loading_module, "merge_project_basepicture", lambda bp, graph: "merged")
+    monkeypatch.setattr(analysis_loading_module, "_project_analysis_picture", lambda bp, graph: "merged")
 
     result = project_application.load_project(
         _config(
@@ -185,7 +185,7 @@ def test_load_project_skips_cache_when_a_dependency_is_unavailable(monkeypatch: 
     monkeypatch.setattr(analysis_loading_module, "_load_parser_graph", lambda *_args, **_kwargs: graph)
     monkeypatch.setattr(analysis_loading_module, "find_dependency_path", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(analysis_loading_module, "read_dependency_names", lambda *_args, **_kwargs: [])
-    monkeypatch.setattr(analysis_loading_module, "merge_project_basepicture", lambda bp, _graph: bp)
+    monkeypatch.setattr(analysis_loading_module, "_project_analysis_picture", lambda bp, _graph: bp)
 
     result = project_application.load_project(
         _config(
@@ -270,7 +270,7 @@ def test_load_program_ast_returns_loaded_program(monkeypatch: pytest.MonkeyPatch
     )
 
     assert result[0] == "bp-main"
-    assert result[1].ast_by_name == {"TargetA": "bp-main"}
+    assert result[1].view.program_names() == ("TargetA",)
 
 
 def test_ensure_ast_cache_returns_true_without_targets():
@@ -299,13 +299,12 @@ def test_load_project_collects_stage_timings(monkeypatch: pytest.MonkeyPatch):
         binding: ParserProjectBinding,
         target_name: str,
         *,
-        lib_names: dict[str, str],
         validate: LoadValidation,
-        index_program_view: bool = True,
+        extra_roots: tuple[str, ...] = (),
+        reverse_consumers: tuple[str, ...] = (),
     ) -> AnalysisGraphStub:
-        del target_name, lib_names
+        del target_name, extra_roots, reverse_consumers
         assert validate.value == "invoked"
-        assert index_program_view is True
         assert binding.stage_timing_sink is not None
         assert binding.graphics_timing_sink is not None
         binding.stage_timing_sink("TargetA", "load_or_parse", 0.1)
@@ -317,7 +316,7 @@ def test_load_project_collects_stage_timings(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(analysis_loading_module, "_load_parser_graph", fake_load_parser_graph)
     monkeypatch.setattr(analysis_loading_module, "find_dependency_path", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(analysis_loading_module, "read_dependency_names", lambda *_args, **_kwargs: [])
-    monkeypatch.setattr(analysis_loading_module, "merge_project_basepicture", lambda bp, _graph: bp)
+    monkeypatch.setattr(analysis_loading_module, "_project_analysis_picture", lambda bp, _graph: bp)
 
     result = project_application.load_project(
         _config(
@@ -536,7 +535,7 @@ def test_load_project_runs_without_a_parser_cache_directory(monkeypatch: pytest.
     monkeypatch.setattr(analysis_loading_module, "_load_parser_graph", lambda *_args, **_kwargs: graph)
     monkeypatch.setattr(analysis_loading_module, "find_dependency_path", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(analysis_loading_module, "read_dependency_names", lambda *_args, **_kwargs: [])
-    monkeypatch.setattr(analysis_loading_module, "merge_project_basepicture", lambda bp, _graph: bp)
+    monkeypatch.setattr(analysis_loading_module, "_project_analysis_picture", lambda bp, _graph: bp)
 
     result = project_application.load_project(
         _config(
@@ -580,7 +579,7 @@ def test_refresh_ast_keeps_the_verified_parser_cache_and_has_no_graph_cache(
     monkeypatch.setattr(analysis_loading_module, "_load_parser_graph", lambda *_args, **_kwargs: graph)
     monkeypatch.setattr(analysis_loading_module, "find_dependency_path", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(analysis_loading_module, "read_dependency_names", lambda *_args, **_kwargs: [])
-    monkeypatch.setattr(analysis_loading_module, "merge_project_basepicture", lambda bp, graph: "merged")
+    monkeypatch.setattr(analysis_loading_module, "_project_analysis_picture", lambda bp, graph: "merged")
     cfg = _config(
         program_dir="programs",
         other_lib_dirs=[],

@@ -33,6 +33,14 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Changed
 
+- Collapsed the remaining `ProjectGraph` mirror: the parser `SattLineProject`
+  and `ProjectIndex` are now the primary loaded model, and `ProjectGraph` keeps
+  only SattLint analysis state (graphics attachments, diagnostics, failures,
+  timings, cache provenance, and instrumentation). Mirrored program registries,
+  definition and dependency maps, the merged picture builder, program-by-program
+  translation, and `ProjectGraph` pickling and legacy layout state are removed;
+  `ProjectView` derives parser-owned views on demand. Analyzer and resolution
+  cache versions are refreshed for the change.
 - Analysis, inspect, and warm-cache performance are restored after the parser
   adoption: analyzers share parser sessions and dependency facts, inspect
   filters records before materialization, and project startup leaves parser AST

@@ -124,8 +124,8 @@ def _candidate_moduletype_defs(base_picture: BasePicture, graph: ProjectGraph | 
         seen.add(key)
         candidates.append(moduletype)
 
-    if graph is not None and graph.moduletype_defs:
-        for moduletype in graph.moduletype_defs.values():
+    if graph is not None:
+        for moduletype in graph.view.loaded_moduletype_defs():
             key = _moduletype_identity_key(moduletype)
             if key in seen:
                 continue

@@ -1,6 +1,7 @@
 # pyright: reportPrivateUsage=false
 
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from sattline_parser import parse_source_text as parser_core_parse_source_text
@@ -51,10 +52,9 @@ from sattlint.analyzers.variables import (
     analyze_variables,
 )
 from sattlint.analyzers.variables._variables_contracts import TypedefUsageKey
-from sattlint.models.project_graph import ProjectGraph
 from sattlint.reporting.variables_report import DATATYPE_FIELD_ANALYSIS_KINDS
 from sattlint.utils.casefolding import identifier_key
-from tests.helpers.parser_project_graph import attach_parser_project
+from tests.helpers.parser_project_graph import project_graph_from_pictures
 from tests.helpers.variable_test_support import (
     hdr as _hdr,
 )
@@ -739,17 +739,26 @@ ENDDEF (*BasePicture*);
         origin_lib="WriterLib",
         origin_file="WriterLib.s",
     )
-    graph = ProjectGraph(
-        ast_by_name={
+    graph = project_graph_from_pictures(
+        {
             "Root": bp,
             "ReaderLib": reader_picture,
             "WriterLib": writer_picture,
-        }
+        },
+        source_paths={
+            "Root": Path("Root.s"),
+            "ReaderLib": Path("ReaderLib.s"),
+            "WriterLib": Path("WriterLib.s"),
+        },
+        libraries={"Root": None, "ReaderLib": "ReaderLib", "WriterLib": "WriterLib"},
     )
-    attach_parser_project(graph)
-    bp = graph.ast_by_name["Root"]
-    reader_type = graph.ast_by_name["ReaderLib"].moduletype_defs[0]
-    writer_type = graph.ast_by_name["WriterLib"].moduletype_defs[0]
+    root_picture = graph.program_for("Root")
+    reader_program = graph.program_for("ReaderLib")
+    writer_program = graph.program_for("WriterLib")
+    assert root_picture is not None and reader_program is not None and writer_program is not None
+    bp = root_picture
+    reader_type = reader_program.moduletype_defs[0]
+    writer_type = writer_program.moduletype_defs[0]
     analyzer = VariablesAnalyzer(bp, fail_loudly=False, graph=graph)
     analyzer._analyze_typedef(reader_type, ["Root", "TypeDef:SharedType"])
     analyzer._analyze_typedef(writer_type, ["Root", "TypeDef:SharedType"])

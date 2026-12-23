@@ -86,9 +86,9 @@ def _local_names(moduletype: ModuleTypeDef) -> list[str]:
 def test_chain_loads_the_leaf_library_through_the_middle_library() -> None:
     loaded = _load_target("chain", "App")
 
-    assert sorted(loaded.graph.ast_by_name) == ["App", "LeafLib", "MiddleLib"]
-    assert loaded.graph.source_dependencies["MIDDLELIB"] == {"LEAFLIB"}
-    assert loaded.graph.source_dependencies["APP"] == {"MIDDLELIB"}
+    assert sorted(loaded.graph.view.program_names()) == ["App", "LeafLib", "MiddleLib"]
+    assert loaded.graph.view.source_dependencies()["MIDDLELIB"] == {"LEAFLIB"}
+    assert loaded.graph.view.source_dependencies()["APP"] == {"MIDDLELIB"}
 
     middle = _resolve(loaded, "MiddleType")
     assert (middle.origin_lib, middle.origin_file) == ("libs_middle", "MiddleLib.s")

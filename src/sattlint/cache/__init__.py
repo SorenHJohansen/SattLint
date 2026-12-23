@@ -842,8 +842,11 @@ CACHE_MODEL_VERSION = 3
 #: parser project index from the resolution adapter; version 13 resolves module
 #: types through the shared parser target view without building a scope graph;
 #: version 14 removes the legacy scope fallbacks and requires parser-backed
-#: contexts throughout.
-CACHE_FOUNDATION_VERSION = 14
+#: contexts throughout; version 15 replaces the graph-mirrored program
+#: registries with the attached parser project and accepted program view;
+#: version 16 resolves targets directly from the accepted parser project view
+#: and removes unreachable adapter paths.
+CACHE_FOUNDATION_VERSION = 16
 # The variable-analysis foundation is derived per run from the parsed project and is
 # not persisted: restored state holds objects from a different parse or analysis run,
 # so identity-based lookups would silently miss.

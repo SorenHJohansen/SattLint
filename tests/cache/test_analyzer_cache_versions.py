@@ -54,64 +54,64 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-12-22-parser-adoption-plugins-5",
-        "7b455355d226fb445959e936db67082fcafabfb7ae2766145d11a44bc82fe788",
+        "2026-12-23-project-state-1",
+        "47534ab3cbe8d89c710233ece23a9d44ca4a81ecbf3138bc5183a74d4477f96f",
     ),
     "comment-code": (
-        "2026-12-22-parser-adoption-plugins-5",
-        "6eb66def43f33a20d862903c9481e0deb6be93752bbd783f8e2d0bb2632aaa45",
+        "2026-12-23-project-state-1",
+        "8ff82ce69e437488ca5a7719bad143fdaee3a379027fa824d518702b47ca4ec3",
     ),
     "cyclomatic-complexity": (
-        "2026-12-22-parser-adoption-plugins-5",
-        "3706d3d77770a8fc4f1927cc748762ba31edbcf60b1c396db4e134de443d6298",
+        "2026-12-23-project-state-1",
+        "197d2d3057fe94e8d8f64a1a127f6a42e17ea336984227fcb605b9020b27a6e9",
     ),
     "dataflow": (
-        "2026-12-22-parser-adoption-plugins-5",
-        "8781aefa93768535095e1ff57c6564c44408053178d114fd14b14422b2f864dc",
+        "2026-12-23-project-state-1",
+        "d032ceacd0e503a21d3b2c44dbf04e46739d97aca2c487d1bcbdb19f75432fdb",
     ),
     "datatype-fields": (
-        "2026-12-22-parser-adoption-plugins-5",
-        "2c1050f5c48c6ae268ae1000f02e00ef698b76e507d45505f01b7a117fec81ec",
+        "2026-12-23-project-state-1",
+        "01e5ae9769ec1c9471dd923650fe4fc8ab471c4ab0e21985c9dc4e4df6616f1a",
     ),
     "icf": (
-        "2026-12-22-parser-adoption-plugins-5",
-        "af8705d199eed74c2f3378af23057ae178f73e6bdc7c6955c765cb5e2c14a6a1",
+        "2026-12-23-project-state-1",
+        "28415d3d321a15034fd24ffb41184cf7f14bbaaab2c7678aedc101fede1187f9",
     ),
     "library-contracts": (
-        "2026-12-22-parser-adoption-plugins-5",
-        "5f73c59e27a35abd50a090d7df1bce9a0fc9abc8d31a31febfd2f8e5c58ec806",
+        "2026-12-23-project-state-1",
+        "afdef742e66faa2fa621428af1731385dde45cefab13f38ed16bb5a8b81a6c56",
     ),
     "module-layout": (
-        "2026-12-22-parser-adoption-plugins-5",
-        "748705c41544e5f0837fe9beac94693a21b96a62b7d6a9f32d640a2ee81f1175",
+        "2026-12-23-project-state-1",
+        "68de47ef93016f0971bf9c5655bffa436d87be9fed180a25e7a261521b7e388f",
     ),
     "moduletype-usage": (
-        "2026-12-22-parser-adoption-plugins-5",
-        "fc7d2b4a5dbf0373c91f67d4faca544818f0ead4d7090d3e595cee5dcab7c8d0",
+        "2026-12-23-project-state-1",
+        "ecfc6ba6c5b707823dba14e22346c3f18b634f6f12b8d0c1169dc3cfe85a50c9",
     ),
     "picture-display-paths": (
-        "2026-12-22-parser-adoption-plugins-5",
-        "73e26d7d64f264ac15bb385a88d834726d0b5f92bff20305ac4011f8d27290d9",
+        "2026-12-23-project-state-1",
+        "2c6cb8f13c1a3c2595dc901ce6904c2989b8f56dbb86f80ea7286a3b493dcac7",
     ),
     "same-cycle": (
-        "2026-12-22-parser-adoption-plugins-5",
-        "4c79bc6a52fb3932c826115db5b84eecc2447b2b11a54c3a154db093140a75c0",
+        "2026-12-23-project-state-1",
+        "358b74e792dd4ab6c9ce65e5a3dc352d73ef86d3ac1ab764757838c3118e4864",
     ),
     "sfc": (
-        "2026-12-22-parser-adoption-plugins-5",
-        "3d72d93be2d6614e3eb4e69a9985eb8113bfcb5a855f516f31d8cdd1295642e3",
+        "2026-12-23-project-state-1",
+        "4fff7bdabec29d87cb3f1f3878c14e3a047bb0174bb66d8fdd91c017b139759f",
     ),
     "string-capacity": (
-        "2026-12-22-parser-adoption-plugins-5",
-        "ef555ad72013f2bd5dab710f2c391dc1fdc76b25b780b04f93762c3112f07424",
+        "2026-12-23-project-state-1",
+        "bf14e10db2349430af5ba54483f40d18ec3f677fdd30384783111e557b5fd3cb",
     ),
     "string-style": (
-        "2026-12-22-parser-adoption-plugins-5",
-        "ef555ad72013f2bd5dab710f2c391dc1fdc76b25b780b04f93762c3112f07424",
+        "2026-12-23-project-state-1",
+        "bf14e10db2349430af5ba54483f40d18ec3f677fdd30384783111e557b5fd3cb",
     ),
     "variables": (
-        "2026-12-22-parser-adoption-plugins-5",
-        "ebea14332e40582606bab57be46875f18c4bd97d36dd4efcc1a56c22b5d64ca7",
+        "2026-12-23-project-state-1",
+        "4320b050502e792860fbe4661f1d88f7069e6603f76bb3e27eb034280c0c2e6d",
     ),
 }
 

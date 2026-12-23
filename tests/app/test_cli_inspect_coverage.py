@@ -504,7 +504,7 @@ def test_load_inspect_target_honors_disabled_companion_loading_for_batch_path(
 
     loaded = {program.name: program for program in target.project.programs().values()}
     assert "Demo" in loaded
-    assert "Consumer" in target.graph.ast_by_name
+    assert target.graph.program_for("Consumer") is not None
     assert all(program.graphics is None for program in loaded.values())
     assert all(getattr(program, "distribution", None) is None for program in loaded.values())
 

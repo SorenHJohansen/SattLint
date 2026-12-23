@@ -39,7 +39,7 @@ from sattlint.parser_api import (
 from ..core.instrumentation import track_stage
 from ..core.origin import is_root_origin
 from ..models.measurements import PipelineStage
-from ..models.project_graph import program_identity
+from ..models.program_identity import program_identity
 from ..utils.casefolding import identifier_key
 
 _DefinitionKey = tuple[str, ...]

@@ -257,7 +257,7 @@ def build_analysis_context(
 
     resolved_base_picture = base_picture
     if graph is not None:
-        root_origin = graph.root_origin_for_basepicture(base_picture)
+        root_origin = graph.view.origin_for_basepicture(base_picture)
         if root_origin is not None:
             origin_file = base_picture.origin_file or root_origin.origin_file
             origin_lib = base_picture.origin_lib or root_origin.library_name

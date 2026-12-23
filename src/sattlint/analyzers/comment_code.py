@@ -376,10 +376,11 @@ def _target_source_paths(context: AnalysisContext) -> set[Path] | None:
     graph = context.graph
     if not isinstance(graph, ProjectGraph):
         return None
-    root_source_path = graph.root_source_path_for_basepicture(context.base_picture)
+    view = graph.view
+    root_source_path = view.source_path_for_basepicture(context.base_picture)
     if root_source_path is not None:
         return {root_source_path}
-    return set(graph.source_files) or None
+    return set(view.source_files()) or None
 
 
 def _source_base_picture(context: AnalysisContext) -> BasePicture:
@@ -392,7 +393,8 @@ def _source_base_picture(context: AnalysisContext) -> BasePicture:
     graph = context.graph
     if not isinstance(graph, ProjectGraph):
         return context.base_picture
-    root = graph.program_for(graph.program_name_for(context.base_picture))
+    view = graph.view
+    root = view.program_for(view.program_name_for(context.base_picture))
     if isinstance(root, BasePicture):
         return root
     return context.base_picture

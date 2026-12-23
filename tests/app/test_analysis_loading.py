@@ -2,6 +2,7 @@
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from sattline_parser.models.ast_model import ModuleHeader
@@ -29,8 +30,10 @@ from sattlint.project import (
     support as support_module,
 )
 from sattlint.project.parser_adapter import ParserProjectBinding
+from tests.helpers import AnalysisGraphStub
 from tests.helpers.app_projects import MINI_PROJECT_SOURCE
 from tests.helpers.graphics_attachments_support import graphics_attachments
+from tests.helpers.parser_project_graph import project_graph_from_pictures, project_graph_with_sources
 
 
 def _config(
@@ -261,10 +264,11 @@ def test_analysis_loading_reverse_consumer_helpers_cover_scan_and_queueing(
 
 def test_analysis_loading_cache_manifest_files_adds_companions_and_dependency_manifests():
     cfg = _config(program_dir="programs", mode="draft")
-    graph = ProjectGraph(source_files={Path("programs/TargetA.s")})
-    graph.ast_by_name.update({"TargetA": _picture("TargetA"), "TargetB": _picture("TargetB")})
-    graph.record_root_origin("TargetA", source_path=Path("programs/TargetA.s"), library_name="programs")
-    graph.record_root_origin("TargetB", source_path=Path("libraries/TargetB.s"), library_name="libraries")
+    graph = project_graph_from_pictures(
+        {"TargetA": _picture("TargetA"), "TargetB": _picture("TargetB")},
+        source_paths={"TargetA": Path("programs/TargetA.s"), "TargetB": None},
+        libraries={"TargetA": "programs", "TargetB": "libraries"},
+    )
 
     def resolve_graphics_companion_path_fn(source_path: Path, **_kwargs: object) -> Path:
         return source_path.with_suffix(".g")
@@ -311,19 +315,18 @@ def test_visit_targets_into_graph_keeps_consumers_that_load(monkeypatch: pytest.
         _graph: ProjectGraph,
         *,
         binding: ParserProjectBinding,
-        root_name: str,
-        lib_names: dict[str, str],
-        extra_roots: tuple[Path, ...] = (),
+        root_names: list[str],
     ) -> None:
-        del binding, lib_names, extra_roots
-        converted.append(root_name)
+        del binding
+        converted.extend(root_names)
 
     def fake_record_project_load_failure(_graph: ProjectGraph, name: str, exception: BaseException) -> None:
         failures.append((name, str(exception)))
 
     monkeypatch.setattr(analysis_loading_module, "load_parser_project", fake_load_parser_project)
     monkeypatch.setattr(analysis_loading_module, "load_parser_projects", fake_load_parser_projects)
-    monkeypatch.setattr(analysis_loading_module, "convert_project_into_graph", fake_convert_project_into_graph)
+    monkeypatch.setattr(analysis_loading_module, "build_project_analysis", fake_convert_project_into_graph)
+    monkeypatch.setattr(analysis_loading_module, "attach_parser_project", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(analysis_loading_module, "record_project_load_failure", fake_record_project_load_failure)
 
     analysis_loading_module._visit_targets_into_graph(
@@ -335,7 +338,6 @@ def test_visit_targets_into_graph_keeps_consumers_that_load(monkeypatch: pytest.
         ),
         ProjectGraph(),
         [("ConsumerA", None), ("ConsumerB", None)],
-        lib_names={},
     )
 
     assert converted == ["ConsumerA"]
@@ -351,19 +353,18 @@ def test_visit_targets_into_graph_batch_marks_every_consumer_as_root(monkeypatch
         _graph: ProjectGraph,
         *,
         binding: ParserProjectBinding,
-        root_name: str,
-        lib_names: dict[str, str],
-        extra_roots: tuple[str, ...] = (),
+        root_names: list[str],
     ) -> None:
-        del binding, lib_names
-        calls.append((root_name, tuple(extra_roots)))
+        del binding
+        calls.append((root_names[0], tuple(root_names[1:])))
 
     monkeypatch.setattr(
         analysis_loading_module,
         "load_parser_project",
         lambda _binding, targets, **_kwargs: SimpleNamespace(names=tuple(targets)),
     )
-    monkeypatch.setattr(analysis_loading_module, "convert_project_into_graph", fake_convert_project_into_graph)
+    monkeypatch.setattr(analysis_loading_module, "build_project_analysis", fake_convert_project_into_graph)
+    monkeypatch.setattr(analysis_loading_module, "attach_parser_project", lambda *_args, **_kwargs: None)
 
     analysis_loading_module._visit_targets_into_graph(
         ParserProjectBinding(
@@ -374,7 +375,6 @@ def test_visit_targets_into_graph_batch_marks_every_consumer_as_root(monkeypatch
         ),
         ProjectGraph(),
         [("ConsumerA", None), ("ConsumerB", None)],
-        lib_names={},
     )
 
     # The shared project validates both consumers as roots, so a consumer that
@@ -410,7 +410,7 @@ def test_analysis_loading_cache_manifest_files_adds_distribution_companions(tmp_
     for path in (draft_companion, official_companion):
         path.write_text("", encoding="utf-8")
 
-    graph = ProjectGraph(source_files={draft_body, official_body})
+    graph = project_graph_with_sources([draft_body, official_body])
 
     manifest_files = analysis_loading_module.cache_manifest_files(
         _config(program_dir=tmp_path, mode="draft"),
@@ -444,7 +444,7 @@ def test_reverse_consumer_scan_prefers_the_mode_sidecar_and_falls_back(tmp_path:
 
 
 def test_cache_manifest_uses_one_mode_for_both_companion_families():
-    graph = ProjectGraph(source_files={Path("programs/Target.s")})
+    graph = project_graph_with_sources([Path("programs/Target.s")])
     seen: dict[str, object] = {}
 
     def graphics_companion(_source: Path, *, mode: CodeMode | None = None) -> None:
@@ -501,7 +501,7 @@ def test_an_unreadable_unrelated_sidecar_warns_and_keeps_the_target(tmp_path: Pa
 
     graph = _load_draft_target(program_dir, "Main")
 
-    assert set(graph.ast_by_name) == {"Main"}
+    assert set(graph.view.program_names()) == {"Main"}
     assert any("Broken.l" in warning for warning in graph.diagnostics.warnings)
     assert graph.diagnostics.failures == {}
 
@@ -515,7 +515,7 @@ def test_a_readable_sidecar_still_loads_its_consumer(tmp_path: Path):
 
     graph = _load_draft_target(program_dir, "Dep")
 
-    assert set(graph.ast_by_name) == {"Dep", "Consumer"}
+    assert set(graph.view.program_names()) == {"Dep", "Consumer"}
     assert graph.diagnostics.warnings == []
 
 
@@ -530,7 +530,7 @@ def test_cache_manifest_tracks_a_sidecar_of_a_unit_that_does_not_consume_the_tar
 
     files = analysis_loading_module.cache_manifest_files(
         cfg,
-        ProjectGraph(source_files={target}),
+        project_graph_with_sources([target]),
         find_dependency_path_fn=lambda _name: None,
         resolve_graphics_companion_path_fn=lambda *_args, **_kwargs: None,
     )
@@ -555,29 +555,33 @@ def _graph_with_scr_asset(
     *,
     source_files: set[Path] | None = None,
 ) -> ProjectGraph:
-    graph = ProjectGraph(source_files={source_path} if source_files is None else source_files)
-    graph.record_root_origin("Target", source_path=source_path, library_name="programs")
-    graph.graphics_attachments["Target"] = graphics_attachments(
-        file_name=source_path.with_suffix(".g").name,
-        picture_display_records=[
-            PictureDisplayRecord(
-                record_index=1,
-                record_start_line=1,
-                record_end_line=1,
-                path_rows=(
-                    PictureDisplayPathRow(
+    graph = AnalysisGraphStub(
+        source_files={source_path} if source_files is None else source_files,
+        graphics_attachments={
+            "Target": graphics_attachments(
+                file_name=source_path.with_suffix(".g").name,
+                picture_display_records=[
+                    PictureDisplayRecord(
                         record_index=1,
-                        index_token="",
-                        index_value=0,
-                        kind="literal",
-                        raw_text=raw_text,
-                        span=SourceSpan(start=0, end=0, line=1, column=1),
-                    ),
-                ),
+                        record_start_line=1,
+                        record_end_line=1,
+                        path_rows=(
+                            PictureDisplayPathRow(
+                                record_index=1,
+                                index_token="",
+                                index_value=0,
+                                kind="literal",
+                                raw_text=raw_text,
+                                span=SourceSpan(start=0, end=0, line=1, column=1),
+                            ),
+                        ),
+                    )
+                ],
             )
-        ],
+        },
     )
-    return graph
+    graph.record_root_origin("Target", source_path=source_path, library_name="programs")
+    return cast(ProjectGraph, graph)
 
 
 def test_cache_manifest_tracks_a_picture_display_asset_candidate(tmp_path: Path):

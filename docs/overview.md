@@ -96,7 +96,7 @@ loading, execution, persistence, and result construction.
 flowchart LR
     Project[".slproj project"] --> Config["Effective configuration"]
     Config --> Loader["Parser-backed project loading"]
-    Loader --> Graph["ProjectGraph + parser ProjectIndex"]
+    Loader --> Graph["SattLineProject + ProjectIndex + analysis state"]
     Graph --> Analyzers["Selected analyzers"]
     Analyzers --> Findings["Normalized findings"]
     Findings --> Run["Stored run record"]

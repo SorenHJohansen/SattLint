@@ -27,7 +27,7 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import VarRef
 
-from sattlint.models.project_graph import ProjectGraph
+from sattlint.models.project_graph import ProjectFailure, ProjectGraph
 from sattlint.parser_api import (
     LeafExpansion,
     LeafExpansionIssue,
@@ -69,7 +69,8 @@ from sattlint.resolution import (
 )
 from sattlint.resolution import adapter as adapter_module
 from sattlint.resolution.adapter import _is_local_origin, _same_stem
-from sattlint.utils.casefolding import identifier_key, unit_key
+from sattlint.utils.casefolding import identifier_key
+from tests.helpers.parser_project_graph import project_graph_from_pictures
 
 
 def _header(name: str = "Root") -> ModuleHeader:
@@ -488,59 +489,40 @@ def test_expand_leaf_paths_for_requires_parser_graph_and_rejects_opaque_policy()
 # ---------------------------------------------------------------------------
 
 
-def _graph_with_pictures(*pictures: BasePicture) -> ProjectGraph:
-    graph = ProjectGraph()
-    programs: dict[str, SattLineProgram] = {}
+def _graph_with_pictures(
+    *pictures: BasePicture, dependencies: dict[str, tuple[str, ...]] | None = None
+) -> ProjectGraph:
+    pictures_by_name: dict[str, BasePicture] = {}
+    libraries: dict[str, str | None] = {}
     for picture in pictures:
-        name = picture.program_name or picture.name or picture.header.name
-        graph.ast_by_name[name] = picture
-        graph.source_dependencies[name.upper()] = set()
-        programs[name] = SattLineProgram(name=name, code=picture, library=picture.origin_lib)
-    graph.parser_project = SattLineProject.from_programs(programs)
-    return graph
+        name = picture.name or picture.program_name or picture.header.name
+        pictures_by_name[name] = picture
+        libraries[name] = picture.origin_lib
+    return project_graph_from_pictures(pictures_by_name, dependencies=dependencies, libraries=libraries)
 
 
 def test_semantic_session_selects_target_by_exact_name_casefold_and_origin() -> None:
     stored = _picture("Root", origin_file="Root.s")
     stored.program_name = "Stored"
-    graph = ProjectGraph()
-    graph.ast_by_name["Root"] = stored
-    graph.parser_project = SattLineProject.from_programs(
-        {"Root": SattLineProgram(name="Root", code=stored, library=stored.origin_lib)}
-    )
+    graph = _graph_with_pictures(stored)
     exact = _picture("Root")
     exact.program_name = "Temp"
     assert SemanticSession(exact, graph=graph).unit_name == "Root"
 
-    stored_case = _picture("Root", origin_file="Root.s")
-    stored_case.program_name = "Stored"
-    graph = ProjectGraph()
-    graph.ast_by_name["Root"] = stored_case
-    graph.parser_project = SattLineProject.from_programs(
-        {"Root": SattLineProgram(name="Root", code=stored_case, library=stored_case.origin_lib)}
-    )
     folded = _picture("ROOT")
     folded.program_name = "Temp"
     assert SemanticSession(folded, graph=graph).unit_name == "Root"
 
     origin_stored = _picture("App", origin_file="App.s", origin_lib="AppLib")
     origin_stored.program_name = "App"
-    graph = ProjectGraph()
-    graph.ast_by_name["App"] = origin_stored
-    graph.parser_project = SattLineProject.from_programs(
-        {"App": SattLineProgram(name="App", code=origin_stored, library=origin_stored.origin_lib)}
-    )
+    graph = _graph_with_pictures(origin_stored)
     by_origin = _picture("Other", origin_file="App.s", origin_lib="AppLib")
     by_origin.program_name = "Temp"
     assert SemanticSession(by_origin, graph=graph).unit_name == "App"
 
     unmatched_stored = _picture("App", origin_file="App.s")
     unmatched_stored.program_name = "App"
-    graph = ProjectGraph()
-    graph.ast_by_name["App"] = unmatched_stored
-    graph.parser_project = SattLineProject.from_programs(
-        {"App": SattLineProgram(name="App", code=unmatched_stored, library=unmatched_stored.origin_lib)}
-    )
+    graph = _graph_with_pictures(unmatched_stored)
     unmatched = _picture("Other")
     unmatched.program_name = "Temp"
     with pytest.raises(RuntimeError, match="does not contain the base picture's program"):
@@ -557,7 +539,7 @@ def test_find_target_name_handles_non_matching_graphs_and_lookup_errors(
 ) -> None:
     picture = _picture("Root")
     without_graph = SemanticSession(picture)
-    assert without_graph._find_target_name(programs={}) is None
+    assert without_graph._find_target_name(accepted_pictures={}) is None
 
     stored = _picture("Root")
     stored.program_name = "Root"
@@ -568,17 +550,17 @@ def test_find_target_name_handles_non_matching_graphs_and_lookup_errors(
         raise KeyError("missing identity")
 
     monkeypatch.setattr(graph, "program_name_for", _broken)
-    assert session._find_target_name(programs={"Root": SattLineProgram(name="Root", code=picture)}) == "Root"
+    assert session._find_target_name(accepted_pictures={"Root": picture}) == "Root"
 
 
-def test_build_from_graph_requires_loaded_programs_and_a_parser_project() -> None:
+def test_build_from_graph_requires_loaded_programs() -> None:
     picture = _picture("Root")
     with pytest.raises(RuntimeError, match="project graph has no loaded parser programs"):
         SemanticSession(picture, graph=ProjectGraph())
 
-    graph = ProjectGraph()
-    graph.ast_by_name["Root"] = picture
-    with pytest.raises(RuntimeError, match="project graph has no loaded parser project"):
+    graph = project_graph_from_pictures({"Root": picture})
+    graph.diagnostics.record_failure(ProjectFailure(name="Root", message="failed"))
+    with pytest.raises(RuntimeError, match="does not contain the base picture's program"):
         SemanticSession(picture, graph=graph)
 
 
@@ -1335,13 +1317,12 @@ def test_semantic_session_reuses_the_loaded_project_index_and_rejects_missing_un
     root_picture = _picture("Root")
     other_picture = _picture("Other")
     project = SattLineProject.from_programs({"Root": SattLineProgram(name="Root", code=root_picture)})
-    graph = _graph_with_pictures(root_picture, other_picture)
-    graph.parser_project = project
+    graph = ProjectGraph(project=project)
 
     reused = SemanticSession(root_picture, graph=graph)
 
     assert reused.index is project.index
-    with pytest.raises(RuntimeError, match="does not contain target 'Other'"):
+    with pytest.raises(RuntimeError, match="does not contain the base picture's program"):
         SemanticSession(other_picture, graph=graph)
 
 
@@ -1360,16 +1341,10 @@ def test_semantic_session_resolves_inherited_moduletype_through_the_target_view(
     app = _picture("App", origin_file="App.s", origin_lib="AppLib")
     lib_type = _moduletype("LibType", origin_file="Lib.s", origin_lib="LibLib")
     lib = _picture("Lib", origin_file="Lib.s", origin_lib="LibLib", moduletypes=[lib_type])
-    graph = ProjectGraph()
-    for picture in (app, lib):
-        graph.ast_by_name[picture.name] = picture
-        graph.source_dependencies[unit_key(picture.name)] = set()
-    graph.source_dependencies[unit_key("App")] = {unit_key("Lib")}
-    graph.parser_project = SattLineProject.from_programs(
-        {
-            "App": SattLineProgram(name="App", code=app, dependencies=("Lib",), library="AppLib"),
-            "Lib": SattLineProgram(name="Lib", code=lib, library="LibLib"),
-        }
+    graph = project_graph_from_pictures(
+        {"App": app, "Lib": lib},
+        dependencies={"App": ("Lib",)},
+        libraries={"App": "AppLib", "Lib": "LibLib"},
     )
     session = SemanticSession(app, graph=graph)
 

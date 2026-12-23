@@ -14,6 +14,7 @@ from sattlint.config import DEFAULT_CONFIG, ConfigDict
 from sattlint.models.project_graph import ProjectFailure, ProjectGraph
 from sattlint.project.support import TargetLoadError
 from tests.helpers import AnalysisGraphStub
+from tests.helpers.parser_project_graph import project_graph_from_pictures
 
 
 def _picture(name: str) -> BasePicture:
@@ -174,8 +175,11 @@ def test_source_paths_for_current_target_falls_back_to_header_name():
 
 def test_source_paths_for_current_target_prefers_graph_root_origin_path():
     project_bp = _picture("TargetA")
-    graph = ProjectGraph(source_files={Path("programs/TargetA.s")})
-    graph.record_root_origin("TargetA", source_path=Path("libs/TargetA.s"), library_name="Libs")
+    graph = project_graph_from_pictures(
+        {"TargetA": _picture("TargetA")},
+        source_paths={"TargetA": Path("libs/TargetA.s")},
+        libraries={"TargetA": "Libs"},
+    )
 
     result = project_application.source_paths_for_current_target(project_bp, graph)
 

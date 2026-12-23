@@ -222,10 +222,14 @@ def analyze_variables(
         shared_artifacts=(analysis_context.shared_artifacts if analysis_context is not None else None),
         graphics_attachments=_analysis_graphics_attachments(analysis_context, base_picture),
         library_dependencies=(
-            getattr(analysis_context.graph, "library_dependencies", None) if analysis_context is not None else None
+            analysis_context.graph.view.library_dependencies()
+            if analysis_context is not None and analysis_context.graph is not None
+            else None
         ),
         source_dependencies=(
-            getattr(analysis_context.graph, "source_dependencies", None) if analysis_context is not None else None
+            analysis_context.graph.view.source_dependencies()
+            if analysis_context is not None and analysis_context.graph is not None
+            else None
         ),
         graph=(analysis_context.graph if analysis_context is not None else None),
         field_usage_only=field_usage_only,

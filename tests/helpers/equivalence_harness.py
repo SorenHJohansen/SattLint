@@ -694,7 +694,7 @@ def capture_variables_for_issue_kinds(
         rewritten = rewrite_typedef_paths(list(report.issues), target.base_picture)
         report = replace(report, issues=rewritten)
         extracted = extract_report_findings(report, default_name=target.target_name)
-        source_index = build_source_index(unit_file=target.entry_file, source_files=target.graph.source_files)
+        source_index = build_source_index(unit_file=target.entry_file, source_files=target.graph.view.source_files())
         findings.extend(locate_findings(extracted, source_index))
     return capture_findings([("variables", findings)])
 
@@ -836,8 +836,8 @@ def capture_review_index_snapshot(project: SyntheticProject, *, target_name: str
     review_cfg = cfg.copy()
     review_cfg["mode"] = "draft"
     _root_bp, graph = project_loading.load_program_ast(review_cfg, selected)
-    parser_project = graph.parser_project
-    if parser_project is None:
+    parser_project = graph.project
+    if not parser_project.programs():
         raise RuntimeError(f"review load did not retain a parser project for {selected!r}")
     return capture_index_snapshot(parser_project, selected)
 

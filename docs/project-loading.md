@@ -1,9 +1,10 @@
 # Project Loading
 
 Project loading turns a `.slproj` configuration and a bare target name into a
-`BasePicture` plus a `ProjectGraph`. All SattLine source reading happens in the
-external parser package; SattLint owns the binding, the diagnostic policy, the
-indexing, and the cache.
+`BasePicture` plus a `ProjectGraph` analysis state attached to the parser's
+`SattLineProject`. All SattLine source reading happens in the external parser
+package; SattLint owns the binding, the diagnostic policy, graphics attachment,
+and the cache.
 
 ## The loading stack
 
@@ -12,17 +13,18 @@ flowchart LR
     Config["Effective ConfigDict"] --> Binding["build_parser_binding"]
     Binding --> Loader["load_parser_project"]
     Loader --> Parser["sattline-parser project layer"]
-    Parser --> Adapter["convert_project_into_graph"]
-    Adapter --> Graph["ProjectGraph"]
-    Graph --> Picture["Root BasePicture"]
-    Graph --> Cache["Report cache manifest and provenance"]
+    Parser --> Adapter["attach_parser_project / build_project_analysis"]
+    Adapter --> State["ProjectGraph analysis state"]
+    State --> Project["SattLineProject + ProjectIndex"]
+    State --> Picture["Root BasePicture"]
+    State --> Cache["Report cache manifest and provenance"]
 ```
 
 | Module | Responsibility |
 | --- | --- |
 | `project/loader_config.py` | Validate the loader keys and coerce them into a parser binding. |
-| `project/parser_adapter.py` | Call the parser, translate diagnostics, attach graphics, and index the result. |
-| `project/loading.py` | Orchestrate target selection, reverse consumers, parser cache wiring, and graph construction. |
+| `project/parser_adapter.py` | Call the parser, attach the loaded project, apply diagnostic policy, and attach graphics. |
+| `project/loading.py` | Orchestrate target selection, reverse consumers, parser cache wiring, and analysis-state construction. |
 | `project/loading_support.py` | Failure recording, warning recording, timings, and debug summaries. |
 | `project/cache.py` | Bridge from the analysis report cache to the project loader. |
 | `project/support.py` | Target lists, ICF file discovery, cache keys, warning printing. |
@@ -65,11 +67,11 @@ A target load follows this sequence:
 3. Compute the project cache key and record it for report-cache provenance.
 4. Build the parser binding with the parser's per-file cache directory.
 5. Load the target's complete declared closure through the parser.
-6. Record parser failures and warnings as typed graph state.
+6. Attach the parser project and build SattLint analysis state: apply the
+   diagnostic policy, record failures and warnings, and attach graphics.
 7. For library targets, include reverse library consumers.
-8. Merge the project view and attach the report-cache manifest.
-9. Merge module-type and datatype definitions into the target view.
-10. Build the report-cache manifest for the load.
+8. Build the analyzer-facing picture view from the parser project.
+9. Build the report-cache manifest and attach its provenance.
 
 The parser validates its per-file AST cache entries against the files on disk;
 SattLint does not keep a second parsed project graph cache.
@@ -95,47 +97,52 @@ The parser owns discovery and recursion:
 
 SattLint does not reimplement dependency traversal. It reads dependency names
 through the parser adapter when it needs to reason about consumers and it
-records parser failures in the graph.
+records parser failures in the analysis state.
 
 ## Reverse library consumers
 
 When the selected target is a library, SattLint loads the units that consume the
-library and indexes them too. This makes workspace-wide checks such as
+library into the same parser project. This makes workspace-wide checks such as
 module-type usage and datatype-field usage able to see real consumers.
 
 The loader resolves the target and its reverse consumers in one shared parser
 pass, so overlapping dependency closure units are parsed, assembled, and
-indexed once. Each consumer keeps its own failure result: a broken, missing, or
+attached once. Each consumer keeps its own failure result: a broken, missing, or
 cyclic consumer is recorded without discarding the target or the consumers that
-do load. A target failure remains all or nothing and converts no consumer.
+do load. A target failure remains all or nothing and attaches no consumer.
 
 Reverse consumers are loaded and validated as their own root targets, matching
 a direct load of each consumer. They are context for the selected library, not
 the subject of the run.
 
-## What the graph contains
+## What the load result contains
 
-`ProjectGraph` is the analysis index. The load state is grouped into three
-values, so a reader can take the measurements or the diagnostics without also
-reaching into the parsed index:
+The parser's `SattLineProject` and its `ProjectIndex` are the primary loaded
+model. `ProjectGraph` carries only SattLint's analysis state beside that
+project:
 
-- `ast_by_name`: every parsed base picture by name;
-- `root_origins`: the source path and library that identify a root program;
-- `moduletype_defs` and `datatype_defs`: definitions keyed by library, name,
-  and file so same-named types from different libraries coexist;
-- `library_dependencies` and `source_dependencies`;
-- `source_files` and `source_file_libraries`;
+- `project`: the loaded `SattLineProject`, including its programs, ASTs,
+  dependencies, source snapshots, and `ProjectIndex`;
 - `diagnostics` (`LoadDiagnostics`): `missing`, `warnings`, typed `failures`,
   `unavailable_libraries`, `suppressed_diagnostics`,
   `suppressed_diagnostic_details`, and `root_diagnostics`;
 - `timings` (`LoadTimings`): per-stage and per-program load durations, and the
   graphics phase durations;
 - `cache_provenance` (`CacheProvenance`): the analysis cache key, the files the
-  key was computed from, and whether the graph came back from the cache;
-- `graphics_attachments` for each program.
+  key was computed from, and whether the load came back from the cache;
+- `graphics_attachments` for each program;
+- `counters` and `stage_timings` for instrumentation.
 
-The root view returned to analyzers is the root base picture with the merged
-module-type and datatype definitions.
+Parser-owned facts are not copied onto the state. `ProjectView` derives source
+files, source and library dependencies, root origins, loaded definitions, and
+the analyzer-facing base-picture view on demand from the parser project. Units
+rejected by SattLint's diagnostic or graphics policy are recorded as failures
+and hidden from that view without removing them from the parser's immutable
+snapshot.
+
+The root view returned to analyzers is derived from the parser project's
+definitions by the view adapter; analyzers read resolved semantics through the
+parser `ProjectIndex` and target views.
 
 ## Graphics companions
 

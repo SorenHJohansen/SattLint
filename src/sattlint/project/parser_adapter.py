@@ -2,18 +2,19 @@
 """Parser-backed project loading adapter.
 
 This module is the bridge between ``sattline-parser`` and the SattLint
-``ProjectGraph`` structures the application layer expects. It holds no SattLine
-resolution logic of its own: file discovery, per-artifact draft/official
-fallback, dependency recursion, and program parsing are delegated to
-``sattline_parser.project`` (``SattLineProject`` / ``ProjectLookup`` /
-``read_dependency_names``).
+``ProjectGraph`` analysis state the application layer expects. It holds no
+SattLine resolution logic of its own: file discovery, per-artifact
+draft/official fallback, dependency recursion, and program parsing are
+delegated to ``sattline_parser.project`` (``SattLineProject`` /
+``ProjectLookup`` / ``read_dependency_names``).
 
-SattLint owns the per-program work the parser does not: semantic validation,
-graphics companion attachment, library naming, dependency-version conflict
-detection, and definition indexing into the ``ProjectGraph``. The application
-seams (``load_project``, reverse-library consumers, ``load_program_ast``) call
-this adapter through ``build_parser_binding`` + ``load_parser_project`` +
-``convert_project_into_graph``.
+SattLint owns the per-program work the parser does not: diagnostic policy,
+graphics companion attachment, and failure records. The application seams
+(``load_project``, reverse-library consumers, ``load_program_ast``) call this
+adapter through ``build_parser_binding`` + ``load_parser_project`` +
+``attach_parser_project`` + ``build_project_analysis``. The loaded parser
+project is attached directly as the primary model; no program-by-program
+translation or mirrored registry is built.
 
 Known behaviour approximations:
 
@@ -481,95 +482,100 @@ def read_dependency_names(deps_path: Path) -> tuple[str, ...]:
     return parser_read_dependency_names(deps_path)
 
 
-def convert_project_into_graph(
+def attach_parser_project(graph: ProjectGraph, project: SattLineProject) -> None:
+    """Attach a loaded parser project to the SattLint analysis state.
+
+    The first loaded project becomes the state's primary model directly, with
+    no copy and no translation. A later project (a reverse consumer or a
+    consumer batch) is combined with the existing snapshot; the parser's
+    ``combine`` keeps the first copy of every shared unit and shares AST nodes.
+    """
+    if not graph.project.programs():
+        graph.project = project
+        return
+    graph.project = SattLineProject.combine((graph.project, project))
+
+
+def build_project_analysis(
     project: SattLineProject,
     graph: ProjectGraph,
     *,
     binding: ParserProjectBinding,
-    root_name: str,
-    lib_names: dict[str, str] | None = None,
-    extra_roots: Sequence[str] = (),
-    index_program_view: bool = True,
+    root_names: Sequence[str],
 ) -> None:
-    """Translate a loaded parser project into a populated ``ProjectGraph``.
+    """Build the SattLint analysis state for one loaded parser project.
 
-    Programs are processed in the parser's registry order, which is a valid
-    post-order (dependencies are loaded before their consumers), so each
-    program's ``external_datatypes``/``external_moduletype_defs`` and version
-    checks see its dependencies already indexed. Programs already present in
-    ``graph.ast_by_name`` (e.g. reverse-library consumers loaded earlier) are
-    skipped rather than re-validated.
+    The parser project already owns discovery, parsing, validation diagnostics,
+    and the loaded closure. SattLint applies only its own policy here: which
+    parser diagnostics are fatal or suppressed, graphics companion attachment,
+    per-program failure records, and missing-root records. Programs are visited
+    in the parser's registry order, which is a valid post-order so dependencies
+    are processed before their consumers.
 
-    ``extra_roots`` lets one batched parser load treat several reverse-library
-    consumers as roots in a single pass: each is validated as a root (matching
-    the per-target flow) while shared dependency programs are parsed and
-    indexed exactly once.
-
-    ``lib_names`` mirrors the old loader's ``_lib_by_name`` cache: a
-    name-to-library mapping owned by the calling loader that carries across
-    ``resolve``/``visit_target`` calls. Because ``BasePicture.header.name`` is
-    always the literal ``"BasePicture"`` keyword (the real identity lives on
-    ``program_name``), dependency-library resolution cannot rely on
-    ``root_library_name_for_name`` and goes through this map — the same
-    mechanism the recursive loader used.
-
-    A target that the parser dropped is recorded as missing so
-    ``load_project``'s target-error report keeps its ``missing`` payload. A
-    target the loader could not resolve at all raises instead, because a load is
-    all or nothing, and that error reaches ``load_project`` as a target failure.
-    A project built directly from programs can still declare a cycle, so the
-    graph guard stays here for that input.
-
-    ``index_program_view`` is false for an AST-only refresh: programs are still
-    validated and indexed by name, but graphics attachment, dependency edges,
-    and definition indexing are skipped.
+    Units already accepted by this binding or by the state, and units already
+    recorded as failed, are skipped rather than re-validated. A program whose
+    validation or graphics attachment fails is recorded as a failure and hidden
+    from the project view rather than removed from the parser's immutable
+    snapshot.
     """
     cycles = project.cycles()
     if cycles:
         registry = project.programs()
         declared = [registry[step].name if step in registry else step for step in cycles[0]]
         raise _circular_dependency_error(declared)
-    local_lib_names = {} if lib_names is None else lib_names
     indexed_names = binding._indexed_names
-    root_names = [root_name, *extra_roots]
     root_keys = frozenset(unit_key(name) for name in root_names)
-    previous_parser_project = graph.parser_project
+    existing_keys = {unit_key(program.name) for program in graph.view.accepted_programs()}
+    previous_project = graph.project
+    previous_exclusions = graph._view_excluded_units
+    processing_project = SattLineProject.combine((graph.project, project)) if graph.project.programs() else project
+    pending_units = {
+        unit_key(program.name)
+        for program in project.programs().values()
+        if unit_key(program.name) not in existing_keys and unit_key(program.name) not in graph.diagnostics.failures
+    }
     # Graphics correlation builds semantic sessions while programs are being
-    # indexed. Point the graph at the loaded parser project first so those
-    # sessions share its project index instead of rebuilding one per program.
-    graph.parser_project = project
+    # processed. Keep the accumulated project visible, but hide programs from
+    # this project that have not been accepted yet.
+    graph.project = processing_project
+    graph._view_excluded_units = frozenset(pending_units)
     try:
         for program in project.programs().values():
-            if _graph_has_name(graph, program.name, indexed_names):
+            key = unit_key(program.name)
+            if key in existing_keys or key in indexed_names or key in graph.diagnostics.failures:
                 continue
-            if unit_key(program.name) in graph.diagnostics.failures:
-                # The unit already failed in this graph, for example as an earlier
-                # target's root. Indexing it again as a dependency would make the
-                # same unit both loaded and failed, so its recorded failure is the
-                # outcome the graph keeps.
+            if program.source_path is None:
+                record_missing_library(
+                    graph,
+                    name=program.name,
+                    mode=binding.mode.value,
+                    requester=None,
+                )
+                pending_units.discard(key)
+                graph._view_excluded_units = frozenset(pending_units)
                 continue
-            _index_program(
+            pending_units.discard(key)
+            graph._view_excluded_units = frozenset(pending_units)
+            _process_program(
                 program,
-                graph,
+                code_path=program.source_path,
+                graph=graph,
                 binding=binding,
-                root_keys=root_keys,
-                lib_names=local_lib_names,
+                is_root=key in root_keys,
                 indexed_names=indexed_names,
-                index_program_view=index_program_view,
             )
     finally:
-        graph.parser_project = previous_parser_project
+        graph.project = previous_project
+        graph._view_excluded_units = previous_exclusions
     for name in root_names:
         key = unit_key(name)
-        # A root that is present but failed validation already has a failure
-        # entry, and that entry is what the target report shows. Recording it
-        # as missing as well would hide the validation detail behind a
-        # generic missing-file message.
-        if (
-            _graph_has_name(graph, name, indexed_names)
-            or key in graph.diagnostics.unavailable_libraries
-            or key in graph.diagnostics.failures
-        ):
+        try:
+            program = project.get(name)
+        except KeyError:
+            program = None
+        if program is not None and program.source_path is not None and key not in graph.diagnostics.failures:
+            continue
+        if key in existing_keys or key in graph.diagnostics.unavailable_libraries or key in graph.diagnostics.failures:
             continue
         record_missing_library(
             graph,
@@ -579,33 +585,24 @@ def convert_project_into_graph(
         )
 
 
-def _index_program(
+def _process_program(
     program: SattLineProgram,
-    graph: ProjectGraph,
     *,
+    code_path: Path,
+    graph: ProjectGraph,
     binding: ParserProjectBinding,
-    root_keys: frozenset[str],
-    lib_names: dict[str, str],
+    is_root: bool,
     indexed_names: set[str],
-    index_program_view: bool,
 ) -> None:
     name = program.name
-    code_path = program.source_path
-    if code_path is None:
-        return
-    is_root = unit_key(name) in root_keys
+    key = unit_key(name)
     warnings_before = len(graph.diagnostics.warnings)
     try:
         _emit_status(binding, f"Loading {name}: validating {code_path.name}")
         with track_stage(PipelineStage.VALIDATE):
             _apply_diagnostics(program, graph, is_root=is_root)
         _emit_status(binding, f"Loading {name}: validation complete")
-        graph.ast_by_name[name] = program.code
-        graph.source_dependencies[unit_key(name)] = {unit_key(dep) for dep in program.dependencies}
-        indexed_names.add(unit_key(name))
-        if not index_program_view:
-            return
-
+        indexed_names.add(key)
         _emit_status(binding, f"Loading {name}: checking graphics companion")
         _emit_status(binding, f"Loading {name}: processing graphics companion")
 
@@ -626,46 +623,19 @@ def _index_program(
             status_callback=_status_cb,
         )
         _emit_status(binding, f"Loading {name}: recording library")
-        library_name = program.library or code_path.parent.name
-        _emit_status(binding, f"Loading {name}: adding deps")
-        dep_libs = [
-            lib
-            for dep in program.dependencies
-            if (lib := graph.root_library_name_for_name(dep) or lib_names.get(unit_key(dep)))
-        ]
-        _emit_status(binding, f"Loading {name}: indexing definitions")
         with track_stage(PipelineStage.INDEX):
             index_started_at = perf_counter()
-            # Index into a scratch graph first: a definition that fails halfway
-            # must not leave root origins, record or module-type definitions, or
-            # dependency edges behind for a program reported as failed.
-            delta = ProjectGraph()
-            delta.index_from_basepic(program.code, source_path=code_path, library_name=library_name, program_name=name)
-            # Every step that can fail runs before the merge, including the timing
-            # sink and the dependency edge. The merge itself is the commit point, so
-            # a failure anywhere above leaves the graph without any trace of this
-            # program's definitions.
             if binding.stage_timing_sink is not None:
                 binding.stage_timing_sink(name, "index", perf_counter() - index_started_at)
-        graph.add_library_dependencies(library_name, dep_libs)
-        lib_names[unit_key(name)] = library_name
-        graph.root_origins.update(delta.root_origins)
-        graph.moduletype_defs.update(delta.moduletype_defs)
-        graph.datatype_defs.update(delta.datatype_defs)
-        graph.source_files.update(delta.source_files)
-        graph.source_file_libraries.update(delta.source_file_libraries)
     except Exception as ex:  # noqa: BLE001 - one failed program is recorded, never re-raised
-        # Validation, graphics, and indexing run after the name is committed
-        # to the graph, so a later failure must retract every trace of the
-        # partial program; otherwise it looks loaded while its definitions
-        # were never indexed.
-        graph.retract_partial_program(
-            name,
-            failure=_project_failure(name, ex),
-            indexed_names=indexed_names,
-            lib_names=lib_names,
-            warnings_before=warnings_before,
-        )
+        # Validation and graphics run after the name is committed to the
+        # parser's snapshot, so a later failure must hide every trace of the
+        # partial program; otherwise it looks loaded while its analysis state
+        # is incomplete.
+        graph.graphics_attachments.pop(name, None)
+        indexed_names.discard(key)
+        del graph.diagnostics.warnings[warnings_before:]
+        graph.diagnostics.record_failure(_project_failure(name, ex))
 
 
 def _apply_diagnostics(
@@ -737,13 +707,6 @@ def _record_suppressed_detail(
     )
 
 
-def _graph_has_name(graph: ProjectGraph, name: str, indexed_names: set[str]) -> bool:
-    key = unit_key(name)
-    if key in indexed_names:
-        return True
-    return any(unit_equal(existing, name) for existing in graph.ast_by_name)
-
-
 def _emit_status(binding: ParserProjectBinding, message: str) -> None:
     if binding.status_update_fn is None:
         return
@@ -758,7 +721,8 @@ __all__ = [
     "CircularDependencyError",
     "ParserProjectBatch",
     "ParserProjectBinding",
-    "convert_project_into_graph",
+    "attach_parser_project",
+    "build_project_analysis",
     "find_code_path",
     "find_dependency_path",
     "load_parser_project",

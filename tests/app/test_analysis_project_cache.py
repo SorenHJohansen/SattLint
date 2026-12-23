@@ -3,7 +3,7 @@
 """Tests for app analysis project loading, the report cache, and parser cache wiring."""
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -250,10 +250,10 @@ def test_load_project_wires_the_parser_cache_and_attaches_report_metadata(
     monkeypatch.setattr(analysis_loading_module, "find_dependency_path", fake_find_dependency_path)
     monkeypatch.setattr(analysis_loading_module, "read_dependency_names", fake_read_dependency_names)
 
-    def fake_merge_project_basepicture(root_bp: BasePicture, _graph: ProjectGraph) -> object:
+    def fake__project_analysis_picture(root_bp: BasePicture, _graph: ProjectGraph) -> object:
         return ("bp-fresh", root_bp.header.name)
 
-    monkeypatch.setattr(analysis_loading_module, "merge_project_basepicture", fake_merge_project_basepicture)
+    monkeypatch.setattr(analysis_loading_module, "_project_analysis_picture", fake__project_analysis_picture)
 
     cache_dir = tmp_path / "cache-dir"
     saved_bp, saved_graph = project_application.load_project(
@@ -305,9 +305,9 @@ def test_load_project_raises_target_load_error_when_root_program_missing(monkeyp
         binding: ParserProjectBinding,
         target_name: str,
         *,
-        lib_names: dict[str, str],
         validate: LoadValidation,
-        index_program_view: bool,
+        extra_roots: Sequence[str] = (),
+        reverse_consumers: Sequence[str] = (),
     ) -> AnalysisGraphStub:
         return AnalysisGraphStub(
             ast_by_name={"Dependency": "bp-dependency"},
@@ -384,10 +384,10 @@ def test_load_project_parses_portable_mini_project(tmp_path: Path):
     )
 
     assert project_bp.header.name == "BasePicture"
-    assert context["target_name"] in graph.ast_by_name
+    assert context["target_name"] in graph.view.program_names()
     target_file = context["target_file"]
     assert isinstance(target_file, Path)
-    assert target_file.resolve() in graph.source_files
+    assert target_file.resolve() in graph.view.source_files()
 
 
 def test_load_project_library_target_includes_configured_reverse_consumers(monkeypatch: pytest.MonkeyPatch):
@@ -433,10 +433,8 @@ def test_load_project_library_target_includes_configured_reverse_consumers(monke
         binding: ParserProjectBinding,
         graph: AnalysisGraphStub,
         targets: list[tuple[str, Path | None]],
-        *,
-        lib_names: dict[str, str],
     ) -> None:
-        del binding, lib_names
+        del binding
         for target_name, requester_dir in targets:
             assert requester_dir is not None
             visit_calls.append((target_name, requester_dir, False))
@@ -456,13 +454,13 @@ def test_load_project_library_target_includes_configured_reverse_consumers(monke
     monkeypatch.setattr(analysis_loading_module, "read_dependency_names", fake_read_dependency_names)
     monkeypatch.setattr(analysis_loading_module, "_visit_targets_into_graph", fake_visit_targets_into_graph)
 
-    def fake_merge_project_basepicture(bp: BasePicture, graph: ProjectGraph) -> object:
+    def fake__project_analysis_picture(bp: BasePicture, graph: AnalysisGraphStub) -> object:
         return (bp.header.name, tuple(sorted(graph.ast_by_name)))
 
     monkeypatch.setattr(
         analysis_loading_module,
-        "merge_project_basepicture",
-        fake_merge_project_basepicture,
+        "_project_analysis_picture",
+        fake__project_analysis_picture,
     )
 
     project_bp, graph = project_application.load_project(
@@ -479,7 +477,7 @@ def test_load_project_library_target_includes_configured_reverse_consumers(monke
     )
 
     assert project_bp == ("LibraryTarget", ("ConsumerTarget", "LibraryTarget"))
-    assert sorted(graph.ast_by_name) == ["ConsumerTarget", "LibraryTarget"]
+    assert sorted(graph.view.program_names()) == ["ConsumerTarget", "LibraryTarget"]
     assert visit_calls == [("ConsumerTarget", Path("ProjectLib"), False)]
 
 
@@ -531,10 +529,8 @@ def test_load_project_library_target_includes_workspace_reverse_consumers(
         binding: ParserProjectBinding,
         graph: AnalysisGraphStub,
         targets: list[tuple[str, Path | None]],
-        *,
-        lib_names: dict[str, str],
     ) -> None:
-        del binding, lib_names
+        del binding
         for target_name, requester_dir in targets:
             assert requester_dir is not None
             visit_calls.append((target_name, requester_dir, False))
@@ -554,13 +550,13 @@ def test_load_project_library_target_includes_workspace_reverse_consumers(
     monkeypatch.setattr(analysis_loading_module, "read_dependency_names", fake_read_dependency_names)
     monkeypatch.setattr(analysis_loading_module, "_visit_targets_into_graph", fake_visit_targets_into_graph)
 
-    def fake_merge_project_basepicture(bp: BasePicture, graph: ProjectGraph) -> object:
+    def fake__project_analysis_picture(bp: BasePicture, graph: AnalysisGraphStub) -> object:
         return (bp.header.name, tuple(sorted(graph.ast_by_name)))
 
     monkeypatch.setattr(
         analysis_loading_module,
-        "merge_project_basepicture",
-        fake_merge_project_basepicture,
+        "_project_analysis_picture",
+        fake__project_analysis_picture,
     )
 
     project_bp, graph = project_application.load_project(
@@ -583,7 +579,7 @@ def test_load_project_library_target_includes_workspace_reverse_consumers(
         "LibraryTarget",
         ("AbbConsumer", "DeepConsumer", "LibraryTarget", "ProgramConsumer"),
     )
-    assert sorted(graph.ast_by_name) == ["AbbConsumer", "DeepConsumer", "LibraryTarget", "ProgramConsumer"]
+    assert sorted(graph.view.program_names()) == ["AbbConsumer", "DeepConsumer", "LibraryTarget", "ProgramConsumer"]
     assert visit_calls == [
         ("AbbConsumer", abb_dir, False),
         ("ProgramConsumer", programs_dir, False),
@@ -684,17 +680,16 @@ def test_load_project_library_target_workspace_program_usage_suppresses_unused_d
         binding: ParserProjectBinding,
         graph: AnalysisGraphStub,
         targets: list[tuple[str, Path | None]],
-        *,
-        lib_names: dict[str, str],
     ) -> None:
-        del binding, lib_names
+        del binding
         for target_name, _requester_dir in targets:
             assert target_name == "ProgramConsumer"
             graph.ast_by_name[target_name] = program_bp
             graph.source_files.add(Path(f"{target_name}.s"))
 
-    def _merge_project_basepicture(bp: BasePicture, graph: ProjectGraph) -> BasePicture:
-        consumer_bp = graph.ast_by_name.get("ProgramConsumer")
+    def __project_analysis_picture(bp: BasePicture, graph: AnalysisGraphStub) -> BasePicture:
+        raw_consumer = graph.ast_by_name.get("ProgramConsumer")
+        consumer_bp = raw_consumer if isinstance(raw_consumer, BasePicture) else None
         return BasePicture(
             header=bp.header,
             datatype_defs=bp.datatype_defs,
@@ -719,7 +714,7 @@ def test_load_project_library_target_workspace_program_usage_suppresses_unused_d
     monkeypatch.setattr(analysis_loading_module, "find_dependency_path", fake_find_dependency_path)
     monkeypatch.setattr(analysis_loading_module, "read_dependency_names", fake_read_dependency_names)
     monkeypatch.setattr(analysis_loading_module, "_visit_targets_into_graph", fake_visit_targets_into_graph)
-    monkeypatch.setattr(analysis_loading_module, "merge_project_basepicture", _merge_project_basepicture)
+    monkeypatch.setattr(analysis_loading_module, "_project_analysis_picture", __project_analysis_picture)
 
     project_bp, _graph = project_application.load_project(
         _config(
@@ -906,8 +901,8 @@ def test_load_project_library_target_resolves_origin_and_finds_unused(tmp_path: 
 
     assert getattr(project_bp, "origin_file", None) == f"{target_name}.s"
     assert getattr(project_bp, "origin_lib", None) == "projectlib"
-    assert target_name in graph.ast_by_name
-    assert "DepA" in graph.ast_by_name
+    assert target_name in graph.view.program_names()
+    assert graph.program_for("DepA") is not None
 
     report = analyze_variables(
         project_bp,

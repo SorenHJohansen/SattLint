@@ -94,8 +94,10 @@ def collect_instance_paths(
     _walk_modules(getattr(base_picture, "submodules", None) or (), [root_name], out)
     _walk_moduletype_defs(getattr(base_picture, "moduletype_defs", None) or (), [root_name], out)
     if graph is not None:
-        for bp in getattr(graph, "ast_by_name", {}).values():
-            if bp is base_picture:
+        view = graph.view
+        base_name = view.program_name_for(base_picture)
+        for name, bp in view.program_pictures().items():
+            if bp is base_picture or name == base_name:
                 continue
             bp_name = bp.header.name
             _walk_modules(getattr(bp, "submodules", None) or (), [bp_name], out)
@@ -212,7 +214,7 @@ def scoped_analysis_basepicture(
     """
     resolved = base_picture
     if graph is not None:
-        root_origin = graph.root_origin_for_basepicture(base_picture)
+        root_origin = graph.view.origin_for_basepicture(base_picture)
         if root_origin is not None:
             origin_file = base_picture.origin_file or root_origin.origin_file
             origin_lib = base_picture.origin_lib or root_origin.library_name

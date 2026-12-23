@@ -44,19 +44,17 @@ def spies(monkeypatch: pytest.MonkeyPatch) -> _Spies:
         binding: ParserProjectBinding,
         target_name: str,
         *,
-        lib_names: dict[str, str],
         validate: LoadValidation = LoadValidation.INVOKED,
-        index_program_view: bool = True,
         extra_roots: Sequence[str] = (),
+        reverse_consumers: Sequence[str] = (),
     ) -> ProjectGraph:
         recorded.parser_calls.append(target_name)
         return real_parser_load(
             binding,
             target_name,
-            lib_names=lib_names,
             validate=validate,
-            index_program_view=index_program_view,
             extra_roots=extra_roots,
+            reverse_consumers=reverse_consumers,
         )
 
     def report_load(self: AnalysisReportCache, key: str) -> object | None:

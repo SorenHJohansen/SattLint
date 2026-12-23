@@ -224,7 +224,7 @@ def _target_source_index(project_bp: BasePicture, graph: ProjectGraph) -> Findin
         unit_key_fn=unit_key,
     )
     unit_file = next(iter(paths)) if len(paths) == 1 else None
-    index = build_source_index(unit_file=unit_file, source_files=graph.source_files)
+    index = build_source_index(unit_file=unit_file, source_files=graph.view.source_files())
     return index.with_unit_file_name(getattr(project_bp, "origin_file", None))
 
 

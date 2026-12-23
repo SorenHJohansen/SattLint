@@ -190,7 +190,7 @@ def loaded_units(run: ProjectCorpusRun, target_name: str) -> tuple[str, ...]:
         refresh_ast=True,
         status_update_fn=lambda _line: None,
     )
-    return tuple(sorted(graph.ast_by_name))
+    return tuple(sorted(graph.view.program_names()))
 
 
 __all__ = [

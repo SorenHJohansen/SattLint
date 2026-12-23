@@ -39,9 +39,9 @@ from sattlint.analyzers.shared.instance_paths import (
 from sattlint.analyzers.shared.statement_sites import iter_statement_sites
 from sattlint.analyzers.shared.variable_utils import external_mapping_usage
 from sattlint.config.string_capacities import STANDARD_STRING_CAPACITIES
-from sattlint.models.project_graph import ProjectGraph
 from sattlint.parser_api import DataType, RecordGraph
 from sattlint.utils.casefolding import identifier_key
+from tests.helpers.parser_project_graph import project_graph_from_pictures
 
 
 def _header(name: str) -> ModuleHeader:
@@ -90,7 +90,7 @@ def test_instance_paths_include_every_picture_in_the_graph() -> None:
         submodules=[_instance("InstB", "TypeB")],
     )
     root = BasePicture(header=_header("Root"), submodules=[_instance("InstA", "TypeA")])
-    graph = ProjectGraph(ast_by_name={"Root": root, "Other": other})
+    graph = project_graph_from_pictures({"Root": root, "Other": other})
 
     paths = collect_instance_paths(root, graph)
 

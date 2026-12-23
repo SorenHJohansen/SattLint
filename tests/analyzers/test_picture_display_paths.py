@@ -29,7 +29,7 @@ from sattlint.graphics.picture_display_paths import (
 from sattlint.graphics.validation import PictureDisplayPathRow, PictureDisplayRecord
 from sattlint.models.project_graph import GraphicsAttachments, ProjectGraph
 from tests.helpers.graphics_attachments_support import graph_with_attachments, graphics_attachments
-from tests.helpers.parser_project_graph import attach_parser_project
+from tests.helpers.parser_project_graph import project_graph_from_pictures
 from tests.helpers.picture_display_paths_support import (
     base_picture_with_leading_dash_paths,
     base_picture_with_single_chain,
@@ -39,7 +39,7 @@ ROOT_PATH_STEP = "0"
 
 
 def _graph_with_attachments(base_picture: BasePicture, attachments: GraphicsAttachments) -> ProjectGraph:
-    return attach_parser_project(graph_with_attachments(base_picture, attachments))
+    return graph_with_attachments(base_picture, attachments)
 
 
 def _varref(name: str) -> VarRef:
@@ -849,11 +849,12 @@ def test_resolve_picture_display_path_keeps_local_moduletype_defs_when_graph_has
         origin_lib="DepLib",
         origin_file="DepLib.s",
     )
-    graph = ProjectGraph(
-        ast_by_name={"BasePicture": base_picture, "DepLib": dependency_picture},
-        source_dependencies={"BASEPICTURE": {"DEPLIB"}},
+    graph = project_graph_from_pictures(
+        {"BasePicture": base_picture, "DepLib": dependency_picture},
+        dependencies={"BasePicture": ("DepLib",)},
+        source_paths={"BasePicture": Path("RootLib.s"), "DepLib": Path("DepLib.s")},
+        libraries={"BasePicture": "RootLib", "DepLib": "DepLib"},
     )
-    attach_parser_project(graph)
 
     resolution = resolve_picture_display_path(
         "++Panel",

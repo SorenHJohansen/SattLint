@@ -63,9 +63,10 @@ does not own analysis logic, and analyzers do not import the project loader.
   the analyzer settings accessors.
 - `src/sattlint/project/` owns the `.slproj` model and I/O, parser binding,
   target scanning, loading orchestration, and the loader-to-graph adapter.
-- `src/sattlint/models/` owns `ProjectGraph`, the grouped load state
-  (`LoadTimings`, `LoadDiagnostics`, `CacheProvenance`), variable issues, and
-  severity.
+- `src/sattlint/models/` owns `ProjectGraph` (the SattLint analysis state
+  beside the parser project), `ProjectView` (derived views over the parser
+  project), the grouped load state (`LoadTimings`, `LoadDiagnostics`,
+  `CacheProvenance`), variable issues, and severity.
 - `src/sattlint/findings/` owns the neutral finding contract, the report
   protocol, the analysis finding record, and the per-kind severity and label
   table. Reporting, runs, CLI, UI, and analyzers consume it without importing
@@ -98,8 +99,10 @@ does not own analysis logic, and analyzers do not import the project loader.
 - Report issues satisfy the typed `ReportIssue` protocol. Severity and human
   labels come from one per-kind table, with the analyzer's default severity as
   the fallback.
-- `ProjectGraph` is the analysis index. Diagnostics, timings, and cache
-  provenance are grouped values on the graph, not flat fields.
+- The parser `SattLineProject` and `ProjectIndex` are the primary loaded model.
+  `ProjectGraph` carries only SattLint analysis state (diagnostics, timings,
+  cache provenance, graphics attachments, instrumentation), and `ProjectView`
+  derives parser-owned views on demand.
 - Parser-owned language validation stays in `sattline-parser`. SattLint owns
   project policy, indexing, analyzers, caches, run history, and presentation.
 

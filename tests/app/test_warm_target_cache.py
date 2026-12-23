@@ -210,19 +210,17 @@ def load_spy(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         binding: ParserProjectBinding,
         target_name: str,
         *,
-        lib_names: dict[str, str],
         validate: LoadValidation = LoadValidation.INVOKED,
-        index_program_view: bool = True,
         extra_roots: Sequence[str] = (),
+        reverse_consumers: Sequence[str] = (),
     ) -> project_loading_module.ProjectGraph:
         loaded.append(target_name)
         return real_load(
             binding,
             target_name,
-            lib_names=lib_names,
             validate=validate,
-            index_program_view=index_program_view,
             extra_roots=extra_roots,
+            reverse_consumers=reverse_consumers,
         )
 
     monkeypatch.setattr(project_loading_module, "_load_parser_graph", spy)

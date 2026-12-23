@@ -112,8 +112,8 @@ class SameCycleAnalyzer(VariablesAnalyzer):
             include_dependency_moduletype_usage=analyzed_target_is_library,
             shared_artifacts=shared_artifacts,
             graph=graph,
-            library_dependencies=None if graph is None else graph.library_dependencies,
-            source_dependencies=None if graph is None else graph.source_dependencies,
+            library_dependencies=None if graph is None else graph.view.library_dependencies(),
+            source_dependencies=None if graph is None else graph.view.source_dependencies(),
         )
         self._selected_same_cycle_issue_kinds = (
             None if selected_issue_kinds is None else frozenset(selected_issue_kinds)

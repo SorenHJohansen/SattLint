@@ -9,10 +9,10 @@ from sattlint.analyzers.shared.instance_paths import (
     scoped_analysis_basepicture,
     typedefs_to_walk_from_root,
 )
-from sattlint.models.project_graph import ProjectGraph
 from sattlint.reporting.comment_code_report import CommentCodeHit
 from sattlint.resolution import resolve_moduletype_def
 from sattlint.utils.casefolding import identifier_key
+from tests.helpers.parser_project_graph import project_graph_from_pictures
 
 
 def _header(name: str) -> ModuleHeader:
@@ -423,8 +423,11 @@ def test_scoped_analysis_resolves_a_missing_origin_from_the_graph() -> None:
     )
     bp = BasePicture(header=_header("Root"), moduletype_defs=[worker], submodules=[])
 
-    graph = ProjectGraph()
-    graph.record_root_origin("Root", source_path=Path("Root.s"), library_name="RootLib")
+    graph = project_graph_from_pictures(
+        {"Root": bp},
+        source_paths={"Root": Path("Root.s")},
+        libraries={"Root": "RootLib"},
+    )
 
     scoped = scoped_analysis_basepicture(bp, graph=graph)
 

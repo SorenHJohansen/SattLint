@@ -293,8 +293,8 @@ with an error that lists every selectable analyzer.
 
 When SattLint analyzes a target, all SattLine discovery, dependency resolution,
 and parsing run in `sattline-parser`'s project layer (`SattLineProject.load`);
-SattLint then re-validates and re-indexes the result into its `ProjectGraph`
-analysis index before running analyzers.
+SattLint then attaches the loaded parser project to its `ProjectGraph` analysis
+state before running analyzers.
 
 ---
 

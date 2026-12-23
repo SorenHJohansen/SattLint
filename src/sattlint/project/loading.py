@@ -17,7 +17,6 @@ from sattlint.parser_api import (
     LoadValidation,
     ProjectLoadError,
     ProjectLookup,
-    SattLineProject,
     code_ext_candidates,
 )
 
@@ -50,7 +49,7 @@ from ..graphics.graphics_context_helpers import (
 )
 from ..graphics.validation import picture_display_asset_probe_paths
 from ..models.measurements import MeasurementSnapshot, PipelineStage
-from ..models.project_graph import ProjectGraph, merge_project_basepicture
+from ..models.project_graph import ProjectGraph
 from ..utils.casefolding import unit_key
 from ..utils.root_order import ordered_roots
 from .loader_config import build_parser_binding, validate_loader_config
@@ -68,7 +67,8 @@ from .loading_support import (
 from .parser_adapter import (
     CircularDependencyError,
     ParserProjectBinding,
-    convert_project_into_graph,
+    attach_parser_project,
+    build_project_analysis,
     find_dependency_path,
     load_parser_project,
     load_parser_project_batch,
@@ -507,8 +507,8 @@ def source_paths_for_current_target(
     unit_equal_fn: Callable[[str, str], bool],
     unit_key_fn: Callable[[str], str],
 ) -> set[Path]:
-    source_files: set[Path] = graph.source_files
-    root_source_path = graph.root_source_path_for_basepicture(project_bp)
+    source_files: set[Path] = graph.view.source_files()
+    root_source_path = graph.view.source_path_for_basepicture(project_bp)
     if isinstance(root_source_path, Path):
         return {root_source_path}
 
@@ -604,8 +604,7 @@ def _graphics_asset_manifest_paths(graph: ProjectGraph) -> set[Path]:
     for name, attachments in graph.graphics_attachments.items():
         if not attachments.picture_display_records:
             continue
-        origin = graph.root_origins.get(unit_key(name))
-        source_path = origin.source_path if origin is not None else None
+        source_path = graph.view.source_path_for_name(name)
         if source_path is None:
             continue
         for record in attachments.picture_display_records:
@@ -632,7 +631,7 @@ def cache_manifest_files(
     include_icf_inputs: bool = True,
     workspace_dependency_files: Sequence[Path] | None = None,
 ) -> set[Path]:
-    manifest_files: set[Path] = set(graph.source_files)
+    manifest_files: set[Path] = set(graph.view.source_files())
     # One resolved mode for both companion families: an absent mode takes the
     # configured default instead of a different default per resolver.
     mode = normalize_code_mode(cfg.get("mode")) or CodeMode.OFFICIAL
@@ -659,7 +658,7 @@ def cache_manifest_files(
         if distribution_path is not None:
             manifest_files.add(distribution_path)
 
-    for target_name in graph.ast_by_name:
+    for target_name in graph.view.program_names():
         # The parser resolves a sidecar beside the selected body, so the lookup
         # needs no requester directory.
         deps_path = find_dependency_path_fn(target_name)
@@ -708,39 +707,40 @@ def cache_manifest_files(
     return manifest_files
 
 
-def _combine_graph_parser_project(graph: ProjectGraph, project: SattLineProject) -> None:
-    existing = graph.parser_project
-    graph.parser_project = project if existing is None else SattLineProject.combine((existing, project))
+def _project_analysis_picture(root_bp: BasePicture, graph: ProjectGraph) -> BasePicture:
+    """The analyzer-facing view of a loaded target picture.
+
+    The construction itself belongs to the project view adapter, which derives
+    definitions from the parser project on demand.
+    """
+    return graph.view.analysis_basepicture(root_bp)
 
 
 def _load_parser_graph(
     binding: ParserProjectBinding,
     target_name: str,
     *,
-    lib_names: dict[str, str],
     validate: LoadValidation = LoadValidation.INVOKED,
-    index_program_view: bool = True,
     extra_roots: Sequence[str] = (),
     reverse_consumers: Sequence[str] = (),
 ) -> ProjectGraph:
     graph = ProjectGraph()
+    root_names = [target_name, *extra_roots]
     if reverse_consumers:
         batch = load_parser_project_batch(binding, target_name, reverse_consumers, validate=validate)
         if batch.target_project is None:
             raise batch.target_error or ProjectLoadError(target_name, "target was not loaded")
-        convert_project_into_graph(
+        build_project_analysis(
             batch.target_project,
             graph,
             binding=binding,
-            root_name=target_name,
-            lib_names=lib_names,
-            index_program_view=index_program_view,
+            root_names=[target_name],
         )
-        loaded_projects = [batch.target_project]
-        # A target that failed its root validation leaves no root in the graph;
-        # the caller reports that target failure and no consumer may be added.
+        attach_parser_project(graph, batch.target_project)
+        # A target that failed its root validation is hidden from the project
+        # view; the caller reports that target failure and no consumer may be
+        # added.
         if graph.program_for(target_name) is None:
-            graph.parser_project = batch.target_project
             return graph
         for consumer_name, result in batch.consumer_results:
             if result.project is None:
@@ -750,28 +750,22 @@ def _load_parser_graph(
                     result.error or ProjectLoadError(consumer_name, "target was not loaded"),
                 )
                 continue
-            loaded_projects.append(result.project)
-            convert_project_into_graph(
+            build_project_analysis(
                 result.project,
                 graph,
                 binding=binding,
-                root_name=consumer_name,
-                lib_names=lib_names,
-                index_program_view=index_program_view,
+                root_names=[consumer_name],
             )
-        graph.parser_project = SattLineProject.combine(loaded_projects)
+            attach_parser_project(graph, result.project)
         return graph
-    project = load_parser_project(binding, [target_name, *extra_roots], validate=validate)
-    convert_project_into_graph(
+    project = load_parser_project(binding, root_names, validate=validate)
+    build_project_analysis(
         project,
         graph,
         binding=binding,
-        root_name=target_name,
-        lib_names=lib_names,
-        extra_roots=extra_roots,
-        index_program_view=index_program_view,
+        root_names=root_names,
     )
-    graph.parser_project = project
+    attach_parser_project(graph, project)
     return graph
 
 
@@ -779,12 +773,10 @@ def _visit_targets_into_graph(
     binding: ParserProjectBinding,
     graph: ProjectGraph,
     targets: list[tuple[str, Path | None]],
-    *,
-    lib_names: dict[str, str],
 ) -> None:
     if not targets:
         return
-    failures = getattr(graph.diagnostics, "failures", {})
+    failures = graph.diagnostics.failures
     pending = [
         (name, requester_dir)
         for name, requester_dir in targets
@@ -819,24 +811,21 @@ def _visit_targets_into_graph(
                     result.error or ProjectLoadError(name, "target was not loaded"),
                 )
                 continue
-            convert_project_into_graph(
+            build_project_analysis(
                 result.project,
                 graph,
                 binding=binding,
-                root_name=name,
-                lib_names=lib_names,
+                root_names=[name],
             )
-            _combine_graph_parser_project(graph, result.project)
+            attach_parser_project(graph, result.project)
         return
-    convert_project_into_graph(
+    build_project_analysis(
         project,
         graph,
         binding=binding,
-        root_name=names[0],
-        lib_names=lib_names,
-        extra_roots=tuple(names[1:]),
+        root_names=names,
     )
-    _combine_graph_parser_project(graph, project)
+    attach_parser_project(graph, project)
 
 
 def _attach_load_measurements(graph: ProjectGraph, measurement: MeasurementSnapshot) -> None:
@@ -877,7 +866,7 @@ def load_project(
     return project_bp, graph
 
 
-def _load_project_measured(  # noqa: PLR0915
+def _load_project_measured(
     cfg: ConfigDict,
     target_name: str | None = None,
     *,
@@ -897,14 +886,7 @@ def _load_project_measured(  # noqa: PLR0915
     cache_dir = get_cache_dir_fn()
 
     def build_project_view(root_bp: BasePicture, graph: ProjectGraph) -> BasePicture:
-        project_bp = merge_project_basepicture(root_bp, graph)
-        root_origin = graph.root_origin_for_basepicture(project_bp)
-        if root_origin is not None:
-            origin_file = root_origin.origin_file
-            origin_lib = root_origin.library_name
-            if origin_file and origin_file != getattr(project_bp, "origin_file", None):
-                project_bp = replace(project_bp, origin_file=origin_file, origin_lib=origin_lib)
-        return project_bp
+        return _project_analysis_picture(root_bp, graph)
 
     key = cache_key_for_target_fn(cfg, selected_target)
     stage_timings: dict[str, float] = {}
@@ -940,7 +922,6 @@ def _load_project_measured(  # noqa: PLR0915
     session_lookup = _active_session_lookup(binding)
     if session_lookup is not None:
         binding = replace(binding, _lookup=session_lookup)
-    lib_names: dict[str, str] = {}
     reverse_discovery = discover_reverse_library_consumers(
         cfg,
         selected_target=selected_target,
@@ -956,18 +937,14 @@ def _load_project_measured(  # noqa: PLR0915
         graph = _load_parser_graph(
             binding,
             selected_target,
-            lib_names=lib_names,
             validate=load_validation,
-            index_program_view=True,
             reverse_consumers=reverse_consumers,
         )
     else:
         graph = _load_parser_graph(
             binding,
             selected_target,
-            lib_names=lib_names,
             validate=load_validation,
-            index_program_view=True,
         )
     root_bp = graph.program_for(selected_target)
     deps_path = find_dependency_path(binding, selected_target)
@@ -977,7 +954,7 @@ def _load_project_measured(  # noqa: PLR0915
         if target_load_error_factory is None:
             raise RuntimeError(f"Target {selected_target!r} was not parsed.")
         error_kwargs: dict[str, object] = {
-            "resolved": list(graph.ast_by_name.keys()),
+            "resolved": list(graph.view.program_names()),
             "missing": graph.diagnostics.missing,
             "warnings": graph.diagnostics.warnings,
             "direct_dependencies": direct_dependencies,
@@ -1002,7 +979,7 @@ def _load_project_measured(  # noqa: PLR0915
         read_dependency_names_fn=lambda deps_path: (
             list(read_dependency_names(deps_path)) if deps_path is not None else []
         ),
-        visit_targets_fn=lambda targets: _visit_targets_into_graph(binding, graph, targets, lib_names=lib_names),
+        visit_targets_fn=lambda targets: _visit_targets_into_graph(binding, graph, targets),
         require_analyzed_targets_fn=require_analyzed_targets_fn,
         discovery=reverse_discovery,
     )
@@ -1098,16 +1075,14 @@ def _load_program_ast_measured(
         load_graphics=False,
     )
 
-    lib_names: dict[str, str] = {}
     graph = _load_parser_graph(
         binding,
         program_name,
-        lib_names=lib_names,
         validate=LoadValidation.NONE,
     )
     root_bp = graph.program_for(program_name)
     if not root_bp:
-        raise RuntimeError(f"Program '{program_name}' not parsed. Resolved: {list(graph.ast_by_name.keys())}")
+        raise RuntimeError(f"Program '{program_name}' not parsed. Resolved: {list(graph.view.program_names())}")
 
     return root_bp, graph
 
@@ -1184,11 +1159,9 @@ def _load_program_asts_measured(
         status_update_fn=status_update_fn,
         parser_cache_dir=cache_dir,
     )
-    lib_names: dict[str, str] = {}
     graph = _load_parser_graph(
         binding,
         names[0],
-        lib_names=lib_names,
         validate=LoadValidation.NONE,
         extra_roots=tuple(names[1:]),
     )

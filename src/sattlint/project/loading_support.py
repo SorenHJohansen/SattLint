@@ -58,7 +58,7 @@ def _emit_debug_load_summary(
         return
 
     emit_output_fn(
-        f"DEBUG load summary for {target_name}: source_files={len(graph.source_files)}, "
+        f"DEBUG load summary for {target_name}: source_files={len(graph.view.source_files())}, "
         f"warnings={len(graph.diagnostics.warnings)}, "
         f"missing={len(graph.diagnostics.missing)}, "
         f"unavailable_libraries={len(graph.diagnostics.unavailable_libraries)}"

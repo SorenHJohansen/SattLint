@@ -21,8 +21,9 @@ it needs.
 
 The parser owns these facts and their lookup rules. SattLint does not keep a
 second symbol table, type graph, or semantic snapshot. A loaded `ProjectGraph`
-carries the live parser project for read-only surfaces such as `sattlint
-inspect` and Change Review; it is excluded from pickled state.
+carries the parser project as its primary model for analysis, `sattlint
+inspect`, and Change Review; `ProjectView` derives analyzer-facing maps and the
+base-picture view from that project on demand.
 
 ### Definitions and references
 

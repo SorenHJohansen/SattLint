@@ -1,99 +1,31 @@
-"""Project graph and indexing helpers for SattLine projects."""
+"""SattLint's analysis state for one loaded parser project.
+
+The parser's ``SattLineProject`` and its ``ProjectIndex`` are the loaded model:
+programs, ASTs, definitions, dependencies, source provenance, and queries all
+come from the parser. This module keeps only the state SattLint owns beside
+that project: graphics correlations, validation policy outcomes, load
+measurements, cache provenance, and report-cache metadata. Derived views such
+as source files or dependency maps are computed by
+:class:`~sattlint.models.project_view.ProjectView` rather than stored here.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
-from pathlib import Path
-from typing import TYPE_CHECKING, overload
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
-from ..parser_api import BasePicture, DataType, ModuleTypeDef, SattLineProject
-from ..utils.casefolding import identifier_equal, unit_key
-from ..utils.decoding import as_object_dict, as_object_set, as_sequence
+from ..parser_api import BasePicture, SattLineProject
 from .cache_provenance import CacheProvenance
 from .load_diagnostics import LoadDiagnostics
 from .load_timings import LoadTimings
 from .measurements import CounterSnapshot, StageTimings
+from .project_view import ProjectView
 
 if TYPE_CHECKING:
     from ..graphics.picture_display_paths import PictureDisplayOccurrence, PictureDisplayPathDiagnostic
     from ..graphics.picture_display_runtime import CompositeRecordOccurrence
     from ..graphics.validation import GraphicsCompositeRecord, PictureDisplayRecord
     from ..parser_api import GraphicsBinding, GraphicsMessage
-
-
-class ProgramIndex(dict[str, BasePicture]):
-    """Programs indexed by the spelling the loader used.
-
-    Writing keeps the exact spelling, so iteration and reporting still show the
-    unit's own name. Reading falls back to the parser's language identity, so a
-    caller that carries ``library`` finds the program indexed as ``Library``.
-    The identity keys stay distinct, so ``Straße`` and ``STRASSE`` remain two
-    programs and neither spelling resolves to the other.
-    """
-
-    def _identity_match(self, name: str) -> str | None:
-        wanted = unit_key(name)
-        for indexed_name in self:
-            if unit_key(indexed_name) == wanted:
-                return indexed_name
-        return None
-
-    def __getitem__(self, name: str) -> BasePicture:
-        try:
-            return super().__getitem__(name)
-        except KeyError:
-            match = self._identity_match(name)
-            if match is None:
-                raise
-            return super().__getitem__(match)
-
-    def __contains__(self, name: object) -> bool:
-        if super().__contains__(name):
-            return True
-        return isinstance(name, str) and self._identity_match(name) is not None
-
-    @overload
-    def get(self, name: str, default: None = None, /) -> BasePicture | None: ...
-
-    @overload
-    def get(self, name: str, default: BasePicture, /) -> BasePicture: ...
-
-    @overload
-    def get[T](self, name: str, default: T, /) -> BasePicture | T: ...
-
-    def get(self, name: str, default: object = None, /) -> BasePicture | object | None:
-        try:
-            return self[name]
-        except KeyError:
-            return default
-
-
-def _ast_by_name_factory() -> ProgramIndex:
-    return ProgramIndex()
-
-
-def _moduletype_defs_factory() -> dict[tuple[str, str, str], ModuleTypeDef]:
-    return {}
-
-
-def _datatype_defs_factory() -> dict[tuple[str, str, str], DataType]:
-    return {}
-
-
-def _library_dependencies_factory() -> dict[str, set[str]]:
-    return {}
-
-
-def _root_origins_factory() -> dict[str, RootOrigin]:
-    return {}
-
-
-def _source_files_factory() -> set[Path]:
-    return set()
-
-
-def _source_file_libraries_factory() -> dict[Path, str]:
-    return {}
 
 
 @dataclass(frozen=True)
@@ -125,6 +57,10 @@ def _graphics_attachments_factory() -> dict[str, GraphicsAttachments]:
     return {}
 
 
+def _excluded_units_factory() -> frozenset[str]:
+    return frozenset()
+
+
 @dataclass(frozen=True)
 class ProjectFailure:
     name: str
@@ -135,449 +71,53 @@ class ProjectFailure:
     length: int | None = None
 
 
-def _moduletype_with_origin(
-    moduletype: ModuleTypeDef,
-    *,
-    source_name: str | None,
-    library_name: str | None,
-) -> ModuleTypeDef:
-    """Return a copy with any missing provenance filled in.
-
-    The parser owns these nodes, so a definition that omits its origin gets a
-    copy here instead of being written back into the parser's tree.
-    """
-    origin_file = moduletype.origin_file or source_name
-    origin_lib = moduletype.origin_lib or library_name
-    if origin_file == moduletype.origin_file and origin_lib == moduletype.origin_lib:
-        return moduletype
-    return replace(moduletype, origin_file=origin_file, origin_lib=origin_lib)
-
-
-def _datatype_with_origin(
-    datatype: DataType,
-    *,
-    source_name: str | None,
-    library_name: str | None,
-) -> DataType:
-    """Record type counterpart of the module-type provenance copy."""
-    origin_file = datatype.origin_file or source_name
-    origin_lib = datatype.origin_lib or library_name
-    if origin_file == datatype.origin_file and origin_lib == datatype.origin_lib:
-        return datatype
-    return replace(datatype, origin_file=origin_file, origin_lib=origin_lib)
-
-
-@dataclass(frozen=True)
-class RootOrigin:
-    source_path: Path | None = None
-    library_name: str | None = None
-
-    @property
-    def origin_file(self) -> str | None:
-        return self.source_path.name if self.source_path is not None else None
-
-
-#: The grammar keyword the parser stores in ``header.name`` for a picture.
-_BASEPICTURE_KEYWORD = "basepicture"
-
-
-def program_identity(bp: BasePicture) -> str:
-    """Return the program name a base picture stands for.
-
-    A loaded program carries its name in ``program_name``. A single-file parse
-    leaves it unset and keeps the keyword ``BasePicture`` in ``header.name``;
-    hand-built pictures may instead name the header directly.
-    """
-    if bp.program_name:
-        return bp.program_name
-    header_name = bp.header.name
-    if header_name and not identifier_equal(header_name, _BASEPICTURE_KEYWORD):
-        return header_name
-    return bp.name or header_name
-
-
-#: The flat field names a graph pickled before the timings were grouped carries.
-_LOAD_TIMING_FIELDS = (
-    "load_stage_timings",
-    "load_stage_timings_by_program",
-    "graphics_load_timings",
-    "graphics_load_timings_by_program",
-)
-
-
-def _as_float_map(value: object) -> dict[str, float]:
-    """A stored timing map, ignoring entries the pickled layout cannot express."""
-    if not as_object_dict(value):
-        return {}
-    return {
-        name: float(seconds)
-        for name, seconds in value.items()
-        if isinstance(name, str) and isinstance(seconds, (int, float))
-    }
-
-
-def _as_nested_float_map(value: object) -> dict[str, dict[str, float]]:
-    if not as_object_dict(value):
-        return {}
-    return {name: _as_float_map(inner) for name, inner in value.items() if isinstance(name, str)}
-
-
-#: The flat field names a graph pickled before the diagnostics were grouped carries.
-_LOAD_DIAGNOSTIC_FIELDS = (
-    "missing",
-    "warnings",
-    "failures",
-    "unavailable_libraries",
-    "suppressed_diagnostics",
-    "root_diagnostics",
-)
-
-
-def _as_string_list(value: object) -> list[str]:
-    if not as_sequence(value) or not isinstance(value, list):
-        return []
-    return [entry for entry in value if isinstance(entry, str)]
-
-
-def _as_failure_map(value: object) -> dict[str, ProjectFailure]:
-    if not as_object_dict(value):
-        return {}
-    return {
-        name: failure
-        for name, failure in value.items()
-        if isinstance(name, str) and isinstance(failure, ProjectFailure)
-    }
-
-
-def _as_string_set(value: object) -> set[str]:
-    if not as_object_set(value):
-        return set()
-    return {entry for entry in value if isinstance(entry, str)}
-
-
-def _as_count_map(value: object) -> dict[str, int]:
-    if not as_object_dict(value):
-        return {}
-    return {name: count for name, count in value.items() if isinstance(name, str) and isinstance(count, int)}
-
-
-#: The flat field names a graph pickled before the provenance was grouped carries.
-_CACHE_PROVENANCE_FIELDS = ("analysis_cache_key", "analysis_manifest_files", "loaded_from_cache")
-
-
-def _as_optional_str(value: object) -> str | None:
-    return value if isinstance(value, str) else None
-
-
-def _as_path_frozenset(value: object) -> frozenset[Path]:
-    if not as_object_set(value):
-        return frozenset()
-    return frozenset(entry for entry in value if isinstance(entry, Path))
-
-
-def _as_bool(value: object) -> bool:
-    return value if isinstance(value, bool) else False
-
-
 @dataclass
 class ProjectGraph:
-    ast_by_name: dict[str, BasePicture] = field(default_factory=_ast_by_name_factory)
-    # Reading ``ast_by_name`` matches the parser's language identity, so a
-    # target spelled differently from the indexed program still resolves.
-    # ``program_for`` names that lookup for callers that want it explicit.
-    root_origins: dict[str, RootOrigin] = field(default_factory=_root_origins_factory)
-    # Keyed by language identity: (origin_lib, moduletype_name, origin_file),
-    # so same-name types from the same library but different files are preserved.
-    moduletype_defs: dict[tuple[str, str, str], ModuleTypeDef] = field(default_factory=_moduletype_defs_factory)
-    # Keyed like ``moduletype_defs``: (origin_lib, name, origin_file), all by
-    # language identity, so same-named record types from different libraries
-    # coexist.
-    datatype_defs: dict[tuple[str, str, str], DataType] = field(default_factory=_datatype_defs_factory)
-    # library identity key -> set of dependency library identity keys
-    library_dependencies: dict[str, set[str]] = field(default_factory=_library_dependencies_factory)
-    source_dependencies: dict[str, set[str]] = field(default_factory=_library_dependencies_factory)
+    """The parser project plus the analysis state SattLint owns for one load."""
+
+    #: The loaded parser project. It is the primary model; every parser-owned
+    #: fact is read from it or its index.
+    project: SattLineProject = field(default_factory=SattLineProject)
     #: What the load could not fully process, and what it accepted anyway.
     diagnostics: LoadDiagnostics = field(default_factory=LoadDiagnostics)
-    source_files: set[Path] = field(default_factory=_source_files_factory)
-    #: Source path -> library that owns it, recorded when the program is indexed.
-    source_file_libraries: dict[Path, str] = field(default_factory=_source_file_libraries_factory)
-    #: Which cache produced this graph, and the files that key it.
-    cache_provenance: CacheProvenance = field(default_factory=CacheProvenance)
     #: How long this load took, per stage and per program.
     timings: LoadTimings = field(default_factory=LoadTimings)
     #: Files, scans, and parser cache work measured during this load.
     counters: CounterSnapshot = field(default_factory=CounterSnapshot)
     #: Pipeline stages timed during this load.
     stage_timings: StageTimings = field(default_factory=StageTimings)
-    # Program name -> SattLint's graphics view of that program.
+    #: Which cache produced this load, and the files that key it.
+    cache_provenance: CacheProvenance = field(default_factory=CacheProvenance)
+    #: Program name -> SattLint's graphics view of that program.
     graphics_attachments: dict[str, GraphicsAttachments] = field(default_factory=_graphics_attachments_factory)
-    #: The parser project this graph was translated from, when the load kept it.
-    #: It stays out of the pickled AST cache; inspect and Change Review read it
-    #: directly from an uncached load.
-    parser_project: SattLineProject | None = field(default=None, repr=False, compare=False)
+    #: Units the loader is still processing, hidden from the load-time view
+    #: until accepted or recorded as failed.
+    _view_excluded_units: frozenset[str] = field(default_factory=_excluded_units_factory, repr=False, compare=False)
 
-    def __post_init__(self) -> None:
-        if not isinstance(self.ast_by_name, ProgramIndex):
-            self.ast_by_name = ProgramIndex(self.ast_by_name)
-
-    def __getstate__(self) -> dict[str, object]:
-        state = dict(self.__dict__)
-        state["parser_project"] = None
-        return state
-
-    def __setstate__(self, state: dict[str, object]) -> None:
-        """Restore a graph, including one pickled before the load state was grouped.
-
-        An AST cache entry written by an earlier release stores the timing,
-        diagnostic, and provenance fields directly on the graph, and its cache
-        version still matches. The flat values move into the owned values
-        instead of making an entry the loader can still prove current
-        unreadable. The state mapping is copied first, because a shallow copy
-        may hand over the source object's own dictionary.
-        """
-        state = dict(state)
-        state.setdefault("parser_project", None)
-        timings_state = {name: state.pop(name) for name in _LOAD_TIMING_FIELDS if name in state}
-        diagnostics_state = {name: state.pop(name) for name in _LOAD_DIAGNOSTIC_FIELDS if name in state}
-        provenance_state = {name: state.pop(name) for name in _CACHE_PROVENANCE_FIELDS if name in state}
-        self.__dict__.update(state)
-        if "timings" not in self.__dict__:
-            self.__dict__["timings"] = LoadTimings(
-                load_stage_timings=_as_float_map(timings_state.get("load_stage_timings")),
-                load_stage_timings_by_program=_as_nested_float_map(timings_state.get("load_stage_timings_by_program")),
-                graphics_load_timings=_as_float_map(timings_state.get("graphics_load_timings")),
-                graphics_load_timings_by_program=_as_nested_float_map(
-                    timings_state.get("graphics_load_timings_by_program")
-                ),
-            )
-        if "diagnostics" not in self.__dict__:
-            self.__dict__["diagnostics"] = LoadDiagnostics(
-                missing=_as_string_list(diagnostics_state.get("missing")),
-                warnings=_as_string_list(diagnostics_state.get("warnings")),
-                failures=_as_failure_map(diagnostics_state.get("failures")),
-                unavailable_libraries=_as_string_set(diagnostics_state.get("unavailable_libraries")),
-                suppressed_diagnostics=_as_count_map(diagnostics_state.get("suppressed_diagnostics")),
-                root_diagnostics=_as_count_map(diagnostics_state.get("root_diagnostics")),
-            )
-        if "cache_provenance" not in self.__dict__:
-            self.__dict__["cache_provenance"] = CacheProvenance(
-                analysis_cache_key=_as_optional_str(provenance_state.get("analysis_cache_key")),
-                analysis_manifest_files=_as_path_frozenset(provenance_state.get("analysis_manifest_files")),
-                loaded_from_cache=_as_bool(provenance_state.get("loaded_from_cache")),
-            )
-        if "counters" not in self.__dict__:
-            self.__dict__["counters"] = CounterSnapshot()
-        if "stage_timings" not in self.__dict__:
-            self.__dict__["stage_timings"] = StageTimings()
-
-    def program_for(self, name: str) -> BasePicture | None:
-        """The parsed program addressed by ``name``, or ``None`` when absent.
-
-        The match uses the parser's language identity, so the target spelling
-        need not equal the spelling recorded at load time.
-        """
-        return self.ast_by_name.get(name)
-
-    def program_name_for(self, bp: BasePicture) -> str:
-        """The loader unit name that owns ``bp``.
-
-        The graph indexes every program under the name the loader resolved, so
-        that key is the unit's identity. A picture the graph cannot place falls
-        back to the name fields it carries, where a header name may be the only
-        available spelling.
-        """
-        identity = self._identity_for_basepicture(bp)
-        return program_identity(bp) if identity is None else identity
-
-    def retract_partial_program(
-        self,
-        name: str,
-        *,
-        failure: ProjectFailure,
-        indexed_names: set[str],
-        lib_names: dict[str, str],
-        warnings_before: int,
-    ) -> None:
-        """Remove every trace of a program whose indexing failed partway.
-
-        The name is committed to the graph before validation, graphics
-        attachment, and definition indexing run, so a later failure must leave
-        nothing behind that makes the program look loaded. The loader's own
-        index sets are passed in so one call retracts the graph and the loader
-        state together, and the failure lands on :attr:`diagnostics`.
-
-        Warnings recorded while this program was being indexed are dropped too:
-        a notice from a validation step that then failed describes a program the
-        graph does not hold, so keeping it would report a warning about a unit
-        that is only recorded as failed. ``warnings_before`` is the warning count
-        captured when the program's indexing started.
-        """
-        key = unit_key(name)
-        self.ast_by_name.pop(name, None)
-        self.source_dependencies.pop(key, None)
-        self.graphics_attachments.pop(name, None)
-        indexed_names.discard(key)
-        lib_names.pop(key, None)
-        del self.diagnostics.warnings[warnings_before:]
-        self.diagnostics.record_failure(failure)
-
-    def add_library_dependencies(self, library_name: str | None, dep_libs: list[str]) -> None:
-        if not library_name:
-            return
-        key = unit_key(library_name)
-        bucket = self.library_dependencies.setdefault(key, set())
-        for dep in dep_libs:
-            if dep:
-                bucket.add(unit_key(dep))
-
-    @staticmethod
-    def _root_origin_key(name: str) -> str:
-        return unit_key(name)
-
-    def record_root_origin(
-        self,
-        name: str,
-        *,
-        source_path: Path | None = None,
-        library_name: str | None = None,
-    ) -> None:
-        key = self._root_origin_key(name)
-        existing = self.root_origins.get(key)
-        self.root_origins[key] = RootOrigin(
-            source_path=source_path
-            if source_path is not None
-            else existing.source_path
-            if existing is not None
-            else None,
-            library_name=(
-                library_name if library_name is not None else existing.library_name if existing is not None else None
-            ),
+    @property
+    def view(self) -> ProjectView:
+        """Derived views over the parser project, excluding rejected units."""
+        return ProjectView(
+            self.project,
+            excluded_units=frozenset(self.diagnostics.failures) | self._view_excluded_units,
         )
 
-    def root_origin_for_name(self, name: str) -> RootOrigin | None:
-        return self.root_origins.get(self._root_origin_key(name))
+    def program_for(self, name: str) -> BasePicture | None:
+        """The accepted program picture addressed by ``name``, or ``None``."""
+        return self.view.program_for(name)
 
-    def _identity_for_basepicture(self, bp: BasePicture) -> str | None:
-        """The ``root_origins`` key that belongs to ``bp``.
-
-        Programs are indexed under their program name, while ``header.name`` is
-        the literal ``BasePicture`` keyword. Identity is therefore resolved from
-        the indexed picture, then from the merge clone's preserved fields, and
-        only then from the name fields the picture itself carries.
-        """
-        for name, picture in self.ast_by_name.items():
-            if picture is bp:
-                return name
-
-        matches = [
-            name
-            for name, picture in self.ast_by_name.items()
-            if picture.name == bp.name and picture.origin_file == bp.origin_file and picture.origin_lib == bp.origin_lib
-        ]
-        if len(matches) == 1:
-            return matches[0]
-
-        for candidate in (bp.program_name, bp.name, bp.header.name):
-            if candidate and self.root_origins.get(self._root_origin_key(candidate)) is not None:
-                return candidate
-        return None
-
-    def root_origin_for_basepicture(self, bp: BasePicture) -> RootOrigin | None:
-        identity = self._identity_for_basepicture(bp)
-        return None if identity is None else self.root_origin_for_name(identity)
-
-    def root_source_path_for_name(self, name: str) -> Path | None:
-        root_origin = self.root_origin_for_name(name)
-        return None if root_origin is None else root_origin.source_path
-
-    def root_source_path_for_basepicture(self, bp: BasePicture) -> Path | None:
-        identity = self._identity_for_basepicture(bp)
-        return None if identity is None else self.root_source_path_for_name(identity)
-
-    def root_library_name_for_name(self, name: str) -> str | None:
-        root_origin = self.root_origin_for_name(name)
-        return None if root_origin is None else root_origin.library_name
-
-    def root_library_name_for_basepicture(self, bp: BasePicture) -> str | None:
-        identity = self._identity_for_basepicture(bp)
-        return None if identity is None else self.root_library_name_for_name(identity)
-
-    def root_origin_file_for_name(self, name: str) -> str | None:
-        root_origin = self.root_origin_for_name(name)
-        return None if root_origin is None else root_origin.origin_file
-
-    def root_origin_file_for_basepicture(self, bp: BasePicture) -> str | None:
-        identity = self._identity_for_basepicture(bp)
-        return None if identity is None else self.root_origin_file_for_name(identity)
+    def program_name_for(self, bp: BasePicture) -> str:
+        """The loader unit name that owns ``bp``."""
+        return self.view.program_name_for(bp)
 
     def graphics_attachments_for(self, bp: BasePicture) -> GraphicsAttachments:
         """The graphics view attached to ``bp``, or an empty value when none was attached."""
-        for name, picture in self.ast_by_name.items():
-            if picture is bp:
-                return self.graphics_attachments.get(name, EMPTY_GRAPHICS_ATTACHMENTS)
-
-        # ``merge_project_basepicture`` returns a ``replace`` clone, so identity
-        # fails for the merged picture the analyzers receive. Match the clone to
-        # its indexed original by the fields the merge preserves.
-        matches = [
-            name
-            for name, picture in self.ast_by_name.items()
-            if picture.header.name == bp.header.name
-            and picture.origin_file == bp.origin_file
-            and picture.origin_lib == bp.origin_lib
-        ]
-        if len(matches) == 1:
-            return self.graphics_attachments.get(matches[0], EMPTY_GRAPHICS_ATTACHMENTS)
-
-        return self.graphics_attachments.get(program_identity(bp), EMPTY_GRAPHICS_ATTACHMENTS)
-
-    def index_from_basepic(
-        self,
-        bp: BasePicture,
-        source_path: Path | None = None,
-        library_name: str | None = None,
-        *,
-        program_name: str | None = None,
-    ) -> None:
-        # Collect module and record type defs for global analysis [2]
-
-        identity = program_name or program_identity(bp)
-        self.record_root_origin(identity, source_path=source_path, library_name=library_name)
-        if source_path:
-            self.source_files.add(source_path)
-            if library_name:
-                # Library names disambiguate same-named files in different
-                # libraries, so consumers can address a source file exactly.
-                self.source_file_libraries[source_path] = library_name
-
-        for m in bp.moduletype_defs:
-            moduletype = _moduletype_with_origin(
-                m,
-                source_name=source_path.name if source_path is not None else None,
-                library_name=library_name,
-            )
-            lib_key = unit_key(moduletype.origin_lib or "")
-            name_key = unit_key(moduletype.name)
-            file_key = unit_key(moduletype.origin_file or "")
-            self.moduletype_defs[(lib_key, name_key, file_key)] = moduletype
-        for d in bp.datatype_defs:
-            datatype = _datatype_with_origin(
-                d,
-                source_name=source_path.name if source_path is not None else None,
-                library_name=library_name,
-            )
-            lib_key = unit_key(datatype.origin_lib or "")
-            name_key = unit_key(datatype.name)
-            file_key = unit_key(datatype.origin_file or "")
-            self.datatype_defs[(lib_key, name_key, file_key)] = datatype
+        return self.graphics_attachments.get(self.program_name_for(bp), EMPTY_GRAPHICS_ATTACHMENTS)
 
 
-def merge_project_basepicture(root_bp: BasePicture, graph: ProjectGraph) -> BasePicture:
-    """Merge gathered moduletype/datatype/label-definitions into the root base picture."""
-    merged_datatypes: list[DataType] = list(graph.datatype_defs.values())
-    merged_modtypes: list[ModuleTypeDef] = list(graph.moduletype_defs.values())
-    return replace(
-        root_bp,
-        datatype_defs=merged_datatypes,
-        moduletype_defs=merged_modtypes,
-    )
+__all__ = [
+    "EMPTY_GRAPHICS_ATTACHMENTS",
+    "GraphicsAttachments",
+    "ProjectFailure",
+    "ProjectGraph",
+]

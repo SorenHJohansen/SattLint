@@ -158,8 +158,8 @@ def load_inspect_target(
         validate=LoadValidation.NONE,
         status_update_fn=lambda _line: None,
     )
-    project = graph.parser_project
-    if project is None:
+    project = graph.project
+    if not project.programs():
         raise RuntimeError(f"Inspect load did not retain a parser project for {target_name!r}.")
     workspace_root = Path(str(cfg.get("program_dir") or "."))
     entry_file = _resolve_entry_file(target_name, base_picture, graph, workspace_root)
@@ -179,11 +179,11 @@ def _resolve_entry_file(
     graph: ProjectGraph,
     workspace_root: Path,
 ) -> Path:
-    origin = graph.root_origin_for_basepicture(base_picture) or graph.root_origin_for_name(target_name)
+    origin = graph.view.origin_for_basepicture(base_picture) or graph.view.origin_for_name(target_name)
     if origin is not None and origin.source_path is not None:
         return origin.source_path
     wanted = unit_key(target_name)
-    for path in sorted(graph.source_files, key=str):
+    for path in sorted(graph.view.source_files(), key=str):
         if unit_key(path.stem) == wanted:
             return path
     return workspace_root / f"{target_name}.s"

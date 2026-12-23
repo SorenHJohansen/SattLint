@@ -881,13 +881,6 @@
     "pyright": 0,
     "type_ignore": 0
   },
-  "src/sattlint/models/project_graph.py": {
-    "any": 0,
-    "cast": 0,
-    "object": 14,
-    "pyright": 0,
-    "type_ignore": 0
-  },
   "src/sattlint/plugins/installer.py": {
     "any": 0,
     "cast": 0,
@@ -1122,7 +1115,7 @@
   "src/sattlint/utils/decoding.py": {
     "any": 0,
     "cast": 0,
-    "object": 21,
+    "object": 18,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1695,7 +1688,7 @@
   },
   "tests/app/test_analysis_loading.py": {
     "any": 0,
-    "cast": 0,
+    "cast": 1,
     "object": 6,
     "pyright": 1,
     "type_ignore": 0
@@ -2487,7 +2480,7 @@
   "tests/helpers/stubs.py": {
     "any": 0,
     "cast": 0,
-    "object": 8,
+    "object": 15,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -2615,13 +2608,6 @@
     "cast": 0,
     "object": 0,
     "pyright": 1,
-    "type_ignore": 0
-  },
-  "tests/project/test_project_graph_load_state.py": {
-    "any": 0,
-    "cast": 0,
-    "object": 2,
-    "pyright": 0,
     "type_ignore": 0
   },
   "tests/project/test_project_io.py": {

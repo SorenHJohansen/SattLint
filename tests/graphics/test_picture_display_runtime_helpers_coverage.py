@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from sattline_parser.models.ast_model import (
     BasePicture,
@@ -18,6 +20,7 @@ from sattlint.graphics.picture_display_runtime_helpers import (
 )
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.utils.casefolding import unit_key
+from tests.helpers.parser_project_graph import project_graph_from_pictures
 
 pytestmark = pytest.mark.unit
 
@@ -90,15 +93,25 @@ def test_candidate_moduletype_index_groups_definitions_by_folded_name() -> None:
         moduledef=ModuleDef(),
         moduletype_defs=[first_panel, second_panel],
     )
-    graph = ProjectGraph(
-        moduletype_defs={
-            ("lib", "panel", "a.s"): first_panel,
-            ("lib", "dial", "c.s"): dial,
-        }
+    graph = project_graph_from_pictures(
+        {
+            "PanelLib": BasePicture(
+                header=_header("PanelLib"),
+                name="PanelLib",
+                moduletype_defs=[first_panel, second_panel],
+            ),
+            "DialLib": BasePicture(
+                header=_header("DialLib"),
+                name="DialLib",
+                moduletype_defs=[dial],
+            ),
+        },
+        source_paths={"PanelLib": Path("A.s"), "DialLib": Path("C.s")},
+        libraries={"PanelLib": "Lib", "DialLib": "Lib"},
     )
 
     index = _candidate_moduletype_index(base_picture, graph)
 
     assert set(index) == {unit_key("Panel"), unit_key("Dial")}
     assert index[unit_key("Panel")] == (first_panel, second_panel)
-    assert index[unit_key("Dial")] == (dial,)
+    assert [(item.name, item.origin_file) for item in index[unit_key("Dial")]] == [("Dial", "C.s")]

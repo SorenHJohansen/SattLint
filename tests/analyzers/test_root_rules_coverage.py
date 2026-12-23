@@ -10,6 +10,7 @@ cyclomatic node counting, and library-contract parameter values.
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
@@ -77,10 +78,9 @@ from sattlint.analyzers.library_contracts._identity import LibraryContractIdenti
 from sattlint.analyzers.library_contracts._mappings import ContractResolver
 from sattlint.analyzers.moduletype_usage import analyze_moduletype_usage
 from sattlint.models.load_diagnostics import LoadDiagnostics
-from sattlint.models.project_graph import ProjectGraph
 from sattlint.parser_api import MappingSourceKind
 from sattlint.utils.casefolding import identifier_key
-from tests.helpers.parser_project_graph import attach_parser_project
+from tests.helpers.parser_project_graph import project_graph_from_pictures
 
 
 def _hdr(name: str) -> ModuleHeader:
@@ -364,20 +364,18 @@ def _usage_picture(
 
 def test_module_type_usage_closes_the_downstream_source_graph_with_cycles() -> None:
     library = _usage_picture()
-    graph = ProjectGraph(
-        ast_by_name={"EquipmentLib": library},
-        source_dependencies={
-            "EQUIPMENTLIB": {"EQUIPMENTLIB", "STAGEONE", "STAGETWO"},
-            "STAGEONE": {"STAGETWO"},
-        },
+    graph = project_graph_from_pictures(
+        {"EquipmentLib": library},
+        dependencies={"EquipmentLib": ("EquipmentLib", "StageOne", "StageTwo"), "StageOne": ("StageTwo",)},
+        source_paths={"EquipmentLib": Path("EquipmentLib.s")},
+        libraries={"EquipmentLib": "EquipmentLib"},
         diagnostics=LoadDiagnostics(
             unavailable_libraries={"STAGETWO"},
             missing=["A downstream source is unavailable"],
         ),
     )
-
-    attach_parser_project(graph)
-    library = graph.ast_by_name["EquipmentLib"]
+    library = graph.program_for("EquipmentLib")
+    assert library is not None
 
     report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
 
@@ -390,10 +388,13 @@ def test_module_type_usage_closes_the_downstream_source_graph_with_cycles() -> N
 
 def test_module_type_usage_tolerates_a_root_origin_without_a_source_file() -> None:
     library = _usage_picture()
-    graph = ProjectGraph(ast_by_name={"EquipmentLib": library})
-    graph.record_root_origin("EquipmentLib")
-    attach_parser_project(graph)
-    library = graph.ast_by_name["EquipmentLib"]
+    graph = project_graph_from_pictures(
+        {"EquipmentLib": library},
+        source_paths={"EquipmentLib": None},
+        libraries={"EquipmentLib": "EquipmentLib"},
+    )
+    library = graph.program_for("EquipmentLib")
+    assert library is not None
 
     report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
 

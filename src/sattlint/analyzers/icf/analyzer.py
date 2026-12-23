@@ -29,7 +29,7 @@ from sattlint.parser_api import BasePicture, ProjectLoadError, RecordGraph
 
 from ...config.analysis import icf_byte_limit, icf_file_limit, icf_project_byte_limit
 from ...config.types import ConfigDict
-from ...models.project_graph import merge_project_basepicture, program_identity
+from ...models.program_identity import program_identity
 from ...project.support import configured_icf_files, get_analyzed_targets
 from ...reporting.icf_report import ICFEntry, ICFValidationIssue
 from ...utils.casefolding import identifier_equal, identifier_key
@@ -184,7 +184,7 @@ def _load_referenced_program(
         except (OSError, RuntimeError, ValueError, ProjectLoadError) as exc:
             return None, exc
         loaded = _LoadedProgram(
-            base_picture=merge_project_basepicture(program_bp, graph),
+            base_picture=graph.view.analysis_basepicture(program_bp),
             unavailable_libraries=frozenset(graph.diagnostics.unavailable_libraries),
         )
 
@@ -303,7 +303,7 @@ def _preload_referenced_programs(
         return
     for program_name, program_bp in program_pictures.items():
         program_cache[identifier_key(program_name)] = _LoadedProgram(
-            base_picture=merge_project_basepicture(program_bp, graph),
+            base_picture=graph.view.analysis_basepicture(program_bp),
             unavailable_libraries=frozenset(graph.diagnostics.unavailable_libraries),
         )
 

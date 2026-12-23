@@ -25,7 +25,8 @@ from sattlint.parser_api import BasePicture
 from sattlint.project.parser_adapter import (
     _SUPPRESSED_DIAGNOSTIC_CODES,
     ParserProjectBinding,
-    convert_project_into_graph,
+    attach_parser_project,
+    build_project_analysis,
 )
 from sattlint.utils.casefolding import unit_key
 
@@ -101,7 +102,8 @@ def _convert(
     )
     project = SattLineProject.from_programs({"Root": root_program, "Dep": dependency_program})
     graph = ProjectGraph()
-    convert_project_into_graph(project, graph, binding=_binding(root_dir), root_name="Root")
+    build_project_analysis(project, graph, binding=_binding(root_dir), root_names=["Root"])
+    attach_parser_project(graph, project)
     return graph
 
 
@@ -128,7 +130,7 @@ def test_suppressed_code_never_fails_a_load_and_is_counted(code: DiagnosticCode)
     """A suppressed root diagnostic is accepted, indexed, and counted per code."""
     graph = _convert(root_diagnostics=(_diagnostic(code),))
 
-    assert unit_key("Root") in graph.ast_by_name
+    assert graph.program_for("Root") is not None
     assert graph.diagnostics.failures == {}
     assert graph.diagnostics.root_diagnostics == {}
     assert graph.diagnostics.warnings == []
@@ -140,8 +142,8 @@ def test_suppressed_code_on_a_dependency_is_counted_too(code: DiagnosticCode) ->
     """Suppression counts every report, whatever program carried it."""
     graph = _convert(dependency_diagnostics=(_diagnostic(code),) * 3)
 
-    assert unit_key("Root") in graph.ast_by_name
-    assert unit_key("Dep") in graph.ast_by_name
+    assert graph.program_for("Root") is not None
+    assert graph.program_for("Dep") is not None
     assert graph.diagnostics.failures == {}
     assert graph.diagnostics.suppressed_diagnostics == {code.name: 3}
 
@@ -152,7 +154,7 @@ def test_root_error_fails_the_target(code: DiagnosticCode) -> None:
     graph = _convert(root_diagnostics=(_diagnostic(code),))
 
     assert unit_key("Root") in graph.diagnostics.failures
-    assert unit_key("Root") not in graph.ast_by_name
+    assert graph.program_for("Root") is None
     assert graph.diagnostics.root_diagnostics == {code.name: 1}
     assert graph.diagnostics.warnings == []
 
@@ -162,8 +164,8 @@ def test_dependency_notice_warns_and_keeps_both_programs(code: DiagnosticCode) -
     """The same error on a dependency becomes a notice and the load completes."""
     graph = _convert(dependency_diagnostics=(_diagnostic(code),))
 
-    assert unit_key("Root") in graph.ast_by_name
-    assert unit_key("Dep") in graph.ast_by_name
+    assert graph.program_for("Root") is not None
+    assert graph.program_for("Dep") is not None
     assert graph.diagnostics.failures == {}
     assert graph.diagnostics.root_diagnostics == {}
     assert len(graph.diagnostics.warnings) == 1
@@ -175,7 +177,7 @@ def test_warning_only_code_never_fails_even_on_the_target(code: DiagnosticCode) 
     """A datecode conflict is a warning on the target, not a target failure."""
     graph = _convert(root_diagnostics=(_diagnostic(code),))
 
-    assert unit_key("Root") in graph.ast_by_name
+    assert graph.program_for("Root") is not None
     assert graph.diagnostics.failures == {}
     assert graph.diagnostics.root_diagnostics == {}
     assert len(graph.diagnostics.warnings) == 1

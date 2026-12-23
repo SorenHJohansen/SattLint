@@ -24,6 +24,7 @@ from sattlint.models.project_graph import ProjectGraph
 from sattlint.parser_api import (
     parse_source_text,
 )
+from tests.helpers.parser_project_graph import blank_picture, project_graph_from_pictures
 
 pytestmark = pytest.mark.unit
 
@@ -482,9 +483,10 @@ def test_inspect_helper_fallbacks_cover_source_paths_and_mapping_values(
 ) -> None:
     base_picture = parse_source_text(_PROGRAM)
     workspace = tmp_path / "workspace"
-    graph = ProjectGraph()
-    graph.source_files.add(tmp_path / "A.x")
-    graph.source_files.add(tmp_path / "Demo.x")
+    graph = project_graph_from_pictures(
+        {"Alpha": blank_picture("Alpha"), "Beta": blank_picture("Beta")},
+        source_paths={"Alpha": tmp_path / "A.x", "Beta": tmp_path / "Demo.x"},
+    )
 
     assert _resolve_entry_file("Demo", base_picture, graph, workspace) == tmp_path / "Demo.x"
     assert _resolve_entry_file("Missing", base_picture, ProjectGraph(), workspace) == workspace / "Missing.s"

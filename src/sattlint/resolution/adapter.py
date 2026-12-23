@@ -172,62 +172,40 @@ class SemanticSession:
         if self.graph is None:
             self._build_from_picture()
             return
-        self._build_from_graph()
+        self._build_from_graph(self.graph)
 
-    def _build_from_graph(self) -> None:
-        graph = self.graph
-        if graph is None or not graph.ast_by_name:
+    def _build_from_graph(self, graph: ProjectGraph) -> None:
+        project = graph.project
+        programs = project.programs()
+        if not programs:
             raise RuntimeError("project graph has no loaded parser programs")
-        programs: dict[str, SattLineProgram] = {}
-        name_by_key: dict[str, str] = {}
-        for name in graph.ast_by_name:
-            name_by_key.setdefault(unit_key(name), name)
-        for name, picture in graph.ast_by_name.items():
-            dependency_keys = graph.source_dependencies.get(unit_key(name), ())
-            dependency_names = tuple(
-                sorted(
-                    (name_by_key.get(unit_key(dep), dep) for dep in dependency_keys),
-                    key=unit_key,
-                )
-            )
-            library = getattr(picture, "origin_lib", None) or graph.root_library_name_for_name(name)
-            programs[name] = SattLineProgram(
-                name=name,
-                code=picture,
-                dependencies=dependency_names,
-                library=library,
-            )
-        target_name = self._find_target_name(programs=programs)
+        accepted_pictures = graph.view.program_pictures()
+        target_name = self._find_target_name(accepted_pictures=accepted_pictures)
         if target_name is None:
             raise RuntimeError("project graph does not contain the base picture's program")
-        project = self.graph.parser_project if self.graph is not None else None
-        if project is None:
-            raise RuntimeError("project graph has no loaded parser project")
-        available = {unit_key(program.name) for program in project.programs().values()}
-        if unit_key(target_name) not in available:
-            raise RuntimeError(f"loaded parser project does not contain target {target_name!r}")
         self._index = project.index
         self._use_index_resolution = True
-        self._program_pictures = dict(graph.ast_by_name)
+        self._program_pictures = accepted_pictures
         self._unit_name = target_name
-        self._unit_names_by_key = {unit_key(name): name for name in programs}
+        self._unit_names_by_key = {unit_key(name): name for name in accepted_pictures}
 
-    def _find_target_name(self, *, programs: Mapping[str, SattLineProgram]) -> str | None:
+    def _find_target_name(self, *, accepted_pictures: Mapping[str, BasePicture]) -> str | None:
         graph = self.graph
         base_picture = self.base_picture
+        pictures = dict(accepted_pictures)
         if graph is not None:
             try:
                 identity = graph.program_name_for(base_picture)
             except (AttributeError, KeyError, TypeError, ValueError):
                 identity = None
-            if identity in programs:
+            if identity in pictures:
                 return identity
         for candidate in (base_picture.program_name, base_picture.name, base_picture.header.name):
             if not candidate:
                 continue
-            if candidate in programs:
+            if candidate in pictures:
                 return candidate
-            for name in programs:
+            for name in pictures:
                 if unit_key(name) == unit_key(candidate):
                     return name
         root_file = base_picture.origin_file
@@ -235,7 +213,7 @@ class SemanticSession:
         if graph is not None and (root_file or root_lib):
             matches = [
                 name
-                for name, picture in graph.ast_by_name.items()
+                for name, picture in pictures.items()
                 if (root_file is None or _is_local_origin(picture.origin_file, picture.origin_lib, root_file, root_lib))
                 and (root_lib is None or unit_equal(picture.origin_lib or root_lib, root_lib))
             ]

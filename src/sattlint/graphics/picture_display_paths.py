@@ -533,10 +533,7 @@ def _resolve_program_picture(
         return base_picture
     if graph is None:
         return None
-    for candidate_name, candidate in graph.ast_by_name.items():
-        if unit_equal(candidate_name, program_name):
-            return candidate
-    return None
+    return graph.view.program_for(program_name)
 
 
 __all__ = [
