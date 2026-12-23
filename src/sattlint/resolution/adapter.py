@@ -673,6 +673,7 @@ class ScopeContext:
         self.display_module_path = list(display_module_path)
         self.module_path_tuple = tuple(self.module_path)
         self.display_module_path_tuple = tuple(self.display_module_path)
+        self._folded_module_path: tuple[str, ...] | None = None
         self.current_library = current_library
         self.current_file = current_file
         self.parent_context = parent_context
@@ -705,6 +706,15 @@ class ScopeContext:
     @property
     def env(self) -> dict[str, Variable]:
         return self._env
+
+    @property
+    def folded_module_path(self) -> tuple[str, ...]:
+        """Identifier keys of this scope's module path, computed once."""
+        folded = self._folded_module_path
+        if folded is None:
+            folded = tuple(identifier_key(segment) for segment in self.module_path)
+            self._folded_module_path = folded
+        return folded
 
     @property
     def param_mappings(self) -> dict[str, tuple[Variable, str, list[str], list[str]]]:

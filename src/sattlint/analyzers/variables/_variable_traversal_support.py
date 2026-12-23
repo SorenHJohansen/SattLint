@@ -284,10 +284,25 @@ def _handle_function_call(  # noqa: PLR0915
             self._walk_stmt_or_expr(argument, context, path, is_ui_read=is_ui_read)
         return
 
-    self._record_status_bindings(fn_name, args or [], context)
-    self._record_ignorable_output_bindings(fn_name, args or [], context)
+    secure_only = getattr(self, "_secure_only_dependency_depth", 0) > 0
+    signature = resolve_call_signature(fn_name)
+    if not secure_only:
+        self._record_status_bindings(
+            fn_name,
+            args or [],
+            context,
+            signature=signature,
+            signature_resolved=True,
+        )
+        self._record_ignorable_output_bindings(
+            fn_name,
+            args or [],
+            context,
+            signature=signature,
+            signature_resolved=True,
+        )
     fn_key = identifier_key(fn_name)
-    if fn_key in _POSITIONAL_RECORD_COMPONENT_BUILTINS:
+    if not secure_only and fn_key in _POSITIONAL_RECORD_COMPONENT_BUILTINS:
         _append_record_component_order_issue(self, fn_name, args or [], context, path)
 
     if fn_key in _VARIABLE_COPY_BUILTINS:
@@ -325,7 +340,8 @@ def _handle_function_call(  # noqa: PLR0915
 
         if len(args) > 3:
             _walk_extra_call_arguments(self, args, context, path, start_index=3, is_ui_read=is_ui_read)
-        self._record_function_call_effect_flow(fn_name, args or [], context)
+        if not secure_only:
+            self._record_function_call_effect_flow(fn_name, args or [], context)
         return
 
     if fn_key == _INIT_VARIABLE_BUILTIN:
@@ -370,7 +386,8 @@ def _handle_function_call(  # noqa: PLR0915
 
         if len(args) > 3:
             _walk_extra_call_arguments(self, args, context, path, start_index=3, is_ui_read=is_ui_read)
-        self._record_function_call_effect_flow(fn_name, args or [], context)
+        if not secure_only:
+            self._record_function_call_effect_flow(fn_name, args or [], context)
         return
 
     array_spec = get_dynamic_array_builtin_spec(fn_name)
@@ -428,10 +445,10 @@ def _handle_function_call(  # noqa: PLR0915
                 continue
             self._walk_stmt_or_expr(arg, context, path, is_ui_read=is_ui_read)
 
-        self._record_function_call_effect_flow(fn_name, args or [], context)
+        if not secure_only:
+            self._record_function_call_effect_flow(fn_name, args or [], context)
         return
 
-    signature = resolve_call_signature(fn_name)
     if signature is None:
         for argument in args or []:
             self._walk_stmt_or_expr(argument, context, path, is_ui_read=is_ui_read)
@@ -477,7 +494,8 @@ def _handle_function_call(  # noqa: PLR0915
         else:
             self._walk_stmt_or_expr(arg, context, path, is_ui_read=is_ui_read)
 
-    self._record_function_call_effect_flow(fn_name, args or [], context)
+    if not secure_only:
+        self._record_function_call_effect_flow(fn_name, args or [], context)
 
 
 def _is_expression_tail(tail: Tail | None) -> TypeGuard[SLExpression]:

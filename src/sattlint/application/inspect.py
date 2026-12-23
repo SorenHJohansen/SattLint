@@ -228,18 +228,18 @@ def find_definitions(
     key = tuple(identifier_key(segment) for segment in segments)
     with track_stage(PipelineStage.REFERENCES_ON_BUILD):
         candidates = target.index.definitions_by_suffix(segments[-1])
+    folded_candidates: list[tuple[ResolvedDefinition, tuple[str, ...], str]] = []
     direct: ResolvedDefinition | None = None
-    for definition in candidates:
-        definition_key = tuple(identifier_key(segment) for segment in definition_canonical_path(definition).split("."))
-        if definition_key == key:
-            direct = definition
-            continue
-    if direct is not None:
-        return (direct,)
-    matches: list[tuple[int, int, str, ResolvedDefinition]] = []
     for definition in candidates:
         canonical = definition_canonical_path(definition)
         definition_key = tuple(identifier_key(segment) for segment in canonical.split("."))
+        folded_candidates.append((definition, definition_key, canonical))
+        if definition_key == key:
+            direct = definition
+    if direct is not None:
+        return (direct,)
+    matches: list[tuple[int, int, str, ResolvedDefinition]] = []
+    for definition, definition_key, canonical in folded_candidates:
         if definition_key[-len(key) :] == key:
             matches.append((len(key), len(definition_key), canonical.casefold(), definition))
     matches.sort(key=lambda item: (-item[0], item[1], item[2]))
@@ -256,11 +256,10 @@ def find_references(
     limit: int | None = None,
 ) -> tuple[ResolvedReference, ...]:
     """Return resolved references to one parser definition."""
+    if limit is not None and limit <= 0:
+        return ()
     with track_stage(PipelineStage.REFERENCES_ON_BUILD):
-        references = target.index.references_to(definition.key)
-    if limit is not None:
-        return references[:limit]
-    return references
+        return target.index.references_to(definition.key, limit=limit)
 
 
 def find_calls(
@@ -271,15 +270,17 @@ def find_calls(
 ) -> tuple[ResolvedCall, ...]:
     """Return resolved calls with a known builtin signature."""
     raw_query = query.strip()
+    if limit is not None and limit <= 0:
+        return ()
     matches: list[ResolvedCall] = []
     with track_stage(PipelineStage.REFERENCES_OFF_BUILD):
         calls = target.index.calls_by_name(raw_query) if raw_query else target.index.calls
-    for call in calls:
-        if call.signature is None:
-            continue
-        matches.append(call)
-    if limit is not None:
-        return tuple(matches[:limit])
+        for call in calls:
+            if call.signature is None:
+                continue
+            matches.append(call)
+            if limit is not None and len(matches) >= limit:
+                break
     return tuple(matches)
 
 
@@ -413,6 +414,7 @@ class _InspectIndex:
             )
         self._instances_by_path = {tuple(instance.path): instance for instance in self._instances}
         self._scope_graphs: dict[str, ScopeGraph] = {}
+        self._moduletype_definitions: dict[str, ResolvedDefinition] = {}
         self._access_data: dict[str, _OwnerAccessData] = {}
         self._directions: dict[tuple[str, tuple[str, ...], str], MappingDirection] = {}
         self._mapping_references: dict[tuple[str, ...], list[ResolvedReference]] | None = None
@@ -444,9 +446,12 @@ class _InspectIndex:
         key = instance.moduletype_key
         if key is None:
             raise RuntimeError(f"{role} instance {'.'.join(instance.path)!r} has no module-type definition key")
-        definition = self._index.definition(key)
+        definition = self._moduletype_definitions.get(key)
         if definition is None:
-            raise RuntimeError(f"{role} instance {'.'.join(instance.path)!r} references missing definition {key!r}")
+            definition = self._index.definition(key)
+            if definition is None:
+                raise RuntimeError(f"{role} instance {'.'.join(instance.path)!r} references missing definition {key!r}")
+            self._moduletype_definitions[key] = definition
         return definition
 
     def _enclosing_moduletype(self, path: Sequence[str]) -> _ExpandedInstance | None:

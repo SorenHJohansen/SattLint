@@ -89,11 +89,35 @@ class TypedefUsageKey:
     file: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class TypedefParameterUsageSnapshot:
+    """One module parameter's usage flags at a typedef walk boundary."""
+
+    name: str
+    read: bool
+    ui_read: bool
+    non_ui_read: bool
+    written: bool
+
+
 def typedef_usage_key(moduletype: ModuleTypeDef) -> TypedefUsageKey:
     return TypedefUsageKey(
         library=identifier_key(moduletype.origin_lib or ""),
         name=identifier_key(moduletype.name),
         file=identifier_key(moduletype.origin_file or ""),
+    )
+
+
+def moduletype_resolution_key(
+    moduletype_name: str,
+    current_library: str | None,
+    current_file: str | None,
+) -> tuple[str, str, str]:
+    """Cache key for one module-type name resolved in a declaring scope."""
+    return (
+        identifier_key(moduletype_name),
+        identifier_key(current_library) if current_library else "",
+        identifier_key(current_file) if current_file else "",
     )
 
 
@@ -200,29 +224,48 @@ def _check_param_mappings_for_type_instance(
     if not _should_collect_any_issue_kinds(self, _PARAM_MAPPING_CHECK_ISSUE_KINDS):
         return
 
-    if resolve_moduletype_def_strict is not _default_resolve_moduletype_def_strict:
-        try:
-            mt = resolve_moduletype_def_strict(
-                self.bp,
+    resolution_cache = self.moduletype_resolution_cache
+    has_cached_moduletype = False
+    cached_moduletype: ModuleTypeDef | None = None
+    parent_file = getattr(parent_context, "current_file", None)
+    candidate_libraries = [current_library]
+    parent_library = getattr(parent_context, "current_library", None)
+    if parent_library != current_library:
+        candidate_libraries.append(parent_library)
+    for library in candidate_libraries:
+        key = moduletype_resolution_key(inst.moduletype_name, library, parent_file)
+        if key in resolution_cache:
+            cached_moduletype = resolution_cache[key]
+            has_cached_moduletype = True
+            break
+    if not has_cached_moduletype:
+        if resolve_moduletype_def_strict is not _default_resolve_moduletype_def_strict:
+            try:
+                mt = resolve_moduletype_def_strict(
+                    self.bp,
+                    inst.moduletype_name,
+                    current_library=current_library,
+                    current_file=getattr(parent_context, "current_file", None),
+                    unavailable_libraries=self.unavailable_libraries,
+                    moduletype_index=getattr(self, "typedef_index", None),
+                    library_dependencies=getattr(self, "library_dependencies", None),
+                    source_dependencies=getattr(self, "source_dependencies", None),
+                    respect_privacy=False,
+                )
+            except ValueError:
+                return
+        else:
+            mt = self.context_builder.resolve_moduletype(
                 inst.moduletype_name,
                 current_library=current_library,
                 current_file=getattr(parent_context, "current_file", None),
-                unavailable_libraries=self.unavailable_libraries,
-                moduletype_index=getattr(self, "typedef_index", None),
-                library_dependencies=getattr(self, "library_dependencies", None),
-                source_dependencies=getattr(self, "source_dependencies", None),
-                respect_privacy=False,
             )
-        except ValueError:
-            return
+            if mt is None:
+                return
     else:
-        mt = self.context_builder.resolve_moduletype(
-            inst.moduletype_name,
-            current_library=current_library,
-            current_file=getattr(parent_context, "current_file", None),
-        )
-        if mt is None:
+        if cached_moduletype is None:
             return
+        mt = cached_moduletype
     params_by_name = {identifier_key(v.name): v for v in (mt.moduleparameters or [])}
     for pm in inst.parametermappings or []:
         tgt_name = mapping_target_name(pm)

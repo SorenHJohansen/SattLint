@@ -16,17 +16,18 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sattlint.parser_api import ModuleTypeDef, ParameterMapping, Variable
+from sattlint.parser_api import ModuleTypeDef, Variable
 
 from ...resolution import AccessKind, ScopeContext
 from ...utils.casefolding import identifier_key
 from ._variables_contracts import TypedefUsageKey
+from ._variables_mapping_refs import ResolvedMappingEntry
 from ._variables_picture_display_support import build_typedef_root_context
 
 if TYPE_CHECKING:
     from . import VariablesAnalyzer
 
-type MappingEntry = tuple[ParameterMapping, str | None, str | None]
+type MappingEntry = ResolvedMappingEntry
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,16 +113,16 @@ def apply_dependency_parameter_facts(
     seen_mappings = analyzer._dependency_mapping_application_seen if compact_dependency_targets else None
     mt_key = _typedef_key(moduletype)
 
-    for mapping, full_source_name, target_name in mapping_entries:
+    for entry in mapping_entries:
+        full_source_name = entry.full_source_name
+        target_name = entry.target_name
         if full_source_name is None or target_name is None:
             continue
         parameter_facts = facts_by_param.get(target_name)
         if parameter_facts is None or not parameter_facts.accesses:
             continue
-        source_var, source_prefix, decl_path, local_scope = _resolve_mapping_source(
-            analyzer,
-            mapping,
-            full_source_name,
+        source_var, source_prefix, decl_path, local_scope = _resolved_dependency_source(
+            entry,
             parent_context,
             compact=compact_dependency_targets,
         )
@@ -217,46 +218,75 @@ def _parameter_facts(
     return DependencyParameterFacts(tuple(accesses))
 
 
-def _resolve_mapping_source(
-    analyzer: VariablesAnalyzer,
-    mapping: ParameterMapping,
-    full_source_name: str,
+def _resolved_dependency_source(
+    entry: ResolvedMappingEntry,
     parent_context: ScopeContext,
     *,
     compact: bool,
 ) -> tuple[Variable | None, str, list[str], bool]:
-    if mapping.is_source_global:
-        source_base, separator, source_field_path = full_source_name.partition(".")
-        source_var, decl_path, _display_path = parent_context.resolve_global_name(source_base)
-        return source_var, source_field_path if separator else "", list(decl_path), False
-    source_base, separator, source_field_path = full_source_name.partition(".")
-    env = parent_context.env
-    direct_var = env.get(identifier_key(source_base))
-    if direct_var is not None:
-        if compact:
-            return direct_var, source_field_path if separator else "", list(parent_context.module_path), True
-        cache = analyzer._mapping_source_resolution_cache
-        cache_key = (
-            id(direct_var),
-            full_source_name,
-            str(parent_context.current_library or ""),
-            id(parent_context),
+    if entry.mapping.is_source_global:
+        return (
+            entry.context_resolved_variable,
+            entry.nearest_field_path,
+            list(entry.context_resolved_decl_path),
+            False,
         )
-        cached = cache.get(cache_key)
-        if cached is not None:
-            source_var, field_prefix, decl_path = cached
-            return source_var, field_prefix, list(decl_path), False
-        source_var, field_prefix, decl_path, _display_path = parent_context.resolve_variable(full_source_name)
-        cache[cache_key] = (source_var, field_prefix, list(decl_path))
-        return source_var, field_prefix, list(decl_path), False
-    source_var, field_prefix, decl_path, _display_path = parent_context.resolve_variable(full_source_name)
-    return source_var, field_prefix, list(decl_path), False
+    if compact and entry.env_direct_variable is not None:
+        return (
+            entry.env_direct_variable,
+            entry.nearest_field_path,
+            list(parent_context.module_path),
+            True,
+        )
+    return (
+        entry.context_resolved_variable,
+        entry.context_resolved_field_path,
+        list(entry.context_resolved_decl_path),
+        False,
+    )
 
 
 def _join_field_path(prefix: str, field_path: str) -> str:
     if prefix and field_path:
         return f"{prefix}.{field_path}"
     return prefix or field_path
+
+
+def walk_dependency_typedef_secure_only(
+    analyzer: VariablesAnalyzer,
+    moduletype: ModuleTypeDef,
+    path: list[str],
+) -> ScopeContext:
+    """Walk one dependency module type only for secure-candidate facts.
+
+    Non-consumer sequence types still need step writes, transition reads, and
+    unconditional equation writes, plus the declaration contexts candidate
+    validation reads. The body is walked under the normal traversal with usage,
+    effect-flow, alias, and issue bookkeeping disabled so the one-time scan stays
+    bounded like the full consumer walk.
+    """
+    mt_key = _typedef_key(moduletype)
+    existing = analyzer._secure_dependency_contexts.get(mt_key)
+    if existing is not None:
+        return existing
+    if mt_key in analyzer._analyzed_dependency_typedefs:
+        return analyzer._dependency_declaration_contexts[mt_key]
+    neutral_context = build_typedef_root_context(analyzer, moduletype, path)
+    analyzer._secure_dependency_contexts[mt_key] = neutral_context
+    analyzer._analyzing_typedefs.add(mt_key)
+    analyzer._secure_only_dependency_depth += 1
+    tracker = analyzer._effect_flow_tracker
+    previous_enabled = tracker.enabled
+    tracker.enabled = False
+    try:
+        with analyzer.divert_issue_collection():
+            analyzer._walk_module_code(moduletype.modulecode, neutral_context, path)
+            analyzer._walk_submodules(moduletype.submodules or [], parent_context=neutral_context, parent_path=path)
+    finally:
+        tracker.enabled = previous_enabled
+        analyzer._secure_only_dependency_depth -= 1
+        analyzer._analyzing_typedefs.discard(mt_key)
+    return neutral_context
 
 
 def walk_dependency_typedef_once(
@@ -277,4 +307,5 @@ __all__ = [
     "build_dependency_instance_context",
     "ensure_dependency_typedef_analyzed",
     "walk_dependency_typedef_once",
+    "walk_dependency_typedef_secure_only",
 ]
