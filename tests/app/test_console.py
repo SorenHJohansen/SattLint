@@ -52,3 +52,12 @@ def test_live_status_line_keeps_newlines_out_and_accepts_empty_text() -> None:
     written = file.getvalue()
     assert "\n" not in written
     assert "first second" in written
+
+
+class _BrokenTtyStream(io.StringIO):
+    def isatty(self) -> bool:
+        raise OSError("stream is closed")
+
+
+def test_live_status_is_disabled_when_the_stream_cannot_be_inspected() -> None:
+    assert console_module.live_status_enabled(file=_BrokenTtyStream()) is False

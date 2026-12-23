@@ -139,10 +139,11 @@ def test_partition_analyzers_rejects_an_unknown_scope() -> None:
 def test_configured_source_files_treats_an_unreadable_root_as_empty(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def unreadable(_cfg: ConfigDict) -> object:
+    def unreadable(_cfg: object, *, session: object = None) -> object:
+        del session
         raise OSError("permission denied")
 
-    monkeypatch.setattr(checks_execution.project_targets_module, "scan_project_targets", unreadable)
+    monkeypatch.setattr(checks_execution, "collect_inventory_files", unreadable)
 
     assert checks_execution._configured_source_files(_cfg()) == ({}, ())
 

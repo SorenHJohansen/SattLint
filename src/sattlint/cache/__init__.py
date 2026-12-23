@@ -12,7 +12,9 @@ import pickle
 import re
 import secrets
 import stat
+import threading
 import uuid
+from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -59,6 +61,7 @@ __all__ = [
     "get_cache_dir",
     "get_cache_dir_or_none",
     "get_cache_manager",
+    "manifest_digest",
     "manifest_snapshot_still_current",
     "snapshot_manifest",
 ]
@@ -74,6 +77,14 @@ type CacheManifest = dict[str, ManifestEntry]
 #: without re-hashing every file. Like the manifest verdict memo, this is true
 #: only on POSIX: Windows keeps the creation instant in ``st_ctime_ns``.
 _MANIFEST_SNAPSHOT_STATS_ARE_SOUND = os.name == "posix"
+
+#: A bounded process-local digest memo is sound only where ``st_ctime_ns``
+#: moves on every write and cannot be restored. Windows keeps the creation
+#: instant, so it hashes every file on every check.
+_SOURCE_DIGEST_MEMO_IS_SOUND = os.name == "posix"
+_SOURCE_DIGEST_MEMO_LIMIT = 512
+_SOURCE_DIGEST_MEMO: OrderedDict[tuple[object, ...], str] = OrderedDict()
+_SOURCE_DIGEST_MEMO_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,7 +123,7 @@ class AnalysisReportKeyTokens:
     version: str
 
 
-ANALYSIS_REPORT_CACHE_VERSION = 11
+ANALYSIS_REPORT_CACHE_VERSION = 12
 _PICKLE_CACHE_MAGIC = b"SATTLINT-PICKLE-V1\n"
 _MANIFEST_CACHE_MAGIC = b"SATTLINT-MANIFEST-V2\n"
 _SIGNATURE_HEX_LENGTH = hashlib.sha256().digest_size * 2
@@ -308,25 +319,58 @@ def _source_digest(path: Path) -> str | None:
     invalidates the entry. A directory has no bytes to hash, so its digest
     covers the sorted names it holds: adding or removing an entry changes it.
     A regular file is hashed in bounded chunks, so proving a multi-gigabyte
-    companion unchanged never holds the whole file in memory.
+    companion unchanged never holds the whole file in memory. On POSIX a
+    bounded process-local memo keeps a digest while the recorded status-change
+    instant and file identity still match; Windows hashes on every call.
     """
     try:
-        if path.is_dir():
-            record_root_listing()
-            return hashlib.sha256("\0".join(sorted(entry.name for entry in path.iterdir())).encode()).hexdigest()
-        digest = hashlib.sha256()
-        byte_count = 0
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(_HASH_CHUNK_BYTES), b""):
-                digest.update(chunk)
-                byte_count += len(chunk)
+        info = path.stat()
     except OSError:
         return None
-    record_file_hashed(byte_count)
-    return digest.hexdigest()
+    memo_key: tuple[object, ...] | None = None
+    if _SOURCE_DIGEST_MEMO_IS_SOUND:
+        memo_key = (
+            str(path),
+            info.st_dev,
+            info.st_ino,
+            info.st_mode,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
+        with _SOURCE_DIGEST_MEMO_LOCK:
+            cached = _SOURCE_DIGEST_MEMO.get(memo_key)
+            if cached is not None:
+                _SOURCE_DIGEST_MEMO.move_to_end(memo_key)
+                return cached
+    if stat.S_ISDIR(info.st_mode):
+        try:
+            record_root_listing()
+            digest = hashlib.sha256("\0".join(sorted(entry.name for entry in path.iterdir())).encode()).hexdigest()
+        except OSError:
+            return None
+    else:
+        try:
+            digest_obj = hashlib.sha256()
+            byte_count = 0
+            with path.open("rb") as handle:
+                for chunk in iter(lambda: handle.read(_HASH_CHUNK_BYTES), b""):
+                    digest_obj.update(chunk)
+                    byte_count += len(chunk)
+        except OSError:
+            return None
+        record_file_hashed(byte_count)
+        digest = digest_obj.hexdigest()
+    if memo_key is not None:
+        with _SOURCE_DIGEST_MEMO_LOCK:
+            _SOURCE_DIGEST_MEMO[memo_key] = digest
+            _SOURCE_DIGEST_MEMO.move_to_end(memo_key)
+            while len(_SOURCE_DIGEST_MEMO) > _SOURCE_DIGEST_MEMO_LIMIT:
+                _SOURCE_DIGEST_MEMO.popitem(last=False)
+    return digest
 
 
-def _matches_source_identity(path: Path, entry: ManifestEntry) -> bool:
+def _matches_source_identity(path: Path, entry: ManifestEntry, *, status: os.stat_result | None = None) -> bool:
     """Whether *path* still holds the revision *entry* describes.
 
     ``(mtime_ns, size)`` is the cheap filter; a match is confirmed by hashing
@@ -334,7 +378,7 @@ def _matches_source_identity(path: Path, entry: ManifestEntry) -> bool:
     filesystem's modification granularity is still a miss.
     """
     mtime_ns, size, digest = entry
-    stat_result = _safe_stat(path)
+    stat_result = _safe_stat(path) if status is None else status
     if stat_result is None or stat_result.st_mtime_ns != mtime_ns or stat_result.st_size != size:
         return False
     current_digest = _source_digest(path)
@@ -372,24 +416,44 @@ def _manifest_document(loaded: object) -> ManifestDocument | None:
     return ManifestDocument(cache_key=cache_key, files=files)
 
 
-def capture_manifest_snapshot(files: Iterable[Path]) -> ManifestSnapshot | None:
+def manifest_digest(manifest: CacheManifest) -> str:
+    """The compact stable digest of one manifest's paths and revisions."""
+    canonical = [[path, [mtime_ns, size, digest]] for path, (mtime_ns, size, digest) in sorted(manifest.items())]
+    encoded = json.dumps(canonical, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def capture_manifest_snapshot(
+    files: Iterable[Path],
+    *,
+    source_proofs: Mapping[Path, parser_api.SourceSnapshot] | None = None,
+) -> ManifestSnapshot | None:
     """Capture one manifest and its stat proof in a single pass over *files*.
 
-    The proof lets a later save confirm the same bytes without re-hashing every
-    file on a platform where the status-change instant observes writes. An empty
-    file set is not a cache entry at all.
+    ``source_proofs`` supplies the exact SHA-256 and metadata a parser load
+    already read for source artifacts, so those files are not opened and
+    hashed again. Remaining inputs are statted and hashed now. The proof lets a
+    later save confirm the same bytes without re-hashing every file on a
+    platform where the status-change instant observes writes. An empty file
+    set is not a cache entry at all.
     """
+    proofs: Mapping[Path, parser_api.SourceSnapshot] = {} if source_proofs is None else source_proofs
     with track_stage(PipelineStage.CACHE_MANIFEST):
         manifest: CacheManifest = {}
         stats: list[tuple[str, int, int, int]] = []
         for path in files:
+            path_str = str(path)
+            proof = proofs.get(path)
+            if proof is not None:
+                manifest[path_str] = (proof.mtime_ns, proof.size, proof.sha256)
+                stats.append((path_str, proof.mtime_ns, proof.size, proof.ctime_ns))
+                continue
             stat_result = _safe_stat(path)
             if stat_result is None:
                 return None
             digest = _source_digest(path)
             if digest is None:
                 return None
-            path_str = str(path)
             manifest[path_str] = (stat_result.st_mtime_ns, stat_result.st_size, digest)
             stats.append((path_str, stat_result.st_mtime_ns, stat_result.st_size, stat_result.st_ctime_ns))
         if not manifest:
@@ -469,14 +533,27 @@ def _load_manifest_payload(path: Path, *, cache_key: str) -> CacheManifest | Non
 
 
 def _validate_manifest(files: object) -> bool:
+    """Whether every recorded revision still matches the files on disk.
+
+    The stat pass checks every path and its cheap metadata first, so one moved
+    file skips hashing every unrelated file. The hash pass then confirms the
+    recorded digests through the bounded POSIX digest memo or full hashing.
+    """
     with track_stage(PipelineStage.CACHE_MANIFEST):
         if not as_mapping(files) or not files:
             return False
+        checked: list[tuple[Path, ManifestEntry, os.stat_result]] = []
         for path_str, raw_entry in files.items():
             entry = _manifest_entry(raw_entry)
-            if entry is None or not _matches_source_identity(Path(path_str), entry):
+            if entry is None:
                 return False
-        return True
+            path = Path(path_str)
+            status = _safe_stat(path)
+            mtime_ns, size, _digest = entry
+            if status is None or status.st_mtime_ns != mtime_ns or status.st_size != size:
+                return False
+            checked.append((path, entry, status))
+        return all(_matches_source_identity(path, entry, status=status) for path, entry, status in checked)
 
 
 def _pickle_global_is_allowed(module: str, name: str) -> bool:
@@ -757,7 +834,7 @@ def _save_manifest_payload(path: Path, manifest: CacheManifest, *, cache_key: st
     body = json.dumps(
         {"cache_key": cache_key, "files": manifest},
         ensure_ascii=True,
-        indent=2,
+        separators=(",", ":"),
         sort_keys=True,
     ).encode("utf-8")
     signature = hmac.new(key, body, hashlib.sha256).hexdigest().encode("ascii")
@@ -811,7 +888,7 @@ def _normalize_cache_dir(cache_dir: Path) -> Path:
     expanded = cache_dir.expanduser()
     try:
         return expanded.resolve()
-    except OSError:
+    except (OSError, RuntimeError):
         return expanded
 
 

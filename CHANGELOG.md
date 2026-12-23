@@ -33,6 +33,40 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Changed
 
+- Project loading now shares one parser load session and its lookup, sidecar,
+  companion, and AST cache handles across a target run, reverse-consumer batch,
+  read-only inspect load, and cache refresh. Root inventories, discovery plans,
+  and the sidecar declaration cache replace SattLint directory scans, filtered
+  target lookups, and companion scans in preflight, reverse-consumer discovery,
+  target previews, and manifest construction. SattLint keeps byte limits, skip
+  targets, reverse-consumer policy, warning wording, ICF inputs, graphics asset
+  probe paths, and configured root entries.
+- Manifest construction reuses parser source proofs for source artifacts and
+  validates in stat and hash passes. A bounded POSIX file digest memo reuses a
+  digest only while the status-change proof holds, while Windows keeps full
+  hashing. The loaded manifest snapshot seeds each target run so completeness,
+  presentation, and analyzer reports share one proof and a save is refused when
+  the files moved after the load.
+- Analysis report payloads store a compact manifest digest instead of a second
+  copy of the manifest, while signed manifests are minified JSON with sorted
+  keys. Report batch loads preflight manifest and payload availability before
+  validation and group entries sharing one manifest identity. The report cache
+  version and generation pin are bumped.
+- Reverse-consumer discovery caches parsed dependency names and discovery
+  results with metadata validation, reuses the parser session sidecar cache,
+  and avoids duplicate reads of unreadable sidecars. Inspect read-only loads use
+  the parser no-companion and no-validation options and answer definitions and
+  calls through the parser query indexes with matching filters, limits, and
+  ordering.
+- Report-cache metadata is attached only after discovery planning and manifest
+  capture succeed, so failed planning or an unreadable manifest input yields no
+  report-cache proof. Session reuse compares the cache directory symmetrically,
+  temporary sessions close on every failure path, inspect loads disable live
+  status, report payload validation refuses malformed or non-ASCII keys and
+  digests, and sidecar evidence is verified against its snapshot revision.
+- Selectable analyzer specifications are cached by plugin registry generation,
+  and the saved configuration listing reuses one directory scan until the
+  configuration directory changes.
 - Headless analysis runs without streaming progress now load all configured
   targets and their reverse consumers in one shared parser batch, preserving
   per-target findings, failures, skipped targets, cache metadata, and

@@ -729,13 +729,18 @@ def test_preload_result_lookup_replaces_aliases_and_reports_missing_results(
         lambda *_args, **_kwargs: {"targeta": TargetLoadResult(target="TARGETA")},
     )
 
-    preloaded = loading_module._preload_target_loads(
+    with loading_module.parser_discovery_session(
         cfg,
-        target_names=["TargetA", "TargetB"],
-        skip_keys=frozenset(),
-        require_analyzed_targets_fn=require_analyzed_targets,
+        targets=("TargetA", "TargetB"),
         get_cache_dir_fn=lambda: None,
-    )
+    ):
+        preloaded = loading_module._preload_target_loads(
+            cfg,
+            target_names=["TargetA", "TargetB"],
+            skip_keys=frozenset(),
+            require_analyzed_targets_fn=require_analyzed_targets,
+            get_cache_dir_fn=lambda: None,
+        )
 
     first = preloaded[unit_key("TargetA")].results["TargetA"]
     assert first.target == "TargetA"

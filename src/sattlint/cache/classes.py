@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import pickle
+import re
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import suppress
@@ -18,6 +19,13 @@ from ..core.instrumentation import record_report_probe
 #: manifest per project target, so a small bound covers it while a long-lived
 #: UI process cannot grow the memo with every configuration it has seen.
 _MANIFEST_VERDICT_LIMIT = 64
+
+#: A cache key names one file inside the generation directory. Generated report
+#: keys are ``r1.<token>.<token>.<digest>`` (reserved metadata entries share
+#: that shape); test and tooling keys use plain ASCII names. Anything that could
+#: escape the directory or break the signed string comparison is refused.
+_CACHE_KEY_VALUE_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]*$")
+_MANIFEST_DIGEST_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 #: Whether a manifest verdict may be reused while its recorded stats still
 #: match. That is only sound where ``st_ctime_ns`` is the status-change instant
@@ -246,7 +254,7 @@ class AnalysisReportCache:
             payload_map is None
             or payload_map.get("version") != cache_module.ANALYSIS_REPORT_CACHE_VERSION
             or payload_map.get("cache_key") != key
-            or payload_map.get("files") != manifest
+            or payload_map.get("manifest_digest") != cache_module.manifest_digest(manifest)
         ):
             return None
         return payload
@@ -256,10 +264,16 @@ class AnalysisReportCache:
 
         The signed manifest is read and proven before the payload is
         deserialized, so a stale entry never pays the unpickle cost. The payload
-        carries its own copy of the snapshot, and a copy that disagrees with the
-        manifest means one of the pair was replaced: the entry is not trusted.
+        carries the cache key and a compact digest of the manifest snapshot,
+        never a second copy of the manifest. A digest or key that disagrees with
+        the signed manifest means one of the pair was replaced: the entry is not
+        trusted.
         """
         record_report_probe()
+        if not cache_module._regular_cache_entry_is_available(self._manifest_path(key)):
+            return None
+        if not cache_module._regular_cache_entry_is_available(self._path(key)):
+            return None
         manifest = cache_module._load_manifest_payload(self._manifest_path(key), cache_key=key)
         if manifest is None or not self._manifest_is_current(manifest, memoize=True):
             return None
@@ -269,25 +283,40 @@ class AnalysisReportCache:
     def load_many_if_current(self, keys: Sequence[str]) -> dict[str, object] | None:
         """Load every key only when all of them are present and current.
 
-        Every manifest is read and proven, and every payload file is checked for
-        availability, before any payload is deserialized. A missing or stale
-        entry therefore costs no unpickle for its siblings, while the returned
-        payloads still pass the same manifest, key, version, and snapshot
-        checks as :meth:`load`.
+        Every manifest and payload file is checked for availability first, then
+        each manifest is read and verified. Entries that share one manifest
+        identity are validated once as a group, so a warm target pays one
+        manifest proof regardless of how many analyzer reports it holds. A
+        missing or stale entry costs no unpickle for its siblings, while the
+        returned payloads still pass the same manifest, key, version, and
+        digest checks as :meth:`load`.
         """
         if not keys:
             return {}
-        manifests: list[tuple[str, cache_module.CacheManifest]] = []
         for key in keys:
             record_report_probe()
-            manifest = cache_module._load_manifest_payload(self._manifest_path(key), cache_key=key)
-            if manifest is None or not self._manifest_is_current(manifest, memoize=True):
+            if not cache_module._regular_cache_entry_is_available(self._manifest_path(key)):
                 return None
             if not cache_module._regular_cache_entry_is_available(self._path(key)):
                 return None
-            manifests.append((key, manifest))
+        loaded: list[tuple[str, cache_module.CacheManifest, ManifestIdentity]] = []
+        for key in keys:
+            manifest = cache_module._load_manifest_payload(self._manifest_path(key), cache_key=key)
+            if manifest is None:
+                return None
+            identity = _manifest_identity(manifest)
+            if identity is None:
+                return None
+            loaded.append((key, manifest, identity))
+        grouped: dict[ManifestIdentity, list[tuple[str, cache_module.CacheManifest]]] = {}
+        for key, manifest, identity in loaded:
+            grouped.setdefault(identity, []).append((key, manifest))
+        for entries in grouped.values():
+            manifest = entries[0][1]
+            if not self._manifest_is_current(manifest, memoize=True):
+                return None
         payloads: dict[str, object] = {}
-        for key, manifest in manifests:
+        for key, manifest, _identity in loaded:
             payload = self._load_validated_payload(key, manifest)
             if payload is None:
                 return None
@@ -355,7 +384,7 @@ class AnalysisReportCache:
             "version": cache_module.ANALYSIS_REPORT_CACHE_VERSION,
             "cache_key": key,
             "report": report,
-            "files": manifest,
+            "manifest_digest": cache_module.manifest_digest(manifest),
             "presented": presented,
         }
 
@@ -408,7 +437,21 @@ class AnalysisReportCache:
         if fast:
             return "report" in payload_map
 
-        return self._manifest_is_current(payload_map.get("files"), memoize=True)
+        cache_key = payload_map.get("cache_key")
+        manifest_digest = payload_map.get("manifest_digest")
+        if (
+            not isinstance(cache_key, str)
+            or not isinstance(manifest_digest, str)
+            or _CACHE_KEY_VALUE_PATTERN.fullmatch(cache_key) is None
+            or _MANIFEST_DIGEST_PATTERN.fullmatch(manifest_digest) is None
+        ):
+            return False
+        manifest = cache_module._load_manifest_payload(self._manifest_path(cache_key), cache_key=cache_key)
+        if manifest is None or not cache_module.hmac.compare_digest(
+            manifest_digest, cache_module.manifest_digest(manifest)
+        ):
+            return False
+        return self._manifest_is_current(manifest, memoize=True)
 
     def clear(self, key: str) -> None:
         cache_module._remove_file(self._path(key))

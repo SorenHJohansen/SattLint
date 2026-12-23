@@ -13,7 +13,9 @@ from sattlint.config.defaults import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.parser_api import BasePicture, ModuleHeader
+from sattlint.project import loading as loading_module
 from sattlint.project import loading_support as loading_support_module
+from sattlint.project.loader_config import build_parser_binding
 
 
 def _config(**overrides: object) -> ConfigDict:
@@ -39,9 +41,7 @@ def test_a_library_only_project_scans_other_library_roots(tmp_path: Path) -> Non
 
     cfg = _config(program_dir="", other_lib_dirs=[str(libraries)], ABB_lib_dir="")
 
-    assert list(loading_support_module._iter_workspace_reverse_library_consumer_dependency_files(cfg)) == [
-        ("Consumer", sidecar)
-    ]
+    assert list(loading_support_module._workspace_dependency_files(cfg, session=None)) == [("Consumer", sidecar)]
 
 
 def test_a_library_only_project_scans_the_abb_root(tmp_path: Path) -> None:
@@ -52,9 +52,7 @@ def test_a_library_only_project_scans_the_abb_root(tmp_path: Path) -> None:
 
     cfg = _config(program_dir="", other_lib_dirs=[], ABB_lib_dir=str(abb))
 
-    assert list(loading_support_module._iter_workspace_reverse_library_consumer_dependency_files(cfg)) == [
-        ("Consumer", sidecar)
-    ]
+    assert list(loading_support_module._workspace_dependency_files(cfg, session=None)) == [("Consumer", sidecar)]
 
 
 def test_a_library_only_project_loads_a_consumer_from_other_library_roots(tmp_path: Path) -> None:
@@ -64,17 +62,20 @@ def test_a_library_only_project_loads_a_consumer_from_other_library_roots(tmp_pa
     sidecar.write_text("Selected\n", encoding="utf-8")
     cfg = _config(program_dir="", other_lib_dirs=[str(libraries)], ABB_lib_dir="")
     visits: list[tuple[str, Path | None]] = []
-
-    loading_support_module._include_reverse_library_consumers(
-        cfg,
-        selected_target="Selected",
-        root_bp=_picture(),
-        graph=ProjectGraph(),
-        find_dependency_path_fn=lambda _name: None,
-        read_dependency_names_fn=lambda path: [] if path is None else path.read_text(encoding="utf-8").splitlines(),
-        visit_targets_fn=visits.extend,
-        require_analyzed_targets_fn=lambda _cfg: ["Selected"],
-    )
+    binding = build_parser_binding(cfg, parser_cache_dir=None)
+    session = loading_module._new_project_session(binding.roots, binding.parser_mode())
+    try:
+        loading_support_module._include_reverse_library_consumers(
+            cfg,
+            selected_target="Selected",
+            root_bp=_picture(),
+            graph=ProjectGraph(),
+            session=session,
+            visit_targets_fn=visits.extend,
+            require_analyzed_targets_fn=lambda _cfg: ["Selected"],
+        )
+    finally:
+        session.close()
 
     assert visits == [("Consumer", libraries)]
 
@@ -90,9 +91,7 @@ def test_the_consumer_scan_honors_root_shadowing(tmp_path: Path) -> None:
 
     cfg = _config(program_dir="", other_lib_dirs=[str(first), str(second)], ABB_lib_dir="")
 
-    assert list(loading_support_module._iter_workspace_reverse_library_consumer_dependency_files(cfg)) == [
-        ("Consumer", first_sidecar)
-    ]
+    assert list(loading_support_module._workspace_dependency_files(cfg, session=None)) == [("Consumer", first_sidecar)]
 
 
 def test_the_consumer_scan_expands_a_home_relative_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -106,6 +105,4 @@ def test_the_consumer_scan_expands_a_home_relative_root(tmp_path: Path, monkeypa
 
     cfg = _config(program_dir="", other_lib_dirs=["~/libraries"], ABB_lib_dir="")
 
-    assert list(loading_support_module._iter_workspace_reverse_library_consumer_dependency_files(cfg)) == [
-        ("Consumer", sidecar)
-    ]
+    assert list(loading_support_module._workspace_dependency_files(cfg, session=None)) == [("Consumer", sidecar)]

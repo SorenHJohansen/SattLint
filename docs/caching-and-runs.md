@@ -66,14 +66,18 @@ The analysis report cache stores one analyzer report per target and analyzer.
   decide what a finding means without changing the shape of a cached record. A
   test pins a digest of the resolution modules, so a resolution change fails
   the suite until the version is bumped.
-- The payload includes the report and a file manifest; the manifest is
-  validated before the report is used.
+- The payload includes the report and a compact digest of the file manifest;
+  the manifest itself is stored beside it as minified signed JSON with sorted
+  keys. The manifest is validated before the report is used.
 - The cache is stored under a directory named for the report schema,
   key-schema, cached-model, resolution-foundation, analyzer-scope, and parser
   versions. Entries from another generation are pruned instead of read. Once
   no process has written them recently, old reports are also pruned when their
   analyzer version changed or their analyzer is no longer enabled, while
   reserved target metadata entries stay active.
+- A report payload no longer repeats the full manifest. It records the cache
+  key and the compact manifest digest, and the signed manifest is the one
+  source of the file snapshot. Both sides are checked before a report is used.
 
 The semantic foundation is not persisted. It holds references to parser objects
 from one specific parse, so restoring it from disk would create identity
@@ -89,6 +93,29 @@ its manifest still matches the files on disk. A manifest that includes a
 directory records the directory itself, so adding a new ICF file invalidates
 the entry even though the old file list has not changed.
 
+Manifest validation first checks every file's recorded stats, so one moved
+file skips hashing every unrelated file; the second pass confirms the current
+digests. Where the parser already read a source artifact, its exact source
+proof supplies the manifest entry instead of hashing the file again. A bounded
+process-local digest memo is used only on POSIX, where the status-change
+instant proves a write moved; Windows keeps full hashing on every check. The
+loaded manifest and its validated snapshot travel with the analysis run, seed
+the per-target report snapshot cache, and a save is refused when that proof
+moved. Completeness, presentation, and analyzer reports for one target share
+that one snapshot proof.
+
+The loader attaches report-cache metadata only when discovery planning and
+manifest capture both complete. If the parser discovery plan fails or a
+manifest input cannot be statted or read, the graph loads without a cache key,
+so completeness, presentation, and analyzer saves are skipped instead of
+recapturing a proof after the input changes.
+
+Reverse-consumer discovery and parsed dependency names use the parser load
+session's metadata-validated sidecar cache. Discovery reuses its result across
+lookups in one session until one of the sidecars it read, or the workspace
+sidecar set, changes its recorded metadata. A sidecar whose stats no longer
+match its declaration snapshot is rejected rather than cached.
+
 ## Cache safety
 
 - Payloads are written through a temporary file and an atomic replace.
@@ -103,11 +130,17 @@ the entry even though the old file list has not changed.
   Windows that field is the creation instant, so nothing a write does is visible
   in the stats; the memo is disabled there and every read hashes the files
   again.
+- A bounded process-local file digest memo uses the same POSIX status-change
+  proof and records the file identity, size, modification instant, and change
+  instant alongside the digest. Windows hashes on every check.
 - A report write verifies the snapshot captured before the analyzer ran. On
   POSIX, one snapshot per target is reused across its analyzers while the
   recorded stats still match, so unchanged files are not hashed once per
   analyzer. A stat mismatch refuses the write, and platforms without an
   observable status-change instant always verify the file digests again.
+- One manifest validation is grouped by file snapshot identity, and manifest
+  and payload availability is checked before any manifest validation, so entries
+  sharing one snapshot validate once and a missing sibling costs no hashing.
 - Presentation and completeness entries are rewritten only when the current
   entry does not already hold the same value.
 - The signing key lives inside the cache tree in a per-user directory, so
@@ -119,6 +152,9 @@ the entry even though the old file list has not changed.
 - Both the payload and the manifest record the cache key they were written for.
   An entry copied onto another key is a miss, so write access to the cache
   directory cannot make one target analyze another target's graph.
+- Payload validation accepts only an ASCII single-component cache key and a
+  lowercase SHA-256 manifest digest, so a malformed or non-ASCII value is a
+  miss before any cache path is resolved or compared.
 - The signing key is trusted only when it is a regular file of the expected size,
   owned by the current user, and inaccessible to group and other. A symlink, a
   foreign owner, or a wider mode makes the entry a miss rather than following the

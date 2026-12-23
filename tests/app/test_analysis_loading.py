@@ -29,6 +29,7 @@ from sattlint.project import loading_support as loading_support_module
 from sattlint.project import (
     support as support_module,
 )
+from sattlint.project.loader_config import build_parser_binding
 from sattlint.project.parser_adapter import ParserProjectBinding
 from tests.helpers import AnalysisGraphStub
 from tests.helpers.app_projects import MINI_PROJECT_SOURCE
@@ -156,104 +157,57 @@ def test_analysis_loading_reverse_consumer_helpers_cover_scan_and_queueing(
 
     # Draft prefers ``.l`` and falls back to ``.z`` when a program has no
     # ``.l`` sidecar, so every program keeps its dependency list.
-    assert list(loading_support_module._iter_workspace_reverse_library_consumer_dependency_files(cfg)) == [
-        ("consumer", program_dir / "consumer.l"),
-        ("selected", program_dir / "selected.l"),
-        ("remote", other_dir / "remote.z"),
-    ]
-
-    visits: list[tuple[str, Path]] = []
-    deps_paths = {
-        "CandidateA": program_dir / "CandidateA.z",
-        "NoDeps": program_dir / "NoDeps.z",
-        "NoPath": None,
-        "DupLocal": program_dir / "CandidateA.z",
-        # The consumer closure asks for the consumers of every discovered
-        # consumer; ``selected.l`` has no dependency list, so the walk stops.
-        "Selected": program_dir / "selected.l",
-    }
-    deps_map = {
-        None: ["Selected"],
-        program_dir / "CandidateA.z": ["Selected"],
-        program_dir / "NoDeps.z": ["Other"],
-        other_dir / "Remote.z": ["Selected"],
-        other_dir / "Ignore.z": ["Other"],
-    }
-
-    class FakeLoader:
-        def _visit(
-            self,
-            target_name: str,
-            graph: ProjectGraph,
-            syntax_only: bool,
-            requester_dir: Path | None = None,
-            syntax_check: bool = False,
-        ) -> None:
-            self.visit_target(target_name, graph, syntax_only, requester_dir, syntax_check)
-
-        def _find_deps_with_context(self, target_name: str, requester_dir: Path | None = None) -> Path | None:
-            del requester_dir
-            return deps_paths[target_name]
-
-        def _read_deps(self, deps_path: Path | None) -> list[str]:
-            return deps_map.get(deps_path, [])
-
-        def visit_target(
-            self,
-            target_name: str,
-            graph: ProjectGraph,
-            syntax_only: bool,
-            requester_dir: Path | None,
-            syntax_check: bool,
-        ) -> None:
-            del graph, syntax_only, syntax_check
-            assert requester_dir is not None
-            visits.append((target_name, requester_dir))
-
-        def find_dependency_path(self, target_name: str) -> Path | None:
-            return self._find_deps_with_context(target_name)
-
-        def read_dependency_names(self, deps_path: Path | None) -> list[str]:
-            return self._read_deps(deps_path)
-
-    loader = FakeLoader()
-
-    def find_dependency_path_fn(target_name: str) -> Path | None:
-        return loader.find_dependency_path(target_name)
-
-    def read_dependency_names_fn(deps_path: Path | None) -> list[str]:
-        return loader.read_dependency_names(deps_path)
-
-    def visit_targets_fn(targets: list[tuple[str, Path | None]]) -> None:
-        for target_name, requester_dir in targets:
-            loader.visit_target(target_name, ProjectGraph(), False, requester_dir, False)
-
-    # The target's program/library classification takes no part in consumer
-    # discovery: any dependant that references the selected target loads.
-    monkeypatch.setattr(
-        loading_support_module,
-        "_iter_workspace_reverse_library_consumer_dependency_files",
-        lambda _cfg: iter(
-            [
-                ("Selected", program_dir / "selected.l"),
-                ("NoIterPath", None),
-                ("Remote", other_dir / "Remote.z"),
-                ("Ignore", other_dir / "Ignore.z"),
-                ("CandidateA", program_dir / "CandidateA.z"),
-            ]
+    session = analysis_loading_module._new_project_session(
+        (
+            program_dir,
+            other_dir,
+            error_dir,
         ),
+        analysis_loading_module._load_mode_from_config(cfg),
     )
+    try:
+        assert list(
+            loading_support_module._workspace_dependency_files(
+                cfg,
+                session=session,
+            )
+        ) == [
+            ("consumer", program_dir / "consumer.l"),
+            ("selected", program_dir / "selected.l"),
+            ("remote", other_dir / "remote.z"),
+        ]
+        visits: list[tuple[str, Path]] = []
 
-    analysis_loading_module._include_reverse_library_consumers(
-        cfg,
-        selected_target="Selected",
-        root_bp=_picture("BasePicture"),
-        graph=ProjectGraph(),
-        find_dependency_path_fn=find_dependency_path_fn,
-        read_dependency_names_fn=read_dependency_names_fn,
-        visit_targets_fn=visit_targets_fn,
-        require_analyzed_targets_fn=lambda _cfg: ["Selected", "CandidateA", "NoDeps", "NoPath", "DupLocal"],
-    )
+        def visit_targets_fn(targets: list[tuple[str, Path | None]]) -> None:
+            for target_name, requester_dir in targets:
+                assert requester_dir is not None
+                visits.append((target_name, requester_dir))
+
+        # Real sidecars for the workspace units and the analyzed targets drive
+        # the shared parser session lookup and declaration cache.
+        (program_dir / "Selected.s").write_text("", encoding="utf-8")
+        (program_dir / "CandidateA.s").write_text("", encoding="utf-8")
+        (program_dir / "CandidateA.l").write_text("Selected\n", encoding="utf-8")
+        (program_dir / "NoDeps.s").write_text("", encoding="utf-8")
+        (program_dir / "NoDeps.l").write_text("Other\n", encoding="utf-8")
+        (program_dir / "DupLocal.s").write_text("", encoding="utf-8")
+        (program_dir / "DupLocal.l").write_text("Selected\n", encoding="utf-8")
+        (other_dir / "Remote.s").write_text("", encoding="utf-8")
+        (other_dir / "Remote.z").write_text("Selected\n", encoding="utf-8")
+        (other_dir / "Ignore.s").write_text("", encoding="utf-8")
+        (other_dir / "Ignore.z").write_text("Other\n", encoding="utf-8")
+        session.invalidate()
+        analysis_loading_module._include_reverse_library_consumers(
+            cfg,
+            selected_target="Selected",
+            root_bp=_picture("BasePicture"),
+            graph=ProjectGraph(),
+            session=session,
+            visit_targets_fn=visit_targets_fn,
+            require_analyzed_targets_fn=lambda _cfg: ["Selected", "CandidateA", "NoDeps", "DupLocal"],
+        )
+    finally:
+        session.close()
 
     assert visits == [
         ("CandidateA", program_dir),
@@ -262,31 +216,48 @@ def test_analysis_loading_reverse_consumer_helpers_cover_scan_and_queueing(
     ]
 
 
-def test_analysis_loading_cache_manifest_files_adds_companions_and_dependency_manifests():
-    cfg = _config(program_dir="programs", mode="draft")
+def test_analysis_loading_cache_manifest_files_adds_companions_and_dependency_manifests(tmp_path: Path):
+    program_dir = tmp_path / "programs"
+    library_dir = tmp_path / "libraries"
+    program_dir.mkdir()
+    library_dir.mkdir()
+    target_a = program_dir / "TargetA.s"
+    target_a.write_text("body", encoding="utf-8")
+    target_a_graphics = target_a.with_suffix(".g")
+    target_a_graphics.write_text("graphics", encoding="utf-8")
+    target_a_deps = target_a.with_suffix(".z")
+    target_a_deps.write_text("", encoding="utf-8")
+    target_b = library_dir / "TargetB.s"
+    target_b.write_text("body", encoding="utf-8")
+    target_b_deps = target_b.with_suffix(".z")
+    target_b_deps.write_text("", encoding="utf-8")
+    cfg = _config(program_dir=program_dir, other_lib_dirs=[library_dir], mode="draft")
     graph = project_graph_from_pictures(
         {"TargetA": _picture("TargetA"), "TargetB": _picture("TargetB")},
-        source_paths={"TargetA": Path("programs/TargetA.s"), "TargetB": None},
+        source_paths={"TargetA": target_a, "TargetB": target_b},
         libraries={"TargetA": "programs", "TargetB": "libraries"},
     )
-
-    def resolve_graphics_companion_path_fn(source_path: Path, **_kwargs: object) -> Path:
-        return source_path.with_suffix(".g")
-
-    manifest_files = analysis_loading_module.cache_manifest_files(
-        cfg,
-        graph,
-        find_dependency_path_fn=lambda target_name: (
-            Path("libraries" if target_name == "TargetB" else "programs") / f"{target_name}.z"
-        ),
-        resolve_graphics_companion_path_fn=resolve_graphics_companion_path_fn,
-    )
+    binding = build_parser_binding(cfg, parser_cache_dir=None)
+    session = analysis_loading_module._new_project_session(binding.roots, binding.parser_mode())
+    try:
+        plan = session.plan_project(("TargetA",))
+        manifest_files = analysis_loading_module.cache_manifest_files(
+            cfg,
+            graph,
+            plan=plan,
+            session=session,
+        )
+    finally:
+        session.close()
 
     assert manifest_files == {
-        Path("programs/TargetA.s"),
-        Path("programs/TargetA.g"),
-        Path("programs/TargetA.z"),
-        Path("libraries/TargetB.z"),
+        target_a,
+        target_a_graphics,
+        target_a_deps,
+        target_b,
+        target_b_deps,
+        program_dir,
+        library_dir,
     }
 
 
@@ -411,13 +382,19 @@ def test_analysis_loading_cache_manifest_files_adds_distribution_companions(tmp_
         path.write_text("", encoding="utf-8")
 
     graph = project_graph_with_sources([draft_body, official_body])
-
-    manifest_files = analysis_loading_module.cache_manifest_files(
-        _config(program_dir=tmp_path, mode="draft"),
-        graph,
-        find_dependency_path_fn=lambda _target_name: None,
-        resolve_graphics_companion_path_fn=lambda _source_path, **_kwargs: None,
-    )
+    cfg = _config(program_dir=tmp_path, mode="draft")
+    binding = build_parser_binding(cfg, parser_cache_dir=None)
+    session = analysis_loading_module._new_project_session(binding.roots, binding.parser_mode())
+    try:
+        plan = session.plan_project(("Draft", "Official"))
+        manifest_files = analysis_loading_module.cache_manifest_files(
+            cfg,
+            graph,
+            plan=plan,
+            session=session,
+        )
+    finally:
+        session.close()
 
     assert manifest_files == {draft_body, draft_companion, official_body, official_companion, tmp_path}
 
@@ -429,46 +406,50 @@ def test_reverse_consumer_scan_prefers_the_mode_sidecar_and_falls_back(tmp_path:
     (program_dir / "Both.z").write_text("", encoding="utf-8")
     (program_dir / "OfficialOnly.z").write_text("", encoding="utf-8")
 
-    draft = loading_support_module._iter_workspace_reverse_library_consumer_dependency_files(
-        _config(program_dir=program_dir, other_lib_dirs=[], mode="draft")
+    draft = loading_support_module._workspace_dependency_files(
+        _config(program_dir=program_dir, other_lib_dirs=[], mode="draft"), session=None
     )
     assert list(draft) == [
         ("Both", program_dir / "Both.l"),
         ("OfficialOnly", program_dir / "OfficialOnly.z"),
     ]
 
-    official = loading_support_module._iter_workspace_reverse_library_consumer_dependency_files(
-        _config(program_dir=program_dir, other_lib_dirs=[], mode="official")
+    official = loading_support_module._workspace_dependency_files(
+        _config(program_dir=program_dir, other_lib_dirs=[], mode="official"), session=None
     )
     assert list(official) == [("Both", program_dir / "Both.z"), ("OfficialOnly", program_dir / "OfficialOnly.z")]
 
 
-def test_cache_manifest_uses_one_mode_for_both_companion_families():
-    graph = project_graph_with_sources([Path("programs/Target.s")])
-    seen: dict[str, object] = {}
+def test_cache_manifest_uses_one_mode_for_both_companion_families(tmp_path: Path):
+    draft_body = tmp_path / "Target.s"
+    official_body = tmp_path / "Official.x"
+    for body in (draft_body, official_body):
+        body.write_text("body", encoding="utf-8")
+    draft_history = draft_body.with_suffix(".p")
+    official_recipe = official_body.with_suffix(".q")
+    for companion in (draft_history, official_recipe):
+        companion.write_text("companion", encoding="utf-8")
+    graph = project_graph_with_sources([draft_body, official_body])
+    cfg = _config(program_dir=tmp_path, mode="draft")
+    binding = build_parser_binding(cfg, parser_cache_dir=None)
+    session = analysis_loading_module._new_project_session(binding.roots, binding.parser_mode())
+    try:
+        plan = session.plan_project(("Target", "Official"))
+        files = analysis_loading_module.cache_manifest_files(
+            cfg,
+            graph,
+            plan=plan,
+            session=session,
+        )
+    finally:
+        session.close()
 
-    def graphics_companion(_source: Path, *, mode: CodeMode | None = None) -> None:
-        seen["graphics"] = mode
-        return None
-
-    def distribution_companion(_source: Path, *, mode: CodeMode | None = None) -> None:
-        seen["distribution"] = mode
-        return None
-
-    analysis_loading_module.cache_manifest_files(
-        _config(),
-        graph,
-        find_dependency_path_fn=lambda _name: None,
-        resolve_graphics_companion_path_fn=graphics_companion,
-        resolve_distribution_companion_path_fn=distribution_companion,
-    )
-
-    assert str(seen["graphics"]) == "CodeMode.OFFICIAL"
-    assert str(seen["distribution"]) == "LoadMode.OFFICIAL"
+    assert draft_history in files
+    assert official_recipe in files
 
 
 def test_reverse_consumer_scan_ignores_a_missing_program_dir():
-    assert list(loading_support_module._iter_workspace_reverse_library_consumer_dependency_files(_config())) == []
+    assert list(loading_support_module._workspace_dependency_files(_config(), session=None)) == []
 
 
 def _draft_project_cfg(program_dir: Path, target_name: str) -> ConfigDict:
@@ -527,13 +508,19 @@ def test_cache_manifest_tracks_a_sidecar_of_a_unit_that_does_not_consume_the_tar
     unrelated = program_dir / "Unrelated.z"
     unrelated.write_text("Other\n", encoding="utf-8")
     cfg = _config(program_dir=program_dir, other_lib_dirs=[], mode="official")
-
-    files = analysis_loading_module.cache_manifest_files(
-        cfg,
-        project_graph_with_sources([target]),
-        find_dependency_path_fn=lambda _name: None,
-        resolve_graphics_companion_path_fn=lambda *_args, **_kwargs: None,
+    session = analysis_loading_module._new_project_session(
+        (program_dir,),
+        analysis_loading_module.LoadMode.OFFICIAL,
     )
+    try:
+        files = analysis_loading_module.cache_manifest_files(
+            cfg,
+            project_graph_with_sources([target]),
+            plan=None,
+            session=session,
+        )
+    finally:
+        session.close()
 
     assert unrelated in files
     snapshot = cache_module.snapshot_manifest(files)
@@ -597,8 +584,7 @@ def test_cache_manifest_tracks_a_picture_display_asset_candidate(tmp_path: Path)
         return analysis_loading_module.cache_manifest_files(
             cfg,
             graph,
-            find_dependency_path_fn=lambda _name: None,
-            resolve_graphics_companion_path_fn=lambda *_args, **_kwargs: None,
+            plan=None,
         )
 
     # The asset is absent, so the manifest covers the probed directory entry.
@@ -636,8 +622,7 @@ def test_cache_manifest_tracks_a_missing_asset_parent_directory(tmp_path: Path) 
         return analysis_loading_module.cache_manifest_files(
             cfg,
             graph,
-            find_dependency_path_fn=lambda _name: None,
-            resolve_graphics_companion_path_fn=lambda *_args, **_kwargs: None,
+            plan=None,
         )
 
     # No candidate parent exists yet, so the closest existing directory is kept.

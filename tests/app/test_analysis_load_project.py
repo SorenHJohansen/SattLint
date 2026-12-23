@@ -9,6 +9,7 @@ import pytest
 from sattline_parser.models.ast_model import BasePicture
 from sattline_parser.project import LoadValidation
 
+from sattlint import console as console_module
 from sattlint.application import (
     checks as checks_application,
 )
@@ -74,14 +75,20 @@ def _loaded_projects(
     return cast(Callable[..., Iterator[LoadedProject]], source)
 
 
-def test_load_project_attaches_report_cache_metadata_after_successful_merge(monkeypatch: pytest.MonkeyPatch):
+def test_load_project_attaches_report_cache_metadata_after_successful_merge(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
     parser_cache_dirs: list[Path | None] = []
+    source = tmp_path / "programs" / "TargetA.s"
+    source.parent.mkdir()
+    source.write_text("x := 1;", encoding="utf-8")
     root_bp = named_object("TargetA", origin_file="TargetA.s")
     graph = AnalysisGraphStub(
         ast_by_name={"TargetA": root_bp},
         missing=[],
         warnings=[],
-        source_files={Path("programs/TargetA.s")},
+        source_files={source},
     )
 
     def fake_build_parser_binding(
@@ -122,7 +129,8 @@ def test_load_project_attaches_report_cache_metadata_after_successful_merge(monk
     assert result == ("merged", graph)
     assert parser_cache_dirs == [Path("cache-dir")]
     assert graph.cache_provenance.analysis_cache_key == "cache-key"
-    assert graph.cache_provenance.analysis_manifest_files == frozenset({Path("programs/TargetA.s")})
+    assert source in graph.cache_provenance.analysis_manifest_files
+    assert graph.cache_provenance.analysis_manifest_snapshot is not None
 
 
 def test_load_project_runs_when_the_cache_directory_is_unusable(monkeypatch: pytest.MonkeyPatch):
@@ -605,3 +613,34 @@ def test_refresh_ast_keeps_the_verified_parser_cache_and_has_no_graph_cache(
     # Both loads leave the parser's per-file cache active; the refresh flag no
     # longer bypasses a SattLint project-graph cache because none exists.
     assert parser_cache_dirs == [Path("cache-dir"), Path("cache-dir")]
+
+
+def test_load_program_ast_uses_live_status_only_for_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, str]] = []
+    expected = (cast(BasePicture, object()), ProjectGraph())
+
+    def fake_direct(_cfg: ConfigDict, program_name: str) -> tuple[BasePicture, ProjectGraph]:
+        calls.append(("direct", program_name))
+        return expected
+
+    def fake_live(
+        _cfg: ConfigDict,
+        program_name: str,
+        *,
+        live_status_line_factory: object,
+    ) -> tuple[BasePicture, ProjectGraph]:
+        del live_status_line_factory
+        calls.append(("live", program_name))
+        return expected
+
+    monkeypatch.setattr(analysis_loading_module, "load_program_ast", fake_direct)
+    monkeypatch.setattr(analysis_loading_module, "load_program_ast_with_live_status", fake_live)
+    monkeypatch.setattr(console_module, "live_status_enabled", lambda: False)
+    cfg = _config()
+
+    assert project_application.load_program_ast(cfg, "TargetA") is expected
+    assert calls == [("direct", "TargetA")]
+
+    monkeypatch.setattr(console_module, "live_status_enabled", lambda: True)
+    assert project_application.load_program_ast(cfg, "TargetA") is expected
+    assert calls[-1] == ("live", "TargetA")

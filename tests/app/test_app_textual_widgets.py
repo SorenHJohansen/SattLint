@@ -1857,3 +1857,50 @@ def test_textual_project_picker_degrades_when_the_directory_is_unreadable(tmp_pa
             assert screen.query_one("#project-picker-open", app_textual_widgets_module._ButtonBase).disabled is True
 
     asyncio.run(_run())
+
+
+def test_saved_configuration_listing_reuses_one_directory_scan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    projects_dir = tmp_path / "projects"
+    projects_dir.mkdir(exist_ok=True)
+    first = projects_dir / "One.slproj"
+    first.write_text("", encoding="utf-8")
+    app_textual_widgets_module._SAVED_CONFIGURATION_CACHE.clear()
+    scans: list[Path] = []
+    real_iterdir = Path.iterdir
+
+    def counting_iterdir(self: Path):
+        scans.append(self)
+        return real_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", counting_iterdir)
+
+    assert app_textual_widgets_module._saved_configuration_paths(projects_dir) == (first,)
+    assert app_textual_widgets_module._saved_configuration_paths(projects_dir) == (first,)
+    assert scans == [projects_dir]
+
+    second = projects_dir / "Two.slproj"
+    second.write_text("", encoding="utf-8")
+    assert app_textual_widgets_module._saved_configuration_paths(projects_dir) == (first, second)
+    assert scans == [projects_dir, projects_dir]
+
+
+def test_saved_configuration_listing_without_directory_metadata_is_not_cached(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    projects_dir = tmp_path / "projects"
+    projects_dir.mkdir(exist_ok=True)
+    first = projects_dir / "One.slproj"
+    first.write_text("", encoding="utf-8")
+    app_textual_widgets_module._SAVED_CONFIGURATION_CACHE.clear()
+    monkeypatch.setattr(app_textual_widgets_module, "_saved_configuration_directory_key", lambda _path: None)
+
+    assert app_textual_widgets_module._saved_configuration_paths(projects_dir) == (first,)
+    second = projects_dir / "Two.slproj"
+    second.write_text("", encoding="utf-8")
+
+    assert app_textual_widgets_module._saved_configuration_paths(projects_dir) == (first, second)
+    assert app_textual_widgets_module._SAVED_CONFIGURATION_CACHE == {}

@@ -17,7 +17,7 @@ from sattlint.models.load_diagnostics import LoadDiagnostics
 from sattlint.models.load_timings import LoadTimings
 from sattlint.models.measurements import CounterSnapshot, StageTimings
 from sattlint.models.project_graph import GraphicsAttachments, ProjectFailure
-from sattlint.parser_api import DataType, ModuleTypeDef
+from sattlint.parser_api import DataType, ModuleTypeDef, SattLineProject
 from sattlint.utils.casefolding import unit_key
 
 
@@ -81,6 +81,7 @@ def _datatype_defs() -> tuple[DataType, ...]:
 
 @dataclass(slots=True)
 class AnalysisGraphStub:
+    project: SattLineProject = field(default_factory=SattLineProject)
     ast_by_name: dict[str, object] = field(default_factory=_object_dict)
     root_origins: dict[str, RootOriginStub] = field(default_factory=_root_origin_dict)
     source_files: set[Path] = field(default_factory=_path_set)

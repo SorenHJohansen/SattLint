@@ -20,10 +20,17 @@ from pathlib import Path
 from typing import cast
 
 from ..config.types import ConfigDict, ConfigMode
-from ..core.instrumentation import record_entry_stated, record_root_listing
-from ..parser_api import LoadMode, UnitIdentity, code_ext_candidates, is_unit_name
+from ..parser_api import (
+    InventoryFile,
+    LoadMode,
+    ProjectLoadError,
+    ProjectLookup,
+    UnitIdentity,
+    code_ext_candidates,
+)
 from ..utils.casefolding import dedupe_unit_names, unit_key
 from ..utils.root_order import ordered_root_entries
+from .inventory import collect_inventory_files
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,32 +149,48 @@ def configured_root_entries(cfg: Mapping[str, object]) -> tuple[tuple[Path, str]
     return _ordered_roots(roots)
 
 
-def _configured_roots(cfg: ConfigDict) -> tuple[tuple[Path, str], ...]:
-    return configured_root_entries(cfg)
+def _root_inventory(cfg: ConfigDict) -> tuple[tuple[Path, str, tuple[InventoryFile, ...]], ...]:
+    """Configured roots in loader order with the parser inventory files each holds."""
+    entries = configured_root_entries(cfg)
+    files, roots = collect_inventory_files(cfg)
+    kind_by_root: dict[Path, str] = {}
+    for root, kind in entries:
+        try:
+            kind_by_root[root.resolve()] = kind
+        except (OSError, RuntimeError):
+            kind_by_root[root] = kind
+    grouped: dict[Path, list[InventoryFile]] = {}
+    for file in files:
+        grouped.setdefault(file.root, []).append(file)
+    ordered: list[tuple[Path, str, tuple[InventoryFile, ...]]] = []
+    resolved_entries: dict[Path, tuple[Path, str]] = {}
+    for root, kind in entries:
+        try:
+            key = root.resolve()
+        except (OSError, RuntimeError):
+            key = root
+        resolved_entries.setdefault(key, (root, kind))
+    for root in roots:
+        original = resolved_entries.get(root)
+        if original is None:
+            original = (root, kind_by_root.get(root, "library"))
+        original_root, kind = original
+        ordered.append((original_root, kind, tuple(grouped.get(root, ()))))
+    return tuple(ordered)
 
 
-def _scan_root(
-    root: Path,
+def _scan_root_files(
+    files: tuple[InventoryFile, ...],
     *,
     active_suffixes: frozenset[str],
     candidate_suffixes: frozenset[str],
 ) -> _RootCodeFiles:
-    """Split one root's source files into the active mode's targets and the rest.
-
-    The parser indexes one directory level per root, so the scan reads one
-    level too. It never opens a file.
-    """
+    """Split one root's inventory files into active targets and skipped files."""
     active: dict[str, list[Path]] = {}
     ignored: list[Path] = []
     invalid_names: list[Path] = []
-    if not root.is_dir():
-        return _RootCodeFiles(active=active, ignored=(), invalid_names=())
-    entries = sorted(root.iterdir(), key=lambda entry: entry.name)
-    record_root_listing()
-    for path in entries:
-        record_entry_stated()
-        if not path.is_file():
-            continue
+    for file in files:
+        path = file.path
         suffix = path.suffix.lower()
         if suffix not in candidate_suffixes:
             continue
@@ -177,10 +200,10 @@ def _scan_root(
         # The parser resolves a unit through its own name rule. A file whose
         # stem cannot be a unit name is not a target even though its extension
         # matches the active mode, so discovery must not offer it.
-        if not is_unit_name(path.stem):
+        if not file.unit_name_valid:
             invalid_names.append(path)
             continue
-        active.setdefault(unit_key(path.stem), []).append(path)
+        active.setdefault(file.unit_identity.key, []).append(path)
     return _RootCodeFiles(active=active, ignored=tuple(ignored), invalid_names=tuple(invalid_names))
 
 
@@ -292,8 +315,12 @@ def scan_project_targets(cfg: ConfigDict) -> TargetScan:
     configured_targets = _configured_targets(cfg)
     scan.warnings.extend(duplicate_target_warnings(configured_targets))
 
-    for root, kind in _configured_roots(cfg):
-        root_files = _scan_root(root, active_suffixes=active_suffixes, candidate_suffixes=candidate_suffixes)
+    for root, kind, files in _root_inventory(cfg):
+        root_files = _scan_root_files(
+            files,
+            active_suffixes=active_suffixes,
+            candidate_suffixes=candidate_suffixes,
+        )
         ignored_by_mode.extend(root_files.ignored)
         invalid_names.extend(root_files.invalid_names)
         for stem_key, paths in root_files.active.items():
@@ -361,31 +388,25 @@ def scan_project_target_candidates(cfg: ConfigDict) -> tuple[ProjectTargetCandid
     preview_suffixes = candidate_suffixes | _PREVIEW_COMPANION_SUFFIXES
     grouped: dict[str, tuple[str, str, list[Path], bool, str | None, str | None]] = {}
     order: list[str] = []
-    for root, kind in _configured_roots(cfg):
-        if not root.is_dir():
-            continue
-        try:
-            entries = sorted(root.iterdir(), key=lambda entry: entry.name)
-            record_root_listing()
-        except OSError:
-            continue
-        for path in entries:
-            record_entry_stated()
-            if not path.is_file():
-                continue
+    for _root, kind, files in _root_inventory(cfg):
+        for file in files:
+            path = file.path
             suffix = path.suffix.lower()
             if suffix not in preview_suffixes:
                 continue
-            if not is_unit_name(path.stem):
+            if not file.unit_name_valid:
                 continue
-            key = unit_key(path.stem)
+            key = file.unit_identity.key
             if key not in grouped:
                 grouped[key] = (path.stem, kind, [], False, None, None)
                 order.append(key)
-            name, first_kind, files, has_candidate, active_kind, fallback_kind = grouped[key]
-            resolved = path.resolve()
-            if resolved not in files:  # pragma: no branch - same file reached through two roots
-                files.append(resolved)
+            name, first_kind, grouped_files, has_candidate, active_kind, fallback_kind = grouped[key]
+            try:
+                resolved = path.resolve()
+            except (OSError, RuntimeError):
+                resolved = path
+            if resolved not in grouped_files:  # pragma: no branch - same file reached through two roots
+                grouped_files.append(resolved)
             if suffix in candidate_suffixes:
                 has_candidate = True
                 if suffix in active_suffixes:
@@ -393,7 +414,7 @@ def scan_project_target_candidates(cfg: ConfigDict) -> tuple[ProjectTargetCandid
                         active_kind = kind
                 elif fallback_kind is None:
                     fallback_kind = kind
-            grouped[key] = (name, first_kind, files, has_candidate, active_kind, fallback_kind)
+            grouped[key] = (name, first_kind, grouped_files, has_candidate, active_kind, fallback_kind)
 
     candidates: list[ProjectTargetCandidate] = []
     for key in order:
@@ -429,14 +450,13 @@ def infer_project_mode(directory: Path) -> ModeInference:
     official_count = 0
     draft_count = 0
     try:
-        entries = sorted(directory.iterdir(), key=lambda entry: entry.name)
-        record_root_listing()
-    except OSError:
-        entries = []
-    for path in entries:
-        if not path.is_file():
-            continue
-        suffix = path.suffix.lower()
+        inventory = ProjectLookup((directory,), LoadMode.OFFICIAL, strict=False).inventory()
+    except (OSError, ProjectLoadError, ValueError):
+        files: tuple[InventoryFile, ...] = ()
+    else:
+        files = inventory.files
+    for file in files:
+        suffix = file.path.suffix.lower()
         if suffix in official:
             official_count += 1
         elif suffix in draft_only:

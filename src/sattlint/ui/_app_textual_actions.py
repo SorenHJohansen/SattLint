@@ -1460,7 +1460,7 @@ def _has_saved_configurations() -> bool:
     """Whether the configuration folder holds at least one saved configuration."""
     try:
         projects_dir = config_module.get_projects_dir()
-        return any(path.is_file() for path in projects_dir.glob(f"*{_SLPROJ_SUFFIX}"))
+        return bool(_saved_configuration_paths(projects_dir))
     except OSError as exc:
         _LOGGER.warning("Could not read the configuration folder: %s", exc)
         return False

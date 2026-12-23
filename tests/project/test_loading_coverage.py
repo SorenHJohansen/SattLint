@@ -91,12 +91,7 @@ def _config_with_analysis(cfg: ConfigDict, **analysis: object) -> ConfigDict:
 
 def _source_snapshot(cfg: ConfigDict) -> loading_module._SourceSizeSnapshot:
     """The stat snapshot the preflight accepts, exposed for the test's assertion."""
-    return loading_module._source_size_snapshot(
-        loading_module._configured_source_roots(cfg),
-        loading_module._source_suffixes(cfg),
-        loading_module.source_byte_limit(cfg),
-        loading_module.project_byte_limit(cfg),
-    )
+    return loading_module._source_size_snapshot(cfg)
 
 
 def _write_project(root: Path, targets: Sequence[str]) -> None:
@@ -490,10 +485,11 @@ def test_a_file_that_cannot_be_stat_ed_is_not_counted(monkeypatch: pytest.Monkey
 
     loading_module.validate_target_inputs(cfg, target_name="Small", target_names=["Small"])
 
-    # The unstattable file is skipped; only the readable source is charged.
+    # The parser owns the root inventory; a file it cannot stat makes that root
+    # unreadable, and the loader reports the root failure when it runs.
     snapshot = _source_snapshot(cfg)
-    assert snapshot.file_count == 1
-    assert snapshot.total_bytes == 1
+    assert snapshot.file_count == 0
+    assert snapshot.total_bytes == 0
 
 
 def test_a_directory_named_like_source_is_not_counted(tmp_path: Path) -> None:
@@ -702,8 +698,7 @@ def _manifest_for(graph: ProjectGraph, cfg: ConfigDict | None = None) -> set[Pat
     return loading_module.cache_manifest_files(
         cfg or _partial_config(mode="draft"),
         graph,
-        find_dependency_path_fn=lambda _name: None,
-        resolve_graphics_companion_path_fn=lambda *_args, **_kwargs: None,
+        plan=None,
     )
 
 
@@ -899,15 +894,18 @@ def test_an_incomplete_batch_is_returned_without_analysis_cache_metadata(
 
 def test_a_complete_batch_carries_report_cache_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     graph = AnalysisGraphStub(ast_by_name={"First": named_object("First"), "Second": named_object("Second")})
+    source = tmp_path / "First.s"
+    source.write_text("x := 1;", encoding="utf-8")
     _stub_program_batch(monkeypatch, graph, cache_dir=tmp_path / "cache")
-    monkeypatch.setattr(loading_module, "cache_manifest_files", lambda *_args, **_kwargs: {Path("First.s")})
+    monkeypatch.setattr(loading_module, "cache_manifest_files", lambda *_args, **_kwargs: {source})
 
     asts, returned = loading_module.load_program_asts(_project_config(tmp_path, []), ["First", "Second"])
 
     assert set(asts) == {"First", "Second"}
     assert returned is graph
     assert returned.cache_provenance.analysis_cache_key is not None
-    assert returned.cache_provenance.analysis_manifest_files == frozenset({Path("First.s")})
+    assert returned.cache_provenance.analysis_manifest_files == frozenset({source})
+    assert returned.cache_provenance.analysis_manifest_snapshot is not None
 
 
 def test_an_unavailable_cache_directory_skips_the_refresh(tmp_path: Path) -> None:

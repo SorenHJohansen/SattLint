@@ -2,25 +2,34 @@
 from __future__ import annotations
 
 import logging
+import os
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 
 from lark.exceptions import VisitError
 
-from sattlint.parser_api import BasePicture, ProjectLoadError
+from sattlint.parser_api import (
+    BasePicture,
+    FileMetadata,
+    ProjectLoadError,
+    ProjectLoadSession,
+    SourceSnapshot,
+    source_snapshot,
+)
 
+from ..cache import ManifestSnapshot
 from ..config.types import ConfigDict
 from ..core.debug import debug_enabled
-from ..core.instrumentation import record_root_listing
+from ..core.instrumentation import record_sidecar_read
 from ..core.syntax import CodeMode, deps_ext_candidates, normalize_code_mode
 from ..models.project_graph import ProjectFailure, ProjectGraph
 from ..models.project_graph_warnings import record_project_warning as record_project_warning
 from ..utils.casefolding import identifier_key, unit_key
+from .inventory import collect_inventory_files
 from .support import LOAD_FAILURE_MARKER, PARSE_FAILURE_MARKER
-from .targets import configured_root_entries
 
 _STAGE_ORDER = ("load_or_parse", "validate", "attach_graphics", "index")
 log = logging.getLogger("SattLint")
@@ -71,9 +80,16 @@ def _emit_debug_load_summary(
         emit_output_fn(_format_named_timings("Graphics load phase totals", dict(graph.timings.graphics_load_timings)))
 
 
-def _attach_analysis_cache_metadata(graph: ProjectGraph, *, cache_key: str, manifest_files: Iterable[Path]) -> None:
+def _attach_analysis_cache_metadata(
+    graph: ProjectGraph,
+    *,
+    cache_key: str,
+    manifest_files: Iterable[Path],
+    manifest_snapshot: ManifestSnapshot,
+) -> None:
     graph.cache_provenance.analysis_cache_key = cache_key
     graph.cache_provenance.analysis_manifest_files = frozenset(manifest_files)
+    graph.cache_provenance.analysis_manifest_snapshot = manifest_snapshot
 
 
 def _workspace_dependency_suffixes(mode: CodeMode | str | None) -> tuple[str, ...]:
@@ -107,41 +123,46 @@ def _with_status_line(
         return run_fn(status_update_fn)
 
 
-def _iter_workspace_reverse_library_consumer_dependency_files(
+def _workspace_dependency_files(
     cfg: ConfigDict,
-) -> Iterator[tuple[str, Path]]:
-    # A library-only project has no program_dir, but its consumers can live in
-    # other_lib_dirs or the ABB root. The scan must use the same expanded,
-    # ordered, root-shadowed set that discovery lists targets from.
-    base_entries = configured_root_entries(cfg)
+    *,
+    session: ProjectLoadSession | None,
+) -> tuple[tuple[str, Path], ...]:
+    """Choose one dependency sidecar per program from the parser root inventory.
+
+    SattLint owns the policy: roots keep the loader's configured order with
+    shadowed roots absent, one sidecar per program is chosen by mode suffix
+    preference and then root order, and file order within one root uses the
+    language name fold. The parser session inventory and source index supply
+    the listing, so no SattLint ``iterdir`` pass runs.
+    """
     suffixes = _workspace_dependency_suffixes(cfg.get("mode", "official"))
+    files, roots = collect_inventory_files(cfg, session=session)
 
-    # One sidecar per program: the most preferred suffix wins, and a program
-    # whose preferred sidecar is absent still contributes through the fallback.
-    chosen: dict[str, tuple[tuple[int, int], Path]] = {}
-    for directory_rank, (base_dir, _kind) in enumerate(base_entries):
-        if not base_dir.exists() or not base_dir.is_dir():
-            continue
+    def resolved_root(root: Path) -> Path:
         try:
-            files = sorted(
-                (path for path in base_dir.iterdir() if path.is_file()), key=lambda path: identifier_key(path.name)
-            )
-            record_root_listing()
-        except OSError:
-            continue
+            return root.resolve()
+        except (OSError, RuntimeError):
+            return root
 
-        for deps_path in files:
+    rank_by_root = {resolved_root(root): index for index, root in enumerate(roots)}
+    chosen: dict[str, tuple[tuple[int, int], str, Path]] = {}
+    files_by_root: dict[Path, list[Path]] = defaultdict(list)
+    for file in files:
+        files_by_root[file.root].append(file.path)
+    for root in roots:
+        root_rank = rank_by_root.get(resolved_root(root), 0)
+        paths = sorted(files_by_root.get(root, ()), key=lambda path: identifier_key(path.name))
+        for deps_path in paths:
             suffix = deps_path.suffix.casefold()
             if suffix not in suffixes:
                 continue
-            rank = (suffixes.index(suffix), directory_rank)
+            rank = (suffixes.index(suffix), root_rank)
             target_key = unit_key(deps_path.stem)
             current = chosen.get(target_key)
             if current is None or rank < current[0]:
-                chosen[target_key] = (rank, deps_path)
-
-    for _rank, deps_path in chosen.values():
-        yield deps_path.stem, deps_path
+                chosen[target_key] = (rank, deps_path.stem, deps_path)
+    return tuple((stem, deps_path) for _rank, stem, deps_path in chosen.values())
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,59 +175,145 @@ class ReverseConsumerDiscovery:
     project keeps a dependency root's full validation rather than indexing it
     as a lesser dependency of another consumer. ``workspace_dependency_files``
     records every sidecar the scan read, so manifest construction does not
-    scan the roots again.
+    scan the roots again, and ``workspace_sidecar_snapshots`` carries the
+    parser sidecar cache's exact source proof for those files.
     """
 
     targets: tuple[tuple[str, Path | None], ...]
     load_targets: tuple[tuple[str, Path | None], ...]
     workspace_dependency_files: tuple[Path, ...]
     warnings: tuple[tuple[str, str], ...]
+    workspace_sidecar_snapshots: tuple[SourceSnapshot, ...] = ()
 
 
-def _consumer_load_order(
-    ordered_targets: list[tuple[str, Path | None]],
-    dependencies: dict[str, set[str]],
-) -> list[tuple[str, Path | None]]:
-    """Put a consumer's dependency consumers first while keeping scan order as the tie-break."""
-    by_key: dict[str, tuple[str, Path | None]] = {
-        unit_key(name): (name, directory) for name, directory in ordered_targets
-    }
-    keys = [unit_key(name) for name, _directory in ordered_targets]
-    remaining = set(keys)
-    ordered: list[tuple[str, Path | None]] = []
-    while remaining:
-        progressed: set[str] = set()
-        for key in keys:
-            if key not in remaining:
-                continue
-            if dependencies.get(key, set()) & (remaining - {key}):
-                continue
-            ordered.append(by_key[key])
-            progressed.add(key)
-        if not progressed:
-            ordered.extend(by_key[key] for key in keys if key in remaining)
-            break
-        remaining.difference_update(progressed)
-    return ordered
+@dataclass(frozen=True, slots=True)
+class _SidecarEvidence:
+    """Metadata and exact proof for one sidecar read during discovery."""
+
+    path: Path
+    metadata: FileMetadata
+    snapshot: SourceSnapshot
 
 
-def discover_reverse_library_consumers(
+@dataclass(frozen=True, slots=True)
+class _CachedReverseDiscovery:
+    discovery: ReverseConsumerDiscovery
+    evidence: tuple[_SidecarEvidence, ...]
+    workspace_paths: tuple[Path, ...]
+
+
+type ReverseDiscoveryCacheKey = tuple[str, tuple[str, ...], str, tuple[Path, ...]]
+type ReverseDiscoveryCache = dict[ReverseDiscoveryCacheKey, _CachedReverseDiscovery]
+
+_METADATA_PROOF_IS_SOUND = os.name == "posix"
+
+
+def _evidence_is_current(evidence: _SidecarEvidence) -> bool:
+    try:
+        status = evidence.path.stat()
+    except OSError:
+        return False
+    if FileMetadata.from_stat(status) != evidence.metadata:
+        return False
+    if _METADATA_PROOF_IS_SOUND:
+        return True
+    current = source_snapshot(evidence.path)
+    return current is not None and current.sha256 == evidence.snapshot.sha256
+
+
+def _find_dependency_path(session: ProjectLoadSession, name: str) -> Path | None:
+    lookup = session.lookup
+    code_path = lookup.find_code(name)
+    if code_path is None:
+        return None
+    return lookup.find_deps_beside(code_path, name)
+
+
+def _read_sidecar(
+    session: ProjectLoadSession,
+    deps_path: Path,
+) -> tuple[tuple[str, ...], _SidecarEvidence]:
+    misses_before = session.sidecar_cache.misses
+    declarations, snapshot = session.sidecar_cache.read_with_snapshot(deps_path)
+    if session.sidecar_cache.misses > misses_before:
+        record_sidecar_read()
+    metadata = FileMetadata.from_stat(deps_path.stat())
+    if (
+        metadata.size != snapshot.size
+        or metadata.mtime_ns != snapshot.mtime_ns
+        or metadata.ctime_ns != snapshot.ctime_ns
+    ):
+        raise OSError(f"dependency sidecar changed while it was read: {deps_path}")
+    evidence = _SidecarEvidence(path=deps_path, metadata=metadata, snapshot=snapshot)
+    return declarations.spellings, evidence
+
+
+def _reverse_discovery_cache_key(
     cfg: ConfigDict,
     *,
     selected_target: str,
-    find_dependency_path_fn: Callable[[str], Path | None],
-    read_dependency_names_fn: Callable[[Path | None], list[str]],
+    analyzed_targets: Sequence[str],
+    workspace_paths: Sequence[Path],
+) -> ReverseDiscoveryCacheKey:
+    return (
+        unit_key(selected_target),
+        tuple(analyzed_targets),
+        str(cfg.get("mode", "official")).strip().casefold(),
+        tuple(workspace_paths),
+    )
+
+
+def _cached_reverse_discovery(
+    cache: ReverseDiscoveryCache | None,
+    key: ReverseDiscoveryCacheKey,
+) -> ReverseConsumerDiscovery | None:
+    if cache is None:
+        return None
+    cached = cache.get(key)
+    if not isinstance(cached, _CachedReverseDiscovery):
+        return None
+    if not all(_evidence_is_current(item) for item in cached.evidence):
+        return None
+    return cached.discovery
+
+
+def discover_reverse_library_consumers(  # noqa: PLR0915 - one discovery transaction
+    cfg: ConfigDict,
+    *,
+    selected_target: str,
+    session: ProjectLoadSession,
     require_analyzed_targets_fn: Callable[[ConfigDict], list[str]],
+    cache: ReverseDiscoveryCache | None = None,
 ) -> ReverseConsumerDiscovery:
-    """Scan the workspace once for the transitive reverse consumers of a target."""
+    """Scan the workspace once for the transitive reverse consumers of a target.
+
+    Sidecar resolution and dependency-name reads go through the shared parser
+    session's lookup and metadata-validated sidecar declaration cache. A
+    session cache reuses one discovery while every sidecar it read still
+    matches its recorded metadata; a changed, added, or removed sidecar is a
+    miss and is read again.
+    """
     selected_key = unit_key(selected_target)
+    analyzed_targets = require_analyzed_targets_fn(cfg)
+    workspace_entries = _workspace_dependency_files(cfg, session=session)
+    workspace_paths = tuple(path for _name, path in workspace_entries)
+    cache_key = _reverse_discovery_cache_key(
+        cfg,
+        selected_target=selected_target,
+        analyzed_targets=analyzed_targets,
+        workspace_paths=workspace_paths,
+    )
+    cached = _cached_reverse_discovery(cache, cache_key)
+    if cached is not None:
+        return cached
     # unit key -> (directory that holds its sidecar, configured spelling, dependencies)
     candidates: dict[str, tuple[Path, str, set[str]]] = {}
     warnings: list[tuple[str, str]] = []
+    evidence_by_path: dict[Path, _SidecarEvidence] = {}
+    failed_sidecars: set[Path] = set()
+    cacheable = True
 
-    def _remember(target_name: str, deps_path: Path | None, dependencies: list[str]) -> None:
-        if deps_path is None:
-            return
+    def _remember(target_name: str, deps_path: Path, dependencies: Sequence[str]) -> None:
         key = unit_key(target_name)
         if key == selected_key:
             return
@@ -216,7 +323,7 @@ def discover_reverse_library_consumers(
             candidates[key] = entry
         entry[2].update(unit_key(dependency) for dependency in dependencies if dependency)
 
-    def _read_candidate_dependencies(candidate: str, deps_path: Path) -> list[str] | None:
+    def _read_candidate_dependencies(candidate: str, deps_path: Path) -> tuple[str, ...] | None:
         """The dependency names a consumer's sidecar lists, or ``None`` when unreadable.
 
         A sidecar that cannot be decoded belongs to one candidate. Its
@@ -224,14 +331,21 @@ def discover_reverse_library_consumers(
         failing the target, and the warning names the file so the cause is
         visible in the run.
         """
+        nonlocal cacheable
+        if deps_path in failed_sidecars:
+            return None
         try:
-            return read_dependency_names_fn(deps_path)
+            names, evidence = _read_sidecar(session, deps_path)
         except (OSError, UnicodeError) as exc:
+            cacheable = False
+            failed_sidecars.add(deps_path)
             warnings.append((candidate, f"dependency sidecar {deps_path} could not be read: {exc}"))
             return None
+        evidence_by_path[deps_path] = evidence
+        return names
 
-    for candidate in require_analyzed_targets_fn(cfg):
-        deps_path = find_dependency_path_fn(candidate)
+    for candidate in analyzed_targets:
+        deps_path = _find_dependency_path(session, candidate)
         if deps_path is None:
             continue
         dependencies = _read_candidate_dependencies(candidate, deps_path)
@@ -240,7 +354,7 @@ def discover_reverse_library_consumers(
         _remember(candidate, deps_path, dependencies)
 
     workspace_dependency_files: list[Path] = []
-    for candidate, deps_path in _iter_workspace_reverse_library_consumer_dependency_files(cfg):
+    for candidate, deps_path in workspace_entries:
         workspace_dependency_files.append(deps_path)
         dependencies = _read_candidate_dependencies(candidate, deps_path)
         if dependencies is None:
@@ -271,12 +385,51 @@ def discover_reverse_library_consumers(
 
     targets = tuple((candidates[key][1], candidates[key][0]) for key in ordered_consumers)
     dependencies_by_key = {key: candidates[key][2] for key in ordered_consumers}
-    return ReverseConsumerDiscovery(
+    snapshots_by_path = {path: evidence.snapshot for path, evidence in evidence_by_path.items()}
+    workspace_snapshots = tuple(
+        snapshots_by_path[path] for path in workspace_dependency_files if path in snapshots_by_path
+    )
+    discovery = ReverseConsumerDiscovery(
         targets=targets,
         load_targets=tuple(_consumer_load_order(list(targets), dependencies_by_key)),
         workspace_dependency_files=tuple(workspace_dependency_files),
         warnings=tuple(warnings),
+        workspace_sidecar_snapshots=workspace_snapshots,
     )
+    if cache is not None and cacheable:
+        cache[cache_key] = _CachedReverseDiscovery(
+            discovery=discovery,
+            evidence=tuple(evidence_by_path.values()),
+            workspace_paths=workspace_paths,
+        )
+    return discovery
+
+
+def _consumer_load_order(
+    ordered_targets: list[tuple[str, Path | None]],
+    dependencies: dict[str, set[str]],
+) -> list[tuple[str, Path | None]]:
+    """Put a consumer's dependency consumers first while keeping scan order as the tie-break."""
+    by_key: dict[str, tuple[str, Path | None]] = {
+        unit_key(name): (name, directory) for name, directory in ordered_targets
+    }
+    keys = [unit_key(name) for name, _directory in ordered_targets]
+    remaining = set(keys)
+    ordered: list[tuple[str, Path | None]] = []
+    while remaining:
+        progressed: set[str] = set()
+        for key in keys:
+            if key not in remaining:
+                continue
+            if dependencies.get(key, set()) & (remaining - {key}):
+                continue
+            ordered.append(by_key[key])
+            progressed.add(key)
+        if not progressed:
+            ordered.extend(by_key[key] for key in keys if key in remaining)
+            break
+        remaining.difference_update(progressed)
+    return ordered
 
 
 def _include_reverse_library_consumers(
@@ -285,24 +438,28 @@ def _include_reverse_library_consumers(
     selected_target: str,
     root_bp: BasePicture,
     graph: ProjectGraph,
-    find_dependency_path_fn: Callable[[str], Path | None],
-    read_dependency_names_fn: Callable[[Path | None], list[str]],
+    session: ProjectLoadSession | None,
     visit_targets_fn: Callable[[list[tuple[str, Path | None]]], None],
     require_analyzed_targets_fn: Callable[[ConfigDict], list[str]],
     discovery: ReverseConsumerDiscovery | None = None,
+    cache: ReverseDiscoveryCache | None = None,
 ) -> None:
     # A dependant that references the selected target is a real use whether the
     # target is called a program or a library. The old program/library gate
     # depended on where the file lived (``program_dir``), so a library stored
     # beside its programs had no consumers loaded and its types looked unused.
     del root_bp
-    resolved = discovery or discover_reverse_library_consumers(
-        cfg,
-        selected_target=selected_target,
-        find_dependency_path_fn=find_dependency_path_fn,
-        read_dependency_names_fn=read_dependency_names_fn,
-        require_analyzed_targets_fn=require_analyzed_targets_fn,
-    )
+    resolved = discovery
+    if resolved is None:
+        if session is None:
+            raise RuntimeError("reverse-consumer discovery requires a parser load session")
+        resolved = discover_reverse_library_consumers(
+            cfg,
+            selected_target=selected_target,
+            session=session,
+            require_analyzed_targets_fn=require_analyzed_targets_fn,
+            cache=cache,
+        )
     for candidate, message in resolved.warnings:
         record_project_warning(graph, candidate, message)
     # Load and convert every reverse consumer in one batched parser load so

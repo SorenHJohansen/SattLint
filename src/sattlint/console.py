@@ -57,6 +57,15 @@ class _LiveStatusLine:
         self._last_width = 0
 
 
+def live_status_enabled(*, file: TextIO | None = None) -> bool:
+    """Whether a live status line would write to a terminal."""
+    stream = sys.stdout if file is None else file
+    try:
+        return bool(stream.isatty())
+    except (OSError, ValueError):
+        return False
+
+
 @contextmanager
 def live_status_line(*, file: TextIO | None = None):
     status_line = _LiveStatusLine(file=file)

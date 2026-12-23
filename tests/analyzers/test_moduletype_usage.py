@@ -24,6 +24,8 @@ from sattlint.application.findings import extract_report_findings, kind_human_la
 from sattlint.config.io import _merged_effective_config
 from sattlint.models.load_diagnostics import LoadDiagnostics
 from sattlint.models.project_graph import ProjectGraph
+from sattlint.project import loading as loading_module
+from sattlint.project.loader_config import build_parser_binding
 from sattlint.project.loading_support import _include_reverse_library_consumers
 from tests.helpers.parser_project_graph import project_graph_from_pictures
 
@@ -436,24 +438,25 @@ def test_module_type_usage_loads_transitive_consumers_including_the_abb_root(
     cfg["mode"] = mode
     cfg["analyzed_programs_and_libraries"] = ["EquipmentLib"]
 
-    def read_dependencies(path: Path | None) -> list[str]:
-        return [] if path is None else path.read_text(encoding="utf-8").splitlines()
-
     def visit_consumers(targets: list[tuple[str, Path | None]]) -> None:
         for name, directory in targets:
             assert directory is not None
             visits.append((name, directory))
 
-    _include_reverse_library_consumers(
-        cfg,
-        selected_target="EquipmentLib",
-        root_bp=library,
-        graph=graph,
-        find_dependency_path_fn=lambda _name: None,
-        read_dependency_names_fn=read_dependencies,
-        visit_targets_fn=visit_consumers,
-        require_analyzed_targets_fn=lambda config: config["analyzed_programs_and_libraries"],
-    )
+    binding = build_parser_binding(cfg, parser_cache_dir=None)
+    session = loading_module._new_project_session(binding.roots, binding.parser_mode())
+    try:
+        _include_reverse_library_consumers(
+            cfg,
+            selected_target="EquipmentLib",
+            root_bp=library,
+            graph=graph,
+            session=session,
+            visit_targets_fn=visit_consumers,
+            require_analyzed_targets_fn=lambda config: config["analyzed_programs_and_libraries"],
+        )
+    finally:
+        session.close()
     graph = _graph(
         {
             "EquipmentLib": library,

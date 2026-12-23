@@ -19,7 +19,7 @@ from sattlint.parser_api import BasePicture
 from .. import config as config_module
 from ..analyzers import registry as analysis_dispatch_module
 from ..analyzers.framework import AnalyzerSpec
-from ..cache import AnalysisReportCache, compute_analysis_report_cache_key, get_cache_dir_or_none
+from ..cache import AnalysisReportCache, ManifestSnapshot, compute_analysis_report_cache_key, get_cache_dir_or_none
 from ..cache.decoding import as_object_mapping
 from ..config.types import ConfigDict
 from ..config.validation import target_exists
@@ -247,6 +247,7 @@ def _save_completeness_record(
     report_cache_key: Callable[[str, str], str],
     graph: ProjectGraph,
     record: _TargetCompletenessRecord,
+    snapshot: ManifestSnapshot | None = None,
 ) -> None:
     """Store one target's counts beside the reports they belong to, best effort."""
     if report_cache is None:
@@ -259,10 +260,29 @@ def _save_completeness_record(
     if metadata is None:
         return
     project_key, manifest_files = metadata
+    if snapshot is None:
+        snapshot = graph.cache_provenance.analysis_manifest_snapshot
     key = _completeness_cache_key(report_cache_key, project_key)
     save_if_changed = getattr(report_cache, "save_if_changed", None)
     if callable(save_if_changed):
-        save_if_changed(
+        if snapshot is None:
+            save_if_changed(
+                key,
+                report=record,
+                files=manifest_files,
+                presented=True,
+            )
+        else:
+            save_if_changed(
+                key,
+                report=record,
+                files=manifest_files,
+                presented=True,
+                snapshot=snapshot,
+            )
+        return
+    if snapshot is None:
+        report_cache.save(
             key,
             report=record,
             files=manifest_files,
@@ -274,6 +294,7 @@ def _save_completeness_record(
         report=record,
         files=manifest_files,
         presented=True,
+        snapshot=snapshot,
     )
 
 
@@ -345,12 +366,14 @@ def _iter_tracked_projects(
     """
     for target_name, project_bp, graph in projects:
         record = completeness.record_loaded(target_name, graph)
+        target_snapshot = graph.cache_provenance.analysis_manifest_snapshot
         yield target_name, project_bp, graph
         _save_completeness_record(
             report_cache,
             report_cache_key=report_cache_key,
             graph=graph,
             record=record,
+            snapshot=target_snapshot,
         )
         del project_bp, graph
 
@@ -515,9 +538,13 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
         report_detail=report_detail,
     )
     try:
-        with project_loading_module.parser_discovery_session(cfg, targets=target_names):
+        with project_loading_module.parser_discovery_session(
+            cfg,
+            targets=target_names,
+            get_cache_dir_fn=get_cache_dir_or_none,
+        ):
             # A target whose selected analyzers all have a proven-current report
-            # is reported from the cache. Its parser index is shared with the
+            # is reported from the cache. Its parser session is shared with the
             # targets that still have to load, so one discovery scan serves the
             # whole run.
             probes = checks_execution.probe_cached_targets(
@@ -543,6 +570,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
                 cfg,
                 targets=target_names,
                 skip_targets=tuple(probes),
+                get_cache_dir_fn=get_cache_dir_or_none,
             ):
                 for completed_targets, outcome in enumerate(
                     checks_execution.iter_target_outcomes(

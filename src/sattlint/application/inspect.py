@@ -155,8 +155,10 @@ def load_inspect_target(
         target_name,
         refresh_ast=refresh_ast,
         load_graphics=False,
+        load_distribution=False,
         validate=LoadValidation.NONE,
-        status_update_fn=lambda _line: None,
+        status_update_fn=None,
+        live_status=False,
     )
     project = graph.project
     if not project.programs():
@@ -221,23 +223,25 @@ def find_definitions(
     if not raw:
         return ()
     segments = tuple(segment for segment in raw.split(".") if segment)
+    if not segments:
+        return ()
     key = tuple(identifier_key(segment) for segment in segments)
     with track_stage(PipelineStage.REFERENCES_ON_BUILD):
-        definitions = target.index.definitions
-    folded_paths = {
-        tuple(identifier_key(segment) for segment in definition_canonical_path(definition).split(".")): definition
-        for definition in definitions
-    }
-    direct = folded_paths.get(key)
+        candidates = target.index.definitions_by_suffix(segments[-1])
+    direct: ResolvedDefinition | None = None
+    for definition in candidates:
+        definition_key = tuple(identifier_key(segment) for segment in definition_canonical_path(definition).split("."))
+        if definition_key == key:
+            direct = definition
+            continue
     if direct is not None:
         return (direct,)
     matches: list[tuple[int, int, str, ResolvedDefinition]] = []
-    for definition in definitions:
-        definition_key = tuple(identifier_key(segment) for segment in definition_canonical_path(definition).split("."))
-        if segments and definition_key[-len(key) :] == key:
-            matches.append(
-                (len(key), len(definition_key), definition_canonical_path(definition).casefold(), definition)
-            )
+    for definition in candidates:
+        canonical = definition_canonical_path(definition)
+        definition_key = tuple(identifier_key(segment) for segment in canonical.split("."))
+        if definition_key[-len(key) :] == key:
+            matches.append((len(key), len(definition_key), canonical.casefold(), definition))
     matches.sort(key=lambda item: (-item[0], item[1], item[2]))
     results = tuple(item[3] for item in matches)
     if limit is not None:
@@ -266,14 +270,12 @@ def find_calls(
     limit: int | None = None,
 ) -> tuple[ResolvedCall, ...]:
     """Return resolved calls with a known builtin signature."""
-    needle = identifier_key(query.strip()) if query.strip() else ""
+    raw_query = query.strip()
     matches: list[ResolvedCall] = []
     with track_stage(PipelineStage.REFERENCES_OFF_BUILD):
-        calls = target.index.calls
+        calls = target.index.calls_by_name(raw_query) if raw_query else target.index.calls
     for call in calls:
         if call.signature is None:
-            continue
-        if needle and identifier_key(call.name) != needle:
             continue
         matches.append(call)
     if limit is not None:

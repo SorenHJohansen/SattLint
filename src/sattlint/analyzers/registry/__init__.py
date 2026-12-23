@@ -132,9 +132,19 @@ def get_default_analyzer_catalog() -> AnalyzerCatalog:
     return _build_default_analyzer_catalog(get_plugin_registry_generation())
 
 
+@lru_cache(maxsize=8)
+def _selectable_analyzers_for_generation(plugin_generation: int) -> tuple[AnalyzerSpec, ...]:
+    # The generation changes on every plugin registration, removal, or
+    # discovery failure, so one cached tuple serves repeated UI/app refreshes
+    # while a plugin change still reaches the selection list.
+    del plugin_generation
+    return tuple(spec for spec in get_default_analyzers() if spec.enabled)
+
+
 def get_selectable_analyzers() -> list[AnalyzerSpec]:
     """Every analyzer a run may select, honoring each spec's enablement."""
-    return [spec for spec in get_default_analyzers() if spec.enabled]
+    get_registered_plugin_analyzers()
+    return list(_selectable_analyzers_for_generation(get_plugin_registry_generation()))
 
 
 def get_selectable_analyzer_keys() -> tuple[str, ...]:

@@ -33,18 +33,21 @@ from sattlint.cli.entry import run_cli
 from sattlint.config.types import ConfigDict
 from sattlint.core.syntax import CodeMode
 from sattlint.models.project_graph import ProjectGraph
-from sattlint.parser_api import MappingSourceKind as ParserMappingSourceKind
 from sattlint.parser_api import (
+    BasePicture,
+    LoadValidation,
     SattLineProgram,
     SattLineProject,
     SymbolKind,
     parse_source_text,
 )
+from sattlint.parser_api import MappingSourceKind as ParserMappingSourceKind
 from sattlint.project.parser_adapter import (
     ParserProjectBinding,
     load_parser_project_batch,
     load_parser_projects,
 )
+from sattlint.utils.casefolding import identifier_key
 
 pytestmark = pytest.mark.unit
 
@@ -958,3 +961,118 @@ def test_moduletype_origin_and_context_fail_loudly_on_inconsistent_index(tmp_pat
         match="has no declaration scope under module type 'OuterType'",
     ):
         index._context_for(missing_child)
+
+
+def _reference_find_definitions(
+    target: InspectTarget,
+    query: str,
+    *,
+    limit: int | None = None,
+) -> tuple[object, ...]:
+    raw = query.strip()
+    if not raw:
+        return ()
+    segments = tuple(segment for segment in raw.split(".") if segment)
+    if not segments:
+        return ()
+    key = tuple(identifier_key(segment) for segment in segments)
+    definitions = target.index.definitions
+    folded_paths = {
+        tuple(identifier_key(segment) for segment in definition_canonical_path(definition).split(".")): definition
+        for definition in definitions
+    }
+    direct = folded_paths.get(key)
+    if direct is not None:
+        return (direct,)
+    matches: list[tuple[int, int, str, object]] = []
+    for definition in definitions:
+        canonical = definition_canonical_path(definition)
+        definition_key = tuple(identifier_key(segment) for segment in canonical.split("."))
+        if definition_key[-len(key) :] == key:
+            matches.append((len(key), len(definition_key), canonical.casefold(), definition))
+    matches.sort(key=lambda item: (-item[0], item[1], item[2]))
+    results = tuple(item[3] for item in matches)
+    return results if limit is None else results[:limit]
+
+
+def test_find_definitions_parity_and_query_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = _target(tmp_path)
+    queries = ("Status", "RecType.Flag", "RecType", "Flag", "BasePicture.Status", "Missing", "   ", "...")
+    for query in queries:
+        assert find_definitions(target, query) == _reference_find_definitions(target, query), query
+        assert find_definitions(target, query, limit=1) == _reference_find_definitions(target, query, limit=1), query
+
+    seen_queries: list[str] = []
+    index_type = type(target.index)
+    real_suffix = index_type.definitions_by_suffix
+
+    def spy_suffix(self: object, suffix: str, **kwargs: object) -> object:
+        seen_queries.append(suffix)
+        return real_suffix(self, suffix, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(index_type, "definitions_by_suffix", spy_suffix)
+    assert find_definitions(target, "Status")
+    assert seen_queries == ["Status"]
+
+
+def test_find_calls_parity_and_query_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = _target(tmp_path)
+
+    def reference_calls(query: str = "", limit: int | None = None) -> tuple[object, ...]:
+        needle = identifier_key(query.strip()) if query.strip() else ""
+        found = [
+            call
+            for call in target.index.calls
+            if call.signature is not None and (not needle or identifier_key(call.name) == needle)
+        ]
+        return tuple(found if limit is None else found[:limit])
+
+    for query in ("", "ABS", "abs", "SIN", "MissingFunc"):
+        assert find_calls(target, query) == reference_calls(query), query
+        assert find_calls(target, query, limit=1) == reference_calls(query, limit=1), query
+
+    seen_names: list[str] = []
+    index_type = type(target.index)
+    real_by_name = index_type.calls_by_name
+
+    def spy_by_name(self: object, name: str, **kwargs: object) -> object:
+        seen_names.append(name)
+        return real_by_name(self, name, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(index_type, "calls_by_name", spy_by_name)
+    assert find_calls(target, "ABS")
+    assert seen_names == ["ABS"]
+
+
+def test_load_inspect_target_uses_read_only_parser_options(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    picture = parse_source_text(_PROGRAM)
+    source_path = tmp_path / "Demo.x"
+    project = SattLineProject.from_programs(
+        {"Demo": SattLineProgram(name="Demo", code=picture, source_path=source_path)}
+    )
+    captured: dict[str, object] = {}
+
+    def fake_load_project(
+        cfg: ConfigDict,
+        target_name: str | None = None,
+        **kwargs: object,
+    ) -> tuple[BasePicture, ProjectGraph]:
+        del cfg
+        captured["target_name"] = target_name
+        captured.update(kwargs)
+        return picture, ProjectGraph(project=project)
+
+    monkeypatch.setattr(inspect_module, "load_project", fake_load_project)
+
+    target = load_inspect_target(cast(ConfigDict, {"program_dir": str(tmp_path)}), "Demo")
+
+    assert captured["target_name"] == "Demo"
+    assert captured["load_graphics"] is False
+    assert captured["load_distribution"] is False
+    assert captured["validate"] is LoadValidation.NONE
+    assert captured["status_update_fn"] is None
+    assert captured["live_status"] is False
+    assert target.project is project

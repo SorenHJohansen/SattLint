@@ -13,9 +13,8 @@ from sattlint.config import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
 from sattlint.core.progress import AnalysisProgressEvent, ProgressCallback, ProgressPhase
 from sattlint.models.project_graph import ProjectGraph
-from sattlint.parser_api import BasePicture, LoadMode
+from sattlint.parser_api import BasePicture, LoadMode, ProjectLoadSession, ProjectLookup
 from sattlint.project import loading as loading_module
-from sattlint.project import parser_adapter
 from sattlint.project.support import cache_key_for_target, require_analyzed_targets
 
 _SOURCE = """
@@ -88,14 +87,27 @@ def _load(
 
 def _count_discovery_indexes(monkeypatch: pytest.MonkeyPatch) -> list[object]:
     created: list[object] = []
-    real_lookup = parser_adapter.ProjectLookup
+    real_session = loading_module._new_project_session
 
-    def factory(roots: Sequence[Path], mode: LoadMode, *, debug: Callable[[str], None] | None = None) -> object:
-        lookup = real_lookup(roots, mode, debug=debug)
-        created.append(lookup)
-        return lookup
+    def factory(
+        roots: Sequence[Path],
+        mode: LoadMode,
+        *,
+        cache_dir: Path | None = None,
+        lookup: ProjectLookup | None = None,
+        debug: Callable[[str], None] | None = None,
+    ) -> ProjectLoadSession:
+        session = real_session(
+            roots,
+            mode,
+            cache_dir=cache_dir,
+            lookup=lookup,
+            debug=debug,
+        )
+        created.append(session)
+        return session
 
-    monkeypatch.setattr(parser_adapter, "ProjectLookup", factory)
+    monkeypatch.setattr(loading_module, "_new_project_session", factory)
     return created
 
 

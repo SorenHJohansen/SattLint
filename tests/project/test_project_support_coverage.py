@@ -9,7 +9,7 @@ root ordering rule.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
 from typing import NoReturn, cast
@@ -24,6 +24,7 @@ from sattlint.config.types import ConfigDict
 from sattlint.core.syntax import CodeMode
 from sattlint.models.project_graph import ProjectFailure, ProjectGraph
 from sattlint.project import io as io_module
+from sattlint.project import loading as loading_module
 from sattlint.project import loading_support as loading_support_module
 from sattlint.project import parser_adapter as parser_adapter_module
 from sattlint.project import support as support_module
@@ -33,6 +34,7 @@ from sattlint.project.io import (
     migrate_project,
     save_project,
 )
+from sattlint.project.loader_config import build_parser_binding
 from sattlint.project.parser_adapter import (
     CircularDependencyError,
     ParserProjectBinding,
@@ -219,9 +221,16 @@ def test_load_parser_project_loads_several_targets_in_one_pass(tmp_path: Path) -
     assert project.dependencies_of("Main") == ("Dep",)
 
 
-def _empty_config() -> ConfigDict:
-    """A deliberately empty configuration table."""
-    return cast(ConfigDict, {})
+def _project_config(program_dir: Path) -> ConfigDict:
+    values = {**deepcopy(DEFAULT_CONFIG), "mode": "draft"}
+    values.update(
+        {
+            "program_dir": str(program_dir),
+            "other_lib_dirs": [],
+            "ABB_lib_dir": "",
+        }
+    )
+    return cast(ConfigDict, values)
 
 
 def test_graphics_status_updates_reach_the_binding_sink(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -257,64 +266,72 @@ def test_graphics_status_updates_reach_the_binding_sink(monkeypatch: pytest.Monk
 # ---------------------------------------------------------------------------
 
 
-def test_an_unreadable_candidate_sidecar_is_skipped_with_a_warning(tmp_path: Path) -> None:
+def test_an_unreadable_candidate_sidecar_is_skipped_with_a_warning(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_dir = tmp_path / "programs"
+    program_dir.mkdir()
+    (program_dir / "Broken.s").write_text("body", encoding="utf-8")
+    broken_sidecar = program_dir / "Broken.l"
+    broken_sidecar.write_text("Selected\n", encoding="utf-8")
     graph = ProjectGraph()
     visits: list[tuple[str, Path | None]] = []
+    cfg = _project_config(program_dir)
+    binding = build_parser_binding(cfg, parser_cache_dir=None)
+    session = loading_module._new_project_session(binding.roots, binding.parser_mode())
+    real_read_bytes = Path.read_bytes
 
-    def raise_unreadable(_path: Path | None) -> list[str]:
-        raise OSError("permission denied")
+    def unreadable_read_bytes(self: Path) -> bytes:
+        if self == broken_sidecar:
+            raise PermissionError("permission denied")
+        return real_read_bytes(self)
 
-    loading_support_module._include_reverse_library_consumers(
-        _empty_config(),
-        selected_target="Selected",
-        root_bp=parse_source_text(_SMALL_PROGRAM),
-        graph=graph,
-        find_dependency_path_fn=lambda _name: tmp_path / "Broken.l",
-        read_dependency_names_fn=raise_unreadable,
-        visit_targets_fn=visits.extend,
-        require_analyzed_targets_fn=lambda _cfg: ["Broken"],
-    )
+    monkeypatch.setattr(Path, "read_bytes", unreadable_read_bytes)
+    try:
+        loading_support_module._include_reverse_library_consumers(
+            cfg,
+            selected_target="Selected",
+            root_bp=parse_source_text(_SMALL_PROGRAM),
+            graph=graph,
+            session=session,
+            visit_targets_fn=visits.extend,
+            require_analyzed_targets_fn=lambda _cfg: ["Broken"],
+        )
+    finally:
+        session.close()
 
     assert visits == []
     assert graph.diagnostics.warnings == [
-        f"Broken: dependency sidecar {tmp_path / 'Broken.l'} could not be read: permission denied"
+        f"Broken: dependency sidecar {broken_sidecar} could not be read: permission denied"
     ]
 
 
-def test_reverse_consumers_are_visited_once_in_breadth_first_order(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_reverse_consumers_are_visited_once_in_breadth_first_order(tmp_path: Path) -> None:
     graph = ProjectGraph()
     dependencies = {
         "C": ["Selected"],
         "A": ["C", "B"],
         "B": ["A", "B"],
     }
-
-    def workspace_consumers(_cfg: ConfigDict) -> Iterator[tuple[str, Path]]:
-        return iter((name, tmp_path / f"{name}.l") for name in ("C", "A", "B"))
-
-    monkeypatch.setattr(
-        loading_support_module,
-        "_iter_workspace_reverse_library_consumer_dependency_files",
-        workspace_consumers,
-    )
-
-    def read_dependencies(path: Path | None) -> list[str]:
-        assert path is not None
-        return dependencies[path.stem]
-
+    for name, names in dependencies.items():
+        (tmp_path / f"{name}.l").write_text("\n".join(names) + "\n", encoding="utf-8")
+    cfg = _project_config(tmp_path)
+    binding = build_parser_binding(cfg, parser_cache_dir=None)
+    session = loading_module._new_project_session(binding.roots, binding.parser_mode())
     visits: list[tuple[str, Path | None]] = []
-    loading_support_module._include_reverse_library_consumers(
-        _empty_config(),
-        selected_target="Selected",
-        root_bp=parse_source_text(_SMALL_PROGRAM),
-        graph=graph,
-        find_dependency_path_fn=lambda _name: None,
-        read_dependency_names_fn=read_dependencies,
-        visit_targets_fn=visits.extend,
-        require_analyzed_targets_fn=lambda _cfg: [],
-    )
+    try:
+        loading_support_module._include_reverse_library_consumers(
+            cfg,
+            selected_target="Selected",
+            root_bp=parse_source_text(_SMALL_PROGRAM),
+            graph=graph,
+            session=session,
+            visit_targets_fn=visits.extend,
+            require_analyzed_targets_fn=lambda _cfg: [],
+        )
+    finally:
+        session.close()
 
     assert visits == [("C", tmp_path), ("A", tmp_path), ("B", tmp_path)]
 

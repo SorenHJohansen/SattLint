@@ -210,6 +210,7 @@ def test_load_project_wires_the_parser_cache_and_attaches_report_metadata(
     code_path.write_text("code", encoding="utf-8")
     deps_path.write_text("Dependency\n", encoding="utf-8")
     graphics_path.write_text("graphics", encoding="utf-8")
+    (programs_dir / f"Dependency{code_suffix}").write_text("code", encoding="utf-8")
 
     root_bp = named_object("TargetA", origin_file=code_path.name)
 
@@ -352,7 +353,9 @@ def test_load_project_raises_target_load_error_when_root_program_missing(monkeyp
         "direct_dependencies": ["Dependency"],
         "failures": {"DEP": ProjectFailure("dep", "dep parse error", line=9, column=3)},
     }
-    assert callable(loader_kwargs.get("status_update_fn"))
+    # The non-terminal status sink is disabled under test capture, so the
+    # loader receives no status callback and formats no status text.
+    assert loader_kwargs.get("status_update_fn") is None
 
 
 def test_load_program_ast_raises_when_program_was_not_parsed(monkeypatch: pytest.MonkeyPatch):
@@ -390,44 +393,21 @@ def test_load_project_parses_portable_mini_project(tmp_path: Path):
     assert target_file.resolve() in graph.view.source_files()
 
 
-def test_load_project_library_target_includes_configured_reverse_consumers(monkeypatch: pytest.MonkeyPatch):
+def test_load_project_library_target_includes_configured_reverse_consumers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     visit_calls: list[tuple[str, Path, bool]] = []
+    programs_dir = tmp_path / "programs"
+    project_lib_dir = tmp_path / "ProjectLib"
+    abb_dir = tmp_path / "abb"
+    for directory in (programs_dir, project_lib_dir, abb_dir):
+        directory.mkdir()
+    (project_lib_dir / "ConsumerTarget.s").write_text("body", encoding="utf-8")
+    (project_lib_dir / "ConsumerTarget.l").write_text("LibraryTarget\n", encoding="utf-8")
+    (programs_dir / "OtherTarget.s").write_text("body", encoding="utf-8")
+    (programs_dir / "OtherTarget.l").write_text("Elsewhere\n", encoding="utf-8")
 
     root_bp = named_object("LibraryTarget", origin_file="LibraryTarget.s")
-
-    def fake_find_dependency_path(binding: ParserProjectBinding, target_name: str, **_kwargs: object) -> Path | None:
-        mapping = {
-            "LibraryTarget": None,
-            "ConsumerTarget": Path("ProjectLib/ConsumerTarget.l"),
-            "OtherTarget": Path("programs/OtherTarget.l"),
-        }
-        return mapping.get(target_name)
-
-    def fake_read_dependency_names(deps_path: Path) -> list[str]:
-        if deps_path == Path("ProjectLib/ConsumerTarget.l"):
-            return ["LibraryTarget"]
-        if deps_path == Path("programs/OtherTarget.l"):
-            return ["Elsewhere"]
-        return []
-
-    def fake_build_parser_binding(
-        cfg: Mapping[str, object],
-        *,
-        parser_cache_dir: Path | None = None,
-        status_update_fn: Callable[[str], None] | None = None,
-        stage_timing_sink: LoadStageTimingSink | None = None,
-        graphics_timing_sink: LoadStageTimingSink | None = None,
-    ) -> ParserProjectBinding:
-        del cfg
-        return ParserProjectBinding(
-            program_dir=Path("programs"),
-            other_lib_dirs=(),
-            abb_lib_dir=None,
-            mode=CodeMode.DRAFT,
-            status_update_fn=status_update_fn,
-            stage_timing_sink=stage_timing_sink,
-            graphics_timing_sink=graphics_timing_sink,
-        )
 
     def fake_visit_targets_into_graph(
         binding: ParserProjectBinding,
@@ -439,19 +419,16 @@ def test_load_project_library_target_includes_configured_reverse_consumers(monke
             assert requester_dir is not None
             visit_calls.append((target_name, requester_dir, False))
             graph.ast_by_name[target_name] = named_object(target_name)
-            graph.source_files.add(Path(f"ProjectLib/{target_name}.s"))
+            graph.source_files.add(requester_dir / f"{target_name}.s")
 
-    monkeypatch.setattr(analysis_loading_module, "build_parser_binding", fake_build_parser_binding)
     monkeypatch.setattr(
         analysis_loading_module,
         "_load_parser_graph",
         lambda *_args, **_kwargs: AnalysisGraphStub(
             ast_by_name={"LibraryTarget": root_bp},
-            source_files={Path("ProjectLib/LibraryTarget.s")},
+            source_files={project_lib_dir / "LibraryTarget.s"},
         ),
     )
-    monkeypatch.setattr(analysis_loading_module, "find_dependency_path", fake_find_dependency_path)
-    monkeypatch.setattr(analysis_loading_module, "read_dependency_names", fake_read_dependency_names)
     monkeypatch.setattr(analysis_loading_module, "_visit_targets_into_graph", fake_visit_targets_into_graph)
 
     def fake__project_analysis_picture(bp: BasePicture, graph: AnalysisGraphStub) -> object:
@@ -465,20 +442,20 @@ def test_load_project_library_target_includes_configured_reverse_consumers(monke
 
     project_bp, graph = project_application.load_project(
         _config(
-            program_dir="programs",
-            abb_lib_dir="abb",
-            other_lib_dirs=["ProjectLib"],
+            program_dir=programs_dir,
+            abb_lib_dir=abb_dir,
+            other_lib_dirs=[project_lib_dir],
             mode="draft",
             debug=False,
             analyzed_programs_and_libraries=["LibraryTarget", "ConsumerTarget", "OtherTarget"],
         ),
         cache_key_for_target_fn=lambda _cfg, _target: "cache-key",
-        get_cache_dir_fn=lambda: Path("cache-dir"),
+        get_cache_dir_fn=lambda: tmp_path / "cache-dir",
     )
 
     assert project_bp == ("LibraryTarget", ("ConsumerTarget", "LibraryTarget"))
     assert sorted(graph.view.program_names()) == ["ConsumerTarget", "LibraryTarget"]
-    assert visit_calls == [("ConsumerTarget", Path("ProjectLib"), False)]
+    assert visit_calls == [("ConsumerTarget", project_lib_dir, False)]
 
 
 def test_load_project_library_target_includes_workspace_reverse_consumers(
@@ -594,6 +571,7 @@ def test_load_project_library_target_workspace_program_usage_suppresses_unused_d
     project_lib_dir = tmp_path / "ProjectLib"
     programs_dir.mkdir()
     project_lib_dir.mkdir()
+    (tmp_path / "abb").mkdir()
     (programs_dir / "ProgramConsumer.l").write_text("LibraryTarget\n", encoding="utf-8")
 
     def _hdr(name: str) -> ModuleHeader:
@@ -649,33 +627,6 @@ def test_load_project_library_target_workspace_program_usage_suppresses_unused_d
         origin_lib="Programs",
     )
 
-    def fake_find_dependency_path(binding: ParserProjectBinding, target_name: str, **_kwargs: object) -> Path | None:
-        if target_name == "LibraryTarget":
-            return None
-        return programs_dir / f"{target_name}.l"
-
-    def fake_read_dependency_names(deps_path: Path) -> list[str]:
-        return [line.strip() for line in deps_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-
-    def fake_build_parser_binding(
-        cfg: Mapping[str, object],
-        *,
-        parser_cache_dir: Path | None = None,
-        status_update_fn: Callable[[str], None] | None = None,
-        stage_timing_sink: LoadStageTimingSink | None = None,
-        graphics_timing_sink: LoadStageTimingSink | None = None,
-    ) -> ParserProjectBinding:
-        del cfg
-        return ParserProjectBinding(
-            program_dir=Path("programs"),
-            other_lib_dirs=(),
-            abb_lib_dir=None,
-            mode=CodeMode.DRAFT,
-            status_update_fn=status_update_fn,
-            stage_timing_sink=stage_timing_sink,
-            graphics_timing_sink=graphics_timing_sink,
-        )
-
     def fake_visit_targets_into_graph(
         binding: ParserProjectBinding,
         graph: AnalysisGraphStub,
@@ -702,7 +653,6 @@ def test_load_project_library_target_workspace_program_usage_suppresses_unused_d
             origin_lib=bp.origin_lib,
         )
 
-    monkeypatch.setattr(analysis_loading_module, "build_parser_binding", fake_build_parser_binding)
     monkeypatch.setattr(
         analysis_loading_module,
         "_load_parser_graph",
@@ -711,8 +661,6 @@ def test_load_project_library_target_workspace_program_usage_suppresses_unused_d
             source_files={project_lib_dir / "LibraryTarget.s"},
         ),
     )
-    monkeypatch.setattr(analysis_loading_module, "find_dependency_path", fake_find_dependency_path)
-    monkeypatch.setattr(analysis_loading_module, "read_dependency_names", fake_read_dependency_names)
     monkeypatch.setattr(analysis_loading_module, "_visit_targets_into_graph", fake_visit_targets_into_graph)
     monkeypatch.setattr(analysis_loading_module, "_project_analysis_picture", __project_analysis_picture)
 
@@ -924,9 +872,11 @@ def test_load_program_asts_loads_the_batch_once_through_the_parser_cache(
 ):
     program_a = named_object("ProgramA")
     program_b = named_object("ProgramB")
+    manifest_source = tmp_path / "ProgramA.x"
+    manifest_source.write_text("x := 1;", encoding="utf-8")
     graph = AnalysisGraphStub(
         ast_by_name={"ProgramA": program_a, "ProgramB": program_b},
-        source_files={Path("ProgramA.x")},
+        source_files={manifest_source},
     )
     parse_calls: list[tuple[str, object]] = []
     parser_cache_dirs: list[Path | None] = []
@@ -951,7 +901,7 @@ def test_load_program_asts_loads_the_batch_once_through_the_parser_cache(
 
     monkeypatch.setattr(analysis_loading_module, "_load_parser_graph", _fake_load)
     monkeypatch.setattr(analysis_loading_module, "build_parser_binding", fake_build_parser_binding)
-    monkeypatch.setattr(analysis_loading_module, "cache_manifest_files", lambda *_a, **_k: set())
+    monkeypatch.setattr(analysis_loading_module, "cache_manifest_files", lambda *_a, **_k: {manifest_source})
     monkeypatch.setattr(cache_mod, "get_cache_dir_or_none", lambda: cache_dir)
 
     cfg = _config(

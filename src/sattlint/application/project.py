@@ -123,6 +123,7 @@ def _iter_loaded_projects(
         emit_output_fn=resolved_emit_output,
         failure_sink=failure_sink,
         progress_fn=progress_fn,
+        get_cache_dir_fn=get_cache_dir,
     )
 
 
@@ -136,23 +137,26 @@ def load_project(
     refresh_ast: bool = False,
     collect_stage_timings: bool = False,
     load_graphics: bool = True,
+    load_distribution: bool = False,
     validate: LoadValidation | None = None,
     require_analyzed_targets_fn: Callable[[ConfigDict], list[str]] = _require_analyzed_targets,
     cache_key_for_target_fn: Callable[[ConfigDict, str], str] = _cache_key_for_target,
     target_load_error_factory: Callable[..., Exception] | None = support_module.TargetLoadError,
     get_cache_dir_fn: Callable[[], Path | None] = get_cache_dir,
     status_update_fn: Callable[[str], None] | None = None,
+    live_status: bool = True,
 ) -> tuple[BasePicture, ProjectGraph]:
     # ``refresh_ast`` stays on the facade for the CLI/inspect callers. The
     # parser validates its own per-file AST cache against the source bytes on
     # every load, so no SattLint graph cache is bypassed or refreshed here.
     del refresh_ast
-    if status_update_fn is not None:
+    if status_update_fn is not None or not live_status or not console_module.live_status_enabled():
         return analysis_loading_module.load_project(
             cfg,
             target_name=target_name,
             collect_stage_timings=collect_stage_timings,
             load_graphics=load_graphics,
+            load_distribution=load_distribution,
             validate=validate,
             require_analyzed_targets_fn=require_analyzed_targets_fn,
             cache_key_for_target_fn=cache_key_for_target_fn,
@@ -165,6 +169,7 @@ def load_project(
         target_name=target_name,
         collect_stage_timings=collect_stage_timings,
         load_graphics=load_graphics,
+        load_distribution=load_distribution,
         validate=validate,
         require_analyzed_targets_fn=require_analyzed_targets_fn,
         cache_key_for_target_fn=cache_key_for_target_fn,
@@ -178,6 +183,8 @@ def load_program_ast(
     cfg: ConfigDict,
     program_name: str,
 ) -> tuple[BasePicture, ProjectGraph]:
+    if not console_module.live_status_enabled():
+        return analysis_loading_module.load_program_ast(cfg, program_name)
     return analysis_loading_module.load_program_ast_with_live_status(
         cfg,
         program_name,

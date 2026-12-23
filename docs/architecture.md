@@ -197,8 +197,9 @@ count.
 ## Project, cache, runs, and review boundaries
 
 - `project/` owns `.slproj` I/O, target scanning, parser binding, loading
-  orchestration, and attaching the loaded parser project to SattLint's analysis
-  state. It never runs analyzers.
+  orchestration, shared parser load sessions, discovery-plan manifest inputs,
+  and attaching the loaded parser project to SattLint's analysis state. It
+  never runs analyzers.
 - `models/` owns `ProjectGraph` (the SattLint analysis state beside the parser
   project), `ProjectView` (derived views over the parser project), and the
   grouped load state: `LoadTimings` (stage and graphics durations),
@@ -207,7 +208,10 @@ count.
   key, manifest files, whether the load came from cache).
 - `cache/` owns the analysis report cache, its keys, manifests, signatures, and
   pruning; the parser owns per-file parsed ASTs. It reads and writes bytes,
-  never text.
+  never text. Report payloads store a compact manifest digest instead of a
+  second manifest copy, while the signed manifest stays minified JSON with
+  sorted keys. The loaded manifest snapshot, not a recapture, seeds the target
+  run and refuses a save once the recorded file proof moved.
 - `runs/` owns run records, sidecars, schema handling, pruning, and the
   checked-in baseline. It imports the finding model for serialization but does
   not import the analysis pipeline.

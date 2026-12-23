@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -46,10 +47,17 @@ def test_manifest_capture_and_validation_count_files_bytes_stats_and_listings(tm
         assert cache_module._validate_manifest(snapshot.manifest)
 
     validation_counters = validation_session.counters
-    assert validation_counters.files_hashed == 2
-    assert validation_counters.bytes_hashed == 14
+    if os.name == "posix":
+        # The bounded POSIX digest memo answers from the same status proof.
+        assert validation_counters.files_hashed == 0
+        assert validation_counters.bytes_hashed == 0
+        assert validation_counters.root_listings == 0
+    else:
+        # Windows keeps full hashing because its ctime is the creation instant.
+        assert validation_counters.files_hashed == 2
+        assert validation_counters.bytes_hashed == 14
+        assert validation_counters.root_listings == 1
     assert validation_counters.entries_stated >= 6
-    assert validation_counters.root_listings == 1
 
 
 def test_report_cache_loads_and_validation_record_report_probes(tmp_path: Path) -> None:

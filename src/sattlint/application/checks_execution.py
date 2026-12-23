@@ -9,7 +9,7 @@ from pathlib import Path
 from time import perf_counter
 from typing import Protocol, cast, runtime_checkable
 
-from sattlint.parser_api import BasePicture
+from sattlint.parser_api import BasePicture, code_ext_candidates
 
 from ..analyzers import registry as analyzer_registry_module
 from ..analyzers.framework import (
@@ -22,7 +22,7 @@ from ..analyzers.shared.instance_paths import (
     rewrite_typedef_paths,
     scoped_analysis_basepicture,
 )
-from ..cache import AnalysisReportCache, CacheManifest, ManifestSnapshot
+from ..cache import AnalysisReportCache, CacheManifest, ManifestSnapshot, get_cache_dir_or_none
 from ..cache.decoding import as_object_mapping, as_sequence
 from ..config.types import ConfigDict
 from ..core import profiling as profiling_module
@@ -34,7 +34,7 @@ from ..models.measurements import CounterSnapshot, StageTimings
 from ..models.project_graph import ProjectGraph
 from ..project import cache as report_cache_module
 from ..project import loading as project_loading_module
-from ..project import targets as project_targets_module
+from ..project.inventory import collect_inventory_files, load_mode_for_config
 from ..reporting.target_report import normalize_report_target_name
 from ..runs import RunModuleRecord
 from ..utils.casefolding import unit_equal, unit_key
@@ -239,26 +239,30 @@ def _located_result(result: ChecksAnalyzerResult, source_index: FindingSourceInd
 
 
 def _configured_source_files(cfg: ConfigDict) -> tuple[dict[str, str], tuple[Path, ...]]:
-    """The code files the configured roots hold, keyed by unit identity.
+    """The active-mode code files under configured roots, keyed by unit name.
 
     A warm run proves a target current without loading its graph, so it cannot
-    ask the parsed target where its file is. The roots hold one directory level
-    of source files, which is the set the loader resolves targets from, so
-    listing them answers the same question without parsing anything.
+    ask the parsed target where its file is. The parser session inventory
+    supplies the root listing and unit identity in the same order the loader
+    resolves targets, without a SattLint ``iterdir`` scan.
 
     An unreadable root answers nothing rather than failing the run: the loader
     reports that root with its own error when the target is loaded.
     """
+    session = project_loading_module.active_parser_session(cfg, cache_dir=get_cache_dir_or_none())
     try:
-        scan = project_targets_module.scan_project_targets(cfg)
+        files, _roots = collect_inventory_files(cfg, session=session)
     except OSError:
         return {}, ()
-    files_by_target: dict[str, str] = {}
-    paths: list[Path] = []
-    for target in scan.targets:
-        files_by_target.setdefault(unit_key(target.name), str(target.path))
-        paths.append(target.path)
-    return files_by_target, tuple(paths)
+    active_suffixes = frozenset(extension.lower() for extension in code_ext_candidates(load_mode_for_config(cfg)))
+    chosen: dict[str, Path] = {}
+    for file in files:
+        if not file.unit_name_valid or file.extension.lower() not in active_suffixes:
+            continue
+        chosen.setdefault(file.unit_identity.key, file.path)
+    ordered = sorted(chosen.items(), key=lambda item: (item[0], str(item[1])))
+    files_by_target = {key: str(path) for key, path in ordered}
+    return files_by_target, tuple(path for _key, path in ordered)
 
 
 def _run_target_analyzer(
@@ -489,6 +493,7 @@ def _save_target_presentation(
     *,
     execution: TargetExecution,
     module_tree: RunModuleRecord,
+    snapshot: ManifestSnapshot | None = None,
 ) -> None:
     """Store a target's module tree beside its reports, best effort."""
     if execution.report_cache is None:
@@ -497,11 +502,30 @@ def _save_target_presentation(
     if metadata is None:
         return
     project_key, manifest_files = metadata
+    if snapshot is None:
+        snapshot = graph.cache_provenance.analysis_manifest_snapshot
     cache = execution.report_cache
     key = _presentation_cache_key(execution.report_cache_key, project_key)
     save_if_changed = getattr(cache, "save_if_changed", None)
     if callable(save_if_changed):
-        save_if_changed(
+        if snapshot is None:
+            save_if_changed(
+                key,
+                report=_TargetPresentation(module=module_tree),
+                files=manifest_files,
+                presented=True,
+            )
+        else:
+            save_if_changed(
+                key,
+                report=_TargetPresentation(module=module_tree),
+                files=manifest_files,
+                presented=True,
+                snapshot=snapshot,
+            )
+        return
+    if snapshot is None:
+        cache.save(
             key,
             report=_TargetPresentation(module=module_tree),
             files=manifest_files,
@@ -513,6 +537,7 @@ def _save_target_presentation(
         report=_TargetPresentation(module=module_tree),
         files=manifest_files,
         presented=True,
+        snapshot=snapshot,
     )
 
 
@@ -585,6 +610,9 @@ def execute_target(
         )
     )
     snapshot_cache = report_cache_module.ManifestSnapshotCache() if report_cache is not None else None
+    target_snapshot = graph.cache_provenance.analysis_manifest_snapshot
+    if snapshot_cache is not None:
+        report_cache_module.seed_manifest_snapshot_cache(graph, snapshot_cache)
     run = analyzer_workers.AnalyzerRun(
         cfg=execution.cfg,
         target_name=target_name,
@@ -634,8 +662,13 @@ def execute_target(
     if module_tree is not None:
         # Stored beside the reports that share this target's file snapshot: a
         # warm stored run reuses the tree instead of loading the graph to
-        # rebuild it.
-        _save_target_presentation(graph, execution=execution, module_tree=module_tree)
+        # rebuild it. The same validated load-time proof keys the write.
+        _save_target_presentation(
+            graph,
+            execution=execution,
+            module_tree=module_tree,
+            snapshot=target_snapshot,
+        )
     analyzer_bottleneck = profiling_module.bottleneck_from_named_timings(analyzer_timings_ms, kind="analyzer")
     analyzer_phase_bottleneck = _analyzer_phase_bottleneck(analyzer_phase_timings_ms)
     execution.profiler.emit(
@@ -761,11 +794,13 @@ def _probe_target(
     must load and analyze it exactly as before. Every check here is a reason to
     decline the short cut, never a reason to run an analyzer against no graph.
     """
+    cache_dir = get_cache_dir_or_none()
     try:
         project_loading_module.validate_target_inputs(
             cfg,
             target_name=target_name,
             target_names=target_names,
+            cache_dir=cache_dir,
         )
     except (OSError, RuntimeError, ValueError):
         # The loader reports this failure against the target; proving the
@@ -774,7 +809,11 @@ def _probe_target(
 
     # Classification needs only discovery, so an unclassifiable target declines
     # before any report payload is read or deserialized.
-    is_library = project_loading_module.target_is_library_by_name(cfg, target_name)
+    is_library = project_loading_module.target_is_library_by_name(
+        cfg,
+        target_name,
+        cache_dir=cache_dir,
+    )
     if is_library is None:
         # Classification is part of the target result, and discovery could not
         # answer it, so the graph path must produce it.

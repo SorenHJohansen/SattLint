@@ -3,21 +3,25 @@ from __future__ import annotations
 
 import os
 from collections import defaultdict
-from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
-from functools import lru_cache
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from stat import S_ISREG
 from threading import get_ident
+from typing import TypeIs, overload
 
 from sattlint.parser_api import (
     BasePicture,
+    InventoryFile,
     LoadMode,
     LoadValidation,
+    PlannedArtifact,
     ProjectLoadError,
+    ProjectLoadSession,
     ProjectLookup,
+    ProjectPlan,
+    SourceSnapshot,
     TargetLoadResult,
     code_ext_candidates,
 )
@@ -37,19 +41,11 @@ from ..core.instrumentation import (
     ScanCounters,
     instrumentation_session,
     record_counter_stage_timings,
-    record_entry_stated,
     record_parser_load_stats,
-    record_root_listing,
     track_stage,
 )
 from ..core.memory import MemoryReleaseSampler
 from ..core.progress import AnalysisProgressEvent, ProgressCallback, ProgressPhase
-from ..core.syntax import CodeMode, normalize_code_mode
-from ..graphics.graphics_context_helpers import (
-    CompanionLookup,
-    resolve_distribution_companion_path,
-    resolve_graphics_companion_path,
-)
 from ..graphics.validation import picture_display_asset_probe_paths
 from ..models.measurements import (
     CounterSnapshot,
@@ -60,16 +56,21 @@ from ..models.measurements import (
 )
 from ..models.project_graph import ProjectGraph
 from ..utils.casefolding import unit_key
-from ..utils.root_order import ordered_roots
+from .inventory import (
+    collect_inventory_files,
+    load_mode_for_config,
+)
+from .inventory import configured_source_roots as _configured_source_roots
 from .loader_config import build_parser_binding, validate_loader_config
 from .loading_support import (
     ReverseConsumerDiscovery,
+    ReverseDiscoveryCache,
     _attach_analysis_cache_metadata,
     _collect_analysis_timings,
     _emit_debug_load_summary,
     _include_reverse_library_consumers,
-    _iter_workspace_reverse_library_consumer_dependency_files,
     _with_status_line,
+    _workspace_dependency_files,
     discover_reverse_library_consumers,
     log,
     record_project_load_failure,
@@ -86,9 +87,11 @@ from .parser_adapter import (
     load_parser_projects,
     parser_project_batch_from_results,
     parser_project_from_result,
-    read_dependency_names,
+    read_dependency_names_from_session,
     with_load_options,
+    with_load_session,
 )
+from .parser_adapter import read_dependency_names as _parser_read_dependency_names
 from .support import LoadFailureDetail, configured_icf_files, describe_load_failure, get_analyzed_targets
 
 LoadedProject = tuple[str, BasePicture, ProjectGraph]
@@ -123,78 +126,58 @@ class _SourceSizeSnapshot:
     oversized_files: tuple[_OversizedSourceFile, ...]
 
 
-def _configured_source_roots(cfg: ConfigDict) -> tuple[Path, ...]:
-    """Configured source roots in the loader's search order, without shadowed roots."""
-    other_dirs = cfg.get("other_lib_dirs") or ()
-    raw_roots: list[object] = [cfg.get("program_dir"), *other_dirs, cfg.get("ABB_lib_dir")]
-    roots = [Path(text).expanduser() for raw_root in raw_roots if (text := str(raw_root or "").strip())]
-    return ordered_roots(roots)
+def _load_mode_from_config(cfg: Mapping[str, object]) -> LoadMode:
+    return load_mode_for_config(cfg)
 
 
-def _iter_source_files(root: Path, suffixes: tuple[str, ...]) -> Iterator[tuple[Path, int]]:
-    """Stat every regular source file directly under ``root`` without reading it.
-
-    The parser indexes one directory level per root, so a nested file can never
-    be a target. Scanning one level keeps the preflight and the parser in
-    agreement.
-    """
-    wanted = frozenset(suffixes)
-    try:
-        entries = sorted(root.iterdir(), key=lambda entry: entry.name)
-        record_root_listing()
-    except OSError:
-        # The parser reports an unreadable root with its own load failure; the
-        # size preflight only needs the files it can see.
-        return
-    for path in entries:
-        if path.suffix.lower() not in wanted:
-            continue
-        record_entry_stated()
-        try:
-            file_stat = path.stat()
-        except OSError:
-            # The parser reports an unreadable file with its own read error.
-            continue
-        if not S_ISREG(file_stat.st_mode):
-            continue
-        yield path, file_stat.st_size
-
-
-@lru_cache(maxsize=16)
-def _source_size_snapshot(
-    roots: tuple[Path, ...],
-    suffixes: tuple[str, ...],
-    source_limit: int,
-    project_limit: int,
+def _source_size_snapshot_from_inventory(
+    cfg: ConfigDict,
+    *,
+    files: Sequence[InventoryFile],
 ) -> _SourceSizeSnapshot:
-    """One stat pass over the configured roots, cached for the load session.
-
-    The root tuple, the accepted suffixes, and both limits form the cache key,
-    so a configuration change rescans. The snapshot never opens a file: it only
-    records sizes.
-    """
-    del project_limit  # Part of the cache key, not of the scan itself.
+    """Build the size snapshot from parser inventory entries."""
+    suffixes = _source_suffixes(cfg)
+    wanted = frozenset(suffixes)
+    source_limit = source_byte_limit(cfg)
     file_count = 0
     total_bytes = 0
     oversized_files: list[_OversizedSourceFile] = []
     seen: set[str] = set()
-    for root in roots:
-        if not root.is_dir():
+    for file in files:
+        if file.extension.lower() not in wanted:
             continue
-        for path, size in _iter_source_files(root, suffixes):
-            marker = os.path.normcase(os.path.realpath(path))
-            if marker in seen:
-                continue
-            seen.add(marker)
-            file_count += 1
-            total_bytes += size
-            if size > source_limit:
-                oversized_files.append(_OversizedSourceFile(path=path, size=size, unit_key=unit_key(path.stem)))
+        path = file.path
+        marker = os.path.normcase(os.path.realpath(path))
+        if marker in seen:
+            continue
+        seen.add(marker)
+        size = file.metadata.size
+        file_count += 1
+        total_bytes += size
+        if size > source_limit:
+            oversized_files.append(_OversizedSourceFile(path=path, size=size, unit_key=unit_key(path.stem)))
     return _SourceSizeSnapshot(
         file_count=file_count,
         total_bytes=total_bytes,
         oversized_files=tuple(oversized_files),
     )
+
+
+def _source_size_snapshot(
+    cfg: ConfigDict,
+    *,
+    session: ProjectLoadSession | None = None,
+) -> _SourceSizeSnapshot:
+    """One stat snapshot of source files under the effective configured roots.
+
+    File metadata and effective roots come from the parser session inventory,
+    so the preflight reads no file bodies and shares the directory listing a
+    load session already paid for. The snapshot lifetime belongs to the parser
+    session: a new run or direct load starts fresh, so a file added or resized
+    between runs is always seen.
+    """
+    files, _roots = collect_inventory_files(cfg, session=session)
+    return _source_size_snapshot_from_inventory(cfg, files=files)
 
 
 def _limit_clause(key: str, *, requested: int, effective: int, ceiling: int) -> str:
@@ -212,6 +195,9 @@ def _enforce_input_limits(
     *,
     target_name: str,
     target_names: Sequence[str],
+    session: ProjectLoadSession | None = None,
+    lookup_active: bool = True,
+    cache_dir: Path | None = None,
 ) -> None:
     """Refuse a load before the parser reads any source byte.
 
@@ -225,9 +211,12 @@ def _enforce_input_limits(
     roots = _configured_source_roots(cfg)
     if not roots:
         return
+    if session is None and lookup_active:
+        active = _active_session_for_config(cfg, cache_dir=cache_dir)
+        session = None if active is None else active.parser_session
     source_limit = source_byte_limit(cfg)
     project_limit = project_byte_limit(cfg)
-    snapshot = _source_size_snapshot(roots, _source_suffixes(cfg), source_limit, project_limit)
+    snapshot = _source_size_snapshot(cfg, session=session)
     target_keys = {unit_key(name) for name in target_names}
     selected_key = unit_key(target_name)
     for oversized in snapshot.oversized_files:
@@ -256,25 +245,22 @@ def _enforce_input_limits(
         )
 
 
-def _reset_source_size_snapshot() -> None:
-    """Start a load session with fresh file sizes.
-
-    The snapshot is shared by every target of one run, but an interactive
-    session can run several times, and a file added between runs must be seen.
-    """
-    _source_size_snapshot.cache_clear()
+def _new_reverse_discovery_cache() -> ReverseDiscoveryCache:
+    return {}
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class _LoadSession:
     """Parser state one project-load session shares across its targets.
 
-    ``lookup`` owns the parser's lazily built per-root ``SourceIndex``. Every
-    target of a run resolves the same configured roots, so rebuilding the index
-    per target repeats directory scans the first target already paid for.
-    Exactly one index is created per (roots, mode, debug) session, and the
-    context manager removes the session when the run ends, so an interactive
-    session that edits the workspace never reads a stale index.
+    ``parser_session`` is the parser's shared ``ProjectLoadSession``: one
+    ordered lookup/index, one companion index, one sidecar declaration cache,
+    and the shared lookup/AST cache handles. Every target of a run resolves the
+    same configured roots, so rebuilding that session per target repeats
+    directory scans and loses cache hits the first target already paid for.
+    Exactly one parser session is created per matching (roots, mode, debug,
+    cache directory) scope, and the context manager closes an owned session
+    when the run ends, so a later run that edits the workspace starts fresh.
 
     ``targets`` and ``skip_keys`` carry the targets whose analysis reports the
     caller proved current. The skip set only applies to a load whose target
@@ -287,15 +273,81 @@ class _LoadSession:
     mode: str
     debug: bool
     lookup: ProjectLookup
+    parser_session: ProjectLoadSession | None = None
+    owns_parser_session: bool = False
+    cache_dir: Path | None = None
     targets: tuple[str, ...] | None = None
     skip_keys: frozenset[str] = frozenset()
+    discovery_cache: ReverseDiscoveryCache = field(default_factory=_new_reverse_discovery_cache)
 
     @property
     def discovery_key(self) -> tuple[tuple[Path, ...], str, bool]:
         return (self.roots, self.mode, self.debug)
 
+    @property
+    def cache_dir_key(self) -> str | None:
+        return _cache_dir_key(self.cache_dir)
+
+    @property
+    def scope_key(self) -> tuple[tuple[Path, ...], str, bool, str | None]:
+        return (*self.discovery_key, self.cache_dir_key)
+
 
 _LOAD_SESSIONS: list[_LoadSession] = []
+
+
+def _new_project_session(
+    roots: Sequence[Path],
+    mode: LoadMode,
+    *,
+    cache_dir: Path | None = None,
+    lookup: ProjectLookup | None = None,
+    debug: Callable[[str], None] | None = None,
+) -> ProjectLoadSession:
+    """Create one parser load session over *roots* and *mode*."""
+    return ProjectLoadSession(
+        roots,
+        mode,
+        strict=True,
+        cache_dir=cache_dir,
+        lookup=lookup,
+        debug=debug,
+    )
+
+
+def _open_parser_session(
+    binding: ParserProjectBinding,
+    *,
+    cache_dir: Path | None,
+    lookup: ProjectLookup | None = None,
+) -> ProjectLoadSession:
+    """Create one parser session over *binding*'s roots and mode."""
+    return _new_project_session(
+        binding.roots,
+        binding.parser_mode(),
+        cache_dir=cache_dir,
+        lookup=lookup,
+        debug=binding.debug_fn,
+    )
+
+
+def _cache_dir_key(cache_dir: Path | None) -> str | None:
+    if cache_dir is None:
+        return None
+    expanded = cache_dir.expanduser()
+    try:
+        return str(expanded.resolve())
+    except (OSError, RuntimeError):
+        return str(expanded)
+
+
+def _requested_cache_dir(get_cache_dir_fn: Callable[[], Path | None] | None) -> Path | None:
+    if get_cache_dir_fn is None:
+        return None
+    try:
+        return get_cache_dir_fn()
+    except OSError:
+        return None
 
 
 def _session_binding_for(cfg: ConfigDict) -> ParserProjectBinding | None:
@@ -305,42 +357,126 @@ def _session_binding_for(cfg: ConfigDict) -> ParserProjectBinding | None:
     own; starting a session for it would move that error out of the per-target
     failure report.
     """
+    binding: object
     try:
-        return build_parser_binding(cfg)
+        binding = build_parser_binding(cfg)
     except (TypeError, ValueError):
         return None
+    return binding if _is_parser_binding(binding) else None
 
 
 def _session_discovery_key(binding: ParserProjectBinding) -> tuple[tuple[Path, ...], str, bool]:
     return (binding.roots, binding.parser_mode().value, binding.debug_fn is not None)
 
 
-def _active_session_lookup(binding: object) -> ProjectLookup | None:
-    """The index of an active session that resolves exactly these roots, if any."""
+def _active_load_session(
+    binding: object,
+    *,
+    cache_dir: Path | None,
+) -> _LoadSession | None:
     if not isinstance(binding, ParserProjectBinding):
         # A test double may stand in for the binding; it has no discovery state
         # to share, and must keep loading exactly as it did before.
         return None
-    key = _session_discovery_key(binding)
+    key = (*_session_discovery_key(binding), _cache_dir_key(cache_dir))
     for session in reversed(tuple(_LOAD_SESSIONS)):
         if session.thread_id != get_ident():
             continue
-        if session.discovery_key == key:
-            return session.lookup
+        if session.scope_key == key:
+            return session
     return None
 
 
-def _skip_keys_for(cfg: ConfigDict, targets: Sequence[str]) -> frozenset[str]:
+def _active_session_lookup(binding: object, *, cache_dir: Path | None = None) -> ProjectLookup | None:
+    """The index of an active session with this root and cache scope, if any."""
+    session = _active_load_session(binding, cache_dir=cache_dir)
+    return None if session is None else session.lookup
+
+
+def _active_session_for_config(cfg: ConfigDict, *, cache_dir: Path | None = None) -> _LoadSession | None:
+    if not _LOAD_SESSIONS:
+        return None
+    binding = _session_binding_for(cfg)
+    if binding is None:
+        return None
+    return _active_load_session(binding, cache_dir=cache_dir)
+
+
+def active_parser_session(cfg: ConfigDict, *, cache_dir: Path | None = None) -> ProjectLoadSession | None:
+    """The parser load session enclosing *cfg* on this thread, when any."""
+    active = _active_session_for_config(cfg, cache_dir=cache_dir)
+    return None if active is None else active.parser_session
+
+
+@contextmanager
+def _binding_session_scope(
+    cfg: ConfigDict,
+    binding: object,
+    cache_dir: Path | None,
+) -> Generator[ProjectLoadSession | None]:
+    """Reuse an enclosing parser session or own one for this single load."""
+    active = _active_session_for_config(cfg, cache_dir=cache_dir) if _LOAD_SESSIONS else None
+    if active is not None and active.parser_session is not None:
+        yield active.parser_session
+        return
+    if not isinstance(binding, ParserProjectBinding):
+        yield None
+        return
+    try:
+        session = _open_parser_session(binding, cache_dir=cache_dir)
+    except (OSError, ProjectLoadError, ValueError):
+        yield None
+        return
+    try:
+        yield session
+    finally:
+        session.close()
+
+
+def _is_parser_binding(value: object) -> TypeIs[ParserProjectBinding]:
+    return isinstance(value, ParserProjectBinding)
+
+
+def _is_project_lookup(value: object) -> TypeIs[ProjectLookup]:
+    return isinstance(value, ProjectLookup)
+
+
+@overload
+def _attach_active_session(binding: ParserProjectBinding) -> tuple[ParserProjectBinding, ProjectLoadSession | None]: ...
+
+
+@overload
+def _attach_active_session(binding: object) -> tuple[object, ProjectLoadSession | None]: ...
+
+
+def _attach_active_session(binding: object) -> tuple[object, ProjectLoadSession | None]:
+    """Bind *binding* to an enclosing parser session when one matches."""
+    if not _is_parser_binding(binding):
+        return binding, None
+    session = _active_load_session(binding, cache_dir=binding.parser_cache_dir)
+    if session is None:
+        return binding, None
+    if session.parser_session is not None:
+        return with_load_session(binding, session.parser_session), session.parser_session
+    return replace(binding, _lookup=session.lookup), None
+
+
+def _skip_keys_for(
+    cfg: ConfigDict,
+    targets: Sequence[str],
+    *,
+    cache_dir: Path | None = None,
+) -> frozenset[str]:
     """Targets an enclosing session already produced for this configuration."""
     binding = _session_binding_for(cfg)
     if binding is None:
         return frozenset()
-    discovery_key = _session_discovery_key(binding)
+    scope_key = (*_session_discovery_key(binding), _cache_dir_key(cache_dir))
     target_names = tuple(targets)
     for session in reversed(tuple(_LOAD_SESSIONS)):
         if session.thread_id != get_ident():
             continue
-        if session.discovery_key == discovery_key and session.targets == target_names:
+        if session.scope_key == scope_key and session.targets == target_names:
             return session.skip_keys
     return frozenset()
 
@@ -351,15 +487,23 @@ def parser_discovery_session(
     *,
     targets: Sequence[str] | None = None,
     skip_targets: Sequence[str] = (),
+    get_cache_dir_fn: Callable[[], Path | None] | None = None,
 ) -> Generator[None]:
-    """Share one parser discovery index across every target loaded in this block.
+    """Share one parser session across every target loaded in this block.
 
-    Nested sessions that resolve the same roots reuse the enclosing index
-    instead of scanning the workspace again. ``skip_targets`` names targets
-    whose analyzer reports the caller already proved current: the loader leaves
-    them to the caller rather than loading and converting their graphs.
+    The session carries the shared lookup index, companion index, sidecar
+    cache, and cache handles. Nested sessions that resolve the same roots and
+    cache directory reuse the enclosing session instead of scanning or opening
+    cache handles again. ``skip_targets`` names targets whose analyzer reports
+    the caller already proved current: the loader leaves them to the caller
+    rather than loading and converting their graphs.
     """
-    session = _new_load_session(cfg, targets=targets, skip_targets=skip_targets)
+    session = _new_load_session(
+        cfg,
+        targets=targets,
+        skip_targets=skip_targets,
+        get_cache_dir_fn=get_cache_dir_fn,
+    )
     if session is None:
         yield
         return
@@ -375,6 +519,8 @@ def _discard_load_session(session: _LoadSession) -> None:
     for index in range(len(_LOAD_SESSIONS) - 1, -1, -1):
         if _LOAD_SESSIONS[index] is session:
             del _LOAD_SESSIONS[index]
+            if session.owns_parser_session and session.parser_session is not None:
+                session.parser_session.close()
             return
 
 
@@ -383,19 +529,49 @@ def _new_load_session(
     *,
     targets: Sequence[str] | None,
     skip_targets: Sequence[str],
+    get_cache_dir_fn: Callable[[], Path | None] | None = None,
 ) -> _LoadSession | None:
     binding = _session_binding_for(cfg)
     if binding is None:
         return None
-    lookup = _active_session_lookup(binding)
-    if lookup is None:
-        lookup = binding.new_lookup()
+    requested_cache_dir: Path | None = None
+    if get_cache_dir_fn is not None:
+        try:
+            requested_cache_dir = get_cache_dir_fn()
+        except OSError:
+            requested_cache_dir = None
+    existing = _active_load_session(binding, cache_dir=requested_cache_dir)
+    if existing is not None and existing.parser_session is not None:
+        return _LoadSession(
+            thread_id=get_ident(),
+            roots=binding.roots,
+            mode=binding.parser_mode().value,
+            debug=binding.debug_fn is not None,
+            lookup=existing.parser_session.lookup,
+            parser_session=existing.parser_session,
+            owns_parser_session=False,
+            cache_dir=existing.cache_dir,
+            targets=None if targets is None else tuple(targets),
+            skip_keys=frozenset(unit_key(name) for name in skip_targets),
+        )
+    reused_lookup = existing.lookup if existing is not None and _is_project_lookup(existing.lookup) else None
+    try:
+        parser_session = _open_parser_session(
+            binding,
+            cache_dir=requested_cache_dir,
+            lookup=reused_lookup,
+        )
+    except (OSError, ProjectLoadError, ValueError):
+        return None
     return _LoadSession(
         thread_id=get_ident(),
         roots=binding.roots,
         mode=binding.parser_mode().value,
         debug=binding.debug_fn is not None,
-        lookup=lookup,
+        lookup=parser_session.lookup,
+        parser_session=parser_session,
+        owns_parser_session=True,
+        cache_dir=requested_cache_dir,
         targets=None if targets is None else tuple(targets),
         skip_keys=frozenset(unit_key(name) for name in skip_targets),
     )
@@ -445,15 +621,18 @@ def _discover_reverse_consumers(
     binding: ParserProjectBinding,
     selected_target: str,
     require_analyzed_targets_fn: Callable[[ConfigDict], list[str]],
+    session: ProjectLoadSession | None = None,
+    cache: ReverseDiscoveryCache | None = None,
 ) -> ReverseConsumerDiscovery:
+    parser_session = binding.session if session is None else session
+    if parser_session is None:
+        raise RuntimeError("reverse-consumer discovery requires a parser load session")
     return discover_reverse_library_consumers(
         cfg,
         selected_target=selected_target,
-        find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
-        read_dependency_names_fn=lambda deps_path: (
-            list(read_dependency_names(deps_path)) if deps_path is not None else []
-        ),
+        session=parser_session,
         require_analyzed_targets_fn=require_analyzed_targets_fn,
+        cache=cache,
     )
 
 
@@ -529,23 +708,26 @@ def _preload_target_loads(
         validate_loader_config(cfg)
     except (TypeError, ValueError):
         return {}
+    try:
+        cache_dir = get_cache_dir_fn()
+    except (OSError, TypeError, ValueError):
+        return {}
     preflight_targets: list[str] = []
     for name in pending:
         try:
-            _enforce_input_limits(cfg, target_name=name, target_names=target_names)
+            _enforce_input_limits(cfg, target_name=name, target_names=target_names, cache_dir=cache_dir)
         except (OSError, TypeError, ValueError):
             continue
         preflight_targets.append(name)
     if not preflight_targets:
         return {}
     try:
-        cache_dir = get_cache_dir_fn()
         binding = build_parser_binding(cfg, parser_cache_dir=cache_dir)
-        session_lookup = _active_session_lookup(binding)
-        if session_lookup is not None:
-            binding = replace(binding, _lookup=session_lookup)
+        binding, _parser_session = _attach_active_session(binding)
     except (OSError, TypeError, ValueError):
         return {}
+    active = _active_load_session(binding, cache_dir=cache_dir)
+    discovery_cache = None if active is None else active.discovery_cache
     discoveries: dict[str, ReverseConsumerDiscovery] = {}
     for name in preflight_targets:
         discoveries[unit_key(name)] = _discover_reverse_consumers(
@@ -553,6 +735,7 @@ def _preload_target_loads(
             binding=binding,
             selected_target=name,
             require_analyzed_targets_fn=require_analyzed_targets_fn,
+            cache=discovery_cache,
         )
     requested_names: list[str] = []
     requested_keys: set[str] = set()
@@ -622,16 +805,27 @@ def validate_target_inputs(
     *,
     target_name: str,
     target_names: Sequence[str],
+    cache_dir: Path | None = None,
 ) -> None:
     """Refuse a load that would breach the configured input limits.
 
     A caller that wants to skip a load must run the same preflight, so it never
     hides a target the loader would have refused.
     """
-    _enforce_input_limits(cfg, target_name=target_name, target_names=target_names)
+    _enforce_input_limits(
+        cfg,
+        target_name=target_name,
+        target_names=target_names,
+        cache_dir=cache_dir,
+    )
 
 
-def target_is_library_by_name(cfg: ConfigDict, target_name: str) -> bool | None:
+def target_is_library_by_name(
+    cfg: ConfigDict,
+    target_name: str,
+    *,
+    cache_dir: Path | None = None,
+) -> bool | None:
     """Classify a target as a library without loading its project graph.
 
     The parser resolves the target's body through the same ordered roots the
@@ -642,7 +836,7 @@ def target_is_library_by_name(cfg: ConfigDict, target_name: str) -> bool | None:
     binding = _session_binding_for(cfg)
     if binding is None:
         return None
-    lookup = _active_session_lookup(binding)
+    lookup = _active_session_lookup(binding, cache_dir=cache_dir)
     if lookup is None:
         return None
     try:
@@ -663,17 +857,17 @@ def iter_loaded_projects(
     emit_output_fn: Callable[..., None],
     failure_sink: Callable[[str, LoadFailureDetail], None] | None = None,
     progress_fn: ProgressCallback | None = None,
+    get_cache_dir_fn: Callable[[], Path | None] | None = None,
 ) -> Iterator[LoadedProject]:
-    _reset_source_size_snapshot()
     target_names = require_analyzed_targets_fn(cfg)
     # A caller that already proved some targets current published them in its
     # enclosing session; those targets must not be loaded or converted here.
-    skip_keys = _skip_keys_for(cfg, target_names)
+    skip_keys = _skip_keys_for(cfg, target_names, cache_dir=_requested_cache_dir(get_cache_dir_fn))
     target_total = len(target_names)
     # One sampler per run: the footprint a release should return to belongs to
     # this run, not to whatever an earlier run in the same process left behind.
     memory_sampler = MemoryReleaseSampler()
-    with parser_discovery_session(cfg, targets=target_names):
+    with parser_discovery_session(cfg, targets=target_names, get_cache_dir_fn=get_cache_dir_fn):
         for target_index, target_name in enumerate(target_names, start=1):
             if unit_key(target_name) in skip_keys:
                 continue
@@ -742,12 +936,15 @@ def iter_loaded_projects_batch(
     record, cache manifest, and completeness state in configured order. Targets
     proven current by the caller remain skipped.
     """
-    _reset_source_size_snapshot()
     target_names = require_analyzed_targets_fn(cfg)
-    skip_keys = _skip_keys_for(cfg, target_names)
     resolve_cache_dir = cache_module.get_cache_dir_or_none if get_cache_dir_fn is None else get_cache_dir_fn
+    skip_keys = _skip_keys_for(cfg, target_names, cache_dir=_requested_cache_dir(resolve_cache_dir))
     memory_sampler = MemoryReleaseSampler()
-    with parser_discovery_session(cfg, targets=target_names):
+    with parser_discovery_session(
+        cfg,
+        targets=target_names,
+        get_cache_dir_fn=resolve_cache_dir,
+    ):
         with instrumentation_session() as preload_instrumentation:
             preloaded_by_key = _preload_target_loads(
                 cfg,
@@ -922,55 +1119,47 @@ def cache_manifest_files(
     cfg: ConfigDict,
     graph: ProjectGraph,
     *,
-    find_dependency_path_fn: Callable[[str], Path | None],
-    resolve_graphics_companion_path_fn: Callable[..., Path | None] | None = None,
-    resolve_distribution_companion_path_fn: Callable[..., Path | None] | None = None,
+    plan: ProjectPlan | None,
+    session: ProjectLoadSession | None = None,
     include_icf_inputs: bool = True,
     workspace_dependency_files: Sequence[Path] | None = None,
 ) -> set[Path]:
+    """The files whose changes invalidate one target's cached report.
+
+    Source artifacts, their companions, and dependency sidecars come from the
+    parser's discovery plan and session inventory. SattLint still owns the
+    cache policy inputs the parser does not: configured root entries, ICF
+    files and directory, and workspace asset probe paths.
+    """
     manifest_files: set[Path] = set(graph.view.source_files())
-    # One resolved mode for both companion families: an absent mode takes the
-    # configured default instead of a different default per resolver.
-    mode = normalize_code_mode(cfg.get("mode")) or CodeMode.OFFICIAL
-    parser_mode = LoadMode(mode.value)
-    companion_lookup = CompanionLookup()
-
-    for source_path in tuple(manifest_files):
-        companion_path = (
-            resolve_graphics_companion_path(source_path, mode=mode, lookup=companion_lookup)
-            if resolve_graphics_companion_path_fn is None
-            else resolve_graphics_companion_path_fn(source_path, mode=mode)
-        )
-        if companion_path is not None and companion_path != source_path:
-            manifest_files.add(companion_path)
-
-        # A distribution companion is a second artifact beside the same body.
-        # Editing it changes what the parser sees, so it belongs in the
-        # manifest even though SattLint never analyzes its contents.
-        distribution_path = (
-            resolve_distribution_companion_path(source_path, mode=parser_mode, lookup=companion_lookup)
-            if resolve_distribution_companion_path_fn is None
-            else resolve_distribution_companion_path_fn(source_path, mode=parser_mode)
-        )
-        if distribution_path is not None:
-            manifest_files.add(distribution_path)
-
-    for target_name in graph.view.program_names():
-        # The parser resolves a sidecar beside the selected body, so the lookup
-        # needs no requester directory.
-        deps_path = find_dependency_path_fn(target_name)
-        if deps_path is not None:
-            manifest_files.add(deps_path)
+    if plan is not None:
+        by_code = {artifact.code_path: artifact for artifact in plan.artifacts}
+        by_resolved = {_canonical_manifest_path(path): artifact for path, artifact in by_code.items()}
+        for source_path in tuple(manifest_files):
+            artifact = by_code.get(source_path) or by_resolved.get(_canonical_manifest_path(source_path))
+            if artifact is None:
+                continue
+            if artifact.deps_path is not None:
+                manifest_files.add(artifact.deps_path)
+            if artifact.graphics_path is not None and artifact.graphics_path != artifact.code_path:
+                manifest_files.add(artifact.graphics_path)
+            if artifact.distribution_path is not None:
+                manifest_files.add(artifact.distribution_path)
+        by_name: dict[str, PlannedArtifact] = {}
+        for artifact in plan.artifacts:
+            by_name.setdefault(unit_key(artifact.name), artifact)
+        for program_name in graph.view.program_names():
+            artifact = by_name.get(unit_key(program_name))
+            if artifact is not None and artifact.deps_path is not None:
+                manifest_files.add(artifact.deps_path)
 
     # Reverse-library discovery reads every sidecar under the configured roots,
     # not only the ones the loaded programs own. A unit that imports the target
     # can appear that way without changing the loaded source list or the
     # target's own sidecar, so the sidecars the scan reads also key the entry.
-    if workspace_dependency_files is None:
-        manifest_files.update(
-            deps_path for _candidate, deps_path in _iter_workspace_reverse_library_consumer_dependency_files(cfg)
-        )
-    else:
+    if workspace_dependency_files is None and session is not None:
+        manifest_files.update(path for _name, path in _workspace_dependency_files(cfg, session=session))
+    elif workspace_dependency_files is not None:
         manifest_files.update(workspace_dependency_files)
 
     # A PictureDisplay asset warning depends on files the scan probes beside the
@@ -1002,6 +1191,28 @@ def cache_manifest_files(
         manifest_files.add(icf_dir)
 
     return manifest_files
+
+
+def _canonical_manifest_path(path: Path) -> str:
+    try:
+        return str(path.expanduser().resolve())
+    except (OSError, RuntimeError):
+        return str(path.expanduser())
+
+
+_READ_DEPENDENCY_SESSION: ContextVar[ProjectLoadSession | None] = ContextVar(
+    "sattlint_read_dependency_session",
+    default=None,
+)
+
+
+def read_dependency_names(deps_path: Path) -> tuple[str, ...]:
+    """Read one dependency sidecar, sharing the current session declaration cache."""
+    session = _READ_DEPENDENCY_SESSION.get()
+    if session is not None:
+        names, _snapshot = read_dependency_names_from_session(session, deps_path)
+        return names
+    return _parser_read_dependency_names(deps_path)
 
 
 def _project_analysis_picture(root_bp: BasePicture, graph: ProjectGraph) -> BasePicture:
@@ -1146,6 +1357,7 @@ def load_project(
     *,
     collect_stage_timings: bool = False,
     load_graphics: bool = True,
+    load_distribution: bool = False,
     validate: LoadValidation | None = None,
     require_analyzed_targets_fn: Callable[[ConfigDict], list[str]],
     cache_key_for_target_fn: Callable[[ConfigDict, str], str],
@@ -1160,6 +1372,7 @@ def load_project(
             target_name,
             collect_stage_timings=collect_stage_timings,
             load_graphics=load_graphics,
+            load_distribution=load_distribution,
             validate=validate,
             require_analyzed_targets_fn=require_analyzed_targets_fn,
             cache_key_for_target_fn=cache_key_for_target_fn,
@@ -1173,12 +1386,13 @@ def load_project(
     return project_bp, graph
 
 
-def _load_project_measured(  # noqa: PLR0915 - keeps the per-target load phases in one place
+def _load_project_measured(
     cfg: ConfigDict,
     target_name: str | None = None,
     *,
     collect_stage_timings: bool = False,
     load_graphics: bool = True,
+    load_distribution: bool = False,
     validate: LoadValidation | None = None,
     require_analyzed_targets_fn: Callable[[ConfigDict], list[str]],
     cache_key_for_target_fn: Callable[[ConfigDict, str], str],
@@ -1189,9 +1403,109 @@ def _load_project_measured(  # noqa: PLR0915 - keeps the per-target load phases 
     validate_loader_config(cfg)
     targets = require_analyzed_targets_fn(cfg)
     selected_target = target_name or targets[0]
-    _enforce_input_limits(cfg, target_name=selected_target, target_names=targets)
     preloaded = _active_preloaded_target_load(selected_target)
-    cache_dir = preloaded.cache_dir if preloaded is not None else get_cache_dir_fn()
+    active: _LoadSession | None = None
+    parser_session: ProjectLoadSession | None = None
+    owns_parser_session = False
+    temp_session: ProjectLoadSession | None = None
+    requested_cache_dir: Path | None = None
+    requested_cache_resolved = False
+
+    def resolve_requested_cache_dir() -> Path | None:
+        nonlocal requested_cache_dir, requested_cache_resolved
+        if not requested_cache_resolved:
+            requested_cache_dir = preloaded.cache_dir if preloaded is not None else get_cache_dir_fn()
+            requested_cache_resolved = True
+        return requested_cache_dir
+
+    try:
+        if _LOAD_SESSIONS:
+            probe_binding = _session_binding_for(cfg)
+            if probe_binding is not None:
+                active = _active_load_session(
+                    probe_binding,
+                    cache_dir=resolve_requested_cache_dir(),
+                )
+        if active is not None and active.parser_session is not None:
+            parser_session = active.parser_session
+            cache_dir = active.cache_dir if preloaded is None else preloaded.cache_dir
+            _enforce_input_limits(
+                cfg,
+                target_name=selected_target,
+                target_names=targets,
+                session=parser_session,
+            )
+        else:
+            roots = _configured_source_roots(cfg)
+            if roots:
+                try:
+                    temp_session = _new_project_session(roots, _load_mode_from_config(cfg))
+                except (OSError, ProjectLoadError, ValueError):
+                    temp_session = None
+            parser_session = temp_session
+            owns_parser_session = parser_session is not None
+            _enforce_input_limits(
+                cfg,
+                target_name=selected_target,
+                target_names=targets,
+                session=temp_session,
+                lookup_active=False,
+            )
+            cache_dir = resolve_requested_cache_dir()
+            if temp_session is not None and cache_dir is not None:
+                try:
+                    upgraded = _new_project_session(
+                        roots,
+                        _load_mode_from_config(cfg),
+                        cache_dir=cache_dir,
+                        lookup=temp_session.lookup,
+                    )
+                except (OSError, ProjectLoadError, ValueError):
+                    upgraded = temp_session
+                if upgraded is not temp_session:
+                    temp_session.close()
+                    temp_session = upgraded
+                    parser_session = upgraded
+        return _load_project_in_session(
+            cfg,
+            selected_target=selected_target,
+            targets=targets,
+            preloaded=preloaded,
+            parser_session=parser_session,
+            cache_dir=cache_dir,
+            collect_stage_timings=collect_stage_timings,
+            load_graphics=load_graphics,
+            load_distribution=load_distribution,
+            validate=validate,
+            require_analyzed_targets_fn=require_analyzed_targets_fn,
+            cache_key_for_target_fn=cache_key_for_target_fn,
+            target_load_error_factory=target_load_error_factory,
+            status_update_fn=status_update_fn,
+            discovery_cache=active.discovery_cache if active is not None else _new_reverse_discovery_cache(),
+        )
+    finally:
+        if owns_parser_session and parser_session is not None:
+            parser_session.close()
+
+
+def _load_project_in_session(  # noqa: PLR0915 - the phases stay together for one target load
+    cfg: ConfigDict,
+    *,
+    selected_target: str,
+    targets: Sequence[str],
+    preloaded: _PreloadedTargetLoad | None,
+    parser_session: ProjectLoadSession | None,
+    cache_dir: Path | None,
+    collect_stage_timings: bool,
+    load_graphics: bool,
+    load_distribution: bool,
+    validate: LoadValidation | None,
+    require_analyzed_targets_fn: Callable[[ConfigDict], list[str]],
+    cache_key_for_target_fn: Callable[[ConfigDict, str], str],
+    target_load_error_factory: Callable[..., Exception] | None,
+    status_update_fn: Callable[[str], None] | None,
+    discovery_cache: ReverseDiscoveryCache,
+) -> tuple[BasePicture, ProjectGraph]:
 
     def build_project_view(root_bp: BasePicture, graph: ProjectGraph) -> BasePicture:
         return _project_analysis_picture(root_bp, graph)
@@ -1202,41 +1516,66 @@ def _load_project_measured(  # noqa: PLR0915 - keeps the per-target load phases 
     graphics_timings: dict[str, float] = {}
     graphics_timings_by_program: dict[str, dict[str, float]] = defaultdict(dict)
 
-    def record_stage_timing(owner_name: str, stage_name: str, duration: float) -> None:
-        stage_timings[stage_name] = stage_timings.get(stage_name, 0.0) + duration
-        owner_timings = stage_timings_by_program.setdefault(owner_name, {})
-        owner_timings[stage_name] = owner_timings.get(stage_name, 0.0) + duration
+    if collect_stage_timings:
 
-    def record_graphics_timing(owner_name: str, phase_name: str, duration: float) -> None:
-        graphics_timings[phase_name] = graphics_timings.get(phase_name, 0.0) + duration
-        owner_timings = graphics_timings_by_program.setdefault(owner_name, {})
-        owner_timings[phase_name] = owner_timings.get(phase_name, 0.0) + duration
+        def record_stage_timing(owner_name: str, stage_name: str, duration: float) -> None:
+            stage_timings[stage_name] = stage_timings.get(stage_name, 0.0) + duration
+            owner_timings = stage_timings_by_program.setdefault(owner_name, {})
+            owner_timings[stage_name] = owner_timings.get(stage_name, 0.0) + duration
+
+        def record_graphics_timing(owner_name: str, phase_name: str, duration: float) -> None:
+            graphics_timings[phase_name] = graphics_timings.get(phase_name, 0.0) + duration
+            owner_timings = graphics_timings_by_program.setdefault(owner_name, {})
+            owner_timings[phase_name] = owner_timings.get(phase_name, 0.0) + duration
+
+        stage_sink = record_stage_timing
+        graphics_sink = record_graphics_timing
+    else:
+        stage_sink = None
+        graphics_sink = None
 
     binding = build_parser_binding(
         cfg,
         status_update_fn=status_update_fn,
-        stage_timing_sink=record_stage_timing if collect_stage_timings else None,
-        graphics_timing_sink=record_graphics_timing if collect_stage_timings else None,
+        stage_timing_sink=stage_sink,
+        graphics_timing_sink=graphics_sink,
         # Always on. The parser verifies every entry against the source bytes it
         # was parsed from, so a hit is never stale and skipping it can only cost
         # a re-parse.
         parser_cache_dir=cache_dir,
     )
-    binding = with_load_options(binding, load_graphics=load_graphics if not load_graphics else None)
-    # Every target of a run resolves the same roots, so reuse the discovery
-    # index the session built for the first one instead of rescanning them.
-    # Only the index is shared: the per-load program memo and indexed-name set
-    # stay local, because they describe this target's graph alone.
-    session_lookup = _active_session_lookup(binding)
-    if session_lookup is not None:
-        binding = replace(binding, _lookup=session_lookup)
+    binding = with_load_options(
+        binding,
+        load_graphics=load_graphics if not load_graphics else None,
+        load_distribution=load_distribution if load_distribution else None,
+    )
+    # The parser and SattLint share one load session over the configured roots,
+    # so dependency lookups, sidecar declarations, and discovery read one index
+    # and one set of cache handles.
+    if parser_session is not None:
+        binding = with_load_session(binding, parser_session)
+    else:
+        binding, _ = _attach_active_session(binding)
     if preloaded is None:
-        reverse_discovery = _discover_reverse_consumers(
-            cfg,
-            binding=binding,
-            selected_target=selected_target,
-            require_analyzed_targets_fn=require_analyzed_targets_fn,
-        )
+        usable_session = parser_session
+        if usable_session is None and _is_parser_binding(binding):
+            usable_session = binding.session
+        if usable_session is not None:
+            reverse_discovery = _discover_reverse_consumers(
+                cfg,
+                binding=binding,
+                selected_target=selected_target,
+                require_analyzed_targets_fn=require_analyzed_targets_fn,
+                session=usable_session,
+                cache=discovery_cache,
+            )
+        else:
+            reverse_discovery = ReverseConsumerDiscovery(
+                targets=(),
+                load_targets=(),
+                workspace_dependency_files=(),
+                warnings=(),
+            )
     else:
         reverse_discovery = preloaded.reverse_discovery
     reverse_consumers = tuple(name for name, _directory in reverse_discovery.load_targets)
@@ -1256,7 +1595,11 @@ def _load_project_measured(  # noqa: PLR0915 - keeps the per-target load phases 
         )
     root_bp = graph.program_for(selected_target)
     deps_path = find_dependency_path(binding, selected_target)
-    direct_dependencies = list(read_dependency_names(deps_path)) if deps_path is not None else []
+    session_token = _READ_DEPENDENCY_SESSION.set(parser_session)
+    try:
+        direct_dependencies = list(read_dependency_names(deps_path)) if deps_path is not None else []
+    finally:
+        _READ_DEPENDENCY_SESSION.reset(session_token)
 
     if not root_bp:
         if target_load_error_factory is None:
@@ -1283,35 +1626,66 @@ def _load_project_measured(  # noqa: PLR0915 - keeps the per-target load phases 
         selected_target=selected_target,
         root_bp=root_bp,
         graph=graph,
-        find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
-        read_dependency_names_fn=lambda deps_path: (
-            list(read_dependency_names(deps_path)) if deps_path is not None else []
-        ),
-        visit_targets_fn=lambda targets: _visit_targets_into_graph(binding, graph, targets),
+        session=parser_session,
+        visit_targets_fn=lambda visit: _visit_targets_into_graph(binding, graph, visit),
         require_analyzed_targets_fn=require_analyzed_targets_fn,
         discovery=reverse_discovery,
+        cache=discovery_cache,
     )
 
     project_bp = build_project_view(root_bp, graph)
-    with track_stage(PipelineStage.CACHE_MANIFEST):
-        manifest_files = cache_manifest_files(
-            cfg,
-            graph,
-            find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
-            workspace_dependency_files=reverse_discovery.workspace_dependency_files,
-        )
     if graph.diagnostics.unavailable_libraries or getattr(graph.diagnostics, "failures", None):
         # A dependency that is absent now can appear as a file later, and the
         # manifest cannot see a file that does not exist yet. The graph carries
         # no report-cache metadata either, so a caller cannot key a report
         # cache against it; the next run reloads it after the cause is fixed.
         return project_bp, graph
+    plan: ProjectPlan | None = None
+    if parser_session is not None:
+        planned_targets = [selected_target, *(name for name, _directory in reverse_discovery.targets)]
+        try:
+            plan = parser_session.plan_project(tuple(dict.fromkeys(planned_targets)))
+        except (OSError, ProjectLoadError):
+            return project_bp, graph
+    with track_stage(PipelineStage.CACHE_MANIFEST):
+        manifest_files = cache_manifest_files(
+            cfg,
+            graph,
+            plan=plan,
+            session=parser_session,
+            workspace_dependency_files=reverse_discovery.workspace_dependency_files,
+        )
+        manifest_snapshot = _capture_loaded_manifest_snapshot(
+            manifest_files,
+            source_snapshots=_graph_source_snapshots(graph),
+            extra_snapshots=reverse_discovery.workspace_sidecar_snapshots,
+        )
+    if manifest_snapshot is None:
+        return project_bp, graph
     _attach_analysis_cache_metadata(
         graph,
         cache_key=key,
         manifest_files=manifest_files,
+        manifest_snapshot=manifest_snapshot,
     )
     return project_bp, graph
+
+
+def _graph_source_snapshots(graph: ProjectGraph) -> Mapping[Path, SourceSnapshot]:
+    return graph.project.source_snapshots
+
+
+def _capture_loaded_manifest_snapshot(
+    manifest_files: Iterable[Path],
+    *,
+    source_snapshots: Mapping[Path, SourceSnapshot],
+    extra_snapshots: Sequence[SourceSnapshot] = (),
+) -> cache_module.ManifestSnapshot | None:
+    """Prove the manifest with parser source proofs instead of hashing again."""
+    proofs: dict[Path, SourceSnapshot] = dict(source_snapshots)
+    for snapshot in extra_snapshots:
+        proofs.setdefault(snapshot.path, snapshot)
+    return cache_module.capture_manifest_snapshot(manifest_files, source_proofs=proofs)
 
 
 def load_project_with_live_status(
@@ -1320,6 +1694,7 @@ def load_project_with_live_status(
     *,
     collect_stage_timings: bool,
     load_graphics: bool = True,
+    load_distribution: bool = False,
     validate: LoadValidation | None = None,
     require_analyzed_targets_fn: Callable[[ConfigDict], list[str]],
     cache_key_for_target_fn: Callable[[ConfigDict, str], str],
@@ -1334,6 +1709,7 @@ def load_project_with_live_status(
             target_name=target_name,
             collect_stage_timings=collect_stage_timings,
             load_graphics=load_graphics,
+            load_distribution=load_distribution,
             validate=validate,
             require_analyzed_targets_fn=require_analyzed_targets_fn,
             cache_key_for_target_fn=cache_key_for_target_fn,
@@ -1368,26 +1744,35 @@ def _load_program_ast_measured(
     # Change Review and ICF use this seam, not iter_loaded_projects. Enforce the
     # same source and project limits here so a reviewed or referenced file
     # cannot bypass the preflight.
-    _reset_source_size_snapshot()
+    cache_dir = cache_module.get_cache_dir_or_none()
     # The configured targets decide which oversized files belong to another
     # target and therefore only fail that target, matching the loader rule.
-    _enforce_input_limits(cfg, target_name=program_name, target_names=get_analyzed_targets(cfg))
-    # The parser's per-file cache verifies every entry against the source bytes,
-    # so a program the ICF per-run pass loads again is parsed at most once.
+    _enforce_input_limits(
+        cfg,
+        target_name=program_name,
+        target_names=get_analyzed_targets(cfg),
+        lookup_active=False,
+    )
+    # The parser's per-file cache verifies every entry against the source
+    # bytes, so a program the ICF per-run pass loads again is parsed at most
+    # once.
     binding = with_load_options(
         build_parser_binding(
             cfg,
             status_update_fn=status_update_fn,
-            parser_cache_dir=cache_module.get_cache_dir_or_none(),
+            parser_cache_dir=cache_dir,
         ),
         load_graphics=False,
+        load_distribution=False,
     )
-
-    graph = _load_parser_graph(
-        binding,
-        program_name,
-        validate=LoadValidation.NONE,
-    )
+    with _binding_session_scope(cfg, binding, cache_dir) as parser_session:
+        if parser_session is not None:
+            binding = with_load_session(binding, parser_session)
+        graph = _load_parser_graph(
+            binding,
+            program_name,
+            validate=LoadValidation.NONE,
+        )
     root_bp = graph.program_for(program_name)
     if not root_bp:
         raise RuntimeError(f"Program '{program_name}' not parsed. Resolved: {list(graph.view.program_names())}")
@@ -1454,50 +1839,72 @@ def _load_program_asts_measured(
     if not names:
         return {}, ProjectGraph()
 
-    _reset_source_size_snapshot()
-    # Check each name so an oversized file that belongs to any program in the
-    # batch is fatal, not only the first program's files.
-    for name in names:
-        _enforce_input_limits(cfg, target_name=name, target_names=tuple(names))
-
     cache_dir = cache_module.get_cache_dir_or_none()
+    # Check each name so an oversized file that belongs to any program in
+    # the batch is fatal, not only the first program's files.
+    for name in names:
+        _enforce_input_limits(
+            cfg,
+            target_name=name,
+            target_names=tuple(names),
+            lookup_active=False,
+        )
     key = cache_module.compute_cache_key(cfg, analysis_target=_program_batch_cache_target(names))
     binding = build_parser_binding(
         cfg,
         status_update_fn=status_update_fn,
         parser_cache_dir=cache_dir,
     )
-    graph = _load_parser_graph(
-        binding,
-        names[0],
-        validate=LoadValidation.NONE,
-        extra_roots=tuple(names[1:]),
-    )
-
-    asts: dict[str, BasePicture] = {}
-    missing: list[str] = []
-    for name in names:
-        program_bp = graph.program_for(name)
-        if program_bp is None:
-            missing.append(name)
-            continue
-        asts[name] = program_bp
-    if missing:
-        raise RuntimeError(f"Program(s) {', '.join(repr(name) for name in missing)} were not parsed.")
-
-    with track_stage(PipelineStage.CACHE_MANIFEST):
-        manifest_files = cache_manifest_files(
-            cfg,
-            graph,
-            find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
-            include_icf_inputs=False,
+    with _binding_session_scope(cfg, binding, cache_dir) as parser_session:
+        if parser_session is not None:
+            binding = with_load_session(binding, parser_session)
+        graph = _load_parser_graph(
+            binding,
+            names[0],
+            validate=LoadValidation.NONE,
+            extra_roots=tuple(names[1:]),
         )
-    if graph.diagnostics.unavailable_libraries or getattr(graph.diagnostics, "failures", None):
-        # An incomplete batch must not carry report-cache metadata; the caller
-        # still gets this load.
+        asts: dict[str, BasePicture] = {}
+        missing: list[str] = []
+        for name in names:
+            program_bp = graph.program_for(name)
+            if program_bp is None:
+                missing.append(name)
+                continue
+            asts[name] = program_bp
+        if missing:
+            raise RuntimeError(f"Program(s) {', '.join(repr(name) for name in missing)} were not parsed.")
+        if graph.diagnostics.unavailable_libraries or getattr(graph.diagnostics, "failures", None):
+            # An incomplete batch must not carry report-cache metadata; the
+            # caller still gets this load.
+            return asts, graph
+        plan: ProjectPlan | None = None
+        if parser_session is not None:
+            try:
+                plan = parser_session.plan_project(tuple(names))
+            except (OSError, ProjectLoadError):
+                return asts, graph
+        with track_stage(PipelineStage.CACHE_MANIFEST):
+            manifest_files = cache_manifest_files(
+                cfg,
+                graph,
+                plan=plan,
+                session=parser_session,
+                include_icf_inputs=False,
+            )
+            manifest_snapshot = _capture_loaded_manifest_snapshot(
+                manifest_files,
+                source_snapshots=_graph_source_snapshots(graph),
+            )
+        if manifest_snapshot is None:
+            return asts, graph
+        _attach_analysis_cache_metadata(
+            graph,
+            cache_key=key,
+            manifest_files=manifest_files,
+            manifest_snapshot=manifest_snapshot,
+        )
         return asts, graph
-    _attach_analysis_cache_metadata(graph, cache_key=key, manifest_files=manifest_files)
-    return asts, graph
 
 
 def _parser_cache_initialized(cache_dir: Path) -> bool:
@@ -1525,7 +1932,6 @@ def ensure_ast_cache(
     bytes, so a normal target load is the refresh: stale entries re-parse and
     missing entries are written. No separate SattLint graph store is kept.
     """
-    _reset_source_size_snapshot()
     targets = get_analyzed_targets_fn(cfg)
     if not targets:
         return True
@@ -1540,8 +1946,9 @@ def ensure_ast_cache(
     ok = True
     total_targets = len(targets)
     emit_output_fn(f"Refreshing parser AST cache for {total_targets} target(s)...")
-    # One discovery index for the whole refresh, exactly like an analysis run.
-    with parser_discovery_session(cfg, targets=targets):
+    # One shared parser session and cache handles for the whole refresh, exactly
+    # like an analysis run.
+    with parser_discovery_session(cfg, targets=targets, get_cache_dir_fn=lambda: cache_dir):
         for index, target_name in enumerate(targets, start=1):
             emit_output_fn(f"\nLoading {target_name}... ({index}/{total_targets})")
             try:
@@ -1568,5 +1975,5 @@ def is_within_directory(path: Path, directory: Path) -> bool:
     try:
         path.resolve().relative_to(directory.resolve())
         return True
-    except ValueError:
+    except (OSError, RuntimeError, ValueError):
         return False

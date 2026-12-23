@@ -207,6 +207,45 @@ them one at a time would parse a shared dependency closure once per program.
 per-file AST cache keeps later runs from re-parsing unchanged sources, and the
 batch graph records report-cache provenance for the exact program set.
 
+## Load session and shared discovery
+
+One target run, reverse-consumer batch, read-only inspect load, and parser AST
+cache refresh share one parser load session. The session owns one ordered
+lookup and root index, one companion directory index, the metadata-validated
+sidecar declaration cache, and one pair of lookup and AST cache handles. Every
+target in the run resolves roots, sidecars, companions, and dependency lookups
+through that session, so the workspace is listed and cache handles are opened
+once instead of once per target.
+
+Session reuse matches roots, mode, debug, and the cache directory symmetrically.
+A session without a cache directory does not serve a load requesting one, two
+different cache directories stay separate, and temporary direct-load sessions
+are closed on every exit path.
+
+The input-size preflight reads the session's root inventory instead of running
+its own directory scans. The stat snapshot's lifetime is the load session or a
+single direct load, so a file added or resized between runs is always seen.
+SattLint keeps ownership of the configured byte limits, skip targets, warning
+wording, reverse-consumer policy, ICF inputs, and workspace asset probe paths.
+
+Manifest construction takes source files, companions, and dependency sidecars
+from the parser discovery plan and the session sidecar cache. Source artifacts
+reuse the parser's exact source proof instead of being hashed again. Existing
+configured root entries, ICF files and directories, and graphics asset probe
+paths stay in the SattLint manifest.
+
+Read-only inspect loads request the parser's no-companion, no-validation
+options: graphics and distribution companions are not parsed and no validation
+findings are collected. They also disable live status output, so disabled
+sinks perform no status formatting or dispatch. Definitions, references, and
+calls are answered from the parser index's query indexes, with call and
+definition filtering, ordering, and limits preserved.
+
+Selectable analyzer specifications are cached per plugin registry generation,
+so an ordinary UI refresh reuses the catalog while a plugin change still
+reaches the selection list. Saved configuration listings also reuse one
+directory scan until the configuration directory changes.
+
 ## Report cache integration
 
 The project loader prepares the manifest for the analysis report cache:
@@ -216,8 +255,14 @@ The project loader prepares the manifest for the analysis report cache:
 - the manifest covers source files, graphics companions, distribution
   companions, dependency sidecars, and the ICF directory and files;
 - a manifest mismatch is a report-cache miss;
+- the validated manifest snapshot travels with the parsed graph into the
+  analysis run, seeds the target's snapshot cache, and refuses report saves
+  when a tracked file moved after the load;
 - an incomplete graph with unavailable libraries or load failures carries no
-  report-cache metadata.
+  report-cache metadata;
+- a load whose discovery plan failed or whose manifest input could not be
+  statted or read also carries no report-cache metadata, so later saves cannot
+  recapture a proof over changed files.
 
 A failed load reports a bounded set of details: each list is capped at 12
 entries and the remainder is stated as a count. The typed failure record names

@@ -90,18 +90,45 @@ def _configuration_file_sort_key(path: Path) -> str:
     return casefold_key(label)
 
 
+#: A bounded one-entry-per-directory memo of the saved configuration listing.
+#: The directory's status metadata is the validation proof: a created or
+#: removed configuration moves it, while a routine shell state refresh reuses
+#: the already-built listing instead of scanning the directory again.
+_SAVED_CONFIGURATION_LIMIT = 8
+_SAVED_CONFIGURATION_CACHE: dict[str, tuple[tuple[int, int, int, int], tuple[Path, ...]]] = {}
+
+
+def _saved_configuration_directory_key(projects_dir: Path) -> tuple[int, int, int, int] | None:
+    try:
+        status = projects_dir.stat()
+    except OSError:
+        return None
+    return (status.st_mtime_ns, status.st_ctime_ns, status.st_size, status.st_ino)
+
+
 def _saved_configuration_paths(projects_dir: Path) -> tuple[Path, ...]:
     """Return the saved configuration files in display order."""
+    cache_key = str(projects_dir)
+    directory_key = _saved_configuration_directory_key(projects_dir)
+    if directory_key is not None:
+        cached = _SAVED_CONFIGURATION_CACHE.get(cache_key)
+        if cached is not None and cached[0] == directory_key:
+            return cached[1]
     try:
         entries = tuple(projects_dir.iterdir())
     except OSError:
         return ()
-    return tuple(
+    paths = tuple(
         sorted(
             (path for path in entries if path.is_file() and path.suffix.upper() == _SLPROJ_SUFFIX_KEY),
             key=_configuration_file_sort_key,
         )
     )
+    if directory_key is not None:
+        if len(_SAVED_CONFIGURATION_CACHE) >= _SAVED_CONFIGURATION_LIMIT:
+            del _SAVED_CONFIGURATION_CACHE[next(iter(_SAVED_CONFIGURATION_CACHE))]
+        _SAVED_CONFIGURATION_CACHE[cache_key] = (directory_key, paths)
+    return paths
 
 
 @dataclass(frozen=True)

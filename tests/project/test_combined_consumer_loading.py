@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -32,7 +32,6 @@ from sattlint.project.parser_adapter import (
     ParserProjectBinding,
     attach_parser_project,
     build_project_analysis,
-    find_dependency_path,
     load_parser_project,
 )
 from sattlint.project.support import cache_key_for_target, require_analyzed_targets
@@ -267,11 +266,21 @@ def test_combined_load_matches_the_separate_target_and_consumer_graph(
 
     _bp, combined = _load(cfg)
     baseline, baseline_binding = _two_pass_baseline(cfg, "Selected", ("Consumer",))
-    baseline_manifest = loading_module.cache_manifest_files(
-        cfg,
-        baseline,
-        find_dependency_path_fn=lambda name: find_dependency_path(baseline_binding, name),
+    baseline_session = parser_adapter.ProjectLoadSession(
+        baseline_binding.roots,
+        baseline_binding.parser_mode(),
+        strict=True,
     )
+    try:
+        baseline_plan = baseline_session.plan_project(("Selected", "Consumer"))
+        baseline_manifest = loading_module.cache_manifest_files(
+            cfg,
+            baseline,
+            plan=baseline_plan,
+            session=baseline_session,
+        )
+    finally:
+        baseline_session.close()
 
     assert _graph_signature(combined) == _graph_signature(baseline)
     assert combined.cache_provenance.analysis_cache_key == cache_key_for_target(
@@ -462,16 +471,16 @@ def test_one_workspace_sidecar_scan_serves_reverse_discovery_and_the_manifest(
     _write_program(program_dir, "Consumer", deps=("Selected",))
     cfg = _config(program_dir)
     scans: list[tuple[tuple[str, Path], ...]] = []
-    real_scan = loading_support_module._iter_workspace_reverse_library_consumer_dependency_files
+    real_scan = loading_support_module._workspace_dependency_files
 
-    def counting_scan(scan_cfg: ConfigDict) -> Iterator[tuple[str, Path]]:
-        entries = tuple(real_scan(scan_cfg))
+    def counting_scan(scan_cfg: ConfigDict, *, session: object | None = None) -> tuple[tuple[str, Path], ...]:
+        entries = real_scan(scan_cfg, session=session)  # type: ignore[arg-type]
         scans.append(entries)
-        return iter(entries)
+        return entries
 
     monkeypatch.setattr(
         loading_support_module,
-        "_iter_workspace_reverse_library_consumer_dependency_files",
+        "_workspace_dependency_files",
         counting_scan,
     )
 
@@ -520,15 +529,16 @@ def test_discovery_ignores_a_cycle_among_consumers_when_ordering_loads(
     _write_program(program_dir, "CycleB", deps=("CycleA",))
     cfg = _config(program_dir)
     binding = build_parser_binding(cfg, parser_cache_dir=None)
-    discovery = loading_support_module.discover_reverse_library_consumers(
-        cfg,
-        selected_target="Selected",
-        find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
-        read_dependency_names_fn=lambda path: (
-            list(parser_adapter.read_dependency_names(path)) if path is not None else []
-        ),
-        require_analyzed_targets_fn=require_analyzed_targets,
-    )
+    session = parser_adapter.ProjectLoadSession(binding.roots, binding.parser_mode(), strict=True)
+    try:
+        discovery = loading_support_module.discover_reverse_library_consumers(
+            cfg,
+            selected_target="Selected",
+            session=session,
+            require_analyzed_targets_fn=require_analyzed_targets,
+        )
+    finally:
+        session.close()
 
     assert [name for name, _directory in discovery.load_targets] == ["CycleA", "CycleB"]
 
@@ -555,12 +565,19 @@ def test_cache_manifest_uses_one_shared_companion_index_per_load(
         return real_scan(self, base)
 
     monkeypatch.setattr(CompanionIndex, "_scan", counting_scan)
-
-    files = loading_module.cache_manifest_files(
-        _config(tmp_path),
-        project_graph_with_sources(sources),
-        find_dependency_path_fn=lambda _name: None,
-    )
+    cfg = _config(tmp_path)
+    binding = build_parser_binding(cfg, parser_cache_dir=None)
+    session = parser_adapter.ProjectLoadSession(binding.roots, binding.parser_mode(), strict=True)
+    try:
+        plan = session.plan_project(("Alpha", "Beta", "Gamma"))
+        files = loading_module.cache_manifest_files(
+            cfg,
+            project_graph_with_sources(sources),
+            plan=plan,
+            session=session,
+        )
+    finally:
+        session.close()
 
     assert scan_calls == [tmp_path]
     assert sources <= files

@@ -39,6 +39,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from time import perf_counter
 from types import MappingProxyType
+from typing import TypeIs
 
 from sattlint.parser_api import (
     DependencyCycleError,
@@ -48,9 +49,11 @@ from sattlint.parser_api import (
     LoadValidation,
     ModuleTypeCycleError,
     ProjectLoadError,
+    ProjectLoadSession,
     ProjectLookup,
     SattLineProgram,
     SattLineProject,
+    SourceSnapshot,
     TargetLoadResult,
 )
 from sattlint.parser_api import read_dependency_names as parser_read_dependency_names
@@ -226,6 +229,7 @@ class ParserProjectBinding:
     )
     _indexed_names: set[str] = field(default_factory=_indexed_names_factory, compare=False, repr=False)
     _lookup: ProjectLookup | None = field(default=None, compare=False, repr=False)
+    _session: ProjectLoadSession | None = field(default=None, compare=False, repr=False)
     _last_status_message: str | None = field(default=None, compare=False, repr=False)
 
     @property
@@ -235,9 +239,17 @@ class ParserProjectBinding:
     def parser_mode(self) -> LoadMode:
         return LoadMode(self.mode.value)
 
+    @property
+    def session(self) -> ProjectLoadSession | None:
+        """The parser session shared by this binding's loads, when attached."""
+        return self._session
+
     def new_lookup(self) -> ProjectLookup:
         # Reuse one lookup per binding: its per-root ``SourceIndex`` memo is
         # built lazily and would otherwise be re-created on every find call.
+        session = self._session
+        if session is not None:
+            return session.lookup
         lookup = self._lookup
         if lookup is None:
             lookup = ProjectLookup(self.roots, self.parser_mode(), debug=self.debug_fn)
@@ -245,15 +257,36 @@ class ParserProjectBinding:
         return lookup
 
 
+def _is_parser_binding(value: object) -> TypeIs[ParserProjectBinding]:
+    return isinstance(value, ParserProjectBinding)
+
+
+def with_load_session(binding: ParserProjectBinding, session: ProjectLoadSession) -> ParserProjectBinding:
+    """Return *binding* bound to *session* for parser and sidecar work."""
+    if not _is_parser_binding(binding):
+        return binding
+    return replace(binding, _session=session)
+
+
 def with_load_options(
     binding: ParserProjectBinding,
     *,
     load_graphics: bool | None = None,
+    load_distribution: bool | None = None,
 ) -> ParserProjectBinding:
     """Return *binding* with companion-loading options adjusted."""
-    if load_graphics is None or binding.load_graphics == load_graphics:
+    if not _is_parser_binding(binding):
+        # A test double may carry only the sink fields the loader reads.
         return binding
-    return replace(binding, load_graphics=load_graphics)
+    resolved_graphics = binding.load_graphics if load_graphics is None else load_graphics
+    resolved_distribution = binding.load_distribution if load_distribution is None else load_distribution
+    if resolved_graphics == binding.load_graphics and resolved_distribution == binding.load_distribution:
+        return binding
+    return replace(
+        binding,
+        load_graphics=resolved_graphics,
+        load_distribution=resolved_distribution,
+    )
 
 
 def load_parser_project(
@@ -316,16 +349,18 @@ def load_parser_project_results(
     ``load_parser_projects`` keep the ordinary single-pass stats recording.
     """
     with track_stage(PipelineStage.PARSER_LOAD):
-        return SattLineProject.load_many(
+        loaded = SattLineProject.load_many(
             roots=binding.roots,
             mode=binding.parser_mode(),
             targets=targets,
             debug=binding.debug_fn,
-            cache_dir=binding.parser_cache_dir,
+            session=binding._session,
+            cache_dir=binding.parser_cache_dir if binding._session is None else None,
             validate=validate,
             load_graphics=binding.load_graphics,
             load_distribution=binding.load_distribution,
         )
+        return loaded
 
 
 def _load_parser_project_many(
@@ -469,7 +504,8 @@ def _load_project(
                 mode=binding.parser_mode(),
                 targets=targets,
                 debug=binding.debug_fn,
-                cache_dir=binding.parser_cache_dir,
+                session=binding._session,
+                cache_dir=binding.parser_cache_dir if binding._session is None else None,
                 validate=validate,
                 load_graphics=binding.load_graphics,
                 load_distribution=binding.load_distribution,
@@ -520,6 +556,17 @@ def find_dependency_path(binding: ParserProjectBinding, name: str) -> Path | Non
 def read_dependency_names(deps_path: Path) -> tuple[str, ...]:
     record_sidecar_read()
     return parser_read_dependency_names(deps_path)
+
+
+def read_dependency_names_from_session(
+    session: ProjectLoadSession | None,
+    deps_path: Path,
+) -> tuple[tuple[str, ...], SourceSnapshot | None]:
+    """Read one sidecar's declared names and proof through the session cache."""
+    if session is None:
+        return read_dependency_names(deps_path), None
+    declarations, snapshot = session.sidecar_cache.read_with_snapshot(deps_path)
+    return declarations.spellings, snapshot
 
 
 def attach_parser_project(graph: ProjectGraph, project: SattLineProject) -> None:
@@ -637,14 +684,18 @@ def _process_program(
     name = program.name
     key = unit_key(name)
     warnings_before = len(graph.diagnostics.warnings)
+    status_enabled = binding.status_update_fn is not None
     try:
-        _emit_status(binding, f"Loading {name}: validating {code_path.name}")
+        if status_enabled:
+            _emit_status(binding, f"Loading {name}: validating {code_path.name}")
         with track_stage(PipelineStage.VALIDATE):
             _apply_diagnostics(program, graph, is_root=is_root)
-        _emit_status(binding, f"Loading {name}: validation complete")
+        if status_enabled:
+            _emit_status(binding, f"Loading {name}: validation complete")
         indexed_names.add(key)
-        _emit_status(binding, f"Loading {name}: checking graphics companion")
-        _emit_status(binding, f"Loading {name}: processing graphics companion")
+        if status_enabled:
+            _emit_status(binding, f"Loading {name}: checking graphics companion")
+            _emit_status(binding, f"Loading {name}: processing graphics companion")
 
         def _status_cb(msg: str) -> None:
             _emit_status(binding, f"Loading {name}: {msg}")
@@ -660,9 +711,10 @@ def _process_program(
             owner_name=name,
             capacities=binding.string_capacities,
             timing_sink=binding.graphics_timing_sink,
-            status_callback=_status_cb,
+            status_callback=_status_cb if status_enabled else None,
         )
-        _emit_status(binding, f"Loading {name}: recording library")
+        if status_enabled:
+            _emit_status(binding, f"Loading {name}: recording library")
         with track_stage(PipelineStage.INDEX):
             index_started_at = perf_counter()
             if binding.stage_timing_sink is not None:
@@ -772,6 +824,8 @@ __all__ = [
     "parser_project_batch_from_results",
     "parser_project_from_result",
     "read_dependency_names",
+    "read_dependency_names_from_session",
     "record_missing_library",
     "with_load_options",
+    "with_load_session",
 ]
