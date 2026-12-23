@@ -513,7 +513,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.alarm_integrity",
             entrypoint="run",
-            version="2026-12-23-project-state-1",
+            version="2026-12-23-parser-contracts-1",
             kinds=(
                 "alarm.duplicate_tag",
                 "alarm.duplicate_message_tag",
@@ -546,7 +546,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.library_contracts",
             entrypoint="run",
-            version="2026-12-23-project-state-1",
+            version="2026-12-23-parser-contracts-1",
             kinds=(
                 "library.io_name_mismatch",
                 "library.usage_value_invalid",

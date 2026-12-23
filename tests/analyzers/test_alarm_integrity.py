@@ -509,11 +509,68 @@ def test_alarm_integrity_identifies_root_origin_and_merges_scope_variables() -> 
     assert set(merged_env) == {"existing", identifier_key("AlarmFlag")}
 
 
-def test_alarm_integrity_resolves_parameter_mappings_and_defaults() -> None:
-    analyzer = _root_alarm_analyzer()
-    merged_env = analyzer._merge_env({}, analyzer.bp.localvariables)
+def test_alarm_integrity_resolves_parser_parameter_contracts_and_defaults() -> None:
     typedef = _event_detector_typedef(with_default_priority=True)
     instance = _mapped_detector_instance()
+    init_instance = ModuleTypeInstance(
+        header=_hdr("AlarmInit"),
+        moduletype_name="EventDetector1",
+        parametermappings=[
+            ParameterMapping(
+                target=_varref("Tag"),
+                source_type=MappingSource.VALUE,
+                is_duration=False,
+                is_source_global=False,
+                source_literal="INIT",
+            ),
+            ParameterMapping(
+                target=_varref("Condition"),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=False,
+                source=_varref("AlarmFlag"),
+                source_literal=None,
+            ),
+        ],
+    )
+    dotted_instance = ModuleTypeInstance(
+        header=_hdr("AlarmDotted"),
+        moduletype_name="EventDetector1",
+        parametermappings=[
+            ParameterMapping(
+                target=_varref("Condition"),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=False,
+                source=_varref("Alarm.Flag"),
+                source_literal=None,
+            )
+        ],
+    )
+    unresolved_instance = ModuleTypeInstance(
+        header=_hdr("AlarmB"),
+        moduletype_name="EventDetector1",
+        parametermappings=[
+            ParameterMapping(
+                target=_varref("Condition"),
+                source_type=MappingSource.VARIABLE,
+                is_duration=False,
+                is_source_global=False,
+                source=None,
+                source_literal=None,
+            )
+        ],
+    )
+    default_instance = ModuleTypeInstance(header=_hdr("AlarmC"), moduletype_name="EventDetector1", parametermappings=[])
+    bp = BasePicture(
+        header=_hdr("Root"),
+        origin_file="Root.s",
+        localvariables=[Variable(name="AlarmFlag", datatype=ScalarDatatype.BOOLEAN, init_value=True)],
+        moduletype_defs=[typedef],
+        submodules=[instance, init_instance, dotted_instance, unresolved_instance, default_instance],
+    )
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(bp)
+    merged_env = analyzer._merge_env({}, bp.localvariables)
 
     assert analyzer._parameter_names(instance, typedef) == {
         identifier_key("tag"),
@@ -523,141 +580,148 @@ def test_alarm_integrity_resolves_parameter_mappings_and_defaults() -> None:
     assert analyzer._pick_parameter_name({"tag", "condition"}, ("priority", "condition")) == "condition"
     assert analyzer._pick_parameter_name({"tag"}, ("priority",)) is None
 
-    literal_value = analyzer._resolve_mapping_value(instance.parametermappings[0], merged_env)
+    literal_value = analyzer._get_parameter_value(
+        instance,
+        typedef,
+        merged_env,
+        "tag",
+        module_path=["Root", "AlarmA"],
+    )
     assert literal_value == alarm_integrity_module._ParameterValue(
         status="resolved",
         value=" Area.Alarm ",
         source="literal parameter mapping",
         signature="literal:area.alarm",
     )
-    reference_value = analyzer._resolve_mapping_value(instance.parametermappings[1], merged_env)
+    reference_value = analyzer._get_parameter_value(
+        instance,
+        typedef,
+        merged_env,
+        "condition",
+        module_path=["Root", "AlarmA"],
+    )
     assert reference_value == alarm_integrity_module._ParameterValue(
         status="reference",
         source="GLOBAL GlobalCondition",
         signature=identifier_key("GlobalCondition"),
         reference_kind="global",
     )
-    init_mapping = ParameterMapping(
-        target=_varref("Condition"),
-        source_type=MappingSource.VARIABLE,
-        is_duration=False,
-        is_source_global=False,
-        source=_varref("AlarmFlag"),
-        source_literal=None,
+    init_value = analyzer._get_parameter_value(
+        init_instance,
+        typedef,
+        merged_env,
+        "condition",
+        module_path=["Root", "AlarmInit"],
     )
-    assert analyzer._resolve_mapping_value(init_mapping, merged_env) == alarm_integrity_module._ParameterValue(
+    assert init_value == alarm_integrity_module._ParameterValue(
         status="resolved",
         value=True,
         source="init value of variable AlarmFlag",
         signature=identifier_key("AlarmFlag"),
         reference_kind="local",
     )
-    dotted_mapping = ParameterMapping(
-        target=_varref("Condition"),
-        source_type=MappingSource.VARIABLE,
-        is_duration=False,
-        is_source_global=False,
-        source=_varref("Alarm.Flag"),
-        source_literal=None,
+    dotted_value = analyzer._get_parameter_value(
+        dotted_instance,
+        typedef,
+        merged_env,
+        "condition",
+        module_path=["Root", "AlarmDotted"],
     )
-    assert analyzer._resolve_mapping_value(dotted_mapping, merged_env) == alarm_integrity_module._ParameterValue(
+    assert dotted_value == alarm_integrity_module._ParameterValue(
         status="reference",
         source="mapped variable reference Alarm.Flag",
         signature=identifier_key("Alarm.Flag"),
         reference_kind="local",
     )
-    assert (
-        analyzer._resolve_mapping_value(
-            ParameterMapping(
-                target=_varref("Condition"),
-                source_type=MappingSource.VARIABLE,
-                is_duration=False,
-                is_source_global=False,
-                source=None,
-                source_literal=None,
-            ),
-            merged_env,
-        )
-        is None
-    )
-
-    assert analyzer._find_parameter_mapping(instance.parametermappings, "TAG") is instance.parametermappings[0]
-    assert analyzer._find_parameter_mapping(instance.parametermappings, "missing") is None
-    assert analyzer._find_variable(typedef.moduleparameters, "severity") is not None
-    assert analyzer._find_variable(typedef.moduleparameters, "missing") is None
-    assert analyzer._get_parameter_value(instance, typedef, merged_env, "tag") == literal_value
     unresolved_value = analyzer._get_parameter_value(
-        ModuleTypeInstance(
-            header=_hdr("AlarmB"),
-            moduletype_name="EventDetector1",
-            parametermappings=[
-                ParameterMapping(
-                    target=_varref("Condition"),
-                    source_type=MappingSource.VARIABLE,
-                    is_duration=False,
-                    is_source_global=False,
-                    source=None,
-                    source_literal=None,
-                )
-            ],
-        ),
+        unresolved_instance,
         typedef,
         merged_env,
         "condition",
+        module_path=["Root", "AlarmB"],
     )
     assert unresolved_value.status == "unresolved_mapping"
-    assert analyzer._get_parameter_value(instance, None, merged_env, "tag").status == "resolved"
-    assert analyzer._get_parameter_value(instance, None, merged_env, "severity").status == "unknown"
-    assert analyzer._get_parameter_value(
-        ModuleTypeInstance(header=_hdr("AlarmC"), moduletype_name="EventDetector1", parametermappings=[]),
+    assert (
+        analyzer._get_parameter_value(
+            instance,
+            None,
+            merged_env,
+            "tag",
+            module_path=["Root", "AlarmA"],
+        ).status
+        == "resolved"
+    )
+    assert (
+        analyzer._get_parameter_value(
+            instance,
+            None,
+            merged_env,
+            "severity",
+            module_path=["Root", "AlarmA"],
+        ).status
+        == "unknown"
+    )
+    default_value = analyzer._get_parameter_value(
+        default_instance,
         typedef,
         merged_env,
         "severity",
-    ).source == ("default parameter value on EventDetector1")
-    not_configured_typedef = _event_detector_typedef(with_default_priority=False)
-    assert (
-        analyzer._get_parameter_value(
-            ModuleTypeInstance(header=_hdr("AlarmD"), moduletype_name="EventDetector1", parametermappings=[]),
-            not_configured_typedef,
-            merged_env,
-            "severity",
-        ).status
-        == "not_configured"
+        module_path=["Root", "AlarmC"],
+    )
+    assert default_value == alarm_integrity_module._ParameterValue(
+        status="resolved",
+        value=2,
+        source="default parameter value on EventDetector1",
+        signature="literal:2",
     )
 
 
-def test_alarm_integrity_contract_parameter_value_handles_missing_formals_and_unset_defaults(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    analyzer = _root_alarm_analyzer()
-    instance = _mapped_detector_instance()
+def test_alarm_integrity_parameter_contract_handles_missing_formals_and_unset_defaults() -> None:
+    typedef = ModuleTypeDef(
+        name="EventDetector1",
+        moduleparameters=[
+            Variable(name="Tag", datatype=ScalarDatatype.TAGSTRING),
+            Variable(name="Condition", datatype=ScalarDatatype.TAGSTRING, init_value="  Area.Alarm  "),
+        ],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Root.s",
+    )
+    instance = ModuleTypeInstance(header=_hdr("AlarmA"), moduletype_name="EventDetector1", parametermappings=[])
+    bp = BasePicture(
+        header=_hdr("Root"),
+        origin_file="Root.s",
+        moduletype_defs=[typedef],
+        submodules=[instance],
+    )
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(bp)
     module_path = ["Root", "AlarmA"]
 
-    def install_formals(formals: tuple[SimpleNamespace, ...]) -> None:
-        def fake_contract(*_args: object, **_kwargs: object) -> SimpleNamespace:
-            return SimpleNamespace(mappings=(), formals=formals)
+    missing = analyzer._get_parameter_value(instance, typedef, {}, "Missing", module_path=module_path)
+    assert missing == alarm_integrity_module._ParameterValue(status="unknown")
 
-        monkeypatch.setattr(alarm_integrity_module, "module_contract", fake_contract)
+    unset = analyzer._get_parameter_value(instance, typedef, {}, "Tag", module_path=module_path)
+    assert unset == alarm_integrity_module._ParameterValue(status="not_configured")
 
-    install_formals(())
-    no_type = analyzer._contract_parameter_value(instance, None, {}, "Tag", module_path=module_path)
-    assert no_type == alarm_integrity_module._ParameterValue(status="unknown")
+    defaulted = analyzer._get_parameter_value(instance, typedef, {}, "Condition", module_path=module_path)
+    assert defaulted == alarm_integrity_module._ParameterValue(
+        status="resolved",
+        value="  Area.Alarm  ",
+        source="default parameter value on EventDetector1",
+        signature="literal:area.alarm",
+    )
 
-    typedef = _event_detector_typedef(with_default_priority=True)
-    missing_formal = analyzer._contract_parameter_value(instance, typedef, {}, "Tag", module_path=module_path)
-    assert missing_formal == alarm_integrity_module._ParameterValue(status="unknown")
-
-    install_formals((SimpleNamespace(name="Tag", initializer=None),))
-    unset_formal = analyzer._contract_parameter_value(instance, typedef, {}, "Tag", module_path=module_path)
-    assert unset_formal is not None
-    assert unset_formal.status == "not_configured"
-
-    install_formals((SimpleNamespace(name="Tag", initializer="  Area.Alarm  "),))
-    defaulted = analyzer._contract_parameter_value(instance, typedef, {}, "Tag", module_path=module_path)
-    assert defaulted is not None
-    assert defaulted.status == "resolved"
-    assert defaulted.value == "  Area.Alarm  "
-    assert defaulted.source == "default parameter value on EventDetector1"
+    assert analyzer._get_parameter_value(
+        instance, None, {}, "Condition", module_path=module_path
+    ) == alarm_integrity_module._ParameterValue(status="unknown")
+    assert analyzer._get_parameter_value(
+        instance, None, {}, "Tag", module_path=module_path
+    ) == alarm_integrity_module._ParameterValue(status="unknown")
+    assert analyzer._get_parameter_value(instance, typedef, {}, "Tag") == alarm_integrity_module._ParameterValue(
+        status="unknown"
+    )
 
 
 def test_alarm_integrity_contract_mapping_value_handles_literal_and_reference_edges() -> None:
@@ -816,7 +880,6 @@ def test_alarm_integrity_skips_candidates_without_a_tag_or_condition_signal() ->
 def test_alarm_integrity_candidate_labels_and_unknown_moduletypes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(BasePicture(header=_hdr("Root"), origin_file="Root.s"))
     env = {identifier_key("CondA"): Variable(name="CondA", datatype=ScalarDatatype.BOOLEAN, init_value=True)}
     typedef = _event_detector_typedef(with_default_priority=True)
     instance = ModuleTypeInstance(
@@ -840,6 +903,13 @@ def test_alarm_integrity_candidate_labels_and_unknown_moduletypes(
             ),
         ],
     )
+    bp = BasePicture(
+        header=_hdr("Root"),
+        origin_file="Root.s",
+        moduletype_defs=[typedef],
+        submodules=[instance],
+    )
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(bp)
 
     def _resolve_to_typedef(_inst: ModuleTypeInstance, _current_library: str | None) -> ModuleTypeDef | None:
         return typedef
@@ -907,7 +977,10 @@ def test_alarm_integrity_candidate_labels_and_unknown_moduletypes(
         None,
     )
     assert suppressed_candidate is None
-    assert analyzer._get_parameter_value(instance, typedef, env, "missing").status == "unknown"
+    assert (
+        analyzer._get_parameter_value(instance, typedef, env, "missing", module_path=["Root", "AlarmA"]).status
+        == "unknown"
+    )
     assert analyzer._condition_key(alarm_integrity_module._ParameterValue(status="unknown")) is None
     assert (
         analyzer._condition_key(alarm_integrity_module._ParameterValue(status="reference", signature="literal:none"))
@@ -1031,9 +1104,6 @@ def test_alarm_integrity_duplicate_emitters_report_locations_and_messages() -> N
 
 
 def test_alarm_integrity_only_accepts_known_eventlib_detector_moduletypes(monkeypatch: pytest.MonkeyPatch) -> None:
-    bp = BasePicture(header=_hdr("Root"), origin_file="Root.s")
-    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(bp)
-    env = {identifier_key("CondA"): Variable(name="CondA", datatype=ScalarDatatype.BOOLEAN, init_value=True)}
     instance = ModuleTypeInstance(
         header=_hdr("Detector"),
         moduletype_name="Whatever",
@@ -1070,6 +1140,15 @@ def test_alarm_integrity_only_accepts_known_eventlib_detector_moduletypes(monkey
             modulecode=None,
             origin_file="Root.s",
         )
+
+    bp = BasePicture(
+        header=_hdr("Root"),
+        origin_file="Root.s",
+        moduletype_defs=[_typedef_for("Whatever")],
+        submodules=[instance],
+    )
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(bp)
+    env = {identifier_key("CondA"): Variable(name="CondA", datatype=ScalarDatatype.BOOLEAN, init_value=True)}
 
     known_detectors = {
         "Event1",

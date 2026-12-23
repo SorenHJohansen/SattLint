@@ -243,7 +243,10 @@ def test_instances_inside_modules_and_moduletype_defs_are_checked() -> None:
         modulecode=None,
         origin_file="Root.s",
     )
-    picture = _picture([_moduletype("dim16"), moduletype], [panel, rack])
+    picture = _picture(
+        [_moduletype("dim16"), moduletype],
+        [panel, rack, _instance("ContainerInst", "Container")],
+    )
 
     issues = analyze_library_contracts(picture).issues
 

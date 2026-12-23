@@ -6,19 +6,16 @@ from dataclasses import dataclass
 from sattlint.parser_api import (
     BasePicture,
     ContractMapping,
-    ContractQueryError,
     FrameModule,
     MappingSource,
-    MappingSourceKind,
     ModuleCode,
     ModuleTypeDef,
     ModuleTypeInstance,
-    ParameterMapping,
     SingleModule,
     Variable,
-    module_contract,
 )
 
+from ..models.project_graph import ProjectGraph
 from ..resolution import (
     SemanticSession,
     varname_base,
@@ -27,7 +24,7 @@ from ..resolution import (
 from ..resolution import (
     moduletype_label as format_moduletype_label,
 )
-from ..utils.casefolding import casefold_key, identifier_equal, identifier_key
+from ..utils.casefolding import casefold_key, identifier_key
 from . import _alarm_path_traversal as _alarm_path_traversal_module
 from ._alarm_composite_tags import (
     CompositeReferenceKind,
@@ -41,6 +38,7 @@ from ._alarm_composite_tags import (
     literal_signature,
 )
 from .framework import AnalysisContext, Issue, format_report_header
+from .shared._contract_parameters import ContractParameterLookup, contract_mapping_value
 from .shared._walk_utils import walk_nested_modules_with_state
 from .shared.variable_utils import matches_root_origin, merge_variable_env
 
@@ -178,9 +176,11 @@ class AlarmIntegrityAnalyzer:
         unavailable_libraries: set[str] | None = None,
         *,
         analyzed_target_is_library: bool = False,
+        graph: ProjectGraph | None = None,
     ) -> None:
         self.bp = base_picture
-        self._semantic = SemanticSession(base_picture)
+        self._semantic = SemanticSession(base_picture, graph=graph)
+        self._parameters = ContractParameterLookup(base_picture, self._semantic)
         self._unavailable_libraries = unavailable_libraries or set()
         self._analyzed_target_is_library = analyzed_target_is_library
         self._issues: list[Issue] = []
@@ -500,162 +500,51 @@ class AlarmIntegrityAnalyzer:
         *,
         module_path: list[str] | None = None,
     ) -> _ParameterValue:
-        contract_value = self._contract_parameter_value(
-            inst,
-            mt_def,
-            env,
-            parameter_name,
-            module_path=module_path,
-        )
-        if contract_value is not None:
-            return contract_value
-        mapping = self._find_parameter_mapping(inst.parametermappings, parameter_name)
-        if mapping is not None:
-            resolved = self._resolve_mapping_value(mapping, env)
-            if resolved is not None:
-                return resolved
-            return _ParameterValue(status="unresolved_mapping")
-
-        if mt_def is None:
+        del inst
+        parameter = self._parameters.parameter(parameter_name, module_path=module_path)
+        if parameter is None:
             return _ParameterValue(status="unknown")
-
-        param = self._find_variable(mt_def.moduleparameters, parameter_name)
-        if param is None:
-            return _ParameterValue(status="unknown")
-        if param.init_value is not None:
+        if parameter.kind == "mapping" and parameter.mapping is not None:
+            return self._contract_mapping_value(parameter.mapping, env)
+        if parameter.kind == "default":
+            if mt_def is None:
+                return _ParameterValue(status="unknown")
             return _ParameterValue(
                 status="resolved",
-                value=param.init_value,
+                value=parameter.initializer,
                 source=f"default parameter value on {format_moduletype_label(mt_def)}",
-                signature=self._literal_signature(param.init_value),
+                signature=self._literal_signature(parameter.initializer),
             )
-        return _ParameterValue(status="not_configured")
-
-    def _contract_parameter_value(
-        self,
-        inst: ModuleTypeInstance,
-        mt_def: ModuleTypeDef | None,
-        env: dict[str, Variable],
-        parameter_name: str,
-        *,
-        module_path: list[str] | None,
-    ) -> _ParameterValue | None:
-        index = self._semantic.index
-        if index is None or module_path is None:
-            return None
-        try:
-            contract = module_contract(
-                index,
-                unit=self._semantic.unit_name,
-                instance_path=self._semantic.module_tree_path(module_path),
-            )
-        except ContractQueryError:
-            return None
-        wanted = identifier_key(parameter_name)
-        mapping = next(
-            (item for item in contract.mappings if item.selected and identifier_key(item.target_name) == wanted),
-            None,
-        )
-        if mapping is not None:
-            return self._contract_mapping_value(mapping, env)
-        if mt_def is None:
-            return _ParameterValue(status="unknown")
-        formal = next(
-            (item for item in contract.formals if identifier_key(item.name) == wanted),
-            None,
-        )
-        if formal is None:
-            return _ParameterValue(status="unknown")
-        if formal.initializer is not None:
-            return _ParameterValue(
-                status="resolved",
-                value=formal.initializer,
-                source=f"default parameter value on {format_moduletype_label(mt_def)}",
-                signature=self._literal_signature(formal.initializer),
-            )
-        return _ParameterValue(status="not_configured")
+        if parameter.kind == "not_configured":
+            if mt_def is None:
+                return _ParameterValue(status="unknown")
+            return _ParameterValue(status="not_configured")
+        return _ParameterValue(status="unknown")
 
     def _contract_mapping_value(
         self,
         mapping: ContractMapping,
         env: dict[str, Variable],
     ) -> _ParameterValue:
-        if mapping.source_kind is MappingSourceKind.LITERAL:
-            value = mapping.literal_value if mapping.literal_value is not None else mapping.source_literal
-            if value is None:
-                return _ParameterValue(status="unresolved_mapping")
-            return _ParameterValue(
-                status="resolved",
-                value=value,
-                source="literal parameter mapping",
-                signature=self._literal_signature(value),
-            )
-        full_ref = ".".join(mapping.source_path) if mapping.source_path else (mapping.source_text or "")
-        if not full_ref:
+        value = contract_mapping_value(mapping)
+        if value.kind == "empty_literal" or value.kind == "missing_reference":
             return _ParameterValue(status="unresolved_mapping")
-        signature = identifier_key(full_ref)
-        if mapping.source_kind is MappingSourceKind.GLOBAL:
-            return _ParameterValue(
-                status="reference",
-                source=f"GLOBAL {full_ref}",
-                signature=signature,
-                reference_kind="global",
-            )
-        if "." not in full_ref and ":" not in full_ref:
-            variable = env.get(identifier_key(full_ref))
-            if variable is not None and variable.init_value is not None:
-                return _ParameterValue(
-                    status="resolved",
-                    value=variable.init_value,
-                    source=f"init value of variable {variable.name}",
-                    signature=signature,
-                    reference_kind="local",
-                )
-        return _ParameterValue(
-            status="reference",
-            source=f"mapped variable reference {full_ref}",
-            signature=signature,
-            reference_kind="local",
-        )
-
-    def _find_parameter_mapping(
-        self,
-        mappings: list[ParameterMapping] | None,
-        parameter_name: str,
-    ) -> ParameterMapping | None:
-        wanted = identifier_key(parameter_name)
-        for mapping in mappings or []:
-            target_name = varname_base(mapping.target)
-            if target_name is not None and target_name == wanted:
-                return mapping
-        return None
-
-    def _resolve_mapping_value(
-        self,
-        mapping: ParameterMapping,
-        env: dict[str, Variable],
-    ) -> _ParameterValue | None:
-        if mapping.source_type == MappingSource.VALUE:
+        if value.kind == "literal":
             return _ParameterValue(
                 status="resolved",
-                value=mapping.source_literal,
+                value=value.literal,
                 source="literal parameter mapping",
-                signature=self._literal_signature(mapping.source_literal),
+                signature=self._literal_signature(value.literal),
             )
-
-        full_ref = varname_full(mapping.source)
-        if not full_ref:
-            return None
-
+        full_ref = value.reference
         signature = identifier_key(full_ref)
-        if mapping.is_source_global:
+        if value.is_global:
             return _ParameterValue(
                 status="reference",
                 source=f"GLOBAL {full_ref}",
                 signature=signature,
                 reference_kind="global",
             )
-
         if "." not in full_ref and ":" not in full_ref:
             variable = env.get(identifier_key(full_ref))
             if variable is not None and variable.init_value is not None:
@@ -666,23 +555,12 @@ class AlarmIntegrityAnalyzer:
                     signature=signature,
                     reference_kind="local",
                 )
-
         return _ParameterValue(
             status="reference",
             source=f"mapped variable reference {full_ref}",
             signature=signature,
             reference_kind="local",
         )
-
-    def _find_variable(
-        self,
-        variables: list[Variable] | None,
-        wanted_name: str,
-    ) -> Variable | None:
-        for variable in variables or []:
-            if identifier_equal(variable.name, wanted_name):
-                return variable
-        return None
 
     def _tag_key(self, value: _ParameterValue) -> str | None:
         if isinstance(value.value, str) and value.value.strip():
@@ -922,12 +800,15 @@ def analyze_alarm_integrity(
     debug: bool = False,
     unavailable_libraries: set[str] | None = None,
     analyzed_target_is_library: bool = False,
+    *,
+    graph: ProjectGraph | None = None,
 ) -> AlarmIntegrityReport:
     _ = debug
     analyzer = AlarmIntegrityAnalyzer(
         base_picture,
         unavailable_libraries=unavailable_libraries,
         analyzed_target_is_library=analyzed_target_is_library,
+        graph=graph,
     )
     analyzer.run()
     return AlarmIntegrityReport(
@@ -943,4 +824,5 @@ def run(context: AnalysisContext) -> AlarmIntegrityReport:
         debug=context.debug,
         unavailable_libraries=context.unavailable_libraries,
         analyzed_target_is_library=context.target_is_library,
+        graph=context.graph,
     )

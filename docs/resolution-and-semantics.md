@@ -159,6 +159,18 @@ when the parser selects one.
 The analyzer adapter resolves module types through the loaded parser project
 and records whether the selected definition belongs to the analyzed origin.
 
+## Module contracts
+
+The parser's `module_contract` projection describes one module definition or
+concrete instance: its formals and defaults, selected parameter mappings,
+resolved literal and reference sources, and parameter bindings. Analyzers that
+need configured parameter values, including library contract identity checks
+and alarm integrity, read those facts through one shared adapter over the
+loaded parser project and its index. A synthetic definition path is mapped to
+its concrete instance before querying the contract. A path with no contract is
+treated as unconfigured instead of being re-resolved from AST parameter
+mappings.
+
 ## Datatype leaf indexing
 
 The variable analyzer builds a compact prefix index over datatype leaf fields.

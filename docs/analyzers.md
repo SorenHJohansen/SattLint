@@ -382,6 +382,9 @@ Checks alarm blocks and alarm flag writes. It reports:
 - duplicate alarm conditions;
 - an alarm flag that is set but never cleared.
 
+Tag, priority, and condition values come from the parser's resolved module
+contracts and parameter bindings, including library-owned module types.
+
 ## Library contracts
 
 Key: `library-contracts`
@@ -392,7 +395,9 @@ Checks the configured parameters of documented library module types. It reports:
   instance name, because the rack lookup uses that name;
 - a `DispHeader.Usage` value other than `Control`, `Master`, or empty.
 
-Values that come from variables are skipped; only written literals are checked.
+Parameter values come from the parser's resolved module contracts and parameter
+bindings. Values that come from variables are skipped; only written literals
+are checked.
 
 ## Cyclomatic complexity
 

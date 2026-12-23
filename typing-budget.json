@@ -300,6 +300,13 @@
     "pyright": 1,
     "type_ignore": 4
   },
+  "src/sattlint/analyzers/shared/_contract_parameters.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 3,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "src/sattlint/analyzers/shared/_dependency_usage_facts.py": {
     "any": 0,
     "cast": 0,
@@ -1161,10 +1168,10 @@
     "pyright": 0,
     "type_ignore": 0
   },
-  "tests/analyzers/library_contracts/test_contract_resolver_fallback.py": {
+  "tests/analyzers/library_contracts/test_contract_parameter_parity.py": {
     "any": 0,
     "cast": 0,
-    "object": 5,
+    "object": 0,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1241,7 +1248,7 @@
   "tests/analyzers/test_alarm_integrity.py": {
     "any": 0,
     "cast": 4,
-    "object": 13,
+    "object": 11,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1415,8 +1422,8 @@
   },
   "tests/analyzers/test_root_rules_coverage.py": {
     "any": 0,
-    "cast": 1,
-    "object": 4,
+    "cast": 4,
+    "object": 2,
     "pyright": 1,
     "type_ignore": 0
   },

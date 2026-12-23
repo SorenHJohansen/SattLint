@@ -427,6 +427,10 @@ def test_duplicate_message_tag_reports_fully_literal_tags_across_typedef_scopes(
                 [_opmessage_instance("MsgB", prefix_literal="Area", ack="Alarm1", info="InfoB")],
             ),
         ],
+        submodules=[
+            ModuleTypeInstance(header=_hdr("UnitAInst"), moduletype_name="UnitA", parametermappings=[]),
+            ModuleTypeInstance(header=_hdr("UnitBInst"), moduletype_name="UnitB", parametermappings=[]),
+        ],
         origin_file="Root.s",
     )
 
@@ -453,6 +457,10 @@ def test_duplicate_message_tag_unions_locations_across_scope_and_picture_groups(
                 "UnitB",
                 [_opmessage_instance("MsgC", prefix_literal="Area", ack="Alarm1", info="InfoC")],
             ),
+        ],
+        submodules=[
+            ModuleTypeInstance(header=_hdr("UnitAInst"), moduletype_name="UnitA", parametermappings=[]),
+            ModuleTypeInstance(header=_hdr("UnitBInst"), moduletype_name="UnitB", parametermappings=[]),
         ],
         origin_file="Root.s",
     )
@@ -511,6 +519,10 @@ def test_duplicate_message_tag_keeps_typedef_local_prefixes_separate() -> None:
                 modulecode=None,
                 origin_file="Root.s",
             ),
+        ],
+        submodules=[
+            ModuleTypeInstance(header=_hdr("UnitAInst"), moduletype_name="UnitA", parametermappings=[]),
+            ModuleTypeInstance(header=_hdr("UnitBInst"), moduletype_name="UnitB", parametermappings=[]),
         ],
         origin_file="Root.s",
     )

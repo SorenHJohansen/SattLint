@@ -9,19 +9,14 @@ from typing import Literal
 from sattlint.parser_api import (
     BasePicture,
     ContractMapping,
-    ContractQueryError,
-    MappingSource,
-    MappingSourceKind,
     ModuleTypeDef,
     ModuleTypeInstance,
-    ParameterMapping,
-    Variable,
-    module_contract,
 )
 
 from ...models.project_graph import ProjectGraph
-from ...resolution import SemanticSession, varname_base, varname_full
+from ...resolution import SemanticSession
 from ...utils.casefolding import identifier_key
+from ..shared._contract_parameters import ContractParameterLookup, contract_mapping_value
 
 type ParameterValueKind = Literal["literal", "reference", "default", "unknown"]
 
@@ -50,7 +45,8 @@ class ContractResolver:
 
     The index starts from the parsed target and gains every type the project
     graph knows, so a hardware instance imported from a library resolves even
-    when the target unit does not declare the type itself.
+    when the target unit does not declare the type itself. Parameter values come
+    only from the parser's module contracts for the analyzed instances.
     """
 
     def __init__(
@@ -62,6 +58,7 @@ class ContractResolver:
         self._base_picture = base_picture
         self._unavailable_libraries = set(unavailable_libraries or ())
         self._semantic = SemanticSession(base_picture, graph=graph)
+        self._parameters = ContractParameterLookup(base_picture, self._semantic)
 
     def resolve_moduletype(
         self,
@@ -83,124 +80,41 @@ class ContractResolver:
         *,
         module_path: Sequence[str] | None = None,
     ) -> ParameterValue:
-        """Resolve one parameter through the parser contract, then the AST fallback."""
-        contract_value = self._contract_parameter_value(
-            instance,
-            moduletype,
-            parameter_name,
-            module_path=module_path,
-        )
-        if contract_value is not None:
-            return contract_value
+        """Resolve one parameter from the parser contract for the instance.
 
-        mapping = _find_mapping(instance.parametermappings, parameter_name)
-        if mapping is not None:
-            return _mapping_value(mapping)
-
-        parameter = _find_variable(moduletype.moduleparameters, parameter_name)
-        if parameter is None or parameter.init_value is None:
-            return ParameterValue(kind="unknown", display=f"{parameter_name} is not configured")
-        return ParameterValue(
-            kind="default", value=_normalized(parameter.init_value), display=repr(parameter.init_value)
-        )
-
-    def _contract_parameter_value(
-        self,
-        instance: ModuleTypeInstance,
-        moduletype: ModuleTypeDef,
-        parameter_name: str,
-        *,
-        module_path: Sequence[str] | None = None,
-    ) -> ParameterValue | None:
-        index = self._semantic.index
-        if index is None or module_path is None:
-            return None
-        try:
-            contract = module_contract(
-                index,
-                unit=self._semantic.unit_name,
-                instance_path=self._semantic.module_tree_path(module_path),
+        The instance and module type stay in the call shape for the identity
+        checker, but the parser contract is the only source of parameter facts;
+        an unresolved contract or formal is reported as unconfigured.
+        """
+        del instance, moduletype
+        parameter = self._parameters.parameter(parameter_name, module_path=module_path)
+        if parameter is not None and parameter.kind == "mapping" and parameter.mapping is not None:
+            return _contract_mapping_value(parameter.mapping)
+        if parameter is not None and parameter.kind == "default":
+            return ParameterValue(
+                kind="default",
+                value=_normalized(parameter.initializer),
+                display=repr(parameter.initializer),
             )
-        except ContractQueryError:
-            return None
-        wanted = identifier_key(parameter_name)
-        mapping = next(
-            (item for item in contract.mappings if item.selected and identifier_key(item.target_name) == wanted),
-            None,
-        )
-        if mapping is not None:
-            return _contract_mapping_value(mapping)
-        formal = next(
-            (item for item in contract.formals if identifier_key(item.name) == wanted),
-            None,
-        )
-        if formal is None:
-            return ParameterValue(kind="unknown", display=f"{parameter_name} is not configured")
-        if formal.initializer is None:
-            return ParameterValue(kind="unknown", display=f"{parameter_name} is not configured")
-        return ParameterValue(
-            kind="default",
-            value=_normalized(formal.initializer),
-            display=repr(formal.initializer),
-        )
-
-
-def _find_mapping(
-    mappings: list[ParameterMapping] | None,
-    parameter_name: str,
-) -> ParameterMapping | None:
-    wanted = identifier_key(parameter_name)
-    for mapping in mappings or ():
-        target_name = varname_base(mapping.target)
-        if target_name is not None and target_name == wanted:
-            return mapping
-    return None
-
-
-def _mapping_value(mapping: ParameterMapping) -> ParameterValue:
-    if mapping.source_type == MappingSource.VALUE:
-        if mapping.source_literal is None:
-            return ParameterValue(kind="unknown", display="empty literal mapping")
-        return ParameterValue(
-            kind="literal",
-            value=_normalized(mapping.source_literal),
-            display=_display_literal(mapping.source_literal),
-        )
-
-    full_reference = varname_full(mapping.source)
-    if not full_reference:
-        return ParameterValue(kind="unknown", display="unmapped variable reference")
-    normalized = identifier_key(full_reference.strip())
-    if mapping.is_source_global:
-        return ParameterValue(kind="reference", value=normalized, display=f"GLOBAL {full_reference}")
-    return ParameterValue(kind="reference", value=normalized, display=full_reference)
+        return ParameterValue(kind="unknown", display=f"{parameter_name} is not configured")
 
 
 def _contract_mapping_value(mapping: ContractMapping) -> ParameterValue:
-    if mapping.source_kind is MappingSourceKind.LITERAL:
-        value = mapping.literal_value if mapping.literal_value is not None else mapping.source_literal
-        if value is None:
-            return ParameterValue(kind="unknown", display="empty literal mapping")
+    value = contract_mapping_value(mapping)
+    if value.kind == "literal":
         return ParameterValue(
             kind="literal",
-            value=_normalized(value),
-            display=_display_literal(value),
+            value=_normalized(value.literal),
+            display=_display_literal(value.literal),
         )
-    full_reference = ".".join(mapping.source_path) if mapping.source_path else (mapping.source_text or "")
-    if not full_reference:
+    if value.kind == "empty_literal":
+        return ParameterValue(kind="unknown", display="empty literal mapping")
+    if value.kind == "missing_reference":
         return ParameterValue(kind="unknown", display="unmapped variable reference")
-    normalized = identifier_key(full_reference.strip())
-    if mapping.source_kind is MappingSourceKind.GLOBAL:
-        return ParameterValue(kind="reference", value=normalized, display=f"GLOBAL {full_reference}")
-    return ParameterValue(kind="reference", value=normalized, display=full_reference)
-
-
-def _find_variable(variables: list[Variable] | None, wanted_name: str) -> Variable | None:
-    wanted = identifier_key(wanted_name)
-    for variable in variables or ():
-        if identifier_key(variable.name) == wanted:
-            return variable
-    return None
+    normalized = identifier_key(value.reference.strip())
+    if value.is_global:
+        return ParameterValue(kind="reference", value=normalized, display=f"GLOBAL {value.reference}")
+    return ParameterValue(kind="reference", value=normalized, display=value.reference)
 
 
 def _normalized(value: object) -> str:
