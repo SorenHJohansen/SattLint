@@ -687,7 +687,7 @@ def test_load_project_library_target_workspace_program_usage_suppresses_unused_d
     assert unused_fields == {"DrainPipe"}
 
 
-def test_ensure_ast_cache_skips_when_the_parser_cache_is_initialized(tmp_path: Path) -> None:
+def test_refresh_ast_cache_loads_an_initialized_cache_and_prints_diagnostics(tmp_path: Path) -> None:
     lines: list[str] = []
     cache_dir = tmp_path / "cache-dir"
     parser_cache = cache_dir / "file_ast"
@@ -695,23 +695,24 @@ def test_ensure_ast_cache_skips_when_the_parser_cache_is_initialized(tmp_path: P
     (parser_cache / ".parser-identity").write_text("identity", encoding="utf-8")
     loaded: list[str] = []
 
-    def fail_load_project(*_args: object, **_kwargs: object) -> tuple[object, object]:
-        loaded.append("load")
-        raise AssertionError("initialized parser cache must skip the eager refresh")
+    def fake_load_project(_cfg: ConfigDict, target_name: str | None = None, **_kwargs: object) -> tuple[object, object]:
+        loaded.append(str(target_name))
+        return (SimpleNamespace(), SimpleNamespace())
 
-    ok = project_application.ensure_ast_cache(
+    ok = project_application.refresh_ast_cache(
         _config(analyzed_programs_and_libraries=["Fresh"]),
-        load_project_fn=_load_project_double(fail_load_project),
+        load_project_fn=_load_project_double(fake_load_project),
         get_cache_dir_fn=lambda: cache_dir,
         emit_output_fn=lines.append,
     )
 
     assert ok is True
-    assert loaded == []
-    assert lines == ["Parser AST cache is ready; entries are validated on demand."]
+    assert loaded == ["Fresh"]
+    assert any("Refreshing parser AST cache for 1 target(s)..." in line for line in lines)
+    assert any("refresh_ast_ran=true" in line for line in lines)
 
 
-def test_ensure_ast_cache_loads_each_target_and_reports_failures(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+def test_refresh_ast_cache_loads_each_target_and_reports_failures(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     lines: list[str] = []
     load_calls: list[tuple[str, object]] = []
 
@@ -727,7 +728,7 @@ def test_ensure_ast_cache_loads_each_target_and_reports_failures(monkeypatch: py
 
     monkeypatch.setattr(project_application, "emit_output", lambda message: lines.append(message))
 
-    ok = project_application.ensure_ast_cache(
+    ok = project_application.refresh_ast_cache(
         _config(analyzed_programs_and_libraries=["Fresh", "Broken"]),
         load_project_fn=_load_project_double(fake_load_project),
         get_cache_dir_fn=lambda: tmp_path / "cache-dir",
@@ -743,7 +744,7 @@ def test_ensure_ast_cache_loads_each_target_and_reports_failures(monkeypatch: py
     assert any("Failed to refresh parser AST cache for Broken: boom" in line for line in lines)
 
 
-def test_ensure_ast_cache_logs_debug_traceback_on_refresh_failure(
+def test_refresh_ast_cache_logs_debug_traceback_on_refresh_failure(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tmp_path: Path
 ):
     lines: list[str] = []
@@ -758,7 +759,7 @@ def test_ensure_ast_cache_logs_debug_traceback_on_refresh_failure(
     monkeypatch.setattr(project_application, "emit_output", lambda message: lines.append(message))
 
     with caplog.at_level(logging.ERROR, logger="SattLint"):
-        ok = project_application.ensure_ast_cache(
+        ok = project_application.refresh_ast_cache(
             _config(debug=True),
             get_analyzed_targets_fn=lambda _cfg: ["Broken"],
             load_project_fn=_load_project_double(fail_load_project),
@@ -771,8 +772,8 @@ def test_ensure_ast_cache_logs_debug_traceback_on_refresh_failure(
     assert "Traceback (most recent call last)" in caplog.text
 
 
-def test_ensure_ast_cache_returns_true_without_targets() -> None:
-    assert project_application.ensure_ast_cache(_config(), get_analyzed_targets_fn=lambda _cfg: []) is True
+def test_refresh_ast_cache_returns_true_without_targets() -> None:
+    assert project_application.refresh_ast_cache(_config(), get_analyzed_targets_fn=lambda _cfg: []) is True
 
 
 LIBRARY_WITH_UNUSED_SOURCE = """

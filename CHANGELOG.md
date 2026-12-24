@@ -10,6 +10,10 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Added
 
+- Opening a project with debug logging prints one parser cache diagnostics line
+  in the Run log with cache enablement, disabled reason, identity digest and
+  match flag, cache version, entry count, and parser hit, miss, and save
+  counters, without loading the project.
 - Profiling diagnostics now include typed manifest and scan counters, parser
   cache hits and misses, AST decode and freeze durations, and stage timings for
   `sattlint inspect` and `sattlint review`.
@@ -40,6 +44,23 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   parser index and reuse cached module-type definitions, while analyzer status
   updates skip formatting when the sink is disabled. Analyzer report cache
   versions and the resolution foundation pin are refreshed.
+- Opening a project in the interactive shell renders immediately and no longer
+  shows a blocking parser AST refresh modal or loads every target before the
+  shell is interactive. The shell probes selected analyzer reports off the UI
+  thread: a warm valid report cache skips loading the parser project, missing
+  or stale reports trigger a non-blocking background prewarm action with status
+  and Run log progress, and the explicit **Refresh AST cache** action in
+  Configuration Settings loads targets through the parser. The headless
+  `--refresh-ast` switch keeps its behavior.
+- Startup cache diagnostics delegate to the parser's read-only cache status API
+  and report whether the parser cache is enabled, the disabled reason, identity
+  digest and match flag, cache version, and entry count, together with parser
+  AST hit, miss, and save counts, lookup activity, and manifest or report probe
+  counts. Reading them never creates a directory, writes an identity marker,
+  prunes or touches an entry, or opens a writable cache handle.
+- Missing cache directories and ancestors created for the SattLint cache are
+  owner-only, so a group-writable process umask no longer makes the parser
+  disable its AST cache across restarts.
 - Project loading now shares one parser load session and its lookup, sidecar,
   companion, and AST cache handles across a target run, reverse-consumer batch,
   read-only inspect load, and cache refresh. Root inventories, discovery plans,

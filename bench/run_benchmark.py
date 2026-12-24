@@ -1354,7 +1354,7 @@ import json
 import sys
 from pathlib import Path
 
-from sattlint.application.project import ensure_ast_cache
+from sattlint.application import project as project_application
 from sattlint.cli._project import effective_project_config, resolve_project_file
 
 loaded = []
@@ -1363,10 +1363,18 @@ cfg = effective_project_config(resolve_project_file(str(Path(sys.argv[1]).resolv
 
 def fail_load(*_args, **kwargs):
     loaded.append(kwargs.get("target_name"))
-    raise RuntimeError("initialized parser cache must not eagerly load targets")
+    raise RuntimeError("project open must not eagerly load targets")
 
-ok = ensure_ast_cache(cfg, load_project_fn=fail_load, emit_output_fn=lines.append)
-print(json.dumps({"ok": bool(ok), "loaded": loaded, "lines": lines}))
+project_application.load_project = fail_load
+diagnostics = project_application.startup_cache_diagnostics(cfg)
+lines.append(diagnostics.format_line())
+print(json.dumps({
+    "ok": diagnostics.refresh_ast_ran is False,
+    "loaded": loaded,
+    "lines": lines,
+    "parser_cache_enabled": diagnostics.parser_cache.enabled,
+    "parser_cache_identity": diagnostics.parser_cache.identity_digest,
+}))
 """
 
 

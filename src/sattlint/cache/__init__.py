@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import io
@@ -863,9 +864,39 @@ def cache_dir_location() -> Path:
     return base / "sattlint"
 
 
+def _create_missing_directories(directory: Path) -> None:
+    """Create *directory* and missing ancestors with owner-only mode.
+
+    The parser's AST cache refuses any ancestor another user can write, and a
+    plain ``mkdir(parents=True)`` creates intermediate directories with the
+    process umask (commonly group-writable under ``umask 0002``), which makes
+    the parser disable its cache on the first run. Creating only missing levels
+    with ``0700`` keeps a fresh cache private without changing directories the
+    user already owns.
+    """
+    missing: list[Path] = []
+    current = directory
+    while True:
+        try:
+            current.lstat()
+            break
+        except FileNotFoundError:
+            missing.append(current)
+            parent = current.parent
+            if parent == current:
+                break
+            current = parent
+        except OSError:
+            break
+    for item in reversed(missing):
+        with contextlib.suppress(FileExistsError):
+            item.mkdir(mode=0o700)
+
+
 def get_cache_dir() -> Path:
     cache_dir = cache_dir_location()
-    cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _create_missing_directories(cache_dir)
+    cache_dir.mkdir(mode=0o700, exist_ok=True)
     if os.name == "posix":
         cache_dir.chmod(0o700)
     return cache_dir

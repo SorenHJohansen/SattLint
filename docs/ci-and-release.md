@@ -110,7 +110,8 @@ module-type definitions, 600 record definitions, 4,800 concrete contexts,
 14,400 mapping links, and two graphics companions. It runs in every CI
 benchmark job and gates structure floors together with hard peak-RSS and
 wall-time ceilings for analyze, `inspect modules`, `inspect mappings`, and a
-startup `ensure_ast_cache` probe that must not eagerly load targets. See
+startup cache-readiness probe that reports parser cache diagnostics without
+eagerly loading targets. See
 [Development](development.md#structural-fixture) for the local options and
 calibration. The optional local absolute baseline comparison remains separate;
 it needs an explicit `--baseline PATH` recorded on the same fixed machine and

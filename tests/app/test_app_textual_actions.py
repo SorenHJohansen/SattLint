@@ -1295,50 +1295,6 @@ def test_textual_results_no_project_resets_tree_findings_and_state(
     asyncio.run(_run())
 
 
-def test_textual_ast_refresh_failure_reports_issues_without_output(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    app_instance = make_textual_app()
-    written: list[str] = []
-    refreshed: list[Callable[[], object]] = []
-    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
-    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
-    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
-    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
-    monkeypatch.setattr(app_instance, "call_after_refresh", lambda callback: refreshed.append(callback))
-
-    result = app_textual_widgets_module._AstRefreshModalResult(ok=False, output="")
-
-    app_instance._finish_project_ast_refresh(result)
-
-    assert written == [
-        "Parser AST cache refresh reported issues. You can continue; stale entries will rebuild on demand."
-    ]
-    assert app_instance._ast_refresh_pending is False
-    assert len(refreshed) == 1
-
-
-def test_textual_ast_refresh_failure_writes_the_child_output(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    app_instance = make_textual_app()
-    written: list[str] = []
-    monkeypatch.setattr(app_instance, "_write_output", lambda text: written.append(str(text)))
-    monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
-    monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
-    monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
-    monkeypatch.setattr(app_instance, "call_after_refresh", lambda _callback: None)
-
-    result = app_textual_widgets_module._AstRefreshModalResult(ok=False, output="cache line\n")
-
-    app_instance._finish_project_ast_refresh(result)
-
-    assert written == [
-        "cache line",
-        "Parser AST cache refresh reported issues. You can continue; stale entries will rebuild on demand.",
-    ]
-
-
 def test_render_status_message_ignores_an_unmounted_or_incomplete_shell() -> None:
     app_instance = make_textual_app()
     app_instance._render_status_message()
@@ -1483,7 +1439,6 @@ def test_textual_reopening_the_same_configuration_keeps_the_run_log(
     monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
-    monkeypatch.setattr(app_instance, "_start_project_ast_refresh", lambda: None)
 
     project = init_project(tmp_path / "reopened" / ".slproj")
     app_instance._apply_loaded_project(project)

@@ -82,13 +82,15 @@ class CounterSnapshot:
     report_probes: int = 0
     ast_cache_hits: int = 0
     ast_cache_misses: int = 0
+    ast_cache_saves: int = 0
     parser_lookup_hits: int = 0
     parser_lookup_misses: int = 0
     ast_decode_ms: float = 0.0
     ast_freeze_ms: float = 0.0
     parser_cache_enabled: bool | None = None
+    parser_cache_disabled_reason: str | None = None
 
-    def to_dict(self) -> dict[str, int | float | bool | None]:
+    def to_dict(self) -> dict[str, int | float | bool | str | None]:
         return {
             "files_hashed": self.files_hashed,
             "bytes_hashed": self.bytes_hashed,
@@ -98,11 +100,13 @@ class CounterSnapshot:
             "report_probes": self.report_probes,
             "ast_cache_hits": self.ast_cache_hits,
             "ast_cache_misses": self.ast_cache_misses,
+            "ast_cache_saves": self.ast_cache_saves,
             "parser_lookup_hits": self.parser_lookup_hits,
             "parser_lookup_misses": self.parser_lookup_misses,
             "ast_decode_ms": self.ast_decode_ms,
             "ast_freeze_ms": self.ast_freeze_ms,
             "parser_cache_enabled": self.parser_cache_enabled,
+            "parser_cache_disabled_reason": self.parser_cache_disabled_reason,
         }
 
 
@@ -138,8 +142,10 @@ class ParserCounterDelta:
     report_probes: int = 0
     ast_cache_hits: int = 0
     ast_cache_misses: int = 0
+    ast_cache_saves: int = 0
     parser_lookup_hits: int = 0
     parser_lookup_misses: int = 0
     ast_decode_ms: float = 0.0
     ast_freeze_ms: float = 0.0
     parser_cache_enabled: bool | None = None
+    parser_cache_disabled_reason: str | None = None

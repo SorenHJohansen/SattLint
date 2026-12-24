@@ -66,6 +66,9 @@ class ParserLoadStatsSource(Protocol):
     def ast_misses(self) -> int: ...
 
     @property
+    def ast_saves(self) -> int: ...
+
+    @property
     def lookup_hits(self) -> int: ...
 
     @property
@@ -90,11 +93,13 @@ class ScanCounters:
     report_probes: int = 0
     ast_cache_hits: int = 0
     ast_cache_misses: int = 0
+    ast_cache_saves: int = 0
     parser_lookup_hits: int = 0
     parser_lookup_misses: int = 0
     ast_decode_ms: float = 0.0
     ast_freeze_ms: float = 0.0
     parser_cache_enabled: bool | None = None
+    parser_cache_disabled_reason: str | None = None
 
     def snapshot(self) -> CounterSnapshot:
         return CounterSnapshot(
@@ -106,11 +111,13 @@ class ScanCounters:
             report_probes=self.report_probes,
             ast_cache_hits=self.ast_cache_hits,
             ast_cache_misses=self.ast_cache_misses,
+            ast_cache_saves=self.ast_cache_saves,
             parser_lookup_hits=self.parser_lookup_hits,
             parser_lookup_misses=self.parser_lookup_misses,
             ast_decode_ms=round(self.ast_decode_ms, 3),
             ast_freeze_ms=round(self.ast_freeze_ms, 3),
             parser_cache_enabled=self.parser_cache_enabled,
+            parser_cache_disabled_reason=self.parser_cache_disabled_reason,
         )
 
     def add_hashed_file(self, byte_count: int) -> None:
@@ -126,12 +133,14 @@ class ScanCounters:
         self.report_probes += max(delta.report_probes, 0)
         self.ast_cache_hits += max(delta.ast_cache_hits, 0)
         self.ast_cache_misses += max(delta.ast_cache_misses, 0)
+        self.ast_cache_saves += max(delta.ast_cache_saves, 0)
         self.parser_lookup_hits += max(delta.parser_lookup_hits, 0)
         self.parser_lookup_misses += max(delta.parser_lookup_misses, 0)
         self.ast_decode_ms += max(delta.ast_decode_ms, 0.0)
         self.ast_freeze_ms += max(delta.ast_freeze_ms, 0.0)
         if delta.parser_cache_enabled is not None:
             self.parser_cache_enabled = delta.parser_cache_enabled
+            self.parser_cache_disabled_reason = delta.parser_cache_disabled_reason
 
 
 class StageTimer:
@@ -270,6 +279,7 @@ def record_parser_load_stats(
     stats: ParserLoadStatsSource,
     *,
     cache_enabled: bool | None = None,
+    disabled_reason: str | None = None,
 ) -> None:
     """Attach one parser load's work counters and AST cache durations."""
     delta = ParserCounterDelta(
@@ -279,11 +289,13 @@ def record_parser_load_stats(
         sidecar_reads=stats.sidecar_reads,
         ast_cache_hits=stats.ast_hits,
         ast_cache_misses=stats.ast_misses,
+        ast_cache_saves=stats.ast_saves,
         parser_lookup_hits=stats.lookup_hits,
         parser_lookup_misses=stats.lookup_misses,
         ast_decode_ms=max(stats.decode_seconds, 0.0) * 1000.0,
         ast_freeze_ms=max(stats.freeze_seconds, 0.0) * 1000.0,
         parser_cache_enabled=cache_enabled,
+        parser_cache_disabled_reason=disabled_reason,
     )
     for collector in _active_collectors():
         collector.add_parser_counters(delta)

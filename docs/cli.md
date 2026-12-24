@@ -243,7 +243,7 @@ Runs the selected analyzers against the project targets.
 | `--baseline PATH` | Compare the filtered findings with a checked-in baseline and fail only on new or more severe ones. |
 | `--no-cache` | Ignore stored analyzer reports for this run. The parsed project graph is still reused. |
 | `--no-save` | Do not store the run in run history. |
-| `--refresh-ast` | Load each target through the parser instead of reporting a cached target without loading its project. |
+| `--refresh-ast` | Load each target through the parser instead of reporting a cached target without loading its project. The parser still validates its per-file AST cache against the source bytes. |
 | `--progress` | Emit machine-readable progress records on stderr while the run is in progress. |
 | `--diagnostics {full,summary,none}` | Detail of the human-readable report on stderr; default `full`. |
 | `--run-id-file PATH` | Write the saved run ID to `PATH` after the run is stored. |

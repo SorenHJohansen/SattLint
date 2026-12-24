@@ -916,7 +916,7 @@ def test_an_unavailable_cache_directory_skips_the_refresh(tmp_path: Path) -> Non
         loaded.append("load")
         return _picture(), ProjectGraph()
 
-    result = loading_module.ensure_ast_cache(
+    result = loading_module.refresh_ast_cache(
         _project_config(tmp_path, ["TargetA"]),
         get_analyzed_targets_fn=lambda _cfg: ["TargetA"],
         load_project_fn=load_project_fn,

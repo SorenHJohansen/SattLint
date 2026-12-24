@@ -261,6 +261,17 @@ def _is_parser_binding(value: object) -> TypeIs[ParserProjectBinding]:
     return isinstance(value, ParserProjectBinding)
 
 
+def record_project_parser_stats(project: SattLineProject) -> None:
+    """Record one loaded project's parser counters and cache status."""
+    info = project.cache_info
+    reason = info.disabled_reason
+    record_parser_load_stats(
+        project.load_stats,
+        cache_enabled=info.enabled,
+        disabled_reason=None if reason is None else reason.value,
+    )
+
+
 def with_load_session(binding: ParserProjectBinding, session: ProjectLoadSession) -> ParserProjectBinding:
     """Return *binding* bound to *session* for parser and sidecar work."""
     if not _is_parser_binding(binding):
@@ -373,7 +384,7 @@ def _load_parser_project_many(
     for result in results.values():
         project = result.project
         if project is not None:
-            record_parser_load_stats(project.load_stats, cache_enabled=project.cache_info.enabled)
+            record_project_parser_stats(project)
             break
     return results
 
@@ -510,7 +521,7 @@ def _load_project(
                 load_graphics=binding.load_graphics,
                 load_distribution=binding.load_distribution,
             )
-        record_parser_load_stats(project.load_stats, cache_enabled=project.cache_info.enabled)
+        record_project_parser_stats(project)
         return project
     except ModuleTypeCycleError as exc:
         # A self-instantiating module type is not a dependency cycle, so keep

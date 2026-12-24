@@ -13,6 +13,7 @@ from collections import deque
 from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from concurrent.futures import CancelledError as _FutureCancelledError
 from contextlib import redirect_stderr, redirect_stdout, suppress
+from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Protocol, TypeGuard, overload
 
@@ -24,6 +25,7 @@ from textual.widgets import Button, ListItem, ListView, SelectionList
 
 from .. import config as config_module
 from ..application.cancellation import AnalysisCancellation
+from ..application.project import startup_cache_diagnostics
 from ..config._narrow import is_object_list, is_object_mapping, is_object_sequence
 from ..config.analysis import BYTE_LIMIT_CEILINGS, limit_override_notices
 from ..config.string_capacities import (
@@ -32,6 +34,7 @@ from ..config.string_capacities import (
     validate_string_capacities,
 )
 from ..config.types import ConfigDict, ConfigMode
+from ..core.debug import debug_enabled
 from ..project import SattLintProjectFile
 from ..project import load_project as _load_project_fn
 from ..project.io import (
@@ -79,8 +82,6 @@ from ._app_textual_shared import (
     _TextualOutput,
 )
 from ._app_textual_widgets import (
-    _AstRefreshModalResult,
-    _AstRefreshModalScreen,
     _ErrorScreen,
     _InteractionPane,
     _NumberPromptScreen,
@@ -197,7 +198,9 @@ class _ActionsHost(_QueryHost, Protocol):
     _project_path: Path | None
     _config_path: Path | None
     _save_config_fn: Callable[[Path, ConfigDict], None]
-    _ensure_ast_cache_fn: Callable[..., bool] | None
+    _refresh_ast_cache_fn: Callable[..., bool] | None
+    _probe_report_cache_fn: Callable[..., bool] | None
+    _prewarm_report_cache_fn: Callable[..., bool] | None
     _quit_app_error: type[BaseException]
     _startup_output: str
 
@@ -220,7 +223,6 @@ class _ActionsHost(_QueryHost, Protocol):
     _plugins_operation_running: bool
     _cancel_requested: bool
     _error_modal_active: bool
-    _ast_refresh_pending: bool
     _app_settings_unsaved: bool
     _active_cancellation: AnalysisCancellation | None
     _active_job_action_id: str | None
@@ -408,8 +410,14 @@ class _ActionsHost(_QueryHost, Protocol):
     def _toggle_advanced(self) -> None: ...
     def _load_project_object(self, project: SattLintProjectFile, *, prompt_migration: bool = True) -> None: ...
     def _apply_loaded_project(self, project: SattLintProjectFile) -> None: ...
-    def _start_project_ast_refresh(self) -> None: ...
-    def _finish_project_ast_refresh(self, result: _AstRefreshModalResult | None) -> None: ...
+    def _schedule_project_prewarm(self) -> None: ...
+    def _start_project_prewarm_action(
+        self,
+        project_path: Path | None,
+        cfg: ConfigDict,
+        selected_keys: tuple[str, ...],
+    ) -> None: ...
+    def _refresh_ast_cache_action(self) -> None: ...
     def _open_project_browser(self, *, auto_open_single: bool = True) -> None: ...
     def _load_configuration_path(self, path: Path) -> bool: ...
     def _auto_open_only_configuration(self) -> bool: ...
@@ -1467,7 +1475,7 @@ def _has_saved_configurations() -> bool:
 
 
 def _interaction_locked(self: _ActionsHost) -> bool:
-    return not self._project_loaded() or self._ast_refresh_pending
+    return not self._project_loaded()
 
 
 def _refresh_project_scan(self: _ActionsHost) -> None:
@@ -1545,7 +1553,6 @@ def _apply_loaded_project(self: _ActionsHost, project: SattLintProjectFile) -> N
     self._startup_output = ""
     self._seed_analyze_selection(project.analyzers)
     self._refresh_analysis_duration_model()
-    self._ast_refresh_pending = True
     # Reopening the same configuration keeps the Run log; only Clear log
     # removes its text. A different configuration starts with a clean log.
     if project_changed:
@@ -1556,36 +1563,97 @@ def _apply_loaded_project(self: _ActionsHost, project: SattLintProjectFile) -> N
             self._write_output(f"Warning: {warning}")
         for error in self._project_scan_errors:
             self._write_output(f"Error: {error}")
+        if debug_enabled(self._cfg):
+            self._write_output(startup_cache_diagnostics(self._cfg).format_line())
     self._refresh_summary()
     self._refresh_view()
     self._refresh_shell_state()
-    self._start_project_ast_refresh()
-
-
-def _start_project_ast_refresh(self: _ActionsHost) -> None:
-    ensure_fn = self._ensure_ast_cache_fn
-    if ensure_fn is None or not self._setup_has_targets():
-        self._finish_project_ast_refresh(None)
-        return
-    screen = _AstRefreshModalScreen(refresh_fn=lambda emit_status: ensure_fn(self._cfg, emit_output_fn=emit_status))
-    self.push_screen(screen, callback=self._finish_project_ast_refresh)
-
-
-def _finish_project_ast_refresh(self: _ActionsHost, result: _AstRefreshModalResult | None) -> None:
-    self._ast_refresh_pending = False
-    if isinstance(result, _AstRefreshModalResult) and not result.ok:
-        output = result.output.strip("\n")
-        if output:
-            with suppress(NoMatches, WrongType):
-                self._write_output(output)
-        with suppress(NoMatches, WrongType):
-            self._write_output(
-                "Parser AST cache refresh reported issues. You can continue; stale entries will rebuild on demand."
-            )
-    self._refresh_summary()
-    self._refresh_view()
-    self._refresh_shell_state()
+    self._schedule_project_prewarm()
     self.call_after_refresh(self._focus_startup_control)
+
+
+def _schedule_project_prewarm(self: _ActionsHost) -> None:
+    """Probe the report cache off the UI thread and prewarm only when stale."""
+    probe_fn = self._probe_report_cache_fn
+    prewarm_fn = self._prewarm_report_cache_fn
+    if probe_fn is None or prewarm_fn is None:
+        return
+    if not self._project_loaded() or not self._setup_has_targets():
+        return
+    if debug_enabled(self._cfg):
+        return
+    selected_keys = tuple(self._selected_analyzer_keys())
+    if not selected_keys:
+        return
+    cfg = deepcopy(self._cfg)
+    project_path = self._project_path
+
+    def _probe() -> None:
+        try:
+            needs_prewarm = bool(probe_fn(cfg, selected_keys))
+        except Exception:
+            _LOGGER.debug("Analysis report cache probe failed", exc_info=True)
+            return
+        if not needs_prewarm:
+            return
+        self._call_on_ui(self._start_project_prewarm_action, project_path, cfg, selected_keys)
+
+    self._start_action_thread(_probe, label="Probe analysis cache", action_id="action-prewarm-probe")
+
+
+def _start_project_prewarm_action(
+    self: _ActionsHost,
+    project_path: Path | None,
+    cfg: ConfigDict,
+    selected_keys: tuple[str, ...],
+) -> None:
+    prewarm_fn = self._prewarm_report_cache_fn
+    if prewarm_fn is None or self._project_path != project_path or self._busy or not self._project_loaded():
+        return
+
+    def _run_prewarm() -> None:
+        ok = bool(prewarm_fn(cfg, selected_keys, emit_output_fn=self._emit_output_from_thread))
+        if ok:
+            self._call_on_ui(self.set_status, "Analysis cache prewarmed.", "success")
+        else:
+            self._call_on_ui(
+                self.set_status,
+                "Analysis cache prewarm reported issues. You can continue; reports rebuild on demand.",
+                "warning",
+            )
+
+    self._start_action("Prewarm analysis cache", _run_prewarm, action_id="action-prewarm")
+
+
+def _refresh_ast_cache_action(self: _ActionsHost) -> None:
+    """Explicitly load every target through the parser AST cache."""
+    if self._busy:
+        self._write_output("Another action is still running. Wait for it to finish first.")
+        return
+    if not self._project_loaded():
+        self.set_status("Open a configuration before refreshing the parser AST cache.", "warning")
+        return
+    if not self._setup_has_targets():
+        self.set_status("No configured analysis targets are available for the cache refresh.", "warning")
+        return
+    refresh_fn = self._refresh_ast_cache_fn
+    if refresh_fn is None:
+        self._write_output("Parser AST cache refresh is unavailable in this session.")
+        return
+    cfg = deepcopy(self._cfg)
+
+    def _run_refresh() -> None:
+        ok = refresh_fn(cfg, emit_output_fn=self._emit_output_from_thread)
+        if ok:
+            self._call_on_ui(self.set_status, "Parser AST cache refreshed.", "success")
+        else:
+            self._call_on_ui(
+                self.set_status,
+                "Parser AST cache refresh reported issues. You can continue; stale entries will rebuild on demand.",
+                "warning",
+            )
+
+    self._start_action("Refresh parser AST cache", _run_refresh, action_id="action-refresh-ast")
 
 
 def _load_configuration_path(self: _ActionsHost, path: Path) -> bool:
@@ -1968,6 +2036,7 @@ def _refresh_shell_state(self: _ActionsHost) -> None:  # noqa: PLR0915
         "setup-edit-icf-dir",
         "setup-toggle-mode",
         "setup-target-browse",
+        "setup-refresh-ast-cache",
     ):
         _query_required(self, f"#{btn_id}", Button).disabled = toolbar_disabled or not setup_view or interaction_locked
     _query_required(self, "#setup-edit-other-lib-dirs-remove", Button).disabled = (
@@ -2070,6 +2139,7 @@ def on_button_pressed(self: _ActionsHost, event: Button.Pressed) -> None:
         ),
         "setup-edit-other-lib-dirs-remove": self._remove_other_lib_dir,
         "setup-toggle-mode": self._toggle_setup_mode,
+        "setup-refresh-ast-cache": self._refresh_ast_cache_action,
         "setup-edit-icf-dir": lambda: self._open_dir_picker("icf_dir", label="icf_dir"),
         "settings-toggle-run-history": lambda: self._toggle_app_section_flag(
             "run_history", "enabled", label="run history"
@@ -2141,8 +2211,7 @@ if TYPE_CHECKING:
         def _focus_setup_start_control(self) -> None: ...
         def _interaction_locked(self) -> bool: ...
         def _load_project_object(self, project: SattLintProjectFile) -> None: ...
-        def _start_project_ast_refresh(self) -> None: ...
-        def _finish_project_ast_refresh(self, result: _AstRefreshModalResult | None) -> None: ...
+        def _refresh_ast_cache_action(self) -> None: ...
         def _open_project_browser(self, *, auto_open_single: bool = True) -> None: ...
         def _load_configuration_path(self, path: Path) -> bool: ...
         def _auto_open_only_configuration(self) -> bool: ...
@@ -2221,8 +2290,9 @@ else:
         _toggle_advanced = _toggle_advanced
         _load_project_object = _load_project_object
         _apply_loaded_project = _apply_loaded_project
-        _start_project_ast_refresh = _start_project_ast_refresh
-        _finish_project_ast_refresh = _finish_project_ast_refresh
+        _schedule_project_prewarm = _schedule_project_prewarm
+        _start_project_prewarm_action = _start_project_prewarm_action
+        _refresh_ast_cache_action = _refresh_ast_cache_action
         _open_project_browser = _open_project_browser
         _load_configuration_path = _load_configuration_path
         _auto_open_only_configuration = _auto_open_only_configuration

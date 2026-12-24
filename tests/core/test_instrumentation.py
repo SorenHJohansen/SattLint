@@ -38,6 +38,7 @@ class _FakeParserLoadStats:
         self.bytes_hashed = 4096
         self.ast_hits = 7
         self.ast_misses = 2
+        self.ast_saves = 4
         self.lookup_hits = 5
         self.lookup_misses = 3
         self.decode_seconds = decode_seconds
@@ -78,14 +79,17 @@ def test_counter_values_clamp_negative_inputs_and_round_durations() -> None:
         report_probes=6,
         ast_cache_hits=7,
         ast_cache_misses=8,
+        ast_cache_saves=6,
         parser_lookup_hits=9,
         parser_lookup_misses=10,
         ast_decode_ms=1.23456,
         ast_freeze_ms=-2.0,
         parser_cache_enabled=True,
+        parser_cache_disabled_reason=None,
     )
     counters.add_parser_counters(delta)
     counters.add_parser_counters(ParserCounterDelta(parser_cache_enabled=None, ast_cache_hits=1))
+    counters.add_parser_counters(ParserCounterDelta(parser_cache_enabled=False, parser_cache_disabled_reason="privacy"))
 
     snapshot = counters.snapshot()
 
@@ -97,12 +101,16 @@ def test_counter_values_clamp_negative_inputs_and_round_durations() -> None:
     assert snapshot.report_probes == 6
     assert snapshot.ast_cache_hits == 8
     assert snapshot.ast_cache_misses == 8
+    assert snapshot.ast_cache_saves == 6
     assert snapshot.parser_lookup_hits == 9
     assert snapshot.parser_lookup_misses == 10
     assert snapshot.ast_decode_ms == 1.235
     assert snapshot.ast_freeze_ms == 0.0
-    assert snapshot.parser_cache_enabled is True
+    assert snapshot.parser_cache_enabled is False
+    assert snapshot.parser_cache_disabled_reason == "privacy"
     assert snapshot.to_dict()["files_hashed"] == 2
+    assert snapshot.to_dict()["ast_cache_saves"] == 6
+    assert snapshot.to_dict()["parser_cache_disabled_reason"] == "privacy"
 
 
 def test_parser_load_stats_feed_parser_counters_and_ast_durations() -> None:
@@ -116,11 +124,13 @@ def test_parser_load_stats_feed_parser_counters_and_ast_durations() -> None:
     assert snapshot.sidecar_reads == 3
     assert snapshot.ast_cache_hits == 7
     assert snapshot.ast_cache_misses == 2
+    assert snapshot.ast_cache_saves == 4
     assert snapshot.parser_lookup_hits == 5
     assert snapshot.parser_lookup_misses == 3
     assert snapshot.ast_decode_ms == 250.0
     assert snapshot.ast_freeze_ms == 0.0
     assert snapshot.parser_cache_enabled is True
+    assert snapshot.parser_cache_disabled_reason is None
 
 
 def test_helpers_are_noops_without_an_active_session() -> None:

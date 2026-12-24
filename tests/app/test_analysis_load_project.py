@@ -281,8 +281,8 @@ def test_load_program_ast_returns_loaded_program(monkeypatch: pytest.MonkeyPatch
     assert result[1].view.program_names() == ("TargetA",)
 
 
-def test_ensure_ast_cache_returns_true_without_targets():
-    assert project_application.ensure_ast_cache(_config(), get_analyzed_targets_fn=lambda _cfg: []) is True
+def test_refresh_ast_cache_returns_true_without_targets():
+    assert project_application.refresh_ast_cache(_config(), get_analyzed_targets_fn=lambda _cfg: []) is True
 
 
 def test_load_project_collects_stage_timings(monkeypatch: pytest.MonkeyPatch):

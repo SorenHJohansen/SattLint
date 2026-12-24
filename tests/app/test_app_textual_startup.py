@@ -15,6 +15,7 @@ import pytest
 from sattlint import ui as app_textual
 from sattlint.analyzers.framework import AnalyzerSpec
 from sattlint.application import analyze as analyze_application
+from sattlint.application import prewarm as prewarm_application
 from sattlint.cli import interaction as cli_interaction
 from sattlint.cli import startup as app
 from sattlint.cli.interaction import MenuInteraction
@@ -219,7 +220,7 @@ def test_run_interactive_session_dispatches_to_textual_shell(monkeypatch: pytest
     assert seen["get_enabled_analyzers_fn"] is _enabled_analyzers
 
 
-def test_run_textual_shell_passes_ensure_ast_cache_fn_to_app(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_textual_shell_passes_refresh_ast_cache_fn_to_app(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, object] = {}
     events: list[tuple[str, object]] = []
 
@@ -235,12 +236,12 @@ def test_run_textual_shell_passes_ensure_ast_cache_fn_to_app(monkeypatch: pytest
 
     monkeypatch.setattr(app_textual_module, "SattLintTextualApp", FakeMainApp)
 
-    def _ensure_ast_cache(_cfg: ConfigDict, *, emit_output_fn: object | None = None) -> bool:
+    def _refresh_ast_cache(_cfg: ConfigDict, *, emit_output_fn: object | None = None) -> bool:
         return True
 
     app_textual.run_textual_shell(
         typed_cfg({"debug": False}),
-        ensure_ast_cache_fn=_ensure_ast_cache,
+        refresh_ast_cache_fn=_refresh_ast_cache,
         set_textual_menu_interaction_fn=lambda interaction: events.append(("set-interaction", interaction is not None)),
         clear_textual_menu_interaction_fn=lambda: events.append(("clear-interaction", True)),
         summarize_targets_fn=lambda _cfg: "targets",
@@ -249,7 +250,9 @@ def test_run_textual_shell_passes_ensure_ast_cache_fn_to_app(monkeypatch: pytest
         quit_app_error=RuntimeError,
     )
 
-    assert seen["ensure_ast_cache_fn"] is _ensure_ast_cache
+    assert seen["refresh_ast_cache_fn"] is _refresh_ast_cache
+    assert seen["probe_report_cache_fn"] is prewarm_application.report_cache_needs_prewarm
+    assert seen["prewarm_report_cache_fn"] is prewarm_application.prewarm_project_reports
     assert seen["main-run"] is True
     assert any(event == "set-interaction" for event, _value in events)
     assert events[-1] == ("clear-interaction", True)
@@ -272,7 +275,7 @@ def test_run_textual_shell_passes_app_config_without_startup_refresh(monkeypatch
 
     app_textual.run_textual_shell(
         typed_cfg({"debug": False}),
-        ensure_ast_cache_fn=lambda _cfg, *, emit_output_fn=None: False,
+        refresh_ast_cache_fn=lambda _cfg, *, emit_output_fn=None: False,
         set_textual_menu_interaction_fn=lambda _interaction: None,
         clear_textual_menu_interaction_fn=lambda: None,
         summarize_targets_fn=lambda _cfg: "targets",
@@ -283,8 +286,8 @@ def test_run_textual_shell_passes_app_config_without_startup_refresh(monkeypatch
 
     assert seen["cfg"] == {"debug": False}
     assert seen["main_run"] is True
-    assert "ensure_ast_cache_fn" in seen
-    assert callable(seen["ensure_ast_cache_fn"])
+    assert "refresh_ast_cache_fn" in seen
+    assert callable(seen["refresh_ast_cache_fn"])
 
 
 @pytest.mark.parametrize(
@@ -514,7 +517,7 @@ def test_textual_startup_auto_opens_the_only_saved_configuration(
     asyncio.run(_run())
 
 
-def test_textual_startup_auto_open_refreshes_the_ast_cache_when_targets_exist(
+def test_textual_startup_auto_open_does_not_refresh_the_ast_cache(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     projects_dir = tmp_path / "target-saved"
@@ -525,21 +528,21 @@ def test_textual_startup_auto_open_refreshes_the_ast_cache_when_targets_exist(
     monkeypatch.setattr("sattlint.config.paths.get_projects_dir", lambda: projects_dir)
     refreshed: list[object] = []
 
-    def _ensure_ast_cache(cfg: ConfigDict, *, emit_output_fn: object | None = None) -> bool:
+    def _refresh_ast_cache(cfg: ConfigDict, *, emit_output_fn: object | None = None) -> bool:
         refreshed.append(cfg)
         return True
 
     async def _run() -> None:
-        app_instance = make_textual_app(project=False, ensure_ast_cache_fn=_ensure_ast_cache)
+        app_instance = make_textual_app(project=False, refresh_ast_cache_fn=_refresh_ast_cache)
         async with app_instance.run_test() as pilot:
-            for _ in range(10):
-                await pilot.pause()
-                if not app_instance._ast_refresh_pending:
-                    break
+            await pilot.pause()
+            await pilot.pause()
 
             assert app_instance._project_path == project.path
-            assert refreshed == [app_instance._cfg]
-            assert app_instance._ast_refresh_pending is False
+            assert refreshed == []
+            assert app_instance._busy is False
+            assert app_instance._interaction_locked() is False
+            assert len(app_instance.screen_stack) == 1
 
     asyncio.run(_run())
 

@@ -1,11 +1,9 @@
 # pyright: reportPrivateUsage=false, reportUnknownLambdaType=false, reportUnknownArgumentType=false
-"""Dialogs, error modals, and the AST refresh modal."""
+"""Dialogs, error modals, and file pickers."""
 
 from __future__ import annotations
 
 import asyncio
-import logging
-import threading
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -40,74 +38,6 @@ __all__ = [
 ]
 
 
-def test_textual_ast_refresh_modal_renders_only_the_status_tail() -> None:
-    modal = app_textual_widgets_module._AstRefreshModalScreen(refresh_fn=lambda _emit_status: True)
-    modal._status_lines = [f"line {index}" for index in range(modal._RENDERED_STATUS_TAIL + 25)]
-
-    rendered = modal._render_status_text()
-
-    assert "25 earlier line(s) hidden" in rendered
-    assert rendered.endswith(f"line {modal._RENDERED_STATUS_TAIL + 24}")
-    assert "line 0\n" not in rendered
-
-
-def test_textual_ast_refresh_modal_keeps_a_large_failure_report_on_screen() -> None:
-    release_refresh = threading.Event()
-    results: list[object] = []
-
-    def _refresh(emit_status: Callable[..., None]) -> bool:
-        emit_status("Loading Demo... (1/1)")
-        emit_status("\n".join(f"  - dependency{index}" for index in range(300)))
-        release_refresh.wait(timeout=10)
-        return False
-
-    async def _run() -> None:
-        app_instance = app_textual.SattLintTextualApp(
-            cfg=typed_cfg({}),
-            summarize_targets_fn=lambda _cfg: "targets",
-            save_config_fn=lambda _path, _cfg: None,
-            config_path=None,
-            quit_app_error=RuntimeError,
-        )
-        modal = app_textual_widgets_module._AstRefreshModalScreen(refresh_fn=_refresh)
-
-        try:
-            async with app_instance.run_test(size=(80, 24)) as pilot:
-                await pilot.pause()
-                app_instance.push_screen(modal, callback=results.append)
-                for _ in range(20):
-                    await pilot.pause()
-                    if "dependency299" in str(modal._render_status_text()):
-                        break
-
-                dialog = modal.query_one("#ast-refresh-dialog")
-                log_region = modal.query_one("#ast-refresh-log")
-                assert dialog.region.height <= app_instance.size.height
-                assert dialog.region.width <= app_instance.size.width
-                # The oversized report scrolls inside the dialog instead of
-                # pushing the dialog past the bottom of the terminal.
-                assert log_region.virtual_size.height > log_region.region.height
-                assert app_instance.focused is modal.query_one("#ast-refresh-close")
-
-                # The report is reachable with the keyboard, not just clipped.
-                log_region.focus()
-                await pilot.pause()
-                await pilot.press("pagedown")
-                await pilot.pause()
-                assert log_region.scroll_offset.y > 0
-
-                await pilot.press("escape")
-                for _ in range(10):
-                    await pilot.pause()
-                    if results:
-                        break
-                assert results == [None]
-        finally:
-            release_refresh.set()
-
-    asyncio.run(_run())
-
-
 def test_confirm_screen_without_a_note_answers_no() -> None:
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
@@ -139,85 +69,6 @@ def test_confirm_screen_ignores_an_unrelated_button(monkeypatch: pytest.MonkeyPa
     modal.on_button_pressed(Button.Pressed(Button("Other", id="confirm-other")))
 
     assert dismissed == []
-
-
-def test_textual_ast_refresh_modal_ignores_a_result_after_close(monkeypatch: pytest.MonkeyPatch) -> None:
-    dismissed: list[object] = []
-    modal = app_textual_widgets_module._AstRefreshModalScreen(refresh_fn=lambda _emit_status: True)
-    monkeypatch.setattr(modal, "query_one", lambda *_args, **_kwargs: SimpleNamespace(update=lambda _text: None))
-    monkeypatch.setattr(modal, "dismiss", lambda result: dismissed.append(result))
-
-    modal.action_close()
-    modal._update_status("late line")
-    modal._finish_refresh(ok=False, exc=None)
-
-    assert dismissed == [None]
-    assert modal._refresh_failed is True
-    assert modal._render_status_text() == "Starting parser AST cache refresh..."
-
-
-def test_textual_ast_refresh_modal_records_exception_and_dismisses(monkeypatch: pytest.MonkeyPatch) -> None:
-    status_updates: list[str] = []
-    dismissed: list[object] = []
-
-    modal = app_textual_widgets_module._AstRefreshModalScreen(
-        refresh_fn=lambda _emit_status: (_ for _ in ()).throw(RuntimeError("boom"))
-    )
-
-    monkeypatch.setattr(
-        modal,
-        "query_one",
-        lambda *_args, **_kwargs: SimpleNamespace(update=lambda text: status_updates.append(str(text))),
-    )
-    monkeypatch.setattr(modal, "dismiss", lambda result: dismissed.append(result))
-    # Run the UI hop inline: this test covers the refresh failure path, and the
-    # worker thread has no running app to marshal onto.
-    monkeypatch.setattr(modal, "_call_on_ui", lambda callback, *args, **kwargs: callback(*args, **kwargs))
-
-    modal._run_refresh()
-
-    assert len(dismissed) == 1
-    result = dismissed[0]
-    assert getattr(result, "ok", True) is False
-    assert "Parser AST cache refresh failed: boom" in getattr(result, "output", "")
-    assert modal._refresh_failed is True
-    assert isinstance(modal._refresh_exception, RuntimeError)
-
-
-def test_textual_ast_refresh_modal_propagates_type_errors(monkeypatch: pytest.MonkeyPatch) -> None:
-    modal = app_textual_widgets_module._AstRefreshModalScreen(
-        refresh_fn=lambda _emit_status: (_ for _ in ()).throw(TypeError("bad refresh wiring"))
-    )
-
-    monkeypatch.setattr(
-        modal,
-        "query_one",
-        lambda *_args, **_kwargs: SimpleNamespace(update=lambda _text: None),
-    )
-    monkeypatch.setattr(modal, "dismiss", lambda _result: None)
-    # Run the UI hop inline so the recorded failure reaches this assertion.
-    monkeypatch.setattr(modal, "_call_on_ui", lambda callback, *args, **kwargs: callback(*args, **kwargs))
-
-    modal._run_refresh()
-
-    assert modal._refresh_failed is True
-    assert isinstance(modal._refresh_exception, TypeError)
-
-
-def test_textual_ast_refresh_modal_skips_ui_callback_without_running_app(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    invoked: list[str] = []
-    modal = app_textual_widgets_module._AstRefreshModalScreen(refresh_fn=lambda _emit_status: True)
-    # A constructed but unstarted app is what the worker thread sees here:
-    # dispatching onto it raises RuntimeError, exactly like a vanished app.
-    modal._parent = App[object]()
-
-    with caplog.at_level(logging.DEBUG, logger=app_textual_widgets_module.__name__):
-        modal._call_on_ui(invoked.append, "ignored")
-
-    assert invoked == []
-    assert any("Skipping UI callback" in record.getMessage() for record in caplog.records)
 
 
 def test_textual_open_help_popup_propagates_type_errors(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1558,84 +1409,6 @@ def test_textual_project_picker_highlight_ignores_other_lists(tmp_path: Path) ->
     asyncio.run(_run())
 
 
-def test_textual_ast_refresh_close_button_can_be_used_twice() -> None:
-    release_refresh = threading.Event()
-
-    def _refresh(_emit_status: Callable[..., None]) -> bool:
-        release_refresh.wait(timeout=10)
-        return True
-
-    async def _run() -> None:
-        app_instance = make_textual_app(project=False)
-        modal = app_textual_widgets_module._AstRefreshModalScreen(refresh_fn=_refresh)
-        results: list[object] = []
-
-        try:
-            async with app_instance.run_test() as pilot:
-                app_instance.push_screen(modal, callback=results.append)
-                await pilot.pause()
-
-                await pilot.click("#ast-refresh-close")
-                await pilot.pause()
-                assert results == [None]
-                assert modal._dismissed is True
-
-                modal.action_close()
-                await pilot.pause()
-                assert results == [None]
-
-                release_refresh.set()
-                await pilot.pause()
-                assert results == [None]
-        finally:
-            release_refresh.set()
-
-    asyncio.run(_run())
-
-
-def test_textual_ast_refresh_status_handles_loading_and_blank_lines(monkeypatch: pytest.MonkeyPatch) -> None:
-    modal = app_textual_widgets_module._AstRefreshModalScreen(refresh_fn=lambda _emit_status: True)
-    updates: dict[str, str] = {}
-
-    def _fake_query(selector: str, *_args: object, **_kwargs: object) -> SimpleNamespace:
-        return SimpleNamespace(update=lambda text: updates.__setitem__(selector, str(text)))
-
-    monkeypatch.setattr(modal, "query_one", _fake_query)
-
-    modal._update_status("")
-    assert updates == {}
-
-    modal._update_status("Loading target Alpha")
-    assert modal._activity_line == "Loading target Alpha"
-    assert updates["#ast-refresh-activity"] == "Loading target Alpha"
-
-    modal._update_status("first line\n\nsecond line")
-    assert modal._status_lines[-3:] == ["first line", "", "second line"]
-    assert modal._activity_line is None
-    assert updates["#ast-refresh-activity"] == ""
-    assert updates["#ast-refresh-status"] == modal._render_status_text()
-
-
-def test_textual_ast_refresh_emit_status_ignores_empty_payloads(monkeypatch: pytest.MonkeyPatch) -> None:
-    modal = app_textual_widgets_module._AstRefreshModalScreen(refresh_fn=lambda _emit_status: True)
-    updates: dict[str, str] = {}
-
-    def _fake_query(selector: str, *_args: object, **_kwargs: object) -> SimpleNamespace:
-        return SimpleNamespace(update=lambda text: updates.__setitem__(selector, str(text)))
-
-    monkeypatch.setattr(modal, "query_one", _fake_query)
-    monkeypatch.setattr(modal, "_call_on_ui", lambda callback, *args, **kwargs: callback(*args, **kwargs))
-
-    modal._emit_status()
-    modal._emit_status(None, "   ")
-    assert modal._status_lines == ["Starting parser AST cache refresh..."]
-    assert updates == {}
-
-    modal._emit_status("Loaded", "  target Alpha \n")
-    assert modal._status_lines[-1] == "Loaded target Alpha"
-    assert "#ast-refresh-status" in updates
-
-
 def _pressed(button_id: str) -> app_textual_widgets_module._ButtonBase.Pressed:
     return app_textual_widgets_module._ButtonBase.Pressed(app_textual_widgets_module._ButtonBase(id=button_id))
 
@@ -1822,16 +1595,6 @@ def test_textual_project_picker_ignores_actions_without_a_selection(tmp_path: Pa
             assert app_instance.screen is screen
 
     asyncio.run(_run())
-
-
-def test_textual_ast_refresh_ignores_other_button_ids() -> None:
-    modal = app_textual_widgets_module._AstRefreshModalScreen(refresh_fn=lambda _emit_status: True)
-    dismissed: list[object] = []
-    modal.dismiss = lambda result: dismissed.append(result)  # type: ignore[method-assign]
-
-    modal.on_button_pressed(_pressed("ast-refresh-other"))
-
-    assert dismissed == []
 
 
 def test_the_supported_textual_range_matches_the_declared_dependency() -> None:

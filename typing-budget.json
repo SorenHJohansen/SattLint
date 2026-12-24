@@ -1115,7 +1115,7 @@
   "src/sattlint/ui/_app_textual_widgets.py": {
     "any": 0,
     "cast": 0,
-    "object": 10,
+    "object": 7,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -1724,7 +1724,7 @@
   "tests/app/test_analysis_project_cache.py": {
     "any": 0,
     "cast": 2,
-    "object": 33,
+    "object": 32,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1773,7 +1773,7 @@
   "tests/app/test_app_textual_actions.py": {
     "any": 0,
     "cast": 5,
-    "object": 97,
+    "object": 96,
     "pyright": 1,
     "type_ignore": 5
   },
@@ -1819,6 +1819,13 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/app/test_app_textual_open_cache.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 16,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/app/test_app_textual_plugins.py": {
     "any": 0,
     "cast": 0,
@@ -1857,7 +1864,7 @@
   "tests/app/test_app_textual_setup.py": {
     "any": 0,
     "cast": 0,
-    "object": 33,
+    "object": 32,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1913,9 +1920,9 @@
   "tests/app/test_app_textual_widgets.py": {
     "any": 0,
     "cast": 10,
-    "object": 49,
+    "object": 39,
     "pyright": 1,
-    "type_ignore": 3
+    "type_ignore": 2
   },
   "tests/app/test_application_checks_coverage.py": {
     "any": 0,
@@ -2659,6 +2666,13 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/project/test_parser_cache_reuse.py": {
+    "any": 0,
+    "cast": 6,
+    "object": 11,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/project/test_parser_diagnostic_counts.py": {
     "any": 0,
     "cast": 0,
@@ -2691,6 +2705,13 @@
     "any": 0,
     "cast": 1,
     "object": 2,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/project/test_report_cache_prewarm.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 6,
     "pyright": 1,
     "type_ignore": 0
   },

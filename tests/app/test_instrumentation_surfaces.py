@@ -98,9 +98,11 @@ def test_inspect_profile_emits_stage_timings_and_counters(
         "report_probes",
         "ast_cache_hits",
         "ast_cache_misses",
+        "ast_cache_saves",
         "ast_decode_ms",
         "ast_freeze_ms",
         "parser_cache_enabled",
+        "parser_cache_disabled_reason",
     } <= set(counters)
 
 

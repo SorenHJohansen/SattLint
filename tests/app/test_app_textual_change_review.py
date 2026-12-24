@@ -579,7 +579,6 @@ def test_loading_another_project_clears_the_last_review_outcome(tmp_path: Path) 
     async def _run() -> None:
         app_instance = make_textual_app(cfg=_CHANGE_REVIEW_CFG, project=False)
         app_instance._last_review_outcome = outcome
-        app_instance._start_project_ast_refresh = lambda: None
 
         async with app_instance.run_test() as pilot:
             await pilot.press("ctrl+5")

@@ -12,6 +12,7 @@ import io
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import redirect_stdout
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any, cast
 
 from sattlint.parser_api import BasePicture
@@ -65,6 +66,7 @@ __all__ = [
     "TargetCompleteness",
     "TargetLoadFailure",
     "_iter_loaded_projects",
+    "active_report_versions",
     "build_run_record",
     "collect_run_checks_result",
     "run_checks",
@@ -81,6 +83,7 @@ def _iter_loaded_projects(
     failure_sink: Callable[[str, LoadFailureDetail], None] | None = None,
     emit_output_fn: Callable[..., None] | None = None,
     progress_fn: ProgressCallback | None = None,
+    get_cache_dir_fn: Callable[[], Path | None] | None = None,
 ) -> Iterator[LoadedProject]:
     return project_application.iter_loaded_projects(
         cfg,
@@ -88,6 +91,7 @@ def _iter_loaded_projects(
         failure_sink=failure_sink,
         emit_output_fn=project_application.emit_output if emit_output_fn is None else emit_output_fn,
         progress_fn=progress_fn,
+        get_cache_dir_fn=get_cache_dir_fn,
     )
 
 
@@ -217,6 +221,11 @@ def _active_report_versions(enabled_analyzers: Iterable[AnalyzerSpec]) -> dict[s
     versions[_COMPLETENESS_ENTRY_KEY] = None
     versions[PRESENTATION_ENTRY_KEY] = None
     return versions
+
+
+def active_report_versions(enabled_analyzers: Iterable[AnalyzerSpec]) -> dict[str, str | None]:
+    """Version markers for every active report family, including reserved entries."""
+    return _active_report_versions(enabled_analyzers)
 
 
 @dataclass(frozen=True, slots=True)
@@ -394,15 +403,16 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
     emit_output: Callable[[str], None] | None = None,
     progress: ProgressCallback | None = None,
     report_detail: ReportDetail = "full",
+    get_cache_dir_fn: Callable[[], Path | None] | None = None,
 ) -> ChecksRunResult:
-    resolved_iter_loaded_projects = (
-        _iter_loaded_projects if iter_loaded_projects_fn is None else iter_loaded_projects_fn
-    )
+    uses_default_loader = iter_loaded_projects_fn is None
+    resolved_iter_loaded_projects = _iter_loaded_projects if uses_default_loader else iter_loaded_projects_fn
     resolved_enabled_analyzers = (
         checks_execution.get_enabled_analyzers if get_enabled_analyzers_fn is None else get_enabled_analyzers_fn
     )
     resolved_target_is_library = _target_is_library if target_is_library_fn is None else target_is_library_fn
     resolved_self_check = config_module.self_check if self_check_fn is None else self_check_fn
+    resolved_get_cache_dir = get_cache_dir_or_none if get_cache_dir_fn is None else get_cache_dir_fn
 
     run_started_at = checks_records.utc_now_iso()
     output_lines: list[str] = []
@@ -415,6 +425,41 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
         output_lines.append(text)
         if emit_output is not None:
             emit_output(text)
+
+    def load_projects(
+        *, emit_output_fn: Callable[[str], None], progress_fn: ProgressCallback | None = None
+    ) -> Iterator[LoadedProject]:
+        if progress_fn is not None:
+            if uses_default_loader and get_cache_dir_fn is not None:
+                return resolved_iter_loaded_projects(
+                    cfg,
+                    refresh_ast=refresh_ast,
+                    failure_sink=load_failures.record,
+                    emit_output_fn=emit_output_fn,
+                    progress_fn=progress_fn,
+                    get_cache_dir_fn=get_cache_dir_fn,
+                )
+            return resolved_iter_loaded_projects(
+                cfg,
+                refresh_ast=refresh_ast,
+                failure_sink=load_failures.record,
+                emit_output_fn=emit_output_fn,
+                progress_fn=progress_fn,
+            )
+        if uses_default_loader and get_cache_dir_fn is not None:
+            return resolved_iter_loaded_projects(
+                cfg,
+                refresh_ast=refresh_ast,
+                failure_sink=load_failures.record,
+                emit_output_fn=emit_output_fn,
+                get_cache_dir_fn=get_cache_dir_fn,
+            )
+        return resolved_iter_loaded_projects(
+            cfg,
+            refresh_ast=refresh_ast,
+            failure_sink=load_failures.record,
+            emit_output_fn=emit_output_fn,
+        )
 
     analysis_settings = cfg.get("analysis")
 
@@ -494,7 +539,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
         use_cache=use_cache,
         debug_enabled_fn=debug_enabled,
         analysis_report_cache_cls=AnalysisReportCache,
-        get_cache_dir_fn=get_cache_dir_or_none,
+        get_cache_dir_fn=resolved_get_cache_dir,
         analyzer_versions=analyzer_versions,
     )
     profiler = profiling_module.create_profiler()
@@ -502,20 +547,9 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
     # project would pay the full parse cost for nothing.
     projects: Iterator[LoadedProject]
     if per_target_analyzers and progress is not None:
-        projects = resolved_iter_loaded_projects(
-            cfg,
-            refresh_ast=refresh_ast,
-            failure_sink=load_failures.record,
-            emit_output_fn=emit_line,
-            progress_fn=progress,
-        )
+        projects = load_projects(emit_output_fn=emit_line, progress_fn=progress)
     elif per_target_analyzers:
-        projects = resolved_iter_loaded_projects(
-            cfg,
-            refresh_ast=refresh_ast,
-            failure_sink=load_failures.record,
-            emit_output_fn=emit_line,
-        )
+        projects = load_projects(emit_output_fn=emit_line)
     else:
         projects = iter(())
     loaded_projects = _iter_tracked_projects(
@@ -541,7 +575,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
         with project_loading_module.parser_discovery_session(
             cfg,
             targets=target_names,
-            get_cache_dir_fn=get_cache_dir_or_none,
+            get_cache_dir_fn=resolved_get_cache_dir,
         ):
             # A target whose selected analyzers all have a proven-current report
             # is reported from the cache. Its parser session is shared with the
@@ -553,6 +587,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
                 execution=execution,
                 project_cache_key_fn=project_application.cache_key_for_target,
                 refresh_ast=refresh_ast,
+                get_cache_dir_fn=resolved_get_cache_dir,
             )
             for probe_name in probes:
                 # A cached target's graph is never loaded, so its counts come
@@ -570,7 +605,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
                 cfg,
                 targets=target_names,
                 skip_targets=tuple(probes),
-                get_cache_dir_fn=get_cache_dir_or_none,
+                get_cache_dir_fn=resolved_get_cache_dir,
             ):
                 for completed_targets, outcome in enumerate(
                     checks_execution.iter_target_outcomes(

@@ -194,7 +194,7 @@ def run_interactive_session(
     quit_app_error: type[BaseException] | None = None,
     get_help_text_fn: Callable[[ConfigDict], str] | None = None,
     has_analyzed_targets_fn: Callable[[ConfigDict], bool] | None = None,
-    ensure_ast_cache_fn: Callable[..., bool] | None = None,
+    refresh_ast_cache_fn: Callable[..., bool] | None = None,
     set_textual_menu_interaction_fn: Callable[[MenuInteraction | None], None] | None = None,
     clear_textual_menu_interaction_fn: Callable[[], None] | None = None,
     analysis_handlers: dict[str, Callable[..., object]] | None = None,
@@ -218,9 +218,9 @@ def run_interactive_session(
         has_analyzed_targets_fn=(
             support_module.has_analyzed_targets if has_analyzed_targets_fn is None else has_analyzed_targets_fn
         ),
-        ensure_ast_cache_fn=project_application.ensure_ast_cache
-        if ensure_ast_cache_fn is None
-        else ensure_ast_cache_fn,
+        refresh_ast_cache_fn=project_application.refresh_ast_cache
+        if refresh_ast_cache_fn is None
+        else refresh_ast_cache_fn,
         set_textual_menu_interaction_fn=(
             set_textual_menu_interaction if set_textual_menu_interaction_fn is None else set_textual_menu_interaction_fn
         ),
