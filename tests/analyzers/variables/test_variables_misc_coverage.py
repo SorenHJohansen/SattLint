@@ -20,7 +20,7 @@ from sattline_parser.models.ast_model import (
     Variable,
 )
 
-from sattlint.analyzers import variables as variables_module
+from sattlint.analyzers.shared import foundation as foundation_module
 from sattlint.analyzers.shared._dependency_usage_facts import FactRef, StatementFact
 from sattlint.analyzers.shared.statement_sites import BlockKind
 from sattlint.analyzers.variables import IssueKind, VariablesAnalyzer, analyze_variables
@@ -350,11 +350,11 @@ def test_artifact_index_skips_moduletype_instances_but_indexes_single_modules() 
     )
     index: dict[str, list[Variable]] = {}
 
-    variables_module._collect_module_vars_for_artifacts(instance, index)
-    variables_module._collect_module_vars_for_artifacts(object(), index)
+    foundation_module._collect_module_vars_for_artifacts(instance, index)
+    foundation_module._collect_module_vars_for_artifacts(object(), index)
     assert index == {}
 
-    variables_module._collect_module_vars_for_artifacts(single, index)
+    foundation_module._collect_module_vars_for_artifacts(single, index)
     assert [variable.name for variable in index[identifier_key("Flag")]] == ["Flag"]
 
 

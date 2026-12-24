@@ -38,6 +38,7 @@ from sattlint.analyzers.same_cycle import analyze_same_cycle
 from sattlint.analyzers.sfc import analyze_sfc
 from sattlint.analyzers.shared.module_code_walk import iter_modulecodes
 from sattlint.analyzers.variables import analyze_variables
+from sattlint.models.project_graph import ProjectGraph
 from sattlint.parser_api import parse_source_text
 
 
@@ -456,7 +457,7 @@ def test_analyze_sfc_reuses_variable_artifacts_when_available(monkeypatch: pytes
     def _recording_builder(
         base_picture: BasePicture,
         *,
-        graph: object | None = None,
+        graph: ProjectGraph | None = None,
     ) -> variables_module.VariableAnalysisArtifacts:
         build_calls.append(base_picture.header.name)
         return original_builder(base_picture, graph=graph)

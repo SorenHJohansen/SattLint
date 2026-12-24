@@ -52,6 +52,7 @@ from ...resolution import (
     expand_leaf_paths_for,
     resolve_record_type,
 )
+from ...resolution import resolve_moduletype_def_strict as _resolve_moduletype_def_strict
 from ...utils.casefolding import identifier_key
 from ._datatype_leaf_index import LeafPathIndex
 from ._variable_module_issue_scan import collect_issues_from_module
@@ -88,17 +89,17 @@ def _default_resolve_moduletype_def_strict(
     source_dependencies: object | None = None,
     respect_privacy: bool = True,
 ) -> ModuleTypeDef:
-    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies, respect_privacy
-    from ...resolution import SemanticSession  # noqa: PLC0415
-
-    result = SemanticSession(base_picture).resolve_moduletype(
+    return _resolve_moduletype_def_strict(
+        base_picture,
         moduletype_name,
         current_library=current_library,
         current_file=current_file,
+        unavailable_libraries=unavailable_libraries,
+        moduletype_index=moduletype_index,
+        library_dependencies=library_dependencies,
+        source_dependencies=source_dependencies,
+        respect_privacy=respect_privacy,
     )
-    if result.moduletype is None:
-        raise ValueError(result.outcome.detail or f"Unknown moduletype {moduletype_name!r}")
-    return result.moduletype
 
 
 resolve_moduletype_def_strict = _default_resolve_moduletype_def_strict

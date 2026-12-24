@@ -12,8 +12,9 @@ from sattlint.parser_api import (
     SingleModule,
 )
 
-from ..resolution import ContextBuilder, ScopeContext
-from .shared.variable_utils import matches_root_origin
+from ...resolution import ContextBuilder, ScopeContext
+from .scope_service import AnalysisScopeService
+from .variable_utils import matches_root_origin
 
 
 class _DependencyUsageScopeState(Protocol):
@@ -74,26 +75,17 @@ class DependencyUsageScopeSupportMixin:
         parent_context: ScopeContext,
         parent_path: list[str],
     ) -> None:
+        scope_service = AnalysisScopeService(self.bp, context_builder=self.context_builder)
         for child in children:
             child_path = [*parent_path, child.header.name]
             if isinstance(child, SingleModule):
-                child_context = self.context_builder.build_for_single(
-                    child,
-                    parent_context,
-                    child_path,
-                    child_path.copy(),
-                )
+                child_context = scope_service.build_single(child, parent_context, child_path)
                 self._walk_module_code(child.modulecode, child_context, child_path)
                 self._walk_modules(child.submodules or [], child_context, child_path)
                 continue
 
             if isinstance(child, FrameModule):
-                frame_context = self.context_builder.build_for_frame(
-                    child,
-                    parent_context,
-                    child_path,
-                    child_path.copy(),
-                )
+                frame_context = scope_service.build_frame(child, parent_context, child_path)
                 self._walk_module_code(child.modulecode, frame_context, child_path)
                 self._walk_modules(child.submodules or [], frame_context, child_path)
                 continue
@@ -120,12 +112,12 @@ class DependencyUsageScopeSupportMixin:
         ):
             return
 
-        typedef_context = self.context_builder.build_for_typedef(
+        scope_service = AnalysisScopeService(self.bp, context_builder=self.context_builder)
+        typedef_context = scope_service.build_typedef_instance(
             moduletype,
             instance,
             parent_context,
-            module_path=child_path,
-            display_module_path=child_path.copy(),
+            child_path,
         )
         self._walk_typedef(moduletype, typedef_context, child_path)
 

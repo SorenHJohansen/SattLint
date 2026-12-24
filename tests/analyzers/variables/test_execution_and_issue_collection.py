@@ -22,6 +22,7 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import NotOp
 
+from sattlint.analyzers.shared.foundation import TypedefUsageKey
 from sattlint.analyzers.variables import (
     IssueKind,
     VariablesAnalyzer,
@@ -32,7 +33,6 @@ from sattlint.analyzers.variables import (
 from sattlint.analyzers.variables import (
     _variables_execution as variables_execution_module,
 )
-from sattlint.analyzers.variables._variables_contracts import TypedefUsageKey
 from sattlint.parser_api import RecordGraph
 from sattlint.reporting.variables_report import (
     FieldPathVariableIssue,

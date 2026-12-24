@@ -12,14 +12,11 @@ from typing import Any, ClassVar, Protocol, cast
 
 from sattlint.parser_api import (
     BasePicture,
-    FrameModule,
     InteractObject,
     ModuleTypeDef,
-    ModuleTypeInstance,
     ParameterMapping,
     RecordGraph,
     ScalarDatatype,
-    SingleModule,
     Variable,
 )
 
@@ -40,16 +37,21 @@ from ...reporting.variables_report import (
     VariablesReport,
     VariableTargetIssue,
 )
-from ...resolution import AccessKind, AmbiguousRecordInfo, CanonicalPath, ContextBuilder, ScopeContext, SemanticSession
+from ...resolution import AccessKind, AmbiguousRecordInfo, CanonicalPath, ContextBuilder, ScopeContext
 from ...utils.casefolding import identifier_key
 from ..framework import (
     AnalysisContext,
     AnalysisSharedArtifacts,
     AnalyzerLifecycleMixin,
-    VariableAnalysisArtifacts,
 )
 from ..shared._dedupe import get_or_register_index
 from ..shared._validators import ContractMappingValidator, MinMaxValidator, StringMappingValidator
+from ..shared.foundation import (
+    TypedefParameterUsageSnapshot,
+    TypedefUsageKey,
+    VariableAnalysisArtifacts,
+    build_variable_analysis_artifacts,
+)
 from ..shared.variable_utils import VariablesConstMixin
 from ._datatype_leaf_index import LeafPathIndex
 from ._usage_tracker import UsageTracker
@@ -60,8 +62,6 @@ from ._variable_traversal_walk import _current_statement_text
 from ._variables_access import VariablesAccessMixin
 from ._variables_analyzer_facade import VariablesAnalyzerFacadeMixin
 from ._variables_contracts import (
-    TypedefParameterUsageSnapshot,
-    TypedefUsageKey,
     VariablesContractsMixin,
 )
 from ._variables_dependency_usage import DependencyParameterFacts
@@ -94,71 +94,9 @@ __all__ = [
     "TraceRecorder",
     "VariablesAnalyzer",
     "analyze_variables",
-    "build_variable_analysis_artifacts",
     "filter_variable_report",
     "run",
 ]
-
-
-def _collect_module_vars_for_artifacts(module: object, any_var_index: dict[str, list[Variable]]) -> None:
-    if isinstance(module, SingleModule):
-        for variable in module.moduleparameters or []:
-            any_var_index.setdefault(identifier_key(variable.name), []).append(variable)
-        for variable in module.localvariables or []:
-            any_var_index.setdefault(identifier_key(variable.name), []).append(variable)
-        for child in module.submodules or []:
-            _collect_module_vars_for_artifacts(child, any_var_index)
-        return
-    if isinstance(module, FrameModule):
-        for child in module.submodules or []:
-            _collect_module_vars_for_artifacts(child, any_var_index)
-        return
-    if isinstance(module, ModuleTypeInstance):
-        return
-
-
-def build_variable_analysis_artifacts(
-    base_picture: BasePicture,
-    *,
-    graph: object | None = None,
-) -> VariableAnalysisArtifacts:
-    dependency_library_display_names: dict[str, str] = {}
-
-    root_origin_lib = getattr(base_picture, "origin_lib", None)
-    if root_origin_lib:
-        dependency_library_display_names[identifier_key(root_origin_lib)] = root_origin_lib
-
-    session = SemanticSession(base_picture, graph=graph)  # type: ignore[arg-type]
-
-    for moduletype in base_picture.moduletype_defs or []:
-        if moduletype.origin_lib:
-            dependency_library_display_names.setdefault(identifier_key(moduletype.origin_lib), moduletype.origin_lib)
-
-    for datatype in base_picture.datatype_defs or []:
-        origin_lib = getattr(datatype, "origin_lib", None)
-        if origin_lib:
-            dependency_library_display_names.setdefault(identifier_key(origin_lib), origin_lib)
-
-    root_parameters = base_picture.moduleparameters or []
-    root_locals = base_picture.localvariables or []
-    root_env = {identifier_key(variable.name): variable for variable in (*root_parameters, *root_locals)}
-    any_var_index: dict[str, list[Variable]] = {}
-    for variable in (*root_parameters, *root_locals):
-        any_var_index.setdefault(identifier_key(variable.name), []).append(variable)
-    for module in base_picture.submodules or []:
-        _collect_module_vars_for_artifacts(module, any_var_index)
-    for moduletype in base_picture.moduletype_defs or []:
-        for variable in moduletype.moduleparameters or []:
-            any_var_index.setdefault(identifier_key(variable.name), []).append(variable)
-        for variable in moduletype.localvariables or []:
-            any_var_index.setdefault(identifier_key(variable.name), []).append(variable)
-
-    return VariableAnalysisArtifacts(
-        record_graph=session.record_graph,
-        dependency_library_display_names=dict(dependency_library_display_names),
-        root_env=dict(root_env),
-        any_var_index={key: tuple(values) for key, values in any_var_index.items()},
-    )
 
 
 def _publish_shared_artifacts(

@@ -55,13 +55,6 @@
     "pyright": 0,
     "type_ignore": 0
   },
-  "src/sattlint/analyzers/_dependency_usage_scope_support.py": {
-    "any": 0,
-    "cast": 0,
-    "object": 0,
-    "pyright": 1,
-    "type_ignore": 0
-  },
   "src/sattlint/analyzers/_registry_dispatch.py": {
     "any": 0,
     "cast": 1,
@@ -148,7 +141,7 @@
   },
   "src/sattlint/analyzers/dataflow/_dataflow_scope_support.py": {
     "any": 0,
-    "cast": 3,
+    "cast": 2,
     "object": 0,
     "pyright": 1,
     "type_ignore": 0
@@ -282,9 +275,16 @@
   "src/sattlint/analyzers/same_cycle.py": {
     "any": 0,
     "cast": 0,
-    "object": 2,
+    "object": 1,
     "pyright": 1,
     "type_ignore": 1
+  },
+  "src/sattlint/analyzers/same_cycle_walk.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 4,
+    "pyright": 1,
+    "type_ignore": 0
   },
   "src/sattlint/analyzers/sfc/__init__.py": {
     "any": 0,
@@ -328,10 +328,45 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "src/sattlint/analyzers/shared/dependency_usage_scope_support.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "src/sattlint/analyzers/shared/foundation.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 1,
+    "pyright": 0,
+    "type_ignore": 0
+  },
   "src/sattlint/analyzers/shared/instance_paths.py": {
     "any": 0,
     "cast": 0,
     "object": 6,
+    "pyright": 0,
+    "type_ignore": 0
+  },
+  "src/sattlint/analyzers/shared/published_facts.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 1,
+    "pyright": 0,
+    "type_ignore": 0
+  },
+  "src/sattlint/analyzers/shared/scope_service.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 1,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "src/sattlint/analyzers/shared/variable_utils.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 2,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -345,9 +380,9 @@
   "src/sattlint/analyzers/variables/__init__.py": {
     "any": 2,
     "cast": 3,
-    "object": 7,
+    "object": 5,
     "pyright": 0,
-    "type_ignore": 1
+    "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variable_issue_collection.py": {
     "any": 0,
@@ -457,9 +492,9 @@
   "src/sattlint/analyzers/variables/_variables_picture_display_support.py": {
     "any": 0,
     "cast": 1,
-    "object": 5,
+    "object": 4,
     "pyright": 1,
-    "type_ignore": 1
+    "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variables_shadowing.py": {
     "any": 0,
@@ -471,9 +506,9 @@
   "src/sattlint/analyzers/variables/_variables_submodules.py": {
     "any": 0,
     "cast": 5,
-    "object": 8,
+    "object": 7,
     "pyright": 1,
-    "type_ignore": 1
+    "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variables_unsafe_defaults.py": {
     "any": 0,
@@ -1010,7 +1045,7 @@
   "src/sattlint/resolution/adapter.py": {
     "any": 0,
     "cast": 2,
-    "object": 9,
+    "object": 16,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1448,10 +1483,17 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/analyzers/test_same_cycle_walk.py": {
+    "any": 0,
+    "cast": 7,
+    "object": 2,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/analyzers/test_sfc.py": {
     "any": 0,
     "cast": 0,
-    "object": 3,
+    "object": 2,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1460,6 +1502,13 @@
     "cast": 0,
     "object": 17,
     "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/analyzers/test_shared_analysis_foundation.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 1,
+    "pyright": 0,
     "type_ignore": 0
   },
   "tests/analyzers/test_string_inference_coverage.py": {

@@ -21,9 +21,8 @@ from ..resolution import (
     varname_base,
     varname_full,
 )
-from ..resolution import (
-    moduletype_label as format_moduletype_label,
-)
+from ..resolution import moduletype_label as format_moduletype_label
+from ..resolution import resolve_moduletype_def_strict as _resolve_moduletype_def_strict
 from ..utils.casefolding import casefold_key, identifier_key
 from . import _alarm_path_traversal as _alarm_path_traversal_module
 from ._alarm_composite_tags import (
@@ -81,15 +80,17 @@ def _default_resolve_moduletype_def_strict(
     source_dependencies: object | None = None,
     respect_privacy: bool = True,
 ) -> ModuleTypeDef:
-    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies, respect_privacy
-    result = SemanticSession(base_picture).resolve_moduletype(
+    return _resolve_moduletype_def_strict(
+        base_picture,
         moduletype_name,
         current_library=current_library,
         current_file=current_file,
+        unavailable_libraries=unavailable_libraries,
+        moduletype_index=moduletype_index,
+        library_dependencies=library_dependencies,
+        source_dependencies=source_dependencies,
+        respect_privacy=respect_privacy,
     )
-    if result.moduletype is None:
-        raise ValueError(result.outcome.detail or f"Unknown moduletype {moduletype_name!r}")
-    return result.moduletype
 
 
 resolve_moduletype_def_strict = _default_resolve_moduletype_def_strict

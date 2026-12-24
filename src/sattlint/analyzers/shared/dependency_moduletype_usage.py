@@ -25,6 +25,7 @@ from sattlint.parser_api import (
 from ...resolution import SemanticSession, varname_full
 from ...utils.casefolding import identifier_key
 from ..framework import published_variable_analyzer
+from .foundation import typedef_usage_key
 from .variable_utils import mapping_target_name
 
 if TYPE_CHECKING:
@@ -120,11 +121,8 @@ def dependency_mapping_accesses(
 
 
 def _cache_key(moduletype: ModuleTypeDef) -> DependencyUsageKey:
-    return (
-        identifier_key(moduletype.origin_lib or ""),
-        identifier_key(moduletype.name),
-        identifier_key(moduletype.origin_file or ""),
-    )
+    key = typedef_usage_key(moduletype)
+    return (key.library, key.name, key.file)
 
 
 def _published_usage(
@@ -134,8 +132,6 @@ def _published_usage(
     published = published_variable_analyzer(None if shared_artifacts is None else shared_artifacts.variable_analyzer)
     if published is None:
         return None
-
-    from ..variables._variables_contracts import typedef_usage_key  # noqa: PLC0415
 
     key = typedef_usage_key(moduletype)
     reads = published.param_reads_by_typedef.get(key)

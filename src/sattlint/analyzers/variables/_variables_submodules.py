@@ -9,6 +9,7 @@ from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Protocol, cast
 
 from sattlint.parser_api import (
+    BasePicture,
     FrameModule,
     ModuleTypeDef,
     ModuleTypeInstance,
@@ -18,11 +19,18 @@ from sattlint.parser_api import (
 )
 
 from ...reporting.variables_report import NestedRecordCandidateIssue
-from ...resolution import ScopeContext, decorate_segment, varname_base, varname_full
+from ...resolution import (
+    ScopeContext,
+    decorate_segment,
+    varname_base,
+    varname_full,
+)
+from ...resolution import resolve_moduletype_def_strict as _resolve_moduletype_def_strict
 from ...resolution.paths import path_startswith_casefold
 from ...utils.casefolding import identifier_key
+from ..shared.foundation import typedef_usage_key
 from ..shared.variable_utils import external_mapping_usage
-from ._variables_contracts import moduletype_resolution_key, typedef_usage_key
+from ._variables_contracts import moduletype_resolution_key
 from ._variables_dependency_usage import (
     apply_dependency_parameter_facts,
     build_dependency_instance_context,
@@ -37,7 +45,7 @@ if TYPE_CHECKING:
 
 
 def _default_resolve_moduletype_def_strict(
-    base_picture: object,
+    base_picture: BasePicture,
     moduletype_name: str,
     *,
     current_library: str | None = None,
@@ -48,17 +56,17 @@ def _default_resolve_moduletype_def_strict(
     source_dependencies: object | None = None,
     respect_privacy: bool = True,
 ) -> ModuleTypeDef:
-    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies, respect_privacy
-    from ...resolution import SemanticSession  # noqa: PLC0415
-
-    result = SemanticSession(base_picture).resolve_moduletype(  # type: ignore[arg-type]
+    return _resolve_moduletype_def_strict(
+        base_picture,
         moduletype_name,
         current_library=current_library,
         current_file=current_file,
+        unavailable_libraries=unavailable_libraries,
+        moduletype_index=moduletype_index,
+        library_dependencies=library_dependencies,
+        source_dependencies=source_dependencies,
+        respect_privacy=respect_privacy,
     )
-    if result.moduletype is None:
-        raise ValueError(result.outcome.detail or f"Unknown moduletype {moduletype_name!r}")
-    return result.moduletype
 
 
 resolve_moduletype_def_strict = _default_resolve_moduletype_def_strict
