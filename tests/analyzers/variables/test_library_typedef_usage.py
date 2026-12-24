@@ -46,12 +46,12 @@ from sattline_parser.models.ast_model import (
     Variable,
 )
 
+from sattlint.analyzers.shared.foundation import TypedefUsageKey
 from sattlint.analyzers.variables import (
     IssueKind,
     VariablesAnalyzer,
     analyze_variables,
 )
-from sattlint.analyzers.variables._variables_contracts import TypedefUsageKey
 from sattlint.reporting.variables_report import DATATYPE_FIELD_ANALYSIS_KINDS
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.parser_project_graph import project_graph_from_pictures

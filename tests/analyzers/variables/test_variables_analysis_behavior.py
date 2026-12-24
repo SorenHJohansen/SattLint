@@ -39,6 +39,7 @@ from sattline_parser.models.ast_model import (
 
 import sattlint.resolution.adapter as adapter_module
 from sattlint.analyzers.framework import AnalysisContext
+from sattlint.analyzers.shared.foundation import typedef_usage_key
 from sattlint.analyzers.shared.instance_paths import rewrite_typedef_paths
 from sattlint.analyzers.variables import IssueKind, VariablesAnalyzer, analyze_variables
 from sattlint.analyzers.variables import _variables_access as access_module
@@ -48,7 +49,6 @@ from sattlint.analyzers.variables import _variables_execution as execution_modul
 from sattlint.analyzers.variables import _variables_submodules as submodules_module
 from sattlint.analyzers.variables._variables_contracts import (
     moduletype_resolution_key,
-    typedef_usage_key,
 )
 from sattlint.analyzers.variables._variables_dependency_usage import (
     walk_dependency_typedef_secure_only,

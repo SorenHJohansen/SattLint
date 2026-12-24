@@ -11,7 +11,7 @@ from sattlint.parser_api import Variable
 from ...reporting.variables_report import VariableIssue
 from ...resolution import AccessGraph, ScopeContext
 from ..shared._validators import ContractMappingValidator, MinMaxValidator, StringMappingValidator
-from ._variables_contracts import TypedefUsageKey
+from ..shared.foundation import TypedefUsageKey
 from ._variables_effect_flow import EffectFlowTracker
 
 

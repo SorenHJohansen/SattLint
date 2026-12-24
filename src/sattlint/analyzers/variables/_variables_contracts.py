@@ -29,6 +29,7 @@ from ...resolution import (
     varname_base,
     varname_full,
 )
+from ...resolution import resolve_moduletype_def_strict as _resolve_moduletype_def_strict
 from ...utils.casefolding import identifier_key
 from ..shared._walk_utils import iter_nested_modules
 from ..shared.variable_utils import mapping_target_name
@@ -49,17 +50,17 @@ def _default_resolve_moduletype_def_strict(
     source_dependencies: object | None = None,
     respect_privacy: bool = True,
 ) -> ModuleTypeDef:
-    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies, respect_privacy
-    from ...resolution import SemanticSession  # noqa: PLC0415
-
-    result = SemanticSession(base_picture).resolve_moduletype(
+    return _resolve_moduletype_def_strict(
+        base_picture,
         moduletype_name,
         current_library=current_library,
         current_file=current_file,
+        unavailable_libraries=unavailable_libraries,
+        moduletype_index=moduletype_index,
+        library_dependencies=library_dependencies,
+        source_dependencies=source_dependencies,
+        respect_privacy=respect_privacy,
     )
-    if result.moduletype is None:
-        raise ValueError(result.outcome.detail or f"Unknown moduletype {moduletype_name!r}")
-    return result.moduletype
 
 
 resolve_moduletype_def_strict = _default_resolve_moduletype_def_strict
@@ -71,41 +72,6 @@ _PARAM_MAPPING_CHECK_ISSUE_KINDS: frozenset[IssueKind] = frozenset(
         IssueKind.MIN_MAX_MAPPING_MISMATCH,
     }
 )
-
-
-@dataclass(frozen=True, slots=True)
-class TypedefUsageKey:
-    """Per-file identity for a module type's usage facts.
-
-    A module type name is only unique inside its library, and one library can
-    hold several files that declare the same name. The library and the file
-    therefore both participate, so usage facts never merge across definitions.
-    Root-owned types carry no library and share the empty string; a definition
-    without a source file shares the empty file.
-    """
-
-    library: str
-    name: str
-    file: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class TypedefParameterUsageSnapshot:
-    """One module parameter's usage flags at a typedef walk boundary."""
-
-    name: str
-    read: bool
-    ui_read: bool
-    non_ui_read: bool
-    written: bool
-
-
-def typedef_usage_key(moduletype: ModuleTypeDef) -> TypedefUsageKey:
-    return TypedefUsageKey(
-        library=identifier_key(moduletype.origin_lib or ""),
-        name=identifier_key(moduletype.name),
-        file=identifier_key(moduletype.origin_file or ""),
-    )
 
 
 def moduletype_resolution_key(

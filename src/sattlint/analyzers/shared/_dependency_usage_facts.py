@@ -20,7 +20,8 @@ from ...core.call_signatures import resolve_call_signature
 from ...core.string_inference import BlockKind, iter_statement_sites
 from ...resolution import ContextBuilder, ScopeContext
 from ...utils.casefolding import identifier_key
-from .._dependency_usage_scope_support import DependencyUsageScopeSupportMixin
+from ..shared.dependency_usage_scope_support import DependencyUsageScopeSupportMixin
+from .scope_service import AnalysisScopeService
 
 
 @dataclass(frozen=True)
@@ -63,7 +64,8 @@ class DependencyUsageFactCollector(DependencyUsageScopeSupportMixin):
         self.bp = base_picture
         self._unavailable_libraries = unavailable_libraries or set()
         self._analyzed_target_is_library = analyzed_target_is_library
-        self.context_builder = ContextBuilder(base_picture)
+        self._scope_service = AnalysisScopeService(base_picture)
+        self.context_builder: ContextBuilder = self._scope_service.context_builder
         self._facts: list[StatementFact] = []
         self._active_typedefs: set[str] = set()
 
@@ -71,17 +73,13 @@ class DependencyUsageFactCollector(DependencyUsageScopeSupportMixin):
         self._walk_root_scope()
         for moduletype in self._iter_root_typedefs():
             module_path = [self.bp.header.name, f"TypeDef:{moduletype.name}"]
-            context = self.context_builder.build_typedef_declaration(
-                moduletype,
-                module_path,
-                module_path.copy(),
-            )
+            context = self._scope_service.build_typedef_declaration(moduletype, module_path)
             self._walk_typedef(moduletype, context, module_path)
         return self._facts
 
     def _walk_root_scope(self) -> None:
         module_path = [self.bp.header.name]
-        context = self.context_builder.build_for_basepicture()
+        context = self._scope_service.build_root()
         self._walk_module_code(self.bp.modulecode, context, module_path)
         self._walk_modules(self.bp.submodules or [], context, module_path)
 

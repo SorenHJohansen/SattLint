@@ -18,8 +18,11 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 from sattlint.parser_api import (
     BasePicture,
+    ConcreteInstanceScopes,
     DataType,
     FrameModule,
+    InstanceBindingResolution,
+    InstanceVariableResolution,
     LeafExpansionIssue,
     LexicalScope,
     MappingSourceKind,
@@ -71,6 +74,7 @@ __all__ = [
     "moduletype_label",
     "resolve_module_path",
     "resolve_moduletype_def",
+    "resolve_moduletype_def_strict",
     "resolve_record_field_datatype",
     "resolve_record_type",
     "varname_base",
@@ -339,6 +343,42 @@ class SemanticSession:
     @property
     def root_backend_path(self) -> tuple[str, ...]:
         return self.scope_graph.root.module_path
+
+    def instance_scopes(self) -> ConcreteInstanceScopes:
+        """Return the parser's cached concrete instance scopes for this unit."""
+        if self._index is None:
+            raise RuntimeError("instance scopes require a parser project index")
+        return self._index.instance_scopes(self.unit_name)
+
+    def resolve_instance_variable(
+        self,
+        instance_path: Sequence[str],
+        source: object,
+    ) -> InstanceVariableResolution:
+        """Resolve one variable reference through the parser's concrete scopes."""
+        return self.instance_scopes().resolve_variable(instance_path, source)
+
+    def resolve_instance_global(
+        self,
+        instance_path: Sequence[str],
+        source: object,
+    ) -> InstanceVariableResolution:
+        """Resolve one global source through the parser's concrete scopes."""
+        return self.instance_scopes().resolve_global(instance_path, source)
+
+    def resolve_instance_mapping(
+        self,
+        instance_path: Sequence[str],
+        formal: object,
+        *,
+        occurrence_index: int | None = None,
+    ) -> InstanceBindingResolution:
+        """Resolve one formal mapping through the parser's concrete scopes."""
+        return self.instance_scopes().resolve_mapping(
+            instance_path,
+            formal,
+            occurrence_index=occurrence_index,
+        )
 
     def record_graph_for(self, moduletype: ModuleTypeDef | None = None) -> RecordGraph:
         if moduletype is not None:
@@ -1401,7 +1441,6 @@ class ContextBuilder:
         instance_path: list[str],
         var_name: str,
         *,
-        root_library: str | None = None,
         graph: ProjectGraph | None = None,
     ) -> Variable | None:
         if not var_name:
@@ -1412,12 +1451,10 @@ class ContextBuilder:
             raw_segments = raw_segments[1:]
         target_segments = raw_segments[:-1] if raw_segments else []
         module_path = [root_name, *target_segments]
-        builder = ContextBuilder(base_picture, root_library=root_library, graph=graph)
-        context = builder.context_at_logical_path(module_path)
-        if context is None:
+        resolution = SemanticSession(base_picture, graph=graph).resolve_instance_global(module_path, var_name)
+        if not resolution.resolved or resolution.declaration is None:
             return None
-        variable, _decl_path, _display = context.resolve_global_name(var_name)
-        return variable
+        return resolution.declaration.declaration
 
     def context_at_logical_path(self, module_path: Sequence[str]) -> ScopeContext | None:
         base_picture = self.bp
@@ -1534,6 +1571,33 @@ def resolve_moduletype_def(
     if result.moduletype is None:
         raise ValueError(result.outcome.detail or f"Unknown moduletype {moduletype_name!r}")
     return result.moduletype
+
+
+def resolve_moduletype_def_strict(
+    base_picture: BasePicture,
+    moduletype_name: str,
+    *,
+    current_library: str | None = None,
+    current_file: str | None = None,
+    unavailable_libraries: object | None = None,
+    moduletype_index: object | None = None,
+    library_dependencies: object | None = None,
+    source_dependencies: object | None = None,
+    respect_privacy: bool = True,
+) -> ModuleTypeDef:
+    """Resolver seam kept at analyzer module level for tests and plugins.
+
+    The parser owns module-type selection through the shared semantic session;
+    legacy lookup hints that the parser no longer consumes are accepted for
+    call compatibility and explicitly ignored here.
+    """
+    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies, respect_privacy
+    return resolve_moduletype_def(
+        base_picture,
+        moduletype_name,
+        current_library=current_library,
+        current_file=current_file,
+    )
 
 
 def resolve_module_path(  # noqa: PLR0915

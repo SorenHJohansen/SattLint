@@ -19,7 +19,6 @@ from sattlint.parser_api import (
     format_expr,
 )
 
-from ...resolution.paths import CanonicalPath
 from ...utils.casefolding import identifier_key
 from ..framework import AnalysisSharedArtifacts, Issue, iter_modulecodes_shared
 from ..shared.ast_node_helpers import is_object_sequence, is_object_tuple
@@ -44,20 +43,6 @@ def _iter_values(value: object) -> list[object]:
     if is_object_sequence(value):
         return value if isinstance(value, list) else list(value)
     return []
-
-
-def paths_conflict(a: CanonicalPath, b: CanonicalPath) -> bool:
-    a_key = a.key()
-    b_key = b.key()
-    if len(a_key) <= len(b_key):
-        return b_key[: len(a_key)] == a_key
-    return a_key[: len(b_key)] == b_key
-
-
-def conflict_rep(a: CanonicalPath, b: CanonicalPath) -> CanonicalPath:
-    if len(a.segments) <= len(b.segments):
-        return a
-    return b
 
 
 def _expr_text(expr: object) -> str:

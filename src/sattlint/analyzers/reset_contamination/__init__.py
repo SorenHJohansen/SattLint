@@ -27,11 +27,12 @@ from sattlint.parser_api import (
 from ...models._variable_issues import DECLARATION_ROLE_LOCAL_VARIABLE
 from ...reporting.variables_report import ResetContaminationIssue, VariableIssue
 from ...resolution import SemanticSession
+from ...resolution import resolve_moduletype_def_strict as _resolve_moduletype_def_strict
 from ...resolution.paths import path_startswith_casefold
 from ...types import VariableId
 from ...utils.casefolding import identifier_key
 from ..framework import AnalysisSharedArtifacts, BasePictureAnalyzer
-from ..shared.variable_utils import matches_root_origin, same_origin_file_stem
+from ..shared.variable_utils import build_local_variable_env, matches_root_origin, same_origin_file_stem
 from ._reset_path_collection import collect_paths_in_modulecode, path_covers_write
 from ._reset_path_state import PathCollectionDebug, WriteEntry, WriteKey, WriteMap
 
@@ -54,15 +55,16 @@ def _default_resolve_moduletype_def_strict(
     library_dependencies: Mapping[str, Iterable[str]] | None = None,
     source_dependencies: Mapping[str, Iterable[str]] | None = None,
 ) -> ModuleTypeDef:
-    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies
-    result = SemanticSession(base_picture).resolve_moduletype(
+    return _resolve_moduletype_def_strict(
+        base_picture,
         moduletype_name,
         current_library=current_library,
         current_file=current_file,
+        unavailable_libraries=unavailable_libraries,
+        moduletype_index=moduletype_index,
+        library_dependencies=library_dependencies,
+        source_dependencies=source_dependencies,
     )
-    if result.moduletype is None:
-        raise ValueError(result.outcome.detail or f"Unknown moduletype {moduletype_name!r}")
-    return result.moduletype
 
 
 resolve_moduletype_def_strict = _default_resolve_moduletype_def_strict
@@ -99,11 +101,7 @@ class ResetContaminationAnalyzer(BasePictureAnalyzer):
             if cached is not None:
                 return cached
 
-        env: dict[str, Variable] = {}
-        for var in moduleparameters or []:
-            env[identifier_key(var.name)] = var
-        for var in localvariables or []:
-            env[identifier_key(var.name)] = var
+        env = build_local_variable_env(moduleparameters, localvariables)
 
         if shared_artifacts is not None:
             shared_artifacts.local_variable_envs[id(owner)] = env

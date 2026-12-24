@@ -32,9 +32,10 @@ from sattlint.analyzers.plugin import (
     register_analyzer,
 )
 from sattlint.analyzers.reset_contamination import ResetContaminationAnalyzer
+from sattlint.analyzers.same_cycle import SameCycleAnalyzer
+from sattlint.analyzers.shared.foundation import build_variable_analysis_artifacts as _build_foundation
 from sattlint.analyzers.shared.variable_utils import VariablesConstMixin
 from sattlint.analyzers.variables import VariablesAnalyzer
-from sattlint.analyzers.variables import build_variable_analysis_artifacts as _build_foundation
 from sattlint.analyzers.variables._variable_issue_collection import VariablesIssueCollectionMixin
 from sattlint.analyzers.variables._variable_traversal import VariablesTraversalMixin
 from sattlint.analyzers.variables._variables_access import VariablesAccessMixin
@@ -237,6 +238,172 @@ def test_reset_contamination_module_uses_single_class_backed_owner() -> None:
     module = ast.parse(module_path.read_text(encoding="utf-8"), filename=str(module_path))
     assert _module_level_private_module_aliases(module) == []
     assert not (ANALYZER_DIR / "_reset_contamination.py").exists()
+
+
+_SHARED_ANALYZER_PACKAGES = frozenset({"framework", "shared"})
+_ANALYZER_MODULE_DOTTED_PREFIX = "sattlint.analyzers."
+
+
+def _analyzer_package(path: Path, analyzer_dir: Path = ANALYZER_DIR) -> str:
+    relative = path.relative_to(analyzer_dir)
+    if len(relative.parts) > 1:
+        return relative.parts[0]
+    return relative.stem
+
+
+def _analyzer_absolute_module(path: Path, analyzer_dir: Path = ANALYZER_DIR) -> str:
+    relative = path.relative_to(analyzer_dir.parents[1])
+    parts = list(relative.with_suffix("").parts)
+    if parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts)
+
+
+def _imported_modules_and_names(
+    path: Path,
+    node: ast.Import | ast.ImportFrom,
+    analyzer_dir: Path = ANALYZER_DIR,
+) -> tuple[list[str], list[str]]:
+    if isinstance(node, ast.Import):
+        return [alias.name for alias in node.names], []
+    base_parts = _analyzer_absolute_module(path, analyzer_dir).split(".")
+    if node.level > 0:
+        upward = node.level - 1 if path.name == "__init__.py" else node.level
+        root_parts = base_parts[: len(base_parts) - upward]
+        root = ".".join(root_parts)
+        imported_module = root if not node.module else f"{root}.{node.module}"
+    else:
+        imported_module = node.module or ""
+    names = [alias.name for alias in node.names]
+    return ([imported_module] if imported_module else []), names
+
+
+def _analyzer_import_targets(path: Path, analyzer_dir: Path = ANALYZER_DIR) -> list[tuple[str, list[str]]]:
+    module = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    targets: list[tuple[str, list[str]]] = []
+    for node in ast.walk(module):
+        if not isinstance(node, ast.Import | ast.ImportFrom):
+            continue
+        modules, names = _imported_modules_and_names(path, node, analyzer_dir)
+        for imported_module in modules:
+            if imported_module.startswith(_ANALYZER_MODULE_DOTTED_PREFIX):
+                targets.append((imported_module, names))
+            elif isinstance(node, ast.ImportFrom) and imported_module == "sattlint.analyzers":
+                for name in names:
+                    targets.append((f"{imported_module}.{name}", []))
+    return targets
+
+
+def _private_analyzer_import_violations(analyzer_dir: Path = ANALYZER_DIR) -> list[str]:
+    violations: list[str] = []
+    for path in sorted(analyzer_dir.rglob("*.py")):
+        source_package = _analyzer_package(path, analyzer_dir)
+        for imported_module, names in _analyzer_import_targets(path, analyzer_dir):
+            remainder = imported_module[len(_ANALYZER_MODULE_DOTTED_PREFIX) :].split(".")
+            if not remainder or not remainder[0]:
+                continue
+            target_package = remainder[0]
+            if target_package == source_package or target_package in _SHARED_ANALYZER_PACKAGES:
+                continue
+            module_segments = remainder[1:]
+            private_module = any(segment.startswith("_") for segment in module_segments)
+            private_name = any(name.startswith("_") for name in names)
+            if private_module or private_name:
+                violations.append(f"{path.relative_to(analyzer_dir)} imports private {imported_module} names={names}")
+    return violations
+
+
+def _shared_policy_import_violations(analyzer_dir: Path = ANALYZER_DIR) -> list[str]:
+    violations: list[str] = []
+    for package in sorted(_SHARED_ANALYZER_PACKAGES):
+        for path in sorted((analyzer_dir / package).rglob("*.py")):
+            for imported_module, _names in _analyzer_import_targets(path, analyzer_dir):
+                remainder = imported_module[len(_ANALYZER_MODULE_DOTTED_PREFIX) :].split(".")
+                if remainder and remainder[0] and remainder[0] not in _SHARED_ANALYZER_PACKAGES:
+                    violations.append(f"{path.relative_to(analyzer_dir)} imports {imported_module}")
+    return violations
+
+
+def test_analyzer_packages_import_each_other_only_through_public_or_shared_surfaces() -> None:
+    assert _private_analyzer_import_violations() == []
+
+
+def test_shared_foundation_packages_do_not_import_analyzer_policy() -> None:
+    assert _shared_policy_import_violations() == []
+
+
+def test_private_import_guard_covers_root_level_analyzer_modules(tmp_path: Path) -> None:
+    analyzer_dir = tmp_path / "src" / "sattlint" / "analyzers"
+    (analyzer_dir / "producer").mkdir(parents=True)
+    (analyzer_dir / "producer" / "__init__.py").write_text("", encoding="utf-8")
+    (analyzer_dir / "producer" / "_private.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (analyzer_dir / "root_consumer.py").write_text(
+        "from .producer._private import VALUE\n",
+        encoding="utf-8",
+    )
+    (analyzer_dir / "shared").mkdir()
+    (analyzer_dir / "shared" / "__init__.py").write_text("", encoding="utf-8")
+    (analyzer_dir / "shared" / "policy_breach.py").write_text(
+        "from ..root_consumer import VALUE\n",
+        encoding="utf-8",
+    )
+
+    assert _private_analyzer_import_violations(analyzer_dir) == [
+        "root_consumer.py imports private sattlint.analyzers.producer._private names=['VALUE']"
+    ]
+    assert _shared_policy_import_violations(analyzer_dir) == [
+        "shared/policy_breach.py imports sattlint.analyzers.root_consumer"
+    ]
+
+
+def test_analyzer_resolution_stays_on_parser_owned_apis() -> None:
+    direct_parser_importers: list[str] = []
+    local_resolution_definitions: list[str] = []
+    for path in sorted(ANALYZER_DIR.rglob("*.py")):
+        module = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(module):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").split(".", 1)[0] == "sattline_parser":
+                direct_parser_importers.append(str(path.relative_to(ANALYZER_DIR)))
+            elif isinstance(node, ast.Import):
+                if any(alias.name.split(".", 1)[0] == "sattline_parser" for alias in node.names):
+                    direct_parser_importers.append(str(path.relative_to(ANALYZER_DIR)))
+            elif isinstance(node, ast.ClassDef) and node.name in {
+                "ContextBuilder",
+                "ConcreteInstanceScopes",
+                "ProjectIndex",
+                "RecordGraph",
+                "ScopeContext",
+                "ScopeGraph",
+                "SemanticSession",
+            }:
+                local_resolution_definitions.append(f"{path.relative_to(ANALYZER_DIR)}:{node.name}")
+
+    assert direct_parser_importers == []
+    assert local_resolution_definitions == []
+
+
+def test_resolution_adapter_consumes_parser_owned_semantic_apis() -> None:
+    adapter_path = ANALYZER_DIR.parent / "resolution" / "adapter.py"
+    module = ast.parse(adapter_path.read_text(encoding="utf-8"), filename=str(adapter_path))
+    imported_names: set[str] = set()
+    for node in ast.walk(module):
+        if isinstance(node, ast.ImportFrom) and node.module == "sattlint.parser_api":
+            imported_names.update(alias.name for alias in node.names)
+
+    assert {
+        "ConcreteInstanceScopes",
+        "InstanceBindingResolution",
+        "InstanceVariableResolution",
+        "ProjectIndex",
+        "RecordGraph",
+        "ScopeGraph",
+        "expand_leaf_paths",
+    } <= imported_names
+
+
+def test_same_cycle_analyzer_composes_shared_services_instead_of_variables_base() -> None:
+    assert VariablesAnalyzer not in SameCycleAnalyzer.__mro__
+    assert not issubclass(SameCycleAnalyzer, VariablesAnalyzer)
 
 
 def test_registry_runners_resolve_the_declared_entrypoint_lazily(monkeypatch: pytest.MonkeyPatch) -> None:

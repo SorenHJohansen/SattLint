@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from typing import Protocol
 
 from sattlint.parser_api import ParameterMapping, ScalarDatatype, Variable
 
 from ...core.string_inference.contexts import matches_root_origin, same_origin_file_stem
 from ...resolution import varname_base
 from ...utils.casefolding import identifier_key
-
-if TYPE_CHECKING:
-    from ..variables import VariablesAnalyzer
 
 _MMS_READ_WRITE = identifier_key("mmsreadwrite")
 _INPUT_VARIABLE = identifier_key("inputvariable")
@@ -22,7 +19,7 @@ _MMS_READ_TARGETS = frozenset(
 _MMS_WRITE_TARGETS = frozenset(identifier_key(name) for name in {"localvariable", "writedata", "inputvariable"})
 
 
-def is_const_candidate(self: VariablesAnalyzer, variable: Variable) -> bool:
+def is_const_candidate(_host: object, variable: Variable) -> bool:
     return (
         isinstance(variable.datatype, ScalarDatatype)
         and variable.datatype is not ScalarDatatype.TIME
@@ -65,13 +62,27 @@ def mapping_target_name(mapping: ParameterMapping) -> str | None:
     return varname_base(mapping.target)
 
 
+def build_local_variable_env(
+    moduleparameters: list[Variable] | None,
+    localvariables: list[Variable] | None,
+) -> dict[str, Variable]:
+    """Fold one module's parameters and locals into a name-keyed environment."""
+    env: dict[str, Variable] = {}
+    for variable in moduleparameters or []:
+        env[identifier_key(variable.name)] = variable
+    for variable in localvariables or []:
+        env[identifier_key(variable.name)] = variable
+    return env
+
+
 class VariablesConstMixin(Protocol):
-    def _is_const_candidate(self: VariablesAnalyzer, variable: Variable) -> bool:
+    def _is_const_candidate(self: object, variable: Variable) -> bool:
         return is_const_candidate(self, variable)
 
 
 __all__ = [
     "VariablesConstMixin",
+    "build_local_variable_env",
     "external_mapping_usage",
     "is_const_candidate",
     "mapping_target_name",

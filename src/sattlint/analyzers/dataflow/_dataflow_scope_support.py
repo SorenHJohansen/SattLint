@@ -15,46 +15,17 @@ from sattlint.parser_api import (
     VarRef,
 )
 
-from ...resolution import ScopeContext, varname_base
+from ...resolution import ScopeContext
 from ...utils.casefolding import identifier_key
+from ..shared.scope_service import (
+    AnalysisScopeService,
+    build_parameter_mappings,
+    resolve_variable_in_scope,
+)
 from ._dataflow_common import StateMap
 
 if TYPE_CHECKING:
     from . import DataflowAnalyzer
-
-
-def _resolve_global_source(
-    context: ScopeContext,
-    full_source: str,
-) -> tuple[Variable | None, str, list[str], list[str]]:
-    """Resolve a GLOBAL-mapped source against the surrounding declarations.
-
-    A GLOBAL source names the declaration directly, so parameter mappings in
-    between are skipped. The field suffix after the declared name stays part of
-    the mapping so a field write resolves to that field.
-    """
-    base, _, field_prefix = full_source.partition(".")
-    variable, decl_path, decl_display_path = context.resolve_global_name(base)
-    return variable, field_prefix, decl_path, decl_display_path
-
-
-def resolve_variable_in_scope(
-    context: ScopeContext,
-    full_name: str,
-) -> tuple[Variable | None, str, list[str], list[str]]:
-    """Resolve a reference's root declaration and keep its field suffix.
-
-    A dotted reference resolves to one root declaration plus a field path.
-    Resolving only the root avoids rebuilding record field paths in the shared
-    scope adapter; the state keys and record field lookups fold every field
-    name, so the written suffix is equivalent to the canonical path.
-    """
-    base, separator, field = full_name.partition(".")
-    if not separator:
-        return context.resolve_variable(full_name)
-    variable, field_path, decl_path, display_path = context.resolve_variable(base)
-    suffix = f"{field_path}.{field}" if field_path else field
-    return variable, suffix, decl_path, display_path
 
 
 # A Protocol base lets each method annotate ``self`` with the concrete analyzer.
@@ -132,7 +103,8 @@ class DataflowScopeSupportMixin(Protocol):
 
     def _build_root_scope_context(self: DataflowAnalyzer) -> ScopeContext:
         variables = list(self.bp.localvariables or [])
-        context = self.context_builder.build_for_basepicture()
+        scope_service = AnalysisScopeService(self.bp, context_builder=self.context_builder)
+        context = scope_service.build_root()
         return self._finish_scope_context(
             context,
             variables=variables,
@@ -149,7 +121,8 @@ class DataflowScopeSupportMixin(Protocol):
         module_path: list[str],
     ) -> tuple[ScopeContext, StateMap]:
         variables = [*(moduletype.moduleparameters or []), *(moduletype.localvariables or [])]
-        context = self.context_builder.build_typedef_declaration(moduletype, module_path, module_path.copy())
+        scope_service = AnalysisScopeService(self.bp, context_builder=self.context_builder)
+        context = scope_service.build_typedef_declaration(moduletype, module_path)
         context = self._finish_scope_context(
             context,
             variables=variables,
@@ -173,7 +146,8 @@ class DataflowScopeSupportMixin(Protocol):
         of its own, and names it does not declare fall through to the parent.
         """
         variables = [*(frame.moduleparameters or []), *(frame.localvariables or [])]
-        context = self.context_builder.build_for_frame(frame, parent_context, module_path, module_path.copy())
+        scope_service = AnalysisScopeService(self.bp, context_builder=self.context_builder)
+        context = scope_service.build_frame(frame, parent_context, module_path)
         return self._finish_scope_context(
             context,
             variables=variables,
@@ -189,7 +163,8 @@ class DataflowScopeSupportMixin(Protocol):
         module_path: list[str],
     ) -> ScopeContext:
         variables = [*(mod.moduleparameters or []), *(mod.localvariables or [])]
-        context = self.context_builder.build_for_single(mod, parent_context, module_path, module_path.copy())
+        scope_service = AnalysisScopeService(self.bp, context_builder=self.context_builder)
+        context = scope_service.build_single(mod, parent_context, module_path)
         return self._finish_scope_context(
             context,
             variables=variables,
@@ -206,12 +181,12 @@ class DataflowScopeSupportMixin(Protocol):
         module_path: list[str],
     ) -> ScopeContext:
         variables = [*(moduletype.moduleparameters or []), *(moduletype.localvariables or [])]
-        context = self.context_builder.build_for_typedef(
+        scope_service = AnalysisScopeService(self.bp, context_builder=self.context_builder)
+        context = scope_service.build_typedef_instance(
             moduletype,
             instance,
             parent_context,
-            module_path=module_path,
-            display_module_path=module_path.copy(),
+            module_path,
         )
         return self._finish_scope_context(
             context,
@@ -228,36 +203,7 @@ class DataflowScopeSupportMixin(Protocol):
         mappings: list[ParameterMapping],
         parent_context: ScopeContext,
     ) -> dict[str, tuple[Variable, str, list[str], list[str]]]:
-        resolved: dict[str, tuple[Variable, str, list[str], list[str]]] = {}
-        for mapping in mappings:
-            target_name = varname_base(mapping.target)
-            if not target_name:
-                continue
-            source = cast(VarRef | str | None, mapping.source)
-            if isinstance(source, VarRef):
-                full_source = source.name
-            elif isinstance(source, str):
-                full_source = source
-            else:
-                continue
-            if mapping.is_source_global:
-                source_var, field_prefix, decl_path, decl_display_path = _resolve_global_source(
-                    parent_context,
-                    str(full_source),
-                )
-            else:
-                source_var, field_prefix, decl_path, decl_display_path = parent_context.resolve_variable(
-                    str(full_source)
-                )
-            if source_var is None:
-                continue
-            resolved[identifier_key(target_name)] = (
-                source_var,
-                field_prefix,
-                decl_path,
-                decl_display_path,
-            )
-        return resolved
+        return build_parameter_mappings(mappings, parent_context)
 
 
 __all__ = ["DataflowScopeSupportMixin"]

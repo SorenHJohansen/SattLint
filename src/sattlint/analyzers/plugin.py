@@ -432,7 +432,7 @@ def shared_variable_analysis(context: AnalysisContext) -> VariableAnalysisArtifa
     any-variable index. It is built once per target and reused by every
     analyzer, built-in or plugin, that asks for it.
     """
-    from .variables import build_variable_analysis_artifacts  # noqa: PLC0415 - keep plugin import light
+    from .shared.foundation import build_variable_analysis_artifacts  # noqa: PLC0415 - keep plugin import light
 
     shared = context.shared_artifacts
     if shared is None:

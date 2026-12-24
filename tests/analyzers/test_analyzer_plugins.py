@@ -33,7 +33,7 @@ from sattlint.analyzers.plugin import (
     shared_published_variable_analyzer,
     shared_variable_analysis,
 )
-from sattlint.analyzers.variables import build_variable_analysis_artifacts
+from sattlint.analyzers.shared.foundation import build_variable_analysis_artifacts
 from sattlint.application.findings import (
     finding_kind_for_label,
     finding_severity,

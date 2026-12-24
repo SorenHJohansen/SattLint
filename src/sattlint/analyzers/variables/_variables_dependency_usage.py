@@ -13,37 +13,21 @@ field-level usage and access locations.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sattlint.parser_api import ModuleTypeDef, Variable
 
 from ...resolution import AccessKind, ScopeContext
 from ...utils.casefolding import identifier_key
-from ._variables_contracts import TypedefUsageKey
+from ..shared.foundation import typedef_usage_key
+from ..shared.published_facts import DependencyAccessFact, DependencyParameterFacts
+from ..shared.scope_service import build_typedef_root_context
 from ._variables_mapping_refs import ResolvedMappingEntry
-from ._variables_picture_display_support import build_typedef_root_context
 
 if TYPE_CHECKING:
     from . import VariablesAnalyzer
 
 type MappingEntry = ResolvedMappingEntry
-
-
-@dataclass(frozen=True, slots=True)
-class DependencyAccessFact:
-    """One mapped usage imposed by a dependency module-type formal."""
-
-    field_path: str
-    kind: AccessKind
-    ui_read: bool
-
-
-@dataclass(frozen=True, slots=True)
-class DependencyParameterFacts:
-    """Deduplicated access facts for one dependency module-type formal."""
-
-    accesses: tuple[DependencyAccessFact, ...]
 
 
 def ensure_dependency_typedef_analyzed(
@@ -52,7 +36,7 @@ def ensure_dependency_typedef_analyzed(
     path: list[str],
 ) -> ScopeContext:
     """Walk one dependency module-type body once and return its neutral context."""
-    mt_key = _typedef_key(moduletype)
+    mt_key = typedef_usage_key(moduletype)
     contexts = analyzer._dependency_declaration_contexts
     existing = contexts.get(mt_key)
     if mt_key in analyzer._analyzing_typedefs:
@@ -105,13 +89,13 @@ def apply_dependency_parameter_facts(
     mapping_entries: Sequence[MappingEntry],
 ) -> None:
     """Replay one dependency type's formal usage onto this instance's mappings."""
-    facts_by_param = analyzer._dependency_parameter_facts.get(_typedef_key(moduletype))
+    facts_by_param = analyzer._dependency_parameter_facts.get(typedef_usage_key(moduletype))
     if not facts_by_param:
         return
     compact_dependency_targets = analyzer._walking_dependency_body_depth > 0
     seen_in_dependency_body = analyzer._dependency_application_seen
     seen_mappings = analyzer._dependency_mapping_application_seen if compact_dependency_targets else None
-    mt_key = _typedef_key(moduletype)
+    mt_key = typedef_usage_key(moduletype)
 
     for entry in mapping_entries:
         full_source_name = entry.full_source_name
@@ -167,14 +151,6 @@ def apply_dependency_parameter_facts(
                 syntactic_ref=full_source_name,
                 ui_read=fact.ui_read,
             )
-
-
-def _typedef_key(moduletype: ModuleTypeDef) -> TypedefUsageKey:
-    return TypedefUsageKey(
-        library=identifier_key(moduletype.origin_lib or ""),
-        name=identifier_key(moduletype.name),
-        file=identifier_key(moduletype.origin_file or ""),
-    )
 
 
 def _snapshot_parameter_facts(
@@ -265,7 +241,7 @@ def walk_dependency_typedef_secure_only(
     effect-flow, alias, and issue bookkeeping disabled so the one-time scan stays
     bounded like the full consumer walk.
     """
-    mt_key = _typedef_key(moduletype)
+    mt_key = typedef_usage_key(moduletype)
     existing = analyzer._secure_dependency_contexts.get(mt_key)
     if existing is not None:
         return existing

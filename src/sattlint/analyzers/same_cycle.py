@@ -20,9 +20,7 @@ from sattlint.parser_api import (
     SFCTransition,
     SFCTransitionSub,
     SingleModule,
-    Tail,
     Variable,
-    VarRef,
 )
 
 from ..resolution import AccessKind, ScopeContext, decorate_segment
@@ -31,11 +29,13 @@ from ..utils.casefolding import identifier_key
 from .framework import (
     AnalysisContext,
     AnalysisSharedArtifacts,
+    BasePictureAnalyzer,
     Issue,
     empty_issues,
     format_report_header,
 )
-from .sfc._sfc_guard_logic import conflict_rep, paths_conflict
+from .same_cycle_walk import walk_stmt_or_expr as _walk_cycle_stmt_or_expr
+from .shared.canonical_conflicts import conflict_rep, paths_conflict
 from .shared.dependency_moduletype_usage import (
     DependencyParameterUsage,
     DependencyUsageKey,
@@ -43,8 +43,8 @@ from .shared.dependency_moduletype_usage import (
     dependency_parameter_usage,
 )
 from .shared.instance_paths import typedefs_to_walk_from_root
-from .variables import VariablesAnalyzer
-from .variables._variables_picture_display_support import build_typedef_root_context
+from .shared.scope_service import AnalysisScopeService, build_typedef_root_context
+from .shared.variable_utils import matches_root_origin
 
 if TYPE_CHECKING:
     from ..models.project_graph import ProjectGraph
@@ -91,7 +91,7 @@ class SameCycleReport:
         return "\n".join(lines)
 
 
-class SameCycleAnalyzer(VariablesAnalyzer):
+class SameCycleAnalyzer(BasePictureAnalyzer):
     def __init__(
         self,
         base_picture: BasePicture,
@@ -103,18 +103,15 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         shared_artifacts: AnalysisSharedArtifacts | None = None,
         graph: ProjectGraph | None = None,
     ) -> None:
-        super().__init__(
-            base_picture,
-            debug=debug,
-            fail_loudly=False,
-            unavailable_libraries=unavailable_libraries,
-            analyzed_target_is_library=analyzed_target_is_library,
-            include_dependency_moduletype_usage=analyzed_target_is_library,
-            shared_artifacts=shared_artifacts,
-            graph=graph,
-            library_dependencies=None if graph is None else graph.view.library_dependencies(),
-            source_dependencies=None if graph is None else graph.view.source_dependencies(),
-        )
+        super().__init__(base_picture)
+        self.debug = debug
+        self._unavailable_libraries = unavailable_libraries or set()
+        self._analyzed_target_is_library = analyzed_target_is_library
+        self._shared_artifacts = shared_artifacts
+        self._scope_service = AnalysisScopeService(base_picture, graph=graph)
+        self.context_builder = self._scope_service.context_builder
+        self.record_graph = self.context_builder.type_graph
+        self._contexts_by_module_path: dict[tuple[str, ...], ScopeContext] = {}
         self._selected_same_cycle_issue_kinds = (
             None if selected_issue_kinds is None else frozenset(selected_issue_kinds)
         )
@@ -127,13 +124,34 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         self._active_typedefs: set[str] = set()
         self._dependency_param_usage_cache: dict[DependencyUsageKey, DependencyParameterUsage] = {}
 
+    @property
+    def unavailable_libraries(self) -> set[str]:
+        return self._unavailable_libraries
+
+    @property
+    def analyzed_target_is_library(self) -> bool:
+        return self._analyzed_target_is_library
+
+    def _is_from_root_origin(
+        self,
+        origin_file: str | None,
+        origin_lib: str | None = None,
+    ) -> bool:
+        return matches_root_origin(
+            origin_file,
+            getattr(self.bp, "origin_file", None),
+            analyzed_target_is_library=self._analyzed_target_is_library,
+            origin_lib=origin_lib,
+            root_origin_lib=getattr(self.bp, "origin_lib", None),
+        )
+
     # pyright: ignore[reportIncompatibleMethodOverride]
     def run(  # type: ignore[override]
         self,
         apply_alias_back_propagation: bool = True,
         limit_to_module_path: list[str] | None = None,
     ) -> SameCycleReport:
-        root_context = self.context_builder.build_for_basepicture()
+        root_context = self._scope_service.build_root()
         root_path = [self.bp.header.name]
         self._contexts_by_module_path[tuple(root_path)] = root_context
         self._walk_module_code(self.bp.modulecode, root_context, root_path)
@@ -165,17 +183,6 @@ class SameCycleAnalyzer(VariablesAnalyzer):
             )
         )
         return SameCycleReport(name=self.bp.header.name, issues=self._report_issues)
-
-    def _record_assignment_effect_flow(self, target_ref: str, expr: object, context: ScopeContext) -> None:
-        del target_ref, expr, context
-
-    def _record_function_call_effect_flow(
-        self,
-        fn_name: str | None,
-        args: SequenceABC[Tail],
-        context: ScopeContext,
-    ) -> None:
-        del fn_name, args, context
 
     def _mark_var_by_basename(
         self,
@@ -233,20 +240,8 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         *,
         is_ui_read: bool = False,
     ) -> None:
-        # The base walker keeps only the reference name. A scan-start ``:Old``
-        # read is not a hazard against a write in another parallel branch, so
-        # the state qualifier has to survive into the cycle event.
-        if isinstance(obj, VarRef):
-            if obj.name:
-                self._mark_ref_access(
-                    obj.name,
-                    context,
-                    path,
-                    AccessKind.READ,
-                    state_access=obj.state,
-                )
-            return
-        super()._walk_stmt_or_expr(obj, context, path, is_ui_read=is_ui_read)
+        del is_ui_read
+        _walk_cycle_stmt_or_expr(self, obj, context, path)
 
     def _should_collect_issue_kind(self, *issue_kinds: str) -> bool:
         if self._selected_same_cycle_issue_kinds is None:
@@ -278,10 +273,10 @@ class SameCycleAnalyzer(VariablesAnalyzer):
             child_path = [*parent_path, child.header.name]
             child_display_path = self._child_display_path(child, parent_context)
             if isinstance(child, SingleModule):
-                child_context = self.context_builder.build_for_single(
+                child_context = self._scope_service.build_single(
                     child,
                     parent_context,
-                    module_path=child_path,
+                    child_path,
                     display_module_path=child_display_path,
                 )
                 self._contexts_by_module_path[tuple(child_path)] = child_context
@@ -290,10 +285,10 @@ class SameCycleAnalyzer(VariablesAnalyzer):
                 continue
 
             if isinstance(child, FrameModule):
-                frame_context = self.context_builder.build_for_frame(
+                frame_context = self._scope_service.build_frame(
                     child,
                     parent_context,
-                    module_path=child_path,
+                    child_path,
                     display_module_path=child_display_path,
                 )
                 self._contexts_by_module_path[tuple(child_path)] = frame_context
@@ -345,11 +340,11 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         if typedef_key in self._active_typedefs:
             return
 
-        context = self.context_builder.build_for_typedef(
+        context = self._scope_service.build_typedef_instance(
             moduletype,
             instance,
             parent_context,
-            module_path=child_path,
+            child_path,
             display_module_path=child_display_path,
         )
         self._contexts_by_module_path[tuple(child_path)] = context
@@ -396,12 +391,7 @@ class SameCycleAnalyzer(VariablesAnalyzer):
             return
 
         for sequence in modulecode.sequences or []:
-            label = f"SQ:{getattr(sequence, 'name', '<unnamed>')}"
-            self._push_site(label)
-            try:
-                self._walk_sequence(sequence, context, path)
-            finally:
-                self._pop_site()
+            self._walk_sequence(sequence, context, path)
 
     def _walk_sequence(self, sequence: Sequence, context: ScopeContext, path: list[str]) -> None:
         previous_seq_name = self._current_seq_name
@@ -424,20 +414,12 @@ class SameCycleAnalyzer(VariablesAnalyzer):
 
             if isinstance(node, SFCTransition):
                 if self._parallel_stack:
-                    self._push_site(f"TRANS:{node.name or '<unnamed>'}")
-                    try:
-                        self._walk_stmt_or_expr(node.condition, context, path)
-                    finally:
-                        self._pop_site()
+                    self._walk_stmt_or_expr(node.condition, context, path)
                 continue
 
             if isinstance(node, SFCAlternative):
-                for branch_index, branch in enumerate(node.branches or []):
-                    self._push_site(f"ALT:BRANCH:{branch_index}")
-                    try:
-                        self._walk_sequence_nodes(branch or [], context, path)
-                    finally:
-                        self._pop_site()
+                for branch in node.branches or []:
+                    self._walk_sequence_nodes(branch or [], context, path)
                 continue
 
             if isinstance(node, SFCParallel):
@@ -445,19 +427,11 @@ class SameCycleAnalyzer(VariablesAnalyzer):
                 continue
 
             if isinstance(node, SFCSubsequence):
-                self._push_site(f"SUBSEQ:{getattr(node, 'name', '<unnamed>')}")
-                try:
-                    self._walk_sequence_nodes(node.body or [], context, path)
-                finally:
-                    self._pop_site()
+                self._walk_sequence_nodes(node.body or [], context, path)
                 continue
 
             if isinstance(node, SFCTransitionSub):
-                self._push_site(f"TRANS-SUB:{getattr(node, 'name', '<unnamed>')}")
-                try:
-                    self._walk_sequence_nodes(node.body or [], context, path)
-                finally:
-                    self._pop_site()
+                self._walk_sequence_nodes(node.body or [], context, path)
                 continue
 
     def _walk_step(
@@ -468,18 +442,13 @@ class SameCycleAnalyzer(VariablesAnalyzer):
     ) -> None:
         if not self._parallel_stack:
             return
-        base = f"STEP:{step.name}"
-        for phase, statements in (
-            ("ENTER", step.code.enter or []),
-            ("ACTIVE", step.code.active or []),
-            ("EXIT", step.code.exit or []),
+        for statements in (
+            step.code.enter or [],
+            step.code.active or [],
+            step.code.exit or [],
         ):
-            self._push_site(f"{base}:{phase}")
-            try:
-                for statement in statements:
-                    self._walk_stmt_or_expr(statement, context, path)
-            finally:
-                self._pop_site()
+            for statement in statements:
+                self._walk_stmt_or_expr(statement, context, path)
 
     def _walk_parallel(self, node: SFCParallel, context: ScopeContext, path: list[str]) -> None:
         self._parallel_counter += 1
@@ -495,15 +464,11 @@ class SameCycleAnalyzer(VariablesAnalyzer):
         )
 
         for branch_index, branch in enumerate(node.branches or []):
-            self._push_site(f"PAR:BLOCK:{parallel_id}")
-            self._push_site(f"PAR:BRANCH:{branch_index}")
             self._parallel_stack.append((parallel_key, branch_index))
             try:
                 self._walk_sequence_nodes(branch or [], context, path)
             finally:
                 self._parallel_stack.pop()
-                self._pop_site()
-                self._pop_site()
 
     def _collect_parallel_branch_hazards(self) -> None:
         for parallel_key, branch_events in self._parallel_events.items():

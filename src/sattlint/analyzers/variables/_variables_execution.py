@@ -40,14 +40,16 @@ from ...resolution import ScopeContext
 from ...utils.casefolding import identifier_key
 from ..reset_contamination import detect_reset_contamination
 from ..shared._walk_utils import NestedModule
+from ..shared.foundation import (
+    TypedefParameterUsageSnapshot,
+    TypedefUsageKey,
+    typedef_usage_key,
+)
 from ..shared.variable_utils import mapping_target_name
 from ._usage_tracker import UsageTracker
 from ._variable_traversal_support import _IGNORED_GRAPHICS_TAIL_BASENAMES
 from ._variables_contracts import (
     IssueKindSelection,
-    TypedefParameterUsageSnapshot,
-    TypedefUsageKey,
-    typedef_usage_key,
 )
 from ._variables_contracts import (
     explicitly_selected_issue_kinds as _explicitly_selected_issue_kinds,
