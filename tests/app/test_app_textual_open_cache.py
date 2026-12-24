@@ -309,6 +309,29 @@ def test_probe_failure_is_ignored_without_starting_prewarm(tmp_path: Path) -> No
     asyncio.run(_run())
 
 
+def test_prewarm_scheduling_guards_missing_project_targets_and_start_state(tmp_path: Path) -> None:
+    def _fail_probe(*_args: object, **_kwargs: object) -> bool:
+        raise AssertionError("guarded prewarm scheduling must not probe")
+
+    no_project = make_textual_app(
+        project=False,
+        probe_report_cache_fn=_fail_probe,
+        prewarm_report_cache_fn=lambda *_args, **_kwargs: True,
+    )
+    no_project._schedule_project_prewarm()
+
+    no_targets = make_textual_app(
+        project=True,
+        cfg={"analyzed_programs_and_libraries": []},
+        probe_report_cache_fn=_fail_probe,
+        prewarm_report_cache_fn=lambda *_args, **_kwargs: True,
+    )
+    no_targets._schedule_project_prewarm()
+
+    direct = make_textual_app(project=True, prewarm_report_cache_fn=None)
+    direct._start_project_prewarm_action(direct._project_path, _project_config(debug=False), ("variables",))
+
+
 def test_setup_refresh_ast_cache_button_runs_an_explicit_refresh_with_progress(tmp_path: Path) -> None:
     project_file = _saved_project(tmp_path)
     refresh_calls: list[ConfigDict] = []

@@ -21,6 +21,7 @@ from sattlint.application.prewarm import (
     report_cache_needs_prewarm,
 )
 from sattlint.config.types import ConfigDict
+from sattlint.core.progress import AnalysisProgressEvent
 from tests.helpers.app_projects import build_mini_project_context
 
 
@@ -280,3 +281,42 @@ def test_default_report_cache_probe_uses_the_configured_cache_location(
     assert state.current is False
     assert state.cache_available is True
     assert cache_dir.exists()
+
+
+def test_probe_without_selected_keys_analyzer_or_targets_is_current(tmp_path: Path) -> None:
+    cfg = _project(tmp_path)
+    cache_dir = tmp_path / "custom-cache"
+    assert prewarm_module._selected_specs([], lambda: []) == []
+
+    no_keys = probe_project_reports_current(cfg, [], get_cache_dir_fn=lambda: cache_dir)
+    assert no_keys.current is True
+    assert no_keys.cache_available is True
+    assert no_keys.target_names == ("TargetA",)
+    assert not cache_dir.exists()
+
+    cfg["analyzed_programs_and_libraries"] = []
+    no_targets = probe_project_reports_current(cfg, ["variables"], get_cache_dir_fn=lambda: cache_dir)
+    assert no_targets.current is True
+    assert no_targets.cache_available is True
+    assert no_targets.target_names == ()
+    assert not cache_dir.exists()
+
+
+def test_collect_run_checks_threads_custom_cache_with_progress(tmp_path: Path) -> None:
+    cfg = _project(tmp_path)
+    cache_dir = tmp_path / "custom-cache"
+    progress_events: list[AnalysisProgressEvent] = []
+
+    result = checks_module.collect_run_checks_result(
+        cfg,
+        ["variables"],
+        use_cache=False,
+        persist_run=False,
+        progress=progress_events.append,
+        get_cache_dir_fn=lambda: cache_dir,
+        self_check_fn=lambda _cfg: True,
+        report_detail="none",
+    )
+
+    assert result.targets
+    assert progress_events

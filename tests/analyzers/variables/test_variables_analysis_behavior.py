@@ -511,6 +511,17 @@ def test_mapping_entry_resolution_covers_context_and_fallback_paths() -> None:
     assert local_none.source_variable is None
     assert local_none.effect_variable is None
 
+    local_without_context = resolve_mapping_entry(
+        _mapping("Target", "Lookup"),
+        parent_env={},
+        parent_path=["Root"],
+        parent_context=None,
+        lookup_global_variable=lambda name: lookup_var if name == "Lookup" else None,
+    )
+    assert local_without_context.source_variable is lookup_var
+    assert local_without_context.effect_variable is lookup_var
+    assert local_without_context.effect_decl_path == (identifier_key("Lookup"),)
+
 
 def test_effect_flow_resolution_helpers_cover_missing_and_external_keys() -> None:
     variable = Variable(name="Source", datatype=ScalarDatatype.INTEGER)

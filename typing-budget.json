@@ -1822,7 +1822,7 @@
   "tests/app/test_app_textual_open_cache.py": {
     "any": 0,
     "cast": 0,
-    "object": 16,
+    "object": 18,
     "pyright": 1,
     "type_ignore": 0
   },
