@@ -21,6 +21,7 @@ from .. import console as console_module
 from ..config.types import ConfigDict
 from ..core.progress import ProgressCallback
 from ..models.project_graph import ProjectGraph
+from ..project import cache_diagnostics as cache_diagnostics_module
 from ..project import loading as analysis_loading_module
 from ..project import support as support_module
 from ..project.loading import is_within_directory
@@ -103,8 +104,10 @@ def _iter_loaded_projects(
     failure_sink: Callable[[str, LoadFailureDetail], None] | None = None,
     emit_output_fn: Callable[..., None] | None = None,
     progress_fn: ProgressCallback | None = None,
+    get_cache_dir_fn: Callable[[], Path | None] | None = None,
 ) -> Iterator[LoadedProject]:
     resolved_emit_output = emit_output if emit_output_fn is None else emit_output_fn
+    resolved_get_cache_dir = get_cache_dir if get_cache_dir_fn is None else get_cache_dir_fn
     if load_project_fn is None and progress_fn is None:
         return analysis_loading_module.iter_loaded_projects_batch(
             cfg,
@@ -113,7 +116,7 @@ def _iter_loaded_projects(
             load_project_fn=load_project,
             emit_output_fn=resolved_emit_output,
             failure_sink=failure_sink,
-            get_cache_dir_fn=get_cache_dir,
+            get_cache_dir_fn=resolved_get_cache_dir,
         )
     return analysis_loading_module.iter_loaded_projects(
         cfg,
@@ -123,7 +126,7 @@ def _iter_loaded_projects(
         emit_output_fn=resolved_emit_output,
         failure_sink=failure_sink,
         progress_fn=progress_fn,
-        get_cache_dir_fn=get_cache_dir,
+        get_cache_dir_fn=resolved_get_cache_dir,
     )
 
 
@@ -192,7 +195,7 @@ def load_program_ast(
     )
 
 
-def ensure_ast_cache(
+def refresh_ast_cache(
     cfg: ConfigDict,
     *,
     get_analyzed_targets_fn: Callable[[ConfigDict], list[str]] = _get_analyzed_targets,
@@ -200,13 +203,39 @@ def ensure_ast_cache(
     get_cache_dir_fn: Callable[[], Path | None] = get_cache_dir,
     emit_output_fn: Callable[..., None] | None = None,
 ) -> bool:
+    """Explicitly load every target through the parser AST cache."""
     resolved_emit_output_fn = emit_output if emit_output_fn is None else emit_output_fn
-    return analysis_loading_module.ensure_ast_cache(
+    return analysis_loading_module.refresh_ast_cache(
         cfg,
         get_analyzed_targets_fn=get_analyzed_targets_fn,
         load_project_fn=load_project_fn,
         get_cache_dir_fn=get_cache_dir_fn,
         emit_output_fn=resolved_emit_output_fn,
+    )
+
+
+def parser_cache_status(
+    cfg: ConfigDict,
+    *,
+    get_cache_dir_fn: Callable[[], Path | None] | None = None,
+) -> cache_diagnostics_module.ParserCacheStatus:
+    """Report parser cache availability and identity without loading a project."""
+    return cache_diagnostics_module.parser_cache_status(cfg, get_cache_dir_fn=get_cache_dir_fn)
+
+
+def startup_cache_diagnostics(
+    cfg: ConfigDict,
+    *,
+    refresh_ast_ran: bool = False,
+    counters: cache_diagnostics_module.CounterSnapshot | None = None,
+    get_cache_dir_fn: Callable[[], Path | None] | None = None,
+) -> cache_diagnostics_module.StartupCacheDiagnostics:
+    """Report startup cache state and the counters from the opening operation."""
+    return cache_diagnostics_module.startup_cache_diagnostics(
+        cfg,
+        refresh_ast_ran=refresh_ast_ran,
+        counters=counters,
+        get_cache_dir_fn=get_cache_dir_fn,
     )
 
 

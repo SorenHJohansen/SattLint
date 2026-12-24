@@ -618,6 +618,7 @@ _COUNTER_FIELDS = (
     "report_probes",
     "ast_cache_hits",
     "ast_cache_misses",
+    "ast_cache_saves",
     "parser_lookup_hits",
     "parser_lookup_misses",
 )

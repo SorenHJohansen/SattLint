@@ -4,13 +4,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from textual.css.query import NoMatches
-from textual.screen import Screen
 from textual.widgets import Button
 
 from sattlint import config as config_module
@@ -1048,26 +1046,21 @@ def test_textual_open_project_loads_and_unlocks_views(monkeypatch: pytest.Monkey
     assert app_instance._cfg["analyzed_programs_and_libraries"] == ["TargetA"]
 
 
-def test_textual_open_project_refreshes_ast_cache_before_interaction(
+def test_textual_open_project_renders_immediately_without_ast_refresh(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     refreshed_cfgs: list[object] = []
     app_instance = make_textual_app(
         project=False,
-        ensure_ast_cache_fn=lambda _cfg, *, emit_output_fn=None: (
-            refreshed_cfgs.append(_cfg),
-            emit_output_fn("Loading Demo... (1/1)") if emit_output_fn is not None else None,
-            True,
-        )[2],
+        refresh_ast_cache_fn=lambda cfg, *, emit_output_fn=None: refreshed_cfgs.append(cfg) or True,
     )
-
     monkeypatch.setattr(app_instance, "_clear_session_output", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
-    monkeypatch.setattr(app_instance, "_write_output", lambda _text: None)
-    pushed: list[tuple[Screen[object], Callable[[object], None] | None]] = []
-    monkeypatch.setattr(app_instance, "push_screen", lambda screen, callback=None: pushed.append((screen, callback)))
+    monkeypatch.setattr(app_instance, "call_after_refresh", lambda _callback: None)
+    pushed: list[object] = []
+    monkeypatch.setattr(app_instance, "push_screen", lambda *args, **kwargs: pushed.append(args))
 
     project_dir = tmp_path / "opened-project"
     project = init_project(project_dir / ".slproj")
@@ -1075,36 +1068,27 @@ def test_textual_open_project_refreshes_ast_cache_before_interaction(
 
     app_instance._load_project_object(project)
 
-    assert app_instance._ast_refresh_pending is True
-    assert len(pushed) == 1
-    screen, callback = pushed[0]
-    assert isinstance(screen, app_textual_widgets_module._AstRefreshModalScreen)
-    assert callable(callback)
-
-    screen._refresh_fn(lambda _message: None)
-
-    assert refreshed_cfgs == [app_instance._cfg]
-
-    result = app_textual_widgets_module._AstRefreshModalResult(ok=True, output="Loading Demo... (1/1)")
-    callback(result)
-
-    assert app_instance._ast_refresh_pending is False
+    assert refreshed_cfgs == []
+    assert pushed == []
     assert app_instance._interaction_locked() is False
+    assert app_instance._busy is False
 
 
-def test_textual_open_project_without_targets_skips_ast_refresh(
+def test_textual_open_project_with_saved_targets_does_not_refresh_ast_cache(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    refreshed_cfgs: list[object] = []
     app_instance = make_textual_app(
         project=False,
-        ensure_ast_cache_fn=lambda _cfg, *, emit_output_fn=None: True,
+        refresh_ast_cache_fn=lambda cfg, *, emit_output_fn=None: refreshed_cfgs.append(cfg) or True,
     )
     monkeypatch.setattr(app_instance, "_clear_session_output", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
-    pushed: list[tuple[Screen[object], Callable[[object], None] | None]] = []
-    monkeypatch.setattr(app_instance, "push_screen", lambda screen, callback=None: pushed.append((screen, callback)))
+    monkeypatch.setattr(app_instance, "call_after_refresh", lambda _callback: None)
+    pushed: list[object] = []
+    monkeypatch.setattr(app_instance, "push_screen", lambda *args, **kwargs: pushed.append(args))
 
     project_dir = tmp_path / "opened-project"
     project = init_project(project_dir / ".slproj")
@@ -1112,7 +1096,7 @@ def test_textual_open_project_without_targets_skips_ast_refresh(
     app_instance._load_project_object(project)
 
     assert pushed == []
-    assert app_instance._ast_refresh_pending is False
+    assert refreshed_cfgs == []
     assert app_instance._interaction_locked() is False
 
 
@@ -1366,7 +1350,6 @@ def test_textual_open_version_one_project_migrates_with_backup(monkeypatch: pyte
     monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
-    monkeypatch.setattr(app_instance, "_start_project_ast_refresh", lambda: None)
     monkeypatch.setattr(app_instance, "_write_output", lambda text: messages.append(str(text)))
     monkeypatch.setattr(app_instance, "set_status", lambda message, level="info": messages.append(str(message)))
 
@@ -1413,7 +1396,6 @@ def test_textual_open_version_one_project_declined_is_read_only(
     monkeypatch.setattr(app_instance, "_refresh_summary", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_view", lambda: None)
     monkeypatch.setattr(app_instance, "_refresh_shell_state", lambda: None)
-    monkeypatch.setattr(app_instance, "_start_project_ast_refresh", lambda: None)
     monkeypatch.setattr(app_instance, "_write_output", lambda _text: None)
     monkeypatch.setattr(app_instance, "_report_error", lambda _title, _message: None)
 
@@ -1436,7 +1418,6 @@ def test_textual_open_project_writes_warnings_and_scan_errors(monkeypatch: pytes
 
     async def _run() -> None:
         app_instance = make_textual_app(project=False)
-        app_instance._start_project_ast_refresh = lambda: None
 
         async with app_instance.run_test() as pilot:
             app_instance._apply_loaded_project(project)

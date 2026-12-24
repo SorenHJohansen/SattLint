@@ -238,7 +238,11 @@ def _located_result(result: ChecksAnalyzerResult, source_index: FindingSourceInd
     return replace(result, findings=located)
 
 
-def _configured_source_files(cfg: ConfigDict) -> tuple[dict[str, str], tuple[Path, ...]]:
+def _configured_source_files(
+    cfg: ConfigDict,
+    *,
+    get_cache_dir_fn: Callable[[], Path | None] | None = None,
+) -> tuple[dict[str, str], tuple[Path, ...]]:
     """The active-mode code files under configured roots, keyed by unit name.
 
     A warm run proves a target current without loading its graph, so it cannot
@@ -249,7 +253,8 @@ def _configured_source_files(cfg: ConfigDict) -> tuple[dict[str, str], tuple[Pat
     An unreadable root answers nothing rather than failing the run: the loader
     reports that root with its own error when the target is loaded.
     """
-    session = project_loading_module.active_parser_session(cfg, cache_dir=get_cache_dir_or_none())
+    resolve_cache_dir = get_cache_dir_or_none if get_cache_dir_fn is None else get_cache_dir_fn
+    session = project_loading_module.active_parser_session(cfg, cache_dir=resolve_cache_dir())
     try:
         files, _roots = collect_inventory_files(cfg, session=session)
     except OSError:
@@ -787,6 +792,7 @@ def _probe_target(
     source_index: FindingSourceIndex,
     build_module_tree: bool = False,
     report_detail: ReportDetail = "full",
+    get_cache_dir_fn: Callable[[], Path | None] | None = None,
 ) -> ChecksTargetResult | None:
     """Build a target's result from proven-current reports, or ``None``.
 
@@ -794,7 +800,8 @@ def _probe_target(
     must load and analyze it exactly as before. Every check here is a reason to
     decline the short cut, never a reason to run an analyzer against no graph.
     """
-    cache_dir = get_cache_dir_or_none()
+    resolve_cache_dir = get_cache_dir_or_none if get_cache_dir_fn is None else get_cache_dir_fn
+    cache_dir = resolve_cache_dir()
     try:
         project_loading_module.validate_target_inputs(
             cfg,
@@ -903,6 +910,7 @@ def probe_cached_targets(
     execution: TargetExecution,
     project_cache_key_fn: Callable[[ConfigDict, str], str],
     refresh_ast: bool = False,
+    get_cache_dir_fn: Callable[[], Path | None] | None = None,
 ) -> dict[str, CachedTargetProbe]:
     """Prove which targets a warm run can report without loading their graphs.
 
@@ -922,7 +930,8 @@ def probe_cached_targets(
         return {}
     report_cache = execution.report_cache
     target_list = list(target_names)
-    files_by_target, source_files = _configured_source_files(cfg)
+    resolve_cache_dir = get_cache_dir_or_none if get_cache_dir_fn is None else get_cache_dir_fn
+    files_by_target, source_files = _configured_source_files(cfg, get_cache_dir_fn=resolve_cache_dir)
     base_source_index = build_source_index(unit_file=None, source_files=source_files)
 
     probes: dict[str, CachedTargetProbe] = {}
@@ -949,6 +958,7 @@ def probe_cached_targets(
             ),
             build_module_tree=execution.build_module_tree,
             report_detail=execution.report_detail,
+            get_cache_dir_fn=resolve_cache_dir,
         )
         if result is None:
             continue

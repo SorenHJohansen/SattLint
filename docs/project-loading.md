@@ -209,8 +209,8 @@ batch graph records report-cache provenance for the exact program set.
 
 ## Load session and shared discovery
 
-One target run, reverse-consumer batch, read-only inspect load, and parser AST
-cache refresh share one parser load session. The session owns one ordered
+One target run, reverse-consumer batch, read-only inspect load, and explicit
+parser AST cache refresh share one parser load session. The session owns one ordered
 lookup and root index, one companion directory index, the metadata-validated
 sidecar declaration cache, and one pair of lookup and AST cache handles. Every
 target in the run resolves roots, sidecars, companions, and dependency lookups
@@ -245,6 +245,21 @@ Selectable analyzer specifications are cached per plugin registry generation,
 so an ordinary UI refresh reuses the catalog while a plugin change still
 reaches the selection list. Saved configuration listings also reuse one
 directory scan until the configuration directory changes.
+
+## Cache diagnostics
+
+Opening a project does not block on loading or refreshing a parser project.
+Startup diagnostics delegate to the parser's read-only cache status API and
+report the parser cache enabled state, disabled reason, identity digest and
+match flag, cache version, entry count, whether a refresh ran, and parser AST
+hit, miss, and save counts together with lookup activity and manifest or report
+probe counts. Reading them never creates a cache directory, writes an identity
+marker, prunes or touches entries, or opens a writable cache handle. Debug
+logging prints one diagnostics line into the Run log on project open.
+
+When the selected analyzer reports are missing or stale, the shell probes off
+the UI thread and runs a background prewarm action with status and Run log
+progress; a warm current report cache skips parser project loading entirely.
 
 ## Report cache integration
 

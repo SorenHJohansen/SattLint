@@ -170,7 +170,9 @@ def make_textual_app(
     cfg: Mapping[str, object] | None = None,
     analysis_handlers: dict[str, Callable[..., object]] | None = None,
     get_enabled_analyzers_fn: Any | None = None,
-    ensure_ast_cache_fn: Callable[..., bool] | None = None,
+    refresh_ast_cache_fn: Callable[..., bool] | None = None,
+    probe_report_cache_fn: Callable[..., bool] | None = None,
+    prewarm_report_cache_fn: Callable[..., bool] | None = None,
     save_config_fn: Callable[[Path, ConfigDict], None] | None = None,
     project: bool = True,
 ) -> Any:
@@ -199,7 +201,9 @@ def make_textual_app(
         quit_app_error=RuntimeError,
         analysis_handlers=analysis_handlers,
         get_enabled_analyzers_fn=get_enabled_analyzers_fn,
-        ensure_ast_cache_fn=ensure_ast_cache_fn,
+        refresh_ast_cache_fn=refresh_ast_cache_fn,
+        probe_report_cache_fn=probe_report_cache_fn,
+        prewarm_report_cache_fn=prewarm_report_cache_fn,
     )
     if project:
         attach_test_project(app_instance)

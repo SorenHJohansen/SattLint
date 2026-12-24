@@ -394,10 +394,14 @@ Add missing folders to `ABB_lib_dir` or `other_lib_dirs`.
 
 ### Results look outdated
 
-Results are cached per configuration. Opening a configuration refreshes the
-cached ASTs automatically; if results still look stale, re-run the analysis
-from the **Analyze** view. Completed runs are kept in the **Results** view,
-and **App Settings → Run History** controls how many runs are retained.
+Results are cached per configuration. Opening a configuration renders the shell
+immediately: a valid report cache is reused without loading the parser project,
+and missing or stale reports are warmed in the background with progress in the
+Run log while the shell stays interactive. **Refresh AST cache** in
+Configuration Settings explicitly reloads every target through the parser. If
+results still look stale, re-run the analysis from the **Analyze** view.
+Completed runs are kept in the **Results** view, and **App Settings → Run
+History** controls how many runs are retained.
 
 ---
 

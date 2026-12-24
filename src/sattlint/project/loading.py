@@ -41,7 +41,6 @@ from ..core.instrumentation import (
     ScanCounters,
     instrumentation_session,
     record_counter_stage_timings,
-    record_parser_load_stats,
     track_stage,
 )
 from ..core.memory import MemoryReleaseSampler
@@ -56,6 +55,7 @@ from ..models.measurements import (
 )
 from ..models.project_graph import ProjectGraph
 from ..utils.casefolding import unit_key
+from .cache_diagnostics import startup_cache_diagnostics
 from .inventory import (
     collect_inventory_files,
     load_mode_for_config,
@@ -88,6 +88,7 @@ from .parser_adapter import (
     parser_project_batch_from_results,
     parser_project_from_result,
     read_dependency_names_from_session,
+    record_project_parser_stats,
     with_load_options,
     with_load_session,
 )
@@ -641,8 +642,7 @@ def _record_preloaded_parser_stats(results: Sequence[TargetLoadResult | None]) -
     for result in results:
         if result is None or result.project is None:
             continue
-        project = result.project
-        record_parser_load_stats(project.load_stats, cache_enabled=project.cache_info.enabled)
+        record_project_parser_stats(result.project)
         return
 
 
@@ -657,12 +657,18 @@ def _merge_counter_snapshots(first: CounterSnapshot, second: CounterSnapshot) ->
         report_probes=first.report_probes + second.report_probes,
         ast_cache_hits=first.ast_cache_hits + second.ast_cache_hits,
         ast_cache_misses=first.ast_cache_misses + second.ast_cache_misses,
+        ast_cache_saves=first.ast_cache_saves + second.ast_cache_saves,
         parser_lookup_hits=first.parser_lookup_hits + second.parser_lookup_hits,
         parser_lookup_misses=first.parser_lookup_misses + second.parser_lookup_misses,
         ast_decode_ms=round(first.ast_decode_ms + second.ast_decode_ms, 3),
         ast_freeze_ms=round(first.ast_freeze_ms + second.ast_freeze_ms, 3),
         parser_cache_enabled=(
             first.parser_cache_enabled if first.parser_cache_enabled is not None else second.parser_cache_enabled
+        ),
+        parser_cache_disabled_reason=(
+            first.parser_cache_disabled_reason
+            if first.parser_cache_enabled is not None
+            else second.parser_cache_disabled_reason
         ),
     )
 
@@ -1907,18 +1913,7 @@ def _load_program_asts_measured(
         return asts, graph
 
 
-def _parser_cache_initialized(cache_dir: Path) -> bool:
-    """Whether the parser has already established its AST cache here.
-
-    Once the parser cache exists, every load validates the per-file entries it
-    actually needs against the source bytes, so an eager startup pass over all
-    targets only repeats that work. The marker is written by the parser when it
-    opens the cache; a missing cache still takes the first-load warm-up path.
-    """
-    return (cache_dir / "file_ast" / ".parser-identity").is_file()
-
-
-def ensure_ast_cache(
+def refresh_ast_cache(
     cfg: ConfigDict,
     *,
     get_analyzed_targets_fn: Callable[[ConfigDict], list[str]],
@@ -1926,12 +1921,7 @@ def ensure_ast_cache(
     get_cache_dir_fn: Callable[[], Path | None],
     emit_output_fn: Callable[..., None],
 ) -> bool:
-    """Warm the parser's per-file AST cache for every configured target.
-
-    The parser owns the AST cache and validates every entry against the source
-    bytes, so a normal target load is the refresh: stale entries re-parse and
-    missing entries are written. No separate SattLint graph store is kept.
-    """
+    """Explicitly load every configured target through the parser AST cache."""
     targets = get_analyzed_targets_fn(cfg)
     if not targets:
         return True
@@ -1940,34 +1930,42 @@ def ensure_ast_cache(
     if cache_dir is None:
         emit_output_fn("Parser AST cache is unavailable; skipping the cache refresh.")
         return True
-    if _parser_cache_initialized(cache_dir):
-        emit_output_fn("Parser AST cache is ready; entries are validated on demand.")
-        return True
-    ok = True
-    total_targets = len(targets)
-    emit_output_fn(f"Refreshing parser AST cache for {total_targets} target(s)...")
-    # One shared parser session and cache handles for the whole refresh, exactly
-    # like an analysis run.
-    with parser_discovery_session(cfg, targets=targets, get_cache_dir_fn=lambda: cache_dir):
-        for index, target_name in enumerate(targets, start=1):
-            emit_output_fn(f"\nLoading {target_name}... ({index}/{total_targets})")
-            try:
-                load_project_fn(
-                    cfg,
-                    target_name=target_name,
-                    status_update_fn=emit_output_fn,
-                )
-                emit_output_fn("✔ Parser AST cache refreshed")
-            except (OSError, RuntimeError, ValueError, ProjectLoadError) as exc:
-                log_load_failure(
-                    f"Failed to refresh parser AST cache for {target_name!r}",
-                    exc=exc,
-                    logger=log,
-                    debug=debug_enabled(cfg),
-                )
-                emit_output_fn(f"❌ Failed to refresh parser AST cache for {target_name}: {exc}")
-                ok = False
-
+    collector = ScanCounters()
+    with instrumentation_session(counters=collector) as instrumentation:
+        ok = True
+        total_targets = len(targets)
+        emit_output_fn(f"Refreshing parser AST cache for {total_targets} target(s)...")
+        # One shared parser session and cache handles for the whole refresh,
+        # exactly like an analysis run.
+        with parser_discovery_session(cfg, targets=targets, get_cache_dir_fn=lambda: cache_dir):
+            for index, target_name in enumerate(targets, start=1):
+                emit_output_fn(f"\nLoading {target_name}... ({index}/{total_targets})")
+                try:
+                    load_project_fn(
+                        cfg,
+                        target_name=target_name,
+                        refresh_ast=True,
+                        status_update_fn=emit_output_fn,
+                    )
+                    emit_output_fn("✔ Parser AST cache refreshed")
+                except (OSError, RuntimeError, ValueError, ProjectLoadError) as exc:
+                    log_load_failure(
+                        f"Failed to refresh parser AST cache for {target_name!r}",
+                        exc=exc,
+                        logger=log,
+                        debug=debug_enabled(cfg),
+                    )
+                    emit_output_fn(f"❌ Failed to refresh parser AST cache for {target_name}: {exc}")
+                    ok = False
+        record_counter_stage_timings()
+        counters = instrumentation.snapshot().counters
+    diagnostics = startup_cache_diagnostics(
+        cfg,
+        refresh_ast_ran=True,
+        counters=counters,
+        get_cache_dir_fn=lambda: cache_dir,
+    )
+    emit_output_fn(diagnostics.format_line())
     return ok
 
 

@@ -784,7 +784,7 @@ class _RecordingProject:
         _RecordingProject.captured.update(kwargs)
         return SimpleNamespace(
             load_stats=LoadStats(),
-            cache_info=SimpleNamespace(enabled=False),
+            cache_info=SimpleNamespace(enabled=False, disabled_reason=CacheDisabledReason.PRIVACY),
         )
 
 

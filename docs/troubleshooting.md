@@ -165,8 +165,15 @@ output.
   with `--no-cache` to ignore reports for one run. Add `--refresh-ast` only
   when you want the target loaded through the parser instead of using a warm
   cached-report shortcut.
-- In the UI, opening a project refreshes the parser AST cache by loading each
-  target; rerun the analysis after a large change.
+- Opening a project in the UI renders the shell immediately and does not block
+  on a parser AST refresh. A valid report cache loads no parser project; missing
+  or stale reports are warmed by a background action with status and Run log
+  progress while the shell stays interactive. Use **Refresh AST cache** in
+  Configuration Settings when you want to explicitly load every target through
+  the parser, then rerun the analysis after a large change.
+- When the UI opens with debug logging enabled, the Run log prints one parser
+  cache diagnostics line with the cache enabled state, disabled reason, identity
+  digest, entry count, and the parser hit, miss, and save counters.
 
 See [Caching and runs](caching-and-runs.md).
 

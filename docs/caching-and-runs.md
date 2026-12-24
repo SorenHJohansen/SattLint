@@ -164,6 +164,10 @@ match its declaration snapshot is rejected rather than cached.
   crafted payload therefore cannot reach introspection helpers, code builders, a
   process launch, or another arbitrary callable, even when it carries a valid
   signature.
+- A final directory and any missing ancestor created for the cache is made
+  owner-only, so the process umask cannot leave a parent group-writable and
+  make the parser disable its cache. A location that still cannot be proven
+  private degrades to an uncached run.
 - A failed write is logged and the run continues.
 - An unusable cache directory degrades to an uncached run.
 
@@ -203,10 +207,29 @@ valid entry just because it is old; freshness is decided by the manifest.
 
 The parser owns pruning of its per-file AST cache under the same cache root.
 
-The interactive shell warms the parser AST cache on the first project open.
-Once the parser cache exists, opening a project leaves validation to the loads
-that need the files, so startup does not repeat a full pass over every target.
-The headless CLI exposes two separate switches on `analyze`, one per decision:
+The parser cache directory and any missing ancestors SattLint creates for it are
+owner-only, so a permissive umask cannot silently disable the parser cache. A
+cache location that still cannot be proven private degrades to an uncached
+load instead of stopping the run.
+
+Opening a project, including a restart of the interactive shell, does not wait
+on the parser AST cache. The shell renders immediately and probes the selected
+analyzer reports off the UI thread. When the report cache proves every selected
+target current, the probe skips loading the parser project entirely. When
+reports are missing or stale, a background prewarm action loads and analyzes
+the targets with status and Run log progress while the shell stays interactive.
+**Refresh AST cache** in Configuration Settings remains the explicit parser
+cache refresh action.
+
+Startup cache diagnostics delegate to the parser's read-only cache status API
+and report whether the parser cache is enabled, the disabled reason, identity
+digest and match flag, cache version, and entry count, together with parser AST
+hit, miss, and save counts, lookup activity, and manifest or report probe
+counts. Reading them never creates a directory, writes an identity marker,
+prunes or touches an entry, or opens a writable cache handle. With debug logging
+on, opening a project writes one diagnostics line to the Run log without
+loading the project. The headless CLI exposes two separate switches on
+`analyze`, one per decision:
 
 - `--no-cache` ignores stored analyzer reports and re-runs every analyzer.
 - `--refresh-ast` loads each target through the parser instead of reporting a
@@ -434,9 +457,10 @@ When profiling is enabled, JSONL events are written to:
 
 The log records load stages, analyzer durations, phase timings, bottleneck
 information, and typed counters for manifest hashing, directory scans, sidecar
-reads, report-cache probes, parser AST cache hits/misses, and AST decode/freeze
-durations. Inspect and review events carry their own stage timings and counters.
-It is diagnostic output, not part of analysis results.
+reads, report-cache probes, parser AST cache hits, misses, and saves, parser
+cache enablement and disabled reason, and AST decode/freeze durations. Inspect
+and review events carry their own stage timings and counters. It is diagnostic
+output, not part of analysis results.
 
 The profile directory is created with mode `0700` and the log with mode `0600`.
 The log is capped at 8 MiB. Before an append would exceed the cap, the current

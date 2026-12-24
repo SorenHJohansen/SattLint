@@ -14,7 +14,13 @@ the same application layer, so they produce the same findings and run records.
 
 If the managed configuration folder holds exactly one saved `.slproj`, the shell
 opens that configuration automatically at startup. Otherwise it starts with no
-configuration loaded.
+configuration loaded. Opening a configuration renders the shell immediately,
+never waits on a parser AST cache refresh, and leaves project loading to the
+actions that need it. A valid report cache is reused without loading the parser
+project. When selected analyzer reports are missing or stale, the shell probes
+for it off the UI thread and warms the reports in a background action with
+status and Run log progress while staying interactive. A manual **Refresh AST
+cache** action lives in Configuration Settings.
 
 - **Open Configuration** opens an existing `.slproj` from the managed folder. When the folder holds exactly one saved configuration, it opens directly instead of showing the picker. It is disabled while the managed folder has no saved configuration.
 - **New Configuration** creates a `.slproj` in the managed configuration folder. Enter only the name; the folder and `.slproj` suffix are fixed.
@@ -239,9 +245,11 @@ Numeric settings open a small popup over the current view. The popup accepts a
 whole number and closes on Cancel without changing the stored value. The token
 list is entered as comma-separated text and must not be empty.
 
-Directory and target changes are saved back to the project file. Opening a
-project refreshes the parser's per-file AST cache by loading each target
-through the parser.
+Directory and target changes are saved back to the project file. **Refresh AST
+cache** explicitly loads each configured target through the parser so its
+per-file AST cache is validated against the source bytes and stale files are
+reparsed. Opening a configuration renders the shell immediately and never runs
+this refresh automatically.
 
 The view does not rewrite the user configuration. Application settings belong to
 App Settings.

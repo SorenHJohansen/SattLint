@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import logging
-import threading
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, TypeIs, overload
 
@@ -12,7 +10,6 @@ from textual.app import ComposeResult as _ComposeResult
 from textual.binding import BindingType
 from textual.containers import Horizontal as _HorizontalBase
 from textual.containers import Vertical as _VerticalBase
-from textual.containers import VerticalScroll as _VerticalScrollBase
 from textual.events import Key as _KeyEvent
 from textual.screen import ModalScreen as _ModalScreenBase
 from textual.widget import Widget as _Widget
@@ -38,7 +35,6 @@ from ._app_textual_shared import (
 
 _TEXTUAL_SUPPORTED_RANGE = "textual>=8.2.7,<9"
 try:
-    from textual._context import NoActiveAppError as _NoActiveAppError
     from textual.widgets._directory_tree import DirEntry as _DirEntry
     from textual.widgets._tree import TreeNode as _TreeNode
 except ImportError as exc:  # pragma: no cover - only reached on an unsupported Textual install
@@ -129,12 +125,6 @@ def _saved_configuration_paths(projects_dir: Path) -> tuple[Path, ...]:
             del _SAVED_CONFIGURATION_CACHE[next(iter(_SAVED_CONFIGURATION_CACHE))]
         _SAVED_CONFIGURATION_CACHE[cache_key] = (directory_key, paths)
     return paths
-
-
-@dataclass(frozen=True)
-class _AstRefreshModalResult:
-    ok: bool
-    output: str
 
 
 class _InteractionPaneImpl(_VerticalBase):
@@ -821,145 +811,6 @@ class _ProjectPickerScreenImpl(_ModalScreenBase[Path | tuple[str, Path] | None])
         self.dismiss(None)
 
 
-class _AstRefreshModalScreenImpl(_ModalScreenBase[_AstRefreshModalResult | None]):
-    """Blocking modal that refreshes the opened project's parser AST cache.
-
-    Pushed on top of the main shell right after a project is opened, so the
-    user cannot interact with Analyze/Setup/Results until the parser load
-    completes. Dismisses with an ``_AstRefreshModalResult``.
-
-    A failed load reports every dependency it tried plus every warning it
-    collected, which is far taller than a terminal. The report therefore
-    lives in a scrolling region inside a size-bounded dialog, and the Close
-    button (and Escape) always leaves the modal even if a rebuild hangs, so
-    an oversized report can never leave the shell unreachable.
-    """
-
-    BINDINGS: ClassVar[list[BindingType]] = [("escape", "close", "Close")]
-
-    if TYPE_CHECKING:
-        app: _App[object]
-
-    #: Tail of the status log rendered inside the dialog. The complete log
-    #: still travels in the result, so the Output pane keeps every line.
-    _RENDERED_STATUS_TAIL = 200
-
-    def __init__(self, *, refresh_fn: Callable[[Callable[..., None]], bool]) -> None:
-        super().__init__()
-        self._refresh_fn = refresh_fn
-        self._status_lines: list[str] = ["Starting parser AST cache refresh..."]
-        self._activity_line: str | None = None
-        self._refresh_failed = False
-        self._refresh_exception: BaseException | None = None
-        self._dismissed = False
-
-    def compose(self) -> _ComposeResult:
-        with _VerticalBase(id="ast-refresh-dialog"):
-            yield _CompatStatic("Refreshing parser AST cache", id="ast-refresh-title")
-            yield _CompatStatic(
-                "Loading each target so the parser can validate its per-file AST cache before you select analyses.",
-                id="ast-refresh-body",
-            )
-            with _VerticalScrollBase(id="ast-refresh-log"):
-                yield _CompatStatic("\n".join(self._status_lines), id="ast-refresh-status")
-                yield _CompatStatic("", id="ast-refresh-activity")
-            with _HorizontalBase(id="ast-refresh-actions"):
-                yield _ButtonBase("Close", id="ast-refresh-close", classes="raised-button dialog-button")
-
-    def on_mount(self) -> None:
-        self.query_one("#ast-refresh-close", _ButtonBase).focus()
-        threading.Thread(target=self._run_refresh, daemon=True).start()
-
-    def on_button_pressed(self, event: _ButtonBase.Pressed) -> None:
-        if event.button.id == "ast-refresh-close":
-            self.action_close()
-
-    def action_close(self) -> None:
-        """Leave the modal without claiming a result for a rebuild still running.
-
-        The refresh thread may finish later; its outcome is logged rather
-        than dismissed twice.
-        """
-        if self._dismissed:
-            return
-        self._dismissed = True
-        self.dismiss(None)
-
-    def _render_status_text(self) -> str:
-        lines = self._status_lines
-        if len(lines) <= self._RENDERED_STATUS_TAIL:
-            return "\n".join(lines)
-        hidden = len(lines) - self._RENDERED_STATUS_TAIL
-        return "\n".join(
-            [
-                f"... {hidden} earlier line(s) hidden; the full report is written to Output.",
-                *lines[-self._RENDERED_STATUS_TAIL :],
-            ]
-        )
-
-    def _update_status(self, message: str) -> None:
-        if self._dismissed:
-            return
-        normalized = message.replace("\r\n", "\n").replace("\r", "\n")
-        if not normalized:
-            return
-        parts = normalized.split("\n")
-        for part in parts:
-            if part.startswith("Loading "):
-                self._activity_line = part
-                self.query_one("#ast-refresh-activity", _CompatStatic).update(part)
-            elif part == "":
-                self._status_lines.append("")
-            else:
-                self._status_lines.append(part)
-                self._activity_line = None
-                self.query_one("#ast-refresh-activity", _CompatStatic).update("")
-        self.query_one("#ast-refresh-status", _CompatStatic).update(self._render_status_text())
-
-    def _call_on_ui[ReturnT](self, callback: Callable[..., ReturnT], *args: object, **kwargs: object) -> None:
-        try:
-            self.app.call_from_thread(callback, *args, **kwargs)
-        except (AttributeError, RuntimeError, _NoActiveAppError):
-            # There is no running app to marshal onto, so the callback stays
-            # on the worker thread. Running it here would touch widgets off
-            # the UI thread, which is what this hop exists to prevent.
-            _LOGGER.debug("Skipping UI callback %r: no running app to dispatch to", callback)
-
-    def _emit_status(self, *parts: str | None) -> None:
-        rendered_parts = [str(part) for part in parts if part is not None]
-        if not rendered_parts:
-            return
-        message = " ".join(part.strip() for part in rendered_parts) if len(rendered_parts) > 1 else rendered_parts[0]
-        if not message.strip():
-            return
-        self._call_on_ui(self._update_status, message)
-
-    def _finish_refresh(self, *, ok: bool, exc: BaseException | None) -> None:
-        self._refresh_failed = not ok
-        self._refresh_exception = exc
-        if self._dismissed:
-            # The user closed the modal while the rebuild was still running.
-            # The report stays available from the next refresh, and the
-            # result must not dismiss a screen that is already gone.
-            _LOGGER.info("Parser AST cache refresh finished after the modal was closed (ok=%s)", ok)
-            return
-        result = _AstRefreshModalResult(ok=ok, output="\n".join(self._status_lines).strip("\n"))
-        self._dismissed = True
-        self.dismiss(result)
-
-    def _run_refresh(self) -> None:
-        refresh_ok = False
-        refresh_exception: BaseException | None = None
-        try:
-            refresh_ok = bool(self._refresh_fn(self._emit_status))
-        except Exception as exc:  # noqa: BLE001 - never let a worker traceback reach the TUI
-            refresh_ok = False
-            refresh_exception = exc
-            self._call_on_ui(self._update_status, f"Parser AST cache refresh failed: {exc}")
-        finally:
-            self._call_on_ui(self._finish_refresh, ok=refresh_ok, exc=refresh_exception)
-
-
 class _MenubarWidgetImpl(_VerticalBase):
     """A flat horizontal bar of action buttons (no dropdowns)."""
 
@@ -983,5 +834,4 @@ _ConfirmScreen = _ConfirmScreenImpl
 _NumberPromptScreen = _NumberPromptScreenImpl
 _FileBrowserScreen = _FileBrowserScreenImpl
 _ProjectPickerScreen = _ProjectPickerScreenImpl
-_AstRefreshModalScreen = _AstRefreshModalScreenImpl
 _MenubarWidget = _MenubarWidgetImpl
