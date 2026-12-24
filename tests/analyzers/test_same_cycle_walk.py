@@ -368,6 +368,19 @@ def test_walker_function_call_forms_status_extra_arguments_and_errors(
     walk_module._handle_function_call(
         host,
         "InitVariable",
+        (VarRef("Dst"), VarRef("Unresolved")),
+        scope_context,
+        path,
+    )
+    assert host.refs == [
+        ("Dst", AccessKind.WRITE, None),
+        ("Unresolved", AccessKind.READ, None),
+    ]
+
+    host.refs.clear()
+    walk_module._handle_function_call(
+        host,
+        "InitVariable",
         (VarRef("Dst"), VarRef("Src"), VarRef("Status")),
         scope_context,
         path,

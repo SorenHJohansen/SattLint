@@ -348,11 +348,11 @@ a fragment no longer appears on a coverage pragma line.
 | `analyzers/dataflow/_dataflow_condition_facts.py` | 36, 68 | Produced compare facts use only `==` and `<>`. | 4 |
 | `analyzers/dataflow/_dataflow_issue_reporting.py` | 144 | Every grouped entry is created with one of its three lists populated. | 4 |
 | `analyzers/dataflow/_dataflow_state.py` | 250 | Pending writes are filtered before the pop; nothing mutates the map in between. | 4 |
-| `analyzers/icf/__init__.py` | 227, 964 | Resolved non-empty paths end on a module node; validation already proved the leaf datatype resolves. | 5 |
+| `analyzers/icf/__init__.py` | 228, 965 | Resolved non-empty paths end on a module node; validation already proved the leaf datatype resolves. | 5 |
 | `analyzers/shared/_validators.py` | 110 | The bounded-literal arm is reachable only for `str` literals, which take the preceding branch. | 5 |
 | `analyzers/string_usage/_checks.py` | 260 | String declarations always resolve a capacity. | 5 |
-| `analyzers/reset_contamination/__init__.py` | 149 | The visited-set guard is populated before the active-set guard. | 5 |
-| `analyzers/same_cycle.py` | 192, 313 | Every walked path is registered; root typedefs are unique. | 5 |
+| `analyzers/reset_contamination/__init__.py` | 147 | The visited-set guard is populated before the active-set guard. | 5 |
+| `analyzers/same_cycle.py` | 199, 308 | Every walked path is registered; root typedefs are unique. | 5 |
 | `analyzers/_registry_dispatch.py` | 70, 71 | Registry wrapper exercised through the registry entry point. | 5 |
 | `core/string_inference/engine.py` | 479, 503, 859 | Literal bindings always carry a target name, contexts are built from module code, and unary operators are `+` or `-`. The guards narrow the Optional and enum types for the checker. | 5 |
 | `change_review/semantic_diff.py` | 806, 834, 1014 | Connection and module unions guarantee one side; add/remove arms already returned. | 6 |

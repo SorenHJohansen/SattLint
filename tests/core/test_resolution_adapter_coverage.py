@@ -17,6 +17,7 @@ from sattline_parser.ast import MappingSource
 from sattline_parser.models.ast_model import (
     BasePicture,
     DataType,
+    FrameModule,
     ModuleHeader,
     ModuleTypeDef,
     ModuleTypeInstance,
@@ -577,6 +578,8 @@ def test_semantic_session_property_guards_raise_when_state_is_missing() -> None:
         _ = session.scope_graph
     with pytest.raises(RuntimeError, match="no unit name"):
         _ = session.unit_name
+    with pytest.raises(RuntimeError, match="instance scopes require a parser project index"):
+        session.instance_scopes()
 
 
 def test_session_unit_caches_cover_present_and_missing_index_branches() -> None:
@@ -1204,6 +1207,77 @@ def test_context_at_logical_path_accepts_rootless_and_empty_paths() -> None:
     assert root_context.module_path == ["Root"]
     assert child_context is not None
     assert child_context.module_path == ["Root", "Child"]
+
+
+def test_context_at_logical_path_strips_root_and_descends_frames_and_module_instances() -> None:
+    frame = FrameModule(header=_header("Panel"), localvariables=[_var("PanelVar")], submodules=[])
+    worker = _moduletype(
+        "WorkerType",
+        parameters=[_var("Input")],
+        locals_=[_var("WorkerLocal")],
+        origin_file="Worker.s",
+        origin_lib="WorkerLib",
+    )
+    picture = _picture(
+        "Root",
+        locals_=[_var("RootVar")],
+        moduletypes=[worker],
+        submodules=[
+            _single("Child"),
+            frame,
+            _instance("Worker", "WorkerType"),
+            _instance("Ghost", "MissingType"),
+        ],
+    )
+    builder = ContextBuilder(picture)
+
+    child = builder.context_at_logical_path(["Root", "Child"])
+    panel = builder.context_at_logical_path(["Panel"])
+    worker_context = builder.context_at_logical_path(["Root", "Worker"])
+
+    assert child is not None
+    assert child.module_path == ["Root", "Child"]
+    assert panel is not None
+    assert panel.module_path == ["Root", "Panel"]
+    assert set(panel.env) == {identifier_key("PanelVar")}
+    assert worker_context is not None
+    assert worker_context.module_path == ["Root", "Worker"]
+    assert set(worker_context.env) == {identifier_key("Input"), identifier_key("WorkerLocal")}
+    assert worker_context.current_library == "WorkerLib"
+    assert worker_context.current_file == "Worker.s"
+    assert builder.context_at_logical_path(["Root", "Missing"]) is None
+    assert builder.context_at_logical_path(["Ghost"]) is None
+
+
+def test_semantic_session_exposes_concrete_instance_scopes_and_mappings() -> None:
+    outer = _var("Outer")
+    worker = _moduletype("Worker", parameters=[_var("Input")], origin_file="Root.s")
+    instance = _instance("Inst", "Worker", mappings=[_mapping("Input", "Outer")])
+    picture = _picture(
+        "Root",
+        locals_=[outer],
+        moduletypes=[worker],
+        submodules=[instance],
+        origin_file="Root.s",
+    )
+    project = SattLineProject.from_programs({"Root": SattLineProgram(name="Root", code=picture)})
+    session = SemanticSession(picture, graph=ProjectGraph(project=project))
+
+    scopes = session.instance_scopes()
+    assert scopes is session.instance_scopes()
+    resolved = session.resolve_instance_mapping(["Root", "Inst"], "Input", occurrence_index=0)
+    assert resolved.resolved
+    assert resolved.formal_name == "Input"
+    assert resolved.declaration_path == ("Root", "Inst")
+    assert resolved.mapping is not None
+    assert resolved.mapping.target_name == "Input"
+    assert resolved.mapping.source_path == ("Outer",)
+    assert resolved.mapping_text == "Outer"
+    assert resolved.source_name == "Outer"
+    assert resolved.datatype == "integer"
+    assert resolved.parameter_binding is not None
+    assert resolved.parameter_binding.source_text == "Outer"
+    assert session.resolve_instance_mapping(["Root", "Inst"], "Missing").resolved is False
 
 
 def test_moduletype_resolution_and_module_path_validation_failures() -> None:
