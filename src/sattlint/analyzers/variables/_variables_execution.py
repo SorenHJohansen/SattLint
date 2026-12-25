@@ -279,6 +279,10 @@ def _reset_analysis_state(self: VariablesAnalyzer) -> None:  # noqa: PLR0915
     context_builder = getattr(self, "context_builder", None)
     if context_builder is not None:
         context_builder.issues = cast(list[object], self._issues)
+        for cache_name in ("_context_cache", "_typedef_context_cache", "_typedef_static_env_cache"):
+            cache = getattr(context_builder, cache_name, None)
+            if isinstance(cache, dict):
+                cache.clear()
     _clear_or_set("_analysis_warnings", [])
     _clear_or_set("_warned_ambiguous_types", set[str]())
     self._last_status_message = None
@@ -294,6 +298,8 @@ def _reset_analysis_state(self: VariablesAnalyzer) -> None:  # noqa: PLR0915
         record_locations=getattr(previous_tracker, "record_locations", True),
     )
     _clear_or_set("_site_stack", [])
+    _clear_or_set("_interned_interact_object_plans", {})
+    _clear_or_set("_traversal_plan_cache", {})
     selected_kinds = getattr(self, "_selected_issue_kinds", None)
     self._secure_candidate_facts = (
         SecureCandidateFacts() if selected_kinds is None or IssueKind.SECURE_CANDIDATE in selected_kinds else None
@@ -309,6 +315,7 @@ def _reset_analysis_state(self: VariablesAnalyzer) -> None:  # noqa: PLR0915
     _clear_or_set("param_non_ui_reads_by_typedef", {})
     _clear_or_set("param_writes_by_typedef", {})
     _clear_or_set("_alias_links", [])
+    _clear_or_set("_alias_link_emission_cache", set[tuple[int, int, str]]())
     self._ordered_alias_link_cache = None
     _clear_or_set("_effect_flow_edges", defaultdict[tuple[str, ...], set[tuple[str, ...]]](set))
     effect_flow_tracker = getattr(self, "_effect_flow_tracker", None)

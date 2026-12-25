@@ -136,6 +136,7 @@ class EffectFlowTracker:
         self._folded_path_cache.clear()
         self._resolved_effect_key_cache.clear()
         self._variable_effect_key_cache.clear()
+        self._control_sources.clear()
 
     def _folded_path_segments(self, decl_module_path: list[str]) -> tuple[str, ...]:
         cached = self._folded_path_cache.get(id(decl_module_path))
@@ -333,7 +334,13 @@ class EffectFlowTracker:
             yield
             return
         sources = self.collect_expression_effect_sources(conditions, context)
-        if not sources:
+        with self.conditional_effect_sources(sources):
+            yield
+
+    @contextmanager
+    def conditional_effect_sources(self, sources: set[tuple[str, ...]]) -> Generator[None]:
+        """Nest already-resolved conditional effect sources for a planned replay."""
+        if not self.enabled or not sources:
             yield
             return
         self._control_sources.append(sources)

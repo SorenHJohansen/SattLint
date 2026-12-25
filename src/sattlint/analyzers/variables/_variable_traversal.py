@@ -23,6 +23,7 @@ from sattlint.parser_api import (
 from sattlint.parser_api import Sequence as SFCSequence
 
 from ...resolution import ScopeContext
+from ._variable_traversal_plan import CallEffectFlowPlan, CallSemantics
 from ._variable_traversal_support import (
     _handle_function_call,
     _mark_var_by_basename,
@@ -66,8 +67,19 @@ class VariablesTraversalMixin(Protocol):
         path: list[str],
         *,
         is_ui_read: bool = False,
+        semantics: CallSemantics | None = None,
+        effect_flow_plan: CallEffectFlowPlan | None = None,
     ) -> None:
-        _handle_function_call(self, fn_name, args, context, path, is_ui_read=is_ui_read)
+        _handle_function_call(
+            self,
+            fn_name,
+            args,
+            context,
+            path,
+            is_ui_read=is_ui_read,
+            semantics=semantics,
+            effect_flow_plan=effect_flow_plan,
+        )
 
     def _walk_header_enable(
         self: VariablesAnalyzer, header: ModuleHeader, context: ScopeContext, path: list[str]

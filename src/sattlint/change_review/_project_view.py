@@ -107,6 +107,71 @@ class _BaseDeclaration:
 
 
 @dataclass(frozen=True, slots=True)
+class _ExpandedFieldTemplate:
+    """Definition-independent facts for one expanded leaf field."""
+
+    path: tuple[str, ...]
+    datatype: str | None
+    has_declaration: bool
+    declaration_span: SourceSpan | None
+    initializer: str | None
+    modifiers: tuple[str, ...]
+    has_matched_definition: bool
+    source_file: str | None
+    source_library: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _TypedefDeclarationTemplate:
+    relative_path: tuple[str, ...]
+    normalized_path: tuple[str, ...]
+    definition: ReviewDefinition
+
+
+type _ExpansionBindingKey = tuple[str, str, str]
+
+
+class _FieldDefinitionIndex:
+    """Ordered span lookup for parser field definitions."""
+
+    def __init__(self, definitions: tuple[ResolvedDefinition, ...]) -> None:
+        indexed: dict[tuple[SourceSpan, str], list[ResolvedDefinition]] = {}
+        for definition in definitions:
+            span = definition.span
+            if span is None:
+                continue
+            indexed.setdefault((span, identifier_key(definition.name)), []).append(definition)
+        self._by_span_name = {key: tuple(value) for key, value in indexed.items()}
+
+    def match(self, declaration: Variable, library: str | None) -> ResolvedDefinition | None:
+        span = declaration.declaration_span
+        if span is None:
+            return None
+        candidates = self._by_span_name.get((span, identifier_key(declaration.name)))
+        if not candidates:
+            return None
+        if library is not None:
+            for candidate in candidates:
+                if candidate.library is not None and identifier_key(candidate.library) == identifier_key(library):
+                    return candidate
+        return candidates[0]
+
+
+def _expansion_binding_key(
+    *,
+    root_name: str,
+    datatype: str,
+    source_library: str | None,
+) -> _ExpansionBindingKey:
+    """Identity of the resolved record binding an expansion reads from."""
+    return (
+        identifier_key(root_name),
+        identifier_key(datatype),
+        identifier_key(source_library or ""),
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class ProjectVersionView:
     """Resolved parser facts for one loaded Change Review version."""
 
@@ -194,6 +259,7 @@ class ProjectVersionView:
 
         with track_stage(PipelineStage.REFERENCES_OFF_BUILD):
             moduletype_nodes, field_definitions = _collect_declaration_nodes(project)
+            field_definition_index = _FieldDefinitionIndex(field_definitions)
         with track_stage(PipelineStage.REFERENCES_ON_BUILD):
             definitions_snapshot = index.definitions
         type_origins_by_name: dict[str, list[tuple[str | None, str | None]]] = {}
@@ -239,6 +305,7 @@ class ProjectVersionView:
 
         base_declarations: list[_BaseDeclaration] = []
         definitions_by_key: dict[_DefinitionKey, ReviewDefinition] = {}
+        expansion_cache: dict[_ExpansionBindingKey, tuple[_ExpandedFieldTemplate, ...]] = {}
         for definition in definitions_snapshot:
             if not allowed_definition(definition):
                 continue
@@ -270,6 +337,8 @@ class ProjectVersionView:
                 field_definitions=field_definitions,
                 base_declarations=base_declarations,
                 definitions_by_key=definitions_by_key,
+                field_definition_index=field_definition_index,
+                expansion_cache=expansion_cache,
             )
 
         with track_stage(PipelineStage.SNAPSHOT_QUERY_BUILD):
@@ -371,44 +440,50 @@ def _add_expanded_fields(
     field_definitions: tuple[ResolvedDefinition, ...],
     base_declarations: list[_BaseDeclaration],
     definitions_by_key: dict[_DefinitionKey, ReviewDefinition],
+    field_definition_index: _FieldDefinitionIndex | None = None,
+    expansion_cache: dict[_ExpansionBindingKey, tuple[_ExpandedFieldTemplate, ...]] | None = None,
 ) -> None:
     datatype = definition.datatype
     if datatype is None:
         return
-    record_graph = index.type_graph(root_name)
-    try:
-        expansion = expand_leaf_paths(record_graph, datatype, unit=root_name)
-    except (AttributeError, KeyError, TypeError, ValueError):
-        return
-    for leaf in expansion.leaves:
-        if not leaf.path:
-            continue
+    binding_key = _expansion_binding_key(
+        root_name=root_name,
+        datatype=datatype,
+        source_library=base.source_library,
+    )
+    templates = None if expansion_cache is None else expansion_cache.get(binding_key)
+    if templates is None:
+        templates = _build_expansion_templates(
+            datatype,
+            index=index,
+            root_name=root_name,
+            field_definitions=field_definitions,
+            field_definition_index=field_definition_index,
+        )
+        if expansion_cache is not None:
+            expansion_cache[binding_key] = templates
+    for template in templates:
         source_file = base.source_file
         source_library = base.source_library
         declaration_span = base.declaration_span
         initializer = base.initializer
         modifiers = base.modifiers
-        declaration = leaf.declaration
-        if declaration is not None:
-            declaration_span = declaration.declaration_span
-            initializer = _initializer_text(declaration.init_value)
-            modifiers = variable_modifiers(declaration)
-            matched = _match_field_definition(
-                field_definitions, declaration, leaf.owner.library if leaf.owner else None
-            )
-            if matched is not None:
-                source_file = matched.file
-                source_library = matched.library
-                declaration_span = matched.span
-        canonical_segments = (*normalized, definition.name, *leaf.path)
+        if template.has_declaration:
+            declaration_span = template.declaration_span
+            initializer = template.initializer
+            modifiers = template.modifiers
+            if template.has_matched_definition:
+                source_file = template.source_file
+                source_library = template.source_library
+        canonical_segments = (*normalized, definition.name, *template.path)
         canonical_path = ".".join(canonical_segments)
         field_definition = ReviewDefinition(
             canonical_path=canonical_path,
             kind="field",
-            datatype=leaf.datatype_text,
+            datatype=template.datatype,
             declaration_module_path=normalized,
             display_module_path=normalized,
-            field_path=".".join(leaf.path),
+            field_path=".".join(template.path),
             source_file=source_file,
             source_library=source_library,
             declaration_span=declaration_span,
@@ -417,6 +492,60 @@ def _add_expanded_fields(
         )
         base_declarations.append(_BaseDeclaration(normalized, field_definition))
         definitions_by_key.setdefault(_folded_key(canonical_path), field_definition)
+
+
+def _build_expansion_templates(
+    datatype: str,
+    *,
+    index: ProjectIndex,
+    root_name: str,
+    field_definitions: tuple[ResolvedDefinition, ...],
+    field_definition_index: _FieldDefinitionIndex | None,
+) -> tuple[_ExpandedFieldTemplate, ...]:
+    record_graph = index.type_graph(root_name)
+    try:
+        expansion = expand_leaf_paths(record_graph, datatype, unit=root_name)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return ()
+    templates: list[_ExpandedFieldTemplate] = []
+    for leaf in expansion.leaves:
+        if not leaf.path:
+            continue
+        declaration = leaf.declaration
+        if declaration is None:
+            templates.append(
+                _ExpandedFieldTemplate(
+                    path=tuple(leaf.path),
+                    datatype=leaf.datatype_text,
+                    has_declaration=False,
+                    declaration_span=None,
+                    initializer=None,
+                    modifiers=(),
+                    has_matched_definition=False,
+                    source_file=None,
+                    source_library=None,
+                )
+            )
+            continue
+        owner_library = leaf.owner.library if leaf.owner else None
+        if field_definition_index is not None:
+            matched = field_definition_index.match(declaration, owner_library)
+        else:
+            matched = _match_field_definition(field_definitions, declaration, owner_library)
+        templates.append(
+            _ExpandedFieldTemplate(
+                path=tuple(leaf.path),
+                datatype=leaf.datatype_text,
+                has_declaration=True,
+                declaration_span=matched.span if matched is not None else declaration.declaration_span,
+                initializer=_initializer_text(declaration.init_value),
+                modifiers=variable_modifiers(declaration),
+                has_matched_definition=matched is not None,
+                source_file=matched.file if matched is not None else None,
+                source_library=matched.library if matched is not None else None,
+            )
+        )
+    return tuple(templates)
 
 
 def _match_field_definition(
@@ -456,6 +585,7 @@ class _InstanceProjector:
         self._definitions_by_key = definitions_by_key
         self._nodes_by_type_key: dict[str, ModuleNode] = {}
         self._instance_nodes: list[ModuleNode] = []
+        self._declaration_templates: dict[tuple[str, tuple[str, ...]], tuple[_TypedefDeclarationTemplate, ...]] = {}
         self._tree_nodes: tuple[ModuleNode, ...] = index.module_tree(root_name).nodes
         for node in self._tree_nodes:
             if node.kind is ModuleNodeKind.MODULE_TYPE and node.definition_key is not None:
@@ -481,13 +611,40 @@ class _InstanceProjector:
         original_segments = tuple(definition.canonical_path.split("."))
         tail = original_segments[len(normalized_path) :]
         canonical_path = ".".join((*new_module_path, *tail))
+        folded = _folded_key(canonical_path)
+        if folded in self._definitions_by_key:
+            return
         projected = replace(
             definition,
             canonical_path=canonical_path,
             declaration_module_path=new_module_path,
             display_module_path=new_module_path,
         )
-        self._definitions_by_key.setdefault(_folded_key(canonical_path), projected)
+        self._definitions_by_key[folded] = projected
+
+    def _declarations_for_type(
+        self,
+        type_key: str,
+        decl_path: tuple[str, ...],
+    ) -> tuple[_TypedefDeclarationTemplate, ...]:
+        cache_key = (type_key, decl_path)
+        cached = self._declaration_templates.get(cache_key)
+        if cached is not None:
+            return cached
+        templates: list[_TypedefDeclarationTemplate] = []
+        for base in self._base_declarations:
+            if base.normalized_module_path[: len(decl_path)] != decl_path:
+                continue
+            templates.append(
+                _TypedefDeclarationTemplate(
+                    relative_path=base.normalized_module_path[len(decl_path) :],
+                    normalized_path=base.normalized_module_path,
+                    definition=base.definition,
+                )
+            )
+        resolved = tuple(templates)
+        self._declaration_templates[cache_key] = resolved
+        return resolved
 
     def _project_type(
         self,
@@ -502,15 +659,15 @@ class _InstanceProjector:
         if definition is None:
             return
         decl_path = _normalized_module_path(definition.module_path)
-        matched = False
-        for base in self._base_declarations:
-            if base.normalized_module_path[: len(decl_path)] != decl_path:
-                continue
-            matched = True
-            relative = base.normalized_module_path[len(decl_path) :]
-            self._project_definition(base.definition, (*instance_path, *relative), base.normalized_module_path)
-        if not matched:
+        template = self._declarations_for_type(type_key, decl_path)
+        if not template:
             return
+        for entry in template:
+            self._project_definition(
+                entry.definition,
+                (*instance_path, *entry.relative_path),
+                entry.normalized_path,
+            )
         node = self._nodes_by_type_key.get(type_key)
         if node is None:
             return

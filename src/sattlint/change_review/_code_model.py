@@ -640,6 +640,10 @@ class _ModuleTreeWalker:
         # memory by its instance count without changing one byte of the diff.
         self._typedef_statements: dict[int, tuple[StatementModel, ...]] = {}
         self._typedef_graph_objects: dict[int, tuple[GraphObjectModel, ...]] = {}
+        self._typedef_sequence_structure: dict[
+            int, tuple[ModuleTypeDef, dict[str, tuple[tuple[str, str | None], ...]]]
+        ] = {}
+        self._typedef_sequence_steps: dict[int, tuple[ModuleTypeDef, tuple[tuple[str, str], ...]]] = {}
 
     def _is_root_origin(self, origin_file: str | None, origin_lib: str | None) -> bool:
         if self._include_dependency_modules:
@@ -710,14 +714,40 @@ class _ModuleTreeWalker:
                 blocks=blocks,
                 dependency_keys=frozenset(),
                 declaration_span=_module_declaration_span(node),
-                sequence_structure=_collect_sequence_structure(getattr(node, "modulecode", None)),
+                sequence_structure=self._sequence_structure_for(node),
                 code_source_id=id(node),
-                sequence_steps=_collect_sequence_steps(getattr(node, "modulecode", None)),
+                sequence_steps=self._sequence_steps_for(node),
                 connections=connections,
                 type_definition=node.name if isinstance(node, ModuleTypeDef) else None,
                 graph_objects=graph_objects,
             )
         )
+
+    def _sequence_structure_for(
+        self,
+        node: BasePicture | SingleModule | FrameModule | ModuleTypeDef,
+    ) -> dict[str, tuple[tuple[str, str | None], ...]]:
+        if not isinstance(node, ModuleTypeDef):
+            return _collect_sequence_structure(getattr(node, "modulecode", None))
+        cached = self._typedef_sequence_structure.get(id(node))
+        if cached is not None and cached[0] is node:
+            return cached[1]
+        structure = _collect_sequence_structure(node.modulecode)
+        self._typedef_sequence_structure[id(node)] = (node, structure)
+        return structure
+
+    def _sequence_steps_for(
+        self,
+        node: BasePicture | SingleModule | FrameModule | ModuleTypeDef,
+    ) -> tuple[tuple[str, str], ...]:
+        if not isinstance(node, ModuleTypeDef):
+            return _collect_sequence_steps(getattr(node, "modulecode", None))
+        cached = self._typedef_sequence_steps.get(id(node))
+        if cached is not None and cached[0] is node:
+            return cached[1]
+        steps = _collect_sequence_steps(node.modulecode)
+        self._typedef_sequence_steps[id(node)] = (node, steps)
+        return steps
 
     def _add_instance_module(
         self,

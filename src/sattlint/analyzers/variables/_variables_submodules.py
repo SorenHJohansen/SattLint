@@ -99,6 +99,22 @@ def _mapping_source_full_ref(mapping: ParameterMapping) -> str | None:
     return varname_full(getattr(mapping, "source", None))
 
 
+def _emit_alias_link(
+    self: VariablesAnalyzer,
+    source_var: Variable,
+    target_var: Variable,
+    mapping_name: str,
+) -> None:
+    """Emit one mapping alias link once per resolved binding shape."""
+    cache = getattr(self, "_alias_link_emission_cache", None)
+    if cache is not None:
+        key = (id(source_var), id(target_var), mapping_name)
+        if key in cache:
+            return
+        cache.add(key)
+    self.alias_links.append((source_var, target_var, mapping_name))
+
+
 def _should_walk_submodule_path(self: VariablesAnalyzer, child_path: list[str]) -> bool:
     if self.limit_to_module_path is None:
         return True
@@ -247,7 +263,7 @@ def _walk_singlemodule_subtree(
 
             if source_var and target_var:
                 mapping_name = entry.context_resolved_field_path or ""
-                self.alias_links.append((source_var, target_var, mapping_name))
+                _emit_alias_link(self, source_var, target_var, mapping_name)
 
     for entry in mapping_entries:
         _propagate_mapping_to_parent(
@@ -452,7 +468,7 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
 
                     if source_var and target_var:
                         mapping_name = entry.context_resolved_field_path or ""
-                        self.alias_links.append((source_var, target_var, mapping_name))
+                        _emit_alias_link(self, source_var, target_var, mapping_name)
 
         if secure_only:
             return
