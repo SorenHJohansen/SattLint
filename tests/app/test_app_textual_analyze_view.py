@@ -298,9 +298,9 @@ def test_textual_analyze_marks_slow_analyzers_without_changing_selection_or_layo
             cfg={"analyzed_programs_and_libraries": ["TargetA"]},
             get_enabled_analyzers_fn=lambda: [
                 _analyzer_spec(
-                    "variables",
-                    name="Variable issues",
-                    description="Checks variables.",
+                    "timing",
+                    name="Timing checks",
+                    description="Checks timing.",
                     category="correctness",
                     slow=True,
                 ),
@@ -313,11 +313,11 @@ def test_textual_analyze_marks_slow_analyzers_without_changing_selection_or_layo
 
             selection_list = app_instance.query_one("#analyze-section-analyzers")
             labels = [str(option.prompt) for option in selection_list.options]
-            assert "Variable issues (slow)" in labels
+            assert "Timing checks (slow)" in labels
             assert "SFC checks" in labels
             assert list(selection_list.selected) == []
 
-            app_instance._analyze_focused_entry_id = "variables"
+            app_instance._analyze_focused_entry_id = "timing"
             app_instance._refresh_analyzer_detail()
             await pilot.pause()
             detail_text = str(app_instance.query_one("#analyze-detail", _CompatStatic).renderable)
@@ -330,9 +330,9 @@ def test_textual_analyze_marks_slow_analyzers_without_changing_selection_or_layo
             await pilot.pause()
             assert "Slow:" not in str(app_instance.query_one("#analyze-detail", _CompatStatic).renderable)
 
-            selection_list.select("variables")
+            selection_list.select("timing")
             app_instance._sync_analyze_selection_from_selection_list(selection_list)
-            assert app_instance._analyze_selected_entry_ids == {"variables"}
+            assert app_instance._analyze_selected_entry_ids == {"timing"}
             assert selection_list.option_count == 2
 
     asyncio.run(_run())
@@ -1178,14 +1178,14 @@ def test_textual_available_analyzer_items_pretty_prints_a_key_and_defaults_the_c
 def test_textual_available_analyzer_items_reads_the_slow_marker() -> None:
     app_instance = make_textual_app(
         get_enabled_analyzers_fn=lambda: [
-            _analyzer_spec("variables", name="Variable issues", category="correctness", slow=True),
+            _analyzer_spec("timing", name="Timing checks", category="correctness", slow=True),
             _analyzer_spec("sfc", name="SFC checks", category="correctness"),
         ]
     )
 
     items = {item.entry_id: item for item in app_instance._available_analyzer_items()}
 
-    assert items["variables"].slow is True
+    assert items["timing"].slow is True
     assert items["sfc"].slow is False
 
 

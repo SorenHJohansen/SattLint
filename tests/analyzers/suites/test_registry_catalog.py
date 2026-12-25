@@ -32,14 +32,15 @@ def test_registry_catalog_metadata_and_key_helpers():
     assert set(entries[0]) == expected_fields
 
 
-def test_catalog_marks_only_the_variables_analyzer_slow():
+def test_catalog_has_no_builtin_slow_analyzer():
     catalog = registry_module.get_default_analyzer_catalog()
     slow_by_key = {metadata.spec.key: metadata.spec.slow for metadata in catalog.analyzers}
     published_slow = {metadata.spec.key: metadata.to_dict()["slow"] for metadata in catalog.analyzers}
 
-    # Workspace-wide checks were measured individually and stay unmarked; only
-    # the variable analyzer's measured cost warrants the advisory marker.
-    assert {key for key, slow in slow_by_key.items() if slow} == {"variables"}
+    # Built-in analyzers were measured individually; none warrants the advisory
+    # marker. Plugin analyzers can still opt in through their metadata.
+    assert not any(slow_by_key.values())
+    assert slow_by_key["variables"] is False
     assert slow_by_key["datatype-fields"] is False
     assert slow_by_key["moduletype-usage"] is False
     assert published_slow == slow_by_key

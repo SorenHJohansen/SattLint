@@ -49,11 +49,10 @@ The slow marker is advisory metadata for an analyzer whose measured runtime is
 noticeably longer than a plain check. It does not filter selection, change
 execution order, or enter report cache keys.
 
-`variables` is marked slow. The workspace-wide `datatype-fields` and
-`moduletype-usage` checks are evaluated individually and are not marked slow;
-their own measured analyzer times stay well below a variable-analysis run.
-Plugin analyzers can opt into the marker with `slow=True` in
-`register_analyzer`.
+No built-in analyzer is marked slow. The workspace-wide `datatype-fields` and
+`moduletype-usage` checks were evaluated individually, and measured analyzer
+times do not warrant the marker. Plugin analyzers can opt into the marker with
+`slow=True` in `register_analyzer`.
 
 ## Categories
 
@@ -164,7 +163,7 @@ Reads in cyclic equation blocks are not reported as read-before-write because
 the block runs every scan.
 
 This analyzer builds the shared semantic foundation that other analyzers may
-reuse within the same target run. It is marked slow.
+reuse within the same target run.
 
 ## String capacity
 
@@ -238,9 +237,8 @@ Finds datatypes and record fields that no loaded unit consumes.
 The finding says "no consumer in the scanned workspace". It does not claim the
 field is dead outside the analyzed set.
 
-This analyzer loads the files that use the datatype, so measure it when a
-workspace grows. It is not marked slow based on current measurements; select it
-deliberately.
+This analyzer loads the files that use the datatype, so select it deliberately
+when a workspace grows.
 
 ## Module-type usage
 

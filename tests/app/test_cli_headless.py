@@ -18,7 +18,8 @@ import pytest
 from sattline_parser.models.ast_model import BasePicture
 
 from sattlint import cache as cache_module
-from sattlint.analyzers.registry import get_selectable_analyzers
+from sattlint.analyzers import registry as registry_module
+from sattlint.analyzers.registry import AnalyzerMetadataDict, get_selectable_analyzers
 from sattlint.application import checks as checks_module
 from sattlint.application import checks_records
 from sattlint.application.checks import (
@@ -231,10 +232,10 @@ def test_analyzers_list_json(capsys: pytest.CaptureFixture[str], tmp_path: Path)
     assert {"variables", "dataflow", "icf"} <= set(entries)
     assert all("cli_exposed" not in entry for entry in payload["analyzers"])
     assert all(isinstance(entry["slow"], bool) for entry in entries.values())
-    assert entries["variables"]["slow"] is True
+    assert entries["variables"]["slow"] is False
     assert entries["datatype-fields"]["slow"] is False
     assert entries["moduletype-usage"]["slow"] is False
-    assert {key for key, entry in entries.items() if entry["slow"]} == {"variables"}
+    assert {key for key, entry in entries.items() if entry["slow"]} == set()
 
 
 def test_project_show_resolves_paths(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
@@ -735,8 +736,32 @@ def test_analyzers_list_text(capsys: pytest.CaptureFixture[str], tmp_path: Path)
     lines = out.splitlines()
     variables_line = next(line for line in lines if " variables " in line)
     datatype_line = next(line for line in lines if " datatype-fields " in line)
-    assert variables_line.endswith("Variable issues (slow)")
+    assert variables_line.endswith("Variable issues")
+    assert "(slow)" not in variables_line
     assert "(slow)" not in datatype_line
+
+
+def test_analyzers_text_marks_plugin_slow_entries(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class _Metadata:
+        def to_dict(self) -> AnalyzerMetadataDict:
+            return AnalyzerMetadataDict(
+                key="custom-slow",
+                name="Custom slow",
+                description="Plugin analyzer with measured slow runtime.",
+                category="correctness",
+                severity="warning",
+                slow=True,
+            )
+
+    class _Catalog:
+        analyzers = (_Metadata(),)
+
+    monkeypatch.setattr(registry_module, "get_default_analyzer_catalog", lambda: _Catalog())
+    assert run_cli(["analyzers", "list"]) == 0
+    out = capsys.readouterr().out
+    assert out.splitlines()[-1].endswith("Custom slow (slow)")
 
 
 def test_analyze_parser_has_no_implicit_slow_filter_flag(capsys: pytest.CaptureFixture[str]) -> None:
