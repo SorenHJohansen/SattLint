@@ -186,6 +186,23 @@ def test_review_returns_two_when_no_artifacts_were_generated(
     assert error["error"]["details"]["failures"][0]["target"] == "Missing"
 
 
+def test_review_returns_two_when_review_fails_for_every_eligible_target(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    project, program_dir = _synthetic_project(tmp_path)
+    (program_dir / "Demo.x").unlink()
+
+    code = run_cli(["review", "--project", str(project), "--output-dir", str(tmp_path / "out"), "--format", "json"])
+
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.out == ""
+    error = json.loads(captured.err)
+    assert error["error"]["code"] == "review_failed"
+    assert error["error"]["details"]["failures"][0]["target"] == "Demo"
+
+
 def test_review_returns_two_for_a_missing_project(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     code = run_cli(["review", "--project", str(tmp_path / "missing.slproj"), "--format", "json"])
 

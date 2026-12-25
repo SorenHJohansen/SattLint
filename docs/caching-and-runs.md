@@ -224,10 +224,16 @@ reports, and skips per-run analyzers such as ICF.
 
 Each project, configuration, or plugin change publishes a new project
 generation token. A generation change or an explicit cancel invalidates and
-cancels the active prewarm. Starting an analysis or a manual cache refresh
+cancels the active prewarm. A successful configuration save also schedules a
+fresh probe after target add or removal, source-root or mode changes, analyzer
+selection changes, and project or app analysis settings changes; a newly added
+target starts prewarm as soon as the project has selected analyzers and an
+available report cache. A failed save and plugin changes that require restart
+do not start new prewarm work. Starting an analysis or a manual cache refresh
 while prewarm is active cancels prewarm and waits for it to stop before the new
 cache writer starts; report probing and cache writers are serialized inside one
-UI process, so two cache writers never run concurrently there. The parser load
+UI process, so two cache writers never run concurrently there. A completed
+manual parser AST cache refresh schedules a fresh report probe. The parser load
 session and cache handles used by a prewarm or child analysis follow the
 parser lifecycle contract: one short-lived session per operation, closed on
 every exit path, and no parser session shared across threads. No persistent

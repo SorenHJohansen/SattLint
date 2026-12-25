@@ -831,13 +831,20 @@ def test_plugin_mixin_cleanup_without_project_and_persist_failures() -> None:
         plugins_ui._plugins_remove_settings_from_project(app_instance, record)
         app_instance._project.data["analysis"] = {"plugin_settings": {"fixture-plugin": {"x": 1}}}
         app_instance._cfg["analysis"] = {"plugin_settings": "not-a-table"}
-        app_instance._persist_project = lambda: False
+        persist_calls: list[dict[str, object]] = []
+
+        def fail_persist(**kwargs: object) -> bool:
+            persist_calls.append(kwargs)
+            return False
+
+        app_instance._persist_project = fail_persist
         plugins_ui._plugins_remove_settings_from_project(app_instance, record)
         assert "could not be saved" in app_instance._status_message
         app_instance._project.data["analyzers"] = ["fixture-check"]
         app_instance._project.data["analysis"] = {"plugin_settings": {"fixture-plugin": {"x": 1}}}
         plugins_ui._plugins_remove_analyzer_keys_from_project(app_instance, record)
         assert "could not be updated" in app_instance._status_message
+        assert persist_calls == [{"schedule_prewarm": False}, {"schedule_prewarm": False}]
 
     asyncio.run(_run())
 

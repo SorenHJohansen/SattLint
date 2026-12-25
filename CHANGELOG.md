@@ -50,7 +50,18 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   published project generation token invalidates prewarm on project,
   configuration, or plugin changes, and cache-writing actions serialize through
   one single-flight writer so starting analysis or a manual refresh cancels and
-  waits for any active prewarm first.
+  waits for any active prewarm first. Successful configuration saves reschedule
+  a report-cache probe after target add or removal, source-root or mode changes,
+  analyzer selection saves, and project or app analysis setting changes; a
+  completed manual parser AST cache refresh also probes again. Failed saves and
+  plugin changes that require restart do not start new prewarm work.
+- Change Review now checks every selected target with parser planning before it
+  creates an output directory or loads a version. A target must resolve to its
+  own draft `.s` source; a `.s` file belonging only to another target or
+  dependency does not qualify. A selection with no reviewable target reports
+  the per-target reasons without creating artifacts, while a mixed selection
+  reviews the valid targets and reports failures for the rest. Official `.x`
+  sources are never compared with a draft fallback `.x` source.
 - Change Review now audits and removes repeated projection work before caching:
   instance projection uses declaration-prefix and descendant indexes, module
   type lookup is indexed, definition source maps slice only relevant keys
@@ -58,8 +69,8 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   canonical module map. A bounded process-local review cache keyed by mode,
   validation policy, target, parser version, project roots, and source manifest
   validates manifest stats before reuse, keeps review validation isolated from
-  analysis validation, and reuses an identical official/draft artifact
-  projection as a separate draft snapshot. Review loading was audited and
+  analysis validation, and no longer reuses an official projection as a draft
+  snapshot. Review loading was audited and
   repeated projection work was replaced with indexed lookups, including
   removing parser module snapshot fingerprinting from review loads. Review
   cache reuse checks configured root presence and verifies source digests when

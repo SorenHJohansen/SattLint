@@ -1878,7 +1878,7 @@
   "tests/app/test_app_textual_change_review.py": {
     "any": 0,
     "cast": 1,
-    "object": 24,
+    "object": 25,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1899,14 +1899,14 @@
   "tests/app/test_app_textual_open_cache.py": {
     "any": 0,
     "cast": 1,
-    "object": 35,
+    "object": 45,
     "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_app_textual_plugins.py": {
     "any": 0,
     "cast": 0,
-    "object": 40,
+    "object": 42,
     "pyright": 1,
     "type_ignore": 4
   },

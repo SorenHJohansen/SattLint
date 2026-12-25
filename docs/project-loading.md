@@ -261,8 +261,12 @@ When the selected analyzer reports are missing or stale, the shell probes off
 the UI thread and runs a background prewarm job in a short-lived child process
 with status and Run log progress; a warm current report cache skips parser
 project loading entirely. Target scanning and run-history loading also run off
-the UI thread during project open, and each project, configuration, or plugin
+the UI thread during project open. Each project, configuration, or plugin
 change publishes a new generation token that invalidates stale prewarm work.
+A successful configuration save schedules a fresh probe after target, source
+root, mode, analyzer selection, or analysis setting changes, and a completed
+manual parser AST cache refresh schedules a probe too; plugin changes that
+require restart do not start new prewarm work in the old process.
 
 ## Report cache integration
 

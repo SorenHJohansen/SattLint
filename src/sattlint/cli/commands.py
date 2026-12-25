@@ -1500,6 +1500,7 @@ def command_review(args: argparse.Namespace) -> int:
         ChangeReviewError,
         ChangeReviewNoTargetsError,
         ChangeReviewOutputError,
+        ChangeReviewSourceError,
         run_change_review,
     )
 
@@ -1519,6 +1520,15 @@ def command_review(args: argparse.Namespace) -> int:
         raise CliError(str(exc), code="no_targets", exit_code=2) from exc
     except ChangeReviewOutputError as exc:
         raise CliError(str(exc), code="review_output_dir", exit_code=2) from exc
+    except ChangeReviewSourceError as exc:
+        raise CliError(
+            str(exc),
+            code="review_failed",
+            exit_code=2,
+            details={
+                "failures": [{"target": failure.target, "message": failure.message} for failure in exc.failures],
+            },
+        ) from exc
     except ChangeReviewError as exc:
         raise CliError(str(exc), code="review_failed", exit_code=2) from exc
 

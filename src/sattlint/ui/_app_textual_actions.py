@@ -442,7 +442,7 @@ class _ActionsHost(_QueryHost, Protocol):
     def _auto_open_only_configuration(self) -> bool: ...
     def _confirm_delete_configuration(self, path: Path) -> None: ...
     def _new_project(self) -> None: ...
-    def _persist_project(self, *, report_errors: bool = True) -> bool: ...
+    def _persist_project(self, *, report_errors: bool = True, schedule_prewarm: bool = True) -> bool: ...
     def _show_setup_no_project(self) -> None: ...
     def _show_results_no_project(self) -> None: ...
     def _show_results_no_project_state(self) -> None: ...
@@ -1023,6 +1023,7 @@ def _finish_action(
     # the job label belong to the action that just ended.
     was_cancelled = self._cancel_requested
     label = (self._active_job_label or "Action").strip()
+    finished_action_id = self._active_job_action_id
     started_at = self._active_job_started_at
     elapsed = 0.0 if started_at is None else max(0.0, time.monotonic() - started_at)
     self._busy = False
@@ -1045,6 +1046,8 @@ def _finish_action(
         self.set_status(f"{label} failed after {_format_duration_seconds(elapsed)}.", "error")
     elif was_cancelled:
         self.set_status(f"{label} cancelled after {_format_duration_seconds(elapsed)}.", "info")
+    if finished_action_id == "action-refresh-ast" and not failed and not was_cancelled:
+        self._schedule_project_prewarm()
 
 
 def _interaction_screen_active(self: _ActionsHost) -> bool:
@@ -1679,7 +1682,7 @@ def _schedule_project_prewarm(self: _ActionsHost) -> None:
     prewarm_fn = self._prewarm_report_cache_fn
     if probe_fn is None or prewarm_fn is None:
         return
-    if not self._project_loaded() or not self._setup_has_targets():
+    if not self._project_loaded() or not self._setup_has_targets() or self._plugins_restart_required:
         return
     if debug_enabled(self._cfg):
         return
@@ -2034,13 +2037,16 @@ def _project_string_capacities(cfg_raw: Mapping[str, object], project: SattLintP
     return validate_string_capacities(table, location="the configuration").as_dict()
 
 
-def _persist_project(self: _ActionsHost, *, report_errors: bool = True) -> bool:
+def _persist_project(self: _ActionsHost, *, report_errors: bool = True, schedule_prewarm: bool = True) -> bool:
     """Save the in-memory configuration to its project file.
 
     Returns whether the configuration is now on disk. A missing project has
     nothing to save, so it reports failure and the caller keeps the shell in the
     unsaved state. ``report_errors=False`` keeps a routine auto-save quiet
-    instead of opening an error dialog on every change.
+    instead of opening an error dialog on every change. A successful save
+    advances the generation token, cancelling stale prewarm work, and schedules
+    a fresh report-cache probe unless the caller is doing plugin cleanup that
+    requires a restart first.
     """
     project = self._project
     if project is None:
@@ -2097,6 +2103,8 @@ def _persist_project(self: _ActionsHost, *, report_errors: bool = True) -> bool:
         return False
     self._dirty = False
     self._advance_project_generation()
+    if schedule_prewarm:
+        self._schedule_project_prewarm()
     return True
 
 
@@ -2370,7 +2378,7 @@ if TYPE_CHECKING:
         def _auto_open_only_configuration(self) -> bool: ...
         def _confirm_delete_configuration(self, path: Path) -> None: ...
         def _new_project(self) -> None: ...
-        def _persist_project(self, *, report_errors: bool = True) -> bool: ...
+        def _persist_project(self, *, report_errors: bool = True, schedule_prewarm: bool = True) -> bool: ...
         def _show_setup_no_project(self) -> None: ...
         def _show_results_no_project(self) -> None: ...
         def action_show_analyze(self) -> None: ...

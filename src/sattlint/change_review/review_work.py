@@ -31,7 +31,6 @@ class ReviewWorkCounts:
     review_loads: int = 0
     review_cache_hits: int = 0
     review_cache_misses: int = 0
-    identical_version_reuses: int = 0
 
     def to_dict(self) -> dict[str, int]:
         return {name: int(value) for name, value in asdict(self).items()}
@@ -131,12 +130,6 @@ def record_review_cache_miss() -> None:
     counts = _active()
     if counts is not None:
         counts.review_cache_misses += 1
-
-
-def record_identical_version_reuse() -> None:
-    counts = _active()
-    if counts is not None:
-        counts.identical_version_reuses += 1
 
 
 __all__ = ["ReviewWorkCounts", "measure_review_work"]

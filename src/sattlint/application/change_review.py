@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..change_review import generate_change_review as run_review
+from ..change_review import review_target_source_problem
 from ..change_review.settings import is_default_review_output_dir, resolve_review_output_dir
 from ..config.types import ConfigDict
 from ..project.support import get_analyzed_targets
@@ -30,19 +31,28 @@ class ChangeReviewOutputError(ChangeReviewError):
 
 
 @dataclass(frozen=True, slots=True)
-class GeneratedChangeReview:
-    """The HTML report generated for one target."""
-
-    target: str
-    html_path: Path
-
-
-@dataclass(frozen=True, slots=True)
 class ChangeReviewFailure:
     """One target that could not be reviewed."""
 
     target: str
     message: str
+
+
+class ChangeReviewSourceError(ChangeReviewError):
+    """No selected target has a draft ``.s`` source to review."""
+
+    def __init__(self, failures: tuple[ChangeReviewFailure, ...]) -> None:
+        details = "\n".join(f"- {failure.target}: {failure.message}" for failure in failures)
+        super().__init__("Change Review requires a draft .s source for at least one target:\n" + details)
+        self.failures = failures
+
+
+@dataclass(frozen=True, slots=True)
+class GeneratedChangeReview:
+    """The HTML report generated for one target."""
+
+    target: str
+    html_path: Path
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,10 +122,21 @@ def run_change_review(
     if not targets:
         raise ChangeReviewNoTargetsError("No analysis targets are configured for Change Review.")
 
+    preflight_failures: list[ChangeReviewFailure] = []
+    eligible_targets: list[str] = []
+    for target in targets:
+        source_problem = review_target_source_problem(cfg, target)
+        if source_problem is None:
+            eligible_targets.append(target)
+        else:
+            preflight_failures.append(ChangeReviewFailure(target=target, message=source_problem))
+    if not eligible_targets:
+        raise ChangeReviewSourceError(tuple(preflight_failures))
+
     selected_output_dir = _resolve_output_dir(cfg, output_dir)
     generated: list[GeneratedChangeReview] = []
     failures: list[ChangeReviewFailure] = []
-    for target in targets:
+    for target in eligible_targets:
         try:
             result = run_review(cfg, target, output_dir=selected_output_dir)
         except Exception as exc:  # noqa: BLE001 - one bad target must not block the rest
@@ -127,6 +148,7 @@ def run_change_review(
                 html_path=result.html_path,
             )
         )
+    failures.extend(preflight_failures)
 
     return ChangeReviewOutcome(
         output_dir=selected_output_dir,

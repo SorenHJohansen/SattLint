@@ -452,7 +452,7 @@ class _PluginsHost(_QueryHost, Protocol):
     ) -> None: ...
     def set_status(self, message: str, level: str = "info") -> None: ...
     def _report_error(self, title: str, message: str) -> None: ...
-    def _persist_project(self) -> bool: ...
+    def _persist_project(self, *, report_errors: bool = True, schedule_prewarm: bool = True) -> bool: ...
     def _advance_project_generation(self) -> int: ...
     def _refresh_view(self) -> None: ...
     def _refresh_shell_state(self) -> None: ...
@@ -776,7 +776,7 @@ def _plugins_remove_analyzer_keys_from_project(self: _PluginsHost, record: Plugi
     current = list(project.data.get("analyzers", ()))
     project.data["analyzers"] = [key for key in current if key.casefold() not in remove]
     self._analyze_selected_entry_ids.difference_update(remove)
-    if not self._persist_project():
+    if not self._persist_project(schedule_prewarm=False):
         self.set_status("Plugin removed, but the open configuration could not be updated.", "warning")
 
 
@@ -799,7 +799,7 @@ def _plugins_remove_settings_from_project(self: _PluginsHost, record: PluginReco
         cfg_analysis["plugin_settings"] = {
             key: value for key, value in cfg_settings.items() if key.casefold() not in remove
         }
-    if not self._persist_project():
+    if not self._persist_project(schedule_prewarm=False):
         self.set_status("Plugin removed, but plugin settings could not be saved.", "warning")
 
 

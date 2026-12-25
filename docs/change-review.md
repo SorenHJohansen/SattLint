@@ -2,7 +2,9 @@
 
 Change Review compares an official version of a SattLine project with a draft
 version and produces one compact review that a human or an external reviewer can
-read without the full source tree.
+read without the full source tree. A target is reviewable only when it resolves
+a draft `.s` source; Change Review never compares an official `.x` source with
+a draft fallback `.x` source.
 
 It is independent of static analysis. No analyzers run, no diagnostics are
 collected, and the review never depends on analyzer results. It reuses the same
@@ -24,12 +26,17 @@ flowchart LR
 ```
 
 The interactive **Change Review** view and the headless `sattlint review`
-command are the two callers. Both use the same application entry point. It loops
-over the configured or selected targets, generates a review for each target, and
-reports per-target success or failure. The interactive view shows the last output
-folder and the absolute path of every generated artifact, plus any per-target
-failure; the headless command writes the same HTML report and returns a
-documented exit code.
+command are the two callers. Both use the same application entry point. It
+checks each selected target with parser planning in draft mode before creating
+an output directory or loading either version. The target's own resolved draft
+artifact must end in `.s`; a `.s` file that belongs to another target or
+dependency does not qualify. If no target qualifies, Change Review reports the
+per-target reasons and creates no output directory or artifact. Otherwise it
+loops over the eligible targets, generates a review for each one, and reports
+per-target success or failure alongside any targets rejected by the source
+check. The interactive view shows the last output folder and the absolute path
+of every generated artifact, plus any per-target failure; the headless command
+writes the same HTML report and returns a documented exit code.
 
 ## Loading both versions
 
@@ -42,11 +49,9 @@ Each version is loaded with the configured project roots:
    the second version is loaded.
 
 Each version is parsed exactly once per review. The semantic diff, relevance
-analysis, and context extraction all reuse those indexes. When draft mode
-resolves the same source artifact tree as official mode and its file manifest
-stats still match, the draft reuses the official projection as a separate draft
-snapshot instead of loading and projecting the same tree twice; mode identity
-is still part of every cache key and cache entry.
+analysis, and context extraction all reuse those indexes. Official mode reads
+the `.x` baseline and draft mode must resolve the target's `.s` source; Change
+Review never reuses an official projection for a draft fallback `.x` tree.
 
 The review keeps a bounded process-local cache of version snapshots. A cache
 entry is keyed by mode, validation policy, target, parser version, configured

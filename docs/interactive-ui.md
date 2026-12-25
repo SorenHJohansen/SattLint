@@ -20,9 +20,13 @@ actions that need it. A valid report cache is reused without loading the parser
 project. When selected analyzer reports are missing or stale, the shell probes
 for it off the UI thread and warms the reports in a background child-process
 job with status and Run log progress while staying interactive. Opening and
-configuration changes cancel stale prewarm work, and starting analysis or a
-manual refresh waits for any active prewarm to stop first. A manual **Refresh
-AST cache** action lives in Configuration Settings.
+configuration changes cancel stale prewarm work; successful configuration
+saves, including target and analyzer changes, schedule a fresh probe, and a
+completed manual parser AST cache refresh (`Refresh AST cache`) schedules a
+report-cache probe too. Plugin changes that require restart do not start new
+prewarm work. Starting analysis or a manual refresh waits for any active
+prewarm to stop first. The **Refresh AST cache** action lives in Configuration
+Settings.
 
 - **Open Configuration** opens an existing `.slproj` from the managed folder. When the folder holds exactly one saved configuration, it opens directly instead of showing the picker. It is disabled while the managed folder has no saved configuration.
 - **New Configuration** creates a `.slproj` in the managed configuration folder. Enter only the name; the folder and `.slproj` suffix are fixed.

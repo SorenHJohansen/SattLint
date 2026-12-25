@@ -34,7 +34,7 @@ from ..models.measurements import CounterSnapshot, PipelineStage, StageTimings
 from .artifacts import write_review_artifact
 from .facts import BlockContext, ChangeSemanticContext, RelevanceResult, SymbolFact
 from .impact import compute_relevance
-from .loader import VersionSnapshot, load_version_snapshot
+from .loader import VersionSnapshot, load_version_snapshot, review_target_source_problem
 from .review import ChangeReview, ReviewContextBlock, build_change_review
 from .review_work import ReviewWorkCounts, measure_review_work
 from .semantic_diff import ChangeChange, ChangeKind, SourceLocation, compute_semantic_diff
@@ -60,6 +60,7 @@ __all__ = [
     "compute_semantic_diff",
     "generate_change_review",
     "load_version_snapshot",
+    "review_target_source_problem",
     "review_to_html",
     "review_to_json",
     "review_to_markdown",
@@ -102,12 +103,16 @@ def generate_change_review(
     """Load both versions, diff them semantically, and write the HTML report.
 
     Official and draft snapshots are each parsed once and reused for the
-    semantic diff, relevance analysis, and context extraction. No static
+    semantic diff, relevance analysis, and context extraction. A target without
+    a draft ``.s`` source is rejected before either version is parsed. No static
     analyzers are invoked.
     """
+    source_problem = review_target_source_problem(cfg, program_name)
+    if source_problem is not None:
+        raise ValueError(source_problem)
     with instrumentation_session() as instrumentation, measure_review_work() as work_counts:
         official = load_version_snapshot(cfg, program_name, mode="official")
-        draft = load_version_snapshot(cfg, program_name, mode="draft", reuse_official=official)
+        draft = load_version_snapshot(cfg, program_name, mode="draft")
         provider = _build_snippet_provider(official, draft)
         snippet_fn = _snippet_fn(provider)
 

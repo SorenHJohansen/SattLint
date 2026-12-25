@@ -73,7 +73,6 @@ def test_work_counters_ignore_calls_outside_a_scope_and_record_inside() -> None:
     review_work.record_review_load()
     review_work.record_review_cache_hit()
     review_work.record_review_cache_miss()
-    review_work.record_identical_version_reuse()
 
     with review_work.measure_review_work() as counts:
         review_work.record_definition_scans(3)
@@ -89,7 +88,6 @@ def test_work_counters_ignore_calls_outside_a_scope_and_record_inside() -> None:
         review_work.record_review_load()
         review_work.record_review_cache_hit()
         review_work.record_review_cache_miss()
-        review_work.record_identical_version_reuse()
 
     assert counts.definition_scans == 3
     assert counts.declaration_index_candidates == 2
@@ -104,7 +102,6 @@ def test_work_counters_ignore_calls_outside_a_scope_and_record_inside() -> None:
     assert counts.review_loads == 1
     assert counts.review_cache_hits == 1
     assert counts.review_cache_misses == 1
-    assert counts.identical_version_reuses == 1
     assert counts.to_dict()["review_loads"] == 1
 
 
@@ -183,16 +180,30 @@ def test_review_cache_is_isolated_by_mode_and_validation_policy(tmp_path: Path) 
     assert draft.manifest_snapshot is not None
 
 
-def test_identical_official_and_draft_artifact_trees_share_one_projection(tmp_path: Path) -> None:
+def test_review_rejects_a_target_with_only_an_official_source(tmp_path: Path) -> None:
     cfg = build_cfg(tmp_path)
     program_dir = Path(str(cfg["program_dir"]))
     (program_dir / "Demo.s").unlink()
-    cfg["mode"] = "draft"
-    result = generate_change_review(cfg, "Demo", output_dir=tmp_path / "out")
-    assert result.review.changes == ()
-    assert result.work_counts.review_loads == 1
-    assert result.work_counts.identical_version_reuses == 1
-    assert result.html_path.is_file()
+    output_dir = tmp_path / "out"
+    with pytest.raises(ValueError, match="requires a draft \\.s source for target 'Demo'"):
+        generate_change_review(cfg, "Demo", output_dir=output_dir)
+    assert not output_dir.exists()
+
+
+def test_review_rejects_an_official_target_even_when_another_s_file_exists(tmp_path: Path) -> None:
+    cfg = build_cfg(tmp_path)
+    program_dir = Path(str(cfg["program_dir"]))
+    (program_dir / "Demo.s").unlink()
+    (program_dir / "Other.s").write_text(DRAFT_PROGRAM, encoding="utf-8")
+    with pytest.raises(ValueError, match=r"resolved Demo\.x"):
+        generate_change_review(cfg, "Demo", output_dir=tmp_path / "out")
+
+
+def test_load_version_snapshot_draft_rejects_fallback_to_an_official_source(tmp_path: Path) -> None:
+    cfg = build_cfg(tmp_path)
+    (Path(str(cfg["program_dir"])) / "Demo.s").unlink()
+    with pytest.raises(ValueError, match="requires a draft \\.s source for target 'Demo'"):
+        load_version_snapshot(cfg, "Demo", mode="draft")
 
 
 def test_review_cache_evicts_old_entries_and_rejects_a_stale_source_edit(
@@ -362,7 +373,7 @@ def test_review_boundary_counts_are_index_driven(tmp_path: Path) -> None:
     assert counts.definition_source_slices <= counts.definition_source_keys
 
 
-def test_manifest_helpers_handle_discovery_failures_and_stale_provenance(
+def test_review_target_source_preflight_handles_discovery_failures(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -372,7 +383,9 @@ def test_manifest_helpers_handle_discovery_failures_and_stale_provenance(
         raise ValueError("bad binding")
 
     monkeypatch.setattr(loader_module, "build_parser_binding", fail_binding)
-    assert loader_module._planned_manifest_files(cfg, "Demo") is None
+    problem = loader_module.review_target_source_problem(cfg, "Demo")
+    assert problem is not None
+    assert "could not resolve draft source (bad binding)" in problem
 
     monkeypatch.undo()
     cfg = build_cfg(tmp_path)
@@ -382,56 +395,27 @@ def test_manifest_helpers_handle_discovery_failures_and_stale_provenance(
             raise ValueError("cannot open")
 
     monkeypatch.setattr(loader_module, "ProjectLoadSession", _FailingSession)
-    assert loader_module._planned_manifest_files(cfg, "Demo") is None
+    problem = loader_module.review_target_source_problem(cfg, "Demo")
+    assert problem is not None
+    assert "could not resolve draft source (cannot open)" in problem
+
+    closed_flags: list[bool] = []
 
     class _PlanFailingSession:
         def __init__(self, *_args: object, **_kwargs: object) -> None:
-            self.closed = False
+            pass
 
         def plan_project(self, _targets: tuple[str, ...]) -> object:
             raise OSError("plan failed")
 
         def close(self) -> None:
-            self.closed = True
+            closed_flags.append(True)
 
     monkeypatch.setattr(loader_module, "ProjectLoadSession", _PlanFailingSession)
-    assert loader_module._planned_manifest_files(cfg, "Demo") is None
-
-    monkeypatch.undo()
-    cfg = build_cfg(tmp_path)
-    official = load_version_snapshot(cfg, "Demo", mode="official")
-    missing_manifest = VersionSnapshot(
-        label="official",
-        definitions=official.definitions,
-        code_model=official.code_model,
-        entry_file=official.entry_file,
-        workspace_root=official.workspace_root,
-        source_files=official.source_files,
-        total_source_size=official.total_source_size,
-    )
-    assert (
-        loader_module._identical_tree_snapshot(
-            cfg,
-            "Demo",
-            mode="draft",
-            official=missing_manifest,
-        )
-        is None
-    )
-
-    def stale_snapshot(_snapshot: loader_module.cache_module.ManifestSnapshot) -> bool:
-        return False
-
-    monkeypatch.setattr(loader_module.cache_module, "manifest_snapshot_still_current", stale_snapshot)
-    assert (
-        loader_module._identical_tree_snapshot(
-            cfg,
-            "Demo",
-            mode="draft",
-            official=official,
-        )
-        is None
-    )
+    problem = loader_module.review_target_source_problem(cfg, "Demo")
+    assert problem is not None
+    assert "could not resolve draft source (plan failed)" in problem
+    assert closed_flags == [True]
 
 
 def _statement(
@@ -594,7 +578,6 @@ def test_review_records_artifact_and_serialization_stages_once(tmp_path: Path) -
         "review_loads": 2,
         "review_cache_hits": 0,
         "review_cache_misses": 2,
-        "identical_version_reuses": 0,
     }
     assert set(result.stage_timings.to_dict()) == {
         "artifact_write",

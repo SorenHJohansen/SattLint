@@ -17,6 +17,7 @@ from sattlint.application import change_review as change_review_application
 from sattlint.application.change_review import (
     ChangeReviewFailure,
     ChangeReviewOutcome,
+    ChangeReviewSourceError,
     GeneratedChangeReview,
     format_change_review_summary,
 )
@@ -104,6 +105,7 @@ def test_generate_change_review_continues_past_a_failed_target(tmp_path: Path, m
             "review": {"output_dir": ""},
         }
     )
+    monkeypatch.setattr(change_review_application, "review_target_source_problem", lambda _cfg, _target: None)
 
     def fake_run_review(_cfg: ConfigDict, target: str, *, output_dir: Path) -> ChangeReviewResult:
         if target == "Bad":
@@ -135,6 +137,7 @@ def test_generate_change_review_reports_when_every_target_fails(
             "review": {"output_dir": ""},
         }
     )
+    monkeypatch.setattr(change_review_application, "review_target_source_problem", lambda _cfg, _target: None)
 
     def fake_run_review(_cfg: ConfigDict, target: str, *, output_dir: Path) -> ChangeReviewResult:
         raise ValueError(f"{target} is stale")
@@ -156,6 +159,41 @@ def _allow_action(_kind: str) -> bool:
 
 def _setup_has_targets() -> bool:
     return True
+
+
+def test_change_review_action_reports_source_preflight_failures_from_the_worker() -> None:
+    source_error = ChangeReviewSourceError(
+        (
+            ChangeReviewFailure(
+                target="Ghost",
+                message="Change Review requires a draft .s source for target 'Ghost'; resolved Ghost.x.",
+            ),
+        )
+    )
+
+    def failing_handler(_cfg: ConfigDict, _targets: list[str], *, output_dir: Path | None = None) -> object:
+        del output_dir
+        raise source_error
+
+    app_instance = make_textual_app(
+        cfg=_CHANGE_REVIEW_CFG,
+        project=False,
+        analysis_handlers={"run_change_review": failing_handler},
+    )
+    emitted: list[str] = []
+    statuses: list[tuple[str, str]] = []
+    app_instance._emit_output_from_thread = emitted.append
+    app_instance._call_on_ui = lambda callback, *args, **kwargs: callback(*args, **kwargs)
+    app_instance.set_status = lambda message, level="info": statuses.append((str(message), str(level)))
+
+    app_instance._execute_generate_change_review()
+
+    assert len(emitted) == 2
+    assert emitted[0] == "Generating Change Review for the open configuration..."
+    assert "Ghost" in emitted[-1]
+    assert "draft .s source" in emitted[-1]
+    assert statuses and "Ghost" in statuses[0][0]
+    assert statuses[0][1] == "error"
 
 
 def test_change_review_action_invokes_handler_with_cfg_and_targets() -> None:

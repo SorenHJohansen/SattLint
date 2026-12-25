@@ -10,8 +10,9 @@ collected.
 A bounded process-local cache reuses a version's facts only while its recorded
 source manifest stats still match. The cache is partitioned by mode, validation
 policy, target, parser version, and source manifest, so review facts never cross
-modes or validation policies. A draft whose resolved artifact tree is identical
-to the official tree reuses that tree's projection without loading it twice.
+modes or validation policies. Every reviewed target must resolve to a draft
+``.s`` source; Change Review rejects a target that would compare two ``.x``
+versions.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import gc
 import threading
 from collections import OrderedDict
 from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from sattlint.parser_api import (
@@ -214,54 +215,33 @@ def _manifest_for_graph(
     return cache_module.capture_manifest_snapshot(files, source_proofs=source_snapshots)
 
 
-def _planned_manifest_files(
-    cfg: ConfigDict,
-    program_name: str,
-) -> set[Path] | None:
-    """Discover the draft artifact files without parsing any body."""
+def _review_source_problem(program_name: str, detail: str) -> str:
+    return f"Change Review requires a draft .s source for target {program_name!r}; {detail}."
+
+
+def review_target_source_problem(cfg: ConfigDict, program_name: str) -> str | None:
+    """Return why *program_name* cannot be reviewed, or ``None`` when it has a draft ``.s`` source."""
+    draft_cfg = cfg.copy()
+    draft_cfg["mode"] = CodeMode.DRAFT.value
     try:
-        binding = build_parser_binding(cfg)
-    except (TypeError, ValueError):
-        return None
-    cache_dir = cache_module.get_cache_dir_or_none()
-    try:
+        binding = build_parser_binding(draft_cfg)
+        cache_dir = cache_module.get_cache_dir_or_none()
         session = ProjectLoadSession(
             binding.roots,
             binding.parser_mode(),
             strict=True,
             cache_dir=cache_dir,
         )
-    except (OSError, ProjectLoadError, ValueError):
+        try:
+            plan = session.plan_project((program_name,))
+        finally:
+            session.close()
+    except (OSError, ProjectLoadError, TypeError, ValueError) as exc:
+        return _review_source_problem(program_name, f"could not resolve draft source ({exc})")
+    artifact = plan.artifact(next(iter(plan.targets.values())))
+    if artifact.code_path.suffix.lower() == code_ext(CodeMode.DRAFT):
         return None
-    try:
-        plan = session.plan_project((program_name,))
-    except (OSError, ProjectLoadError, ValueError):
-        return None
-    finally:
-        session.close()
-    files: set[Path] = set(_existing_roots(cfg))
-    for artifact in plan.artifacts:
-        files.add(artifact.code_path)
-        if artifact.deps_path is not None:
-            files.add(artifact.deps_path)
-    return files
-
-
-def _identical_tree_snapshot(
-    cfg: ConfigDict,
-    program_name: str,
-    *,
-    mode: str,
-    official: VersionSnapshot,
-) -> VersionSnapshot | None:
-    """Reuse an official projection when draft resolves the same source tree."""
-    manifest = official.manifest_snapshot
-    if manifest is None or not cache_module.manifest_snapshot_matches_sources(manifest):
-        return None
-    candidate_files = _planned_manifest_files(cfg, program_name)
-    if candidate_files is None or {str(path) for path in candidate_files} != set(manifest.manifest):
-        return None
-    return replace(official, label=mode, manifest_snapshot=manifest)
+    return _review_source_problem(program_name, f"resolved {artifact.code_path.name}")
 
 
 def _resolve_entry_path(
@@ -282,31 +262,11 @@ def _build_version_snapshot(
     program_name: str,
     *,
     normalized_mode: CodeMode,
-    official: VersionSnapshot | None,
 ) -> VersionSnapshot:
     version_cfg = cfg.copy()
     version_cfg["mode"] = normalized_mode.value
     validation = LoadValidation.NONE.value
     review_work.record_review_cache_miss()
-    if official is not None:
-        reused = _identical_tree_snapshot(
-            version_cfg,
-            program_name,
-            mode=normalized_mode.value,
-            official=official,
-        )
-        if reused is not None and reused.manifest_snapshot is not None:
-            review_work.record_identical_version_reuse()
-            _store_cached_snapshot(
-                cfg,
-                mode=normalized_mode.value,
-                validation=validation,
-                program_name=program_name,
-                snapshot=reused,
-                manifest=reused.manifest_snapshot,
-            )
-            return reused
-
     with track_stage(PipelineStage.LOAD):
         _root_bp, graph = project_loading.load_program_ast(version_cfg, program_name)
     review_work.record_review_load()
@@ -314,6 +274,8 @@ def _build_version_snapshot(
     if not project.programs():
         raise RuntimeError(f"Change Review load did not retain a parser project for {program_name!r}.")
     entry_path = _resolve_entry_path(version_cfg, graph, program_name, normalized_mode)
+    if normalized_mode is CodeMode.DRAFT and entry_path.suffix.lower() != code_ext(CodeMode.DRAFT):
+        raise ValueError(_review_source_problem(program_name, f"resolved {entry_path.name}"))
     workspace_root = Path(str(version_cfg["program_dir"]))
 
     with track_stage(PipelineStage.SNAPSHOT_QUERY_BUILD):
@@ -376,7 +338,6 @@ def load_version_snapshot(
     program_name: str,
     *,
     mode: str,
-    reuse_official: VersionSnapshot | None = None,
 ) -> VersionSnapshot:
     """Load one project version and derive its resolved review facts."""
     normalized_mode = normalize_code_mode(mode)
@@ -398,7 +359,6 @@ def load_version_snapshot(
         version_cfg,
         program_name,
         normalized_mode=normalized_mode,
-        official=reuse_official,
     )
 
 
@@ -407,5 +367,6 @@ __all__ = [
     "VersionSnapshot",
     "clear_review_cache",
     "load_version_snapshot",
+    "review_target_source_problem",
     "version_definitions_by_key",
 ]
