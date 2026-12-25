@@ -10,6 +10,14 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Added
 
+- Analyzer metadata now carries an advisory slow marker for analyzers with a
+  noticeably longer measured runtime. `variables` is marked slow; the
+  workspace-wide `datatype-fields` and `moduletype-usage` checks stay unmarked
+  based on their individual measured times. The marker appears in
+  `sattlint analyzers list` text and JSON output, plugin inventory and
+  verification state, and the Analyze list and detail views without changing
+  analyzer selection or report cache keys. Plugins can set `slow=True` when
+  registering an analyzer.
 - Opening a project with debug logging prints one parser cache diagnostics line
   in the Run log with cache enablement, disabled reason, identity digest and
   match flag, cache version, entry count, and parser hit, miss, and save

@@ -772,9 +772,11 @@ def _analyzers_text(analyzers: list[AnalyzerInfo]) -> list[str]:
         f"  {'Key':<24} {'Category':<12} {'Severity':<9} Name",
     ]
     for entry in analyzers:
+        name = _label(entry["name"])
+        if entry["slow"]:
+            name = f"{name} (slow)"
         lines.append(
-            f"  {_label(entry['key']):<24} {_label(entry['category']):<12} "
-            f"{_label(entry['severity']):<9} {_label(entry['name'])}"
+            f"  {_label(entry['key']):<24} {_label(entry['category']):<12} {_label(entry['severity']):<9} {name}"
         )
     return lines
 

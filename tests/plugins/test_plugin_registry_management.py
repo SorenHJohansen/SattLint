@@ -78,7 +78,9 @@ def test_entry_point_plugins_keep_distribution_ownership_and_settings_namespaces
     assert first.plugin.entry_point_value == "tests.helpers.plugin_management_fixture:register_owned"
     assert first.plugin.location == str(Path("/plugins/site-packages"))
     assert first.settings_namespaces == ("my-plugin",)
+    assert first.slow is False
     assert by_key["owned-two"].settings_namespaces == ("my-plugin", "second-plugin")
+    assert by_key["owned-two"].slow is True
     snapshot = peek_plugin_runtime_snapshot()
     assert snapshot.discovery_loaded is True
     assert snapshot.loaded_distribution_keys == frozenset({"my-plugin"})

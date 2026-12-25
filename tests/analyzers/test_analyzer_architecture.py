@@ -552,6 +552,7 @@ def test_register_analyzer_builds_context_spec_with_contributes() -> None:
     assert spec.default_severity == "warning"
     assert spec.kinds == ()
     assert spec.enabled is True
+    assert spec.slow is False
     assert spec.run is run
 
 

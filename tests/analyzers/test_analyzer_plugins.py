@@ -96,7 +96,9 @@ def test_entry_point_plugin_joins_the_catalog_and_registers_kind_metadata(
     assert metadata.spec.version == "1.2.3"
     assert metadata.spec.category == "heuristic"
     assert metadata.spec.scope == "per-target"
+    assert metadata.spec.slow is True
     assert metadata.to_dict()["category"] == "heuristic"
+    assert metadata.to_dict()["slow"] is True
     assert "fixture-plugin" in registry_module.get_selectable_analyzer_keys()
     assert finding_severity("fixture.kind") == "info"
     assert kind_human_label("fixture.kind") == "Fixture finding"
@@ -447,6 +449,7 @@ def test_plugin_register_analyzer_carries_version_category_and_scope() -> None:
         description="Tests plugin spec fields.",
         category="style",
         scope="per-run",
+        slow=True,
         kinds=("plugin.finding",),
         kind_metadata={"plugin.finding": FindingKindMetadata("warning", "Plugin finding")},
     )
@@ -457,5 +460,6 @@ def test_plugin_register_analyzer_carries_version_category_and_scope() -> None:
     assert spec.version == "7"
     assert spec.category == "style"
     assert spec.scope == "per-run"
+    assert spec.slow is True
     assert spec.kinds == ("plugin.finding",)
     assert finding_severity("plugin.finding") == "warning"

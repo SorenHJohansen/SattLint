@@ -27,6 +27,8 @@ class AnalyzerSpecTemplate:
     category: AnalyzerCategory = "correctness"
     scope: AnalyzerScope = "per-target"
     enabled: bool = True
+    #: Whether the analyzer is expected to take noticeably longer than a plain check.
+    slow: bool = False
     #: Delivery fallback for kinds the per-kind table does not name.
     default_severity: Severity = "warning"
     #: The kind keys this analyzer can emit.
@@ -124,6 +126,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             module="sattlint.analyzers.variables",
             entrypoint="run",
             version="2026-12-24-analyzer-optimizations-2",
+            slow=True,
             kinds=(
                 "unused",
                 "unused_datatype",
@@ -171,9 +174,8 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
                 "scanned workspace'; they do not claim the field is dead outside "
                 "the analyzed set.\n"
                 "\n"
-                "This analyzer always loads the files that use the datatype, so "
-                "it is slower than a plain 'variables' run. Because of that it "
-                "is opt-in."
+                "This analyzer loads the files that use the datatype, so it is "
+                "opt-in."
             ),
             module="sattlint.analyzers.datatype_fields",
             entrypoint="run",

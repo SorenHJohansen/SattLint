@@ -11,11 +11,12 @@ CLI, the interactive Analyze view, output formatting, and run history.
   list.
 - Selection is exact: the analyzers that run are exactly the ones selected.
 - Nothing is added, dropped, reordered, or folded into another analyzer.
+- Slow metadata is advisory: it never filters, reorders, or changes selection.
 - Each analyzer is self-contained. It never requires another analyzer to have
   run first.
 
-Use `sattlint analyzers list` to see the current keys, names, categories, and
-default finding severities.
+Use `sattlint analyzers list` to see the current keys, names, categories,
+default finding severities, and slow markers.
 
 ## Analyzer plugins
 
@@ -41,6 +42,18 @@ user-level plugin state, selection stays in the `.slproj`, and settings live in
 
 Most analyzers are per target. ICF configuration is per run because it validates
 every configured `.icf` file across the project.
+
+## Slow analyzers
+
+The slow marker is advisory metadata for an analyzer whose measured runtime is
+noticeably longer than a plain check. It does not filter selection, change
+execution order, or enter report cache keys.
+
+`variables` is marked slow. The workspace-wide `datatype-fields` and
+`moduletype-usage` checks are evaluated individually and are not marked slow;
+their own measured analyzer times stay well below a variable-analysis run.
+Plugin analyzers can opt into the marker with `slow=True` in
+`register_analyzer`.
 
 ## Categories
 
@@ -100,23 +113,23 @@ stays visible should use `--fail-on warning`, which fails on `warning` and
 
 ## Analyzer catalog
 
-| Key | Name | Category | Scope |
-| --- | --- | --- | --- |
-| `variables` | Variable issues | correctness | per target |
-| `datatype-fields` | Datatype field usage | correctness | per target |
-| `moduletype-usage` | Module-type usage | correctness | per target |
-| `module-layout` | Module layout | heuristic | per target |
-| `picture-display-paths` | PictureDisplay paths | correctness | per target |
-| `icf` | ICF configuration | correctness | per run |
-| `sfc` | SFC checks | correctness | per target |
-| `comment-code` | Commented-out code | correctness | per target |
-| `alarm-integrity` | Alarm integrity | correctness | per target |
-| `library-contracts` | Library contracts | correctness | per target |
-| `cyclomatic-complexity` | Cyclomatic complexity | style | per target |
-| `same-cycle` | Same-cycle hazards | correctness | per target |
-| `dataflow` | Dataflow | correctness | per target |
-| `string-capacity` | String capacity | correctness | per target |
-| `string-style` | String style | heuristic | per target |
+| Key | Name | Category | Scope | Slow |
+| --- | --- | --- | --- | --- |
+| `variables` | Variable issues | correctness | per target | yes |
+| `datatype-fields` | Datatype field usage | correctness | per target | no |
+| `moduletype-usage` | Module-type usage | correctness | per target | no |
+| `module-layout` | Module layout | heuristic | per target | no |
+| `picture-display-paths` | PictureDisplay paths | correctness | per target | no |
+| `icf` | ICF configuration | correctness | per run | no |
+| `sfc` | SFC checks | correctness | per target | no |
+| `comment-code` | Commented-out code | correctness | per target | no |
+| `alarm-integrity` | Alarm integrity | correctness | per target | no |
+| `library-contracts` | Library contracts | correctness | per target | no |
+| `cyclomatic-complexity` | Cyclomatic complexity | style | per target | no |
+| `same-cycle` | Same-cycle hazards | correctness | per target | no |
+| `dataflow` | Dataflow | correctness | per target | no |
+| `string-capacity` | String capacity | correctness | per target | no |
+| `string-style` | String style | heuristic | per target | no |
 
 ## Variable issues
 
@@ -151,7 +164,7 @@ Reads in cyclic equation blocks are not reported as read-before-write because
 the block runs every scan.
 
 This analyzer builds the shared semantic foundation that other analyzers may
-reuse within the same target run.
+reuse within the same target run. It is marked slow.
 
 ## String capacity
 
@@ -225,8 +238,9 @@ Finds datatypes and record fields that no loaded unit consumes.
 The finding says "no consumer in the scanned workspace". It does not claim the
 field is dead outside the analyzed set.
 
-This analyzer always loads the files that use the datatype, so it is slower
-than a plain variable run. Select it deliberately.
+This analyzer loads the files that use the datatype, so measure it when a
+workspace grows. It is not marked slow based on current measurements; select it
+deliberately.
 
 ## Module-type usage
 

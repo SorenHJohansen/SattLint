@@ -44,6 +44,7 @@ class PluginAnalyzerInfo:
     scope: str
     version: str
     settings_namespaces: tuple[str, ...] = ()
+    slow: bool = False
 
 
 @dataclass(frozen=True, slots=True)

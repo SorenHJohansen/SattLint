@@ -28,8 +28,33 @@ def test_registry_catalog_metadata_and_key_helpers():
     assert "cli_exposed" not in entries[0]
     # The public payload stays behaviour-backed: no fixture, acceptance, or
     # implementation bookkeeping leaks into it.
-    expected_fields = {"key", "name", "description", "category", "severity"}
+    expected_fields = {"key", "name", "description", "category", "severity", "slow"}
     assert set(entries[0]) == expected_fields
+
+
+def test_catalog_marks_only_the_variables_analyzer_slow():
+    catalog = registry_module.get_default_analyzer_catalog()
+    slow_by_key = {metadata.spec.key: metadata.spec.slow for metadata in catalog.analyzers}
+    published_slow = {metadata.spec.key: metadata.to_dict()["slow"] for metadata in catalog.analyzers}
+
+    # Workspace-wide checks were measured individually and stay unmarked; only
+    # the variable analyzer's measured cost warrants the advisory marker.
+    assert {key for key, slow in slow_by_key.items() if slow} == {"variables"}
+    assert slow_by_key["datatype-fields"] is False
+    assert slow_by_key["moduletype-usage"] is False
+    assert published_slow == slow_by_key
+
+
+def test_slow_marker_does_not_enter_the_report_cache_key():
+    from dataclasses import replace  # noqa: PLC0415
+
+    from sattlint.cache import compute_analysis_report_cache_key  # noqa: PLC0415
+
+    spec = next(metadata.spec for metadata in registry_module.get_default_analyzer_catalog().analyzers)
+    baseline = compute_analysis_report_cache_key("project-key", spec.key, analyzer_version=spec.version)
+    toggled = replace(spec, slow=not spec.slow)
+
+    assert compute_analysis_report_cache_key("project-key", toggled.key, analyzer_version=toggled.version) == baseline
 
 
 def test_removed_analyzers_are_neither_selectable_nor_catalogued():
@@ -89,6 +114,7 @@ def test_builtin_specs_carry_the_template_report_cache_version() -> None:
     for key, template in templates.items():
         assert template.version
         assert specs[key].version == template.version
+        assert specs[key].slow == template.slow
 
 
 def test_default_runner_closures_reach_every_declared_entrypoint(monkeypatch: pytest.MonkeyPatch) -> None:

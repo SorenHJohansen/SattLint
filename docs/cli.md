@@ -221,8 +221,10 @@ Lists every analyzer a run can select. The `key` value is the exact value for
 Options: `--format {json,text}`, `--output`, `--quiet`.
 
 The text listing shows each analyzer's key, category, default finding severity,
-and display name. JSON output adds the description. The same catalog drives the
-CLI and the interactive Analyze view.
+display name, and a `(slow)` marker on slow analyzers. JSON output adds the
+description and a `slow` boolean. The same catalog drives the CLI and the
+interactive Analyze view. The slow marker is advisory and never changes which
+analyzers a run selects.
 
 ```bash
 sattlint analyzers list
@@ -259,6 +261,8 @@ Selection rules:
   selectable analyzer.
 - Analyzer keys are case-insensitive.
 - Selection is exact. Nothing is added, removed, reordered, or replaced.
+- Slow analyzer markers are informational and never filter or change the
+  selection.
 - Targets are matched case-insensitively against configured target names.
 - A run whose selected analyzers are all per-run does not load targets, so it
   can run in a project with no configured targets. A selection that includes a

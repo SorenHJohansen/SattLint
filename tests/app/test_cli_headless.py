@@ -226,10 +226,15 @@ def test_analyzers_list_json(capsys: pytest.CaptureFixture[str], tmp_path: Path)
     code = run_cli(["analyzers", "list", "--format", "json"])
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
-    keys = {entry["key"] for entry in payload["analyzers"]}
+    entries = {entry["key"]: entry for entry in payload["analyzers"]}
     assert payload["schema_version"] == 2
-    assert {"variables", "dataflow", "icf"} <= keys
+    assert {"variables", "dataflow", "icf"} <= set(entries)
     assert all("cli_exposed" not in entry for entry in payload["analyzers"])
+    assert all(isinstance(entry["slow"], bool) for entry in entries.values())
+    assert entries["variables"]["slow"] is True
+    assert entries["datatype-fields"]["slow"] is False
+    assert entries["moduletype-usage"]["slow"] is False
+    assert {key for key, entry in entries.items() if entry["slow"]} == {"variables"}
 
 
 def test_project_show_resolves_paths(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
@@ -727,6 +732,16 @@ def test_analyzers_list_text(capsys: pytest.CaptureFixture[str], tmp_path: Path)
     assert "  variables " in out
     assert "correctness" in out
     assert "warning" in out
+    lines = out.splitlines()
+    variables_line = next(line for line in lines if " variables " in line)
+    datatype_line = next(line for line in lines if " datatype-fields " in line)
+    assert variables_line.endswith("Variable issues (slow)")
+    assert "(slow)" not in datatype_line
+
+
+def test_analyze_parser_has_no_implicit_slow_filter_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    assert run_cli(["analyze", "--exclude-slow"]) == 2
+    assert "unrecognized arguments: --exclude-slow" in capsys.readouterr().err
 
 
 def test_findings_exact_module_text_ndjson_and_output(

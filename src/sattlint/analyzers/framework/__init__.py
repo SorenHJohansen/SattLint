@@ -302,6 +302,8 @@ class AnalyzerSpec:
     category: AnalyzerCategory = "correctness"
     enabled: bool = True
     scope: AnalyzerScope = "per-target"
+    #: Whether the analyzer is expected to take noticeably longer than a plain check.
+    slow: bool = False
     # Phase G: optional discoverability label for the shared artifact this analyzer writes
     # (e.g. "my-analyzer-artifacts"), set via the public `register_analyzer` API.
     contributes: str | None = None

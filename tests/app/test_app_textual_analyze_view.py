@@ -292,6 +292,52 @@ def test_textual_analyze_header_buttons_fit_without_clipping() -> None:
     asyncio.run(_run())
 
 
+def test_textual_analyze_marks_slow_analyzers_without_changing_selection_or_layout() -> None:
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            cfg={"analyzed_programs_and_libraries": ["TargetA"]},
+            get_enabled_analyzers_fn=lambda: [
+                _analyzer_spec(
+                    "variables",
+                    name="Variable issues",
+                    description="Checks variables.",
+                    category="correctness",
+                    slow=True,
+                ),
+                _analyzer_spec("sfc", name="SFC checks", description="Checks sequences.", category="correctness"),
+            ],
+        )
+
+        async with app_instance.run_test(size=MINIMUM_TERMINAL_SIZE) as pilot:
+            await pilot.pause()
+
+            selection_list = app_instance.query_one("#analyze-section-analyzers")
+            labels = [str(option.prompt) for option in selection_list.options]
+            assert "Variable issues (slow)" in labels
+            assert "SFC checks" in labels
+            assert list(selection_list.selected) == []
+
+            app_instance._analyze_focused_entry_id = "variables"
+            app_instance._refresh_analyzer_detail()
+            await pilot.pause()
+            detail_text = str(app_instance.query_one("#analyze-detail", _CompatStatic).renderable)
+            assert "Slow: yes" in detail_text
+            assert_no_content_clipped_horizontally(app_instance)
+            assert_button_labels_not_wrapped(app_instance)
+
+            app_instance._analyze_focused_entry_id = "sfc"
+            app_instance._refresh_analyzer_detail()
+            await pilot.pause()
+            assert "Slow:" not in str(app_instance.query_one("#analyze-detail", _CompatStatic).renderable)
+
+            selection_list.select("variables")
+            app_instance._sync_analyze_selection_from_selection_list(selection_list)
+            assert app_instance._analyze_selected_entry_ids == {"variables"}
+            assert selection_list.option_count == 2
+
+    asyncio.run(_run())
+
+
 def test_textual_analyze_selection_styles_hide_unselected_marker_and_highlight_current_row() -> None:
     async def _run() -> None:
         app_instance = make_textual_app(
@@ -939,8 +985,10 @@ def test_textual_analyzer_help_is_not_written_to_session_output() -> None:
     asyncio.run(_run())
 
 
-def _analyzer_spec(key: str, *, name: str = "", description: str = "", category: str = "") -> SimpleNamespace:
-    return SimpleNamespace(key=key, name=name, description=description, category=category)
+def _analyzer_spec(
+    key: str, *, name: str = "", description: str = "", category: str = "", slow: bool = False
+) -> SimpleNamespace:
+    return SimpleNamespace(key=key, name=name, description=description, category=category, slow=slow)
 
 
 def _two_analyzer_app() -> Any:
@@ -1124,6 +1172,21 @@ def test_textual_available_analyzer_items_pretty_prints_a_key_and_defaults_the_c
     assert tuple((item.entry_id, item.label, item.description, item.category) for item in items) == (
         ("commented-out-code", "Commented Out Code", "", "correctness"),
     )
+    assert items[0].slow is False
+
+
+def test_textual_available_analyzer_items_reads_the_slow_marker() -> None:
+    app_instance = make_textual_app(
+        get_enabled_analyzers_fn=lambda: [
+            _analyzer_spec("variables", name="Variable issues", category="correctness", slow=True),
+            _analyzer_spec("sfc", name="SFC checks", category="correctness"),
+        ]
+    )
+
+    items = {item.entry_id: item for item in app_instance._available_analyzer_items()}
+
+    assert items["variables"].slow is True
+    assert items["sfc"].slow is False
 
 
 def test_textual_analyzer_entry_lookup_reports_unknown_and_missing_entries() -> None:

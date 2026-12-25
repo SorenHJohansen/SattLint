@@ -61,6 +61,7 @@ def test_analyze_quarter_screen_with_loaded_project(snap_compare: Callable[..., 
                 name="Timing",
                 description="Scan-cycle timing hazards.",
                 category="correctness",
+                slow=True,
             ),
             SimpleNamespace(
                 key="state-inference",

@@ -40,7 +40,9 @@ def _clean_registry() -> Iterator[None]:
     clear_registered_plugin_analyzers()
 
 
-def _analyzer(key: str = "owned-one", *, namespaces: tuple[str, ...] = ("my-plugin",)) -> PluginAnalyzerInfo:
+def _analyzer(
+    key: str = "owned-one", *, namespaces: tuple[str, ...] = ("my-plugin",), slow: bool = False
+) -> PluginAnalyzerInfo:
     return PluginAnalyzerInfo(
         key=key,
         name="Owned one",
@@ -49,10 +51,13 @@ def _analyzer(key: str = "owned-one", *, namespaces: tuple[str, ...] = ("my-plug
         scope="per-target",
         version="1.0.0",
         settings_namespaces=namespaces,
+        slow=slow,
     )
 
 
-def _spec(key: str, distribution: str, *, namespaces: tuple[str, ...] = ("my-plugin",)) -> AnalyzerSpec:
+def _spec(
+    key: str, distribution: str, *, namespaces: tuple[str, ...] = ("my-plugin",), slow: bool = False
+) -> AnalyzerSpec:
     normalized = plugin_module.normalize_distribution_name(distribution)
     return AnalyzerSpec(
         key=key,
@@ -71,6 +76,7 @@ def _spec(key: str, distribution: str, *, namespaces: tuple[str, ...] = ("my-plu
             location="/site-packages",
         ),
         settings_namespaces=namespaces,
+        slow=slow,
     )
 
 
@@ -96,7 +102,7 @@ def test_plugin_state_round_trip_and_mutations(tmp_path: Path) -> None:
         distribution="My-Plugin",
         distribution_key="my-plugin",
         source=PluginSource(kind="git", value="https://example.test/my.git", requested="v1"),
-        analyzers=(_analyzer(),),
+        analyzers=(_analyzer(slow=True),),
         settings_namespaces=("my-plugin",),
     )
     state_module.save_plugin_state(
@@ -106,6 +112,7 @@ def test_plugin_state_round_trip_and_mutations(tmp_path: Path) -> None:
     loaded = state_module.load_plugin_state(path)
     assert loaded.disabled == frozenset({"my-plugin"})
     assert loaded.installations == (installation,)
+    assert loaded.installations[0].analyzers[0].slow is True
 
     state_module.set_distribution_disabled("my-plugin", False, path)
     updated = state_module.record_managed_installation(
@@ -350,7 +357,15 @@ def test_plugin_state_parses_partial_and_malformed_documents(tmp_path: Path) -> 
                 "distribution": "My-Plugin",
                 "source": {"kind": "invalid", "value": 3, "requested": None, "editable": True},
                 "analyzers": [
-                    {"key": "a", "name": "A", "category": 3, "description": None, "scope": 1, "version": 2},
+                    {
+                        "key": "a",
+                        "name": "A",
+                        "category": 3,
+                        "description": None,
+                        "scope": 1,
+                        "version": 2,
+                        "slow": True,
+                    },
                     {"key": "", "name": "skip"},
                     "not a mapping",
                 ],
@@ -375,6 +390,7 @@ def test_plugin_state_parses_partial_and_malformed_documents(tmp_path: Path) -> 
     assert installation.analyzers[0].category == "correctness"
     assert installation.analyzers[0].scope == "per-target"
     assert installation.analyzers[0].version == ""
+    assert installation.analyzers[0].slow is True
     assert installation.settings_namespaces == ("one",)
 
 
@@ -393,6 +409,7 @@ def test_plugin_state_installations_derive_namespaces_from_analyzers(tmp_path: P
     loaded = state_module.load_plugin_state(path)
 
     assert loaded.installations[0].settings_namespaces == ("alpha", "beta")
+    assert loaded.installations[0].analyzers[0].slow is False
 
 
 def test_configure_registry_disabled_plugins_applies_state(tmp_path: Path) -> None:
@@ -527,7 +544,7 @@ def test_inventory_groups_entry_points_and_resolves_statuses(
     )
     runtime = _runtime(
         loaded=frozenset({"managed-plugin"}),
-        analyzers=(_spec("owned-one", "Managed-Plugin", namespaces=("my-plugin", "second")),),
+        analyzers=(_spec("owned-one", "Managed-Plugin", namespaces=("my-plugin", "second"), slow=True),),
     )
 
     records = build_inventory(
@@ -548,6 +565,7 @@ def test_inventory_groups_entry_points_and_resolves_statuses(
     assert active.location == str(Path("/plugins/managed"))
     assert [entry.name for entry in active.entry_points] == ["checks", "extra"]
     assert [analyzer.key for analyzer in active.analyzers] == ["owned-one"]
+    assert active.analyzers[0].slow is True
     assert active.settings_namespaces == ("my-plugin", "second")
     disabled = by_key["disabled-plugin"]
     assert disabled.status == "disabled"
@@ -595,7 +613,7 @@ def test_inventory_failures_unloaded_plugins_and_pending_removal() -> None:
                 distribution="Failed-Plugin",
                 distribution_key="failed-plugin",
                 source=PluginSource(kind="git", value="https://example.test/repo@main", requested="main"),
-                analyzers=(_analyzer("failed-analyzer"),),
+                analyzers=(_analyzer("failed-analyzer", slow=True),),
             ),
         )
     )
@@ -627,6 +645,7 @@ def test_inventory_failures_unloaded_plugins_and_pending_removal() -> None:
     assert by_key["failed-plugin"].failure == "boom"
     assert by_key["failed-plugin"].source.kind == "git"
     assert [analyzer.key for analyzer in by_key["failed-plugin"].analyzers] == ["failed-analyzer"]
+    assert by_key["failed-plugin"].analyzers[0].slow is True
     assert by_key["unloaded-plugin"].status == "installed"
     assert by_key["unloaded-plugin"].loaded is False
     assert by_key["removed-plugin"].status == "restart-required"

@@ -138,7 +138,7 @@ The application layer is the seam shared by both surfaces:
 ## Analyzer contract
 
 An analyzer is a `run(context) -> Report` callable described by `AnalyzerSpec`:
-key, name, description, category, scope, enabled, contributes, default
+key, name, description, category, scope, slow, enabled, contributes, default
 severity, version, and the kind keys it can emit. The registry in
 `src/sattlint/analyzers/registry/` builds the catalog once from the built-in
 spec templates plus the analyzers discovered from installed
@@ -151,11 +151,13 @@ variable-analysis foundation, module-code index, and named shared artifacts, so
 work derived from the parsed project is built once and reused across built-in
 and plugin analyzers.
 
-Selection is exact: the analyzers that run are the ones selected. Execution
-order is the declared order, except that the `variables`, `datatype-fields`,
-and `same-cycle` group runs together in producer order with `variables` first,
-so the two consumer passes reuse the variable analysis foundation and published
-dependency facts. That grouping is a performance detail; every analyzer can run
+Selection is exact: the analyzers that run are the ones selected. The slow
+marker is advisory and does not affect selection or report cache keys.
+Execution order is the declared order, except that the `variables`,
+`datatype-fields`, and `same-cycle` group runs together in producer order with
+`variables` first, so the two consumer passes reuse the variable analysis
+foundation and published dependency facts. That grouping is a performance
+detail; every analyzer can run
 standalone, no analyzer reads another analyzer's report, and there is no
 `requires` contract.
 

@@ -24,6 +24,7 @@ def _analyzer_to_dict(analyzer: PluginAnalyzerInfo) -> dict[str, object]:
         "scope": analyzer.scope,
         "version": analyzer.version,
         "settings_namespaces": list(analyzer.settings_namespaces),
+        "slow": analyzer.slow,
     }
 
 
@@ -50,6 +51,7 @@ def _analyzer_from_mapping(raw: object) -> PluginAnalyzerInfo | None:
         scope=_text_value(raw.get("scope")) or "per-target",
         version=_text_value(raw.get("version")),
         settings_namespaces=namespaces,
+        slow=raw.get("slow") is True,
     )
 
 
@@ -135,6 +137,7 @@ def verify_distribution_in_process(
             scope=spec.scope,
             version=spec.version,
             settings_namespaces=spec.settings_namespaces,
+            slow=spec.slow,
         )
         for spec in analyzers
         if spec.plugin is not None and spec.plugin.distribution_key == target_key

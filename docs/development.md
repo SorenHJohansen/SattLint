@@ -333,9 +333,10 @@ The registry is the single rule catalog.
 2. Put implementation on a class or focused helper modules.
 3. Add one `AnalyzerSpecTemplate` in
    `src/sattlint/analyzers/_registry_spec_templates.py` with key, name,
-   description, module, entrypoint, category, scope, default severity, report
-   cache version, and the kind keys it can emit. The registry derives the
-   runnable, catalogue, and delivery metadata from that declaration.
+   description, module, entrypoint, category, scope, slow when measured slower,
+   default severity, report cache version, and the kind keys it can emit. The
+   registry derives the runnable, catalogue, and delivery metadata from that
+   declaration.
 4. Add a curated severity and optional label for each emitted kind in
    `src/sattlint/findings/kinds.py`, or rely on the template's
    `default_severity` when the kind has no entry.
@@ -398,6 +399,9 @@ Contract:
   argument, and that version changes when the analyzer's findings change;
 - `category` is `correctness`, `heuristic`, or `style`; `scope` is `per-target`
   or `per-run`;
+- `slow=True` marks an analyzer as expected to take noticeably longer than a
+  plain check. The marker appears in listings, plugin metadata, and the Analyze
+  view without changing selection or report cache keys;
 - the analyzer key must be non-empty and must not collide with a built-in
   analyzer or another plugin analyzer (matched case-insensitively);
 - every kind listed in `kinds` is registered for the analyzer. Kinds named in

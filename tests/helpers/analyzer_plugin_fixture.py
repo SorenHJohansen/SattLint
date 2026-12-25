@@ -31,6 +31,7 @@ def register() -> None:
         description="An analyzer installed through an entry point.",
         category="heuristic",
         scope="per-target",
+        slow=True,
         kinds=("fixture.kind",),
         kind_metadata={"fixture.kind": FindingKindMetadata("info", "Fixture finding")},
     )

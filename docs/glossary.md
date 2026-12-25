@@ -129,6 +129,10 @@ Per-target state the framework may memoize for the current analysis. It is an
 optimization: an analyzer that runs alone builds what it needs, and no analyzer
 reads another analyzer's report.
 
+**Slow analyzer**
+An analyzer whose measured runtime is noticeably longer than a plain check. The
+marker is advisory and does not affect selection or report cache keys.
+
 **String inference**
 The exact-string engine that sizes literals, copies, concatenations, and
 built-in string operations against the configured capacities.

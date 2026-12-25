@@ -109,10 +109,11 @@ The Analyze view lists the selectable analyzers from the registry.
 - The configuration's `analyzers` list is preselected when a configuration is
   opened. An empty list selects nothing, and a newly created configuration opens
   with no analyzer selected.
-- Each list entry shows the analyzer's name. Selecting or highlighting one
-  shows its name, key, category, description, and what it finds in the read-only
-  detail area above the Run log. The detail area scrolls when the text is longer
-  than the pane.
+- Each list entry shows the analyzer's name, with a `(slow)` marker on slow
+  analyzers. Selecting or highlighting one shows its name, key, category, scope,
+  description, and what it finds in the read-only detail area above the Run log.
+  A slow analyzer also shows `Slow: yes`. The detail area scrolls when the text
+  is longer than the pane.
 - Changing the selection saves it to the open configuration immediately.
   **Select all** selects every analyzer. **Clear all** clears only the
   selection and returns the detail area to its placeholder. Neither action
@@ -363,6 +364,6 @@ listed as removable plugins.
   and analysis children cannot use inconsistent plugin registries. Removed
   plugins remain visible as Restart required until the application restarts.
 - The Analyze view labels each analyzer as Built-in analyzer or
-  `Plugin (<distribution> <version>)` and shows its scope. A plugin analyzer
-  that belongs to a disabled or failed plugin is reported by name in the
-  unknown-analyzer error.
+  `Plugin (<distribution> <version>)` and shows its scope and slow marker. A
+  plugin analyzer that belongs to a disabled or failed plugin is reported by
+  name in the unknown-analyzer error.

@@ -72,6 +72,7 @@ class AnalyzerMetadataDict(TypedDict):
     description: str
     category: str
     severity: Severity
+    slow: bool
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,7 @@ class AnalyzerMetadata:
             description=self.spec.description,
             category=self.spec.category,
             severity=self.delivery.severity,
+            slow=self.spec.slow,
         )
 
 

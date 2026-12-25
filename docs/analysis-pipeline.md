@@ -162,7 +162,8 @@ Each per-target analyzer runs in selection order:
 
 A report-cache hit reuses the stored report without re-running the analyzer.
 The cache key covers the project cache key, the analyzer key, the analyzer's
-version marker, and the effective analyzer settings.
+version marker, and the effective analyzer settings. The slow marker is not
+part of the key.
 
 ### Diagnostics detail
 
