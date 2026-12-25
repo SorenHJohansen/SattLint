@@ -436,7 +436,7 @@
   "src/sattlint/analyzers/variables/_variables_access.py": {
     "any": 0,
     "cast": 0,
-    "object": 10,
+    "object": 9,
     "pyright": 1,
     "type_ignore": 0
   },

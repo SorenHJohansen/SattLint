@@ -234,7 +234,7 @@ def test_effect_source_plan_matches_direct_collection_for_nested_and_invalid_sha
     assert prepare_call_semantics(None).fn_name is None
     assert (
         resolve_effect_source_plan(
-            EffectSourceCallPlan(mode="ref", ref=None, children=()),
+            EffectSourceCallPlan(mode="ref", ref=None, arguments=()),
             tracker,
             context,
         )

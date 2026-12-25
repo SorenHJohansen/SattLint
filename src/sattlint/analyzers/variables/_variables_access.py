@@ -663,14 +663,6 @@ class VariablesAccessMixin(Protocol):
     ) -> set[tuple[str, ...]]:
         return _collect_expression_effect_sources(self, obj, context)
 
-    def _record_assignment_effect_flow(
-        self: VariablesAnalyzer,
-        target_ref: str,
-        expr: object,
-        context: ScopeContext,
-    ) -> None:
-        _record_assignment_effect_flow(self, target_ref, expr, context)
-
     def _record_function_call_effect_flow(
         self: VariablesAnalyzer,
         fn_name: str | None,

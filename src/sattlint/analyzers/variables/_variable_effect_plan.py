@@ -76,7 +76,7 @@ class EffectSourceRefsPlan:
 class EffectSourceCallPlan:
     mode: Literal["children", "ref", "empty"]
     ref: str | None
-    children: tuple[EffectSourcePlan, ...]
+    arguments: tuple[EffectSourcePlan, ...]
 
 
 type EffectSourcePlan = EffectSourceRefsPlan | EffectSourceCallPlan
@@ -186,33 +186,33 @@ def _compile_function_effect_plan(fn_name: str | None, args: tuple[Tail, ...]) -
         return EffectSourceCallPlan(
             mode="children",
             ref=None,
-            children=tuple(compile_effect_source_plan(arg) for arg in args),
+            arguments=tuple(compile_effect_source_plan(arg) for arg in args),
         )
     fn_key = identifier_key(fn_name)
     if fn_key in _VARIABLE_COPY_BUILTINS:
         ref = _var_name_only(args[0]) if args else None
-        return EffectSourceCallPlan(mode="ref", ref=ref, children=()) if ref is not None else _empty_call_plan()
+        return EffectSourceCallPlan(mode="ref", ref=ref, arguments=()) if ref is not None else _empty_call_plan()
     if fn_key == _INIT_VARIABLE_BUILTIN:
         ref = _var_name_only(args[1]) if len(args) >= 2 else None
-        return EffectSourceCallPlan(mode="ref", ref=ref, children=()) if ref is not None else _empty_call_plan()
+        return EffectSourceCallPlan(mode="ref", ref=ref, arguments=()) if ref is not None else _empty_call_plan()
     signature = resolve_call_signature(fn_name)
     if signature is None:
         return EffectSourceCallPlan(
             mode="children",
             ref=None,
-            children=tuple(compile_effect_source_plan(arg) for arg in args),
+            arguments=tuple(compile_effect_source_plan(arg) for arg in args),
         )
-    children: list[EffectSourcePlan] = []
+    arguments: list[EffectSourcePlan] = []
     for idx, arg in enumerate(args):
         parameter = signature.parameters[idx] if idx < len(signature.parameters) else None
         if parameter is not None and not parameter.is_input:
             continue
-        children.append(compile_effect_source_plan(arg))
-    return EffectSourceCallPlan(mode="children", ref=None, children=tuple(children))
+        arguments.append(compile_effect_source_plan(arg))
+    return EffectSourceCallPlan(mode="children", ref=None, arguments=tuple(arguments))
 
 
 def _empty_call_plan() -> EffectSourceCallPlan:
-    return EffectSourceCallPlan(mode="empty", ref=None, children=())
+    return EffectSourceCallPlan(mode="empty", ref=None, arguments=())
 
 
 def resolve_effect_source_plan(
@@ -235,8 +235,8 @@ def resolve_effect_source_plan(
         key = resolver.resolve_effect_key(plan.ref, context)
         return {key} if key is not None else set()
     sources = set()
-    for child in plan.children:
-        sources.update(resolve_effect_source_plan(child, resolver, context))
+    for argument_plan in plan.arguments:
+        sources.update(resolve_effect_source_plan(argument_plan, resolver, context))
     return sources
 
 
