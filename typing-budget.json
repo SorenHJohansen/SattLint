@@ -380,8 +380,15 @@
   "src/sattlint/analyzers/variables/__init__.py": {
     "any": 2,
     "cast": 3,
-    "object": 5,
+    "object": 6,
     "pyright": 0,
+    "type_ignore": 0
+  },
+  "src/sattlint/analyzers/variables/_variable_effect_plan.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 5,
+    "pyright": 1,
     "type_ignore": 0
   },
   "src/sattlint/analyzers/variables/_variable_issue_collection.py": {
@@ -405,6 +412,13 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "src/sattlint/analyzers/variables/_variable_traversal_plan.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 3,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "src/sattlint/analyzers/variables/_variable_traversal_support.py": {
     "any": 0,
     "cast": 2,
@@ -414,8 +428,8 @@
   },
   "src/sattlint/analyzers/variables/_variable_traversal_walk.py": {
     "any": 0,
-    "cast": 1,
-    "object": 3,
+    "cast": 0,
+    "object": 1,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -1627,6 +1641,13 @@
     "any": 0,
     "cast": 0,
     "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/analyzers/variables/test_traversal_plan_cache.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 3,
     "pyright": 1,
     "type_ignore": 0
   },

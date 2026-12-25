@@ -4,22 +4,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from sattlint.parser_api import (
     Assignment,
-    BinOp,
-    BoolOp,
     CodeItem,
-    Compare,
-    FloatLiteral,
-    FuncCall,
-    FuncCallStmt,
-    IfStmt,
-    IntLiteral,
-    LitStringTail,
     ModuleCode,
-    NotOp,
     Sequence,
     SFCAlternative,
     SFCBodyItem,
@@ -29,18 +19,12 @@ from sattlint.parser_api import (
     SFCTransition,
     SFCTransitionSub,
     SLExpression,
-    TernaryOp,
-    UnaryOp,
     Variable,
-    VarRef,
-    VarTail,
 )
 from sattlint.parser_api import format_expr as _format_expr
 
-from ...resolution import AccessKind, ScopeContext, varname_base, varname_full
-from ._variable_traversal_support import (
-    _var_name_of,
-)
+from ...resolution import ScopeContext, varname_full
+from ._variable_traversal_plan import compile_traversal_plan, replay_traversal_plan
 
 if TYPE_CHECKING:
     from . import VariablesAnalyzer
@@ -217,7 +201,7 @@ def _walk_seq_nodes(
     return conditions
 
 
-def _walk_stmt_or_expr(  # noqa: PLR0915
+def _walk_stmt_or_expr(
     self: VariablesAnalyzer,
     obj: object,
     context: ScopeContext,
@@ -225,116 +209,18 @@ def _walk_stmt_or_expr(  # noqa: PLR0915
     *,
     is_ui_read: bool = False,
 ) -> None:
-    if obj is None:
+    cache = getattr(self, "_traversal_plan_cache", None)
+    if cache is None:
+        replay_traversal_plan(self, compile_traversal_plan(obj), context, path, is_ui_read=is_ui_read)
         return
-
-    if isinstance(obj, VarTail | LitStringTail):
-        self._walk_tail(obj, context, path, is_ui_read=is_ui_read)
-        return
-
-    if isinstance(obj, IfStmt):
-        conditions: list[SLExpression | None] = []
-        for cond, stmts in obj.branches or []:
-            self._walk_stmt_or_expr(cond, context, path, is_ui_read=is_ui_read)
-            conditions.append(cond)
-            with self.effect_flow_tracker.conditional_effects(conditions, context):
-                for stmt in stmts or []:
-                    self._set_current_statement(stmt)
-                    self._walk_stmt_or_expr(stmt, context, path, is_ui_read=is_ui_read)
-        with self.effect_flow_tracker.conditional_effects(conditions, context):
-            for stmt in obj.else_block or []:
-                self._set_current_statement(stmt)
-                self._walk_stmt_or_expr(stmt, context, path, is_ui_read=is_ui_read)
-        return
-
-    if isinstance(obj, Assignment):
-        self._set_current_statement(obj)
-        full_name = _var_name_of(obj.target)
-        if full_name is not None:
-            value_name = _var_name_of(obj.value)
-            target_base = varname_base(full_name)
-            value_base = varname_base(value_name) if value_name is not None else None
-            is_param_self_assignment = (
-                context.parent_context is not None
-                and bool(context.moduleparameter_keys)
-                and target_base is not None
-                and target_base in context.moduleparameter_keys
-                and value_base is not None
-                and value_base == target_base
-            )
-            if not is_param_self_assignment:
-                self._mark_ref_access(full_name, context, path, AccessKind.WRITE, is_ui_read=is_ui_read)
-            self._record_assignment_effect_flow(full_name, obj.value, context)
-        self._walk_stmt_or_expr(obj.value, context, path, is_ui_read=is_ui_read)
-        return
-
-    if isinstance(obj, FuncCallStmt):
-        self._set_current_statement(obj)
-        self._handle_function_call(
-            obj.call.name,
-            obj.call.args,
-            context,
-            path,
-            is_ui_read=is_ui_read,
-        )
-        return
-
-    if isinstance(obj, VarRef):
-        full_name = _var_name_of(obj)
-        if full_name is not None:
-            self._mark_ref_access(full_name, context, path, AccessKind.READ, is_ui_read=is_ui_read)
-        return
-
-    if isinstance(obj, BoolOp):
-        for sub in obj.operands or []:
-            self._walk_stmt_or_expr(sub, context, path, is_ui_read=is_ui_read)
-        return
-
-    if isinstance(obj, NotOp):
-        self._walk_stmt_or_expr(obj.operand, context, path, is_ui_read=is_ui_read)
-        return
-
-    if isinstance(obj, Compare):
-        self._walk_stmt_or_expr(obj.left, context, path, is_ui_read=is_ui_read)
-        self._walk_stmt_or_expr(obj.right, context, path, is_ui_read=is_ui_read)
-        return
-
-    if isinstance(obj, BinOp):
-        self._walk_stmt_or_expr(obj.left, context, path, is_ui_read=is_ui_read)
-        self._walk_stmt_or_expr(obj.right, context, path, is_ui_read=is_ui_read)
-        return
-
-    if isinstance(obj, UnaryOp):
-        self._walk_stmt_or_expr(obj.operand, context, path, is_ui_read=is_ui_read)
-        return
-
-    if isinstance(obj, TernaryOp):
-        for cond, then_expr in obj.branches or []:
-            self._walk_stmt_or_expr(cond, context, path, is_ui_read=is_ui_read)
-            self._walk_stmt_or_expr(then_expr, context, path, is_ui_read=is_ui_read)
-        if obj.else_expr is not None:
-            self._walk_stmt_or_expr(obj.else_expr, context, path, is_ui_read=is_ui_read)
-        return
-
-    if isinstance(obj, FuncCall):
-        self._handle_function_call(
-            obj.name,
-            obj.args,
-            context,
-            path,
-            is_ui_read=is_ui_read,
-        )
-        return
-
-    if isinstance(obj, IntLiteral | FloatLiteral):
-        span = getattr(obj, "span", None)
-        value = int(obj) if isinstance(obj, IntLiteral) else float(obj)
-        self._add_magic_number_issue(path, value, span)
-        return
-
-    if isinstance(obj, (list, tuple)):
-        for item in cast(list[object] | tuple[object, ...], obj):
-            self._walk_stmt_or_expr(item, context, path, is_ui_read=is_ui_read)
+    cache_key = id(obj)
+    cached = cache.get(cache_key)
+    if cached is not None and cached[0] is obj:
+        plan = cached[1]
+    else:
+        plan = compile_traversal_plan(obj)
+        cache[cache_key] = (obj, plan)
+    replay_traversal_plan(self, plan, context, path, is_ui_read=is_ui_read)
 
 
 __all__ = [

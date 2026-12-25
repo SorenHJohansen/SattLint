@@ -58,6 +58,7 @@ from ._usage_tracker import UsageTracker
 from ._variable_issue_collection import VariablesIssueCollectionMixin
 from ._variable_traversal import VariablesTraversalMixin
 from ._variable_traversal_objects import InteractObjectPlan
+from ._variable_traversal_plan import StmtPlan
 from ._variable_traversal_walk import _current_statement_text
 from ._variables_access import VariablesAccessMixin
 from ._variables_analyzer_facade import VariablesAnalyzerFacadeMixin
@@ -365,6 +366,7 @@ class VariablesAnalyzer(
         self._current_stmt_text_cache: str | None = ""
         self._current_stmt_obj: object = None
         self._interned_interact_object_plans: dict[int, tuple[InteractObject, InteractObjectPlan]] = {}
+        self._traversal_plan_cache: dict[int, tuple[object, StmtPlan]] = {}
         selected_kinds = getattr(self, "_selected_issue_kinds", None)
         self._secure_candidate_facts: SecureCandidateFacts | None = (
             SecureCandidateFacts() if selected_kinds is None or IssueKind.SECURE_CANDIDATE in selected_kinds else None
@@ -386,6 +388,7 @@ class VariablesAnalyzer(
         self.param_non_ui_reads_by_typedef: dict[TypedefUsageKey, set[str]] = {}
         self.param_writes_by_typedef: dict[TypedefUsageKey, set[str]] = {}
         self._alias_links: AliasLinks = AliasLinks()
+        self._alias_link_emission_cache: set[tuple[int, int, str]] = set()
         self._ordered_alias_link_cache: tuple[tuple[Variable, Variable, str], ...] | None = None
         self._effect_flow_edges: dict[tuple[str, ...], set[tuple[str, ...]]] = defaultdict(set)
         self._effect_flow_display_names: dict[tuple[str, ...], str] = {}

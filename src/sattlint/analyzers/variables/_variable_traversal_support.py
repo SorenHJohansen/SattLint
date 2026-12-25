@@ -27,11 +27,9 @@ from sattlint.parser_api import (
     VarTail,
 )
 
-from ...core.call_signatures import resolve_call_signature
 from ...reporting.variables_report import IssueKind, RecordComponentOrderIssue
 from ...resolution import AccessKind, ScopeContext, resolve_record_type
 from ...utils.casefolding import identifier_key, is_anytype_name
-from ..shared._array_builtins import get_dynamic_array_builtin_spec
 from ._variable_traversal_objects import (
     _walk_graph_object,
     _walk_header_enable,
@@ -40,6 +38,12 @@ from ._variable_traversal_objects import (
     _walk_interact_object,
     _walk_moduledef,
     _walk_typedef_groupconn,
+)
+from ._variable_traversal_plan import (
+    CallEffectFlowPlan,
+    CallSemantics,
+    prepare_call_semantics,
+    record_call_effect_flow_plan,
 )
 from ._variables_access import _reference_library
 from ._variables_contracts import should_collect_issue_kind as _should_collect_issue_kind
@@ -269,6 +273,19 @@ def _append_record_component_order_issue(
     )
 
 
+def _record_call_effect_flow(
+    self: VariablesAnalyzer,
+    fn_name: str | None,
+    args: Sequence[Tail],
+    context: ScopeContext,
+    effect_flow_plan: CallEffectFlowPlan | None,
+) -> None:
+    if effect_flow_plan is not None:
+        record_call_effect_flow_plan(effect_flow_plan, self.effect_flow_tracker, context)
+        return
+    self._record_function_call_effect_flow(fn_name, args, context)
+
+
 def _handle_function_call(  # noqa: PLR0915
     self: VariablesAnalyzer,
     fn_name: str | None,
@@ -277,6 +294,8 @@ def _handle_function_call(  # noqa: PLR0915
     path: list[str],
     *,
     is_ui_read: bool = False,
+    semantics: CallSemantics | None = None,
+    effect_flow_plan: CallEffectFlowPlan | None = None,
 ) -> None:
     """Handle function calls with proper parameter direction tracking."""
     if not fn_name:
@@ -285,7 +304,8 @@ def _handle_function_call(  # noqa: PLR0915
         return
 
     secure_only = getattr(self, "_secure_only_dependency_depth", 0) > 0
-    signature = resolve_call_signature(fn_name)
+    resolved_semantics = semantics if semantics is not None else prepare_call_semantics(fn_name)
+    signature = resolved_semantics.signature
     if not secure_only:
         self._record_status_bindings(
             fn_name,
@@ -301,11 +321,10 @@ def _handle_function_call(  # noqa: PLR0915
             signature=signature,
             signature_resolved=True,
         )
-    fn_key = identifier_key(fn_name)
-    if not secure_only and fn_key in _POSITIONAL_RECORD_COMPONENT_BUILTINS:
+    if not secure_only and resolved_semantics.record_component_action is not None:
         _append_record_component_order_issue(self, fn_name, args or [], context, path)
 
-    if fn_key in _VARIABLE_COPY_BUILTINS:
+    if resolved_semantics.is_copy:
         if len(args or []) < 2:
             raise ValueError(f"{fn_name}: expected at least 2 arguments (Source, Destination)")
 
@@ -341,10 +360,10 @@ def _handle_function_call(  # noqa: PLR0915
         if len(args) > 3:
             _walk_extra_call_arguments(self, args, context, path, start_index=3, is_ui_read=is_ui_read)
         if not secure_only:
-            self._record_function_call_effect_flow(fn_name, args or [], context)
+            _record_call_effect_flow(self, fn_name, args or [], context, effect_flow_plan)
         return
 
-    if fn_key == _INIT_VARIABLE_BUILTIN:
+    if resolved_semantics.is_init:
         if len(args or []) < 1:
             raise ValueError(f"{fn_name}: expected at least 1 argument (Rec)")
 
@@ -387,10 +406,10 @@ def _handle_function_call(  # noqa: PLR0915
         if len(args) > 3:
             _walk_extra_call_arguments(self, args, context, path, start_index=3, is_ui_read=is_ui_read)
         if not secure_only:
-            self._record_function_call_effect_flow(fn_name, args or [], context)
+            _record_call_effect_flow(self, fn_name, args or [], context, effect_flow_plan)
         return
 
-    array_spec = get_dynamic_array_builtin_spec(fn_name)
+    array_spec = resolved_semantics.array_spec
     if array_spec is not None:
         handled_indexes: set[int] = set()
 
@@ -446,7 +465,7 @@ def _handle_function_call(  # noqa: PLR0915
             self._walk_stmt_or_expr(arg, context, path, is_ui_read=is_ui_read)
 
         if not secure_only:
-            self._record_function_call_effect_flow(fn_name, args or [], context)
+            _record_call_effect_flow(self, fn_name, args or [], context, effect_flow_plan)
         return
 
     if signature is None:
@@ -495,7 +514,7 @@ def _handle_function_call(  # noqa: PLR0915
             self._walk_stmt_or_expr(arg, context, path, is_ui_read=is_ui_read)
 
     if not secure_only:
-        self._record_function_call_effect_flow(fn_name, args or [], context)
+        _record_call_effect_flow(self, fn_name, args or [], context, effect_flow_plan)
 
 
 def _is_expression_tail(tail: Tail | None) -> TypeGuard[SLExpression]:

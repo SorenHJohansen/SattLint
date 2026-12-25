@@ -125,7 +125,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.variables",
             entrypoint="run",
-            version="2026-12-24-analyzer-optimizations-2",
+            version="2026-12-25-analyzer-traversal-caching",
             slow=True,
             kinds=(
                 "unused",
@@ -179,7 +179,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.datatype_fields",
             entrypoint="run",
-            version="2026-12-24-analyzer-optimizations-2",
+            version="2026-12-25-analyzer-traversal-caching",
             kinds=(
                 "unused_datatype",
                 "unused_datatype_field",

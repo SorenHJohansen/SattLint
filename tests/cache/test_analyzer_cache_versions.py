@@ -70,8 +70,8 @@ PINS: dict[str, tuple[str, str]] = {
         "19293c755d1e5fbbd5bb94dbf39930bc5e454c405cd87e1627663c3e17347569",
     ),
     "datatype-fields": (
-        "2026-12-24-analyzer-optimizations-2",
-        "15ebcf7ea5485a7e8d2744a5d5ae2e255b032815afae7fac1ba435fbc9a5c00b",
+        "2026-12-25-analyzer-traversal-caching",
+        "20c7c40b7c0e751bdeac6eb3a63efa630c6b332c8c3c47cb52d67fed8866beb5",
     ),
     "icf": (
         "2026-12-24-analyzer-optimizations-2",
@@ -110,8 +110,8 @@ PINS: dict[str, tuple[str, str]] = {
         "bb3298ef16f96fff4541841197858d75cd6d3bf95876dbd6017338d10b58ec57",
     ),
     "variables": (
-        "2026-12-24-analyzer-optimizations-2",
-        "51127163fa82e28fec8ae19bc7d51fe8ed0145a1bb1294f48980e29c40749302",
+        "2026-12-25-analyzer-traversal-caching",
+        "ae676815b22325624c4c9009fbe3b5d95f6e8530157353b85def9a6e9125c2ac",
     ),
 }
 

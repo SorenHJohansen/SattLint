@@ -17,6 +17,8 @@ from sattlint.change_review._project_view import (
     _add_expanded_fields,
     _BaseDeclaration,
     _collect_calls,
+    _ExpandedFieldTemplate,
+    _FieldDefinitionIndex,
     _initializer_text,
     _InstanceProjector,
     _match_field_definition,
@@ -341,6 +343,125 @@ def test_match_field_definition_handles_missing_spans_and_candidates(tmp_path: P
     matched = replace(raw_field, library="SomeLib")
     assert _match_field_definition((mismatched, without_library), declaration, "SomeLib") is mismatched
     assert _match_field_definition((mismatched, matched), declaration, "SomeLib") is matched
+    assert _match_field_definition((mismatched,), declaration, None) is mismatched
+
+
+def test_field_definition_index_matches_spans_and_libraries(tmp_path: Path) -> None:
+    view = _record_view(tmp_path)
+    raw_field = _raw_field(view)
+    assert raw_field.span is not None
+    datatype = raw_field.datatype or "boolean"
+    declaration = Variable(name=raw_field.name, datatype=datatype, declaration_span=raw_field.span)
+    no_span = replace(raw_field, span=None)
+    without_library = replace(raw_field, library=None)
+    other_library = replace(raw_field, library="OtherLib")
+    target_library = replace(raw_field, library="TargetLib")
+    index = _FieldDefinitionIndex((no_span, without_library, other_library, target_library))
+
+    assert index.match(Variable(name=raw_field.name, datatype=datatype), None) is None
+    assert index.match(Variable(name="OtherField", datatype="boolean", declaration_span=raw_field.span), None) is None
+    assert index.match(declaration, None) is without_library
+    assert index.match(declaration, "TargetLib") is target_library
+    assert index.match(declaration, "MissingLib") is without_library
+
+
+_TYPEDEF_FIELD_TEMPLATE_SOURCE = """\
+"Syntax version 2.23, date: 2026-06-19-12:00:00.000 N"
+"Original file date: ---"
+"Program date: 2026-06-19-12:00:00.000, name: Demo"
+
+BasePicture Invocation
+   ( 0.0 , 0.0 , 0.0 , 1.0 , 1.0
+    ) : MODULEDEFINITION DateCode_ 1
+
+TYPEDEFINITIONS
+   RecType = RECORD DateCode_ 1
+      Flag "state flag": boolean OpSave := True;
+   ENDDEF (*RecType*);
+TYPEDEFINITIONS
+   HolderType = MODULEDEFINITION DateCode_ 2
+   LOCALVARIABLES
+      FirstRec: RecType;
+      SecondRec: RecType;
+   ModuleDef
+   ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )
+   ModuleCode
+   EQUATIONBLOCK Eq COORD 0.0, 0.0 OBJSIZE 1.0, 1.0 :
+      FirstRec.Flag = SecondRec.Flag;
+   ENDDEF (*HolderType*);
+
+SUBMODULES
+   FirstHolder Invocation
+      ( 0.0 , 0.0 , 0.0 , 0.5 , 0.5
+       ) : HolderType;
+   SecondHolder Invocation
+      ( 0.5 , 0.0 , 0.0 , 0.5 , 0.5
+       ) : HolderType;
+
+ModuleDef
+ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )
+ENDDEF (*BasePicture*);
+"""
+
+
+def test_expanded_typedef_field_templates_reuse_and_stamp_every_instance(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    picture = parse_source_text(_TYPEDEF_FIELD_TEMPLATE_SOURCE)
+    expansion_calls: list[str] = []
+    original_templates = project_view_module._build_expansion_templates
+
+    def _counting_templates(
+        datatype: str,
+        *,
+        index: ProjectIndex,
+        root_name: str,
+        field_definitions: tuple[ResolvedDefinition, ...],
+        field_definition_index: _FieldDefinitionIndex | None,
+    ) -> tuple[_ExpandedFieldTemplate, ...]:
+        expansion_calls.append(datatype)
+        return original_templates(
+            datatype,
+            index=index,
+            root_name=root_name,
+            field_definitions=field_definitions,
+            field_definition_index=field_definition_index,
+        )
+
+    monkeypatch.setattr(project_view_module, "_build_expansion_templates", _counting_templates)
+    view = ProjectVersionView.from_picture(
+        picture,
+        entry_file=tmp_path / "Demo.s",
+        workspace_root=tmp_path,
+        include_dependency_modules=True,
+    )
+    definitions = {definition.canonical_path: definition for definition in view.definitions}
+    base_paths = ["HolderType.FirstRec.Flag", "HolderType.SecondRec.Flag"]
+    instance_paths = [
+        "Demo.FirstHolder.FirstRec.Flag",
+        "Demo.FirstHolder.SecondRec.Flag",
+        "Demo.SecondHolder.FirstRec.Flag",
+        "Demo.SecondHolder.SecondRec.Flag",
+    ]
+
+    assert expansion_calls == ["RecType"]
+    assert all(path in definitions for path in (*base_paths, *instance_paths))
+    first_instance = definitions["Demo.FirstHolder.FirstRec.Flag"]
+    second_instance = definitions["Demo.SecondHolder.FirstRec.Flag"]
+    for path in instance_paths:
+        field = definitions[path]
+        assert field.kind == "field"
+        assert field.field_path == "Flag"
+        assert field.datatype == "boolean"
+        assert field.initializer == "TRUE"
+        assert field.modifiers == first_instance.modifiers
+        assert field.declaration_span == first_instance.declaration_span
+        assert field.declaration_span is not None
+        assert field.declaration_span.line > 0
+    assert first_instance.declaration_span == second_instance.declaration_span
+    assert first_instance.source_file == second_instance.source_file
+    assert first_instance.source_library == second_instance.source_library
 
 
 def test_instance_projector_skips_missing_targets_and_seen_markers(tmp_path: Path) -> None:

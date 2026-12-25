@@ -8,7 +8,8 @@ from typing import cast
 
 import pytest
 
-from sattlint.analyzers.variables import IssueKind
+from sattlint.analyzers.variables import IssueKind, VariablesAnalyzer
+from sattlint.application.inspect import load_inspect_target
 from sattlint.change_review import generate_change_review
 from sattlint.cli.entry import run_cli
 from sattlint.models.measurements import PipelineStage
@@ -104,6 +105,18 @@ def test_analyzer_reuse_keeps_combined_and_isolated_findings_equivalent(project:
     assert not diff.equivalent
     with pytest.raises(AssertionError, match="finding inventories differ"):
         assert_findings_equivalent(variables, datatype)
+
+
+def test_reset_analyzer_keeps_variable_findings_and_order_equivalent(project: SyntheticProject) -> None:
+    cfg = config_for_project(project)
+    target = load_inspect_target(cfg, project.program_target)
+    analyzer = VariablesAnalyzer(target.base_picture, analyzed_target_is_library=False)
+
+    first = analyzer.run()
+    second = analyzer.run()
+
+    assert first
+    assert list(first) == list(second)
 
 
 def test_inspect_and_review_use_the_same_index_order_locations_and_signatures(project: SyntheticProject) -> None:
