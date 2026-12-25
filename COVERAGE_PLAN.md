@@ -355,10 +355,10 @@ a fragment no longer appears on a coverage pragma line.
 | `analyzers/same_cycle.py` | 199, 308 | Every walked path is registered; root typedefs are unique. | 5 |
 | `analyzers/_registry_dispatch.py` | 70, 71 | Registry wrapper exercised through the registry entry point. | 5 |
 | `core/string_inference/engine.py` | 479, 503, 859 | Literal bindings always carry a target name, contexts are built from module code, and unary operators are `+` or `-`. The guards narrow the Optional and enum types for the checker. | 5 |
-| `change_review/semantic_diff.py` | 806, 834, 1014 | Connection and module unions guarantee one side; add/remove arms already returned. | 6 |
-| `change_review/review.py` | 105, 305, 310 | Earlier guards bound the span; one coalesced location and one block always exist. | 6 |
+| `change_review/semantic_diff.py` | 802, 830, 1012 | Connection and module unions guarantee one side; add/remove arms already returned. | 6 |
+| `change_review/review.py` | 106, 341, 346 | Earlier guards bound the span; one coalesced location and one block always exist. | 6 |
 | `change_review/source.py` | 151, 213 | Lines require a display document; `split_source_lines` always yields at least one line. | 6 |
-| `change_review/impact.py` | 275, 280, 302, 338 | Touch-index identities and block maps come from one version; a context always names a containing object. | 6 |
+| `change_review/impact.py` | 169, 306, 312, 368 | Touch-index identities and block maps come from one version; a context always names a containing object. | 6 |
 | `project/targets.py` | `ordered roots drop duplicate real paths`, `same file reached through two roots` | Ordered roots drop a root whose real path repeats an earlier one, and the same file can be reached through two roots. | 6 |
 | `project/models.py` | 108 | `to_config_dict` always supplies an `analysis` mapping. | 6 |
 | `cache/__init__.py` | `Windows has no user ids` | Windows has no user ids, so the fallback names the default writer for the cache key path. | post-8 |
