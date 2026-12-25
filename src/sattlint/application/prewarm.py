@@ -23,10 +23,12 @@ from ..project import loading as project_loading_module
 from . import checks as checks_module
 from . import checks_execution
 from . import project as project_application
+from .cancellation import AnalysisCancellation
 
 __all__ = [
     "ReportCacheState",
     "prewarm_project_reports",
+    "prewarm_project_reports_in_subprocess",
     "probe_project_reports_current",
     "project_reports_are_current",
     "report_cache_needs_prewarm",
@@ -76,6 +78,21 @@ def _selected_specs(
             get_enabled_analyzers_fn=get_enabled_analyzers_fn,
         )
     )
+
+
+def _prewarm_keys(
+    selected_keys: Sequence[str],
+    get_enabled_analyzers_fn: _EnabledAnalyzersFn,
+) -> list[str]:
+    """The selected per-target analyzer keys a prewarm run persists reports for.
+
+    Per-run analyzers such as ICF have no per-target report cache entry and are
+    never part of prewarm, even when selected for a normal analysis run.
+    """
+    enabled_analyzers = list(get_enabled_analyzers_fn())
+    specs = _selected_specs(selected_keys, lambda: enabled_analyzers)
+    per_target, _per_run = checks_execution.partition_analyzers(specs)
+    return [spec.key for spec in per_target]
 
 
 def _unavailable_state(target_names: tuple[str, ...]) -> ReportCacheState:
@@ -246,9 +263,10 @@ def prewarm_project_reports(
         return False
     emit: Callable[[str], None] = _discard_output if emit_output_fn is None else emit_output_fn
     emit(f"Prewarming analysis reports for {len(state.target_names)} target(s)...")
+    prewarm_keys = _prewarm_keys(selected_keys, enabled_fn)
     result = checks_module.collect_run_checks_result(
         cfg,
-        list(selected_keys),
+        prewarm_keys,
         use_cache=True,
         refresh_ast=False,
         persist_run=False,
@@ -268,4 +286,22 @@ def prewarm_project_reports(
         selected_keys,
         get_enabled_analyzers_fn=enabled_fn,
         get_cache_dir_fn=cache_dir_fn,
+    )
+
+
+def prewarm_project_reports_in_subprocess(
+    cfg: ConfigDict,
+    selected_keys: Sequence[str],
+    *,
+    emit_output_fn: Callable[[str], None] | None = None,
+    cancellation: AnalysisCancellation | None = None,
+) -> bool:
+    """Populate stale reports in a child process and return whether they are current."""
+    from . import subprocess_analysis  # noqa: PLC0415
+
+    return subprocess_analysis.run_prewarm_in_subprocess(
+        cfg,
+        selected_keys,
+        emit_output_fn=emit_output_fn,
+        cancellation=cancellation,
     )

@@ -258,8 +258,11 @@ marker, prunes or touches entries, or opens a writable cache handle. Debug
 logging prints one diagnostics line into the Run log on project open.
 
 When the selected analyzer reports are missing or stale, the shell probes off
-the UI thread and runs a background prewarm action with status and Run log
-progress; a warm current report cache skips parser project loading entirely.
+the UI thread and runs a background prewarm job in a short-lived child process
+with status and Run log progress; a warm current report cache skips parser
+project loading entirely. Target scanning and run-history loading also run off
+the UI thread during project open, and each project, configuration, or plugin
+change publishes a new generation token that invalidates stale prewarm work.
 
 ## Report cache integration
 

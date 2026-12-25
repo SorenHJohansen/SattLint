@@ -302,6 +302,49 @@ def test_probe_without_selected_keys_analyzer_or_targets_is_current(tmp_path: Pa
     assert not cache_dir.exists()
 
 
+def test_prewarm_filters_to_per_target_analyzers_and_skips_per_run_only_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _project(tmp_path)
+    cache_dir = tmp_path / "custom-cache"
+    cache_dir.mkdir(mode=0o700)
+    captured: list[list[str]] = []
+    fake_result = SimpleNamespace(
+        failures=(),
+        analyzer_failures=(),
+        cancelled=False,
+        targets=(SimpleNamespace(),),
+    )
+
+    def recording_collect(_cfg: ConfigDict, keys: list[str] | None, **_kwargs: object) -> object:
+        captured.append(list(keys or []))
+        return fake_result
+
+    monkeypatch.setattr(checks_module, "collect_run_checks_result", recording_collect)
+    monkeypatch.setattr(prewarm_module, "_verify_prewarm", lambda *_args, **_kwargs: True)
+    assert (
+        prewarm_project_reports(
+            cfg,
+            ["variables", "icf"],
+            get_cache_dir_fn=lambda: cache_dir,
+        )
+        is True
+    )
+    assert captured == [["variables"]]
+
+    _forbid_collect(monkeypatch)
+    only_per_run_dir = tmp_path / "unused-cache"
+    assert (
+        prewarm_project_reports(
+            cfg,
+            ["icf"],
+            get_cache_dir_fn=lambda: only_per_run_dir,
+        )
+        is True
+    )
+    assert not only_per_run_dir.exists()
+
+
 def test_collect_run_checks_threads_custom_cache_with_progress(tmp_path: Path) -> None:
     cfg = _project(tmp_path)
     cache_dir = tmp_path / "custom-cache"

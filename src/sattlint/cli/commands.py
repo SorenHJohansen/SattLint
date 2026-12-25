@@ -1473,6 +1473,22 @@ def command_analyze(args: argparse.Namespace) -> int:
     )
 
 
+def command_prewarm(args: argparse.Namespace) -> int:
+    """Populate stale analyzer reports without saving run history."""
+    from ..application import prewarm as prewarm_application  # noqa: PLC0415
+
+    project = _resolve_project(args.project, emit_warnings=False)
+    cfg = effective_project_config(project, quiet=True)
+    keys = _resolve_analyzer_keys(tuple(args.analyzer) or tuple(project.analyzers))
+
+    def emit_line(line: str) -> None:
+        sys.stderr.write(f"{line}\n")
+        sys.stderr.flush()
+
+    ok = prewarm_application.prewarm_project_reports(cfg, keys, emit_output_fn=emit_line)
+    return 0 if ok else 1
+
+
 def command_review(args: argparse.Namespace) -> int:
     """Generate Change Review artifacts for the selected targets.
 
@@ -2478,6 +2494,7 @@ __all__ = [
     "command_baseline_update",
     "command_findings",
     "command_inspect",
+    "command_prewarm",
     "command_project_check",
     "command_project_init",
     "command_project_migrate",

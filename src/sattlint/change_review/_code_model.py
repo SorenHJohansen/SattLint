@@ -219,6 +219,10 @@ def _record_field_index() -> dict[tuple[SourceKey, int], RecordFieldOwner]:
     return {}
 
 
+def _producer_statement_index() -> dict[_DefinitionKey, StatementModel]:
+    return {}
+
+
 @dataclass(frozen=True)
 class CodeModel:
     """Indexes over every module in a single loaded project version."""
@@ -231,6 +235,9 @@ class CodeModel:
     type_definitions: tuple[str, ...] = ()
     record_fields: dict[tuple[SourceKey, int], RecordFieldOwner] = field(default_factory=_record_field_index)
     declared_record_fields: tuple[RecordFieldModel, ...] = ()
+    producer_statements_by_key: dict[_DefinitionKey, StatementModel] = field(
+        default_factory=_producer_statement_index, compare=False, repr=False
+    )
 
 
 def _iter_sfc_items(path: _StatementKey, items: list[SFCBodyItem] | None) -> Iterator[_ReviewedCodeEntry]:
@@ -644,6 +651,7 @@ class _ModuleTreeWalker:
             int, tuple[ModuleTypeDef, dict[str, tuple[tuple[str, str | None], ...]]]
         ] = {}
         self._typedef_sequence_steps: dict[int, tuple[ModuleTypeDef, tuple[tuple[str, str], ...]]] = {}
+        self._typedef_block_spans: dict[int, tuple[ModuleTypeDef, dict[tuple[str, str], SourceSpan]]] = {}
 
     def _is_root_origin(self, origin_file: str | None, origin_lib: str | None) -> bool:
         if self._include_dependency_modules:
@@ -692,7 +700,7 @@ class _ModuleTreeWalker:
             statements,
             origin_file,
             origin_library,
-            block_spans=_collect_block_spans(getattr(node, "modulecode", None)),
+            block_spans=self._block_spans_for(node),
         )
         self._produced_keys_by_module[module_path] = produced
         graph_objects = self._typedef_graph_objects.get(id(node))
@@ -722,6 +730,19 @@ class _ModuleTreeWalker:
                 graph_objects=graph_objects,
             )
         )
+
+    def _block_spans_for(
+        self,
+        node: BasePicture | SingleModule | FrameModule | ModuleTypeDef,
+    ) -> dict[tuple[str, str], SourceSpan]:
+        if not isinstance(node, ModuleTypeDef):
+            return _collect_block_spans(getattr(node, "modulecode", None))
+        cached = self._typedef_block_spans.get(id(node))
+        if cached is not None and cached[0] is node:
+            return cached[1]
+        spans = _collect_block_spans(node.modulecode)
+        self._typedef_block_spans[id(node)] = (node, spans)
+        return spans
 
     def _sequence_structure_for(
         self,
@@ -928,9 +949,15 @@ class _ModuleTreeWalker:
 
         blocks_by_key: dict[tuple[tuple[str, ...], str, str], BlockModel] = {}
         blocks_touching_key: dict[_DefinitionKey, set[tuple[tuple[str, ...], str, str]]] = {}
+        producer_statements_by_key: dict[_DefinitionKey, StatementModel] = {}
         for module in modules:
             for block in module.blocks:
                 blocks_by_key[block.identity] = block
+                for statement in block.statements:
+                    if statement.span is None or statement.source_file is None:
+                        continue
+                    for key in statement.produced_keys:
+                        producer_statements_by_key.setdefault(key, statement)
                 for key in (*block.reads_keys, *block.writes_keys):
                     blocks_touching_key.setdefault(key, set()).add(block.identity)
 
@@ -956,6 +983,7 @@ class _ModuleTreeWalker:
             ),
             record_fields=record_fields,
             declared_record_fields=tuple(declared_record_fields),
+            producer_statements_by_key=producer_statements_by_key,
         )
 
 

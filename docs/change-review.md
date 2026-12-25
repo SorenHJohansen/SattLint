@@ -42,7 +42,39 @@ Each version is loaded with the configured project roots:
    the second version is loaded.
 
 Each version is parsed exactly once per review. The semantic diff, relevance
-analysis, and context extraction all reuse those indexes.
+analysis, and context extraction all reuse those indexes. When draft mode
+resolves the same source artifact tree as official mode and its file manifest
+stats still match, the draft reuses the official projection as a separate draft
+snapshot instead of loading and projecting the same tree twice; mode identity
+is still part of every cache key and cache entry.
+
+The review keeps a bounded process-local cache of version snapshots. A cache
+entry is keyed by mode, validation policy, target, parser version, configured
+root identities and presence, and source manifest digest. It is reused only
+after its recorded file manifest stats still match the files on disk; on a
+platform whose status-change instant cannot prove writes, the recorded source
+digests are verified instead, so a same-size edit with a restored modification
+time cannot reuse an old snapshot. Review validation uses `LoadValidation.NONE`
+and is isolated from normal analysis validation, and the review cache never
+contains analyzer reports, diagnostics, or run history. The review remains
+read-only: it never builds analyzer snapshots, invokes analyzers, or writes
+analyzer report or run caches.
+
+Projection and definition lookups are index-driven. Instance projection uses a
+prefix declaration index and a precomputed descendant index instead of scanning
+every declaration or module-tree node per instance, module-type resolution uses
+a folded-name index, and definition source maps slice only the relevant keys
+through a producer index. The semantic diff reuses one definition index and
+one canonical module map across diff, impact, and review assembly. Impact
+read and write site lookups preserve both the official and draft block models
+by version, so a block with the same identity in both revisions keeps both
+versions' read and write sites. Review loading no longer builds parser module
+snapshots; a regression test fails if snapshot fingerprinting is reintroduced
+instead of keeping a zero work counter. Profile events report separate load,
+snapshot/query build, code model, diff, relevance, review assembly,
+serialization, and artifact-write stage timings together with counted work;
+cold and warm review benchmarks report wall time, per-run sampled peak RSS,
+work counts, stage timings, and artifact parity.
 
 ## Semantic diff
 

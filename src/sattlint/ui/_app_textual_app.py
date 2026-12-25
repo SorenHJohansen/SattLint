@@ -21,6 +21,7 @@ from textual.widgets import Button, Footer, ListView
 
 from ..analyzers.framework import AnalyzerSpec
 from ..application.interaction import MenuInteraction
+from ..application.prewarm_session import PrewarmCoordinator
 from ..application.update_check import UpdateStatus, check_for_update, update_checks_disabled
 from ..config.types import ConfigDict
 from ..project import SattLintProjectFile
@@ -169,6 +170,9 @@ class SattLintTextualAppImpl(
         self._refresh_ast_cache_fn = refresh_ast_cache_fn
         self._probe_report_cache_fn = probe_report_cache_fn
         self._prewarm_report_cache_fn = prewarm_report_cache_fn
+        self._prewarm_coordinator = PrewarmCoordinator()
+        self._project_generation = self._prewarm_coordinator.generation
+        self._action_run_id = 0
         self._cfg = cfg
         self._app_only_cfg: ConfigDict = cfg.copy()
         self._summarize_targets_fn = summarize_targets_fn
@@ -661,7 +665,9 @@ def run_textual_shell(
             prewarm_application.report_cache_needs_prewarm if probe_report_cache_fn is None else probe_report_cache_fn
         ),
         prewarm_report_cache_fn=(
-            prewarm_application.prewarm_project_reports if prewarm_report_cache_fn is None else prewarm_report_cache_fn
+            prewarm_application.prewarm_project_reports_in_subprocess
+            if prewarm_report_cache_fn is None
+            else prewarm_report_cache_fn
         ),
         get_help_text_fn=get_help_text_fn,
         save_config_fn=save_config_fn,

@@ -1230,3 +1230,17 @@ def test_manual_versions_without_fingerprints_skip_equal_modules() -> None:
     draft = _version(label="draft", modules=(module,))
 
     assert compute_semantic_diff(official, draft) == []
+
+
+def test_manual_versions_with_equal_fingerprints_skip_equal_modules() -> None:
+    module = _module_model()
+    official = replace(
+        _version(label="official", modules=(module,)),
+        module_fingerprints={("Demo",): b"same"},
+    )
+    draft = replace(
+        _version(label="draft", modules=(module,)),
+        module_fingerprints={("Demo",): b"same"},
+    )
+
+    assert compute_semantic_diff(official, draft) == []

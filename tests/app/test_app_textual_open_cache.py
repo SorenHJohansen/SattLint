@@ -6,19 +6,25 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Protocol
+from typing import Protocol, cast
 
 import pytest
 from textual.widgets import Button
 
 from sattlint import cache as cache_module
 from sattlint.application import prewarm as prewarm_application
+from sattlint.application.cancellation import AnalysisCancellation
 from sattlint.config.types import ConfigDict
 from sattlint.project.io import init_project, load_project, save_project
+from sattlint.project.targets import TargetScan
 from sattlint.ui import SattLintTextualApp
+from sattlint.ui import _app_textual_actions as actions_module
+from sattlint.ui import _app_textual_plugins as plugins_module
+from sattlint.ui import _app_textual_progress as progress_module
 from tests.helpers.app_textual_support import (
     isolate_app_config_path,
     isolate_textual_projects,
@@ -430,3 +436,407 @@ def test_refresh_ast_cache_action_guards_missing_state_and_busy_shell(
     monkeypatch.setattr(unavailable, "_write_output", lambda text: written.append(str(text)))
     unavailable._refresh_ast_cache_action()
     assert written == ["Parser AST cache refresh is unavailable in this session."]
+
+
+def test_open_moves_target_scan_and_run_history_off_the_ui_thread(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_file = _saved_project(tmp_path)
+    scan_started = threading.Event()
+    scan_release = threading.Event()
+    list_started = threading.Event()
+    list_release = threading.Event()
+
+    def blocking_scan(_cfg: object) -> TargetScan:
+        scan_started.set()
+        assert scan_release.wait(5)
+        return TargetScan(warnings=["scan warning"])
+
+    def blocking_list_runs(**_kwargs: str) -> tuple[object, ...]:
+        list_started.set()
+        assert list_release.wait(5)
+        return ()
+
+    monkeypatch.setattr(actions_module, "scan_project_targets", blocking_scan)
+    monkeypatch.setattr(progress_module, "list_runs", blocking_list_runs)
+
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            project=False,
+            get_enabled_analyzers_fn=_enabled_analyzers,
+            probe_report_cache_fn=None,
+            prewarm_report_cache_fn=None,
+        )
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            started = time.monotonic()
+            assert app_instance._load_configuration_path(project_file) is True
+            assert time.monotonic() - started < 1.0
+            await asyncio.to_thread(scan_started.wait, 5)
+            assert app_instance._project_scan_warnings == ()
+            scan_release.set()
+            await asyncio.to_thread(list_started.wait, 5)
+            list_release.set()
+            await _wait_until(lambda: bool(app_instance._project_scan_warnings), pilot)
+            assert app_instance._project_scan_warnings == ("scan warning",)
+            assert "Warning: scan warning" in _output_text(app_instance)
+            assert app_instance._project_generation == 1
+
+    asyncio.run(_run())
+
+
+def test_generation_change_ignores_a_stale_probe_result(tmp_path: Path) -> None:
+    project_file = _saved_project(tmp_path)
+    probe_started = threading.Event()
+    probe_release = threading.Event()
+    probe_finished = threading.Event()
+    prewarm_calls: list[int] = []
+
+    def probe(_cfg: object, _selected_keys: tuple[str, ...]) -> bool:
+        probe_started.set()
+        assert probe_release.wait(5)
+        probe_finished.set()
+        return True
+
+    def prewarm(*_args: object, **_kwargs: object) -> bool:
+        prewarm_calls.append(1)
+        return True
+
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            project=False,
+            get_enabled_analyzers_fn=_enabled_analyzers,
+            probe_report_cache_fn=probe,
+            prewarm_report_cache_fn=prewarm,
+        )
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            assert app_instance._load_configuration_path(project_file) is True
+            await asyncio.to_thread(probe_started.wait, 5)
+            token_before = app_instance._prewarm_coordinator.token
+            app_instance._advance_project_generation()
+            assert app_instance._prewarm_coordinator.token != token_before
+            probe_release.set()
+            await asyncio.to_thread(probe_finished.wait, 5)
+            await asyncio.sleep(0.05)
+            await pilot.pause()
+            assert prewarm_calls == []
+
+    asyncio.run(_run())
+
+
+def test_generation_change_cancels_an_active_prewarm(tmp_path: Path) -> None:
+    project_file = _saved_project(tmp_path)
+    prewarm_started = threading.Event()
+    prewarm_cancelled = threading.Event()
+
+    def probe(_cfg: object, _selected_keys: tuple[str, ...]) -> bool:
+        return True
+
+    def prewarm(
+        _cfg: object,
+        _selected_keys: tuple[str, ...],
+        *,
+        emit_output_fn: Callable[[str], None] | None = None,
+        cancellation: AnalysisCancellation | None = None,
+    ) -> bool:
+        del emit_output_fn
+        assert cancellation is not None
+        prewarm_started.set()
+        while not cancellation.cancelled:
+            time.sleep(0.005)
+        prewarm_cancelled.set()
+        return False
+
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            project=False,
+            get_enabled_analyzers_fn=_enabled_analyzers,
+            probe_report_cache_fn=probe,
+            prewarm_report_cache_fn=prewarm,
+        )
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            assert app_instance._load_configuration_path(project_file) is True
+            await asyncio.to_thread(prewarm_started.wait, 5)
+            assert app_instance._busy is True
+            app_instance._advance_project_generation()
+            await asyncio.to_thread(prewarm_cancelled.wait, 5)
+            await _wait_until(lambda: not app_instance._busy, pilot)
+
+    asyncio.run(_run())
+
+
+def test_configuration_and_plugin_changes_advance_the_generation(
+    tmp_path: Path,
+) -> None:
+    project_file = _saved_project(tmp_path)
+
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            project=False,
+            get_enabled_analyzers_fn=_enabled_analyzers,
+            probe_report_cache_fn=None,
+            prewarm_report_cache_fn=None,
+        )
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            assert app_instance._load_configuration_path(project_file) is True
+            opened_generation = app_instance._project_generation
+            assert app_instance._persist_project() is True
+            assert app_instance._project_generation == opened_generation + 1
+            app_instance._mark_settings_changed("updated run history")
+            assert app_instance._project_generation == opened_generation + 2
+            app_instance.push_screen = lambda *_args, **_kwargs: None
+            plugins_module._plugins_install_finished(
+                app_instance,
+                cast(
+                    plugins_module._PluginInstallModalResult,
+                    SimpleNamespace(
+                        ok=True,
+                        title="Installed",
+                        message="Installed",
+                        output="",
+                        outcome=SimpleNamespace(
+                            distribution_key="demo",
+                            result=SimpleNamespace(cancelled=False),
+                            changed_environment=True,
+                        ),
+                        environment_changed=True,
+                        status_message="Installed",
+                    ),
+                ),
+            )
+            assert app_instance._project_generation == opened_generation + 3
+
+    asyncio.run(_run())
+
+
+def test_analyze_starting_during_prewarm_cancels_prewarm_and_proceeds(tmp_path: Path) -> None:
+    project_file = _saved_project(tmp_path)
+    prewarm_started = threading.Event()
+    order: list[str] = []
+    analysis_finished = threading.Event()
+
+    def probe(_cfg: object, _selected_keys: tuple[str, ...]) -> bool:
+        return True
+
+    def prewarm(
+        _cfg: object,
+        _selected_keys: tuple[str, ...],
+        *,
+        emit_output_fn: Callable[[str], None] | None = None,
+        cancellation: AnalysisCancellation | None = None,
+    ) -> bool:
+        del emit_output_fn
+        assert cancellation is not None
+        prewarm_started.set()
+        while not cancellation.cancelled:
+            time.sleep(0.005)
+        order.append("prewarm-cancelled")
+        return False
+
+    def run_checks(
+        _cfg: object,
+        _keys: list[str],
+        *,
+        project_path: str = "",
+        emit_output: Callable[[str], None] | None = None,
+        progress: object = None,
+        report_detail: str = "summary",
+        cancellation: AnalysisCancellation | None = None,
+    ) -> SimpleNamespace:
+        del project_path, emit_output, progress, report_detail, cancellation
+        order.append("analyze")
+        analysis_finished.set()
+        return SimpleNamespace(failures=(), analyzer_failures=(), cancelled=False, run_id="")
+
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            project=False,
+            get_enabled_analyzers_fn=_enabled_analyzers,
+            probe_report_cache_fn=probe,
+            prewarm_report_cache_fn=prewarm,
+            analysis_handlers={"run_checks_result": run_checks},
+        )
+        app_instance._finish_analysis_run = lambda _result: None
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            assert app_instance._load_configuration_path(project_file) is True
+            await asyncio.to_thread(prewarm_started.wait, 5)
+            app_instance._run_selected_analyzers()
+            await asyncio.to_thread(analysis_finished.wait, 5)
+            await _wait_until(lambda: not app_instance._busy, pilot)
+            assert order == ["prewarm-cancelled", "analyze"]
+            assert app_instance._status_message != (
+                "Analysis cache prewarm reported issues. You can continue; reports rebuild on demand."
+            )
+
+    asyncio.run(_run())
+
+
+def test_project_metadata_guards_schedule_and_unmounted_ui(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app(project=False)
+    app_instance._schedule_project_metadata()
+    token = app_instance._prewarm_coordinator.token
+    app_instance._apply_project_metadata(token, ("warning",), ("error",), (), None, None)
+    assert app_instance._project_scan_warnings == ("warning",)
+    app_instance._advance_project_generation()
+    app_instance._apply_project_metadata(token, ("stale",), (), (), None, None)
+    assert app_instance._project_scan_warnings == ("warning",)
+
+    busy = make_textual_app(project=True)
+    busy._busy = True
+    busy._active_job_action_id = "action-prewarm"
+    monkeypatch.setattr(busy._prewarm_coordinator, "cancel_active", lambda **_kwargs: False)
+    written: list[str] = []
+    monkeypatch.setattr(busy, "_write_output", written.append)
+
+    def action() -> None:
+        raise AssertionError("a blocked replacement must not run")
+
+    busy._start_action("Run selected analyses", action, action_id="action-analyze")
+    assert written == ["Waiting for the background cache prewarm to stop before starting another action."]
+
+
+def test_prewarm_action_guards_stale_tokens_and_cancelled_writer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_instance = make_textual_app(
+        project=True,
+        cfg={"analyzed_programs_and_libraries": ["TargetA"]},
+        get_enabled_analyzers_fn=_enabled_analyzers,
+        prewarm_report_cache_fn=lambda *_args, **_kwargs: True,
+    )
+    captured: list[Callable[..., object]] = []
+
+    def capture_start(label: str, action_fn: Callable[..., object], **_kwargs: object) -> None:
+        del label
+        captured.append(action_fn)
+
+    monkeypatch.setattr(app_instance, "_start_action", capture_start)
+    token = app_instance._prewarm_coordinator.token
+    app_instance._start_project_prewarm_action(
+        app_instance._project_path,
+        typed_cfg({"debug": False, "analyzed_programs_and_libraries": ["TargetA"]}),
+        ("variables",),
+        token,
+    )
+    assert len(captured) == 1
+    stale_action = captured[0]
+    app_instance._advance_project_generation()
+    stale_action()
+
+    monkeypatch.undo()
+    captured.clear()
+    monkeypatch.setattr(app_instance, "_start_action", capture_start)
+    new_token = app_instance._prewarm_coordinator.token
+    app_instance._start_project_prewarm_action(
+        app_instance._project_path,
+        typed_cfg({"debug": False, "analyzed_programs_and_libraries": ["TargetA"]}),
+        ("variables",),
+        new_token,
+    )
+    active_action = captured[0]
+    coordinator = app_instance._prewarm_coordinator
+    original_writer = coordinator.cache_writer
+
+    @contextmanager
+    def cancelling_writer() -> Generator[None]:
+        app_instance._advance_project_generation()
+        with original_writer():
+            yield
+
+    monkeypatch.setattr(coordinator, "cache_writer", cancelling_writer)
+    active_action()
+    assert not coordinator.is_running
+
+
+def test_prewarm_probe_skips_work_when_generation_changed_before_start(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_file = _saved_project(tmp_path)
+    probe_calls: list[tuple[str, ...]] = []
+
+    def probe(_cfg: object, selected_keys: tuple[str, ...]) -> bool:
+        probe_calls.append(tuple(selected_keys))
+        return True
+
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            project=False,
+            get_enabled_analyzers_fn=_enabled_analyzers,
+            probe_report_cache_fn=probe,
+            prewarm_report_cache_fn=lambda *_args, **_kwargs: True,
+        )
+        coordinator = app_instance._prewarm_coordinator
+        original_writer = coordinator.cache_writer
+
+        @contextmanager
+        def advancing_writer() -> Generator[None]:
+            app_instance._advance_project_generation()
+            with original_writer():
+                yield
+
+        monkeypatch.setattr(coordinator, "cache_writer", advancing_writer)
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            assert app_instance._load_configuration_path(project_file) is True
+            await asyncio.sleep(0.05)
+            await pilot.pause()
+            assert probe_calls == []
+
+    asyncio.run(_run())
+
+
+def test_refresh_ast_cache_during_prewarm_cancels_prewarm_and_runs(tmp_path: Path) -> None:
+    project_file = _saved_project(tmp_path)
+    prewarm_started = threading.Event()
+    order: list[str] = []
+
+    def probe(_cfg: object, _selected_keys: tuple[str, ...]) -> bool:
+        return True
+
+    def prewarm(
+        _cfg: object,
+        _selected_keys: tuple[str, ...],
+        *,
+        emit_output_fn: Callable[[str], None] | None = None,
+        cancellation: AnalysisCancellation | None = None,
+    ) -> bool:
+        del emit_output_fn
+        assert cancellation is not None
+        prewarm_started.set()
+        while not cancellation.cancelled:
+            time.sleep(0.005)
+        order.append("prewarm-cancelled")
+        return False
+
+    def refresh(_cfg: ConfigDict, *, emit_output_fn: Callable[[str], None] | None) -> bool:
+        del emit_output_fn
+        order.append("refresh")
+        return True
+
+    async def _run() -> None:
+        app_instance = make_textual_app(
+            project=False,
+            get_enabled_analyzers_fn=_enabled_analyzers,
+            probe_report_cache_fn=probe,
+            prewarm_report_cache_fn=prewarm,
+            refresh_ast_cache_fn=refresh,
+        )
+        async with app_instance.run_test() as pilot:
+            await pilot.pause()
+            assert app_instance._load_configuration_path(project_file) is True
+            await asyncio.to_thread(prewarm_started.wait, 5)
+            app_instance._refresh_ast_cache_action()
+            await _wait_until(lambda: order == ["prewarm-cancelled", "refresh"] and not app_instance._busy, pilot)
+            assert order == ["prewarm-cancelled", "refresh"]
+            assert app_instance._status_message == "Parser AST cache refreshed."
+            assert app_instance._status_message_level == "success"
+
+    asyncio.run(_run())

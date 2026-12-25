@@ -43,6 +43,30 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   after environment or activation changes.
 
 ### Changed
+- Interactive project open now moves target scanning, run-history loading,
+  report probing, and stale-report prewarming off the UI thread. Prewarm runs
+  in a short-lived child process, persists report-cache entries only, writes no
+  run history, formats no reports, and skips per-run analyzers such as ICF. A
+  published project generation token invalidates prewarm on project,
+  configuration, or plugin changes, and cache-writing actions serialize through
+  one single-flight writer so starting analysis or a manual refresh cancels and
+  waits for any active prewarm first.
+- Change Review now audits and removes repeated projection work before caching:
+  instance projection uses declaration-prefix and descendant indexes, module
+  type lookup is indexed, definition source maps slice only relevant keys
+  through a producer index, and semantic diff reuses one definition index and
+  canonical module map. A bounded process-local review cache keyed by mode,
+  validation policy, target, parser version, project roots, and source manifest
+  validates manifest stats before reuse, keeps review validation isolated from
+  analysis validation, and reuses an identical official/draft artifact
+  projection as a separate draft snapshot. Review loading was audited and
+  repeated projection work was replaced with indexed lookups, including
+  removing parser module snapshot fingerprinting from review loads. Review
+  cache reuse checks configured root presence and verifies source digests when
+  manifest stats cannot prove writes, and impact site collection preserves
+  both versions' block models. Review artifact and serialization stage timings
+  are recorded once, and cold and warm review benchmarks report per-run sampled
+  peak RSS, work counts, stage timings, and parity-gated budgets.
 
 - Variable analysis now scans non-consumer dependency sequence types only for
   secure-candidate facts, caches member paths, parameter usage, effect keys,

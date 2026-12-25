@@ -19,6 +19,8 @@ from typing import cast
 
 from sattlint.parser_api import (
     BasePicture,
+    Equation,
+    ModuleCode,
     ModuleNode,
     ModuleNodeKind,
     ModuleTypeDef,
@@ -28,6 +30,7 @@ from sattlint.parser_api import (
     ResolvedReference,
     SattLineProgram,
     SattLineProject,
+    Sequence,
     SourceSpan,
     SymbolKind,
     Variable,
@@ -41,6 +44,7 @@ from ..core.origin import is_root_origin
 from ..models.measurements import PipelineStage
 from ..models.program_identity import program_identity
 from ..utils.casefolding import identifier_key
+from . import review_work
 
 _DefinitionKey = tuple[str, ...]
 
@@ -189,6 +193,7 @@ class ProjectVersionView:
     parser_key_to_canonical: dict[str, _DefinitionKey]
     record_field_declarations: tuple[tuple[str, Variable, str | None, str | None], ...]
     moduletype_nodes: tuple[ModuleTypeDef, ...]
+    moduletype_nodes_by_name: dict[str, tuple[ModuleTypeDef, ...]]
 
     @property
     def root_picture(self) -> BasePicture:
@@ -208,7 +213,8 @@ class ProjectVersionView:
         if not name:
             return None
         folded = identifier_key(name)
-        matches = [node for node in self.moduletype_nodes if identifier_key(node.name) == folded]
+        matches = self.moduletype_nodes_by_name.get(folded, ())
+        review_work.record_moduletype_nodes_scanned(len(matches))
         if not matches:
             return None
         if len(matches) == 1:
@@ -241,7 +247,7 @@ class ProjectVersionView:
         return self.index.references_at(file_key, span.line, span.column)
 
     @classmethod
-    def from_project(
+    def from_project(  # noqa: PLR0915 - one view build owns its indexed projections
         cls,
         project: SattLineProject,
         *,
@@ -262,6 +268,7 @@ class ProjectVersionView:
             field_definition_index = _FieldDefinitionIndex(field_definitions)
         with track_stage(PipelineStage.REFERENCES_ON_BUILD):
             definitions_snapshot = index.definitions
+        review_work.record_definition_scans(len(definitions_snapshot))
         type_origins_by_name: dict[str, list[tuple[str | None, str | None]]] = {}
         for node in moduletype_nodes:
             type_origins_by_name.setdefault(identifier_key(node.name), []).append((node.origin_file, node.origin_lib))
@@ -354,6 +361,7 @@ class ProjectVersionView:
                 root_origin_file=root_origin_file,
                 root_origin_library=root_origin_library,
                 include_dependency_modules=include_dependency_modules,
+                root_name=None if include_dependency_modules else resolved_root_name,
             )
 
         record_field_declarations: list[tuple[str, Variable, str | None, str | None]] = []
@@ -367,6 +375,10 @@ class ProjectVersionView:
                     )
             all_moduletype_nodes.extend(code.moduletype_defs or [])
 
+        moduletype_nodes_tuple = tuple(all_moduletype_nodes)
+        moduletype_nodes_by_name: dict[str, list[ModuleTypeDef]] = {}
+        for node in moduletype_nodes_tuple:
+            moduletype_nodes_by_name.setdefault(identifier_key(node.name), []).append(node)
         return cls(
             project=project,
             index=index,
@@ -381,7 +393,8 @@ class ProjectVersionView:
             calls=calls,
             parser_key_to_canonical=parser_key_to_canonical,
             record_field_declarations=tuple(record_field_declarations),
-            moduletype_nodes=tuple(all_moduletype_nodes),
+            moduletype_nodes=moduletype_nodes_tuple,
+            moduletype_nodes_by_name={name: tuple(nodes) for name, nodes in moduletype_nodes_by_name.items()},
         )
 
     @classmethod
@@ -418,12 +431,18 @@ def _raw_definition_segments(definition: ResolvedDefinition) -> tuple[str, ...]:
     return (*normalized, definition.name)
 
 
+_DECLARATION_WALK_PRUNE_TYPES = (Equation, ModuleCode, Sequence)
+
+
 def _collect_declaration_nodes(
     project: SattLineProject,
 ) -> tuple[tuple[ModuleTypeDef, ...], tuple[ResolvedDefinition, ...]]:
     moduletypes: list[ModuleTypeDef] = []
     for program in project.programs().values():
-        for event in walk(program.code):
+        for event in walk(
+            program.code,
+            prune=lambda node: isinstance(node, _DECLARATION_WALK_PRUNE_TYPES),
+        ):
             if isinstance(event.node, ModuleTypeDef):
                 moduletypes.append(event.node)
     field_defs = tuple(definition for definition in project.index.definitions if definition.kind is SymbolKind.FIELD)
@@ -587,11 +606,33 @@ class _InstanceProjector:
         self._instance_nodes: list[ModuleNode] = []
         self._declaration_templates: dict[tuple[str, tuple[str, ...]], tuple[_TypedefDeclarationTemplate, ...]] = {}
         self._tree_nodes: tuple[ModuleNode, ...] = index.module_tree(root_name).nodes
+        self._children_by_path: dict[tuple[str, ...], list[ModuleNode]] = {}
+        self._definitions_by_type_key: dict[str, ResolvedDefinition | None] = {}
         for node in self._tree_nodes:
             if node.kind is ModuleNodeKind.MODULE_TYPE and node.definition_key is not None:
                 self._nodes_by_type_key[node.definition_key] = node
             elif node.kind is ModuleNodeKind.INSTANCE:
                 self._instance_nodes.append(node)
+            self._children_by_path.setdefault(node.path[:-1], []).append(node)
+        self._declaration_index = self._build_declaration_index()
+        review_work.record_tree_nodes_indexed(len(self._tree_nodes))
+
+    def _build_declaration_index(self) -> dict[tuple[str, ...], tuple[_TypedefDeclarationTemplate, ...]]:
+        grouped: dict[tuple[str, ...], list[_TypedefDeclarationTemplate]] = {}
+        for base in self._base_declarations:
+            review_work.record_declaration_index_candidates(1)
+            path = base.normalized_module_path
+            if not path:
+                continue
+            for depth in range(1, len(path) + 1):
+                grouped.setdefault(path[:depth], []).append(
+                    _TypedefDeclarationTemplate(
+                        relative_path=path[depth:],
+                        normalized_path=path,
+                        definition=base.definition,
+                    )
+                )
+        return {prefix: tuple(entries) for prefix, entries in grouped.items()}
 
     def run(self) -> None:
         for node in self._instance_nodes:
@@ -631,18 +672,18 @@ class _InstanceProjector:
         cached = self._declaration_templates.get(cache_key)
         if cached is not None:
             return cached
-        templates: list[_TypedefDeclarationTemplate] = []
-        for base in self._base_declarations:
-            if base.normalized_module_path[: len(decl_path)] != decl_path:
-                continue
-            templates.append(
+        review_work.record_declaration_index_lookup()
+        if not decl_path:
+            resolved = tuple(
                 _TypedefDeclarationTemplate(
-                    relative_path=base.normalized_module_path[len(decl_path) :],
+                    relative_path=base.normalized_module_path,
                     normalized_path=base.normalized_module_path,
                     definition=base.definition,
                 )
+                for base in self._base_declarations
             )
-        resolved = tuple(templates)
+        else:
+            resolved = self._declaration_index.get(decl_path, ())
         self._declaration_templates[cache_key] = resolved
         return resolved
 
@@ -655,7 +696,12 @@ class _InstanceProjector:
         marker = (type_key, instance_path)
         if marker in seen:
             return
-        definition = self._index.definition(type_key)
+        if type_key in self._definitions_by_type_key:
+            definition = self._definitions_by_type_key[type_key]
+        else:
+            definition = self._index.definition(type_key)
+            if definition is not None:
+                self._definitions_by_type_key[type_key] = definition
         if definition is None:
             return
         decl_path = _normalized_module_path(definition.module_path)
@@ -663,6 +709,7 @@ class _InstanceProjector:
         if not template:
             return
         for entry in template:
+            review_work.record_declaration_entries_projected(1)
             self._project_definition(
                 entry.definition,
                 (*instance_path, *entry.relative_path),
@@ -685,10 +732,12 @@ class _InstanceProjector:
             self._project_type(child.target_key, (*instance_path, *relative_path), seen | {marker})
 
     def _descendants(self, node: ModuleNode) -> Iterator[ModuleNode]:
-        prefix = node.path
-        for candidate in self._tree_nodes:
-            if len(candidate.path) > len(prefix) and candidate.path[: len(prefix)] == prefix:
-                yield candidate
+        stack = list(reversed(self._children_by_path.get(node.path, ())))
+        while stack:
+            candidate = stack.pop()
+            review_work.record_descendant_nodes_visited(1)
+            yield candidate
+            stack.extend(reversed(self._children_by_path.get(candidate.path, ())))
 
 
 def _collect_calls(
@@ -697,8 +746,22 @@ def _collect_calls(
     root_origin_file: str | None,
     root_origin_library: str | None,
     include_dependency_modules: bool,
+    root_name: str | None = None,
 ) -> tuple[ResolvedCall, ...]:
-    candidates: list[ResolvedCall] = [*index.calls, *index.semantic_facts.instance_calls]
+    base_calls = index.calls
+    if root_name is None:
+        instance_calls = index.semantic_facts.instance_calls
+    else:
+        has_typedef_calls = any(
+            not call.instance_path and any(segment.startswith("TypeDef:") for segment in call.module_path)
+            for call in base_calls
+        )
+        if has_typedef_calls:
+            expansion = index.storage_expansion(root_name)
+            instance_calls = index.instance_calls_for_expansion(expansion)
+        else:
+            instance_calls = ()
+    candidates: list[ResolvedCall] = [*base_calls, *instance_calls]
     calls: list[ResolvedCall] = []
     seen: set[tuple[object, ...]] = set()
     for call in candidates:

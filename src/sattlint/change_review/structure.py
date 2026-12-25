@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from ..utils.casefolding import identifier_key
 from ._code_model import ModuleModel, RecordFieldOwner
 from ._project_view import ReviewDefinition
-from .loader import VersionSnapshot
+from .loader import VersionSnapshot, version_definitions_by_key
 from .semantic_diff import ChangeChange, ChangeKind
 from .source import source_key
 
@@ -43,17 +43,30 @@ class _VersionStructure:
                     self._type_relative_modules.setdefault(relative, module)
         self._types = {identifier_key(name): name for name in version.code_model.type_definitions}
         self._definitions = {
-            identifier_key(definition.canonical_path): definition for definition in version.definitions
+            identifier_key(definition.canonical_path): definition
+            for definition in version_definitions_by_key(version).values()
         }
         self._record_fields = version.code_model.record_fields
         self._module_groups: dict[tuple[str, ...], ReviewGroupPath] = {}
         self.fields = {field.key for field in self._record_fields.values()}
-        self.declarations = {
-            self.declaration_key(definition)
-            for definition in self._definitions.values()
-            if definition.field_path is None
-        }
-        self.submodules = {_key(self.submodule_groups(path)) for path in self._modules if len(path) > 1}
+        self._declarations: set[tuple[tuple[str, ...], str, str]] | None = None
+        self._submodules: set[tuple[str, ...]] | None = None
+
+    @property
+    def declarations(self) -> set[tuple[tuple[str, ...], str, str]]:
+        if self._declarations is None:
+            self._declarations = {
+                self.declaration_key(definition)
+                for definition in self._definitions.values()
+                if definition.field_path is None
+            }
+        return self._declarations
+
+    @property
+    def submodules(self) -> set[tuple[str, ...]]:
+        if self._submodules is None:
+            self._submodules = {_key(self.submodule_groups(path)) for path in self._modules if len(path) > 1}
+        return self._submodules
 
     def definition(self, symbol: str) -> ReviewDefinition | None:
         return self._definitions.get(identifier_key(symbol))
@@ -108,6 +121,8 @@ def group_changes(
     official: VersionSnapshot, draft: VersionSnapshot, changes: tuple[ChangeChange, ...]
 ) -> tuple[ReviewChangeGroup, ...]:
     """Keep the original change numbering while identifying each change's owner."""
+    if not changes:
+        return ()
     before, after = _VersionStructure(official), _VersionStructure(draft)
     record_libraries: dict[str, set[str]] = {}
     authored_fields = {

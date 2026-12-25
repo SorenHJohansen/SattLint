@@ -252,7 +252,7 @@ def test_run_textual_shell_passes_refresh_ast_cache_fn_to_app(monkeypatch: pytes
 
     assert seen["refresh_ast_cache_fn"] is _refresh_ast_cache
     assert seen["probe_report_cache_fn"] is prewarm_application.report_cache_needs_prewarm
-    assert seen["prewarm_report_cache_fn"] is prewarm_application.prewarm_project_reports
+    assert seen["prewarm_report_cache_fn"] is prewarm_application.prewarm_project_reports_in_subprocess
     assert seen["main-run"] is True
     assert any(event == "set-interaction" for event, _value in events)
     assert events[-1] == ("clear-interaction", True)

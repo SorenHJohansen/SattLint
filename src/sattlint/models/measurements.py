@@ -37,6 +37,8 @@ class PipelineStage(StrEnum):
     CODE_MODEL = "code_model"
     DIFF = "diff"
     RELEVANCE = "relevance"
+    REVIEW_ASSEMBLY = "review_assembly"
+    SERIALIZATION = "serialization"
     ARTIFACT_WRITE = "artifact_write"
 
 

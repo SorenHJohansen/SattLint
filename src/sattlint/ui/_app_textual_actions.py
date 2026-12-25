@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import re
 import threading
@@ -25,6 +26,7 @@ from textual.widgets import Button, ListItem, ListView, SelectionList
 
 from .. import config as config_module
 from ..application.cancellation import AnalysisCancellation
+from ..application.prewarm_session import PrewarmCoordinator, ProjectGenerationToken
 from ..application.project import startup_cache_diagnostics
 from ..config._narrow import is_object_list, is_object_mapping, is_object_sequence
 from ..config.analysis import BYTE_LIMIT_CEILINGS, limit_override_notices
@@ -61,7 +63,7 @@ from ..runs import RunRecord, RunSummary
 from ..types import JsonObject, JsonValue
 from ..utils.casefolding import casefold_key
 from ..utils.terminal_text import sanitize_terminal_label, sanitize_terminal_text
-from ._app_textual_progress import _format_duration_seconds
+from ._app_textual_progress import _DurationModel, _format_duration_seconds, _load_analysis_duration_model
 from ._app_textual_settings import (
     _ANALYSIS_BUTTON_PREFIX,
     _CEILING_BUTTON_PREFIX,
@@ -201,6 +203,9 @@ class _ActionsHost(_QueryHost, Protocol):
     _refresh_ast_cache_fn: Callable[..., bool] | None
     _probe_report_cache_fn: Callable[..., bool] | None
     _prewarm_report_cache_fn: Callable[..., bool] | None
+    _prewarm_coordinator: PrewarmCoordinator
+    _project_generation: int
+    _action_run_id: int
     _quit_app_error: type[BaseException]
     _startup_output: str
 
@@ -256,6 +261,7 @@ class _ActionsHost(_QueryHost, Protocol):
     _status_message_level: str
     _last_review_output_dir: Path | None
     _last_review_outcome: ChangeReviewOutcome | None
+    _analysis_duration_model: _DurationModel | None
     _project_load_warnings: tuple[str, ...]
     _project_scan_warnings: tuple[str, ...]
     _project_scan_errors: tuple[str, ...]
@@ -400,6 +406,7 @@ class _ActionsHost(_QueryHost, Protocol):
         *,
         clear_dirty_on_success: bool = False,
         failed: bool = False,
+        run_id: int | None = None,
     ) -> None: ...
     def _handle_toolbar_action(self, button_id: str) -> None: ...
     def _interaction_screen_active(self) -> bool: ...
@@ -410,12 +417,24 @@ class _ActionsHost(_QueryHost, Protocol):
     def _toggle_advanced(self) -> None: ...
     def _load_project_object(self, project: SattLintProjectFile, *, prompt_migration: bool = True) -> None: ...
     def _apply_loaded_project(self, project: SattLintProjectFile) -> None: ...
+    def _advance_project_generation(self) -> int: ...
+    def _schedule_project_metadata(self) -> None: ...
+    def _apply_project_metadata(
+        self,
+        token: ProjectGenerationToken,
+        warnings: tuple[str, ...],
+        errors: tuple[str, ...],
+        limit_notices: tuple[str, ...],
+        duration_model: _DurationModel | None,
+        diagnostics_line: str | None,
+    ) -> None: ...
     def _schedule_project_prewarm(self) -> None: ...
     def _start_project_prewarm_action(
         self,
         project_path: Path | None,
         cfg: ConfigDict,
         selected_keys: tuple[str, ...],
+        token: ProjectGenerationToken | None = None,
     ) -> None: ...
     def _refresh_ast_cache_action(self) -> None: ...
     def _open_project_browser(self, *, auto_open_single: bool = True) -> None: ...
@@ -996,7 +1015,10 @@ def _finish_action(
     *,
     clear_dirty_on_success: bool = False,
     failed: bool = False,
+    run_id: int | None = None,
 ) -> None:
+    if run_id is not None and run_id != self._action_run_id:
+        return
     # Read the outcome before the reset clears it: a cancellation request and
     # the job label belong to the action that just ended.
     was_cancelled = self._cancel_requested
@@ -1179,6 +1201,7 @@ def _request_quit_shell(self: _ActionsHost) -> None:
     analyzer outlives the shell.
     """
     self._quitting = True
+    self._prewarm_coordinator.close()
     cancellation = self._active_cancellation
     if cancellation is not None:
         cancellation.cancel(force=True)
@@ -1220,9 +1243,19 @@ def _start_action(
     cancellable: bool = False,
 ) -> None:
     if self._busy:
-        self._write_output("Another action is still running. Wait for it to finish first.")
-        return
+        if self._active_job_action_id == "action-prewarm" and action_id != "action-prewarm":
+            if not self._prewarm_coordinator.cancel_active(wait=True):
+                self._write_output("Waiting for the background cache prewarm to stop before starting another action.")
+                return
+            self._busy = False
+            self._active_cancellation = None
+            self._cancel_requested = False
+        else:
+            self._write_output("Another action is still running. Wait for it to finish first.")
+            return
 
+    self._action_run_id += 1
+    run_id = self._action_run_id
     cancellation = AnalysisCancellation() if cancellable else None
     self._busy = True
     self._active_cancellation = cancellation
@@ -1243,7 +1276,8 @@ def _start_action(
         failed = False
         try:
             with redirect_stdout(output_stream), redirect_stderr(output_stream):
-                result = action_fn(cancellation) if cancellable else action_fn()
+                with self._prewarm_coordinator.cache_writer():
+                    result = action_fn(cancellation) if cancellable else action_fn()
                 dirty = marks_dirty and bool(result)
                 clear_dirty = clear_dirty_on_success
         except self._quit_app_error:
@@ -1260,6 +1294,7 @@ def _start_action(
                 dirty,
                 clear_dirty_on_success=clear_dirty,
                 failed=failed,
+                run_id=run_id,
             )
 
     self._start_action_thread(_run, label=label, action_id=action_id)
@@ -1533,9 +1568,16 @@ def _load_project_object(
     self._apply_loaded_project(project)
 
 
+def _advance_project_generation(self: _ActionsHost) -> int:
+    """Publish a new project generation token and invalidate stale prewarm."""
+    self._project_generation = self._prewarm_coordinator.advance_generation()
+    return self._project_generation
+
+
 def _apply_loaded_project(self: _ActionsHost, project: SattLintProjectFile) -> None:
     previous_project_path = self._project_path
     project_changed = previous_project_path != project.path
+    self._advance_project_generation()
     self._project = project
     self._edited_analysis_keys = set()
     self._cfg = project.to_default_merged_config_dict(self._app_only_cfg)
@@ -1547,29 +1589,88 @@ def _apply_loaded_project(self: _ActionsHost, project: SattLintProjectFile) -> N
         self._last_review_outcome = None
         self._selected_run_record = None
         self._results_run_summaries = []
+        self._analysis_duration_model = None
     self._project_load_warnings = tuple(project.warnings)
-    self._refresh_project_scan()
+    self._project_scan_warnings = ()
+    self._project_scan_errors = ()
+    self._limit_notices = ()
     self._dirty = False
     self._startup_output = ""
     self._seed_analyze_selection(project.analyzers)
-    self._refresh_analysis_duration_model()
     # Reopening the same configuration keeps the Run log; only Clear log
     # removes its text. A different configuration starts with a clean log.
     if project_changed:
         self._clear_session_output()
     self._invalidate_results_run_cache()
     if tuple(self.children):
-        for warning in (*project.warnings, *self._project_scan_warnings):
+        for warning in project.warnings:
             self._write_output(f"Warning: {warning}")
-        for error in self._project_scan_errors:
-            self._write_output(f"Error: {error}")
-        if debug_enabled(self._cfg):
-            self._write_output(startup_cache_diagnostics(self._cfg).format_line())
     self._refresh_summary()
     self._refresh_view()
     self._refresh_shell_state()
+    self._schedule_project_metadata()
     self._schedule_project_prewarm()
     self.call_after_refresh(self._focus_startup_control)
+
+
+def _schedule_project_metadata(self: _ActionsHost) -> None:
+    """Scan targets, load run-history estimates, and probe cache diagnostics off-thread."""
+    if not self._project_loaded():
+        return
+    token = self._prewarm_coordinator.token
+    cfg = deepcopy(self._cfg)
+    project_path = self._project_path
+    selected_keys = tuple(self._selected_analyzer_keys())
+    debug = debug_enabled(cfg)
+
+    def _work() -> None:
+        scan = scan_project_targets(cfg)
+        warnings = tuple(scan.warnings)
+        errors = tuple(scan.errors)
+        notices = tuple(limit_override_notices(cfg))
+        duration_model = _load_analysis_duration_model(
+            "" if project_path is None else str(project_path),
+            selected_keys,
+        )
+        diagnostics_line = startup_cache_diagnostics(cfg).format_line() if debug else None
+        self._call_on_ui(
+            self._apply_project_metadata,
+            token,
+            warnings,
+            errors,
+            notices,
+            duration_model,
+            diagnostics_line,
+        )
+
+    self._start_action_thread(_work, label="Scan project", action_id="project-metadata")
+
+
+def _apply_project_metadata(
+    self: _ActionsHost,
+    token: ProjectGenerationToken,
+    warnings: tuple[str, ...],
+    errors: tuple[str, ...],
+    limit_notices: tuple[str, ...],
+    duration_model: _DurationModel | None,
+    diagnostics_line: str | None,
+) -> None:
+    if not self._prewarm_coordinator.is_current(token):
+        return
+    self._project_scan_warnings = warnings
+    self._project_scan_errors = errors
+    self._limit_notices = limit_notices
+    self._analysis_duration_model = duration_model
+    if tuple(self.children):
+        if diagnostics_line is not None:
+            self._write_output(diagnostics_line)
+        for warning in warnings:
+            self._write_output(f"Warning: {warning}")
+        for error in errors:
+            self._write_output(f"Error: {error}")
+    self._refresh_summary()
+    self._refresh_view()
+    self._refresh_shell_state()
 
 
 def _schedule_project_prewarm(self: _ActionsHost) -> None:
@@ -1587,18 +1688,42 @@ def _schedule_project_prewarm(self: _ActionsHost) -> None:
         return
     cfg = deepcopy(self._cfg)
     project_path = self._project_path
+    token = self._prewarm_coordinator.token
 
     def _probe() -> None:
         try:
-            needs_prewarm = bool(probe_fn(cfg, selected_keys))
+            with self._prewarm_coordinator.cache_writer():
+                if not self._prewarm_coordinator.is_current(token):
+                    return
+                needs_prewarm = bool(probe_fn(cfg, selected_keys))
         except Exception:
             _LOGGER.debug("Analysis report cache probe failed", exc_info=True)
             return
-        if not needs_prewarm:
+        if not needs_prewarm or not self._prewarm_coordinator.is_current(token):
             return
-        self._call_on_ui(self._start_project_prewarm_action, project_path, cfg, selected_keys)
+        self._call_on_ui(self._start_project_prewarm_action, project_path, cfg, selected_keys, token)
 
     self._start_action_thread(_probe, label="Probe analysis cache", action_id="action-prewarm-probe")
+
+
+def _invoke_prewarm(
+    prewarm_fn: Callable[..., bool],
+    cfg: ConfigDict,
+    selected_keys: tuple[str, ...],
+    *,
+    emit_output_fn: Callable[[str], None],
+    cancellation: AnalysisCancellation,
+) -> bool:
+    if "cancellation" in inspect.signature(prewarm_fn).parameters:
+        return bool(
+            prewarm_fn(
+                cfg,
+                selected_keys,
+                emit_output_fn=emit_output_fn,
+                cancellation=cancellation,
+            )
+        )
+    return bool(prewarm_fn(cfg, selected_keys, emit_output_fn=emit_output_fn))
 
 
 def _start_project_prewarm_action(
@@ -1606,28 +1731,53 @@ def _start_project_prewarm_action(
     project_path: Path | None,
     cfg: ConfigDict,
     selected_keys: tuple[str, ...],
+    token: ProjectGenerationToken | None = None,
 ) -> None:
     prewarm_fn = self._prewarm_report_cache_fn
-    if prewarm_fn is None or self._project_path != project_path or self._busy or not self._project_loaded():
+    expected_token = self._prewarm_coordinator.token if token is None else token
+    if (
+        prewarm_fn is None
+        or self._project_path != project_path
+        or self._busy
+        or not self._project_loaded()
+        or not self._prewarm_coordinator.is_current(expected_token)
+    ):
         return
 
-    def _run_prewarm() -> None:
-        ok = bool(prewarm_fn(cfg, selected_keys, emit_output_fn=self._emit_output_from_thread))
-        if ok:
-            self._call_on_ui(self.set_status, "Analysis cache prewarmed.", "success")
-        else:
-            self._call_on_ui(
-                self.set_status,
-                "Analysis cache prewarm reported issues. You can continue; reports rebuild on demand.",
-                "warning",
-            )
+    def _run_prewarm(cancellation: AnalysisCancellation | None = None) -> None:
+        active_cancellation = AnalysisCancellation() if cancellation is None else cancellation
+        if not self._prewarm_coordinator.begin_job(expected_token, active_cancellation):
+            return
+        try:
+            with self._prewarm_coordinator.cache_writer():
+                if active_cancellation.cancelled or not self._prewarm_coordinator.is_current(expected_token):
+                    return
+                ok = _invoke_prewarm(
+                    prewarm_fn,
+                    cfg,
+                    selected_keys,
+                    emit_output_fn=self._emit_output_from_thread,
+                    cancellation=active_cancellation,
+                )
+            if active_cancellation.cancelled or not self._prewarm_coordinator.is_current(expected_token):
+                return
+            if ok:
+                self._call_on_ui(self.set_status, "Analysis cache prewarmed.", "success")
+            else:
+                self._call_on_ui(
+                    self.set_status,
+                    "Analysis cache prewarm reported issues. You can continue; reports rebuild on demand.",
+                    "warning",
+                )
+        finally:
+            self._prewarm_coordinator.finish_job(active_cancellation)
 
-    self._start_action("Prewarm analysis cache", _run_prewarm, action_id="action-prewarm")
+    self._start_action("Prewarm analysis cache", _run_prewarm, action_id="action-prewarm", cancellable=True)
 
 
 def _refresh_ast_cache_action(self: _ActionsHost) -> None:
     """Explicitly load every target through the parser AST cache."""
-    if self._busy:
+    if self._busy and self._active_job_action_id != "action-prewarm":
         self._write_output("Another action is still running. Wait for it to finish first.")
         return
     if not self._project_loaded():
@@ -1725,6 +1875,7 @@ def _confirm_delete_configuration(self: _ActionsHost, path: Path) -> None:
             return
         project = self._project
         if project is not None and project.path == path:
+            self._advance_project_generation()
             self._project = None
             self._project_path = None
             self._refresh_analysis_duration_model()
@@ -1945,6 +2096,7 @@ def _persist_project(self: _ActionsHost, *, report_errors: bool = True) -> bool:
             self._report_error("Failed to save configuration", f"Failed to save configuration: {exc}")
         return False
     self._dirty = False
+    self._advance_project_generation()
     return True
 
 
@@ -2203,6 +2355,7 @@ if TYPE_CHECKING:
             *,
             clear_dirty_on_success: bool = False,
             failed: bool = False,
+            run_id: int | None = None,
         ) -> None: ...
         def _interaction_screen_active(self) -> bool: ...
         def _handle_toolbar_action(self, button_id: str) -> None: ...
@@ -2290,6 +2443,9 @@ else:
         _toggle_advanced = _toggle_advanced
         _load_project_object = _load_project_object
         _apply_loaded_project = _apply_loaded_project
+        _advance_project_generation = _advance_project_generation
+        _schedule_project_metadata = _schedule_project_metadata
+        _apply_project_metadata = _apply_project_metadata
         _schedule_project_prewarm = _schedule_project_prewarm
         _start_project_prewarm_action = _start_project_prewarm_action
         _refresh_ast_cache_action = _refresh_ast_cache_action

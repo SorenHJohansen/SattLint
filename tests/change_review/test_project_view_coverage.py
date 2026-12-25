@@ -579,6 +579,29 @@ def test_instance_projector_handles_missing_type_nodes_and_empty_relative_paths(
     assert child_definitions[("INST", "VALUE")].canonical_path == "Inst.Value"
 
 
+def test_instance_projector_handles_empty_module_paths(tmp_path: Path) -> None:
+    del tmp_path
+    definition = ReviewDefinition(
+        canonical_path="Value",
+        kind="local",
+        datatype="integer",
+        declaration_module_path=(),
+        display_module_path=(),
+    )
+    projector = _InstanceProjector(
+        index=cast(ProjectIndex, _FakeIndex()),
+        root_name="Root",
+        base_declarations=[_BaseDeclaration((), definition)],
+        definitions_by_key={},
+    )
+
+    templates = projector._declarations_for_type("type", ())
+    assert len(templates) == 1
+    assert templates[0].normalized_path == ()
+    assert templates[0].relative_path == ()
+    assert templates[0].definition is definition
+
+
 def test_load_version_snapshot_requires_a_parser_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = build_cfg(tmp_path)
     picture = parse_source_text(OFFICIAL_PROGRAM)

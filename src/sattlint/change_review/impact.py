@@ -19,6 +19,7 @@ come from the existing semantic code model — no text searches.
 from __future__ import annotations
 
 from ..utils.casefolding import identifier_key
+from . import review_work
 from ._code_model import BlockModel
 from ._project_view import ReviewDefinition
 from .facts import (
@@ -30,7 +31,7 @@ from .facts import (
     RelevanceResult,
     SymbolFact,
 )
-from .loader import VersionSnapshot
+from .loader import VersionSnapshot, version_definitions_by_key
 from .semantic_diff import ChangeChange, ChangeKind
 
 _BlockIdentity = tuple[tuple[str, ...], str, str]
@@ -45,10 +46,7 @@ def _block_symbol(block: BlockModel) -> str:
 
 
 def _key_to_definition(snapshot: VersionSnapshot) -> dict[tuple[str, ...], ReviewDefinition]:
-    return {
-        tuple(identifier_key(segment) for segment in definition.canonical_path.split(".")): definition
-        for definition in snapshot.definitions
-    }
+    return dict(version_definitions_by_key(snapshot))
 
 
 def _touch_reason(block: BlockModel, key: tuple[str, ...], symbol: str) -> str | None:
@@ -105,44 +103,32 @@ class _RelevanceBuilder:
         self._official = official
         self._draft = draft
         self._key_to_def = {**_key_to_definition(official), **_key_to_definition(draft)}
-        self._read_sites: dict[tuple[str, ...], set[str]] = {}
-        self._write_sites: dict[tuple[str, ...], set[str]] = {}
         self._blocks: dict[_BlockIdentity, BlockModel] = {}
         self._official_blocks: dict[_BlockIdentity, BlockModel] = dict(official.code_model.blocks_by_key)
         self._draft_blocks: dict[_BlockIdentity, BlockModel] = dict(draft.code_model.blocks_by_key)
-        self._blocks_touching: dict[tuple[str, ...], set[_BlockIdentity]] = {}
+        self._version_indices = (
+            (self._official_blocks, official.code_model.blocks_touching_key),
+            (self._draft_blocks, draft.code_model.blocks_touching_key),
+        )
+        self._touching_by_version = (
+            official.code_model.blocks_touching_key,
+            draft.code_model.blocks_touching_key,
+        )
         self._module_code_source: dict[tuple[str, ...], int] = {}
         for version in (official, draft):
             self._blocks.update(version.code_model.blocks_by_key)
-            for key, identities in version.code_model.blocks_touching_key.items():
-                self._blocks_touching.setdefault(key, set()).update(identities)
             for path, module in version.code_model.modules_by_path.items():
                 self._module_code_source.setdefault(path, module.code_source_id)
-            for block in version.code_model.blocks_by_key.values():
-                for key in block.reads_keys:
-                    self._read_sites.setdefault(key, set()).add(_block_symbol(block))
-                for key in block.writes_keys:
-                    self._write_sites.setdefault(key, set()).add(_block_symbol(block))
-        self._callees_by_version: dict[int, dict[tuple[str, ...], tuple[SymbolFact, ...]]] = {}
+        self._callees_by_version: dict[int, dict[tuple[str, ...], set[str]]] = {}
         for version in (official, draft):
             names_by_module: dict[tuple[str, ...], set[str]] = {}
             for occurrence in version.calls:
                 names_by_module.setdefault(tuple(occurrence.module_path), set()).add(occurrence.name)
-            self._callees_by_version[id(version)] = {
-                path: tuple(
-                    SymbolFact(
-                        symbol=name,
-                        name=name,
-                        role="callee",
-                        reason=f"Called by {_module_symbol(path)}",
-                        priority=PRIORITY_CALLEE,
-                        kind="call",
-                    )
-                    for name in sorted(names)
-                )
-                for path, names in names_by_module.items()
-            }
+            self._callees_by_version[id(version)] = names_by_module
+        self._callee_fact_cache: dict[tuple[int, tuple[str, ...]], tuple[SymbolFact, ...]] = {}
+        self._sites_by_key: dict[tuple[str, ...], tuple[tuple[str, ...] | None, tuple[str, ...] | None]] = {}
         self._block_registry: dict[tuple[int, str, str], BlockContext] = {}
+        self._block_models: dict[tuple[int, str, str], BlockModel] = {}
         self._variable_registry: dict[str, SymbolFact] = {}
 
     def _symbol_for_key(self, key: tuple[str, ...]) -> str:
@@ -172,6 +158,29 @@ class _RelevanceBuilder:
         )
         self._variable_registry[key] = merged
 
+    def _sites_for_key(self, key: tuple[str, ...]) -> tuple[tuple[str, ...] | None, tuple[str, ...] | None]:
+        if key in self._sites_by_key:
+            return self._sites_by_key[key]
+        read_sites: set[str] = set()
+        write_sites: set[str] = set()
+        for blocks, touching in self._version_indices:
+            for identity in touching.get(key, ()):
+                block = blocks.get(identity)
+                if block is None:  # pragma: no cover - identities come from the same code model
+                    continue
+                review_work.record_impact_blocks_scanned(1)
+                symbol = _block_symbol(block)
+                if key in block.reads_keys:
+                    read_sites.add(symbol)
+                if key in block.writes_keys:
+                    write_sites.add(symbol)
+        resolved = (
+            tuple(sorted(read_sites)) if read_sites else None,
+            tuple(sorted(write_sites)) if write_sites else None,
+        )
+        self._sites_by_key[key] = resolved
+        return resolved
+
     def _fact_for_key(
         self,
         key: tuple[str, ...],
@@ -182,6 +191,7 @@ class _RelevanceBuilder:
     ) -> SymbolFact:
         definition = self._key_to_def.get(key)
         symbol = self._symbol_for_key(key)
+        read_by, written_by = self._sites_for_key(key)
         return SymbolFact(
             symbol=symbol,
             name=symbol.split(".")[-1],
@@ -191,8 +201,8 @@ class _RelevanceBuilder:
             kind=definition.kind if definition is not None else None,
             datatype=definition.datatype if definition is not None else None,
             declared_by=".".join(definition.declaration_module_path) if definition is not None else None,
-            written_by=tuple(sorted(self._write_sites.get(key, ()))),
-            read_by=tuple(sorted(self._read_sites.get(key, ()))),
+            written_by=written_by or (),
+            read_by=read_by or (),
         )
 
     def _register_block(self, block: BlockModel, *, role: str, reasons: tuple[str, ...]) -> None:
@@ -211,6 +221,7 @@ class _RelevanceBuilder:
             sequence_name=block.name if block.kind == "sequence" else None,
         )
         self._block_registry[dedupe_key] = context
+        self._block_models[dedupe_key] = block
 
     def _block_context(self, block: BlockModel, *, role: str, reasons: tuple[str, ...]) -> BlockContext:
         self._register_block(block, role=role, reasons=reasons)
@@ -218,7 +229,24 @@ class _RelevanceBuilder:
         return self._block_registry[(code_source, block.kind, block.name)]
 
     def _callees_for(self, module_path: tuple[str, ...], snapshot: VersionSnapshot) -> tuple[SymbolFact, ...]:
-        return self._callees_by_version[id(snapshot)].get(module_path, ())
+        cache_key = (id(snapshot), module_path)
+        cached = self._callee_fact_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        names = self._callees_by_version[id(snapshot)].get(module_path, set())
+        facts = tuple(
+            SymbolFact(
+                symbol=name,
+                name=name,
+                role="callee",
+                reason=f"Called by {_module_symbol(module_path)}",
+                priority=PRIORITY_CALLEE,
+                kind="call",
+            )
+            for name in sorted(names)
+        )
+        self._callee_fact_cache[cache_key] = facts
+        return facts
 
     def _context_for_change(self, change: ChangeChange, change_number: int) -> ChangeSemanticContext:
         module_symbol = _module_symbol(change.module_path)
@@ -266,20 +294,24 @@ class _RelevanceBuilder:
                 )
             for key in sorted(relevant_keys):
                 symbol = self._symbol_for_key(key)
-                for identity in self._blocks_touching.get(key, ()):
-                    if identity == containing_identity:
-                        continue
-                    official_block = self._official_blocks.get(identity)
-                    draft_block = self._draft_blocks.get(identity)
-                    block = draft_block if draft_block is not None else official_block
-                    if block is None:  # pragma: no cover - the identity comes from the same version
-                        continue
-                    official_reason = None if official_block is None else _touch_reason(official_block, key, symbol)
-                    draft_reason = None if draft_block is None else _touch_reason(draft_block, key, symbol)
-                    reason = _combined_touch_reason(official_reason, draft_reason)
-                    if reason is None:  # pragma: no cover - a touch-index key has at least one reason
-                        continue
-                    related_blocks.append(self._block_context(block, role="related", reasons=(reason,)))
+                seen_identities: set[_BlockIdentity] = set()
+                for touching in self._touching_by_version:
+                    for identity in touching.get(key, ()):
+                        if identity == containing_identity or identity in seen_identities:
+                            continue
+                        seen_identities.add(identity)
+                        official_block = self._official_blocks.get(identity)
+                        draft_block = self._draft_blocks.get(identity)
+                        block = draft_block if draft_block is not None else official_block
+                        if block is None:  # pragma: no cover - the identity comes from the same version
+                            continue
+                        review_work.record_impact_blocks_scanned(1)
+                        official_reason = None if official_block is None else _touch_reason(official_block, key, symbol)
+                        draft_reason = None if draft_block is None else _touch_reason(draft_block, key, symbol)
+                        reason = _combined_touch_reason(official_reason, draft_reason)
+                        if reason is None:  # pragma: no cover - a touch-index key has at least one reason
+                            continue
+                        related_blocks.append(self._block_context(block, role="related", reasons=(reason,)))
 
         return ChangeSemanticContext(
             reads=_dedupe_facts(reads),
@@ -297,10 +329,8 @@ class _RelevanceBuilder:
         )
 
     def _register_variables_for_blocks(self) -> None:
-        for block in self._block_registry.values():
-            block_model = self._blocks.get((block.module_path, block.kind, block.name))
-            if block_model is None:  # pragma: no cover - registered blocks come from the same maps
-                continue
+        for dedupe_key in self._block_registry:
+            block_model = self._block_models[dedupe_key]
             for key in (*block_model.reads_keys, *block_model.writes_keys):
                 symbol = self._symbol_for_key(key)
                 if identifier_key(symbol) in self._variable_registry:

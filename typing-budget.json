@@ -6,6 +6,13 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "bench/review_benchmark.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 5,
+    "pyright": 0,
+    "type_ignore": 0
+  },
   "bench/run_benchmark.py": {
     "any": 0,
     "cast": 17,
@@ -1891,8 +1898,8 @@
   },
   "tests/app/test_app_textual_open_cache.py": {
     "any": 0,
-    "cast": 0,
-    "object": 18,
+    "cast": 1,
+    "object": 35,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2162,6 +2169,13 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/bench/test_review_benchmark.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/cache/test_analyzer_cache_versions.py": {
     "any": 0,
     "cast": 0,
@@ -2297,8 +2311,15 @@
   },
   "tests/change_review/test_project_view_coverage.py": {
     "any": 0,
-    "cast": 5,
+    "cast": 6,
     "object": 3,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/change_review/test_review_performance.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 11,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2750,6 +2771,13 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/project/test_prewarm_worker.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 9,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/project/test_project_io.py": {
     "any": 0,
     "cast": 2,
@@ -2781,7 +2809,7 @@
   "tests/project/test_report_cache_prewarm.py": {
     "any": 0,
     "cast": 1,
-    "object": 6,
+    "object": 8,
     "pyright": 1,
     "type_ignore": 0
   },

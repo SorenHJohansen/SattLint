@@ -63,6 +63,7 @@ __all__ = [
     "get_cache_dir_or_none",
     "get_cache_manager",
     "manifest_digest",
+    "manifest_snapshot_matches_sources",
     "manifest_snapshot_still_current",
     "snapshot_manifest",
 ]
@@ -478,6 +479,22 @@ def manifest_snapshot_still_current(snapshot: ManifestSnapshot) -> bool:
             return False
         if _MANIFEST_SNAPSHOT_STATS_ARE_SOUND and info.st_ctime_ns != ctime_ns:
             return False
+    return True
+
+
+def manifest_snapshot_matches_sources(snapshot: ManifestSnapshot) -> bool:
+    """Whether *snapshot* still matches the files, including digest proof.
+
+    Stat validation is sufficient only where the recorded status-change instant
+    observes every write. On platforms without that proof, such as Windows
+    where ``st_ctime_ns`` is the creation instant, the recorded source digests
+    are verified so a same-size edit with a restored modification time cannot
+    reuse an old result.
+    """
+    if not manifest_snapshot_still_current(snapshot):
+        return False
+    if not _MANIFEST_SNAPSHOT_STATS_ARE_SOUND:
+        return _validate_manifest(snapshot.manifest)
     return True
 
 

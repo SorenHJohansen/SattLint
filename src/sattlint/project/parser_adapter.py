@@ -155,7 +155,7 @@ _SUPPRESSED_DIAGNOSTIC_OWNERS: Mapping[DiagnosticCode, SuppressedDiagnosticOwner
 _SUPPRESSED_DIAGNOSTIC_CODES = frozenset(_SUPPRESSED_DIAGNOSTIC_OWNERS)
 
 
-def _project_memo_factory() -> dict[tuple[str, str], SattLineProject]:
+def _project_memo_factory() -> dict[tuple[str, str, str], SattLineProject]:
     return {}
 
 
@@ -224,7 +224,7 @@ class ParserProjectBinding:
     # binding lifetime. These are the analogues of the old loader shell's
     # ``_visited`` / ``_lib_by_name`` / status dedupe, and are excluded from
     # equality/repr so the frozen binding stays a value-like configuration.
-    _project_memo: dict[tuple[str, str], SattLineProject] = field(
+    _project_memo: dict[tuple[str, str, str], SattLineProject] = field(
         default_factory=_project_memo_factory, compare=False, repr=False
     )
     _indexed_names: set[str] = field(default_factory=_indexed_names_factory, compare=False, repr=False)
@@ -314,14 +314,15 @@ def load_parser_project(
     the shared dependency closure once per target. With no cache dir the load is
     fully in-memory and hermetic.
 
-    Single-target loads are memoized per binding (keyed by unit identity and
-    validation scope), the analogue of the old loader shell's ``_visited`` set:
+    Single-target loads are memoized per binding (keyed by unit identity,
+    mode, and validation scope), the analogue of the old loader shell's
+    ``_visited`` set:
     the same target visited again within one load (e.g. a reverse-library
     consumer reachable through two different dependency files) is resolved and
     parsed only once.
     """
     if len(targets) == 1:
-        memo_key = (unit_key(targets[0]), validate.value)
+        memo_key = (unit_key(targets[0]), binding.parser_mode().value, validate.value)
         memoized = binding._project_memo.get(memo_key)
         if memoized is not None:
             return memoized

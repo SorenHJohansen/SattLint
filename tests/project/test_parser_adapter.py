@@ -677,6 +677,22 @@ def test_load_parser_project_memo_partitions_by_validation_scope(tmp_path: Path)
     assert parse_only is not invoked
 
 
+def test_load_parser_project_memo_partitions_by_mode(tmp_path: Path) -> None:
+    program_dir = tmp_path / "prg"
+    program_dir.mkdir()
+    (program_dir / "Main.s").write_text(_SMALL_PROGRAM, encoding="utf-8")
+    (program_dir / "Main.x").write_text(_SMALL_PROGRAM, encoding="utf-8")
+
+    draft_binding = _binding(program_dir)
+    official_binding = replace(draft_binding, mode=CodeMode.OFFICIAL)
+    draft_project = load_parser_project(draft_binding, ["Main"])
+    official_project = load_parser_project(official_binding, ["Main"])
+
+    assert official_project is not draft_project
+    assert draft_project.get("Main").source_path == program_dir / "Main.s"
+    assert official_project.get("Main").source_path == program_dir / "Main.x"
+
+
 def test_convert_reuses_indexed_names_within_one_binding() -> None:
     prg = Path("/tmp/base/prg")
     binding = _binding(prg)

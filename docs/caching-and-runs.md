@@ -213,13 +213,30 @@ cache location that still cannot be proven private degrades to an uncached
 load instead of stopping the run.
 
 Opening a project, including a restart of the interactive shell, does not wait
-on the parser AST cache. The shell renders immediately and probes the selected
-analyzer reports off the UI thread. When the report cache proves every selected
-target current, the probe skips loading the parser project entirely. When
-reports are missing or stale, a background prewarm action loads and analyzes
-the targets with status and Run log progress while the shell stays interactive.
+on the parser AST cache. The shell renders immediately and moves target
+scanning, run-history loading, report probing, and stale-report prewarming off
+the UI thread. When the report cache proves every selected target current, the
+probe skips loading the parser project entirely. When reports are missing or
+stale, a background prewarm runs in a short-lived child process with status and
+Run log progress while the shell stays interactive. Prewarm persists analyzer
+report-cache entries only: it writes no run history, formats no analyzer
+reports, and skips per-run analyzers such as ICF.
+
+Each project, configuration, or plugin change publishes a new project
+generation token. A generation change or an explicit cancel invalidates and
+cancels the active prewarm. Starting an analysis or a manual cache refresh
+while prewarm is active cancels prewarm and waits for it to stop before the new
+cache writer starts; report probing and cache writers are serialized inside one
+UI process, so two cache writers never run concurrently there. The parser load
+session and cache handles used by a prewarm or child analysis follow the
+parser lifecycle contract: one short-lived session per operation, closed on
+every exit path, and no parser session shared across threads. No persistent
+analysis worker is kept: the child process returns its parsed graphs and
+analyzer indexes to the OS, and environment or plugin changes naturally start
+a fresh process while the parser AST cache remains the persisted reuse path.
 **Refresh AST cache** in Configuration Settings remains the explicit parser
-cache refresh action.
+cache refresh action, and the headless `--refresh-ast` switch keeps its
+behavior.
 
 Startup cache diagnostics delegate to the parser's read-only cache status API
 and report whether the parser cache is enabled, the disabled reason, identity

@@ -18,9 +18,11 @@ configuration loaded. Opening a configuration renders the shell immediately,
 never waits on a parser AST cache refresh, and leaves project loading to the
 actions that need it. A valid report cache is reused without loading the parser
 project. When selected analyzer reports are missing or stale, the shell probes
-for it off the UI thread and warms the reports in a background action with
-status and Run log progress while staying interactive. A manual **Refresh AST
-cache** action lives in Configuration Settings.
+for it off the UI thread and warms the reports in a background child-process
+job with status and Run log progress while staying interactive. Opening and
+configuration changes cancel stale prewarm work, and starting analysis or a
+manual refresh waits for any active prewarm to stop first. A manual **Refresh
+AST cache** action lives in Configuration Settings.
 
 - **Open Configuration** opens an existing `.slproj` from the managed folder. When the folder holds exactly one saved configuration, it opens directly instead of showing the picker. It is disabled while the managed folder has no saved configuration.
 - **New Configuration** creates a `.slproj` in the managed configuration folder. Enter only the name; the folder and `.slproj` suffix are fixed.
