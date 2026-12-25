@@ -143,11 +143,11 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   completeness records. Interactive and streaming progress paths keep
   per-target loading.
 - Library contract identity checks and alarm integrity now read configured
-  parameter values from parser module contracts and parameter bindings instead
-  of AST fallbacks. Unresolved contract paths are treated as unconfigured, and
-  alarm integrity receives the loaded parser project graph so library-owned
-  module types resolve across units. Their analyzer report cache version
-  markers are refreshed.
+  parameter values through the parser's concrete instance scopes and parameter
+  bindings instead of rebuilding a full module contract for every queried
+  instance. One concrete expansion serves the whole analyzer run, preserving
+  parser-owned resolution and parity while removing repeated contract queries.
+  Their analyzer report cache version markers are refreshed.
 - Collapsed the remaining `ProjectGraph` mirror: the parser `SattLineProject`
   and `ProjectIndex` are now the primary loaded model, and `ProjectGraph` keeps
   only SattLint analysis state (graphics attachments, diagnostics, failures,

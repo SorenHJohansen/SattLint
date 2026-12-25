@@ -5,7 +5,6 @@ from dataclasses import dataclass
 
 from sattlint.parser_api import (
     BasePicture,
-    ContractMapping,
     FrameModule,
     MappingSource,
     ModuleCode,
@@ -37,7 +36,11 @@ from ._alarm_composite_tags import (
     literal_signature,
 )
 from .framework import AnalysisContext, Issue, format_report_header
-from .shared._contract_parameters import ContractParameterLookup, contract_mapping_value
+from .shared._contract_parameters import (
+    ContractMappingSource,
+    ContractParameterLookup,
+    contract_mapping_value,
+)
 from .shared._walk_utils import walk_nested_modules_with_state
 from .shared.variable_utils import matches_root_origin, merge_variable_env
 
@@ -524,7 +527,7 @@ class AlarmIntegrityAnalyzer:
 
     def _contract_mapping_value(
         self,
-        mapping: ContractMapping,
+        mapping: ContractMappingSource,
         env: dict[str, Variable],
     ) -> _ParameterValue:
         value = contract_mapping_value(mapping)

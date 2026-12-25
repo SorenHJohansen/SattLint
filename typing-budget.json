@@ -310,7 +310,7 @@
   "src/sattlint/analyzers/shared/_contract_parameters.py": {
     "any": 0,
     "cast": 0,
-    "object": 3,
+    "object": 7,
     "pyright": 1,
     "type_ignore": 0
   },

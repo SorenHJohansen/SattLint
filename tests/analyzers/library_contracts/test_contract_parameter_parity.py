@@ -220,6 +220,18 @@ def test_library_contract_parameter_values_follow_parser_facts(project: Contract
     )
     assert (unresolved.kind, unresolved.value, unresolved.display) == ("unknown", None, "Usage is not configured")
 
+    non_parameter = resolver.parameter_value(
+        project.instance("HeaderDefault"),
+        header,
+        "ConfiguredUsage",
+        module_path=[root, "HeaderDefault"],
+    )
+    assert (non_parameter.kind, non_parameter.value, non_parameter.display) == (
+        "unknown",
+        None,
+        "ConfiguredUsage is not configured",
+    )
+
     unresolved_typedef = resolver.parameter_value(
         project.instance("HeaderDefault"),
         header,

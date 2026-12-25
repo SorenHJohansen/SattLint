@@ -8,7 +8,6 @@ from typing import Literal
 
 from sattlint.parser_api import (
     BasePicture,
-    ContractMapping,
     ModuleTypeDef,
     ModuleTypeInstance,
 )
@@ -16,7 +15,11 @@ from sattlint.parser_api import (
 from ...models.project_graph import ProjectGraph
 from ...resolution import SemanticSession
 from ...utils.casefolding import identifier_key
-from ..shared._contract_parameters import ContractParameterLookup, contract_mapping_value
+from ..shared._contract_parameters import (
+    ContractMappingSource,
+    ContractParameterLookup,
+    contract_mapping_value,
+)
 
 type ParameterValueKind = Literal["literal", "reference", "default", "unknown"]
 
@@ -46,7 +49,7 @@ class ContractResolver:
     The index starts from the parsed target and gains every type the project
     graph knows, so a hardware instance imported from a library resolves even
     when the target unit does not declare the type itself. Parameter values come
-    only from the parser's module contracts for the analyzed instances.
+    only from the parser's concrete instance scopes for the analyzed instances.
     """
 
     def __init__(
@@ -99,7 +102,7 @@ class ContractResolver:
         return ParameterValue(kind="unknown", display=f"{parameter_name} is not configured")
 
 
-def _contract_mapping_value(mapping: ContractMapping) -> ParameterValue:
+def _contract_mapping_value(mapping: ContractMappingSource) -> ParameterValue:
     value = contract_mapping_value(mapping)
     if value.kind == "literal":
         return ParameterValue(

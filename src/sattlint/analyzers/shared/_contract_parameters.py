@@ -1,43 +1,64 @@
 # pyright: reportPrivateUsage=false
 """Parser-contract parameter lookup shared by analyzer checks.
 
-The parser's ``module_contract`` owns module parameter resolution: selected
-mappings, resolved literals and references, formal defaults, and parameter
-binding facts over the loaded project. This adapter maps an analyzer module path
-to the matching parser instance contract and extracts the requested parameter.
-It never reads parameter mappings from the AST or reproduces parser resolution
-rules.
+The parser's concrete instance scopes own module parameter resolution: selected
+mappings, resolved literals and references, and formal defaults. This adapter
+maps an analyzer module path to the matching parser instance scope and extracts
+the requested parameter. It never reads parameter mappings from the AST or
+reproduces parser resolution rules.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 
-from sattlint.parser_api import (
-    BasePicture,
-    ContractMapping,
-    ContractQueryError,
-    MappingSourceKind,
-    ModuleContract,
-    module_contract,
-)
+from sattlint.parser_api import BasePicture, MappingSourceKind, OutcomeReason
 
 from ...resolution import SemanticSession
-from ...utils.casefolding import identifier_key
 from .instance_paths import _rewrite_typedef_path, collect_instance_paths, is_typedef_segment
 
 type ContractParameterKind = Literal["mapping", "default", "missing", "not_configured"]
 type ContractMappingValueKind = Literal["literal", "reference", "empty_literal", "missing_reference"]
 
 
+class ContractMappingSource(Protocol):
+    """The mapping fields needed to read one parameter source."""
+
+    @property
+    def source_kind(self) -> MappingSourceKind: ...
+
+    @property
+    def source_path(self) -> tuple[str, ...]: ...
+
+    @property
+    def source_literal(self) -> object | None: ...
+
+    @property
+    def literal_value(self) -> object | None: ...
+
+    @property
+    def source_text(self) -> str | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ContractParameterMapping:
+    """The parser scope mapping facts needed by analyzer contract checks."""
+
+    source_kind: MappingSourceKind
+    source_path: tuple[str, ...]
+    source_literal: object | None
+    literal_value: object | None
+    source_text: str | None
+
+
 @dataclass(frozen=True, slots=True)
 class ContractParameter:
-    """One parameter selected from a parser module contract."""
+    """One parameter selected from a parser concrete instance scope."""
 
     kind: ContractParameterKind
-    mapping: ContractMapping | None = None
+    mapping: ContractMappingSource | None = None
     initializer: object = None
 
 
@@ -52,20 +73,18 @@ class ContractMappingValue:
 
 
 class ContractParameterLookup:
-    """Resolve analyzer parameter names through parser module contracts.
+    """Resolve analyzer parameter names through parser concrete instance scopes.
 
-    Contracts are cached per parser instance path for the lifetime of one
-    analyzer or resolver run. A synthetic ``TypeDef:`` module path is mapped to
-    the parser's concrete invocation path through the same instance-path map the
-    report normalization uses; a path without a concrete invocation has no
-    contract instead of falling back to AST rules.
+    A synthetic ``TypeDef:`` module path is mapped to the parser's concrete
+    invocation path through the same instance-path map the report normalization
+    uses; a path without a concrete invocation has no contract instead of
+    falling back to AST rules.
     """
 
     def __init__(self, base_picture: BasePicture, session: SemanticSession) -> None:
         self._base_picture = base_picture
         self._session = session
         self._instance_index: dict[str, list[list[str]]] | None = None
-        self._contracts: dict[tuple[str, ...], ModuleContract | None] = {}
 
     def parameter(
         self,
@@ -73,43 +92,35 @@ class ContractParameterLookup:
         *,
         module_path: Sequence[str] | None,
     ) -> ContractParameter | None:
-        """Resolve one formal parameter, or ``None`` when no contract applies."""
-        contract = self.contract(module_path)
-        if contract is None:
-            return None
-        wanted = identifier_key(parameter_name)
-        mapping = next(
-            (item for item in contract.mappings if item.selected and identifier_key(item.target_name) == wanted),
-            None,
-        )
-        if mapping is not None:
-            return ContractParameter(kind="mapping", mapping=mapping)
-        formal = next(
-            (item for item in contract.formals if identifier_key(item.name) == wanted),
-            None,
-        )
-        if formal is None:
-            return ContractParameter(kind="missing")
-        if formal.initializer is None:
-            return ContractParameter(kind="not_configured")
-        return ContractParameter(kind="default", initializer=formal.initializer)
-
-    def contract(self, module_path: Sequence[str] | None) -> ModuleContract | None:
-        """The parser contract for the instance at *module_path*, if any."""
-        index = self._session.index
-        if index is None or module_path is None:
+        """Resolve one formal parameter, or ``None`` when no instance scope applies."""
+        if self._session.index is None or module_path is None:
             return None
         instance_path = self._instance_path(module_path)
         if instance_path is None:
             return None
-        if instance_path in self._contracts:
-            return self._contracts[instance_path]
-        try:
-            contract = module_contract(index, unit=self._session.unit_name, instance_path=instance_path)
-        except ContractQueryError:
-            contract = None
-        self._contracts[instance_path] = contract
-        return contract
+        resolution = self._session.instance_scopes().resolve_mapping(instance_path, parameter_name)
+        mapping = resolution.mapping
+        if mapping is not None and mapping.selected:
+            return ContractParameter(
+                kind="mapping",
+                mapping=ContractParameterMapping(
+                    source_kind=mapping.source_kind,
+                    source_path=mapping.source_path,
+                    source_literal=mapping.source_literal,
+                    literal_value=resolution.literal_value,
+                    source_text=resolution.mapping_text,
+                ),
+            )
+        if resolution.outcome.reason is OutcomeReason.SCOPE_MISSING and resolution.mapping is None:
+            return None
+        formal = resolution.formal
+        if formal is None or not formal.parameter:
+            return ContractParameter(kind="missing")
+        declaration = formal.declaration
+        initializer = None if declaration is None else declaration.init_value
+        if initializer is None:
+            return ContractParameter(kind="not_configured")
+        return ContractParameter(kind="default", initializer=initializer)
 
     def _instance_path(self, module_path: Sequence[str]) -> tuple[str, ...] | None:
         concrete = self._concrete_path(module_path)
@@ -129,7 +140,7 @@ class ContractParameterLookup:
         return rewritten
 
 
-def contract_mapping_value(mapping: ContractMapping) -> ContractMappingValue:
+def contract_mapping_value(mapping: ContractMappingSource) -> ContractMappingValue:
     """The literal or reference source described by one selected contract mapping."""
     if mapping.source_kind is MappingSourceKind.LITERAL:
         literal = mapping.literal_value if mapping.literal_value is not None else mapping.source_literal
@@ -147,10 +158,12 @@ def contract_mapping_value(mapping: ContractMapping) -> ContractMappingValue:
 
 
 __all__ = [
+    "ContractMappingSource",
     "ContractMappingValue",
     "ContractMappingValueKind",
     "ContractParameter",
     "ContractParameterKind",
     "ContractParameterLookup",
+    "ContractParameterMapping",
     "contract_mapping_value",
 ]
