@@ -54,8 +54,8 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-12-25-contract-scope-lookup-1",
-        "0e6e6e30fc54bf2b0fe6d576b30d2b4101308397865ab51923ee684702184f37",
+        "2026-12-26-contract-scope-batch-1",
+        "dd9150b297208ab44c16ba68cb6daeffd8d44f5ed5ae77998cce3dec61dab6e7",
     ),
     "comment-code": (
         "2026-12-25-analyzer-metadata-1",
@@ -78,8 +78,8 @@ PINS: dict[str, tuple[str, str]] = {
         "a61ebca93bed2e482499aeadbf89369eb89f98558b8a390119281cd34139bb00",
     ),
     "library-contracts": (
-        "2026-12-25-contract-scope-lookup-1",
-        "f28ba7db886fbfc619c77581a09b01fb1243918d5cd665e05d946d96d8c75e9e",
+        "2026-12-26-contract-scope-batch-1",
+        "670b81acb1e31f38b30d22b4e9a1164f8acc9fdfe7f07aa329b5f433505a787e",
     ),
     "module-layout": (
         "2026-12-25-analyzer-metadata-1",

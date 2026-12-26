@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sattlint.parser_api import (
@@ -41,7 +42,7 @@ from .shared._contract_parameters import (
     ContractParameterLookup,
     contract_mapping_value,
 )
-from .shared._walk_utils import walk_nested_modules_with_state
+from .shared._walk_utils import iter_nested_modules, walk_nested_modules_with_state
 from .shared.variable_utils import matches_root_origin, merge_variable_env
 
 _BOOLEAN_TYPE_KEY = identifier_key("boolean")
@@ -197,6 +198,7 @@ class AlarmIntegrityAnalyzer:
         return self._issues
 
     def run(self) -> list[Issue]:
+        self._prefetch_contract_paths()
         root_path = [self.bp.header.name]
         base_env = self._merge_env({}, self.bp.localvariables)
 
@@ -227,6 +229,31 @@ class AlarmIntegrityAnalyzer:
         self._emit_duplicate_condition_issues()
         self._emit_never_cleared_issues()
         return self._issues
+
+    def _prefetch_contract_paths(self) -> None:
+        paths: list[list[str]] = []
+
+        def collect(
+            modules: Sequence[SingleModule | FrameModule | ModuleTypeInstance],
+            parent_path: list[str],
+        ) -> None:
+            for module, child_path in iter_nested_modules(modules, parent_path=parent_path):
+                if not isinstance(module, ModuleTypeInstance):
+                    continue
+                type_key = identifier_key(module.moduletype_name)
+                if type_key in _ALARM_SOURCE_MODULETYPE_NAMES or composite_tag_rule(type_key) is not None:
+                    paths.append(child_path)
+
+        root_path = [self.bp.header.name]
+        collect(self.bp.submodules or [], root_path)
+        for moduletype in self.bp.moduletype_defs or []:
+            if not self._is_from_root_origin(
+                getattr(moduletype, "origin_file", None),
+                getattr(moduletype, "origin_lib", None),
+            ):
+                continue
+            collect(moduletype.submodules or [], [*root_path, f"TypeDef:{moduletype.name}"])
+        self._parameters.prefetch(paths)
 
     def _is_from_root_origin(self, origin_file: str | None, origin_lib: str | None = None) -> bool:
         return matches_root_origin(
