@@ -43,6 +43,7 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   after environment or activation changes.
 
 ### Changed
+
 - Interactive project open now moves target scanning, run-history loading,
   report probing, and stale-report prewarming off the UI thread. Prewarm runs
   in a short-lived child process, persists report-cache entries only, writes no
