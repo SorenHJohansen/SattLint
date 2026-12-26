@@ -344,10 +344,10 @@ a fragment no longer appears on a coverage pragma line.
 | `utils/_comment_scanning.py` | 295 | `next_ch` equals a non-empty quote, so the None arc cannot occur; the guard narrows the helper argument. | 1 |
 | `reporting/variables_report.py` | 421 | The unknown-parameter-target kind is retired data: preserved for stored runs, deliberately omitted from the summary. The existing contract test asserts no section is shown. | 1 |
 | `__main__.py` | 5 | `python -m sattlint` entry guard; a subprocess test proves the exit path but the parent coverage run cannot record it. | 7 |
-| `analyzers/dataflow/_dataflow_conditions.py` | 164, 196, 226, 315 | Defensive fallbacks for a compare operator, UNKNOWN literal, raw float, and a ternary-parts disagreement that no producer creates. | 4 |
+| `analyzers/dataflow/_dataflow_conditions.py` | 165, 197, 227, 319 | Defensive fallbacks for a compare operator, UNKNOWN literal, raw float, and a ternary-parts disagreement that no producer creates. | 4 |
 | `analyzers/dataflow/_dataflow_condition_facts.py` | 36, 68 | Produced compare facts use only `==` and `<>`. | 4 |
 | `analyzers/dataflow/_dataflow_issue_reporting.py` | 144 | Every grouped entry is created with one of its three lists populated. | 4 |
-| `analyzers/dataflow/_dataflow_state.py` | 250 | Pending writes are filtered before the pop; nothing mutates the map in between. | 4 |
+| `analyzers/dataflow/_dataflow_state.py` | 344, 354 | Pending writes are filtered before the pop; nothing mutates the map in between. | 4 |
 | `analyzers/icf/__init__.py` | 228, 965 | Resolved non-empty paths end on a module node; validation already proved the leaf datatype resolves. | 5 |
 | `analyzers/shared/_validators.py` | 110 | The bounded-literal arm is reachable only for `str` literals, which take the preceding branch. | 5 |
 | `analyzers/string_usage/_checks.py` | 260 | String declarations always resolve a capacity. | 5 |

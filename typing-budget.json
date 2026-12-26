@@ -1059,7 +1059,7 @@
   "src/sattlint/resolution/adapter.py": {
     "any": 0,
     "cast": 2,
-    "object": 16,
+    "object": 17,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2436,9 +2436,9 @@
     "type_ignore": 0
   },
   "tests/core/test_resolution_adapter_coverage.py": {
-    "any": 30,
-    "cast": 27,
-    "object": 29,
+    "any": 32,
+    "cast": 29,
+    "object": 33,
     "pyright": 1,
     "type_ignore": 0
   },

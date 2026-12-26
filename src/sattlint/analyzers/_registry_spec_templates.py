@@ -651,7 +651,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.dataflow",
             entrypoint="run",
-            version="2026-12-25-analyzer-metadata-1",
+            version="2026-12-26-dataflow-partition-1",
             kinds=(
                 "dataflow.dead_overwrite",
                 "dataflow.conflicting_constants",

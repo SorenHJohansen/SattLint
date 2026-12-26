@@ -115,6 +115,6 @@ def test_report_cache_version_and_generation_pins() -> None:
     assert cache_module.ANALYSIS_REPORT_CACHE_VERSION == 12
     assert cache_module.CACHE_KEY_SCHEMA_VERSION == 4
     assert cache_module.CACHE_MODEL_VERSION == 3
-    assert cache_module.CACHE_FOUNDATION_VERSION == 18
+    assert cache_module.CACHE_FOUNDATION_VERSION == 19
     assert cache_module.ANALYSIS_SCOPE_VERSION == 3
-    assert cache_module.analysis_report_cache_generation().startswith("v12-s4-m3-f18-a3-p")
+    assert cache_module.analysis_report_cache_generation().startswith("v12-s4-m3-f19-a3-p")

@@ -107,3 +107,9 @@ def test_a_trailing_escape_does_not_discard_an_earlier_hit() -> None:
     text = _module_body("(* X = 2; *)") + '\n"unterminated\\'
 
     assert [hit.text.strip() for hit in find_comments_with_code(text)] == ["X = 2;"]
+
+
+def test_a_non_module_definition_after_a_header_colon_clears_the_pending_header() -> None:
+    text = "BasePicture Invocation (0.0,0.0,0.0,1.0,1.0) : Other\nModuleCode\n(* X = 2; *)"
+
+    assert find_comments_with_code(text) == []
