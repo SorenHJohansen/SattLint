@@ -98,7 +98,7 @@ class ManifestSnapshotCache:
         key = frozenset(files)
         if key in self._snapshots:
             existing = self._snapshots[key]
-            if existing is not None and cache_module.manifest_snapshot_still_current(existing):
+            if existing is not None and cache_module.manifest_snapshot_matches_sources(existing):
                 return existing
             return None
         captured = cache_module.capture_manifest_snapshot(key)

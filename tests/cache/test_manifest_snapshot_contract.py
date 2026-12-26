@@ -282,6 +282,22 @@ def test_manifest_snapshot_cache_captures_only_without_a_seeded_proof(tmp_path: 
     assert snapshots.snapshot_for([source]) is None
 
 
+def test_manifest_snapshot_cache_rechecks_digest_when_stats_are_unsound(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(cache_module, "_MANIFEST_SNAPSHOT_STATS_ARE_SOUND", False)
+    source = _source(tmp_path, "x := 1;")
+    original = source.stat()
+    snapshots = ManifestSnapshotCache()
+    assert snapshots.snapshot_for([source]) is not None
+
+    source.write_text("y := 2;", encoding="utf-8")
+    os.utime(source, ns=(original.st_atime_ns, original.st_mtime_ns))
+
+    assert snapshots.snapshot_for([source]) is None
+
+
 def test_manifest_snapshot_accessor_returns_the_loaded_proof(tmp_path: Path) -> None:
     source = _source(tmp_path)
     snapshot = cache_module.capture_manifest_snapshot([source])
