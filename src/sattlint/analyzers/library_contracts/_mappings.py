@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -62,6 +62,10 @@ class ContractResolver:
         self._unavailable_libraries = set(unavailable_libraries or ())
         self._semantic = SemanticSession(base_picture, graph=graph)
         self._parameters = ContractParameterLookup(base_picture, self._semantic)
+
+    def prefetch_parameters(self, module_paths: Iterable[Sequence[str]]) -> None:
+        """Resolve contracts later through one shared targeted parser scope."""
+        self._parameters.prefetch(module_paths)
 
     def resolve_moduletype(
         self,

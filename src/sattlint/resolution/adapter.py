@@ -43,6 +43,7 @@ from sattlint.parser_api import (
     ScopeModuleTypeResolution,
     ScopeVariableResolution,
     SingleModule,
+    StorageExpansionScope,
     Variable,
     VarRef,
     VisibleDefinitions,
@@ -348,11 +349,19 @@ class SemanticSession:
     def root_backend_path(self) -> tuple[str, ...]:
         return self.scope_graph.root.module_path
 
-    def instance_scopes(self) -> ConcreteInstanceScopes:
-        """Return the parser's cached concrete instance scopes for this unit."""
+    def instance_scopes(
+        self,
+        *,
+        scope: StorageExpansionScope | None = None,
+    ) -> ConcreteInstanceScopes:
+        """Return the parser's cached concrete instance scopes for this unit.
+
+        A ``scope`` selects one parser-owned targeted expansion; the parser
+        caches each scoped view for the index lifetime.
+        """
         if self._index is None:
             raise RuntimeError("instance scopes require a parser project index")
-        return self._index.instance_scopes(self.unit_name)
+        return self._index.instance_scopes(self.unit_name, scope=scope)
 
     def resolve_instance_variable(
         self,

@@ -168,8 +168,11 @@ mapping or formal default is extracted for one synthetic definition or instance
 path. A synthetic `TypeDef:` path is mapped to its concrete instance before the
 lookup. A path with no instance scope is treated as unconfigured instead of
 being re-resolved from AST parameter mappings. Reading the concrete scopes uses
-one parser-owned expansion per analyzed unit rather than rebuilding a scoped
-storage expansion and full module contract for every queried instance.
+parser-owned targeted expansions cached on the parser project index: analyzers
+collect the concrete instance paths they query and share one scoped view per
+run instead of expanding the whole unit's storage. Because each targeted scope
+has its own expansion budget, deep contracts can resolve on units where the
+whole-unit expansion exceeded its budget and skipped those paths.
 
 ## Datatype leaf indexing
 

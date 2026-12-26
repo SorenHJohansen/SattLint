@@ -50,6 +50,7 @@ from sattlint.parser_api import (
     ScopeGlobalResolution,
     ScopeMapping,
     ScopeVariableResolution,
+    StorageExpansionScope,
 )
 from sattlint.resolution import (
     AmbiguousRecordInfo,
@@ -1265,6 +1266,13 @@ def test_semantic_session_exposes_concrete_instance_scopes_and_mappings() -> Non
 
     scopes = session.instance_scopes()
     assert scopes is session.instance_scopes()
+    targeted = session.instance_scopes(
+        scope=StorageExpansionScope(paths=(("Root", "Inst"),)),
+    )
+    assert targeted is not scopes
+    assert targeted is session.instance_scopes(
+        scope=StorageExpansionScope(paths=(("Root", "Inst"),)),
+    )
     resolved = session.resolve_instance_mapping(["Root", "Inst"], "Input", occurrence_index=0)
     assert resolved.resolved
     assert resolved.formal_name == "Input"

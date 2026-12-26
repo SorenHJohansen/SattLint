@@ -10,11 +10,18 @@ reproduces parser resolution rules.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-from sattlint.parser_api import BasePicture, MappingSourceKind, OutcomeReason
+from sattlint.parser_api import (
+    BasePicture,
+    ConcreteInstanceScopes,
+    InstanceBindingResolution,
+    MappingSourceKind,
+    OutcomeReason,
+    StorageExpansionScope,
+)
 
 from ...resolution import SemanticSession
 from .instance_paths import _rewrite_typedef_path, collect_instance_paths, is_typedef_segment
@@ -85,6 +92,29 @@ class ContractParameterLookup:
         self._base_picture = base_picture
         self._session = session
         self._instance_index: dict[str, list[list[str]]] | None = None
+        self._prefetched_paths: frozenset[tuple[str, ...]] = frozenset()
+        self._prefetched_scopes: ConcreteInstanceScopes | None = None
+
+    def prefetch(self, module_paths: Iterable[Sequence[str]]) -> None:
+        """Build one targeted parser scope for all concrete *module_paths*.
+
+        The scoped view belongs to the parser project index cache, so all
+        callers of this session share it. A path without a concrete invocation
+        adds no target because it resolves to no contract.
+        """
+        if self._session.index is None:
+            return
+        paths: set[tuple[str, ...]] = set(self._prefetched_paths)
+        for module_path in module_paths:
+            instance_path = self._instance_path(module_path)
+            if instance_path is not None:
+                paths.add(instance_path)
+        if not paths or frozenset(paths) == self._prefetched_paths:
+            return
+        self._prefetched_scopes = self._session.instance_scopes(
+            scope=StorageExpansionScope(paths=tuple(sorted(paths))),
+        )
+        self._prefetched_paths = frozenset(paths)
 
     def parameter(
         self,
@@ -98,7 +128,29 @@ class ContractParameterLookup:
         instance_path = self._instance_path(module_path)
         if instance_path is None:
             return None
-        resolution = self._session.instance_scopes().resolve_mapping(instance_path, parameter_name)
+        scopes = self._prefetched_scopes
+        if scopes is not None and instance_path in self._prefetched_paths:
+            scope = scopes.scope_at(instance_path).scope
+            resolution = (
+                scope.resolve_mapping(parameter_name)
+                if scope is not None
+                else self._targeted_resolution(instance_path, parameter_name)
+            )
+        else:
+            resolution = self._targeted_resolution(instance_path, parameter_name)
+        return self._parameter_from_resolution(resolution)
+
+    def _targeted_resolution(
+        self,
+        instance_path: tuple[str, ...],
+        parameter_name: str,
+    ) -> InstanceBindingResolution:
+        return self._session.instance_scopes(
+            scope=StorageExpansionScope(paths=(instance_path,)),
+        ).resolve_mapping(instance_path, parameter_name)
+
+    @staticmethod
+    def _parameter_from_resolution(resolution: InstanceBindingResolution) -> ContractParameter | None:
         mapping = resolution.mapping
         if mapping is not None and mapping.selected:
             return ContractParameter(

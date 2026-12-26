@@ -155,10 +155,14 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   per-target loading.
 - Library contract identity checks and alarm integrity now read configured
   parameter values through the parser's concrete instance scopes and parameter
-  bindings instead of rebuilding a full module contract for every queried
-  instance. One concrete expansion serves the whole analyzer run, preserving
-  parser-owned resolution and parity while removing repeated contract queries.
-  Their analyzer report cache version markers are refreshed.
+  bindings in targeted scoped expansions per analyzer run instead of expanding
+  the whole unit's storage. Scoped views stay cached on the parser project
+  index, avoiding repeated contract queries while preserving parser-owned
+  resolution. Because a targeted scope has its own expansion budget, deep
+  contracts on units where the full expansion exceeded its budget can now
+  resolve their mappings or defaults instead of appearing missing, so findings
+  may appear where they were previously skipped. Their analyzer report cache
+  version markers are refreshed.
 - Collapsed the remaining `ProjectGraph` mirror: the parser `SattLineProject`
   and `ProjectIndex` are now the primary loaded model, and `ProjectGraph` keeps
   only SattLint analysis state (graphics attachments, diagnostics, failures,
