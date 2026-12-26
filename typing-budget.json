@@ -97,13 +97,6 @@
     "pyright": 0,
     "type_ignore": 0
   },
-  "src/sattlint/analyzers/comment_code.py": {
-    "any": 0,
-    "cast": 0,
-    "object": 1,
-    "pyright": 0,
-    "type_ignore": 0
-  },
   "src/sattlint/analyzers/cyclomatic_complexity.py": {
     "any": 0,
     "cast": 0,
@@ -1351,6 +1344,13 @@
     "type_ignore": 0
   },
   "tests/analyzers/test_comment_code.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/analyzers/test_comment_code_ast.py": {
     "any": 0,
     "cast": 0,
     "object": 0,
