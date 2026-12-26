@@ -521,7 +521,7 @@ def write_equivalence_project(root: Path) -> SyntheticProject:
     _write_unit(library_dir, "AlphaLib", _ALPHA, dependencies=("SharedTypes",))
     _write_unit(library_dir, "BetaLib", _BETA, dependencies=("SharedTypes", "AlphaLib"))
     _write_unit(library_dir, "LibraryUnit", _LIBRARY, dependencies=("SharedTypes",))
-    draft_main = _MAIN_TEMPLATE.format(data_out="9")
+    draft_main = _MAIN_TEMPLATE.format(data_out="9").replace("DateCode_ 5", "DateCode_ 6", 1)
     official_main = _MAIN_TEMPLATE.format(data_out="8")
     _write_unit(
         program_dir,

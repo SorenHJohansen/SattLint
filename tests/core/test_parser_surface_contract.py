@@ -257,6 +257,27 @@ def test_semantic_and_graphics_surface_reexports_parser_objects() -> None:
     assert parser_api.parse_identifier_segments is parser_ast.parse_identifier_segments
 
 
+def test_revision_surface_reexports_parser_objects() -> None:
+    for name in (
+        "DatecodeConflictState",
+        "DatecodePresence",
+        "DeclarationKind",
+        "DeclarationRevision",
+        "DeclarationRevisionIdentity",
+        "DeclarationRevisionInventory",
+        "RevisionComparison",
+        "RevisionComparisonStatus",
+        "RevisionFallbackReason",
+        "RevisionUnitContext",
+        "UnitKind",
+        "compare_declaration_revisions",
+        "declaration_revisions",
+    ):
+        assert getattr(parser_api, name) is getattr(sattline_parser, name)
+    assert parser_api.project_declaration_revisions is parser_project.project_declaration_revisions
+    assert parser_api.unit_revision_context is parser_project.unit_revision_context
+
+
 def test_project_and_source_surface_reexports_parser_objects() -> None:
     assert parser_api.ProjectIndex is parser_project.ProjectIndex
     assert parser_api.ProjectSession is parser_project.ProjectSession

@@ -136,7 +136,15 @@ ENDDEF (*BasePicture*);
 """
 
 CONTEXT_DRAFT = (
-    CONTEXT_PROGRAM.replace("      Flow = Level * 2;", "      Flow = Level * 3;")
+    CONTEXT_PROGRAM.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    )
+    .replace(
+        "   ValveType = MODULEDEFINITION DateCode_ 1",
+        "   ValveType = MODULEDEFINITION DateCode_ 2",
+    )
+    .replace("      Flow = Level * 2;", "      Flow = Level * 3;")
     .replace(
         "      SEQTRANSITION TrDone WAIT_FOR Level >= 100",
         "      SEQTRANSITION TrDone WAIT_FOR Level >= 90",
@@ -249,7 +257,10 @@ def test_removed_symbol(tmp_path: Path):
 
 
 def test_changed_variable_declaration(tmp_path: Path):
-    draft = OFFICIAL_PROGRAM.replace("   Flow: integer := 0;", "   Flow: real := 0.0;")
+    draft = OFFICIAL_PROGRAM.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace("   Flow: integer := 0;", "   Flow: real := 0.0;")
     official, draft_version, _cfg = load_pair(tmp_path, OFFICIAL_PROGRAM, draft)
     changes = _diff(official, draft_version)
     declared = [change for change in changes if change.kind is ChangeKind.DECLARATION_CHANGED]
@@ -257,7 +268,10 @@ def test_changed_variable_declaration(tmp_path: Path):
 
 
 def test_changed_initializer_is_a_declaration_change(tmp_path: Path):
-    draft = OFFICIAL_PROGRAM.replace("   ValveOpen: boolean := False;", "   ValveOpen: boolean := True;")
+    draft = OFFICIAL_PROGRAM.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace("   ValveOpen: boolean := False;", "   ValveOpen: boolean := True;")
     official, draft_version, _cfg = load_pair(tmp_path, OFFICIAL_PROGRAM, draft)
     changes = _diff(official, draft_version)
 
@@ -267,7 +281,10 @@ def test_changed_initializer_is_a_declaration_change(tmp_path: Path):
 
 
 def test_changed_declaration_modifier_is_a_declaration_change(tmp_path: Path):
-    draft = OFFICIAL_PROGRAM.replace("   Flow: integer := 0;", "   Flow: integer State := 0;")
+    draft = OFFICIAL_PROGRAM.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace("   Flow: integer := 0;", "   Flow: integer State := 0;")
     official, draft_version, _cfg = load_pair(tmp_path, OFFICIAL_PROGRAM, draft)
     changes = _diff(official, draft_version)
 
@@ -338,7 +355,10 @@ ENDDEF (*BasePicture*);
 
 
 def test_changed_root_module_parameter_is_a_declaration_change(tmp_path: Path):
-    draft = ROOT_PARAMETER_PROGRAM.replace("   Input: integer;", "   Input: real;")
+    draft = ROOT_PARAMETER_PROGRAM.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace("   Input: integer;", "   Input: real;")
     official, draft_version, _cfg = load_pair(tmp_path, ROOT_PARAMETER_PROGRAM, draft)
     changes = _diff(official, draft_version)
 
@@ -347,14 +367,20 @@ def test_changed_root_module_parameter_is_a_declaration_change(tmp_path: Path):
 
 
 def test_case_only_sequence_fork_change_is_not_reported(tmp_path: Path):
-    draft_text = FORK_PROGRAM.replace("SEQFORK PathA", "SEQFORK patha")
+    draft_text = FORK_PROGRAM.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace("SEQFORK PathA", "SEQFORK patha")
     official, draft_version, _cfg = load_pair(tmp_path, FORK_PROGRAM, draft_text)
 
     assert _diff(official, draft_version) == []
 
 
 def test_changed_sequence_fork_target_is_reported(tmp_path: Path):
-    draft_text = FORK_PROGRAM.replace("SEQFORK PathA", "SEQFORK PathB")
+    draft_text = FORK_PROGRAM.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace("SEQFORK PathA", "SEQFORK PathB")
     official, draft_version, _cfg = load_pair(tmp_path, FORK_PROGRAM, draft_text)
     changes = _diff(official, draft_version)
 
@@ -374,6 +400,9 @@ def test_changed_function_block_implementation(tmp_path: Path):
 
 def test_changed_call_relationship(tmp_path: Path):
     official = OFFICIAL_PROGRAM.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace(
         "      ValveOpen = Flow > 0;",
         "      ValveOpen = Flow > 0;\n      Flow = GetTime();",
     )
@@ -383,11 +412,21 @@ def test_changed_call_relationship(tmp_path: Path):
 
 
 def test_changed_dependency(tmp_path: Path):
-    official = OFFICIAL_PROGRAM.replace(
-        "   Flow: integer := 0;",
-        "   Flow: integer := 0;\n   Extra: integer := 7;",
-    ).replace("      ValveOpen = Flow > 0;", "      ValveOpen = Extra > 0;")
-    draft = official.replace("   Extra: integer := 7;", "")
+    official = (
+        OFFICIAL_PROGRAM.replace(
+            "    ) : MODULEDEFINITION DateCode_ 1",
+            "    ) : MODULEDEFINITION DateCode_ 2",
+        )
+        .replace(
+            "   Flow: integer := 0;",
+            "   Flow: integer := 0;\n   Extra: integer := 7;",
+        )
+        .replace("      ValveOpen = Flow > 0;", "      ValveOpen = Extra > 0;")
+    )
+    draft = official.replace(
+        "    ) : MODULEDEFINITION DateCode_ 2",
+        "    ) : MODULEDEFINITION DateCode_ 3",
+    ).replace("   Extra: integer := 7;", "")
     official_version, draft_version, _cfg = load_pair(tmp_path, official, draft)
     changes = _diff(official_version, draft_version)
     assert any(change.kind is ChangeKind.DEPENDENCY_CHANGED for change in changes)
@@ -408,6 +447,9 @@ def test_s88_step_added(tmp_path: Path):
 
 def test_step_added_with_no_code_is_still_reported(tmp_path: Path):
     draft = SEQUENCE_OFFICIAL.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace(
         "            Status = 1;\n   ENDSEQUENCE",
         "            Status = 1;\n      SEQTRANSITION TrIdle WAIT_FOR Status > 1\n      SEQSTEP Waiting\n   ENDSEQUENCE",
     )
@@ -419,6 +461,9 @@ def test_step_added_with_no_code_is_still_reported(tmp_path: Path):
 
 def test_branch_nested_step_added_is_reported(tmp_path: Path):
     draft = SEQUENCE_OFFICIAL.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace(
         "            Status = 1;\n   ENDSEQUENCE",
         (
             "            Status = 1;\n"
@@ -439,19 +484,28 @@ def test_branch_nested_step_added_is_reported(tmp_path: Path):
 
 
 def test_declaration_type_case_is_not_a_change(tmp_path: Path):
-    draft = OFFICIAL_PROGRAM.replace("Flow: integer := 0;", "Flow: Integer := 0;")
+    draft = OFFICIAL_PROGRAM.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace("Flow: integer := 0;", "Flow: Integer := 0;")
     official, draft_version, _cfg = load_pair(tmp_path, OFFICIAL_PROGRAM, draft)
     assert _diff(official, draft_version) == []
 
 
 def test_equation_block_rename_case_is_not_a_change(tmp_path: Path):
-    draft = OFFICIAL_PROGRAM.replace("EQUATIONBLOCK Main", "EQUATIONBLOCK MAIN")
+    draft = OFFICIAL_PROGRAM.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace("EQUATIONBLOCK Main", "EQUATIONBLOCK MAIN")
     official, draft_version, _cfg = load_pair(tmp_path, OFFICIAL_PROGRAM, draft)
     assert _diff(official, draft_version) == []
 
 
 def test_step_rename_case_is_not_a_change(tmp_path: Path):
-    draft = SEQUENCE_OFFICIAL.replace("SEQSTEP Fill", "SEQSTEP FILL")
+    draft = SEQUENCE_OFFICIAL.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace("SEQSTEP Fill", "SEQSTEP FILL")
     official, draft_version, _cfg = load_pair(tmp_path, SEQUENCE_OFFICIAL, draft)
     assert _diff(official, draft_version) == []
 
@@ -463,7 +517,10 @@ def test_state_transition_changed(tmp_path: Path):
 
 
 def test_multiple_independent_changes(tmp_path: Path):
-    draft = DRAFT_PROGRAM.replace("   Flow: integer := 0;", "   Flow: integer := 0;\n   Extra: integer := 7;")
+    draft = DRAFT_PROGRAM.replace(
+        "    ) : MODULEDEFINITION DateCode_ 2",
+        "    ) : MODULEDEFINITION DateCode_ 3",
+    ).replace("   Flow: integer := 0;", "   Flow: integer := 0;\n   Extra: integer := 7;")
     official, draft_version, _cfg = load_pair(tmp_path, OFFICIAL_PROGRAM, draft)
     changes = _diff(official, draft_version)
     kinds = {change.kind for change in changes}
@@ -655,6 +712,9 @@ def test_context_is_smaller_than_project(tmp_path: Path):
 
 def test_existing_init_step_gaining_code_is_not_reported_as_added_step(tmp_path: Path):
     draft = SEQUENCE_OFFICIAL.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace(
         "            Status = 0;",
         "            Status = 0;\n            DrainCmd = True;",
     )

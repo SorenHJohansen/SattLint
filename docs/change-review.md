@@ -92,7 +92,12 @@ instead of keeping a zero work counter. Profile events report separate load,
 snapshot/query build, code model, diff, relevance, review assembly,
 serialization, and artifact-write stage timings together with counted work;
 cold and warm review benchmarks report wall time, per-run sampled peak RSS,
-work counts, stage timings, and artifact parity.
+work counts, stage timings, and artifact parity. Work counts include
+`declarations_skipped_by_matching_datecode`, the number of declaration and
+matched module comparisons skipped because a trusted datecode matched. The
+review benchmark budget checks the cold run against
+`min_declarations_skipped_by_matching_datecode`, so losing the datecode fast
+path fails the benchmark.
 
 ## Semantic diff
 
@@ -111,6 +116,25 @@ Comparison uses span-normalized fingerprints. Formatting and source offsets
 do not become changes, and code block coordinates are ignored. Graph-object
 geometry is compared because it affects the picture. Raw text is used only
 when a snippet is attached.
+
+Change Review uses SattLine datecodes as a fast path for matched declarations.
+When the parser's declaration revision facts show the same trusted datecode in
+both versions, the first pass skips the semantic comparison for that
+declaration and skips statement, graph-object, and module semantic comparison
+for a matched module. Only trusted, unchanged declarations are skipped. Editing
+a declaration, including its comments, header, formatting, or whitespace,
+changes its datecode and is compared normally. Every declaration is matched
+independently, so a parent declaration's datecode is never used for a nested
+declaration. A datecode-only bump is not reported as a change.
+
+Different datecodes, missing datecodes, conflicting or duplicate declarations,
+and incomplete revision facts fall back to the existing semantic comparison.
+Datecodes stay excluded from statement, connection, record field, graph object,
+and module semantic keys, so a datecode change alone never becomes a finding.
+The review cache keeps its source-manifest invalidation on cold and warm runs;
+a datecode edit invalidates the cached version snapshot before the faster path
+is used. The requirement that a target resolve a draft `.s` source and the
+refusal to compare two `.x` versions apply on both cold and warm paths.
 
 When an entire symbol hierarchy is added or removed, the review reports its
 top-level symbol once, with a count of nested symbols. Independently changed

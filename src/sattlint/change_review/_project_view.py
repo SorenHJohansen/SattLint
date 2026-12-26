@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path
 from typing import cast
@@ -21,6 +21,7 @@ from typing import cast
 from sattlint.parser_api import (
     BUILTIN_RECORD_SPECS,
     BasePicture,
+    DeclarationRevision,
     Equation,
     ModuleCode,
     ModuleNode,
@@ -47,6 +48,7 @@ from ..models.measurements import PipelineStage
 from ..models.program_identity import program_identity
 from ..utils.casefolding import identifier_key
 from . import review_work
+from ._declaration_revisions import DeclarationRevisionIndex
 
 _DefinitionKey = tuple[str, ...]
 
@@ -66,6 +68,7 @@ class ReviewDefinition:
     declaration_span: SourceSpan | None = None
     initializer: str | None = None
     modifiers: tuple[str, ...] = ()
+    declaration_revision: DeclarationRevision | None = field(default=None, compare=False, repr=False)
 
 
 def _initializer_text(value: object) -> str | None:
@@ -210,6 +213,9 @@ class ProjectVersionView:
     record_field_declarations: tuple[tuple[str, Variable, str | None, str | None], ...]
     moduletype_nodes: tuple[ModuleTypeDef, ...]
     moduletype_nodes_by_name: dict[str, tuple[ModuleTypeDef, ...]]
+    declaration_revisions: DeclarationRevisionIndex = field(
+        default_factory=DeclarationRevisionIndex, compare=False, repr=False
+    )
 
     @property
     def root_picture(self) -> BasePicture:
@@ -278,6 +284,7 @@ class ProjectVersionView:
         root_origin_file = root_picture.origin_file or entry_file.name
         root_origin_library = root_picture.origin_lib or program.library
         index = project.index
+        declaration_revisions = DeclarationRevisionIndex.from_project(project)
 
         with track_stage(PipelineStage.REFERENCES_OFF_BUILD):
             moduletype_nodes, field_definitions = _collect_declaration_nodes(project)
@@ -336,6 +343,11 @@ class ProjectVersionView:
             if definition.kind not in {SymbolKind.VARIABLE, SymbolKind.PARAMETER}:
                 continue
             normalized = _normalized_module_path(definition.module_path)
+            declaration_revision = declaration_revisions.owning_revision(
+                source_file=definition.file,
+                source_library=definition.library,
+                span=definition.span,
+            )
             review_definition = ReviewDefinition(
                 canonical_path=".".join((*normalized, definition.name)),
                 kind="parameter" if definition.kind is SymbolKind.PARAMETER else "local",
@@ -348,6 +360,7 @@ class ProjectVersionView:
                 declaration_span=definition.span,
                 initializer=_initializer_text(definition.initializer),
                 modifiers=definition.modifiers,
+                declaration_revision=declaration_revision,
             )
             parser_key_to_canonical[definition.key] = _folded_key(review_definition.canonical_path)
             base_declarations.append(_BaseDeclaration(normalized, review_definition))
@@ -363,6 +376,7 @@ class ProjectVersionView:
                 definitions_by_key=definitions_by_key,
                 field_definition_index=field_definition_index,
                 expansion_cache=expansion_cache,
+                declaration_revisions=declaration_revisions,
             )
 
         with track_stage(PipelineStage.SNAPSHOT_QUERY_BUILD):
@@ -412,6 +426,7 @@ class ProjectVersionView:
             record_field_declarations=tuple(record_field_declarations),
             moduletype_nodes=moduletype_nodes_tuple,
             moduletype_nodes_by_name={name: tuple(nodes) for name, nodes in moduletype_nodes_by_name.items()},
+            declaration_revisions=declaration_revisions,
         )
 
     @classmethod
@@ -489,6 +504,7 @@ def _add_expanded_fields(
     definitions_by_key: dict[_DefinitionKey, ReviewDefinition],
     field_definition_index: _FieldDefinitionIndex | None = None,
     expansion_cache: dict[_ExpansionBindingKey, tuple[_ExpandedFieldTemplate, ...]] | None = None,
+    declaration_revisions: DeclarationRevisionIndex | None = None,
 ) -> None:
     datatype = definition.datatype
     if datatype is None:
@@ -524,6 +540,15 @@ def _add_expanded_fields(
                 source_library = template.source_library
         canonical_segments = (*normalized, definition.name, *template.path)
         canonical_path = ".".join(canonical_segments)
+        declaration_revision = (
+            declaration_revisions.owning_revision(
+                source_file=source_file,
+                source_library=source_library,
+                span=declaration_span,
+            )
+            if declaration_revisions is not None
+            else None
+        )
         field_definition = ReviewDefinition(
             canonical_path=canonical_path,
             kind="field",
@@ -536,6 +561,7 @@ def _add_expanded_fields(
             declaration_span=declaration_span,
             initializer=initializer,
             modifiers=modifiers,
+            declaration_revision=declaration_revision,
         )
         base_declarations.append(_BaseDeclaration(normalized, field_definition))
         definitions_by_key.setdefault(_folded_key(canonical_path), field_definition)

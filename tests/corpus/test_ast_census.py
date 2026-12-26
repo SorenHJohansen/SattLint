@@ -71,6 +71,7 @@ AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
         "datecode",
         "is_frame_module",
         "sections",
+        "full_range",
     ),
     "BinOp": (
         "left",
@@ -148,6 +149,7 @@ AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
         "parametermappings",
         "trailing_comments",
         "sections",
+        "full_range",
     ),
     "FuncCall": (
         "name",
@@ -269,6 +271,7 @@ AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
         "header",
         "moduletype_name",
         "parametermappings",
+        "full_range",
     ),
     "NotOp": (
         "operand",
@@ -362,6 +365,7 @@ AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
         "parametermappings",
         "trailing_comments",
         "sections",
+        "full_range",
     ),
     "SourceSpan": (
         "start",
@@ -468,7 +472,7 @@ SRC_DIR = Path(__file__).resolve().parents[2] / "src" / "sattlint"
 #: The pinned node and field totals, so a change of either is visible in the
 #: failure message even when a field is renamed on the same node.
 PINNED_NODE_COUNT = 54
-PINNED_FIELD_COUNT = 271
+PINNED_FIELD_COUNT = 275
 
 
 def _public_ast_dataclasses() -> dict[str, type[_DataclassNode]]:

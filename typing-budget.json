@@ -2309,6 +2309,13 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/change_review/test_datecode_fast_path.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 2,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/change_review/test_diff_and_review_coverage.py": {
     "any": 0,
     "cast": 0,

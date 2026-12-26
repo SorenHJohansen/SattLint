@@ -45,6 +45,7 @@ from ..project.loader_config import build_parser_binding
 from ..utils.casefolding import identifier_key, unit_key
 from . import review_work
 from ._code_model import CodeModel, build_code_model
+from ._declaration_revisions import DeclarationRevisionIndex
 from ._project_view import ProjectVersionView, ReviewDefinition
 from .source import SourceKey, source_key
 
@@ -115,6 +116,9 @@ class VersionSnapshot:
         default_factory=_definitions_by_key_factory, compare=False, repr=False
     )
     manifest_snapshot: cache_module.ManifestSnapshot | None = field(default=None, compare=False, repr=False)
+    declaration_revisions: DeclarationRevisionIndex = field(
+        default_factory=DeclarationRevisionIndex, compare=False, repr=False
+    )
 
 
 def version_definitions_by_key(version: VersionSnapshot) -> Mapping[_DefinitionKey, ReviewDefinition]:
@@ -374,6 +378,7 @@ def _build_version_snapshot(
     definitions_by_key = view.definitions_by_key
     calls = view.calls
     program_name_value = view.root_name
+    declaration_revisions = view.declaration_revisions
 
     source_files: dict[SourceKey, Path] = {}
     total_size = 0
@@ -401,6 +406,7 @@ def _build_version_snapshot(
         program_name=program_name_value,
         definitions_by_key=definitions_by_key,
         manifest_snapshot=manifest,
+        declaration_revisions=declaration_revisions,
     )
     gc.collect()
     if manifest is not None:

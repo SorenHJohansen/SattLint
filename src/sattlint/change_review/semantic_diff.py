@@ -16,7 +16,9 @@ from difflib import SequenceMatcher
 from enum import StrEnum
 from typing import TypeGuard
 
+from ..parser_api import DeclarationRevision, compare_declaration_revisions
 from ..utils.casefolding import identifier_key
+from . import review_work
 from ._ast_normalize import AstFragment, normalize_ast_value
 from ._code_model import ConnectionModel, GraphObjectModel, ModuleModel, RecordFieldOwner, StatementModel
 from ._project_view import ReviewDefinition
@@ -211,6 +213,38 @@ def _declaration_signature(definition: ReviewDefinition) -> tuple[str | tuple[st
     )
 
 
+def _declaration_revisions_unchanged(
+    official_revision: DeclarationRevision | None,
+    draft_revision: DeclarationRevision | None,
+) -> bool:
+    if official_revision is None or draft_revision is None:
+        return False
+    return compare_declaration_revisions(official_revision, draft_revision).unchanged
+
+
+def _module_revision(
+    snapshot: VersionSnapshot,
+    module: ModuleModel,
+) -> DeclarationRevision | None:
+    return snapshot.declaration_revisions.owning_revision(
+        source_file=module.origin_file,
+        source_library=module.origin_library,
+        span=module.declaration_span,
+    )
+
+
+def _module_revisions_unchanged(
+    official: VersionSnapshot,
+    official_module: ModuleModel,
+    draft: VersionSnapshot,
+    draft_module: ModuleModel,
+) -> bool:
+    return _declaration_revisions_unchanged(
+        _module_revision(official, official_module),
+        _module_revision(draft, draft_module),
+    )
+
+
 def _declaration_repr(definition: ReviewDefinition) -> str | None:
     parts: list[str] = []
     if definition.modifiers:
@@ -280,6 +314,12 @@ class _DefinitionDiff:
             official_def = official_by_key[key]
             draft_def = draft_by_key.get(key)
             if draft_def is None:
+                continue
+            if _declaration_revisions_unchanged(
+                official_def.declaration_revision,
+                draft_def.declaration_revision,
+            ):
+                review_work.record_declarations_skipped_by_matching_datecode()
                 continue
             official_repr = _declaration_repr(official_def)
             draft_repr = _declaration_repr(draft_def)
@@ -998,7 +1038,10 @@ def compute_semantic_diff(
                 seen_graph_types.add(type_key)
                 old_type = official_types.get(type_key)
                 if old_type is not None and (old_type.graph_objects or draft_module.graph_objects):
-                    changes.extend(_diff_graph_objects(old_type, draft_module, snippet_fn))
+                    if _module_revisions_unchanged(official, old_type, draft, draft_module):
+                        review_work.record_declarations_skipped_by_matching_datecode()
+                    else:
+                        changes.extend(_diff_graph_objects(old_type, draft_module, snippet_fn))
         if official_module is None or draft_module is None:
             if official_module is None and draft_module is not None:
                 changes.append(
@@ -1023,12 +1066,22 @@ def compute_semantic_diff(
         if code_source in seen_code_sources:
             continue
         seen_code_sources.add(code_source)
+        module_revisions_unchanged = _module_revisions_unchanged(
+            official,
+            official_module,
+            draft,
+            draft_module,
+        )
         if (
-            official_module.type_definition is None
+            not module_revisions_unchanged
+            and official_module.type_definition is None
             and draft_module.type_definition is None
             and (official_module.graph_objects or draft_module.graph_objects)
         ):
             changes.extend(_diff_graph_objects(official_module, draft_module, snippet_fn))
+        if module_revisions_unchanged:
+            review_work.record_declarations_skipped_by_matching_datecode()
+            continue
         # The parser's module snapshots describe an instance node separately
         # from the module-type definition whose code SattLint attributes to
         # that instance, so MT modules keep the statement-level comparison.
