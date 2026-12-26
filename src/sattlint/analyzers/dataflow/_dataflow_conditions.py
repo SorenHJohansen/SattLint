@@ -9,6 +9,7 @@ from ...resolution import ScopeContext
 from ._dataflow_common import (
     UNKNOWN,
     ConditionFact,
+    DataflowState,
     ResolvedRef,
     ScalarValue,
     StateMap,
@@ -306,8 +307,11 @@ class _DataflowConditionMixin(_DataflowConditionFactsMixin, Protocol):
                 # Evaluators mutate the caller's state to record reads; mirror
                 # signature-driven output writes so a later condition does not
                 # treat a value written by the call as its prior constant.
-                state.clear()
-                state.update(updated_state)
+                if isinstance(state, DataflowState):
+                    state.replace_with(updated_state)
+                else:
+                    state.clear()
+                    state.update(updated_state)
             return UNKNOWN
 
         if is_ternary(expr):

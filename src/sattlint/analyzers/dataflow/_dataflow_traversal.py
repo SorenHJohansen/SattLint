@@ -37,7 +37,7 @@ from ...core.call_signatures import resolve_call_signature
 from ...resolution import ScopeContext
 from ...utils.casefolding import identifier_key
 from ..framework import Issue
-from ._dataflow_common import PendingWrite, StateMap
+from ._dataflow_common import StateMap
 from ._dataflow_scope_support import DataflowScopeSupportMixin
 
 if TYPE_CHECKING:
@@ -584,9 +584,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin, Protocol):
 
             assumed_true_state = self._assume(condition, True, fallthrough_state, context, module_path)
             if condition_value is None:
-                self._conditional_entry_writes.append(
-                    {value for value in fallthrough_state.values() if isinstance(value, PendingWrite)}
-                )
+                self._conditional_entry_writes.append(self._pending_writes(fallthrough_state))
             self._push_site(f"{branch_label}:BRANCH:{index}")
             try:
                 branch_state = self._analyze_block(statements or [], context, module_path, assumed_true_state)
@@ -630,9 +628,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin, Protocol):
             fallthrough_state = self._assume(condition, False, fallthrough_state, context, module_path)
 
         if else_block is not None:
-            self._conditional_entry_writes.append(
-                {value for value in fallthrough_state.values() if isinstance(value, PendingWrite)}
-            )
+            self._conditional_entry_writes.append(self._pending_writes(fallthrough_state))
             self._push_site("ELSE:BRANCH")
             try:
                 reachable_states.append(self._analyze_block(else_block or [], context, module_path, fallthrough_state))

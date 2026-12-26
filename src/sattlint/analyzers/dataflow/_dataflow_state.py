@@ -13,15 +13,39 @@ from ._dataflow_common import (
     INITIALIZED,
     UNKNOWN,
     ConstantTrace,
+    DataflowState,
     PendingWrite,
     ResolvedRef,
     ScalarValue,
     StateMap,
+    StateValue,
     is_scalar_value,
 )
 
 if TYPE_CHECKING:
     from . import DataflowAnalyzer
+
+
+def _merged_constant_trace(values: list[StateValue]) -> ConstantTrace | None:
+    if not all(isinstance(value, ConstantTrace) for value in values):
+        return None
+    first_trace = cast(ConstantTrace, values[0])
+    if all(value == first_trace for value in values[1:]):
+        return first_trace
+    return None
+
+
+def _merged_pending_write(values: list[StateValue]) -> PendingWrite | None:
+    if not all(isinstance(value, PendingWrite) for value in values):
+        return None
+    first_pending = cast(PendingWrite, values[0])
+    return PendingWrite(
+        key=first_pending.key,
+        root_key=first_pending.root_key,
+        display_name=first_pending.display_name,
+        is_enter_reset=all(value.is_enter_reset for value in values if isinstance(value, PendingWrite)),
+        sites=tuple(sorted({site for value in values if isinstance(value, PendingWrite) for site in value.sites})),
+    )
 
 
 class _DataflowStatePure(Protocol):
@@ -156,15 +180,28 @@ class _DataflowStateSurface(_DataflowStatePure, Protocol):
         *,
         preserve_exact: bool = False,
     ) -> None:
-        stale: list[tuple[str, ...]] = []
+        if isinstance(state, DataflowState):
+            traces = state.constant_traces
+            if not traces:
+                return
+            stale = [
+                traced_symbol_key
+                for traced_symbol_key in traces
+                if self._symbol_paths_overlap(traced_symbol_key, symbol_key)
+                and not (preserve_exact and traced_symbol_key == symbol_key)
+            ]
+            for traced_symbol_key in stale:
+                del traces[traced_symbol_key]
+            return
+        stale_keys: list[tuple[str, ...]] = []
         for trace_key in state:
             if not self._is_constant_trace_key(trace_key):
                 continue
             traced_symbol_key = trace_key[len(CONSTANT_TRACE_PREFIX) :]
             overlaps = self._symbol_paths_overlap(traced_symbol_key, symbol_key)
             if overlaps and not (preserve_exact and traced_symbol_key == symbol_key):
-                stale.append(trace_key)
-        for trace_key in stale:
+                stale_keys.append(trace_key)
+        for trace_key in stale_keys:
             del state[trace_key]
 
     def _clear_write_effect_state(self: DataflowAnalyzer, state: StateMap) -> StateMap:
@@ -177,6 +214,11 @@ class _DataflowStateSurface(_DataflowStatePure, Protocol):
         transition still sees what its enter and active code assigned; exit
         code runs after that guard fires.
         """
+        if isinstance(state, DataflowState):
+            next_state = DataflowState()
+            next_state.scalars = state.scalars.copy()
+            next_state.old_values = state.old_values.copy()
+            return next_state
         return {
             key: value
             for key, value in state.items()
@@ -192,6 +234,13 @@ class _DataflowStateSurface(_DataflowStatePure, Protocol):
     ) -> None:
         if resolved.state_access == "old":
             return
+        if isinstance(state, DataflowState):
+            traces = state.constant_traces
+            trace = traces.get(resolved.symbol_key)
+            if isinstance(trace, ConstantTrace) and trace.read_since_write and trace.last_value != value:
+                self._report_conflicting_constants(resolved, value, trace.last_value, module_path)
+            traces[resolved.symbol_key] = ConstantTrace(last_value=value, read_since_write=False)
+            return
         trace_key = self._constant_trace_key(resolved.symbol_key)
         trace = state.get(trace_key)
         if isinstance(trace, ConstantTrace) and trace.read_since_write and trace.last_value != value:
@@ -199,6 +248,16 @@ class _DataflowStateSurface(_DataflowStatePure, Protocol):
         state[trace_key] = ConstantTrace(last_value=value, read_since_write=False)
 
     def _mark_constant_trace_read(self: DataflowAnalyzer, state: StateMap, symbol_key: tuple[str, ...]) -> None:
+        if isinstance(state, DataflowState):
+            traces = state.constant_traces
+            if not traces:
+                return
+            for traced_symbol_key, trace in traces.items():
+                if not isinstance(trace, ConstantTrace):
+                    continue
+                if self._symbol_paths_overlap(traced_symbol_key, symbol_key):
+                    traces[traced_symbol_key] = ConstantTrace(last_value=trace.last_value, read_since_write=True)
+            return
         for trace_key, trace in state.items():
             if not self._is_constant_trace_key(trace_key) or not isinstance(trace, ConstantTrace):
                 continue
@@ -211,6 +270,8 @@ class _DataflowStateSurface(_DataflowStatePure, Protocol):
         state: StateMap,
         resolved: ResolvedRef,
     ) -> bool:
+        if isinstance(state, DataflowState):
+            return self._has_partitioned_pending_write(state, resolved)
         for pending in state.values():
             if not isinstance(pending, PendingWrite):
                 continue
@@ -220,11 +281,39 @@ class _DataflowStateSurface(_DataflowStatePure, Protocol):
                 return True
         return False
 
+    def _has_partitioned_pending_write(
+        self: DataflowAnalyzer,
+        state: DataflowState,
+        resolved: ResolvedRef,
+    ) -> bool:
+        for pending in state.pending.values():
+            if not isinstance(pending, PendingWrite):
+                continue
+            if pending.root_key != resolved.symbol_root_key:
+                continue
+            if pending.key == resolved.symbol_key or pending.key == resolved.symbol_root_key:
+                return True
+        return False
+
     def _consume_pending_reads(
         self: DataflowAnalyzer,
         state: StateMap,
         resolved: ResolvedRef,
     ) -> None:
+        if isinstance(state, DataflowState):
+            pending_map = state.pending
+            if not pending_map:
+                return
+            stale = [
+                pending_key
+                for pending_key, pending in pending_map.items()
+                if isinstance(pending, PendingWrite)
+                and pending.root_key == resolved.symbol_root_key
+                and self._symbol_paths_overlap(pending.key, resolved.symbol_key)
+            ]
+            for pending_key in stale:
+                pending_map.pop(pending_key, None)
+            return
         for pending_key in [
             key
             for key, pending in state.items()
@@ -240,7 +329,22 @@ class _DataflowStateSurface(_DataflowStatePure, Protocol):
         state: StateMap,
         root_key: tuple[str, ...],
     ) -> list[PendingWrite]:
-        popped: list[PendingWrite] = []
+        if isinstance(state, DataflowState):
+            pending_map = state.pending
+            if not pending_map:
+                return []
+            popped: list[PendingWrite] = []
+            stale = [
+                pending_key
+                for pending_key, pending in pending_map.items()
+                if isinstance(pending, PendingWrite) and pending.root_key == root_key
+            ]
+            for pending_key in stale:
+                pending = pending_map.pop(pending_key, None)
+                if isinstance(pending, PendingWrite):  # pragma: no branch - filtered before the pop
+                    popped.append(pending)
+            return popped
+        popped = []
         for pending_key in [
             key
             for key, pending in state.items()
@@ -251,13 +355,18 @@ class _DataflowStateSurface(_DataflowStatePure, Protocol):
                 popped.append(pending)
         return popped
 
+    def _pending_writes(self: DataflowAnalyzer, state: StateMap) -> set[PendingWrite]:
+        if isinstance(state, DataflowState):
+            return {value for value in state.pending.values() if isinstance(value, PendingWrite)}
+        return {value for value in state.values() if isinstance(value, PendingWrite)}
+
     def _seed_state(
         self: DataflowAnalyzer,
         state: StateMap,
         module_path: list[str],
         variables: list[Variable],
     ) -> StateMap:
-        next_state = state.copy()
+        next_state = state.copy() if isinstance(state, DataflowState) else DataflowState.from_mapping(state)
         for variable in variables:
             # An OpSave value is restored from the saved state on every start
             # after the first one, so its declaration initializer is not the
@@ -314,6 +423,8 @@ class _DataflowStateSurface(_DataflowStatePure, Protocol):
         key_set = {key for key in keys if key}
         if not key_set:
             return state
+        if isinstance(state, DataflowState):
+            return state.invalidate_keys(key_set)
         key_lengths = {len(key) for key in key_set}
         stale: list[tuple[str, ...]] = []
         for existing in state:
@@ -340,8 +451,11 @@ class _DataflowStateSurface(_DataflowStatePure, Protocol):
 
     def _merge_states(self: DataflowAnalyzer, states: list[StateMap]) -> StateMap:
         if not states:
-            return {}
-        merged: StateMap = {}
+            return DataflowState()
+        partitioned_states = [state for state in states if isinstance(state, DataflowState)]
+        if len(partitioned_states) == len(states):
+            return self._merge_partitioned_states(partitioned_states)
+        merged: dict[tuple[str, ...], StateValue] = {}
         value_keys: set[tuple[str, ...]] = set()
         for state in states:
             value_keys.update(
@@ -370,32 +484,60 @@ class _DataflowStateSurface(_DataflowStatePure, Protocol):
         for trace_keys in constant_trace_keys_per_state[1:]:
             common_constant_trace_keys.intersection_update(trace_keys)
         for trace_key in common_constant_trace_keys:
-            trace_values = [state.get(trace_key) for state in states]
-            if not all(isinstance(value, ConstantTrace) for value in trace_values):
-                continue
-            first_trace = cast(ConstantTrace, trace_values[0])
-            if all(value == first_trace for value in trace_values[1:]):
-                merged[trace_key] = first_trace
+            trace = _merged_constant_trace([state.get(trace_key) for state in states])
+            if trace is not None:
+                merged[trace_key] = trace
 
         common_pending_keys: set[tuple[str, ...]] = set(pending_keys_per_state[0]) if pending_keys_per_state else set()
         for pending_keys in pending_keys_per_state[1:]:
             common_pending_keys.intersection_update(pending_keys)
         for pending_key in common_pending_keys:
-            pending_values = [state.get(pending_key) for state in states]
-            if not all(isinstance(value, PendingWrite) for value in pending_values):
-                continue
-            first_pending = cast(PendingWrite, pending_values[0])
-            merged[pending_key] = PendingWrite(
-                key=first_pending.key,
-                root_key=first_pending.root_key,
-                display_name=first_pending.display_name,
-                is_enter_reset=all(value.is_enter_reset for value in pending_values if isinstance(value, PendingWrite)),
-                sites=tuple(
-                    sorted(
-                        {site for value in pending_values if isinstance(value, PendingWrite) for site in value.sites}
-                    )
-                ),
-            )
+            pending = _merged_pending_write([state.get(pending_key) for state in states])
+            if pending is not None:
+                merged[pending_key] = pending
+        return merged
+
+    def _merge_partitioned_states(
+        self: DataflowAnalyzer,
+        states: list[DataflowState],
+    ) -> DataflowState:
+        merged = DataflowState()
+        value_maps = [state.scalars for state in states]
+        old_maps = [state.old_values for state in states]
+        for source_maps, target_map in (
+            (value_maps, merged.scalars),
+            (old_maps, merged.old_values),
+        ):
+            keys: set[tuple[str, ...]] = set()
+            for source_map in source_maps:
+                keys.update(source_map)
+            for key in keys:
+                first = source_maps[0].get(key, UNKNOWN)
+                if first is UNKNOWN:
+                    continue
+                values = [source_map.get(key, UNKNOWN) for source_map in source_maps]
+                if all(value == first for value in values[1:]):
+                    target_map[key] = first
+                elif all(value is not UNKNOWN for value in values):
+                    target_map[key] = INITIALIZED
+
+        trace_maps = [state.constant_traces for state in states]
+        common_constant_trace_keys: set[tuple[str, ...]] = set(trace_maps[0])
+        for trace_map in trace_maps[1:]:
+            common_constant_trace_keys.intersection_update(trace_map)
+        for trace_key in common_constant_trace_keys:
+            trace = _merged_constant_trace([trace_map.get(trace_key) for trace_map in trace_maps])
+            if trace is not None:
+                merged.constant_traces[trace_key] = trace
+
+        pending_maps = [state.pending for state in states]
+        common_pending_keys: set[tuple[str, ...]] = set(pending_maps[0])
+        for pending_map in pending_maps[1:]:
+            common_pending_keys.intersection_update(pending_map)
+        for pending_key in common_pending_keys:
+            pending = _merged_pending_write([pending_map.get(pending_key) for pending_map in pending_maps])
+            if pending is not None:
+                merged.pending[pending_key] = pending
         return merged
 
 
