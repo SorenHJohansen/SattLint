@@ -365,6 +365,7 @@ def test_symlink_relative_case_and_mode_spellings_share_one_cache_identity(  # n
     assert _status(cfg, cache_dir).identity_digest == identity
 
 
+@pytest.mark.skipif(os.name == "nt", reason="chmod cannot create a privacy failure on Windows DACL")
 def test_cache_privacy_failure_degrades_without_writing_entries(tmp_path: Path) -> None:
     synthetic = write_equivalence_project(tmp_path / "project")
     cfg = config_for_project(synthetic)
