@@ -181,6 +181,46 @@ class _NamelessReference:
         self.span = span
 
 
+_BUILTIN_FIELD_PROGRAM = """\
+"Syntax version 2.23, date: 2026-06-19-12:00:00.000 N"
+"Original file date: ---"
+"Program date: 2026-06-19-12:00:00.000, name: Demo"
+
+BasePicture Invocation
+   ( 0.0 , 0.0 , 0.0 , 1.0 , 1.0
+    ) : MODULEDEFINITION DateCode_ 1
+
+LOCALVARIABLES
+   Tmr: Timer;
+   Status: boolean := False;
+
+ModuleDef
+ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )
+ModuleCode
+   EQUATIONBLOCK Main COORD 0.0, 0.0 OBJSIZE 1.0, 1.0 :
+      Status = Tmr.Running;
+ENDDEF (*BasePicture*);
+"""
+
+
+def test_builtin_record_field_reference_keeps_canonical_key_mapping(tmp_path: Path) -> None:
+    view = _view(parse_source_text(_BUILTIN_FIELD_PROGRAM), tmp_path)
+    reference = next(item for item in view.index.references_for("Demo") if item.text == "Tmr.Running")
+    assert reference.target_key is not None
+    assert reference.span is not None
+    expected_key = ("TIMER", "RUNNING")
+    assert view.canonical_key_for_parser_key(reference.target_key) == expected_key
+
+    resolved = _resolve_var_ref(
+        VarRef(name="Tmr.Running", span=reference.span),
+        scope_keys={},
+        view=view,
+        source_file=reference.file,
+        source_library=reference.library,
+    )
+    assert resolved == frozenset({expected_key})
+
+
 def test_non_string_reference_name_falls_back_to_resolved_occurrences(tmp_path: Path) -> None:
     span = SourceSpan(start=10, end=14, line=3, column=5)
     assignment = Assignment(target=VarRef(name="Flow", span=span), value=1)

@@ -62,6 +62,17 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   the per-target reasons without creating artifacts, while a mixed selection
   reviews the valid targets and reports failures for the rest. Official `.x`
   sources are never compared with a draft fallback `.x` source.
+- Change Review source preflight now caches each target's draft-source plan in a
+  bounded process-local cache keyed by target, parser version, and configured
+  root identities and presence. The cached decision is reused only while a
+  manifest of the planning roots, resolved artifact, dependency sidecar, and
+  graphics and distribution companions still matches disk, so adding, removing,
+  or changing a tracked file or companion re-plans before a target is accepted
+  or rejected. Planning roots are captured before planning and checked after
+  planning, so a source change during planning prevents caching a stale result.
+  Declaration lookup no longer forces the project-wide reference index while
+  still mapping builtin record-field references, and each version load releases
+  unreachable parser project objects before the next version loads.
 - Change Review now audits and removes repeated projection work before caching:
   instance projection uses declaration-prefix and descendant indexes, module
   type lookup is indexed, definition source maps slice only relevant keys

@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import os
-from collections.abc import Iterator
+import weakref
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -22,9 +24,18 @@ from sattlint.change_review.loader import (
     load_version_snapshot,
 )
 from sattlint.change_review.source import SourceTextProvider, source_key
+from sattlint.config.types import ConfigDict
 from sattlint.core.instrumentation import StageTimer, instrumentation_session
 from sattlint.models.measurements import PipelineStage
-from sattlint.parser_api import LoadValidation, SourceSpan
+from sattlint.models.project_graph import ProjectGraph
+from sattlint.parser_api import (
+    BasePicture,
+    LoadMode,
+    LoadValidation,
+    ProjectPlan,
+    SattLineProject,
+    SourceSpan,
+)
 from sattlint.utils.casefolding import identifier_key, unit_key
 from tests.helpers.change_review_support import (
     DRAFT_PROGRAM,
@@ -204,6 +215,241 @@ def test_load_version_snapshot_draft_rejects_fallback_to_an_official_source(tmp_
     (Path(str(cfg["program_dir"])) / "Demo.s").unlink()
     with pytest.raises(ValueError, match="requires a draft \\.s source for target 'Demo'"):
         load_version_snapshot(cfg, "Demo", mode="draft")
+
+
+def test_review_rejects_a_removed_draft_source_after_a_warm_review(tmp_path: Path) -> None:
+    cfg = build_cfg(tmp_path)
+    generate_change_review(cfg, "Demo", output_dir=tmp_path / "first")
+    (Path(str(cfg["program_dir"])) / "Demo.s").unlink()
+    output_dir = tmp_path / "second"
+    with pytest.raises(ValueError, match="requires a draft \\.s source for target 'Demo'"):
+        generate_change_review(cfg, "Demo", output_dir=output_dir)
+    assert not output_dir.exists()
+
+
+def _count_preflight_plans(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
+    plan_calls: list[tuple[str, ...]] = []
+    real_session = loader_module.ProjectLoadSession
+
+    class _CountingSession:
+        def __init__(
+            self,
+            roots: Sequence[Path],
+            mode: LoadMode,
+            *,
+            strict: bool = True,
+            cache_dir: Path | None = None,
+        ) -> None:
+            self._session = real_session(roots, mode, strict=strict, cache_dir=cache_dir)
+
+        def plan_project(self, targets: Sequence[str] | None = None) -> ProjectPlan:
+            plan_calls.append(() if targets is None else tuple(targets))
+            return self._session.plan_project(targets)
+
+        def close(self) -> None:
+            self._session.close()
+
+    monkeypatch.setattr(loader_module, "ProjectLoadSession", _CountingSession)
+    return plan_calls
+
+
+def test_review_source_preflight_reuses_plans_and_invalidates_on_source_changes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = build_cfg(tmp_path)
+    plan_calls = _count_preflight_plans(monkeypatch)
+    assert loader_module.review_target_source_problem(cfg, "Demo") is None
+    assert plan_calls == [("Demo",)]
+    assert loader_module.review_target_source_problem(cfg, "Demo") is None
+    assert plan_calls == [("Demo",)]
+
+    draft_path = Path(str(cfg["program_dir"])) / "Demo.s"
+    draft_path.write_text(DRAFT_PROGRAM.replace("Flow > 5", "Flow > 6"), encoding="utf-8")
+    assert loader_module.review_target_source_problem(cfg, "Demo") is None
+    assert plan_calls == [("Demo",), ("Demo",)]
+
+    draft_path.unlink()
+    problem = loader_module.review_target_source_problem(cfg, "Demo")
+    assert problem is not None
+    assert "resolved Demo.x" in problem
+    assert plan_calls == [("Demo",), ("Demo",), ("Demo",)]
+    assert loader_module.review_target_source_problem(cfg, "Demo") == problem
+    assert plan_calls == [("Demo",), ("Demo",), ("Demo",)]
+
+    draft_path.write_text(DRAFT_PROGRAM, encoding="utf-8")
+    assert loader_module.review_target_source_problem(cfg, "Demo") is None
+    assert plan_calls == [("Demo",), ("Demo",), ("Demo",), ("Demo",)]
+    loader_module.clear_review_cache()
+    assert loader_module._lookup_preflight_cache(cfg, "Demo") is None
+
+
+def test_review_application_and_engine_share_one_source_preflight_plan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sattlint.application.change_review import run_change_review  # noqa: PLC0415
+
+    cfg = build_cfg(tmp_path)
+    plan_calls = _count_preflight_plans(monkeypatch)
+    outcome = run_change_review(cfg, ["Demo"], output_dir=tmp_path / "out")
+    assert outcome.generated_targets == 1
+    assert plan_calls == [("Demo",)]
+
+
+def test_review_source_preflight_does_not_cache_without_a_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = build_cfg(tmp_path)
+    plan_calls = _count_preflight_plans(monkeypatch)
+
+    def no_manifest(_files: Iterable[Path]) -> None:
+        return None
+
+    monkeypatch.setattr(loader_module.cache_module, "capture_manifest_snapshot", no_manifest)
+    assert loader_module.review_target_source_problem(cfg, "Demo") is None
+    assert loader_module.review_target_source_problem(cfg, "Demo") is None
+    assert plan_calls == [("Demo",), ("Demo",)]
+
+
+def test_review_source_preflight_does_not_cache_a_plan_that_raced_with_a_new_draft(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = build_cfg(tmp_path)
+    program_dir = Path(str(cfg["program_dir"]))
+    draft_path = program_dir / "Demo.s"
+    draft_text = draft_path.read_text(encoding="utf-8")
+    draft_path.unlink()
+    plan_calls: list[tuple[str, ...]] = []
+    real_session = loader_module.ProjectLoadSession
+
+    class _RacingSession:
+        def __init__(
+            self,
+            roots: Sequence[Path],
+            mode: LoadMode,
+            *,
+            strict: bool = True,
+            cache_dir: Path | None = None,
+        ) -> None:
+            self._session = real_session(roots, mode, strict=strict, cache_dir=cache_dir)
+
+        def plan_project(self, targets: Sequence[str] | None = None) -> ProjectPlan:
+            plan_calls.append(() if targets is None else tuple(targets))
+            plan = self._session.plan_project(targets)
+            if len(plan_calls) == 1:
+                draft_path.write_text(draft_text, encoding="utf-8")
+            return plan
+
+        def close(self) -> None:
+            self._session.close()
+
+    monkeypatch.setattr(loader_module, "ProjectLoadSession", _RacingSession)
+    first = loader_module.review_target_source_problem(cfg, "Demo")
+    assert first is not None
+    assert "resolved Demo.x" in first
+    assert loader_module.review_target_source_problem(cfg, "Demo") is None
+    assert len(plan_calls) == 2
+
+
+def test_review_source_preflight_cached_rejection_uses_the_current_target_spelling(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = build_cfg(tmp_path)
+    (Path(str(cfg["program_dir"])) / "Demo.s").unlink()
+    plan_calls = _count_preflight_plans(monkeypatch)
+    lower = loader_module.review_target_source_problem(cfg, "demo")
+    mixed = loader_module.review_target_source_problem(cfg, "Demo")
+    assert lower is not None
+    assert mixed is not None
+    assert "target 'demo'" in lower
+    assert "target 'Demo'" in mixed
+    assert "resolved Demo.x" in lower
+    assert "resolved Demo.x" in mixed
+    assert plan_calls == [("demo",)]
+
+
+def test_review_source_preflight_evicts_the_oldest_cached_target(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(loader_module, "_PREFLIGHT_CACHE_LIMIT", 1)
+    cfg = build_cfg(tmp_path)
+    program_dir = Path(str(cfg["program_dir"]))
+    write_project(
+        program_dir,
+        name="Other",
+        official_text=OFFICIAL_PROGRAM.replace("Demo", "Other"),
+        draft_text=DRAFT_PROGRAM.replace("Demo", "Other"),
+    )
+    plan_calls = _count_preflight_plans(monkeypatch)
+    assert loader_module.review_target_source_problem(cfg, "Demo") is None
+    assert loader_module.review_target_source_problem(cfg, "Other") is None
+    assert len(loader_module._PREFLIGHT_CACHE) == 1
+    assert loader_module._lookup_preflight_cache(cfg, "Demo") is None
+    assert loader_module._lookup_preflight_cache(cfg, "Other") is not None
+    assert loader_module.review_target_source_problem(cfg, "Demo") is None
+    assert plan_calls == [("Demo",), ("Other",), ("Demo",)]
+
+
+def test_review_source_preflight_tracks_companions_and_invalidates_on_changes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = build_cfg(tmp_path)
+    program_dir = Path(str(cfg["program_dir"]))
+    companions = {
+        "deps": program_dir / "Demo.l",
+        "graphics": program_dir / "Demo.g",
+        "distribution": program_dir / "Demo.p",
+    }
+    for path in companions.values():
+        path.write_text("", encoding="utf-8")
+    plan_calls = _count_preflight_plans(monkeypatch)
+    assert loader_module.review_target_source_problem(cfg, "Demo") is None
+    entry = next(iter(loader_module._PREFLIGHT_CACHE.values()))
+    manifest_names = {Path(path).name for path in entry.manifest.manifest}
+    assert {"Demo.l", "Demo.g", "Demo.p"} <= manifest_names
+    for expected_count, path in enumerate(companions.values(), start=2):
+        path.write_text(" \n", encoding="utf-8")
+        assert loader_module.review_target_source_problem(cfg, "Demo") is None
+        assert len(plan_calls) == expected_count
+
+
+def test_version_snapshot_releases_parser_project_before_returning(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = build_cfg(tmp_path)
+    original = loader_module.project_loading.load_program_ast
+    projects: list[weakref.ReferenceType[SattLineProject]] = []
+
+    def capturing(
+        load_cfg: ConfigDict,
+        program_name: str,
+        *,
+        status_update_fn: Callable[[str], None] | None = None,
+    ) -> tuple[BasePicture, ProjectGraph]:
+        picture, graph = original(load_cfg, program_name, status_update_fn=status_update_fn)
+        projects.append(weakref.ref(graph.project))
+        return picture, graph
+
+    monkeypatch.setattr(loader_module.project_loading, "load_program_ast", capturing)
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        load_version_snapshot(cfg, "Demo", mode="official")
+        assert len(projects) == 1
+        assert projects[0]() is None
+        load_version_snapshot(cfg, "Demo", mode="draft")
+        assert len(projects) == 2
+        assert projects[1]() is None
+    finally:
+        if was_enabled:
+            gc.enable()
 
 
 def test_review_cache_evicts_old_entries_and_rejects_a_stale_source_edit(

@@ -12,12 +12,14 @@ to.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
+from functools import cache
 from pathlib import Path
 from typing import cast
 
 from sattlint.parser_api import (
+    BUILTIN_RECORD_SPECS,
     BasePicture,
     Equation,
     ModuleCode,
@@ -86,6 +88,20 @@ def _initializer_text(value: object) -> str | None:
 
 def _folded_key(path: str) -> _DefinitionKey:
     return tuple(identifier_key(segment) for segment in path.split("."))
+
+
+@cache
+def _builtin_field_parser_keys() -> Mapping[str, _DefinitionKey]:
+    """Stable parser definition keys for lazily registered builtin record fields."""
+    keys: dict[str, _DefinitionKey] = {}
+    for record_name, fields in BUILTIN_RECORD_SPECS.items():
+        record_key = identifier_key(record_name)
+        typedef_key = identifier_key(f"TypeDef:{record_name}")
+        for field_name, _datatype in fields:
+            field_key = identifier_key(field_name)
+            parser_key = f"<builtin>|field|field:{field_key}|{record_key}/{typedef_key}|{field_key}|0"
+            keys.setdefault(parser_key, (record_key, field_key))
+    return keys
 
 
 def _normalized_module_path(path: tuple[str, ...]) -> tuple[str, ...]:
@@ -267,7 +283,7 @@ class ProjectVersionView:
             moduletype_nodes, field_definitions = _collect_declaration_nodes(project)
             field_definition_index = _FieldDefinitionIndex(field_definitions)
         with track_stage(PipelineStage.REFERENCES_ON_BUILD):
-            definitions_snapshot = index.definitions
+            definitions_snapshot = _collect_unit_definitions(index)
         review_work.record_definition_scans(len(definitions_snapshot))
         type_origins_by_name: dict[str, list[tuple[str | None, str | None]]] = {}
         for node in moduletype_nodes:
@@ -309,6 +325,7 @@ class ProjectVersionView:
         for definition in definitions_snapshot:
             segments = _raw_definition_segments(definition)
             parser_key_to_canonical[definition.key] = tuple(identifier_key(segment) for segment in segments)
+        parser_key_to_canonical.update(_builtin_field_parser_keys())
 
         base_declarations: list[_BaseDeclaration] = []
         definitions_by_key: dict[_DefinitionKey, ReviewDefinition] = {}
@@ -434,6 +451,15 @@ def _raw_definition_segments(definition: ResolvedDefinition) -> tuple[str, ...]:
 _DECLARATION_WALK_PRUNE_TYPES = (Equation, ModuleCode, Sequence)
 
 
+def _collect_unit_definitions(index: ProjectIndex) -> tuple[ResolvedDefinition, ...]:
+    """Every unit declaration without forcing the project reference index."""
+    definitions: list[ResolvedDefinition] = []
+    for unit_name in index.programs_by_unit():
+        definitions.extend(index.definitions_for(unit_name))
+    definitions.sort(key=lambda definition: (definition.owner, definition.offset, definition.key))
+    return tuple(definitions)
+
+
 def _collect_declaration_nodes(
     project: SattLineProject,
 ) -> tuple[tuple[ModuleTypeDef, ...], tuple[ResolvedDefinition, ...]]:
@@ -445,7 +471,9 @@ def _collect_declaration_nodes(
         ):
             if isinstance(event.node, ModuleTypeDef):
                 moduletypes.append(event.node)
-    field_defs = tuple(definition for definition in project.index.definitions if definition.kind is SymbolKind.FIELD)
+    field_defs = tuple(
+        definition for definition in _collect_unit_definitions(project.index) if definition.kind is SymbolKind.FIELD
+    )
     return tuple(moduletypes), field_defs
 
 

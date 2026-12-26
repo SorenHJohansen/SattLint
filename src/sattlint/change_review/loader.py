@@ -20,7 +20,7 @@ from __future__ import annotations
 import gc
 import threading
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,6 +29,7 @@ from sattlint.parser_api import (
     LoadValidation,
     ProjectLoadError,
     ProjectLoadSession,
+    ProjectPlan,
     ResolvedCall,
 )
 
@@ -55,6 +56,11 @@ type _DefinitionKey = tuple[str, ...]
 _REVIEW_CACHE_LIMIT = 8
 _REVIEW_CACHE: OrderedDict[ReviewCacheKey, _ReviewCacheEntry] = OrderedDict()
 _REVIEW_CACHE_LOCK = threading.Lock()
+_PREFLIGHT_CACHE_LIMIT = 16
+_PREFLIGHT_CACHE: OrderedDict[tuple[str, str, str], _PreflightCacheEntry] = OrderedDict()
+_PREFLIGHT_CACHE_LOCK = threading.Lock()
+
+type _PreflightCacheKey = tuple[str, str, str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +79,13 @@ class ReviewCacheKey:
 class _ReviewCacheEntry:
     key: ReviewCacheKey
     snapshot: VersionSnapshot
+    manifest: cache_module.ManifestSnapshot
+
+
+@dataclass(frozen=True, slots=True)
+class _PreflightCacheEntry:
+    key: _PreflightCacheKey
+    source_detail: str | None
     manifest: cache_module.ManifestSnapshot
 
 
@@ -115,9 +128,11 @@ def version_definitions_by_key(version: VersionSnapshot) -> Mapping[_DefinitionK
 
 
 def clear_review_cache() -> None:
-    """Drop every cached review snapshot (used by tests and cache controls)."""
+    """Drop every cached review snapshot and source preflight (used by tests and cache controls)."""
     with _REVIEW_CACHE_LOCK:
         _REVIEW_CACHE.clear()
+    with _PREFLIGHT_CACHE_LOCK:
+        _PREFLIGHT_CACHE.clear()
 
 
 def _project_roots_key(cfg: ConfigDict) -> str:
@@ -219,12 +234,67 @@ def _review_source_problem(program_name: str, detail: str) -> str:
     return f"Change Review requires a draft .s source for target {program_name!r}; {detail}."
 
 
+def _preflight_cache_key(cfg: ConfigDict, program_name: str) -> _PreflightCacheKey:
+    return (unit_key(program_name), PARSER_VERSION, _project_roots_key(cfg))
+
+
+def _lookup_preflight_cache(cfg: ConfigDict, program_name: str) -> _PreflightCacheEntry | None:
+    key = _preflight_cache_key(cfg, program_name)
+    with _PREFLIGHT_CACHE_LOCK:
+        entry = _PREFLIGHT_CACHE.get(key)
+        if entry is None:
+            return None
+        if not cache_module.manifest_snapshot_matches_sources(entry.manifest):
+            _PREFLIGHT_CACHE.pop(key, None)
+            return None
+        _PREFLIGHT_CACHE.move_to_end(key)
+        return entry
+
+
+def _store_preflight_cache(
+    cfg: ConfigDict,
+    program_name: str,
+    *,
+    source_detail: str | None,
+    manifest: cache_module.ManifestSnapshot,
+) -> None:
+    key = _preflight_cache_key(cfg, program_name)
+    entry = _PreflightCacheEntry(key=key, source_detail=source_detail, manifest=manifest)
+    with _PREFLIGHT_CACHE_LOCK:
+        _PREFLIGHT_CACHE[key] = entry
+        _PREFLIGHT_CACHE.move_to_end(key)
+        while len(_PREFLIGHT_CACHE) > _PREFLIGHT_CACHE_LIMIT:
+            _PREFLIGHT_CACHE.popitem(last=False)
+
+
+def _capture_preflight_root_snapshot(roots: Sequence[Path]) -> cache_module.ManifestSnapshot | None:
+    return cache_module.capture_manifest_snapshot(root for root in roots if root.is_dir())
+
+
+def _preflight_manifest_files(plan: ProjectPlan) -> tuple[Path, ...]:
+    files: set[Path] = {root for root in plan.roots if root.is_dir()}
+    for artifact in plan.artifacts:
+        files.add(artifact.code_path)
+        for companion in (artifact.deps_path, artifact.graphics_path, artifact.distribution_path):
+            if companion is not None:
+                files.add(companion)
+    return tuple(sorted(files))
+
+
 def review_target_source_problem(cfg: ConfigDict, program_name: str) -> str | None:
     """Return why *program_name* cannot be reviewed, or ``None`` when it has a draft ``.s`` source."""
     draft_cfg = cfg.copy()
     draft_cfg["mode"] = CodeMode.DRAFT.value
     try:
         binding = build_parser_binding(draft_cfg)
+    except (OSError, ProjectLoadError, TypeError, ValueError) as exc:
+        return _review_source_problem(program_name, f"could not resolve draft source ({exc})")
+    key = _preflight_cache_key(draft_cfg, program_name)
+    cached = _lookup_preflight_cache(draft_cfg, program_name)
+    if cached is not None:
+        return None if cached.source_detail is None else _review_source_problem(program_name, cached.source_detail)
+    pre_plan_roots = _capture_preflight_root_snapshot(binding.roots)
+    try:
         cache_dir = cache_module.get_cache_dir_or_none()
         session = ProjectLoadSession(
             binding.roots,
@@ -240,8 +310,20 @@ def review_target_source_problem(cfg: ConfigDict, program_name: str) -> str | No
         return _review_source_problem(program_name, f"could not resolve draft source ({exc})")
     artifact = plan.artifact(next(iter(plan.targets.values())))
     if artifact.code_path.suffix.lower() == code_ext(CodeMode.DRAFT):
+        source_detail = None
+    else:
+        source_detail = f"resolved {artifact.code_path.name}"
+    manifest = cache_module.capture_manifest_snapshot(_preflight_manifest_files(plan))
+    if (
+        manifest is not None
+        and pre_plan_roots is not None
+        and _preflight_cache_key(draft_cfg, program_name) == key
+        and cache_module.manifest_snapshot_matches_sources(pre_plan_roots)
+    ):
+        _store_preflight_cache(draft_cfg, program_name, source_detail=source_detail, manifest=manifest)
+    if source_detail is None:
         return None
-    return _review_source_problem(program_name, f"resolved {artifact.code_path.name}")
+    return _review_source_problem(program_name, source_detail)
 
 
 def _resolve_entry_path(

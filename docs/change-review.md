@@ -65,6 +65,19 @@ contains analyzer reports, diagnostics, or run history. The review remains
 read-only: it never builds analyzer snapshots, invokes analyzers, or writes
 analyzer report or run caches.
 
+The draft-source check also uses a bounded process-local preflight cache, keyed
+by target, parser version, and configured root identities and presence. Each
+entry records the planning outcome together with a manifest of the configured
+planning roots, the resolved artifact, and its dependency sidecar, graphics
+companion, and distribution companion. The cached acceptance or rejection is
+reused only while that manifest still matches the files on disk, using the same
+status-change and digest verification as version snapshots. Adding, removing,
+or changing a tracked file or companion invalidates the entry and runs parser
+planning again. Planning roots are captured before planning and checked after
+planning, so a source change that races with planning prevents that plan result
+from being cached. Entries are evicted least recently used when the cache
+reaches its bound.
+
 Projection and definition lookups are index-driven. Instance projection uses a
 prefix declaration index and a precomputed descendant index instead of scanning
 every declaration or module-tree node per instance, module-type resolution uses

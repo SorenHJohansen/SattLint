@@ -17,6 +17,7 @@ from sattlint.change_review._project_view import (
     _add_expanded_fields,
     _BaseDeclaration,
     _collect_calls,
+    _collect_declaration_nodes,
     _ExpandedFieldTemplate,
     _FieldDefinitionIndex,
     _initializer_text,
@@ -152,6 +153,34 @@ def test_normalized_module_path_handles_typedef_positions() -> None:
     assert _normalized_module_path(("TypeDef:RecType", "Inner")) == ("RecType", "Inner")
     assert _normalized_module_path(("TypeDef:RecType",)) == ("RecType",)
     assert _normalized_module_path(("Demo", "TypeDef:RecType", "Inner")) == ("RecType", "Inner")
+
+
+def test_declaration_node_collection_reads_unit_definitions_without_building_references(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    picture = parse_source_text(RECORD_FIELD_PROGRAM)
+    picture.origin_file = "Demo.s"
+    project = SattLineProject.from_programs(
+        {
+            "Demo": SattLineProgram(
+                name="Demo",
+                code=picture,
+                source_path=Path("Demo.s"),
+                library=None,
+            )
+        }
+    )
+
+    def fail_references(_index: ProjectIndex) -> None:
+        raise AssertionError("declaration node collection must not build references")
+
+    monkeypatch.setattr(ProjectIndex, "_ensure_references", fail_references)
+    moduletypes, fields = _collect_declaration_nodes(project)
+
+    assert [node.name for node in moduletypes] == ["HolderType"]
+    assert [definition.name for definition in fields] == ["Flag"]
+    assert all(definition.kind is SymbolKind.FIELD for definition in fields)
+    assert project.index._references_built is False
 
 
 def test_view_helpers_handle_dependency_mode_and_missing_reference_source(tmp_path: Path) -> None:
