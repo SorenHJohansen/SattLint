@@ -55,6 +55,13 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "scripts/windows_pytest.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 0,
+    "pyright": 0,
+    "type_ignore": 0
+  },
   "src/sattlint/analyzers/_alarm_composite_tags.py": {
     "any": 0,
     "cast": 0,

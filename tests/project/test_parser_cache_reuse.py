@@ -25,6 +25,7 @@ from sattlint.project import cache_diagnostics as cache_diagnostics_module
 from tests.helpers.equivalence_harness import config_for_project, write_equivalence_project
 
 _REAL_GET_CACHE_DIR = cache_module.get_cache_dir
+_UNTRUSTED_REASON = "unavailable" if os.name == "nt" else "privacy"
 
 _COUNTER_NAMES = (
     "ast_cache_hits",
@@ -374,7 +375,7 @@ def test_cache_privacy_failure_degrades_without_writing_entries(tmp_path: Path) 
     status = _status(cfg, cache_dir)
     assert status.enabled is False
     assert status.disabled_reason is not None
-    assert status.disabled_reason.value == "privacy"
+    assert status.disabled_reason.value == _UNTRUSTED_REASON
     assert status.identity_digest is not None
     assert len(status.identity_digest) == 64
     assert status.entry_count == 0
@@ -382,7 +383,7 @@ def test_cache_privacy_failure_degrades_without_writing_entries(tmp_path: Path) 
     assert status.identity_matches is False
     counters = _load_counters(cfg, synthetic.program_target, cache_dir)
     assert counters.parser_cache_enabled is False
-    assert counters.parser_cache_disabled_reason == "privacy"
+    assert counters.parser_cache_disabled_reason == _UNTRUSTED_REASON
     assert counters.ast_cache_misses == 0
     assert counters.ast_cache_saves == 0
     assert list(cache_dir.iterdir()) == []
@@ -477,7 +478,7 @@ def test_parser_cache_diagnostics_delegate_to_readonly_parser_status(  # noqa: P
         privacy = project_application.parser_cache_status(cfg, get_cache_dir_fn=lambda: untrusted)
         assert privacy.enabled is False
         assert privacy.disabled_reason is not None
-        assert privacy.disabled_reason.value == "privacy"
+        assert privacy.disabled_reason.value == _UNTRUSTED_REASON
         assert privacy.entry_count == 0
         assert privacy.cache_root == untrusted.resolve()
         assert privacy.cache_dir is None
@@ -489,7 +490,7 @@ def test_parser_cache_diagnostics_delegate_to_readonly_parser_status(  # noqa: P
         default_privacy = project_application.parser_cache_status(cfg)
         assert default_privacy.enabled is False
         assert default_privacy.disabled_reason is not None
-        assert default_privacy.disabled_reason.value == "privacy"
+        assert default_privacy.disabled_reason.value == _UNTRUSTED_REASON
         assert _snapshot_tree(untrusted) == untrusted_before
 
         for link in link_paths:
@@ -504,7 +505,7 @@ def test_parser_cache_diagnostics_delegate_to_readonly_parser_status(  # noqa: P
             get_cache_dir_fn=lambda: untrusted,
         ).format_line()
         assert "enabled=false" in disabled_line
-        assert "disabled_reason=privacy" in disabled_line
+        assert f"disabled_reason={_UNTRUSTED_REASON}" in disabled_line
         assert "ast_saves=2" in disabled_line
         assert "refresh_ast_ran=false" in disabled_line
         assert "identity_matches=false" in disabled_line
