@@ -42,7 +42,19 @@ from sattline_parser.models.expressions import (
 )
 
 from sattlint.analyzers.dataflow import DataflowAnalyzer
-from sattlint.analyzers.dataflow._dataflow_common import invert_compare_operator
+from sattlint.analyzers.dataflow._dataflow_common import (
+    CONSTANT_TRACE_PREFIX,
+    INITIALIZED,
+    OLD_PREFIX,
+    PENDING_PREFIX,
+    UNKNOWN,
+    ConstantTrace,
+    DataflowState,
+    PendingWrite,
+    StateMap,
+    StateValue,
+    invert_compare_operator,
+)
 from sattlint.analyzers.dataflow._dataflow_condition_expr import (
     bool_op_operands,
     bool_op_operator,
@@ -529,3 +541,54 @@ def test_a_dotted_reference_resolves_its_root_and_keeps_the_field_suffix() -> No
         ["Root"],
     )
     assert plain.names == ["Record", "Record"]
+
+
+def _state_snapshot(state: StateMap) -> dict[tuple[str, ...], StateValue]:
+    return {key: state[key] for key in state}
+
+
+def test_expression_call_output_preserves_partitions_and_matches_dict_state() -> None:
+    partitioned_analyzer, partitioned_context, _ = _prepare()
+    dict_analyzer, dict_context, _ = _prepare()
+    pending_b = PendingWrite(
+        key=("ROOT", "B"),
+        root_key=("ROOT", "B"),
+        display_name="B",
+        sites=("EQ:Main",),
+    )
+    trace_b = ConstantTrace(last_value=7, read_since_write=False)
+    pending_a = PendingWrite(
+        key=("ROOT", "A"),
+        root_key=("ROOT", "A"),
+        display_name="A",
+        sites=("IF:BRANCH:0",),
+    )
+    trace_a = ConstantTrace(last_value=1, read_since_write=False)
+    flat: dict[tuple[str, ...], StateValue] = {
+        ("ROOT", "A"): 1,
+        ("ROOT", "B"): 2,
+        ("ROOT", "TEXT"): "12",
+        (*OLD_PREFIX, "ROOT", "B"): 3,
+        (*PENDING_PREFIX, "ROOT", "A"): pending_a,
+        (*PENDING_PREFIX, "ROOT", "B"): pending_b,
+        (*CONSTANT_TRACE_PREFIX, "ROOT", "A"): trace_a,
+        (*CONSTANT_TRACE_PREFIX, "ROOT", "B"): trace_b,
+    }
+    partitioned = DataflowState.from_mapping(flat)
+    plain: StateMap = dict(flat)
+    call = FuncCall(name="StringToInteger", args=(_ref("Text"), _ref("A")))
+
+    assert partitioned_analyzer._evaluate_expression(call, partitioned_context, ["Root"], partitioned) is UNKNOWN
+    assert dict_analyzer._evaluate_expression(call, dict_context, ["Root"], plain) is UNKNOWN
+
+    assert _state_snapshot(partitioned) == plain
+    assert partitioned == plain
+    assert partitioned.get(("ROOT", "A")) is INITIALIZED
+    assert partitioned.get((*CONSTANT_TRACE_PREFIX, "ROOT", "A")) is None
+    assert partitioned.pending[("ROOT", "B")] is pending_b
+    assert partitioned.constant_traces[("ROOT", "B")] is trace_b
+    assert partitioned.old_values[("ROOT", "B")] == 3
+    assert partitioned.scalars[("ROOT", "B")] == 2
+    assert (*PENDING_PREFIX, "ROOT", "B") in partitioned
+    assert (*CONSTANT_TRACE_PREFIX, "ROOT", "B") in partitioned
+    assert (*OLD_PREFIX, "ROOT", "B") in partitioned

@@ -30,7 +30,7 @@ from sattline_parser.models.expressions import Assignment, BoolOp, FuncCall, Fun
 
 from sattlint.analyzers.dataflow import analyze_dataflow
 from sattlint.analyzers.framework import Issue, SimpleReport
-from sattlint.parser_api import parse_source_file
+from sattlint.parser_api import parse_source_file, parse_source_text
 
 
 def _hdr(name: str) -> ModuleHeader:
@@ -1039,3 +1039,36 @@ def test_equation_out_argument_invalidates_a_later_sequence_guard():
     report = analyze_dataflow(bp)
 
     assert not [issue for issue in report.issues if issue.kind == "dataflow.condition_always_false"]
+
+
+def test_parser_backed_source_reports_conflicting_constants() -> None:
+    source = """
+"Syntax version 2.23, date: 2026-01-01-00:00:00.000 N"
+"Original file date: ---"
+"Program date: 2026-01-01-00:00:00.000, name: Root"
+
+BasePicture Invocation
+   ( 0.0 , 0.0 , 0.0 , 1.0 , 1.0
+    ) : MODULEDEFINITION DateCode_ 1
+LOCALVARIABLES
+   Value: integer := 0;
+   Sink: integer := 0;
+ModuleDef
+ClippingBounds = ( -1.0 , -1.0 ) ( 1.0 , 1.0 )
+ModuleCode
+   EQUATIONBLOCK Main COORD 0.0, 0.0 OBJSIZE 1.0, 1.0 :
+      Value = 1;
+      Sink = Value;
+      Value = 2;
+ENDDEF (*BasePicture*);
+"""
+    report = analyze_dataflow(parse_source_text(source))
+
+    issues = [issue for issue in report.issues if issue.kind == "dataflow.conflicting_constants"]
+    assert len(issues) == 1
+    assert issues[0].data == {
+        "symbol": "Value",
+        "previous_value": 1,
+        "value": 2,
+        "site": "EQ:Main",
+    }
